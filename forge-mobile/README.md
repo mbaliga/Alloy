@@ -7,7 +7,7 @@ the web app inside them are build output and are gitignored.
 - App id (both platforms): `com.asoc.alloyforge`. It becomes permanent once uploaded to Google
   Play or App Store Connect.
 - Build the web app and copy it into both projects: `npm ci && npm run sync` (Node 22).
-- Android release: `.github/workflows/forge-android-release.yml` (manual or `v*` tag). Secrets:
+- Android release: `.github/workflows/forge-android-release.yml` (manual or `forge-v*` tag). Secrets:
   `ALLOYFORGE_UPLOAD_KEYSTORE_B64`, `ALLOYFORGE_UPLOAD_KEYSTORE_PASSWORD`,
   `ALLOYFORGE_UPLOAD_KEY_ALIAS`, `ALLOYFORGE_UPLOAD_KEY_PASSWORD`.
 - iOS: the Xcode project is generated and committed; building, signing and TestFlight upload
