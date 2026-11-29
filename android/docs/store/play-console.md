@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| applicationId | `com.mbaliga.alloy` (permanent once published). A `.pilot` suffix is added **only** by the `alloyPhysicalPilot` CI lane (`applicationIdSuffix '.pilot'`, CI-debug-signed, native, unverified). That variant is evidence-collection only and must never be uploaded. |
+| applicationId | `com.asoc.alloy` (permanent once published; the Java package and `namespace` stay `com.mbaliga.alloy`). A `.pilot` suffix is added **only** by the `alloyPhysicalPilot` CI lane (`applicationIdSuffix '.pilot'`, CI-debug-signed, native, unverified). That variant is evidence-collection only and must never be uploaded. |
 | Version | `1.0` (versionCode `1`) |
 | minSdk / targetSdk / compileSdk | `26` / **`35`** / `35`. See "Target API": Play needs 36. |
 | Category | **Tools** (alternatives: Art & Design, Productivity; owner's call) |
@@ -237,10 +237,7 @@ layouts (stage 2 not verified); the visual-review build and its owner-supplied m
 4. **Declare the printer LAN traffic in Data safety or not.**
 5. **Keep `connectedDevice`, `ACCESS_NETWORK_STATE` and `CHANGE_NETWORK_STATE`?** Both look unused today.
 6. **Raise targetSdk to 36**, who does it and when.
-7. **applicationId.** `com.mbaliga.alloy` is a personal namespace; every other published or
-   planned app in the house uses `com.asoc.*` (csapp was renamed from `com.mbaliga.csapp` to
-   `com.asoc.ping` before publishing for this reason, and Forge is `com.asoc.alloyforge`). It is
-   permanent once uploaded.
+7. **applicationId.** Changed on 2026-11-29 from `com.mbaliga.alloy` to `com.asoc.alloy`, the house pattern (the owner chose it). It is permanent once uploaded. The Java package and `namespace` are unchanged.
 8. **Store title vs `app_name`.** Change the string to "Alloy Slicer" or keep "Alloy".
 9. **In-app licence screen and source offer** for the AGPL binary; counsel's view on AGPL and Play.
 10. **The icon.** Whether `branding/alloy-logo.png` may be reused outside the app and who drew it.

@@ -14,7 +14,7 @@
 
 **Last updated: 29 November 2026**
 
-Alloy Slicer (package `com.mbaliga.alloy`) is an Android app for preparing and slicing 3D models.
+Alloy Slicer (package `com.asoc.alloy`) is an Android app for preparing and slicing 3D models.
 It is made by **A System of Cells**.
 
 ## The short version
