@@ -1,0 +1,111 @@
+name: Alloy Forge Android release (signed AAB)
+
+# Builds the Play bundle (AAB) and a signed APK of Alloy Forge (com.asoc.alloyforge).
+# Run it by hand (Actions -> Run workflow) or push a tag like v0.2.0.
+# It never uploads to Play; it produces files you download and upload yourself.
+#
+# Secrets (repo Settings -> Secrets and variables -> Actions):
+#   ALLOYFORGE_UPLOAD_KEYSTORE_B64       base64 of the upload keystore, ONE line
+#   ALLOYFORGE_UPLOAD_KEYSTORE_PASSWORD
+#   ALLOYFORGE_UPLOAD_KEY_ALIAS
+#   ALLOYFORGE_UPLOAD_KEY_PASSWORD
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['forge-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check signing secrets first (fail fast, before any build)
+        env:
+          KS_B64: ${{ secrets.ALLOYFORGE_UPLOAD_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ALLOYFORGE_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ALLOYFORGE_UPLOAD_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ALLOYFORGE_UPLOAD_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KS_B64" ]   || missing="$missing ALLOYFORGE_UPLOAD_KEYSTORE_B64"
+          [ -n "$KS_PASS" ]  || missing="$missing ALLOYFORGE_UPLOAD_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ]|| missing="$missing ALLOYFORGE_UPLOAD_KEY_ALIAS"
+          [ -n "$KEY_PASS" ] || missing="$missing ALLOYFORGE_UPLOAD_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Set up Android SDK
+        # platform-tools only: the action's default list asks for the legacy 'tools' package.
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install platform + build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build the web app and copy it into the Android project
+        run: |
+          (cd forge && npm ci --no-audit --no-fund && npm run build)
+          (cd forge-mobile && npm ci --no-audit --no-fund && npx cap sync android)
+
+      - name: Decode keystore
+        env:
+          KS_B64: ${{ secrets.ALLOYFORGE_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          test -s "$RUNNER_TEMP/upload.jks" || { echo "::error::keystore decoded to an empty file"; exit 1; }
+
+      - name: Build signed AAB and APK
+        working-directory: forge-mobile/android
+        env:
+          ALLOYFORGE_KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
+          ALLOYFORGE_KEYSTORE_PASSWORD: ${{ secrets.ALLOYFORGE_UPLOAD_KEYSTORE_PASSWORD }}
+          ALLOYFORGE_KEY_ALIAS: ${{ secrets.ALLOYFORGE_UPLOAD_KEY_ALIAS }}
+          ALLOYFORGE_KEY_PASSWORD: ${{ secrets.ALLOYFORGE_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon bundleRelease assembleRelease --console=plain
+
+      - name: Verify the bundle is signed with the upload key and record fingerprints
+        working-directory: forge-mobile/android
+        run: |
+          aab=$(ls app/build/outputs/bundle/release/*.aab)
+          echo "AAB: $aab"
+          # No -strict: a normal upload key is self-signed and -strict rejects that.
+          jarsigner -verify "$aab" | tail -3
+          keytool -printcert -jarfile "$aab" | tee "$RUNNER_TEMP/cert.txt" | grep -E "Owner|SHA256"
+          if grep -q "Android Debug" "$RUNNER_TEMP/cert.txt"; then
+            echo "::error::bundle is signed with the debug key, not the upload key"; exit 1
+          fi
+          sha256sum "$aab" | tee "$aab.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alloy-forge-release
+          path: |
+            forge-mobile/android/app/build/outputs/bundle/release/*.aab
+            forge-mobile/android/app/build/outputs/bundle/release/*.sha256
+            forge-mobile/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
