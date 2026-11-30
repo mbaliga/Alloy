@@ -36,5 +36,8 @@
     "replicad-opencascadejs": "^1.2.1",
     "three": "^0.187.0"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
 }

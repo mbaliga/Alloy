@@ -18,6 +18,20 @@ Browser-based parametric CAD for electronics enclosures and small product design
 
 With an analysis package installed and switched on, an **Analyze** tab appears: pick an analysis, set materials (per body; unassigned means PLA, said in every result), ambient, heat sources, mounts and loads (all saved in the project as typed ops), Run (progress and Cancel), read the summary and its **validity** (validated, estimate or experimental; experimental never decides a pass or fail), draw surface and voxel fields in the viewport with legend and probe, edit the limits of its checks, and export a report zip. Results are cached in the browser and never saved in the project. `npm run test:analysis` runs the validation suite (`analysis-validation/`); `npm run test:analyze-ui` is the browser smoke test. Material values are typical, not measured; each shows its quality and source. Bundled analysis samples: `sample-mass` (mass and centre of mass), `thermal-estimate` (A1: a thermal resistance network, with `thermal-estimate(target_C)` and `set-vents` AI tools; an estimate, see `docs/EXTENSIONS_SPEC.md` A1) and `thermal-3d` (A2: steady and transient heat conduction on a voxel grid, an extension with `compute.gpu`: WebGPU conjugate gradient with a CPU fallback, resolution draft / normal / fine with the voxel size and grid limits stated in every result, settings in the Analyze pane saved in the project; an estimate until the Elmer reference case exists, see `docs/EXTENSIONS_SPEC.md` A2). The shared voxel core is `analysis/voxel-core/` (A3 and A5 build on it); `npm run build:ext` regenerates `examples/ext/thermal-3d/main.js` from it (a test fails if it is stale).
 
+## Deploy (forge.asystemofcells.com)
+
+Forge is static files: `npm run build` writes everything to `dist/` (about 32 MB; most of it is the Open Cascade WebAssembly, fetched only when the B-rep kernel is first used). There is no server, no analytics and no backend; AI calls go from the browser to the endpoint each user configures.
+
+One Vercel project, pointed at this repo:
+
+- Root Directory: `forge`
+- Framework preset: Other (settings come from `forge/vercel.json`: `npm ci`, `npm run build`, output `dist`, cache and security headers)
+- Node.js: 20 or newer
+- Domain: `forge.asystemofcells.com`, a CNAME in Cloudflare to the target Vercel shows (DNS only, not proxied, so Vercel can issue the certificate)
+- Vercel Web Analytics: leave it off. Forge promises no telemetry.
+
+Every push to `main` deploys; pull requests get preview URLs. The `.dev`/`.com` site projects are separate and unaffected.
+
 ## Structural analysis (A3)
 
 The **Structural** package (`examples/ext/structural`, bundled sample, an extension: it asks for `compute.gpu`) solves linear elasticity on a voxel grid: one 8-node hexahedron per solid voxel (with condensed incompatible modes, so a beam a few voxels deep does not lock), matrix-free Jacobi-PCG in a package Worker on WebGPU, with a CPU fallback and a smaller grid. In the Analyze pane add **mounts** (`fixed` holds the nodes of a face; `slider` holds only the displacement normal to it, for a symmetry plane) and **loads** (force, pressure, acceleration in g); the package settings add self weight, a drop or recoil preset (an equivalent quasi-static acceleration, with the assumption shown), a print axis for the FDM inter-layer knock-down and, through the AI tool `set-structural`, a simplified bolt preload. It reports displacement, stiffness, von Mises stress recovered over 2 voxels, a safety factor against yield, and states voxel size, solid voxel count, budget and the grid limits in the result and the legend. Stress, displacement and safety factor are surface fields per body, switched in the Analyze result list or the **Layers** sheet. The result is `estimate`: the bracket-against-Elmer reference (A4) does not exist, and a stress peak on a boundary voxel is flagged *edge artefact likely*. `npm run test:analysis` has its validation table (`analysis-validation/cases/structural.json`); `npm run test:analysis:slow` adds the cantilever at the quality fine (minutes); `npm run test:structural-ui` is the Playwright smoke test.
