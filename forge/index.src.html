@@ -222,16 +222,12 @@ body.kbusy #kstate{color:var(--acc)}
 /* the tool dock */
 #dock{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 2px;padding:4px 8px;border-radius:22px;position:relative}
 .dg{display:flex;align-items:center;gap:1px}.dg+.dg{margin-left:10px}
-.split{display:inline-flex;align-items:center;border-radius:12px;background:var(--glass2)}
-.split .sf{padding:0 8px 0 9px;min-width:92px;justify-content:flex-start}.split .sf .lb{display:inline!important}
-.split .sc{min-width:26px;padding:0;border-radius:0 12px 12px 0}
 .seg{display:inline-flex;border-radius:12px;background:var(--glass2);padding:2px;gap:2px}
 .seg .ib{min-width:0;height:calc(var(--hit) - 4px);border-radius:10px;padding:0 9px}
 @media(pointer:coarse){.seg{padding:0}.seg .ib{height:var(--hit)}}
 .seg .ib .lb{display:inline!important}
 .seg .ib[aria-pressed=true]{background:var(--acc);color:#0b1a14}
 body.light .seg .ib[aria-pressed=true]{color:#fff}
-.secctl{display:inline-flex;align-items:center;gap:6px;margin-left:2px}.secctl[hidden]{display:none}
 #sec-pos{width:96px;accent-color:var(--acc);padding:0;background:none;border:0}
 #sec-val{font-family:var(--mono);font-size:10.5px;color:var(--dim);min-width:48px}
 .cnt{font-size:9.5px;color:var(--faint)}.ib.on .cnt,.ib:hover .cnt{color:inherit}
@@ -349,19 +345,10 @@ dialog{background:rgba(16,22,26,.97)}
  #moremenu{position:fixed;right:8px;bottom:64px}
 }
 @media(max-width:899px) and (min-width:1px){body.hasbar .sec.show{max-height:50vh}}
-/* Hyle toggles: cap switch (page level) and disc (beside a field). --field-h is the input height; the cap is exactly that tall. */
+/* Hyle toggles: the disc (beside a label) and the disc under its icon (the view rail). --field-h is the input height. */
 :root{--field-h:32px;--cap-track:#3b464c;--on-green:#5bbf7a;--off-grey:#6f7c84;--off-red:#e5564b}
 body.light{--cap-track:#d9d9d9;--on-green:#1f8f4e;--off-grey:#6b7780;--off-red:#c0392b}
 @media(pointer:coarse){:root{--field-h:44px}}
-.ctog{display:inline-flex;align-items:center;gap:7px;min-height:var(--hit);padding:0 6px 0 7px;border-radius:12px;color:var(--ink);font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em;font-size:10.5px;white-space:nowrap;cursor:pointer}
-.ctog:hover{background:var(--glass2)}
-.ctog .lb{display:none}body.labels .ctog .lb,.ctog.show-lb .lb{display:inline}
-@media(min-width:1280px){#dock .ctog .lb{display:none}body.labels #dock .ctog .lb{display:inline}}
-.cap{display:inline-block;height:var(--field-h);width:calc(var(--field-h) * 1.913);flex:none;line-height:0}
-.cap-svg{width:100%;height:100%;display:block;overflow:visible;filter:drop-shadow(0 0 calc(var(--glow,0) * 5px) rgba(91,191,122,calc(var(--glow,0) * .95)))}
-.cap-track{fill:var(--cap-track)}
-.ctog:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-.ctog[aria-checked=true]{color:var(--ink)}
 .dwrap{display:inline-flex;align-items:center;gap:10px}.dwrap .l{font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em;font-size:10px;color:var(--dim)}
 .dtog{width:var(--field-h);height:var(--field-h);border-radius:50%;padding:0;display:grid;place-items:center;flex:none;min-width:var(--field-h)}
 .dtog .disc{width:100%;height:100%;border-radius:50%;background:var(--off-grey);display:grid;place-items:center;transition:background .18s ease-out}
@@ -453,6 +440,57 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .asmcmp{display:grid;gap:3px;font-size:12px}.asmcmp>div{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}.asmcmp span{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);min-width:62px}.asmcmp b{font-weight:500}.asmcmp em{font-style:normal;color:var(--acc);font-family:var(--mono);font-size:11px}
 .ares .facts div{flex-wrap:wrap;align-items:baseline}.ares .facts span{min-width:0;overflow-wrap:anywhere;flex:1 1 120px}.ares .facts b{font-weight:500;white-space:nowrap;margin-left:auto}
 .verdicts{display:grid;gap:4px;margin:8px 0}.verdict{display:flex;gap:8px;align-items:baseline;padding:7px 10px;border-radius:12px;background:var(--glass2);font-size:12px}.verdict .nm{flex:1;min-width:0;white-space:normal}.verdict b{font-family:var(--mono);font-size:11px;font-weight:500;white-space:nowrap}.verdict.pass .ico{color:var(--v-ok)}.verdict.fail .ico{color:var(--bad)}.verdict.fail b{color:var(--bad)}
+
+/* ───── layout: header actions, the icon-only tool bar, the view rail on the right (docs/STYLE.md "Layout") ───── */
+/* header: icons only on desktop (Show labels in Settings brings the words back) */
+@media(min-width:900px){body:not(.labels) header .ib .lb,body:not(.labels) #dock .ib .lb,body:not(.labels) #dock .btn-add .lb{display:none}}
+/* tool bar: Select, Pick, Measure, Move, Rotate, Add as icons */
+#dock{flex-wrap:nowrap;gap:2px;padding:4px 6px}
+#dock .ib{min-width:40px;height:40px;border-radius:14px}
+.dg+.dg{margin-left:8px;padding-left:8px;border-left:1px solid color-mix(in srgb,var(--faint) 35%,transparent)}
+.btn-add{width:40px;height:40px;min-height:40px;padding:0;justify-content:center;border-radius:50%;gap:0}
+.btn-add .lb{display:none}body.labels .btn-add{width:auto;padding:0 14px 0 10px;border-radius:999px;gap:6px}body.labels .btn-add .lb{display:inline}
+/* the view rail: view, projection, display toggles and states; vertical, on the right, centred */
+#rail{position:fixed;right:12px;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 4px;border-radius:24px;width:54px}
+#rail .rbtn{width:46px;min-width:46px;height:40px;border-radius:14px;flex-direction:column;gap:1px;padding:0}
+#rail .rbtn .rname,#rail #kname{font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;text-transform:uppercase;line-height:1;color:var(--dim)}
+#rail .rbtn.rsm{height:22px}
+#rail .rsep{width:26px;height:1px;background:var(--faint);opacity:.35;margin:4px 0}
+#rail .rwrap{position:relative;width:100%;display:flex;justify-content:center}
+#rail .kchip{height:40px;padding:0;background:none;border-radius:14px;flex-direction:column;gap:3px;justify-content:center}
+#rail .kchip:hover{background:var(--glass2)}
+#rail .rbtn .lb{display:none!important}#rail #layers-btn .cnt{font-family:var(--mono);font-size:8.5px;line-height:1;min-height:9px}
+/* the section controls fly out to the left of the section toggle */
+#secctl{position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:18px;white-space:nowrap;z-index:6}
+#secctl[hidden]{display:none}
+/* kernel state: the words appear to the left of the rail only while there is something to say */
+#kstate{position:absolute;right:calc(100% + 10px);bottom:6px;max-width:260px;padding:4px 10px;border-radius:999px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+#kstate:empty{display:none}
+/* Hyle icon toggle: [icon] over [disc]; green + long pill = on, grey + dot = off (shape and colour) */
+.itog{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:46px;padding:5px 0 4px;border-radius:14px;color:var(--ink);cursor:pointer}
+.itog:hover{background:var(--glass2)}
+.itog.on{color:var(--acc)}
+.itog .ic{pointer-events:none}
+.itog .disc{width:24px;height:24px;border-radius:50%;background:var(--off-grey);display:grid;place-items:center;transition:background .18s ease-out}
+.itog.on .disc{background:var(--on-green)}
+.itog .pill{display:block;background:#fff;border-radius:99px;width:7px;height:7px;transition:width .18s ease-out,height .18s ease-out}
+.itog.on .pill{width:16px;height:7px}
+.itog:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+@media(pointer:coarse){.itog{width:48px;padding:6px 0 5px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
+/* other floating panels step left of the rail */
+@media(min-width:900px){#inspsec{right:84px}#legend{right:84px}#stats{right:84px}}
+@media(max-height:760px) and (min-width:900px){#rail{padding:4px;gap:0}#rail .rbtn,#rail .itog{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
+/* phone: the rail is a slim strip at the right edge, centred; sheets cover it, the dock sits above the tab bar */
+@media(max-width:899px){
+ #rail{right:6px;top:50%;width:48px;padding:4px 2px;border-radius:20px}
+ #rail .rbtn,.itog{width:44px}
+ #dock{justify-content:space-around;flex-wrap:nowrap;padding:4px 6px}
+ #dock .dg+.dg{margin-left:4px;padding-left:4px}
+ #secctl{right:calc(100% + 8px)}
+ #kstate{bottom:auto;top:-34px;right:0}
+ #stats{right:62px;top:64px}
+ #legend{right:auto;left:10px}
+}
 </style>
 </head>
 <body>
@@ -464,22 +502,41 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
   <div class="hgrp glass" id="topbar" role="toolbar" aria-label="Project">
     <button class="ib" id="undo" data-ic="undo-2" data-ic-size="20" data-tip="Undo" data-key="undo"></button><button class="ib" id="redo" data-ic="redo-2" data-ic-size="20" data-tip="Redo" data-key="redo"></button>
     <span class="gapx"></span>
-    <span class="btn-add" id="addwrap"><span data-ic="plus" data-ic-size="16"></span>Add<select id="addf" aria-label="Add a feature" title="Add a feature"><option value="">Add a feature</option></select></span>
-    <span class="gapx"></span>
     <button class="ib" id="hmore" data-ic="ellipsis" data-tip="More actions" aria-haspopup="true" aria-expanded="false"></button>
     <span id="hsec">
       <button class="ib" id="new" data-ic="file-plus" data-tip="New enclosure…" data-lbl="New"></button>
       <span class="menu"><button class="ib" id="tmpl" data-ic="layout-template" data-tip="New from template" data-lbl="Template" aria-haspopup="true"></button><div id="tmplm" class="pop glass" hidden></div></span>
-      <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
-      <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
+      <span class="gapx"></span>
       <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow and strength analysis of this design" data-lbl="Analyze"></button>
-      <button class="ib" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
-      <button class="kchip" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button><span id="kstate" aria-live="polite"></span>
+      <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
+      <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
     </span>
+    <span class="gapx"></span>
     <button class="ib" id="gear" data-ic="settings" data-tip="Settings and API key" data-lbl="Settings"></button>
   </div>
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
 </header>
+
+<!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
+<aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
+  <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
+  <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
+  <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
+  <span class="rsep"></span>
+  <span data-itoggle id="ortho" data-ic="cuboid" data-tip="Orthographic view (off = perspective)" data-key="proj" data-lbl="Orthographic"></span>
+  <span data-itoggle data-gz="snap" data-ic="magnet" data-tip="Snap to 0.5 mm / 15°" data-lbl="Snap" data-on="1"></span>
+  <span data-itoggle id="edges" data-ic="hexagon" data-tip="Show edges" data-lbl="Edges" data-on="1"></span>
+  <div class="rwrap">
+    <span data-itoggle id="sec-btn" data-ic="slice" data-tip="Section view" data-key="section" data-lbl="Section"></span>
+    <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span>
+  </div>
+  <button class="ib rbtn" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Overlays: what analyses draw in the viewport" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
+  <span class="rsep"></span>
+  <button class="ib rbtn" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
+  <button class="kchip rbtn" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+  <span id="kstate" aria-live="polite"></span>
+  <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Views"></div>
+</aside>
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
@@ -505,20 +562,10 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
     <div class="dg d-tf" role="group" aria-label="Transform">
       <button class="ib" data-gz="translate" data-ic="move" data-tip="Move gizmo" data-key="move" data-lbl="Move"></button>
       <button class="ib" data-gz="rotate" data-ic="rotate-3d" data-tip="Rotate gizmo" data-key="rotate" data-lbl="Rotate"></button>
-      <span data-captoggle data-gz="snap" data-ic="magnet" data-tip="Snap to 0.5 mm / 15°" data-lbl="Snap" data-on="1"></span>
     </div>
-    <span class="rowbreak"></span>
-    <div class="dg d-view" role="group" aria-label="View">
-      <span class="split" id="viewsplit"><button class="ib sf" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="lb" id="vf-name">Iso</span></button><button class="ib sc" id="view-chev" data-ic="chevron-up" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="true" aria-expanded="false"></button></span>
-      <span class="seg" role="group" aria-label="Projection"><button class="ib" id="proj-persp" data-ic="box" data-ic-size="15" data-tip="Perspective" data-key="proj" aria-pressed="true"><span class="lb">Persp</span></button><button class="ib" id="ortho" data-ic="cuboid" data-ic-size="15" data-tip="Orthographic" data-key="proj" aria-pressed="false"><span class="lb">Ortho</span></button></span>
+    <div class="dg d-add" role="group" aria-label="Add">
+      <span class="btn-add" id="addwrap" title="Add a feature"><span data-ic="plus" data-ic-size="18"></span><span class="lb">Add</span><select id="addf" aria-label="Add a feature" title="Add a feature"><option value="">Add a feature</option></select></span>
     </div>
-    <div class="dg d-disp" role="group" aria-label="Display">
-      <span data-captoggle id="edges" data-ic="hexagon" data-tip="Show edges" data-lbl="Edges" data-on="1"></span>
-      <span data-captoggle id="sec-btn" data-ic="slice" data-tip="Section view" data-key="section" data-lbl="Section"></span>
-      <span class="secctl" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span>
-      <button class="ib" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Overlays: what analyses draw in the viewport" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
-    </div>
-    <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Views"></div>
   </div>
   <div id="promptbar" class="glass"><span id="spark" data-ic="sparkles" data-ic-size="16"></span><textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea><button id="send" data-ic="arrow-up" data-ic-size="18" data-tip="Send" disabled></button></div>
 </div>
@@ -537,8 +584,8 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
     <label><span class="l">Curve detail (segments)</span><input id="s-detail" type="number" min="8" max="160"></label>
     <label><span class="l">Material density g/cm³</span><input id="s-density" type="number" step="0.01"></label>
     <label><span class="l">Print volume X,Y,Z mm</span><input id="s-pv"></label>
-    <div class="chk"><span data-captoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds" data-show-label="1"></span></div>
-    <div class="chk"><span data-captoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons" data-show-label="1"></span></div>
+    <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
+    <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
     <button class="chip" id="s-ext" type="button">Extensions…</button>
   </div>
   <div class="dact"><button class="btn" id="sclose">Done</button></div>

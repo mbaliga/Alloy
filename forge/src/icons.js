@@ -32,6 +32,7 @@ export const ICONS = {
   "circle-help": "<circle cx=\"12\" cy=\"12\" r=\"10\" /><path d=\"M9 9.5a3 2.5 0 016 0c0 2-2 2-3 3.5\" /><path d=\"M12 17h.01\" />",
   "chevron-down": "<g stroke-linecap=\"butt\" stroke-linejoin=\"miter\"><path d=\"M4 8 L12 16 L20 8\"/></g>",
   "chevron-right": "<path d=\"m9 18 6-6-6-6\" />",
+  "chevron-left": "<path d=\"m15 18-6-6 6-6\" />",
   "chevron-up": "<path d=\"m18 15-6-6-6 6\" />",
   "grip-vertical": "<circle cx=\"9\" cy=\"12\" r=\"1\" /><circle cx=\"9\" cy=\"5\" r=\"1\" /><circle cx=\"9\" cy=\"19\" r=\"1\" /><circle cx=\"15\" cy=\"12\" r=\"1\" /><circle cx=\"15\" cy=\"5\" r=\"1\" /><circle cx=\"15\" cy=\"19\" r=\"1\" />",
   "ellipsis": "<circle cx=\"12\" cy=\"12\" r=\"1\" /><circle cx=\"19\" cy=\"12\" r=\"1\" /><circle cx=\"5\" cy=\"12\" r=\"1\" />",

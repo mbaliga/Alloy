@@ -24,6 +24,13 @@ New UI work in any Alloy product is checked against this file. The current Forge
 - `/` may divide header items; menu items are separated by space alone; sequential steps use `>` chevrons.
 - Explanatory copy lives behind an `i` tip, never on the surface. Copy must not read as AI-written: short hints only.
 
+## Layout (Forge)
+
+- **Header, right:** undo and redo, New and Template, then the group Analyze, Export, Import, then Settings. Icons only on desktop (Settings > Show labels brings the words back); on a phone New, Template, Analyze, Export and Import live behind the "…" menu, Settings stays.
+- **Tool bar, bottom centre, icons only:** Select, Pick, Measure, Move, Rotate, and Add (the one accent-filled icon). The prompt sits under it.
+- **View rail, right edge, vertical and centred:** the current view (click cycles; the chevron opens all views, Fit and the view cube), Fit all, then the icon toggles (Orthographic, Snap, Edges, Section; the Section axis and offset fly out to its left), Overlays, then Theme and the kernel state (Mesh or B-rep, with its status words to the left while there is something to say). Other floating panels (Inspector, legend, stats) step left of the rail.
+- Phone: the rail is a slim strip at the right edge, sheets cover it, targets stay 44 px.
+
 ## Interaction
 
 - Short square-wave blips on menu moves and actions (Nintendo-style), toggleable in settings.
@@ -58,7 +65,7 @@ Every category has one token, defined for both themes in `forge/index.src.html` 
 | Analysis validity: estimate | `--v-est` = `--warn` | dashed outline and an approx mark |
 | Analysis validity: experimental | `--v-exp` (grey) | dotted outline and a question mark; never decides a pass or fail |
 
-Toggles follow the Hyle rules: the **cap toggle** (slanted `#`/`*` cap, `forge/src/toggles.js`) is for page-level switches (Snap, Edges, Section, Show labels, Menu sounds); it morphs between its two shapes in 180 ms and turns green with a green glow when on. The **disc toggle** (flat disc, white pill) sits beside a field: green is on, grey is off at rest, red is off as a negative outcome; the pill is long when on and a dot when off. The cap is exactly as tall as an input field (`--field-h`).
+Toggles are Hyle **disc** toggles, in two forms (`forge/src/toggles.js`). The **icon toggle** sits on the view rail: the feature's own icon with the disc under it (Orthographic, Snap, Edges, Section); the icon is the label, the name and shortcut are in the tooltip and the aria-label. The **disc toggle** sits beside a text label or field (settings). On is a green disc with a long white pill, off is grey with a dot, red when off is a negative outcome: shape and colour together. The slanted `#`/`*` cap switch is retired.
 
 ## Confirmations
 
