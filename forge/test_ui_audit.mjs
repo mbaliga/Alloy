@@ -242,7 +242,7 @@ const face = (p) => p.textContent('#vf-name');
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
   await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');
   // views: the split button works by touch
-  await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#rail-more'); await page.waitForSelector('#rail.more #view-chev'); for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id + ' is in the more panel'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
+  await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#view-chev', { state: 'visible' }); for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id + ' is in the more panel'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
   const pr = await page.$eval('#viewpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }); assert.ok(pr[0] >= 0 && pr[1] <= W, 'the view popover fits the screen'); await shot(page, 'phone_viewpop');
   await page.tap('#viewpop .vitem[data-view=right]'); assert.equal(await face(page), 'Right');
   await page.tap('#vp canvas', { position: { x: 30, y: 600 } });

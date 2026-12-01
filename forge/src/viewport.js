@@ -15,16 +15,24 @@ export function mountViewport({ $ }) {
   let kbForce = null; // tests (and nothing else) can pin the keyboard height: Chromium has no on-screen keyboard
   const sat = () => parseFloat(getComputedStyle(root).getPropertyValue('--sat')) || 0;
 
+  // On a small screen the rail scrolls and is the containing block of its own children (it is glass), so a flyout inside it would be
+  // clipped. While a flyout is open it lives on <body>; when it closes (or the screen grows) it goes back where it was.
+  const compact = () => matchMedia('(max-width:899px),(max-height:520px)').matches;
+  function lift(el) { if (el.parentNode !== document.body) { el._home = { parent: el.parentNode, next: el.nextSibling }; document.body.append(el); } el.classList.add('flyout'); }
+  function drop(el) { if (el._home) { el._home.parent.insertBefore(el, el._home.next); el._home = null; } el.classList.remove('flyout'); for (const k of ['position', 'left', 'right', 'top', 'bottom', 'transform']) el.style[k] = ''; }
   function fly(el, anchor) {
-    if (!el || !anchor || el.hidden) return;
+    if (!el || !anchor) return;
+    if (!compact() || el.hidden) { if (el._home) drop(el); if (!compact() || el.hidden) return; }
+    lift(el);
     const cs = getComputedStyle(el); if (cs.display === 'contents') return;
     const a = anchor.getBoundingClientRect();
-    el.style.position = 'fixed'; el.style.left = 'auto'; el.style.bottom = 'auto'; el.style.transform = 'none';
-    el.style.right = px(innerWidth - a.left + 10);
-    const r = el.getBoundingClientRect(), top = Math.max(sat() + 8, Math.min(a.top + a.height / 2 - r.height / 2, innerHeight - r.height - 8));
-    el.style.top = px(top);
+    // a glass ancestor (backdrop-filter) becomes the containing block of position:fixed, so find where "0,0" really is and offset from it
+    el.style.position = 'fixed'; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.transform = 'none'; el.style.left = '0px'; el.style.top = '0px';
+    const o = el.getBoundingClientRect(), w = o.width, h = o.height;
+    const left = Math.max(4, a.left - 10 - w), top = Math.max(sat() + 8, Math.min(a.top + a.height / 2 - h / 2, innerHeight - h - 8));
+    el.style.left = px(left - o.left); el.style.top = px(top - o.top);
   }
-  function place() { fly(sec, sbtn); if (rail && rail.classList.contains('more')) fly(railx, more); }
+  function place() { fly(sec, sbtn); if (rail && rail.classList.contains('more')) fly(railx, more); else if (railx && railx._home) drop(railx); }
 
   function measure() {
     if (bottom) set('--bot-top', px(bottom.getBoundingClientRect().top));

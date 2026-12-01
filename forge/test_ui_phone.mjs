@@ -62,15 +62,21 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     assert.ok(await page.isVisible('#rail-more'), T + ': the rail has a "more" button');
     assert.equal(await page.isVisible('#theme'), false, T + ': theme and the rest wait behind it');
     assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the rail ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
-    await page.tap('#rail-more'); await page.waitForSelector('#rail.more #theme');
+    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#theme', { state: 'visible' });
     const x = await rect(page, '#railx'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the more panel is on screen ${JSON.stringify(x)}`);
-    for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), T + ': ' + id);
+    for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) {
+      assert.ok(await page.isVisible('#' + id), T + ': ' + id);
+      // really tappable: the topmost element at its centre is the button (not the canvas, not something over it)
+      const top = await page.evaluate((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, id);
+      assert.ok(top, T + ': ' + id + ' is the topmost element at its centre');
+    }
     await page.tap('body', { position: { x: Math.max(12, inset[3] + 90), y: Math.min(H - 12, 120) } }); await page.waitForFunction(() => !document.querySelector('#rail.more'), null, { timeout: 3000 }).catch(() => {});
     // the section flyout stays beside its button and on screen
     await page.evaluate(() => document.querySelector('#sec-btn').scrollIntoView({ block: 'center' }));
     await page.tap('#sec-btn'); await page.waitForSelector('#secctl:not([hidden])'); await page.waitForTimeout(150);
     const sc = await rect(page, '#secctl'), sb = await rect(page, '#sec-btn');
     assert.ok(sc && sc.l >= 0 && sc.r <= sb.l + 1 && sc.t >= 0 && sc.b <= H, `${T}: the section controls fly out to the left of the button, on screen ${JSON.stringify(sc)}`);
+    for (const sel of ['#secctl [data-axis=x]', '#secctl [data-axis=z]', '#sec-pos']) { const ok = await page.evaluate((sel) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, sel); assert.ok(ok, `${T}: ${sel} is tappable`); }
     await page.tap('#sec-btn');
   }
   // touch targets: the tab bar, the tool bar, the rail's own buttons

@@ -30,5 +30,12 @@
       "type": "image/png",
       "purpose": "any"
     }
+  ],
+  "id": "./",
+  "orientation": "any",
+  "categories": [
+    "productivity",
+    "utilities",
+    "design"
   ]
 }

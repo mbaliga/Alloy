@@ -568,7 +568,13 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  #rail::-webkit-scrollbar{display:none}
  #rail-more{display:inline-flex}
  .railx{display:none}
- #rail.more .railx{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:7;position:fixed;width:56px}
+ .railx.flyout{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:7;position:fixed;width:56px}
+ .railx.flyout .rbtn{width:46px;min-width:46px;height:40px;border-radius:14px;flex-direction:column;gap:1px;padding:0}
+ .railx.flyout .rbtn.rsm{height:30px}
+ .railx.flyout .kchip{background:none;justify-content:center}
+ .railx.flyout #kname{font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;text-transform:uppercase;line-height:1;color:var(--dim)}
+ .railx.flyout .rbtn .lb{display:none!important}
+ .railx.flyout #theme::before{display:none}
  #theme{margin-top:0}#theme::before{display:none}
 }
 @media(max-width:899px){

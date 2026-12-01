@@ -32,6 +32,14 @@ New UI work in any Alloy product is checked against this file. The current Forge
 - **View rail, right edge, vertical and centred:** the current view (click cycles; the chevron opens all views, Fit and the view cube), Fit all, then the icon toggles (Orthographic, Snap, Edges, Section; the Section axis and offset fly out to its left), Overlays, then Theme and the kernel state (Mesh or B-rep, with its status words to the left while there is something to say). Other floating panels (Inspector, legend, stats) step left of the rail.
 - Phone: the rail is a slim strip at the right edge, sheets cover it, targets stay 44 px.
 
+## Phones (iPhone first, then Android)
+
+- Safe areas are respected: nothing under the notch, the home indicator or the landscape side insets. The layout reads them from custom properties (`--sat --sab --sal --sar`) so they can be tested.
+- Fields are 16 px on a phone (iOS Safari zooms the page below that); tap targets are 44 px on touch.
+- The view rail is compact on small or short screens: the essentials stay in the column (view, Orthographic, Snap, Edges, Section, Overlays), the rest sit behind "more". The column never runs under the tool bar and scrolls instead of squeezing its buttons.
+- The on-screen keyboard lifts the prompt above it and the tab bar gives way while typing.
+- Landscape phone: the tab bar becomes a strip on the left, panels open beside it, the tool bar and the prompt share one row. A big phone on its side keeps the desktop layout fitted to the free height.
+
 ## Interaction
 
 - Short square-wave blips on menu moves and actions (Nintendo-style), toggleable in settings.

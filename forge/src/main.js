@@ -18,6 +18,7 @@ import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
 import { mountAskFocus, focusForAI } from './ask-focus.js';
 import { mountViewport } from './viewport.js';
+import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -758,6 +759,10 @@ function saveSettings() {
 
 // ───────────────────────── export / import ─────────────────────────
 async function download(blob, name) {
+  if (nativePlatform()) { // inside the iOS / iPadOS / Android app: no <a download> in a web view, so the share sheet (Save to Files, Drive, AirDrop…)
+    try { await saveNative(blob, name); return say('Shared ' + name); }
+    catch (e) { return say(e && e.cancelled ? 'Cancelled.' : '✕ Could not save ' + name + ': ' + (e && e.message || e)); }
+  }
   let dl = null;
   try { dl = window.claude ? await window.claude.use('downloads') : null; } catch (_) {}
   if (dl) {
@@ -878,7 +883,7 @@ async function sendPrompt() {
   S.busy = false; document.body.classList.remove('thinking');
 }
 
-function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
+function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
 
 // ───────────────────────── boot ─────────────────────────
 async function boot() {
@@ -1005,6 +1010,6 @@ async function boot() {
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   window.__af = { viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
-  document.body.classList.add('ready');
+  document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });
