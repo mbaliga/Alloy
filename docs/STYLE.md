@@ -24,6 +24,22 @@ New UI work in any Alloy product is checked against this file. The current Forge
 - `/` may divide header items; menu items are separated by space alone; sequential steps use `>` chevrons.
 - Explanatory copy lives behind an `i` tip, never on the surface. Copy must not read as AI-written: short hints only.
 
+## Layout (Forge)
+
+- **Header, right:** undo and redo, New and Template, then the group Analyze, Export, Import, then Settings. Icons only on desktop (Settings > Show labels brings the words back); on a phone New, Template, Analyze, Export and Import live behind the "…" menu, Settings stays.
+- **Panel tabs, icons only, one row:** Layers, Params, Check, Loop, Analyze (and Extensions when installed), each with a tooltip and an accessible name.
+- **Tool bar and prompt, bottom centre, one row:** the tool bar (icons only: Select, Pick, Measure, Move, Rotate, and Add, the one accent-filled icon) with the prompt beside it. The sparkle opens the prompt as a full panel above the tool bar, with **Pick** (click a part in the view) and **Select** (what is selected) to focus the request on one body, step or imported part; the focus is shown as a chip, sent to the model, and is guidance, never a lock. On a phone the prompt sits under the tool bar.
+- **View rail, right edge, vertical and centred:** the current view (click cycles; the chevron opens all views, Fit and the view cube), Fit all, then the icon toggles (Orthographic, Snap, Edges, Section; the Section axis and offset fly out to its left), Overlays, then Theme and the kernel state (Mesh or B-rep, with its status words to the left while there is something to say). Other floating panels (Inspector, legend, stats) step left of the rail.
+- Phone: the rail is a slim strip at the right edge, sheets cover it, targets stay 44 px.
+
+## Phones (iPhone first, then Android)
+
+- Safe areas are respected: nothing under the notch, the home indicator or the landscape side insets. The layout reads them from custom properties (`--sat --sab --sal --sar`) so they can be tested.
+- Fields are 16 px on a phone (iOS Safari zooms the page below that); tap targets are 44 px on touch.
+- The view rail is compact on small or short screens: the essentials stay in the column (view, Orthographic, Snap, Edges, Section, Overlays), the rest sit behind "more". The column never runs under the tool bar and scrolls instead of squeezing its buttons.
+- The on-screen keyboard lifts the prompt above it and the tab bar gives way while typing.
+- Landscape phone: the tab bar becomes a strip on the left, panels open beside it, the tool bar and the prompt share one row. A big phone on its side keeps the desktop layout fitted to the free height.
+
 ## Interaction
 
 - Short square-wave blips on menu moves and actions (Nintendo-style), toggleable in settings.
@@ -58,7 +74,7 @@ Every category has one token, defined for both themes in `forge/index.src.html` 
 | Analysis validity: estimate | `--v-est` = `--warn` | dashed outline and an approx mark |
 | Analysis validity: experimental | `--v-exp` (grey) | dotted outline and a question mark; never decides a pass or fail |
 
-Toggles follow the Hyle rules: the **cap toggle** (slanted `#`/`*` cap, `forge/src/toggles.js`) is for page-level switches (Snap, Edges, Section, Show labels, Menu sounds); it morphs between its two shapes in 180 ms and turns green with a green glow when on. The **disc toggle** (flat disc, white pill) sits beside a field: green is on, grey is off at rest, red is off as a negative outcome; the pill is long when on and a dot when off. The cap is exactly as tall as an input field (`--field-h`).
+Toggles are Hyle **disc** toggles, in two forms (`forge/src/toggles.js`). The **icon toggle** sits on the view rail: the feature's own icon with the disc under it (Orthographic, Snap, Edges, Section); the icon is the label, the name and shortcut are in the tooltip and the aria-label. The **disc toggle** sits beside a text label or field (settings). On is a green disc with a long white pill, off is grey with a dot, red when off is a negative outcome: shape and colour together. The slanted `#`/`*` cap switch is retired.
 
 ## Confirmations
 

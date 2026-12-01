@@ -3,7 +3,7 @@
 import { iconSvg } from './icons.js';
 import { SHORTCUTS, tipText, fmtKeys } from './shortcuts.js';
 import { VIEWS, nextView, viewLabel } from './viewnav.js';
-import { capToggle, discToggle } from './toggles.js';
+import { iconToggle, discToggle } from './toggles.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -17,14 +17,14 @@ export function hydrate(root = document) {
 export function setTip(el, text, keyId) { const t = tipText(text, keyId); el.title = t; el.setAttribute('aria-label', t); }
 export function setIcon(el, name, size = 18) { const old = el.querySelector(':scope > svg.ic'); const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); if (old) old.replaceWith(t.content.firstChild); else el.prepend(t.content.firstChild); }
 
-// Placeholders become Hyle toggles: [data-captoggle] the cap switch (page-level), [data-disctoggle] the disc (beside a field).
+// Placeholders become Hyle toggles: [data-itoggle] the disc under its icon (the view rail), [data-disctoggle] the disc beside a label (settings).
 // Every data-* attribute is carried over (data-gz, data-mode...) so existing hooks keep working.
 export function buildToggles(root = document) {
   const node = (name, size) => { const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); return t.content.firstChild; };
-  root.querySelectorAll('[data-captoggle]').forEach((ph) => {
+  root.querySelectorAll('[data-itoggle]').forEach((ph) => {
     const d = ph.dataset, tip = tipText(d.tip || d.lbl || '', d.key);
-    const b = capToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 18) : null, label: d.lbl, tip, checked: d.on === '1', className: 'ib' + (d.showLabel ? ' show-lb' : '') });
-    for (const [k, v] of Object.entries(d)) if (!['captoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on', 'showLabel'].includes(k)) b.dataset[k] = v;
+    const b = iconToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 20) : null, label: d.lbl, tip, checked: d.on === '1' });
+    for (const [k, v] of Object.entries(d)) if (!['itoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on'].includes(k)) b.dataset[k] = v;
     ph.replaceWith(b);
   });
   root.querySelectorAll('[data-disctoggle]').forEach((ph) => {
@@ -39,6 +39,10 @@ export function closePops(except) { for (const p of pops) if (p !== except && !p
 export function placePop(pop, anchor, where = 'above') {
   if (pop.parentElement !== document.body) document.body.append(pop); pop._anchor = anchor; pops.add(pop); pop.hidden = false; anchor.setAttribute?.('aria-expanded', 'true');
   const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect();
+  if (where === 'left') { // beside a vertical rail: to the left of the anchor, centred on it
+    pop.style.left = Math.max(8, a.left - r.width - 10) + 'px'; pop.style.top = Math.max(8, Math.min(a.top + a.height / 2 - r.height / 2, innerHeight - r.height - 8)) + 'px';
+    pop.style.right = 'auto'; pop.style.bottom = 'auto'; return;
+  }
   pop.style.left = Math.max(8, Math.min(a.left + a.width / 2 - r.width / 2, innerWidth - r.width - 8)) + 'px';
   pop.style.top = (where === 'above' ? Math.max(8, a.top - r.height - 8) : Math.min(innerHeight - r.height - 8, a.bottom + 8)) + 'px';
   pop.style.right = 'auto'; pop.style.bottom = 'auto';
@@ -76,14 +80,15 @@ export function mountChrome(env) {
     pop.querySelectorAll('[data-view]').forEach((b) => { if (b.dataset.view === name) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
   };
   face.onclick = () => { env.setView(nextView(S.viewName)); };
-  chev.onclick = (e) => { e.stopPropagation(); togglePop(pop, chev, 'above'); blip(520, 0.03); };
+  chev.onclick = (e) => { e.stopPropagation(); togglePop(pop, chev, 'left'); blip(520, 0.03); };
   pop.addEventListener('click', (e) => { if (e.target.closest('.vitem') || e.target.closest('.cube button')) { /* keep open so the cube can be explored; Esc or outside click closes */ } });
   setIcon($('#vf-ic'), 'box', 16);
 
-  // ── projection: a two-state segmented toggle
-  const setProj = (ortho) => { view.setOrtho(ortho); $('#proj-persp').setAttribute('aria-pressed', String(!ortho)); $('#ortho').setAttribute('aria-pressed', String(ortho)); S.ortho = ortho; blip(620); };
-  $('#proj-persp').onclick = () => setProj(false); $('#ortho').onclick = () => setProj(true);
+  // ── projection: one Hyle toggle (on = orthographic), and Fit all
+  const setProj = (ortho) => { view.setOrtho(ortho); $('#ortho').checked = ortho; S.ortho = ortho; blip(620); };
+  $('#ortho').addEventListener('toggle', (e) => { view.setOrtho(e.detail.checked); S.ortho = e.detail.checked; blip(620); });
   env.toggleProj = () => setProj(!S.ortho);
+  $('#fit-btn').onclick = () => { view.fit(); blip(620); };
 
   // ── section: on/off with an inline axis and offset
   S.sec = { on: false, axis: 'z' };
@@ -124,10 +129,23 @@ export function mountChrome(env) {
   $('#kbclose').onclick = () => $('#kbdlg').close();
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
-  const ask = $('#ask'), send = $('#send');
-  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, 110) + 'px'; };
+  const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
+  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') ? 240 : 110) + 'px'; };
   ask.addEventListener('input', sync);
-  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); } });
+  ask.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); }
+    else if (e.key === 'Escape' && bar.classList.contains('open')) { e.preventDefault(); setOpen(false); }
+  });
+  // The sparkle opens the prompt as a full panel above the tool bar: a roomy box, and Pick / Select to focus the request on one part.
+  const setOpen = (on) => {
+    bar.classList.toggle('open', on); $('#barrow').classList.toggle('askopen', on); $('#pfocus').hidden = !on; spark.setAttribute('aria-expanded', String(on)); ask.rows = on ? 4 : 1;
+    setTip(spark, on ? 'Collapse the prompt' : 'Ask Forge: open the full panel');
+    if (on) { env.askFocus && env.askFocus.onOpen(); ask.focus(); } else env.askFocus && env.askFocus.onClose();
+    sync();
+  };
+  spark.onclick = () => { setOpen(!bar.classList.contains('open')); blip(740); };
+  $('#pclose').onclick = () => { setOpen(false); blip(400); };
+  env.openAsk = () => { if (!bar.classList.contains('open')) setOpen(true); else ask.focus(); };
   env.syncPrompt = sync; sync();
 
   // ── phone: More menu

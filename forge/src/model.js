@@ -2,6 +2,9 @@
 import { checkSyntax } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
+import { designEnclosure } from './assembly-design.js';
+import { orientOf, orientBox } from './assembly.js';
+import { originalCase } from './assembly-design.js';
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -363,7 +366,7 @@ function findFeature(P, ref) {
  */
 export function applyOps(project, ops, opts = {}) {
   const actor = opts.actor || 'ai';
-  const P = clone(project);
+  let P = clone(project);
   const log = [];
   for (const op of ops) {
     switch (op.op) {
@@ -435,6 +438,12 @@ export function applyOps(project, ops, opts = {}) {
         if (!Number.isFinite(v)) throw new Error('setting value must be a number');
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
+      }
+      case 'design_enclosure': {
+        // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
+        if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
+        const { asset, ...opts } = op;
+        const d = designEnclosure(P, asset, opts); P = d.project; log.push(...d.log.map((l) => '~ ' + l)); break;
       }
       case 'set_pcb_component': {
         const c = op.component || {};
@@ -517,6 +526,14 @@ export function applyOps(project, ops, opts = {}) {
   return { project: P, log };
 }
 
+/** An imported assembly as the AI sees it: the 30 biggest solids by name, size and tag (sizes in the enclosure frame), not the bytes. */
+function assemblyForAI(a) {
+  const M = orientOf(a), r1 = (v) => Math.round(v * 10) / 10;
+  const parts = a.parts.map((p, i) => { const b = orientBox(p.bbox, M); return { i, name: p.name, tag: p.tag || undefined, size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
+  parts.sort((x, y) => y.size_mm[0] * y.size_mm[1] * y.size_mm[2] - x.size_mm[0] * x.size_mm[1] * x.size_mm[2]);
+  return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.length, tagged: a.parts.filter((p) => p.tag).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
+}
+
 /** Compact JSON for the AI: hide assets' bytes, drop default-valued optional fluff. */
 export function projectForAI(P) {
   const features = P.features.map((f) => {
@@ -530,5 +547,5 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length)) ? P.analysis : undefined, features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length)) ? P.analysis : undefined, features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
 }

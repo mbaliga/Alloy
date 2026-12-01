@@ -13,7 +13,12 @@ import { describeChange } from './describe.js';
 import { tipText } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
-import { toSTL, toOBJ, toSTEP, importFile, importAssembly, zipOne } from './io.js';
+import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
+import { previewCache, ensurePreview, storable } from './assembly.js';
+import { guessOrient, guessTags } from './assembly-design.js';
+import { mountAskFocus, focusForAI } from './ask-focus.js';
+import { mountViewport } from './viewport.js';
+import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -63,10 +68,10 @@ function blip(f = 660, d = 0.04) {
 const S = {
   project: null, sel: null, selBody: null, solo: null, result: null, undo: [], redo: [], pick: null, measure: [], mode: 'orbit',
   clip: null, pane: 'layers', undoL: [], redoL: [], gizmo: 'translate', snap: true, theme: store.get('theme') || 'dark',
-  card: null, cardTok: 0, kstate: 'idle',
+  card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
-let wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
+let viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
@@ -110,17 +115,22 @@ function renderKState() {
 function applyResult(res) {
   if (S.result) S.result.dispose();
   S.result = res; if (analyzeUi) analyzeUi.invalidate();
-  const first = !S.fitted && S.result.bodies.length;
+  syncAssemblies(false); if (askFocus) askFocus.validate();
+  const first = !S.fitted && (S.result.bodies.length || view.asmBox());
   view.setResult(S.result, meta());
   if (first) { view.fit(); S.fitted = true; }
   renderPanes(); renderInspector(); renderStats(); updateGizmo(); renderKState(); refreshBar();
   const wsig = (res.extWarnings || []).map((w) => w.message).join('|');
   if (wsig && wsig !== S.warnSig) say('⚠ ' + res.extWarnings.map((w) => w.message).join(' '));
   S.warnSig = wsig;
-  const j = JSON.stringify(S.project);
-  store.set('project', j.length < 4e6 ? j : JSON.stringify({ ...S.project, assets: {} }));
+  while (rebuildWaiters.length) rebuildWaiters.shift()();
+  const j = JSON.stringify(S.project); // the assembly preview meshes are never in here (assembly.js cache)
+  store.set('project', j.length < 4e6 ? j : storable(S.project)); // too big: drop assembly STEP bytes first (tags kept), then assets
   runCard(false);
 }
+// Resolves when the build started by the last commit has landed (the OCCT kernel builds in a Worker), so an analysis never reads a stale build.
+const rebuildWaiters = [];
+const rebuildDone = () => new Promise((res) => { rebuildWaiters.push(res); scheduleRebuild(); });
 async function rebuild() {
   const tok = ++buildTok;
   // Package feature types are expanded into built-in features first; the kernel builds a derived project and the saved one is untouched.
@@ -135,6 +145,25 @@ async function rebuild() {
   catch (e) { console.error(e); res = { bodies: [], refs: [], status: {}, params: {}, dispose() {}, fatal: 'OCCT kernel: ' + String(e.message || e) }; }
   if (tok !== buildTok) { res.dispose && res.dispose(); return; } // a newer edit superseded this build
   fin(res);
+}
+// Imported assemblies: the preview meshes come from the in-memory cache, rebuilt from the STEP bytes when a saved project opens.
+// S.asmPrev[id] = 'loading' | 'ready' | 'missing' (no STEP bytes: re-import to preview) | 'error: …'. S.asmView[id] = { hidden, onlyUntagged }.
+function assemblies() { return Object.entries(S.project.assets || {}).filter(([, a]) => a && a.kind === 'assembly'); }
+function syncAssemblies(redraw = true) {
+  const list = [];
+  for (const [id, a] of assemblies()) {
+    const pv = previewCache.get(id, a);
+    if (pv) { S.asmPrev[id] = 'ready'; const v = S.asmView[id] || {}; list.push({ id, preview: pv, orient: a.orient, tags: a.parts.map((p) => p.tag || ''), hidden: !!v.hidden, onlyUntagged: !!v.onlyUntagged, sel: S.asmSel && S.asmSel.id === id ? S.asmSel.i : null }); continue; }
+    if (S.asmPrev[id] === 'loading') continue;
+    S.asmPrev[id] = a.stepB64 ? 'loading' : 'missing';
+    if (a.stepB64) ensurePreview(id, a, () => loadOcct('')).then((r) => {
+      S.asmPrev[id] = r.state === 'error' ? 'error: ' + r.error : r.state;
+      if (r.state === 'ready') { syncAssemblies(); if (!S.fitted) { view.fit(); S.fitted = true; } }
+      renderPanes();
+    });
+  }
+  view.setAssemblies(list);
+  if (redraw && S.result) view.setResult(S.result, meta());
 }
 // Checks: exact B-rep scorecard on the OCCT path (runs in the worker), mesh estimates on Manifold.
 async function runCard(force) {
@@ -188,6 +217,13 @@ function renderTop() {
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length;
   setTip($('#undo'), S.undo.length ? `Undo ${S.undoL[S.undoL.length - 1] || 'change'}` : 'Nothing to undo', 'undo');
   setTip($('#redo'), S.redo.length ? `Redo ${S.redoL[S.redoL.length - 1] || 'change'}` : 'Nothing to redo', 'redo');
+  // the prompt says what to ask for at this point of the work
+  const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
+  const ask = $('#ask');
+  if (ask) {
+    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
+    if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
+  }
 }
 
 function renderPanes() {
@@ -205,6 +241,39 @@ function refreshAddMenu() {
   for (const [k, T] of Object.entries(extTypes())) if (enabledIn(S.project, T.ext)) sel.append(h('option', { value: k, 'data-ext': T.ext }, `${T.icon} ${T.label} · ${registry.get(T.ext)?.manifest.name || T.ext}`));
 }
 // Only the user changes which extensions are on: a typed op with actor 'user', one undoable step
+// Built-in analyses: the four packages that ship with Forge (own code, same origin, listed in build.mjs) install and switch on with one
+// press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
+// no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
+const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'] };
+async function openAnalysis(kind, { run = false } = {}) {
+  const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
+  try {
+    if (!registry.get(ext)) {
+      say(`Switching on ${label}…`);
+      const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!r.ok) throw new Error(`the server answered ${r.status}`);
+      extHost.stop(ext); panes.drop(ext); resolver.clear();
+      await registry.install(new Uint8Array(await r.arrayBuffer()));
+    }
+    const m = registry.get(ext).manifest;
+    if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
+    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
+    if (run && S.result && S.result.bodies.length) analyzeUi.run();
+  } catch (e) { say('✕ ' + String(e.message || e)); }
+}
+// Refine: the loop iterates against the checks. The thermal limits (hottest part, touch temperature) join them, so "cooler" is something it can measure.
+async function refineInLoop() {
+  await openAnalysis('thermal');
+  const ext = 'xyz.mdhv.thermal-estimate', m = registry.get(ext);
+  if (m && enabledIn(S.project, ext)) { const ids = ((m.manifest.contributes || {}).checks || []).map((c) => c.id); const cur = (S.project.extensions || []).find((e) => e.id === ext); if (ids.some((i) => !((cur && cur.checks) || []).includes(i))) setExtension({ op: 'set_extension', id: ext, name: m.manifest.name, version: m.manifest.version, enabled: true, checks: ids }); }
+  showSheet('loop'); S.pane = 'loop'; renderPanes();
+  loopPane.setGoal('Make it more compact and give it a cleaner look. Keep every check passing, including the hottest part under its limit; add vents if it runs hot.'); blip(740);
+}
+function nextStrip() {
+  const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
+}
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
 
 // ── Layers panel: the actions behind its rows. Visibility and lock are user flags; reordering is the typed move_feature op.
@@ -406,14 +475,17 @@ function renderBodyInspector(box) {
     h('div', {}, h('span', {}, 'triangles'), String(b.tris))));
   if (!b.ghost) {
     box.append(h('div', { class: 'sub' }, 'Transform'));
-    box.append(h('div', { class: 'chips' }, ['move', 'rotate', 'scale', 'shear', 'twist', 'taper', 'bend'].map((md) =>
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('transform', { name: md[0].toUpperCase() + md.slice(1) + ' ' + name, mode: md, center: ctr.map(String), ...(md === 'twist' ? { amount: '45' } : md === 'taper' ? { amount: '0.7' } : md === 'bend' ? { amount: '30', axis: sz[0] >= sz[1] ? 'x' : 'y' } : {}) }) }, md))));
+    // icon buttons (the word is the tooltip and the accessible name; Show labels in Settings adds it beside the icon)
+    const TF = { move: ['move', 'Move'], rotate: ['rotate-3d', 'Rotate'], scale: ['scaling', 'Scale'], shear: ['arrow-right-left', 'Shear'], twist: ['tornado', 'Twist'], taper: ['triangle', 'Taper'], bend: ['spline', 'Bend'] };
+    const ib = (ic, label, fn, disabled, extra = {}, tip = label) => h('button', { class: 'ib ichip', type: 'button', disabled: !!disabled, title: tip, 'aria-label': tip, onclick: fn, ...extra }, icon(ic, 18), h('span', { class: 'lb' }, label));
+    box.append(h('div', { class: 'chips ichips' }, Object.entries(TF).map(([md, [ic, tip]]) =>
+      ib(ic, tip, () => addF('transform', { name: md[0].toUpperCase() + md.slice(1) + ' ' + name, mode: md, center: ctr.map(String), ...(md === 'twist' ? { amount: '45' } : md === 'taper' ? { amount: '0.7' } : md === 'bend' ? { amount: '30', axis: sz[0] >= sz[1] ? 'x' : 'y' } : {}) }), m.locked, { 'data-tf': md }, `${tip} ${name}`))));
     box.append(h('div', { class: 'sub' }, 'Add to body'));
-    box.append(h('div', { class: 'chips' },
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('hole', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.max[2]))], dir: '-z', op: 'cut' }) }, 'hole'),
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('standoff', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.min[2]))], op: 'add' }) }, 'boss'),
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('split', { axis: 'z', offset: String(ctr[2]), other: name + 'Top' }) }, 'split'),
-      h('button', { class: 'chip', onclick: () => doExport('stl', name) }, 'export STL')));
+    box.append(h('div', { class: 'chips ichips' },
+      ib('circle-dot', 'Hole', () => addF('hole', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.max[2]))], dir: '-z', op: 'cut' }), m.locked, { 'data-add': 'hole' }, 'Hole: cut a hole at the top centre'),
+      ib('cone', 'Boss', () => addF('standoff', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.min[2]))], op: 'add' }), m.locked, { 'data-add': 'boss' }, 'Boss: add a standoff at the bottom centre'),
+      ib('split', 'Split', () => addF('split', { axis: 'z', offset: String(ctr[2]), other: name + 'Top' }), m.locked, { 'data-add': 'split' }, 'Split the body in two at its middle'),
+      ib('upload', 'Export STL', () => doExport('stl', name), false, { 'data-add': 'export' }, `Export ${name} as STL`)));
   }
 }
 
@@ -586,11 +658,22 @@ function addAtPick(type) {
 }
 
 function onPick(e) {
+  if (askFocus && askFocus.consume(e)) return; // Pick in the prompt panel: this click chooses what the request is about
   if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; view.setMarks(S.measure); renderPick(); blip(700); return; }
-  if (S.mode === 'pick') { if (!e) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
-  // orbit mode: click selects a body, empty space clears
+  if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
+  // orbit mode: click selects a body, empty space clears; a part of an imported assembly selects its row in Layers
+  if (e && e.asm) { selectAsmPart(e.asm, e.part); return; }
+  if (S.asmSel) { S.asmSel = null; syncAssemblies(false); }
   S.selBody = e ? e.body : null; S.sel = null; S.pick = e;
   refreshSel(); if (e) { blip(740); showSheet('insp'); }
+}
+function selectAsmPart(id, i) {
+  S.asmSel = { id, i }; S.sel = null; S.selBody = null; S.pick = null;
+  const a = S.project.assets[id], nm = a && a.parts[i] ? a.parts[i].name.toLowerCase() : '';
+  if (S.asmFilter && !nm.includes(S.asmFilter.toLowerCase())) S.asmFilter = '';
+  syncAssemblies(false); refreshSel(); showSheet('layers'); blip(740);
+  const row = document.querySelector(`#p-layers .asmrow[data-asm="${id}"][data-part="${i}"]`);
+  if (row) { row.scrollIntoView({ block: 'center' }); row.focus({ preventScroll: true }); }
 }
 function setMode(m) {
   S.mode = m; S.measure = []; S.pick = null; view.setMarks([]);
@@ -609,6 +692,7 @@ function showSheet(name) {
     $('#left').classList.toggle('show', showLeft);
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
+  const lf = $('#left'); view.setInset(mobile && showLeft && lf ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
   document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
 }
 
@@ -675,6 +759,10 @@ function saveSettings() {
 
 // ───────────────────────── export / import ─────────────────────────
 async function download(blob, name) {
+  if (nativePlatform()) { // inside the iOS / iPadOS / Android app: no <a download> in a web view, so the share sheet (Save to Files, Drive, AirDrop…)
+    try { await saveNative(blob, name); return say('Shared ' + name); }
+    catch (e) { return say(e && e.cancelled ? 'Cancelled.' : '✕ Could not save ' + name + ': ' + (e && e.message || e)); }
+  }
   let dl = null;
   try { dl = window.claude ? await window.claude.use('downloads') : null; } catch (_) {}
   if (dl) {
@@ -705,12 +793,30 @@ function doExport(kind, body) {
 }
 async function doImportAssembly(file) {
   if (!file) return;
+  // A board starts its own design. The untouched starter (nothing edited yet) or an empty project is replaced silently; anything else asks first.
+  const starter = !S.undo.length || (!S.project.features.length && !Object.keys(S.project.assets || {}).length);
+  if (!starter && !(await confirmReplace('Import PCB assembly', [`The current design "${S.project.name || 'Untitled'}" is replaced by a new one built around ${file.name}`, 'Undo brings it back']))) return;
   say('Reading ' + file.name + '…');
   try {
-    const a = await importAssembly(file, '');
-    const id = 'asm' + Date.now().toString(36);
-    const np = clone(S.project); np.assets[id] = a;
-    commit(np); say(`Read ${a.name}: ${a.parts.length} solids. Tag them in Layers, then generate keep-outs.`); showSheet('layers');
+    const re = S.asmReplace && S.project.assets[S.asmReplace]; S.asmReplace = null;
+    const id = re ? Object.keys(S.project.assets).find((k) => S.project.assets[k] === re) : 'asm' + Date.now().toString(36);
+    const a = await importAssembly(file, '', id);
+    let np;
+    if (re) {
+      // re-import for the preview: the same solids keep their tags and the orientation
+      if (re.parts.length === a.parts.length && re.parts.every((p, i) => p.name === a.parts[i].name)) { a.parts.forEach((p, i) => { p.tag = re.parts[i].tag || ''; }); if (re.orient) a.orient = re.orient; }
+      else say('The solids differ from the ones tagged before; tags start over.');
+      np = clone(S.project); np.assets[id] = a;
+    } else {
+      // first sight: guess the orientation, the board, the parts that matter and an original case, so the first picture is already readable
+      a.orient = guessOrient(a); const g = guessTags(a); a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
+      np = emptyProject(); np.name = a.name.slice(0, 40) || 'Board'; np.assets[id] = a; a.guess = { board: g.board >= 0, components: g.components, cases: g.cases };
+    }
+    delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+    commit(np);
+    const g = a.guess;
+    say(g ? `Read ${a.name}: ${a.parts.length} solids. ${g.board ? 'Found the board' : 'No board found'}${g.components ? `, ${g.components} parts that matter` : ''}${g.cases ? ' and the case it came in' : ''}. ${g.cases ? 'Ask for a more compact enclosure, or press redesign.' : 'Ask for an enclosure, or press design.'}` : `Read ${a.name}: ${a.parts.length} solids.`);
+    showSheet('layers');
   } catch (e) { say(String(e.message || e)); }
 }
 async function doImport(file) {
@@ -753,7 +859,7 @@ async function sendPrompt() {
   try {
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
-      selection: { selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
+      selection: { focus: focusForAI(S.focus), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
       tryApply: (ops) => {
         const r = applyOps(S.project, ops);
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
@@ -769,13 +875,15 @@ async function sendPrompt() {
     S.chat = S.chat.slice(-8);
     if (out.res.log.length) { commit(out.res.project); blip(980); }
     const undoBtn = out.res.log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null;
-    say(out.plan.explanation || 'Done.', h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
+    const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
+    say((out.plan.explanation || 'Done.') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+    if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
   } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
   S.busy = false; document.body.classList.remove('thinking');
 }
 
-function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
+function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
 
 // ───────────────────────── boot ─────────────────────────
 async function boot() {
@@ -798,6 +906,7 @@ async function boot() {
   $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
+  $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
@@ -835,7 +944,7 @@ async function boot() {
   document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.onclick = () => { const was = b.classList.contains('on'); showSheet(was ? 'none' : b.dataset.sec); blip(740); });
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
     chrome = mountChrome(chromeEnv); view.emitCamera();
   };
   addEventListener('keydown', (e) => {
@@ -886,17 +995,21 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  analyzeUi = mountAnalyze({ h, $, S, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+  analyzeUi = mountAnalyze({ openAnalysis, h, $, S, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
 
   setTheme(S.theme);
   loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
-    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say }) });
+    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
+      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
+      reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
+  askFocus = mountAskFocus({ S, $, say, blip });
   mountChromeNow();
+  viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
-  window.__af = { analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
-  document.body.classList.add('ready');
+  window.__af = { viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

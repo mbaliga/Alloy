@@ -1,0 +1,12 @@
+{
+  "appId": "com.asoc.alloyforge",
+  "appName": "Alloy Forge",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "ios": { "contentInset": "never", "scrollEnabled": false, "backgroundColor": "#0e1215" },
+  "android": { "backgroundColor": "#0e1215", "allowMixedContent": false, "webContentsDebuggingEnabled": false },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 0, "backgroundColor": "#0e1215", "showSpinner": false },
+    "StatusBar": { "style": "DARK", "overlaysWebView": true, "backgroundColor": "#0e1215" }
+  }
+}

@@ -139,13 +139,16 @@ export function createLayersPanel(env) {
     if (S.multi.size > 1) lhd.append(h('span', { class: 'bulk' }, h('span', {}, `${S.multi.size} selected`),
       act('', 'eye-off', 'Hide / show selected', 'hide', () => env.bulk('hide')), act('', 'lock', 'Lock / unlock selected', 'lock', () => env.bulk('lock')), act('', 'trash-2', 'Delete selected', 'del', () => env.bulk('del')), act('', 'x', 'Clear selection', 'deselect', () => { S.multi = new Set(); render(); })));
     box.append(lhd, it);
+    // task first: a board with no enclosure yet puts its design controls on top, the (empty) layer tree below
+    const asmFirst = env.renderPcb && Object.values(P.assets || {}).some((a) => a && a.kind === 'assembly') && !P.features.some((f) => f.type === 'enclosure');
+    if (asmFirst) env.renderPcb(box);
     const tree = buildLayerTree(P, R);
     for (const g of tree) {
       box.append(groupRow(g));
       if (!S.collapsed.has(g.key)) g.features.forEach((f) => box.append(featRow(f, g)));
     }
-    if (!tree.length) box.append(h('div', { class: 'empty' }, 'No bodies or steps yet. Use Add.'));
-    if (env.renderPcb) env.renderPcb(box);
+    if (!tree.length && !asmFirst) box.append(h('div', { class: 'empty' }, 'No bodies or steps yet. Use Add.'));
+    if (env.renderPcb && !asmFirst) env.renderPcb(box);
   }
   return { render };
 }

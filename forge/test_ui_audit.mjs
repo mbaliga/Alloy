@@ -50,8 +50,10 @@ const face = (p) => p.textContent('#vf-name');
   assert.match(await page.textContent('#impdlg'), /STEP, STL or OBJ/); assert.ok(await page.isVisible('#impasm'), 'PCB assembly is an option inside the import sheet'); await page.click('#impclose');
   assert.equal(await page.$eval('#theme', (e) => e.getBoundingClientRect().height >= 32), true);
   assert.equal(await page.$eval('#undo', (e) => e.getBoundingClientRect().width >= 36), true);
-  // wide screens show labels beside icons
-  assert.equal(await page.$eval('#exp .lb', (e) => getComputedStyle(e).display !== 'none'), true, 'labels at >=1280');
+  // the header group and the tool bar are icons only; Show labels (Settings) brings the words back
+  const lbVisible = () => page.$eval('#exp .lb', (e) => getComputedStyle(e).display !== 'none');
+  assert.equal(await lbVisible(), false, 'icons only by default');
+  await page.evaluate(() => document.body.classList.add('labels')); assert.equal(await lbVisible(), true, 'labels with Show labels'); await page.evaluate(() => document.body.classList.remove('labels'));
 
   // Layers: one panel, bodies as groups, features nested, * steps in their own group, refs marked
   assert.equal(await page.locator('[data-pane=objects], [data-pane=tree]').count(), 0, 'the Objects and Features tabs are gone');
@@ -129,33 +131,39 @@ const face = (p) => p.textContent('#vf-name');
   await page.keyboard.press('f');
   await page.mouse.move(720, 450); await page.mouse.down(); await page.mouse.move(820, 500, { steps: 8 }); await page.mouse.up();
   assert.equal(await face(page), 'Custom', 'orbiting away reads Custom');
-  // projection: a two-state segmented toggle that keeps the view framed
-  assert.equal(await page.getAttribute('#proj-persp', 'aria-pressed'), 'true');
-  await page.click('#ortho'); assert.equal(await page.getAttribute('#ortho', 'aria-pressed'), 'true'); assert.equal(await page.getAttribute('#proj-persp', 'aria-pressed'), 'false');
+  // projection: one Hyle toggle in the rail (on = orthographic) that keeps the view framed
+  assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'false');
+  await page.click('#ortho'); assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'true');
   assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), true);
-  await page.click('#proj-persp'); assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), false);
+  await page.click('#ortho'); assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), false);
   await page.keyboard.press('p'); assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), true); await page.keyboard.press('p');
   // section: an on-state, inline axis and offset
   assert.ok(await page.isHidden('#secctl')); await page.click('#sec-btn'); assert.ok(await page.isVisible('#secctl')); assert.equal(await page.getAttribute('#sec-btn', 'aria-checked'), 'true');
   await page.click('#secctl [data-axis=x]'); assert.match(await page.textContent('#sec-val'), /^X /);
   await page.fill('#sec-pos', '0').catch(() => {}); await page.click('#sec-btn'); assert.ok(await page.isHidden('#secctl'));
-  // dock groups
-  for (const g of ['Modes', 'Transform', 'View', 'Display']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
-  assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 6);
+  // the tool bar (icons only: Select, Pick, Measure, Move, Rotate, Add) and the view rail on the right
+  for (const g of ['Modes', 'Transform', 'Add']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
+  assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 5); assert.ok(await page.isVisible('#addwrap'));
+  const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, cx: (r.top + r.bottom) / 2, h: innerHeight, w: r.width, hh: r.height }; });
+  assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the rail is a vertical strip at the right edge: ' + JSON.stringify(rail)); assert.ok(Math.abs(rail.cx - rail.h / 2) < 6, 'and centred');
+  for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'theme', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
+  assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#rail')), true, 'Snap is in the rail');
+  for (const id of ['analyze', 'exp', 'imp', 'gear']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
+  const order = await page.$$eval('#analyze, #exp, #imp, #gear', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['analyze', 'exp', 'imp', 'gear'], 'Analyze, Export, Import, then Settings');
 
-  // toggles: the Hyle cap switch for page-level toggles, role=switch, Space and Enter, as tall as a field
+  // toggles: the Hyle disc under its icon, role=switch, Space and Enter; the pill changes shape, not only the colour
   assert.equal(await page.getAttribute('#edges', 'role'), 'switch'); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true');
-  const capD = () => page.$eval('#edges .cap-svg path:nth-of-type(1)', (e) => e.getAttribute('d'));
-  const d0 = await capD(); await page.click('#edges'); await page.waitForTimeout(260);
-  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.notEqual(await capD(), d0, 'the cap morphs'); assert.equal(await page.evaluate(() => window.__af.S.project && document.querySelector('#edges').checked), false);
-  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await capD(), d0, 'back to the on shape');
+  assert.ok(await page.$eval('#edges', (e) => e.classList.contains('itog') && !!e.querySelector('svg.ic') && !!e.querySelector('.disc .pill')), 'icon and disc');
+  const pillW = () => page.$eval('#edges .pill', (e) => Math.round(e.getBoundingClientRect().width));
+  const w1 = await pillW(); await page.click('#edges'); await page.waitForTimeout(260);
+  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.ok(w1 > (await pillW()) + 5, 'the pill is long when on and a dot when off'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
+  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await pillW(), w1, 'back to the long pill');
   await page.keyboard.press('Enter'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); await page.keyboard.press('Enter'); await page.waitForTimeout(260);
-  assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a cap toggle that starts on');
+  assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a Hyle toggle that starts on');
   await page.click('[data-gz=snap]'); assert.equal(await page.evaluate(() => window.__af.S.snap), false); await page.click('[data-gz=snap]');
   await page.click('#sec-btn'); assert.equal(await page.getAttribute('#sec-btn', 'aria-checked'), 'true'); await page.click('#sec-btn'); await page.waitForTimeout(260);
   await page.click('#gear'); await page.waitForSelector('#settings[open]');
-  const hts = await page.evaluate(() => [document.querySelector('#s-sound .cap').getBoundingClientRect().height, document.querySelector('#s-model').getBoundingClientRect().height]);
-  assert.ok(Math.abs(hts[0] - hts[1]) <= 1.5, 'the cap is as tall as an input field: ' + hts);
+  assert.ok(await page.$eval('#s-sound', (e) => e.classList.contains('dtog') && e.getAttribute('role') === 'switch'), 'menu sounds is a Hyle disc toggle with its label');
   assert.equal(await page.getAttribute('#s-remember', 'role'), 'switch'); assert.ok(await page.$eval('#s-remember', (e) => e.classList.contains('dtog')), 'a disc toggle beside the key field');
   await page.click('#s-remember'); assert.equal(await page.$eval('#s-remember', (e) => e.checked), true); await page.click('#s-remember');
   await page.click('#s-labels'); await page.waitForTimeout(250); assert.ok(await page.$eval('body', (b) => b.classList.contains('labels')) === false, 'labels apply on Done'); await page.click('#s-labels');
@@ -213,7 +221,7 @@ const face = (p) => p.textContent('#vf-name');
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
   for (const sel of ['header button, header select', '#dock button', '#tabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#proj-persp', '#sec-btn', '#edges', '#layers-btn', '[data-mode=orbit]', '[data-gz=rotate]', '#tabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '[data-mode=orbit]', '[data-gz=rotate]', '#tabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
   const tabs = await page.$$eval('#tabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.trim())); assert.deepEqual(tabs, ['Layers', 'Params', 'Check', 'Loop', 'Inspect', 'More']);
   assert.equal((await inView('#tabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#tabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
@@ -230,14 +238,14 @@ const face = (p) => p.textContent('#vf-name');
   await shot(page, 'phone_layers');
   await page.tap('#tabs button[data-sec=layers]');
   // header overflow and More
-  await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'imp', 'exp', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id);
+  await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'analyze', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
   await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');
   // views: the split button works by touch
-  await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
+  await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#view-chev', { state: 'visible' }); for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id + ' is in the more panel'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
   const pr = await page.$eval('#viewpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }); assert.ok(pr[0] >= 0 && pr[1] <= W, 'the view popover fits the screen'); await shot(page, 'phone_viewpop');
   await page.tap('#viewpop .vitem[data-view=right]'); assert.equal(await face(page), 'Right');
-  await page.tap('#vp canvas', { position: { x: 100, y: 120 } });
+  await page.tap('#vp canvas', { position: { x: 30, y: 600 } });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'still no sideways scroll');
   await ctx.close();
 }

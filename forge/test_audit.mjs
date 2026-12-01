@@ -9,7 +9,6 @@ import { describeChange } from './src/describe.js';
 import { SHORTCUTS, tipText, fmtKeys } from './src/shortcuts.js';
 import { parseOBJ } from './src/io.js';
 import { ICONS } from './src/icons.js';
-import { morph, CAP_SHAPES, CAP_ON } from './src/toggles.js';
 
 test('quick-cycle walks Iso, Top, Front, Right, Iso; Custom restarts at Iso', () => {
   let v = 'iso'; const seen = [v]; for (let i = 0; i < 4; i++) seen.push((v = nextView(v)));
@@ -126,13 +125,14 @@ test('every category colour is a distinct token and none equals another category
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['Colour coding', '--c-cut', '--c-ref', '--c-xf', '--c-all', '--v-ok', 'never by hue alone']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 
-test('cap toggle morph: off and on shapes are the canonical Hyle vertices, halfway is the mean, 180 ms default', () => {
-  const off = morph(CAP_SHAPES.cap, 0), on = morph(CAP_SHAPES.cap, 1), mid = morph(CAP_SHAPES.cap, 0.5);
-  assert.ok(off.startsWith('M316.018 199.018C316.008 176.919')); assert.ok(on.startsWith('M652.844 188.522C657.574 171.096'));
-  assert.ok(off.endsWith('Z') && on.endsWith('Z') && !morph(CAP_SHAPES.hook, 0, true).endsWith('Z'));
-  assert.ok(mid.startsWith('M484.431 193.77')); // mean of the two start vertices
-  assert.equal(CAP_ON.top, '#5bbf7a');
-  assert.match(fs.readFileSync('src/toggles.js', 'utf8'), /opts\.duration \?\? 180/);
+test('Hyle toggles: the disc under its icon (rail) and the disc beside a label (settings); the old # and * cap switch is gone', () => {
+  const src = fs.readFileSync('src/toggles.js', 'utf8'), html = fs.readFileSync('index.src.html', 'utf8');
+  assert.match(src, /export function iconToggle/); assert.match(src, /export function discToggle/); assert.doesNotMatch(src, /capToggle|CAP_SHAPES|capSvg/);
+  assert.doesNotMatch(html, /data-captoggle|\.cap-svg|\.ctog/, 'no cap switch markup or styles');
+  // state is shape as well as colour: the pill is long when on and a dot when off
+  assert.match(html, /\.itog\.on \.pill\{[^}]*width:16px/); assert.match(html, /\.itog \.pill\{[^}]*width:7px;height:7px/);
+  assert.match(html, /\.itog\.on \.disc\{background:var\(--on-green\)/);
+  const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['icon toggle', 'view rail', 'disc']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 test('no window.confirm, alert or prompt anywhere in the app source', () => {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]));
