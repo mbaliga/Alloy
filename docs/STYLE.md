@@ -27,7 +27,8 @@ New UI work in any Alloy product is checked against this file. The current Forge
 ## Layout (Forge)
 
 - **Header, right:** undo and redo, New and Template, then the group Analyze, Export, Import, then Settings. Icons only on desktop (Settings > Show labels brings the words back); on a phone New, Template, Analyze, Export and Import live behind the "…" menu, Settings stays.
-- **Tool bar, bottom centre, icons only:** Select, Pick, Measure, Move, Rotate, and Add (the one accent-filled icon). The prompt sits under it.
+- **Panel tabs, icons only, one row:** Layers, Params, Check, Loop, Analyze (and Extensions when installed), each with a tooltip and an accessible name.
+- **Tool bar and prompt, bottom centre, one row:** the tool bar (icons only: Select, Pick, Measure, Move, Rotate, and Add, the one accent-filled icon) with the prompt beside it. The sparkle opens the prompt as a full panel above the tool bar, with **Pick** (click a part in the view) and **Select** (what is selected) to focus the request on one body, step or imported part; the focus is shown as a chip, sent to the model, and is guidance, never a lock. On a phone the prompt sits under the tool bar.
 - **View rail, right edge, vertical and centred:** the current view (click cycles; the chevron opens all views, Fit and the view cube), Fit all, then the icon toggles (Orthographic, Snap, Edges, Section; the Section axis and offset fly out to its left), Overlays, then Theme and the kernel state (Mesh or B-rep, with its status words to the left while there is something to say). Other floating panels (Inspector, legend, stats) step left of the rail.
 - Phone: the rail is a slim strip at the right edge, sheets cover it, targets stay 44 px.
 
