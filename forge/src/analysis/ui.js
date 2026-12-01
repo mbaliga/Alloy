@@ -198,7 +198,7 @@ export function mountAnalyze(env) {
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
     wrap.append(h('div', { class: 'facts' }, r.summary.map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : '' }, h('span', {}, s.metric.replace(/_/g, ' ')), h('b', {}, `${+s.value.toPrecision(5)} ${s.unit || ''}`.trim())))));
-    for (const w of r.warnings) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    for (const w of [...new Set(r.warnings)]) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     if (r.fields.length) {
       wrap.append(h('div', { class: 'sub' }, 'Fields'));
       for (const f of r.fields) {

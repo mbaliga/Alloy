@@ -58,7 +58,7 @@ await page.selectOption('#p-analyze select[aria-label="Analysis"]', `${MASS}/mas
 await page.click('#an-run');
 await page.waitForSelector('#an-result', { timeout: 60000 });
 assert.match(await page.textContent('#an-validity'), /validated/);
-assert.match(await page.textContent('#an-result'), /total_mass/);
+assert.match(await page.textContent('#an-result'), /total mass/);
 assert.ok(await page.evaluate(() => Object.keys(window.__af.S.project).includes('analysis') && !JSON.stringify(window.__af.S.project).includes('inputsHash')), 'results are not saved in the document');
 
 // surface field: legend with unit and slider-free gradient, probe reads a value
@@ -92,7 +92,7 @@ await page.click('#t-an'); await page.selectOption('#p-analyze select[aria-label
 await page.fill('#heat-w', '1.5'); await page.click('#heat-add');
 await page.click('#an-run'); await page.waitForSelector('#an-validity', { timeout: 60000 });
 assert.match(await page.textContent('#an-validity'), /estimate/);
-assert.match(await page.textContent('#an-result'), /internal_air_temp/); assert.match(await page.textContent('#an-result'), /°C/);
+assert.match(await page.textContent('#an-result'), /internal air temp/); assert.match(await page.textContent('#an-result'), /°C/);
 assert.ok(await page.$('#an-result .errbox.warn[data-warning]'), 'assumptions are shown as warnings');
 await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /°C/);
 

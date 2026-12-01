@@ -251,7 +251,7 @@ async function openAnalysis(kind, { run = false } = {}) {
     }
     const m = registry.get(ext).manifest;
     if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
-    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); blip(900); say('');
+    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
   } catch (e) { say('✕ ' + String(e.message || e)); }
 }
