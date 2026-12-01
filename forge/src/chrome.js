@@ -129,10 +129,23 @@ export function mountChrome(env) {
   $('#kbclose').onclick = () => $('#kbdlg').close();
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
-  const ask = $('#ask'), send = $('#send');
-  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, 110) + 'px'; };
+  const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
+  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') ? 240 : 110) + 'px'; };
   ask.addEventListener('input', sync);
-  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); } });
+  ask.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); }
+    else if (e.key === 'Escape' && bar.classList.contains('open')) { e.preventDefault(); setOpen(false); }
+  });
+  // The sparkle opens the prompt as a full panel above the tool bar: a roomy box, and Pick / Select to focus the request on one part.
+  const setOpen = (on) => {
+    bar.classList.toggle('open', on); $('#barrow').classList.toggle('askopen', on); $('#pfocus').hidden = !on; spark.setAttribute('aria-expanded', String(on)); ask.rows = on ? 4 : 1;
+    setTip(spark, on ? 'Collapse the prompt' : 'Ask Forge: open the full panel');
+    if (on) { env.askFocus && env.askFocus.onOpen(); ask.focus(); } else env.askFocus && env.askFocus.onClose();
+    sync();
+  };
+  spark.onclick = () => { setOpen(!bar.classList.contains('open')); blip(740); };
+  $('#pclose').onclick = () => { setOpen(false); blip(400); };
+  env.openAsk = () => { if (!bar.classList.contains('open')) setOpen(true); else ask.focus(); };
   env.syncPrompt = sync; sync();
 
   // ── phone: More menu

@@ -495,6 +495,50 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .ib.ichip:disabled{opacity:.35}
 body:not(.labels) .ib.ichip .lb{display:none}
 body.labels .ib.ichip{width:auto;padding:0 10px}
+
+/* ───── panel tabs (icons only), params rows that wrap on narrow or touch screens, the bottom bar with the prompt beside the tools ───── */
+.ptabs{display:flex;flex-wrap:nowrap;gap:2px;margin:0 0 10px;padding:3px;border-radius:16px;background:var(--glass2)}
+.ptabs button{flex:1 1 0;min-width:0;justify-content:center;height:var(--hit);min-height:36px;padding:0;border-radius:13px;color:var(--dim)}
+.ptabs button .lb{display:none!important}
+.ptabs button.on{background:var(--glass);color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent)}
+.prow{flex-wrap:wrap;row-gap:2px}
+.prow .pe{flex:1 1 130px;min-width:130px}
+.prow .pv{margin-left:auto}
+.prow.add .pn-in{flex:0 0 96px}
+@media(pointer:coarse){.prow .pn{width:96px}}
+/* bottom: tool bar and prompt on one row; the sparkle opens the prompt as a full panel above */
+#bottom>#barrow{width:min(1000px,100%)}
+#barrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;pointer-events:none}
+#barrow>*{pointer-events:auto}
+#barrow #dock{flex:none;width:auto}
+#barrow .brk{display:none;flex:0 0 100%;height:0;order:-1}
+#barrow.askopen .brk{display:block}
+#promptbar{display:flex;flex-direction:column;align-items:stretch;flex:1 1 300px;min-width:260px;max-width:440px;padding:4px 6px 4px 6px;border-radius:999px;gap:0}
+.ask-row{display:flex;align-items:center;gap:6px}
+.ask-row #spark{flex:none;min-width:40px;height:40px;border-radius:50%;color:var(--acc)}
+.ask-row #ask{flex:1;min-width:0;padding:8px 2px}
+.pfocus{display:none;align-items:center;gap:4px;flex-wrap:wrap;padding:2px 2px 8px}
+#promptbar.open{flex:1 1 100%;order:-2;max-width:640px;border-radius:24px;padding:10px 12px 10px}
+#promptbar.open .pfocus{display:flex}
+#promptbar.open .ask-row{align-items:flex-end}
+#promptbar.open #ask{min-height:92px;max-height:240px;background:var(--glass2);border-radius:14px;padding:10px 12px}
+#promptbar.open #spark{color:var(--acc);background:var(--glass2)}
+.pfocus .ptitle{font-family:var(--mono);text-transform:uppercase;letter-spacing:.1em;font-size:10px;color:var(--dim);margin-right:6px}
+.pfocus .ib{min-width:36px;height:36px;border-radius:12px}
+.pfocus .ib[aria-pressed=true]{background:var(--acc);color:#0b1a14}body.light .pfocus .ib[aria-pressed=true]{color:#fff}
+.fchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border-radius:999px;background:var(--glass2);font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;max-width:240px}
+.fchip[hidden],.fhint[hidden]{display:none}
+.fchip .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--acc)}
+.fchip button{width:22px;height:22px;display:grid;place-items:center;border-radius:50%;color:var(--dim)}.fchip button:hover{color:var(--ink);background:var(--glass2)}
+.fhint{font-family:var(--mono);font-size:10.5px;color:var(--acc)}
+body.focuspick #vp canvas{cursor:crosshair}
+@media(max-width:899px){
+ #barrow{flex-direction:column;align-items:stretch;gap:6px}
+ #barrow #dock{align-self:stretch}
+ #promptbar{max-width:none;flex:none;min-width:0}
+ #promptbar.open{order:-1;max-width:none}
+ #barrow .brk{display:none!important}
+}
 </style>
 </head>
 <body>
@@ -544,7 +588,7 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
-  <div class="ptabs" role="tablist"><button data-pane="layers" data-ic="layers-2" data-lbl="Layers" data-ic-size="14"></button><button data-pane="params" data-ic="sliders-horizontal" data-lbl="Params" data-ic-size="14"></button><button data-pane="check" data-ic="circle-check" data-lbl="Check" data-ic-size="14"></button><button data-pane="loop" data-ic="repeat" data-lbl="Loop" data-ic-size="14"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-lbl="Ext" data-ic-size="14" hidden></button><button data-pane="analyze" id="t-an" data-ic="flask-conical" data-lbl="Analyze" data-ic-size="14"></button></div>
+  <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-pane="loop" data-ic="repeat" data-ic-size="18" data-tip="Loop: let the model iterate against the checks" role="tab"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button><button data-pane="analyze" id="t-an" data-ic="flask-conical" data-ic-size="18" data-tip="Analyze: heat, airflow, strength" role="tab"></button></div>
   <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div>
 </section>
 <section class="sec glass" id="inspsec"><h3>Inspector</h3><div id="insp"></div></section>
@@ -557,6 +601,7 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
 <div id="bottom">
   <div id="selbar" class="glass" hidden></div>
   <div id="reply" class="glass" hidden></div>
+  <div id="barrow">
   <div id="dock" class="glass" role="toolbar" aria-label="Tools">
     <div class="dg d-modes" role="group" aria-label="Modes">
       <button class="ib on" data-mode="orbit" data-ic="mouse-pointer-2" data-tip="Select" data-key="m-orbit" data-lbl="Select"></button>
@@ -571,7 +616,24 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
       <span class="btn-add" id="addwrap" title="Add a feature"><span data-ic="plus" data-ic-size="18"></span><span class="lb">Add</span><select id="addf" aria-label="Add a feature" title="Add a feature"><option value="">Add a feature</option></select></span>
     </div>
   </div>
-  <div id="promptbar" class="glass"><span id="spark" data-ic="sparkles" data-ic-size="16"></span><textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea><button id="send" data-ic="arrow-up" data-ic-size="18" data-tip="Send" disabled></button></div>
+  <div id="promptbar" class="glass">
+    <div class="pfocus" id="pfocus" hidden>
+      <span class="ptitle">Ask Forge</span>
+      <button class="ib" id="pf-pick" type="button" data-ic="crosshair" data-ic-size="18" data-tip="Pick: click a part in the view to focus the request on it" aria-pressed="false"></button>
+      <button class="ib" id="pf-sel" type="button" data-ic="mouse-pointer-2" data-ic-size="18" data-tip="Select: focus the request on what is selected"></button>
+      <span class="fchip" id="pf-chip" hidden><span class="fn" id="pf-name"></span><button type="button" id="pf-clear" data-ic="x" data-ic-size="12" data-tip="Clear the focus"></button></span>
+      <span class="fhint" id="pf-hint" hidden>Click a part in the view…</span>
+      <span class="sp"></span>
+      <button class="ib" id="pclose" type="button" data-ic="x" data-ic-size="18" data-tip="Close the panel"></button>
+    </div>
+    <div class="ask-row">
+      <button class="ib" id="spark" type="button" data-ic="sparkles" data-ic-size="18" data-tip="Ask Forge: open the full panel" aria-expanded="false"></button>
+      <textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea>
+      <button id="send" data-ic="arrow-up" data-ic-size="18" data-tip="Send" disabled></button>
+    </div>
+  </div>
+  <span class="brk" aria-hidden="true"></span>
+  </div>
 </div>
 <nav id="tabs" aria-label="Panels"><button data-sec="layers" data-ic="layers-2" data-lbl="Layers"></button><button data-sec="params" data-ic="sliders-horizontal" data-lbl="Params"></button><button data-sec="check" data-ic="circle-check" data-lbl="Check"></button><button data-sec="loop" data-ic="repeat" data-lbl="Loop"></button><button data-sec="insp" data-ic="scan-search" data-lbl="Inspect"></button><button id="n-more" data-ic="ellipsis" data-lbl="More" aria-haspopup="true"></button></nav>
 <div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="analyze" id="n-an"></button><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>

@@ -16,6 +16,7 @@ import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
+import { mountAskFocus, focusForAI } from './ask-focus.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -68,7 +69,7 @@ const S = {
   card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
-let wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
+let askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
@@ -112,7 +113,7 @@ function renderKState() {
 function applyResult(res) {
   if (S.result) S.result.dispose();
   S.result = res; if (analyzeUi) analyzeUi.invalidate();
-  syncAssemblies(false);
+  syncAssemblies(false); if (askFocus) askFocus.validate();
   const first = !S.fitted && (S.result.bodies.length || view.asmBox());
   view.setResult(S.result, meta());
   if (first) { view.fit(); S.fitted = true; }
@@ -217,7 +218,10 @@ function renderTop() {
   // the prompt says what to ask for at this point of the work
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
   const ask = $('#ask');
-  if (ask) ask.placeholder = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
+  if (ask) {
+    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
+    if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
+  }
 }
 
 function renderPanes() {
@@ -652,6 +656,7 @@ function addAtPick(type) {
 }
 
 function onPick(e) {
+  if (askFocus && askFocus.consume(e)) return; // Pick in the prompt panel: this click chooses what the request is about
   if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; view.setMarks(S.measure); renderPick(); blip(700); return; }
   if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
   // orbit mode: click selects a body, empty space clears; a part of an imported assembly selects its row in Layers
@@ -848,7 +853,7 @@ async function sendPrompt() {
   try {
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
-      selection: { selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
+      selection: { focus: focusForAI(S.focus), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
       tryApply: (ops) => {
         const r = applyOps(S.project, ops);
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
@@ -933,7 +938,7 @@ async function boot() {
   document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.onclick = () => { const was = b.classList.contains('on'); showSheet(was ? 'none' : b.dataset.sec); blip(740); });
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
     chrome = mountChrome(chromeEnv); view.emitCamera();
   };
   addEventListener('keydown', (e) => {
@@ -994,6 +999,7 @@ async function boot() {
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
+  askFocus = mountAskFocus({ S, $, say, blip });
   mountChromeNow();
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   window.__af = { openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
