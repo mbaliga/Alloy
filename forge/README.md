@@ -25,7 +25,7 @@ Forge is static files: `npm run build` writes everything to `dist/` (about 32 MB
 One Vercel project, pointed at this repo:
 
 - Root Directory: `forge`
-- Framework preset: Other (settings come from `forge/vercel.json`: `npm ci`, `npm run build`, output `dist`, cache and security headers)
+- Framework preset: Other (settings come from `forge/vercel.json`: `npm ci`, `npm run build`, output `dist`, cache and security headers). File names are not content-hashed, so every file is served `max-age=0, must-revalidate`: browsers revalidate with the ETag and get a 304 when nothing changed, and never mix a new page with an old script
 - Node.js: 20 or newer
 - Domain: `forge.asystemofcells.com`, a CNAME in Cloudflare to the target Vercel shows (DNS only, not proxied, so Vercel can issue the certificate)
 - Vercel Web Analytics: leave it off. Forge promises no telemetry.
