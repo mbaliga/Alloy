@@ -16,6 +16,8 @@ fs.mkdirSync('dist/occt', { recursive: true });
 for (const f of ['replicad_single.js', 'replicad_single.wasm']) fs.copyFileSync('node_modules/replicad-opencascadejs/dist/' + f, 'dist/occt/' + f);
 fs.copyFileSync('node_modules/replicad-opencascadejs/LICENSE', 'dist/occt/LICENSE.replicad-opencascadejs.txt');
 fs.copyFileSync('index.src.html', 'dist/index.html');
+// brand files (the Alloy wordmark, 32 px favicon, 192 and 512 px icons, 180 px apple-touch icon on the Forge ground) and the web app manifest
+for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'manifest.webmanifest']) fs.copyFileSync('brand/' + f, 'dist/' + f);
 // sample extension packages (own work, PolyForm Noncommercial) so Settings > Extensions can install them same-origin
 const { packDir } = await import('./tools/pack-ext.mjs');
 fs.mkdirSync('dist/ext-samples', { recursive: true });

@@ -254,11 +254,29 @@ export async function importAssembly(file, base = '') {
   return { kind: 'assembly', name: file.name.replace(/\.[^.]+$/, ''), tris: parts.reduce((a, p) => a + p.tris, 0), bbox: { min: mn, max: mx }, parts, stepB64: bytesToB64(new Uint8Array(buf)) };
 }
 
+// Wavefront OBJ: vertices and faces only (polygons are fanned into triangles; negative indices are relative). Units are taken as mm.
+export function parseOBJ(text) {
+  const pos = [], idx = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const t = line.trim();
+    if (t.startsWith('v ')) { const p = t.slice(2).trim().split(/\s+/).map(Number); if (p.length >= 3 && p.slice(0, 3).every(Number.isFinite)) pos.push(p[0], p[1], p[2]); }
+    else if (t.startsWith('f ')) {
+      const n = pos.length / 3;
+      const f = t.slice(2).trim().split(/\s+/).map((w) => { const i = parseInt(w.split('/')[0], 10); return i < 0 ? n + i : i - 1; });
+      if (f.length < 3 || f.some((i) => !(i >= 0 && i < n))) throw new Error('OBJ face refers to a missing vertex');
+      for (let k = 1; k < f.length - 1; k++) idx.push(f[0], f[k], f[k + 1]);
+    }
+  }
+  if (!idx.length) throw new Error('OBJ has no faces');
+  return { pos, idx };
+}
+
 export async function importFile(file, base = '') {
   const buf = await file.arrayBuffer();
   const ext = file.name.toLowerCase().split('.').pop();
   const nm = file.name.replace(/\.[^.]+$/, '');
   if (ext === 'stl') { const { pos, idx } = parseSTL(buf); return packAsset(nm, pos, idx); }
+  if (ext === 'obj') { const { pos, idx } = parseOBJ(new TextDecoder().decode(buf)); return packAsset(nm, pos, idx); }
   if (ext === 'stp' || ext === 'step') {
     const occt = await loadOcct(base);
     const r = occt.ReadStepFile(new Uint8Array(buf), { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 });
@@ -273,7 +291,7 @@ export async function importFile(file, base = '') {
     }
     return packAsset(nm, pos, idx);
   }
-  throw new Error('Supported imports: .stp .step .stl');
+  throw new Error('Supported imports: .stp .step .stl .obj');
 }
 
 // ───────────── minimal ZIP (store) so hosted pages can hand over .stp/.stl inside an allowed container ─────────────

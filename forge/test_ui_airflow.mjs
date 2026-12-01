@@ -35,7 +35,7 @@ const newPage = async (ctx) => {
   await page.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => setTimeout(() => raf(cb), 500); });
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-tree .row', { state: 'attached', timeout: 30000 }); return page;
+  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await newPage(ctx);
@@ -126,7 +126,7 @@ const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, h
 const pp = await newPage(pctx);
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="airflow.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${AF}"].on`); await pp.click('#extclose');
-await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${AF}/airflow`);
+await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${AF}/airflow`);
 await pp.evaluate(({ id }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu', max_seconds: 30, flow_throughs: 3, streamlines: 40 } }, { op: 'set_ambient', ambient: { airspeed_ms: 2 } }], { actor: 'user' }).project); }, { id: AF });
 await pp.waitForSelector('#an-run'); await pp.waitForFunction(() => window.__af.S.project.analysis.conditions.ambient.airspeed_ms === 2);
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways page scroll');
@@ -137,6 +137,7 @@ await pp.click('#an-run'); await pp.waitForSelector('#an-result', { timeout: 300
 const pt = await pp.textContent('#an-result'); assert.match(pt, /estimate/); assert.match(pt, /Lattice: [\d×]+ = [\d,]+ cells of/);
 await pp.waitForSelector('#legend:not([hidden])'); assert.match(await pp.textContent('#legend'), /m\/s/); assert.match(await pp.textContent('#legend'), /voxel [\d.]+ mm/);
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll with a result on screen');
+await pp.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
 await pp.tap('#layers-btn'); await pp.waitForSelector('#layersdlg[open]'); assert.match(await pp.textContent('#layersbody'), /speed/); assert.match(await pp.textContent('#layersbody'), /Airflow streamlines/i);
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll with the Layers sheet open');
 

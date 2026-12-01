@@ -1,0 +1,142 @@
+// Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
+// popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
+import { iconSvg } from './icons.js';
+import { SHORTCUTS, tipText, fmtKeys } from './shortcuts.js';
+import { VIEWS, nextView, viewLabel } from './viewnav.js';
+import { capToggle, discToggle } from './toggles.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+
+// Every [data-ic] gets its Lucide icon, every [data-lbl] a text label (shown beside the icon on wide screens or with "Show labels"),
+// every [data-tip] a title and aria-label naming the action and its shortcut.
+export function hydrate(root = document) {
+  root.querySelectorAll('[data-ic]').forEach((el) => { if (!el.querySelector(':scope > svg.ic')) el.insertAdjacentHTML('afterbegin', iconSvg(el.dataset.ic, +el.dataset.icSize || 18)); });
+  root.querySelectorAll('[data-lbl]').forEach((el) => { if (!el.querySelector(':scope > .lb')) { const sp = document.createElement('span'); sp.className = 'lb'; sp.textContent = el.dataset.lbl; el.append(sp); } });
+  root.querySelectorAll('[data-tip]').forEach((el) => setTip(el, el.dataset.tip, el.dataset.key));
+}
+export function setTip(el, text, keyId) { const t = tipText(text, keyId); el.title = t; el.setAttribute('aria-label', t); }
+export function setIcon(el, name, size = 18) { const old = el.querySelector(':scope > svg.ic'); const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); if (old) old.replaceWith(t.content.firstChild); else el.prepend(t.content.firstChild); }
+
+// Placeholders become Hyle toggles: [data-captoggle] the cap switch (page-level), [data-disctoggle] the disc (beside a field).
+// Every data-* attribute is carried over (data-gz, data-mode...) so existing hooks keep working.
+export function buildToggles(root = document) {
+  const node = (name, size) => { const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); return t.content.firstChild; };
+  root.querySelectorAll('[data-captoggle]').forEach((ph) => {
+    const d = ph.dataset, tip = tipText(d.tip || d.lbl || '', d.key);
+    const b = capToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 18) : null, label: d.lbl, tip, checked: d.on === '1', className: 'ib' + (d.showLabel ? ' show-lb' : '') });
+    for (const [k, v] of Object.entries(d)) if (!['captoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on', 'showLabel'].includes(k)) b.dataset[k] = v;
+    ph.replaceWith(b);
+  });
+  root.querySelectorAll('[data-disctoggle]').forEach((ph) => {
+    const d = ph.dataset, w = document.createElement('span'); w.className = 'dwrap';
+    const b = discToggle({ id: ph.id, label: d.lbl, tip: d.tip, negative: d.negative === '1', checked: d.on === '1' });
+    const l = document.createElement('span'); l.className = 'l'; l.textContent = d.lbl; w.append(b, l); ph.replaceWith(w);
+  });
+}
+// Popover helper: opens above/below an anchor, closes on outside click and Escape.
+const pops = new Set();
+export function closePops(except) { for (const p of pops) if (p !== except && !p.hidden) { p.hidden = true; p._anchor?.setAttribute('aria-expanded', 'false'); } }
+export function placePop(pop, anchor, where = 'above') {
+  if (pop.parentElement !== document.body) document.body.append(pop); pop._anchor = anchor; pops.add(pop); pop.hidden = false; anchor.setAttribute?.('aria-expanded', 'true');
+  const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(a.left + a.width / 2 - r.width / 2, innerWidth - r.width - 8)) + 'px';
+  pop.style.top = (where === 'above' ? Math.max(8, a.top - r.height - 8) : Math.min(innerHeight - r.height - 8, a.bottom + 8)) + 'px';
+  pop.style.right = 'auto'; pop.style.bottom = 'auto';
+}
+export const togglePop = (pop, anchor, where) => { if (!pop.hidden) { closePops(); return false; } closePops(pop); placePop(pop, anchor, where); return true; };
+
+export function mountChrome(env) {
+  const { S, view, h, blip, setMode, openKernel, store } = env;
+  hydrate();
+  addEventListener('click', (e) => { for (const p of pops) if (!p.hidden && !p.contains(e.target) && !p._anchor?.contains(e.target)) { p.hidden = true; p._anchor?.setAttribute?.('aria-expanded', 'false'); } if (!e.target.closest('#hsec,#hmore')) $('#hsec').classList.remove('open'); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); $('#hsec').classList.remove('open'); } });
+
+  // ── labels
+  const applyLabels = () => document.body.classList.toggle('labels', store.get('labels') === '1');
+  applyLabels();
+
+  // ── views: split button + popover with every standard view, Fit and a small view cube
+  const face = $('#view-face'), chev = $('#view-chev'), pop = $('#viewpop');
+  const ICON = Object.fromEntries(VIEWS.map((v) => [v.id, v.icon]));
+  const cube = h('div', { class: 'cube' }, ['front', 'back', 'right', 'left', 'top', 'bottom'].map((n) => h('button', { class: 'f-' + n, 'data-view': n, 'aria-label': viewLabel(n) + ' view', title: viewLabel(n), onclick: () => { env.setView(n); } }, n.slice(0, 3))));
+  pop.append(h('div', { class: 'vrow' },
+    h('div', { class: 'vgrid' }, VIEWS.map((v) => { const b = h('button', { class: 'vitem', 'data-view': v.id, title: `${v.label} view (${v.key})`, onclick: () => env.setView(v.id) }, h('kbd', {}, v.key)); b.prepend(...[(() => { const t = document.createElement('template'); t.innerHTML = iconSvg(v.icon, 16); return t.content.firstChild; })(), v.label]); return b; })),
+    h('div', { class: 'cubewrap' }, cube)),
+    h('div', { class: 'vfoot' }, (() => { const b = h('button', { class: 'vitem', id: 'v-fit', title: 'Fit all (F)', onclick: () => { view.fit(); blip(620); } }, 'Fit all', h('kbd', {}, 'F')); const t = document.createElement('template'); t.innerHTML = iconSvg('maximize', 16); b.prepend(t.content.firstChild); return b; })()));
+  S.viewName = 'iso';
+  env.onCamera = ({ name, az, el }) => {
+    S.viewName = name;
+    $('#vf-name').textContent = viewLabel(name);
+    setIcon($('#vf-ic'), ICON[name] || 'rotate-3d', 16);
+    const next = nextView(name);
+    face.title = `${viewLabel(name)} view. Click for ${viewLabel(next)} (Iso, Top, Front, Right).`;
+    face.setAttribute('aria-label', face.title);
+    face.dataset.view = name;
+    cube.style.transform = `rotateX(${-el}deg) rotateY(${-az}deg)`;
+    pop.querySelectorAll('[data-view]').forEach((b) => { if (b.dataset.view === name) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+  };
+  face.onclick = () => { env.setView(nextView(S.viewName)); };
+  chev.onclick = (e) => { e.stopPropagation(); togglePop(pop, chev, 'above'); blip(520, 0.03); };
+  pop.addEventListener('click', (e) => { if (e.target.closest('.vitem') || e.target.closest('.cube button')) { /* keep open so the cube can be explored; Esc or outside click closes */ } });
+  setIcon($('#vf-ic'), 'box', 16);
+
+  // ── projection: a two-state segmented toggle
+  const setProj = (ortho) => { view.setOrtho(ortho); $('#proj-persp').setAttribute('aria-pressed', String(!ortho)); $('#ortho').setAttribute('aria-pressed', String(ortho)); S.ortho = ortho; blip(620); };
+  $('#proj-persp').onclick = () => setProj(false); $('#ortho').onclick = () => setProj(true);
+  env.toggleProj = () => setProj(!S.ortho);
+
+  // ── section: on/off with an inline axis and offset
+  S.sec = { on: false, axis: 'z' };
+  const secBtn = $('#sec-btn'), secCtl = $('#secctl'), secPos = $('#sec-pos'), secVal = $('#sec-val');
+  const applySec = (reset) => {
+    secBtn.checked = S.sec.on; secCtl.hidden = !S.sec.on;
+    if (!S.sec.on) { view.setSection(null); return; }
+    const bb = view.getBounds(), i = 'xyz'.indexOf(S.sec.axis);
+    if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
+    secVal.textContent = `${S.sec.axis.toUpperCase()} ${(+secPos.value).toFixed(1)}`;
+    view.setSection(S.sec.axis, +secPos.value);
+  };
+  secBtn.addEventListener('click', () => { S.sec.on = secBtn.checked; applySec(true); blip(560); });
+  secCtl.querySelectorAll('[data-axis]').forEach((b) => b.onclick = () => { S.sec.axis = b.dataset.axis; secCtl.querySelectorAll('[data-axis]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); applySec(true); blip(560); });
+  secPos.oninput = () => applySec(false);
+  env.toggleSection = () => secBtn.click();
+
+  // ── header: phone overflow, template menu, kernel chip
+  $('#hmore').onclick = (e) => { e.stopPropagation(); const o = $('#hsec'); o.classList.toggle('open'); $('#hmore').setAttribute('aria-expanded', String(o.classList.contains('open'))); blip(520, 0.03); };
+  $('#hsec').addEventListener('click', (e) => { if (e.target.closest('button.ib') && !e.target.closest('#tmpl,#exp')) $('#hsec').classList.remove('open'); });
+  const tm = $('#tmplm'); tm.append(h('div', { class: 'mh' }, 'Templates'), h('button', { class: 'mi', 'data-tmpl': 'pi-zero-2w', onclick: () => { closePops(); env.template('pi-zero-2w'); } }, 'Raspberry Pi Zero 2 W enclosure'), h('button', { class: 'mi', 'data-tmpl': 'pcb-enclosure', onclick: () => { closePops(); env.template('pcb-enclosure'); } }, 'PCB enclosure'));
+  $('#tmpl').onclick = (e) => { e.stopPropagation(); togglePop(tm, $('#tmpl'), 'below'); };
+  $('#kchip').onclick = () => openKernel();
+
+  // ── import sheet
+  $('#imp').onclick = () => $('#impdlg').showModal();
+  $('#impclose').onclick = () => $('#impdlg').close();
+  $('#imp-model').onclick = () => { $('#impdlg').close(); env.pickFile('model'); };
+  $('#impasm').onclick = () => { $('#impdlg').close(); env.pickFile('assembly'); };
+  $('#imp-proj').onclick = () => { $('#impdlg').close(); env.pickFile('project'); };
+
+  // ── shortcut sheet
+  const kb = $('#kbbody'), groups = [...new Set(SHORTCUTS.map((s) => s.group))];
+  const col = [h('div', {}), h('div', {})];
+  groups.forEach((g, i) => col[i % 2].append(h('h3', {}, g), ...SHORTCUTS.filter((s) => s.group === g).map((s) => h('div', { class: 'krow' }, h('span', {}, s.label), h('kbd', {}, fmtKeys(s.keys))))));
+  kb.append(...col);
+  env.openShortcuts = () => { const d = $('#kbdlg'); if (!d.open) d.showModal(); };
+  $('#kbclose').onclick = () => $('#kbdlg').close();
+
+  // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
+  const ask = $('#ask'), send = $('#send');
+  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, 110) + 'px'; };
+  ask.addEventListener('input', sync);
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); } });
+  env.syncPrompt = sync; sync();
+
+  // ── phone: More menu
+  const more = $('#moremenu'), nm = $('#n-more');
+  const mi = (btn, icon, text) => { btn.textContent = ''; btn.insertAdjacentHTML('afterbegin', iconSvg(icon, 18)); btn.append(text); };
+  mi($('#n-an'), 'flask-conical', 'Analyze'); mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels');
+  nm.onclick = (e) => { e.stopPropagation(); togglePop(more, nm, 'above'); blip(740); };
+  $('#n-kernel').onclick = () => { closePops(); openKernel(); };
+  $('#n-labels').onclick = () => { store.set('labels', store.get('labels') === '1' ? '0' : '1'); applyLabels(); closePops(); };
+  more.addEventListener('click', (e) => { if (e.target.closest('[data-sec]')) closePops(); });
+  return { applyLabels, applySec, hydrate };
+}

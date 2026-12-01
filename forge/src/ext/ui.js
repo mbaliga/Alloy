@@ -11,6 +11,7 @@ import { createLayerStore, groupLayers, layerReadout } from './layers.js';
 const RUNNER_KEY = 'af.runner';
 const SAMPLES = [['Rib (plugin)', 'ext-samples/sample-rib.alloyext'], ['Height probe (extension)', 'ext-samples/sample-probe.alloyext'], ['Mass properties (analysis)', 'ext-samples/sample-mass.alloyext'], ['Thermal estimate (analysis)', 'ext-samples/thermal-estimate.alloyext'], ['Thermal 3D (analysis, GPU)', 'ext-samples/thermal-3d.alloyext'], ['Structural (analysis, GPU)', 'ext-samples/structural.alloyext'], ['Airflow (analysis, GPU)', 'ext-samples/airflow.alloyext'], ['Alloy Runner (analysis, remote)', 'ext-samples/runner.alloyext']];
 
+import { confirmDialog } from '../confirm.js';
 export function mountExtensions(env) {
   const { h, $, tip, S, registry, host, resolver, panes, view, say, blip, setExtension, rebuild, showSheet } = env;
   const overlays = new Map(), layers = env.layerStore || createLayerStore();
@@ -121,7 +122,7 @@ export function mountExtensions(env) {
 
   async function removePkg(pkg) {
     const id = pkg.manifest.id;
-    if (!confirm(`Remove "${pkg.manifest.name}" from this browser?\n\nProjects that use it keep its features, marked "needs ${pkg.manifest.name}", and skip them in builds. Installing it again restores them.`)) return;
+    if (!await confirmDialog({ title: 'Remove package', confirmLabel: 'Remove', lose: [`"${pkg.manifest.name}" (${pkg.manifest.id}) from this browser`], note: `Projects that use it keep its features, marked "needs ${pkg.manifest.name}", and skip them in builds. Installing it again restores them.` })) return;
     host.stop(id); panes.drop(id); clearOverlaysOf(id); resolver.clear();
     await registry.remove(id);
     blip(300); say(`${pkg.manifest.name} removed. Projects that used it keep their features.`);
@@ -151,7 +152,7 @@ export function mountExtensions(env) {
   function refreshTabs() {
     const has = paneList().length > 0;
     for (const id of ['t-ext', 'n-ext']) { const b = $('#' + id); if (b) b.hidden = !has; }
-    if (!has && S.pane === 'ext') S.pane = 'tree';
+    if (!has && S.pane === 'ext') S.pane = 'layers';
   }
 
   // ───────── overlays: legend + probe
@@ -193,7 +194,7 @@ export function mountExtensions(env) {
   const lyDlg = () => $('#layersdlg');
   function renderLayers() {
     const btn = $('#layers-btn'), all = [...overlays.values()];
-    if (btn) { const n = all.filter((o) => layers.isOn(o.key)).length; btn.textContent = all.length ? `Layers ${n}/${all.length}` : 'Layers'; btn.classList.toggle('on', lyDlg().open); }
+    if (btn) { const n = all.filter((o) => layers.isOn(o.key)).length; const c = btn.querySelector('.cnt'); if (c) c.textContent = all.length ? `${n}/${all.length}` : ''; const tt = all.length ? `Overlays ${n}/${all.length}: what analyses draw in the viewport (O)` : 'Overlays: what analyses draw in the viewport (O)'; btn.title = tt; btn.setAttribute('aria-label', tt); btn.classList.toggle('on', lyDlg().open); }
     const dlg = lyDlg(); if (!dlg.open) return;
     const body = $('#layersbody'), ids = all.map((o) => o.key), top = body.scrollTop; body.textContent = '';
     const [tb, tt] = tip('A layer is one thing an analysis or extension draws in the viewport. Switch it off to hide it, or lower its opacity to see the model through it. Solo shows only that layer; tap Solo again to bring the others back. The colour bar next to a name is the colour map for that layer: the numbers are in the readout below it. Your choices are remembered in this browser, not in the project, and they survive re-running an analysis.');

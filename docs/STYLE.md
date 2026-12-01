@@ -36,3 +36,34 @@ New UI work in any Alloy product is checked against this file. The current Forge
 
 - Products are named "Alloy Forge", "Alloy Slicer", "Alloy Draft". Wordmark: `ALLOY` in the accent plus the product name in the muted ink, monospace, letter-spaced.
 - White-label builds replace name, wordmark and theme tokens through `alloy.config.json`; nothing else in the UI hard-codes the brand.
+
+## Colour coding (Forge, one colour per category, never by hue alone)
+
+Every category has one token, defined for both themes in `forge/index.src.html` and checked by `forge/test_audit.mjs` (4.5:1 for tag text on the ground, 3:1 for marks on the worst-case glass over a lit model). A colour is always paired with an icon, a word, a shape or a line style, so it still reads in greyscale and for colour-blind users. The cut, reference and transform hues are chosen from different hue families (pink, cyan, violet, yellow-green) and also differ in luminance order and in icon.
+
+| Category | Token (dark / light) | Paired with |
+|---|---|---|
+| Body (identity) | the body's own colour, from the kernel palette or the colour field | always the body name; the same swatch on the layer row, the stats legend and the viewport mesh. It identifies, it never carries state |
+| Add (default step) | `--dim` | no tag; the nested row under its body |
+| Cut / subtract | `--c-cut` `#f08ac0` / `#a3266f` | scissors icon and the word CUT |
+| Reference | `--c-ref` `#35e0ff` / `#00667d` (Hyle provenance cloud) | eye icon, the word REF, the ghost drawn translucent in the viewport |
+| Transform and split | `--c-xf` `#a593ff` / `#5b3fd1` (Hyle accent) | move or split icon and the mode word |
+| All bodies | `--c-all` `#cfe46a` / `#566400` | layers icon, the word ALL, its own group |
+| Selected | `--acc` mint (`#8ff0c4` / `#0b7a58`) | the row fill and a lit icon |
+| State: locked | `--ink` on a filled lock | filled lock icon that stays visible (luminance, not hue) |
+| State: hidden / suppressed | `--dim`, strike-through | eye-off icon that stays visible |
+| State: warning | `--warn` `#ffb86b` / `#8f5200` | warning words and the triangle icon |
+| State: error | `--bad` `#ff7b7b` / `#b32626` | the `!` mark and the error text |
+| Analysis validity: validated | `--v-ok` `#5bbf7a` / `#1b7a43` | solid outline and a check mark |
+| Analysis validity: estimate | `--v-est` = `--warn` | dashed outline and an approx mark |
+| Analysis validity: experimental | `--v-exp` (grey) | dotted outline and a question mark; never decides a pass or fail |
+
+Toggles follow the Hyle rules: the **cap toggle** (slanted `#`/`*` cap, `forge/src/toggles.js`) is for page-level switches (Snap, Edges, Section, Show labels, Menu sounds); it morphs between its two shapes in 180 ms and turns green with a green glow when on. The **disc toggle** (flat disc, white pill) sits beside a field: green is on, grey is off at rest, red is off as a negative outcome; the pill is long when on and a dot when off. The cap is exactly as tall as an input field (`--field-h`).
+
+## Confirmations
+
+Destructive actions (delete step, delete body or layer group, New, template, open project, remove package, revert a loop result) open a styled dialog, never `window.confirm`. It names exactly what will be lost, puts focus on Cancel, closes on Esc, and has a danger-styled confirm button with an icon and a word. "Don't ask again this session" is offered for deletes only (undo exists), never for New, template or open project. The Delete key asks the same way.
+
+## Icons and Hyle
+
+One icon set: Lucide (ISC), inlined, 2 px stroke on a 24 px grid. Where Hyle ships a glyph (plus, check, close, chevron-down, layers, copy, sun, moon) Forge uses the Hyle one, drawn sharp (miter joins, flat caps). Hyle tokens in use: signal colours, provenance cloud cyan and accent violet for categories. The default palette stays Forge's mint and ground (see Surfaces); Hyle is applied through tokens, not as a swap.

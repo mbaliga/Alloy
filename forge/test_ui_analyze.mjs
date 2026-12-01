@@ -25,7 +25,7 @@ const errors = []; page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());
 const nets = []; page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
 await page.goto(url);
-await page.waitForSelector('#p-tree .row', { timeout: 30000 });
+await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 
 // the Analyze tab is hidden until an analysis is installed
 assert.equal(await page.isHidden('#t-an'), true);
@@ -103,11 +103,11 @@ await page.click('#mat-add'); await page.waitForSelector('[data-material="my-res
 // phone viewport: bottom sheet, no sideways scroll, big targets
 const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const pp = await pctx.newPage(); pp.on('pageerror', (e) => errors.push(e.message)); pp.on('dialog', (d) => d.accept());
-await pp.goto(url); await pp.waitForSelector('#p-tree .row', { state: 'attached', timeout: 30000 });
+await pp.goto(url); await pp.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-mass.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok');
 await pp.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await pp.click('#extclose');
-await pp.click('#n-an'); await pp.waitForSelector('#an-run');
+await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run');
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways page scroll');
 assert.equal(await pp.evaluate(() => { const l = document.querySelector('#left'); return l.scrollWidth <= l.clientWidth + 1; }), true, 'no sideways scroll in the sheet');
 const small = await pp.evaluate(() => [...document.querySelectorAll('#p-analyze button:not(.i), #p-analyze select')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 36).map((e) => e.outerHTML.slice(0, 90)));

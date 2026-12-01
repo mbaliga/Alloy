@@ -297,7 +297,7 @@ export function mountAnalyze(env) {
   }
 
   return {
-    render, refreshTabs() { for (const id of ['t-an', 'n-an']) { const b = env.$('#' + id); if (b) b.hidden = !list().length; } if (!list().length && S.pane === 'analyze') S.pane = 'tree'; },
+    render, refreshTabs() { for (const id of ['t-an', 'n-an']) { const b = env.$('#' + id); if (b) b.hidden = !list().length; } if (!list().length && S.pane === 'analyze') S.pane = 'layers'; },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
     invalidate() { if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); },
     state: st, run, cancel, requestConsent, refreshJobs,

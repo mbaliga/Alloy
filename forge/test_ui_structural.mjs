@@ -33,7 +33,7 @@ const newPage = async (ctx) => {
   await page.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => setTimeout(() => raf(cb), 500); });
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-tree .row', { state: 'attached', timeout: 30000 }); return page;
+  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await newPage(ctx);
@@ -138,7 +138,7 @@ const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, h
 const pp = await newPage(pctx);
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="structural.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${STR}"].on`); await pp.click('#extclose');
-await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${STR}/structural`);
+await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${STR}/structural`);
 const pbodies = await pp.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
 await pp.evaluate(({ id, bodies }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu', h_mm: 3 } },
   ...bodies.map((b, i) => ({ op: 'set_condition', list: 'mounts', item: { id: 'm' + i, kind: 'fixed', body: b, face: '-z' } })), { op: 'set_condition', list: 'loads', item: { id: 'l1', kind: 'acceleration', accel_ms2: 4903.3, direction: '+y' } }], { actor: 'user' }).project); }, { id: STR, bodies: pbodies });
@@ -152,6 +152,7 @@ const pt = await pp.textContent('#an-result'); assert.match(pt, /estimate/); ass
 await pp.waitForSelector('#legend:not([hidden])'); assert.match(await pp.textContent('#legend'), /MPa/); assert.match(await pp.textContent('#legend'), /voxel [\d.]+ mm/);
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll with a result on screen');
 // the phone grid budget for the GPU path is stated in the settings tip and checked in the core; the Layers sheet opens as a bottom sheet
+await pp.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
 await pp.tap('#layers-btn'); await pp.waitForSelector('#layersdlg[open]'); assert.match(await pp.textContent('#layersbody'), /von_mises/);
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll with the Layers sheet open');
 

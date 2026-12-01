@@ -28,7 +28,7 @@ await page.route('https://api.anthropic.com/**', (route) => {
 });
 await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })));
 await page.goto(url);
-await page.waitForSelector('#p-tree .row', { timeout: 20000 });
+await page.waitForSelector('#p-layers .row', { timeout: 20000 });
 await page.click('[data-pane=loop]');
 await page.waitForSelector('#p-loop .lgraph');
 await page.fill('#p-loop textarea', 'sturdy enclosure');
@@ -43,11 +43,11 @@ await page.click('#p-loop .approval .btn:has-text("Approve")');
 await page.waitForSelector('#p-loop .afterline:not([hidden])');
 assert.match(await page.textContent('#p-loop .lstate'), /SUCCEEDED VERIFIED/);
 if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
-await page.click('#p-loop .afterline .lnk:has-text("Undo")');
+await page.click('#p-loop .afterline .lnk:has-text("Undo")'); await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]');
 
 // variants: N=2 runs two loops in parallel (no approval prompt) and lists results to pick from
 calls = 1; // every reply is now the good one
-await page.click('#p-loop .afterline .lnk:has-text("Undo")').catch(() => {});
+await page.click('#p-loop .afterline .lnk:has-text("Undo")', { timeout: 3000 }).catch(() => {}); if (await page.$('dialog.confirm[open]')) await page.click('dialog.confirm [data-act=confirm]');
 await page.fill('#p-loop .lf:has-text("Variants") input', '2');
 await page.click('#p-loop .btn:has-text("Run loop")');
 await page.waitForSelector('#p-loop .variants .vh .btn', { timeout: 30000 });
@@ -59,7 +59,7 @@ assert.match(await page.textContent('#p-loop .afterline'), /Applied variant/);
 // ── OCCT kernel: New from template -> PCB enclosure builds in the worker (wasm loads on first use) -> scorecard panel
 assert.equal(await page.$eval('#kernel', (e) => e.value), 'manifold', 'Manifold stays the default kernel');
 assert.equal((await page.textContent('#kstate')).trim(), '', 'no kernel status until the OCCT kernel is used');
-await page.selectOption('#tmpl', 'pcb-enclosure');
+await page.click('#tmpl'); await page.click('#tmplm [data-tmpl="pcb-enclosure"]'); await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]');
 await page.waitForSelector('#p-check .crow', { timeout: 180000 });
 assert.equal(await page.$eval('#kernel', (e) => e.value), 'occt');
 assert.match(await page.textContent('#kstate'), /ready/);
@@ -80,15 +80,15 @@ assert.match(stepTxt, /ADVANCED_FACE/); assert.match(stepTxt, /CYLINDRICAL_SURFA
 // tagging an imported STEP assembly in the Objects pane -> keep-outs -> an enclosure feature on OCCT
 await page.evaluate(() => { const A = window.__af, np = JSON.parse(JSON.stringify(A.S.project)); np.features = np.features.filter((f) => f.type !== 'enclosure'); np.pcb = { name: '', board: null, components: [], cutouts: [], supports: [], keep: [] }; np.settings.kernel = 'manifold'; A.commit(np); });
 await page.waitForFunction(() => window.__af.S.project.settings.kernel === 'manifold' && window.__af.S.result && window.__af.S.result.kernel !== 'occt');
-await page.click('[data-pane=objects]');
+await page.click('[data-pane=layers]');
 const fc = page.waitForEvent('filechooser');
-await page.click('#impasm');
+await page.click('#imp'); await page.click('#impasm');
 await (await fc).setFiles(path.resolve('node_modules/occt-import-js/test/testfiles/cax-if/as1-tu-203.stp'));
-await page.waitForSelector('#p-objects select[data-part]', { timeout: 30000 });
-const nParts = await page.$$eval('#p-objects select[data-part]', (r) => r.length);
+await page.waitForSelector('#p-layers select[data-part]', { timeout: 30000 });
+const nParts = await page.$$eval('#p-layers select[data-part]', (r) => r.length);
 assert.ok(nParts >= 2, 'assembly solids are listed for tagging');
-await page.selectOption('#p-objects select[data-part="0"]', 'board');
-await page.selectOption('#p-objects select[data-part="1"]', 'component');
+await page.selectOption('#p-layers select[data-part="0"]', 'board');
+await page.selectOption('#p-layers select[data-part="1"]', 'component');
 await page.click('#gen-keepouts');
 await page.waitForFunction(() => window.__af.S.project.features.some((f) => f.type === 'enclosure') && window.__af.S.project.pcb.components.length >= 2);
 assert.equal(await page.$eval('#kernel', (e) => e.value), 'occt', 'generating keep-outs from a tagged assembly switches the document to OCCT');

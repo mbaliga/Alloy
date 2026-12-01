@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
 
 const THEMES = {
@@ -154,7 +155,9 @@ export function createView(el, cb) {
 
   function fogFor(dist) { const r = bounds.getSize(new THREE.Vector3()).length(); scene.fog.near = dist + r * 0.4; scene.fog.far = dist + r * 4 + 300; }
 
+  let framed = null; // the box last framed (Fit all = null), so switching projection keeps the same framing
   function fit(box) {
+    framed = box || null;
     const B = box ? new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max)) : bounds;
     const c = B.getCenter(new THREE.Vector3()), s = B.getSize(new THREE.Vector3());
     const r = Math.max(s.length() / 2, 10);
@@ -171,19 +174,42 @@ export function createView(el, cb) {
 
   function setView(name) {
     const c = bounds.getCenter(new THREE.Vector3());
-    const d = { iso: [0.5, -0.7, 0.55], top: [0, -0.0001, 1], front: [0, -1, 0], right: [1, 0, 0], back: [0, 1, 0], left: [-1, 0, 0] }[name] || [0.5, -0.7, 0.55];
-    controls.target.copy(c); cam.position.copy(c).add(new THREE.Vector3(...d).normalize().multiplyScalar(300)); fit();
+    const d = VIEW_DIRS[name] || VIEW_DIRS.iso;
+    controls.target.copy(c); cam.position.copy(c).add(new THREE.Vector3(...d).normalize().multiplyScalar(300)); fit(); emitCamera();
   }
+  // The view the camera is in now: a standard name, or 'custom' once the user orbits away.
+  function viewDir() { return cam.position.clone().sub(controls.target).toArray(); }
+  let lastName = null;
+  function emitCamera() {
+    const dir = viewDir(), name = classifyView(dir);
+    if (cb.onCamera) cb.onCamera({ name, ...dirAngles(dir), ortho: cam === ortho });
+    lastName = name;
+  }
+  controls.addEventListener('change', () => { if (cb.onCamera) emitCamera(); });
 
   function setOrtho(on) {
     const next = on ? ortho : persp;
     if (next === cam) return;
     next.position.copy(cam.position); next.quaternion.copy(cam.quaternion);
-    cam = next; controls.object = cam; gizmo.camera = cam; controls.update(); fit();
+    cam = next; controls.object = cam; gizmo.camera = cam; controls.update(); fit(framed); emitCamera();
   }
 
+  // The section plane, drawn as a faint mint sheet with an outline so the cut reads as a thing you can slide.
+  const secPlane = new THREE.Group(); secPlane.visible = false; scene.add(secPlane);
+  const secFill = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x8ff0c4, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+  const secEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x8ff0c4, transparent: true, opacity: 0.8 }));
+  secPlane.add(secFill, secEdge);
+  function placeSecPlane(axis, offset) {
+    const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3()), pad = 1.15;
+    secPlane.rotation.set(0, 0, 0);
+    if (axis === 'x') { secPlane.rotation.set(0, Math.PI / 2, 0); secPlane.position.set(offset, c.y, c.z); secPlane.scale.set(s.z * pad, s.y * pad, 1); }
+    else if (axis === 'y') { secPlane.rotation.set(Math.PI / 2, 0, 0); secPlane.position.set(c.x, offset, c.z); secPlane.scale.set(s.x * pad, s.z * pad, 1); }
+    else { secPlane.position.set(c.x, c.y, offset); secPlane.scale.set(s.x * pad, s.y * pad, 1); }
+  }
   function setSection(axis, offset) {
     clipOn = axis != null;
+    secPlane.visible = clipOn;
+    if (clipOn) { placeSecPlane(axis, offset); }
     if (clipOn) { clip.normal.set(axis === 'x' ? -1 : 0, axis === 'y' ? -1 : 0, axis === 'z' ? -1 : 0); clip.constant = offset; }
     modelGroup.traverse((o) => { if (o.material) { o.material.clippingPlanes = clipOn ? [clip] : []; o.material.needsUpdate = true; } });
   }
@@ -314,5 +340,5 @@ export function createView(el, cb) {
   setTheme('dark');
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); })();
 
-  return { setResult, setOverlays, probe, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

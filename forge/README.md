@@ -109,7 +109,7 @@ Tests: `npm test` runs the kernel tests, `test_loop.mjs`, `test_thermal.mjs` (th
 
 ## PCB enclosure (OCCT)
 
-*Template menu > PCB enclosure* opens an invented demo board with an `enclosure` feature. The feature is generated from the document's `pcb` block (document v3; v1/v2 files migrate on load):
+*Template menu > Raspberry Pi Zero 2 W enclosure* is the default sample: a real board (official mechanical drawing, assumptions in `templates/pi-zero-2w/SOURCE.md`) with port openings. *Template menu > PCB enclosure* opens an invented demo board with an `enclosure` feature. The feature is generated from the document's `pcb` block (document v3; v1/v2 files migrate on load):
 
 - `pcb.components[]`: keep-out boxes or cylinders with a clearance class, an `insert` side (`rear` slides in from the back, `bottom` passes through the floor), a cradle, an optional edge slot, a wall rule, and flags: `sensitive`/`emitter` (with a direction and beam radius), `exposed` contacts, a switch `paddle`.
 - `pcb.cutouts[]` (windows, harness channels), `pcb.supports[]` (ribs and blocks), `pcb.keep[]` (regions kept from an imported original solid).

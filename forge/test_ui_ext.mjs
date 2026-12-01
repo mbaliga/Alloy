@@ -27,7 +27,7 @@ page.on('dialog', (d) => d.accept());
 const nets = []; page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
 
 await page.goto(url);
-await page.waitForSelector('#p-tree .row', { timeout: 30000 });
+await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 const openExt = async () => { await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]'); };
 const closeExt = async () => { await page.click('#extclose'); };
 const installSample = async (file) => { await openExt(); await page.click(`button[data-sample="${file}"]`); await page.waitForSelector('#extconsent[open]'); };
@@ -64,17 +64,17 @@ assert.match(await page.textContent('#p-check .crow.fail:has-text("Ribs at least
 
 // ── 4. removal: the project keeps the feature, marked and skipped; reload; reinstall restores it
 await openExt();
-await page.click(`.xpkg[data-ext="${RIB}"] [data-act=remove]`);
+await page.click(`.xpkg[data-ext="${RIB}"] [data-act=remove]`); await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]');
 await page.waitForFunction((id) => !window.__af.ext.registry.get(id), RIB); await closeExt();
-await page.click('[data-pane=tree]');
-await page.waitForSelector('#p-tree .row .tag.cut:has-text("needs Sample: rib")');
+await page.click('[data-pane=layers]');
+await page.waitForSelector('#p-layers .row .tag.cut:has-text("needs Sample: rib")');
 assert.equal(await page.evaluate((id) => !!window.__af.S.project.features.find((f) => f.id === id), ribId), true, 'the feature is still in the document');
 assert.equal(await page.evaluate((id) => window.__af.S.result.status[id].skipped, ribId), true);
 assert.ok(await page.evaluate(() => window.__af.S.result.bodies.length > 0), 'the project still builds');
-await page.reload(); await page.waitForSelector('#p-tree .row .tag.cut:has-text("needs Sample: rib")', { timeout: 30000 });
+await page.reload(); await page.waitForSelector('#p-layers .row .tag.cut:has-text("needs Sample: rib")', { timeout: 30000 });
 await installSample('sample-rib.alloyext'); await page.click('#extc-ok'); await closeExt();
 await page.waitForFunction((id) => { const st = window.__af.S.result.status[id]; return st && st.ok && !st.skipped; }, ribId);
-assert.equal(await page.$$eval('#p-tree .row .tag.cut', (r) => r.filter((x) => /needs/.test(x.textContent)).length), 0, 'the "needs" mark is gone after reinstall');
+assert.equal(await page.$$eval('#p-layers .row .tag.cut', (r) => r.filter((x) => /needs/.test(x.textContent)).length), 0, 'the "needs" mark is gone after reinstall');
 
 // ── 5. a tampered package is refused with the reason
 const sample = new Uint8Array(fs.readFileSync(path.join(dist, 'ext-samples', 'sample-probe.alloyext')));
