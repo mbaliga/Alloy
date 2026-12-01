@@ -291,13 +291,19 @@ export function mountAnalyze(env) {
     if (target) box = target;
     if (!box) return;
     bar = null; box.textContent = '';
-    if (!list().length) { box.append(h('div', { class: 'empty' }, 'No analyses installed. Install one in Settings > Extensions.')); return; }
+    if (!list().length) {
+      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in: nothing is sent anywhere. Pick one to switch it on for this project.'),
+        h('div', { class: 'chips', id: 'an-builtin' }, ...[['thermal', 'Heat'], ['airflow', 'Airflow'], ['structural', 'Strength']].map(([k, t]) => h('button', { class: 'chip', 'data-an': k, onclick: () => env.openAnalysis && env.openAnalysis(k) }, t))));
+      return;
+    }
     box.append(analysisSection(), conditionsSection(), materialsSection());
     const cd = current(); if (cd && needsRemote(cd) && client && runnerUrl() && st.jobs === null && !st.jobsError && !st.jobsBusy) setTimeout(refreshJobs, 0);
   }
 
   return {
-    render, refreshTabs() { for (const id of ['t-an', 'n-an']) { const b = env.$('#' + id); if (b) b.hidden = !list().length; } if (!list().length && S.pane === 'analyze') S.pane = 'layers'; },
+    render, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
+    /** Select an analysis by package and item id (the Analyze pane's dropdown). */
+    select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
     invalidate() { if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); },
     state: st, run, cancel, requestConsent, refreshJobs,

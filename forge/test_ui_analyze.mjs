@@ -27,8 +27,9 @@ const nets = []; page.on('request', (r) => { const u = new URL(r.url()); if (u.o
 await page.goto(url);
 await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 
-// the Analyze tab is hidden until an analysis is installed
-assert.equal(await page.isHidden('#t-an'), true);
+// the Analyze tab is always there; with nothing installed the pane offers the built-in analyses
+assert.equal(await page.isVisible('#t-an'), true);
+await page.click('#t-an'); await page.waitForSelector('#an-builtin [data-an=thermal]'); await page.click('[data-pane=layers]');
 await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
 await page.click('button[data-sample="sample-mass.alloyext"]'); await page.waitForSelector('#extconsent[open]'); await page.click('#extc-ok');
 await page.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await page.click('#extclose');

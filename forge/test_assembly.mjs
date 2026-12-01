@@ -170,3 +170,59 @@ test('tag all like this: instance suffixes group, distinct names do not', () => 
   assert.throws(() => setTagMany(P, 'asm1', [9], 'board'), /no such part/);
   assert.equal(pcbFromTags(P, 'asm1', { addFeature: false }).components, 2);
 });
+
+// ---------------------------------------------------------------- design an enclosure around the assembly
+import { createSession } from './src/occt/session.js';
+import { applyOps, projectForAI, usesOcct } from './src/model.js';
+import { designEnclosure, guessOrient, guessTags, findBoard } from './src/assembly-design.js';
+
+test('design: the board is found, the file is turned y-up, parts over the board become components, tiny parts are left out', () => {
+  const a = read.asset;
+  assert.equal(findBoard(a.parts), 0);
+  const M = guessOrient(a);
+  const ob = orientBox(a.parts[0].bbox, M);
+  assert.ok(ob.max[1] - ob.min[1] < 2 && ob.max[0] - ob.min[0] >= ob.max[2] - ob.min[2], 'board flat in y, long along x');
+  assert.ok(apply3(M, [0, 0, 1])[1] === 1 || apply3(M, [0, 0, 1])[1] === -1);
+  const comps = a.parts.slice(1).map((p) => { const b = orientBox(p.bbox, M); return (b.min[1] + b.max[1]) / 2; });
+  assert.ok(comps.every((y) => y > (ob.min[1] + ob.max[1]) / 2), 'the parts stand above the board');
+  const withMat = { ...a, orient: M }, g = guessTags(withMat);
+  assert.equal(g.tags[0], 'board'); assert.deepEqual(g.tags.slice(1), ['component', 'component', 'component']);
+  // a 0.6 mm resistor-sized part is ignored, a 6 mm connector kept
+  const small = { ...withMat, parts: [...a.parts, { i: 4, name: 'R1', tris: 12, bbox: { min: [0, 0, 1.6], max: [1.6, 0.8, 2.2] }, tag: '' }] };
+  assert.equal(guessTags(small).tags[4], '');
+});
+
+test('design: one op turns an imported board into a fitted enclosure that builds, with space, pattern and heat', async () => {
+  const P0 = projectWith(JSON.parse(JSON.stringify(read.asset)), 'asm1');
+  const r = applyOps(P0, [{ op: 'design_enclosure', style: 'cell', clearance: 1.2, wall: 2, textureDensity: 1, power_W: 2.5 }]);
+  const P = r.project;
+  assert.ok(r.log.some((l) => /orientation/.test(l)) && r.log.some((l) => /tagged/.test(l)) && r.log.some((l) => /added a PCB enclosure/.test(l)), r.log.join('|'));
+  const enc = P.features.find((f) => f.type === 'enclosure');
+  assert.equal(enc.style, 'cell'); assert.equal(enc.clearance, '1.2'); assert.equal(enc.wall, '2'); assert.equal(P.settings.kernel, 'occt');
+  assert.equal(usesOcct(P), true);
+  assert.deepEqual(P.pcb.components.map((c) => c.role), ['board', 'component', 'component', 'component']);
+  assert.deepEqual(P.analysis.conditions.heat.map((h) => [h.id, h.power_W, !!h.target.pcb]), [['board', 2.5, true]]);
+  // the AI sees names, sizes and tags, never bytes
+  const ai = JSON.stringify(projectForAI(P));
+  assert.ok(ai.includes('M3_NUT_1') && !ai.includes(P.assets.asm1.stepB64.slice(0, 80)));
+  // it builds on the B-rep kernel: a fitted shell and a cap, every part inside with the gap
+  const sess = createSession(k);
+  const b = await sess.build(P);
+  try {
+    assert.equal(b.status[enc.id].ok, true, JSON.stringify(b.status[enc.id]));
+    const shell = b.bodies.find((x) => x.name === 'Shell');
+    assert.ok(shell && shell.valid && b.bodies.find((x) => x.name === 'Cap'));
+    const env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]);
+    assert.ok(env[0] > 40 + 2 * 1.2 && env[0] < 70, 'longer than the board plus gaps: ' + env.map((v) => v.toFixed(1)));
+    const c = sess.check(b.id);
+    assert.ok(c.checks.length > 5);
+  } finally { sess.dispose(b.id); }
+  // bad input is refused with a reason, a locked enclosure is not touched
+  assert.throws(() => applyOps(P0, [{ op: 'design_enclosure', style: 'cube' }]), /style must be/);
+  assert.throws(() => applyOps(emptyProject(), [{ op: 'design_enclosure' }]), /no imported PCB assembly/);
+  const L = JSON.parse(JSON.stringify(P)); L.features.find((f) => f.type === 'enclosure').locked = true;
+  assert.throws(() => applyOps(L, [{ op: 'design_enclosure', wall: 3 }]), /locked/);
+  // asking again updates the same enclosure (a different pattern and gap), not a second one
+  const again = applyOps(P, [{ op: 'design_enclosure', style: 'monolith', clearance: 2 }]).project;
+  assert.equal(again.features.filter((f) => f.type === 'enclosure').length, 1); assert.equal(again.features.find((f) => f.type === 'enclosure').clearance, '2');
+});

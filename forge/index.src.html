@@ -445,6 +445,11 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .asmrow select{flex:none;width:104px;font-size:12px;padding:4px 6px}.asmrow select.untagged{color:var(--faint)}
 .asmrow .many{flex:none;width:auto;min-width:28px;padding:0 4px}
 @media(max-width:899px){.asmrow{min-height:44px}.asmrow select{min-height:40px;width:96px}.asmrow .many,.asmctl .chip,.asmmiss .chip{min-height:40px;min-width:40px}.asmrow .dims{font-size:9px}.asmfilter{min-height:40px}}
+.asmdesign{margin:6px 0 10px;padding:10px;border-radius:14px;background:var(--glass2);display:grid;gap:8px}
+.asmdesign .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}.asmdesign label{display:grid;gap:2px;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+.asmdesign select,.asmdesign input{width:100%;box-sizing:border-box;font:13px var(--sans)}
+.nextstrip{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+@media(max-width:899px){.asmdesign select,.asmdesign input,.asmdesign .chip{min-height:40px}}
 </style>
 </head>
 <body>
@@ -464,6 +469,7 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
       <span class="menu"><button class="ib" id="tmpl" data-ic="layout-template" data-tip="New from template" data-lbl="Template" aria-haspopup="true"></button><div id="tmplm" class="pop glass" hidden></div></span>
       <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
       <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
+      <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow and strength analysis of this design" data-lbl="Analyze"></button>
       <button class="ib" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
       <button class="kchip" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button><span id="kstate" aria-live="polite"></span>
     </span>
@@ -474,7 +480,7 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
-  <div class="ptabs" role="tablist"><button data-pane="layers" data-ic="layers-2" data-lbl="Layers" data-ic-size="14"></button><button data-pane="params" data-ic="sliders-horizontal" data-lbl="Params" data-ic-size="14"></button><button data-pane="check" data-ic="circle-check" data-lbl="Check" data-ic-size="14"></button><button data-pane="loop" data-ic="repeat" data-lbl="Loop" data-ic-size="14"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-lbl="Ext" data-ic-size="14" hidden></button><button data-pane="analyze" id="t-an" data-ic="flask-conical" data-lbl="Analyze" data-ic-size="14" hidden></button></div>
+  <div class="ptabs" role="tablist"><button data-pane="layers" data-ic="layers-2" data-lbl="Layers" data-ic-size="14"></button><button data-pane="params" data-ic="sliders-horizontal" data-lbl="Params" data-ic-size="14"></button><button data-pane="check" data-ic="circle-check" data-lbl="Check" data-ic-size="14"></button><button data-pane="loop" data-ic="repeat" data-lbl="Loop" data-ic-size="14"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-lbl="Ext" data-ic-size="14" hidden></button><button data-pane="analyze" id="t-an" data-ic="flask-conical" data-lbl="Analyze" data-ic-size="14"></button></div>
   <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div>
 </section>
 <section class="sec glass" id="inspsec"><h3>Inspector</h3><div id="insp"></div></section>
@@ -514,7 +520,7 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
   <div id="promptbar" class="glass"><span id="spark" data-ic="sparkles" data-ic-size="16"></span><textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea><button id="send" data-ic="arrow-up" data-ic-size="18" data-tip="Send" disabled></button></div>
 </div>
 <nav id="tabs" aria-label="Panels"><button data-sec="layers" data-ic="layers-2" data-lbl="Layers"></button><button data-sec="params" data-ic="sliders-horizontal" data-lbl="Params"></button><button data-sec="check" data-ic="circle-check" data-lbl="Check"></button><button data-sec="loop" data-ic="repeat" data-lbl="Loop"></button><button data-sec="insp" data-ic="scan-search" data-lbl="Inspect"></button><button id="n-more" data-ic="ellipsis" data-lbl="More" aria-haspopup="true"></button></nav>
-<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="analyze" id="n-an" hidden></button><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>
+<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="analyze" id="n-an"></button><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>
 
 <dialog id="wizard"><h2>New enclosure</h2><div id="wbody"></div><div class="dact"><button class="btn ghost" id="wclose">Cancel</button><button class="btn" id="wgo">Generate</button></div></dialog>
 

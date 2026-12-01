@@ -226,6 +226,30 @@ function refreshAddMenu() {
   for (const [k, T] of Object.entries(extTypes())) if (enabledIn(S.project, T.ext)) sel.append(h('option', { value: k, 'data-ext': T.ext }, `${T.icon} ${T.label} · ${registry.get(T.ext)?.manifest.name || T.ext}`));
 }
 // Only the user changes which extensions are on: a typed op with actor 'user', one undoable step
+// Built-in analyses: the four packages that ship with Forge (own code, same origin, listed in build.mjs) install and switch on with one
+// press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
+// no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
+const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'] };
+async function openAnalysis(kind, { run = false } = {}) {
+  const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
+  try {
+    if (!registry.get(ext)) {
+      say(`Switching on ${label}…`);
+      const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!r.ok) throw new Error(`the server answered ${r.status}`);
+      extHost.stop(ext); panes.drop(ext); resolver.clear();
+      await registry.install(new Uint8Array(await r.arrayBuffer()));
+    }
+    const m = registry.get(ext).manifest;
+    if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
+    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); blip(900); say('');
+    if (run && S.result && S.result.bodies.length) analyzeUi.run();
+  } catch (e) { say('✕ ' + String(e.message || e)); }
+}
+function nextStrip() {
+  const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'));
+}
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
 
 // ── Layers panel: the actions behind its rows. Visibility and lock are user flags; reordering is the typed move_feature op.
@@ -806,7 +830,7 @@ async function sendPrompt() {
     S.chat = S.chat.slice(-8);
     if (out.res.log.length) { commit(out.res.project); blip(980); }
     const undoBtn = out.res.log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null;
-    say(out.plan.explanation || 'Done.', h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn));
+    say(out.plan.explanation || 'Done.', h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
   } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
   S.busy = false; document.body.classList.remove('thinking');
@@ -835,6 +859,7 @@ async function boot() {
   $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
+  $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
@@ -923,18 +948,19 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  analyzeUi = mountAnalyze({ h, $, S, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+  analyzeUi = mountAnalyze({ openAnalysis, h, $, S, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
 
   setTheme(S.theme);
   loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
-    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes,
+    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
+      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   mountChromeNow();
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
-  window.__af = { analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready');
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

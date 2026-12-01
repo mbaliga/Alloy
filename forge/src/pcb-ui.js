@@ -52,6 +52,7 @@ function renderAssembly(box, host, id, a) {
       onclick: () => { v.hidden = !v.hidden; syncAssemblies(); host.renderPanes(); blip(620); } }, v.hidden ? 'hidden' : 'shown'),
     tog('onlyUntagged', 'untagged only', 'Show only the solids not tagged yet, in the view and the list'), ib));
   if (it) box.append(it);
+  box.append(designPanel(host, id, a));
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'orient'), turnB('x'), turnB('y'), turnB('z'),
     h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the orientation in the file', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
   const st = S.asmPrev[id];
@@ -75,6 +76,22 @@ function renderAssembly(box, host, id, a) {
       try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? '; added a PCB enclosure feature on the OCCT kernel' : ''}.`); }
       catch (e) { host.say('✕ ' + e.message); }
     } }, 'generate keep-outs from boxes')));
+}
+
+// "Design enclosure": orient, tag, fit and generate in one press, with the space around the parts, the style/pattern and the board heat.
+// The same op the prompt uses ("design an enclosure around my board"), so the two always agree.
+function designPanel(host, id, a) {
+  const { h, S } = host;
+  const d = S.asmDesign || (S.asmDesign = { style: 'monolith', clearance: '1', wall: '1.6', power: '' });
+  const field = (label, el) => h('label', {}, label, el);
+  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
+  const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
+  const has = (S.project.features || []).some((f) => f.type === 'enclosure');
+  return h('div', { class: 'asmdesign', id: 'asm-design' },
+    h('div', { class: 'dgrid' }, field('style', style), field('space around parts, mm', num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
+      field('wall, mm', num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field('board heat, W', num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
+    h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orients the board, tags the parts that matter, and generates a fitted enclosure. Undoable. Or ask in the prompt.',
+      onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
 function fillList(list, host, id, a) {
