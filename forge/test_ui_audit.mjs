@@ -245,7 +245,7 @@ const face = (p) => p.textContent('#vf-name');
   await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
   const pr = await page.$eval('#viewpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }); assert.ok(pr[0] >= 0 && pr[1] <= W, 'the view popover fits the screen'); await shot(page, 'phone_viewpop');
   await page.tap('#viewpop .vitem[data-view=right]'); assert.equal(await face(page), 'Right');
-  await page.tap('#vp canvas', { position: { x: 100, y: 120 } });
+  await page.tap('#vp canvas', { position: { x: 30, y: 600 } });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'still no sideways scroll');
   await ctx.close();
 }
