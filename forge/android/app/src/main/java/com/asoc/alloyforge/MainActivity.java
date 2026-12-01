@@ -1,4 +1,4 @@
-package com.asystemofcells.alloyforge;
+package com.asoc.alloyforge;
 
 import com.getcapacitor.BridgeActivity;
 

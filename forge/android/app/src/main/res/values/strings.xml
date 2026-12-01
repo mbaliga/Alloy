@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Alloy Forge</string>
     <string name="title_activity_main">Alloy Forge</string>
-    <string name="package_name">com.asystemofcells.alloyforge</string>
-    <string name="custom_url_scheme">com.asystemofcells.alloyforge</string>
+    <string name="package_name">com.asoc.alloyforge</string>
+    <string name="custom_url_scheme">com.asoc.alloyforge</string>
 </resources>

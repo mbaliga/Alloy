@@ -1,5 +1,5 @@
 {
-  "appId": "com.asystemofcells.alloyforge",
+  "appId": "com.asoc.alloyforge",
   "appName": "Alloy Forge",
   "webDir": "dist",
   "server": { "androidScheme": "https" },

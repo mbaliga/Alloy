@@ -9,13 +9,12 @@ person configured. Source: `forge/capacitor.config.json`, `forge/android/`, `for
 | | Android | iOS and iPadOS |
 |---|---|---|
 | Project | `forge/android` (Gradle) | `forge/ios/App/App.xcodeproj` (one universal target: iPhone and iPad) |
-| Identifier | `com.asystemofcells.alloyforge` | same |
+| Identifier | `com.asoc.alloyforge` | same |
 | Minimum | Android 7 (API 24), target API 36 | iOS 15 |
 | Orientation | any | iPhone: portrait and both landscapes; iPad: all four |
 | Web view | the system WebView (Chromium) | WKWebView (WebKit) |
 
-The identifier is a placeholder derived from the Forge domain (`forge.asystemofcells.com`). **The owner decides it before the first store
-upload; it cannot be changed afterwards.** Change it in `capacitor.config.json`, `android/app/build.gradle` and the Xcode project.
+The identifier `com.asoc.alloyforge` was chosen by the owner. **It cannot be changed after the first store upload.** It is set in `capacitor.config.json`, `android/app/build.gradle` (namespace and application id), the Android `MainActivity` package folder, `android/app/src/main/res/values/strings.xml` and the Xcode project.
 
 ## Build
 
@@ -68,7 +67,7 @@ Verified here (a Linux sandbox with no Android SDK, no Xcode, no device):
 
 ## Before a store release (owner decisions, none made here)
 
-- Apple Developer and Google Play accounts, signing keys, bundle identifier and the privacy forms. The apps send nothing to Alloy; they call the
+- Apple Developer and Google Play accounts, signing keys and the privacy forms. The apps send nothing to Alloy; they call the
   model endpoint the person sets, so the privacy label is "data not collected by the developer" only if that stays true.
 - **Export compliance (iOS).** The app uses only the system's HTTPS. Apple asks for a declaration (`ITSAppUsesNonExemptEncryption`); it is
   not set in `Info.plist` because it is a legal statement for the owner to make.
