@@ -10,12 +10,21 @@ import { makeScope } from '../expr.js';
 import { TYPES } from '../model.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
+import { orientOf, isIdentity, axisAngle } from '../assembly.js';
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
 const r2 = (v) => Math.round(v * 100) / 100;
 const b64ToBytes = (b64) => (typeof atob === 'function' ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(b64, 'base64')));
+
+/** Turn a solid read from an assembly's STEP into the enclosure frame with the asset's orientation (the one the keep-out boxes and the preview use). */
+export function orientShape(shape, asset) {
+  const m = orientOf(asset);
+  if (isIdentity(m)) return shape;
+  const { angle, axis } = axisAngle(m);
+  return shape.clone().rotate(angle, [0, 0, 0], axis);
+}
 
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
@@ -152,7 +161,7 @@ export function createSession(k, { log = () => {} } = {}) {
           const enc = encParams(project, f, num);
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
-          for (const kp of pcb.keep || []) if (src[kp.source]) sourcesById[kp.source] = pickPart(src[kp.source], kp.part) || src[kp.source];
+          for (const kp of pcb.keep || []) if (src[kp.source]) sourcesById[kp.source] = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]);
           const gen = generateEnclosure(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
           if (gen.cap && f.capBody) bodies.set(f.capBody, gen.cap);

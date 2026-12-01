@@ -1,5 +1,6 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
 import { bytesToB64 } from './kernel.js';
+import { readAssembly, previewCache, STEP_OPTS } from './assembly.js';
 
 export function toSTL(bodies) {
   let n = 0;
@@ -243,16 +244,18 @@ function loadOcct(base = '') {
   return occtPromise;
 }
 
-/** Read a STEP assembly keeping its solids apart (names + bounding boxes) so they can be tagged as pcb parts. The original bytes are kept for the B-rep kernel. */
-export async function importAssembly(file, base = '') {
+/**
+ * Read a STEP assembly keeping its solids apart (names + bounding boxes) so they can be tagged as pcb parts. The original bytes are
+ * kept for the B-rep kernel. The per-part meshes go to the in-memory preview cache under `id`, never into the asset (see assembly.js).
+ */
+export async function importAssembly(file, base = '', id = null) {
   const buf = await file.arrayBuffer();
   const occt = await loadOcct(base);
-  const r = occt.ReadStepFile(new Uint8Array(buf), { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 });
-  if (!r.success || !r.meshes.length) throw new Error('STEP file could not be read');
-  const parts = r.meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: m.index.array.length / 3, bbox: bbox(m.attributes.position.array), tag: '' }));
-  const mn = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.bbox.min[k]))), mx = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.bbox.max[k])));
-  return { kind: 'assembly', name: file.name.replace(/\.[^.]+$/, ''), tris: parts.reduce((a, p) => a + p.tris, 0), bbox: { min: mn, max: mx }, parts, stepB64: bytesToB64(new Uint8Array(buf)) };
+  const { asset, preview } = readAssembly(occt, new Uint8Array(buf), file.name.replace(/\.[^.]+$/, ''));
+  if (id) previewCache.put(id, asset, preview);
+  return asset;
 }
+export { loadOcct };
 
 // Wavefront OBJ: vertices and faces only (polygons are fanned into triangles; negative indices are relative). Units are taken as mm.
 export function parseOBJ(text) {
@@ -279,7 +282,7 @@ export async function importFile(file, base = '') {
   if (ext === 'obj') { const { pos, idx } = parseOBJ(new TextDecoder().decode(buf)); return packAsset(nm, pos, idx); }
   if (ext === 'stp' || ext === 'step') {
     const occt = await loadOcct(base);
-    const r = occt.ReadStepFile(new Uint8Array(buf), { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 });
+    const r = occt.ReadStepFile(new Uint8Array(buf), STEP_OPTS);
     if (!r.success || !r.meshes.length) throw new Error('STEP file could not be read');
     const pos = [], idx = [];
     let off = 0;

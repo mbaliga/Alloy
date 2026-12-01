@@ -3,6 +3,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
+import { orientBox, tintFor } from './assembly.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
 
 const THEMES = {
@@ -66,6 +67,7 @@ export function createView(el, cb) {
   const modelGroup = new THREE.Group(); scene.add(modelGroup);
   const markGroup = new THREE.Group(); scene.add(markGroup);
   const overlayGroup = new THREE.Group(); scene.add(overlayGroup);
+  const asmGroup = new THREE.Group(); scene.add(asmGroup); // imported assemblies (reference ghosts, view only: never in a build)
   let overlayList = [];
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   let clipOn = false, edgesOn = true, bounds = new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 20));
@@ -142,7 +144,11 @@ export function createView(el, cb) {
       modelGroup.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x6ff0d0, transparent: true, opacity: 0.2, depthWrite: false, clippingPlanes: clipArr() })));
       modelGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 32), new THREE.LineBasicMaterial({ color: 0x6ff0d0, transparent: true, opacity: 0.65, clippingPlanes: clipArr() })));
     }
+    for (const a of asms.values()) if (a.obj.visible) box.union(a.wbox);
     if (!box.isEmpty()) bounds = box;
+    placeGrid();
+  }
+  function placeGrid() {
     // grid follows the model
     const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3());
     const R = Math.max(Math.hypot(s.x, s.y) * 0.6, 20);
@@ -153,6 +159,121 @@ export function createView(el, cb) {
     drawVolume();
   }
 
+  // ── imported assemblies, drawn as a reference ghost in the 'ref' look (translucent fill + edges). Each assembly is ONE merged
+  // fill mesh and ONE line set (two draw calls whatever the part count), with an RGBA colour per vertex: a part's tag tint,
+  // hover highlight and visibility are writes into its vertex range, not new objects. The orientation is the group matrix.
+  const asms = new Map(); // id -> { pv, obj, fill, lines, lineRanges, st, wbox }
+  let asmHover = null;
+  const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1 };
+  function asmBuild(id, pv) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pv.pos, 3));
+    g.setIndex(new THREE.BufferAttribute(pv.idx, 1));
+    g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(pv.verts * 4), 4, true));
+    const cl = clipOn ? [clip] : [];
+    const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: cl }));
+    // feature edges per part, concatenated so they stay one draw call; lineRanges[i] = [first line vertex, count]
+    const chunks = [], lineRanges = []; let nl = 0;
+    for (const p of pv.parts) {
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.BufferAttribute(pv.pos.subarray(p.v0 * 3, (p.v0 + p.vn) * 3), 3));
+      const li = new Uint32Array(p.tn * 3); for (let k = 0; k < li.length; k++) li[k] = pv.idx[p.t0 * 3 + k] - p.v0;
+      pg.setIndex(new THREE.BufferAttribute(li, 1));
+      const eg = new THREE.EdgesGeometry(pg, 32), a = eg.getAttribute('position').array;
+      chunks.push(a); lineRanges.push([nl, a.length / 3]); nl += a.length / 3; pg.dispose(); eg.dispose();
+    }
+    const lp = new Float32Array(nl * 3); let o = 0; for (const c of chunks) { lp.set(c, o); o += c.length; }
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+    lg.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(nl * 4), 4, true));
+    const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, clippingPlanes: cl }));
+    fill.renderOrder = 2; lines.renderOrder = 3;
+    const obj = new THREE.Group(); obj.matrixAutoUpdate = false; obj.add(fill, lines); obj.userData.asm = id;
+    asmGroup.add(obj);
+    const box = new THREE.Box3(); for (const p of pv.parts) box.union(new THREE.Box3(new THREE.Vector3(...p.box.min), new THREE.Vector3(...p.box.max)));
+    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3() };
+  }
+  function asmDispose(a) { asmGroup.remove(a.obj); a.fill.geometry.dispose(); a.fill.material.dispose(); a.lines.geometry.dispose(); a.lines.material.dispose(); }
+  const rgb = (hex) => { const c = new THREE.Color(hex); return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]; };
+  function partLook(a, id, i) {
+    const st = a.st, tag = st.tags[i] || '';
+    if (st.onlyUntagged && tag) return null;
+    const hot = (asmHover && asmHover.id === id && asmHover.i === i) || (st.sel === i);
+    const k = hot ? 'hot' : tag ? 'tagged' : 'base';
+    return { c: rgb(hot ? tintFor('hover', theme === THEMES.light ? 'light' : 'dark') : tintFor(tag, theme === THEMES.light ? 'light' : 'dark')), fa: FILL_A[k], la: LINE_A[k] };
+  }
+  function paintPart(a, id, i) {
+    const p = a.pv.parts[i], L = partLook(a, id, i), [l0, ln] = a.lineRanges[i];
+    const fc = a.fill.geometry.getAttribute('color'), lc = a.lines.geometry.getAttribute('color');
+    const put = (arr, v0, vn, alpha) => { const r = L ? L.c[0] : 0, g = L ? L.c[1] : 0, b = L ? L.c[2] : 0, al = L ? Math.round(alpha * 255) : 0; for (let v = v0; v < v0 + vn; v++) { const o = v * 4; arr[o] = r; arr[o + 1] = g; arr[o + 2] = b; arr[o + 3] = al; } };
+    put(fc.array, p.v0, p.vn, L ? L.fa : 0); put(lc.array, l0, ln, L ? L.la : 0);
+    fc.addUpdateRange(p.v0 * 4, p.vn * 4); lc.addUpdateRange(l0 * 4, ln * 4);
+    fc.needsUpdate = true; lc.needsUpdate = true;
+  }
+  function paintAll(a, id) {
+    const fc = a.fill.geometry.getAttribute('color'), lc = a.lines.geometry.getAttribute('color');
+    for (let i = 0; i < a.pv.parts.length; i++) paintPart(a, id, i);
+    fc.clearUpdateRanges(); lc.clearUpdateRanges(); fc.needsUpdate = true; lc.needsUpdate = true; // one full upload
+  }
+  /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hidden, onlyUntagged, sel (part index or null) }] */
+  function setAssemblies(list) {
+    const keep = new Set(list.map((x) => x.id));
+    for (const [id, a] of asms) if (!keep.has(id)) { asmDispose(a); asms.delete(id); }
+    for (const it of list) {
+      let a = asms.get(it.id);
+      if (a && a.pv !== it.preview) { asmDispose(a); asms.delete(it.id); a = null; }
+      if (!a) { a = asmBuild(it.id, it.preview); asms.set(it.id, a); }
+      const m = it.orient || [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      a.obj.matrix.set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1); a.obj.matrixWorldNeedsUpdate = true;
+      const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, m);
+      a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
+      a.obj.visible = !it.hidden;
+      a.st = { tags: it.tags || [], onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
+      paintAll(a, it.id);
+    }
+    if (last) setResult(last, meta);
+  }
+  /** Highlight one part (a hovered or focused row), or none. */
+  function hoverPart(id, i) {
+    const prev = asmHover; asmHover = id == null || i == null ? null : { id, i };
+    for (const h of [prev, asmHover]) { if (!h) continue; const a = asms.get(h.id); if (a && a.pv.parts[h.i]) paintPart(a, h.id, h.i); }
+  }
+  // The nearest visible assembly part under a ray: part boxes first, then the triangles of the candidates only.
+  const _inv = new THREE.Matrix4(), _r = new THREE.Ray(), _b = new THREE.Box3(), _t = new THREE.Vector3(), _A = new THREE.Vector3(), _B = new THREE.Vector3(), _C = new THREE.Vector3();
+  function asmRay(wray) {
+    let best = null;
+    for (const [id, a] of asms) {
+      if (!a.obj.visible) continue;
+      a.obj.updateMatrixWorld(true); _inv.copy(a.obj.matrixWorld).invert(); _r.copy(wray).applyMatrix4(_inv);
+      const cand = [];
+      a.pv.parts.forEach((p, i) => { if (!partLook(a, id, i)) return; _b.min.fromArray(p.box.min).subScalar(1e-3); _b.max.fromArray(p.box.max).addScalar(1e-3); const q = _r.intersectBox(_b, _t); if (q) cand.push([_r.origin.distanceTo(q), i]); });
+      cand.sort((x, y) => x[0] - y[0]);
+      const P = a.pv.pos, I = a.pv.idx;
+      let hit = null;
+      for (const [d0, i] of cand) {
+        if (hit && d0 > hit.d) break;
+        const p = a.pv.parts[i];
+        for (let t = p.t0; t < p.t0 + p.tn; t++) {
+          _A.fromArray(P, I[t * 3] * 3); _B.fromArray(P, I[t * 3 + 1] * 3); _C.fromArray(P, I[t * 3 + 2] * 3);
+          const q = _r.intersectTriangle(_A, _B, _C, false, _t);
+          if (q) { const d = _r.origin.distanceTo(q); if (!hit || d < hit.d) hit = { d, i, p: q.clone() }; }
+        }
+      }
+      if (hit) { const wp = hit.p.applyMatrix4(a.obj.matrixWorld), d = wray.origin.distanceTo(wp); if (!best || d < best.distance) best = { asm: id, part: hit.i, point: wp.toArray(), distance: d }; }
+    }
+    return best;
+  }
+  /** For tests and the perf note: what is drawn for each assembly. */
+  function asmInfo() {
+    return [...asms].map(([id, a]) => {
+      const fc = a.fill.geometry.getAttribute('color').array;
+      return { id, visible: a.obj.visible, parts: a.pv.parts.length, tris: a.pv.tris, drawCalls: 2, lineVerts: a.lines.geometry.getAttribute('position').count,
+        box: { min: a.wbox.min.toArray(), max: a.wbox.max.toArray() }, matrix: a.obj.matrix.toArray(),
+        colors: a.pv.parts.map((p) => [...fc.subarray(p.v0 * 4, p.v0 * 4 + 4)]), hover: asmHover };
+    });
+  }
+  function asmBox() { const b = new THREE.Box3(); for (const a of asms.values()) if (a.obj.visible) b.union(a.wbox); return b.isEmpty() ? null : { min: b.min.toArray(), max: b.max.toArray() }; }
+
   function fogFor(dist) { const r = bounds.getSize(new THREE.Vector3()).length(); scene.fog.near = dist + r * 0.4; scene.fog.far = dist + r * 4 + 300; }
 
   let framed = null; // the box last framed (Fit all = null), so switching projection keeps the same framing
@@ -160,7 +281,7 @@ export function createView(el, cb) {
     framed = box || null;
     const B = box ? new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max)) : bounds;
     const c = B.getCenter(new THREE.Vector3()), s = B.getSize(new THREE.Vector3());
-    const r = Math.max(s.length() / 2, 10);
+    const r = Math.max(s.length() / 2, 10) * (asms.size ? 1.3 : 1); // room around an assembly (and the HUD)
     const dir = new THREE.Vector3().subVectors(cam.position, controls.target).normalize();
     if (dir.lengthSq() < 0.5) dir.set(0.5, -0.7, 0.55).normalize();
     controls.target.copy(c);
@@ -211,13 +332,14 @@ export function createView(el, cb) {
     secPlane.visible = clipOn;
     if (clipOn) { placeSecPlane(axis, offset); }
     if (clipOn) { clip.normal.set(axis === 'x' ? -1 : 0, axis === 'y' ? -1 : 0, axis === 'z' ? -1 : 0); clip.constant = offset; }
-    modelGroup.traverse((o) => { if (o.material) { o.material.clippingPlanes = clipOn ? [clip] : []; o.material.needsUpdate = true; } });
+    for (const g of [modelGroup, asmGroup]) g.traverse((o) => { if (o.material) { o.material.clippingPlanes = clipOn ? [clip] : []; o.material.needsUpdate = true; } });
   }
   function setEdges(on) { edgesOn = on; if (last) setResult(last, meta); }
   function setTheme(name) {
     theme = THEMES[name] || THEMES.dark;
     renderer.setClearColor(theme.bg); scene.fog.color.setHex(theme.bg);
     const u = grid.material.uniforms; u.uLine.value.set(...theme.line); u.uGlow.value.set(...theme.glow); u.uAmt.value = name === 'light' ? 1.25 : 1;
+    for (const [id, a] of asms) if (a.st) paintAll(a, id);
     if (last) setResult(last, meta);
   }
   function getBounds() { return { min: bounds.min.toArray(), max: bounds.max.toArray() }; }
@@ -226,12 +348,16 @@ export function createView(el, cb) {
   const ray = new THREE.Raycaster();
   let down = null;
   let press = 0;
-  function hitAt(x, y, shift) {
+  function hitAt(x, y, shift, withAsm = false) {
     const r = renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, cam);
     const hits = ray.intersectObjects(pickables, false).filter((h) => !clipOn || clip.distanceToPoint(h.point) <= 0);
-    return hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    const body = hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    if (!withAsm || !asms.size) return body;
+    const a = asmRay(ray.ray);
+    if (a && clipOn && clip.distanceToPoint(new THREE.Vector3(...a.point)) > 0) return body;
+    return a && (!body || a.distance < hits[0].distance) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
     down = gizmo.axis ? null : [e.clientX, e.clientY, performance.now()];
@@ -251,7 +377,7 @@ export function createView(el, cb) {
     down = null;
     // a tap on an overlay point reads its value (probe) instead of selecting what is behind it
     if (overlayGroup.children.length && cb.onProbe) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
-    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey));
+    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true));
   });
 
   function setMarks(points) {
@@ -329,10 +455,14 @@ export function createView(el, cb) {
     return best;
   }
 
+  let inset = 0; // px of the canvas covered at the bottom (the open sheet on a phone)
+  function setInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== inset) { inset = px; resize(); } }
   function resize() {
     const w = el.clientWidth || 1, h = el.clientHeight || 1;
     renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
-    persp.aspect = w / h; persp.updateProjectionMatrix();
+    persp.aspect = w / h;
+    if (inset > 0) persp.setViewOffset(w, h, 0, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
+    persp.updateProjectionMatrix();
     const rad = (ortho.userData?.r || 60) * 1.6;
     ortho.left = -rad * (w / h); ortho.right = rad * (w / h); ortho.top = rad; ortho.bottom = -rad; ortho.updateProjectionMatrix();
   }
@@ -340,5 +470,6 @@ export function createView(el, cb) {
   setTheme('dark');
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); })();
 
-  return { viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
+  return { setInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

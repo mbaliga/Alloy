@@ -1,0 +1,172 @@
+// Imported PCB assemblies (headless): a synthetic multi-solid STEP is built here with replicad/OCCT, read with occt-import-js
+// the way Import > PCB assembly reads it, and checked for: the part count, the merged preview buffer and its per-part ranges,
+// the in-memory cache (rebuilt from the STEP bytes, "missing" when they were dropped), the tag -> tint mapping against the
+// STYLE.md tokens in index.src.html, orientation (bounding boxes, keep-outs, the preview transform and the B-rep kernel's turned
+// solid all agree), "tag all like this" grouping, and that the project JSON stays small (no meshes in it).
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as R from 'replicad';
+import initOC from 'replicad-opencascadejs';
+import occtimportjs from 'occt-import-js';
+import { makeOps } from './src/occt/ops.js';
+import { orientShape } from './src/occt/session.js';
+import { emptyProject } from './src/model.js';
+import { readAssembly, previewCache, ensurePreview, storable, tintFor, TAG_TINT, turn, mul3, apply3, orientBox, axisAngle, IDENTITY, baseName, groupsOf, boxOf } from './src/assembly.js';
+import { setTag, setTagMany, setOrient, pcbFromTags, TAGS } from './src/pcb-tags.js';
+import { syntheticAssemblyStep } from './tools/synth-assembly.mjs';
+
+let k, occt, bytes, read;
+before(async () => {
+  const oc = await initOC(); R.setOC(oc); k = makeOps(R, oc);
+  occt = await occtimportjs();
+  bytes = await syntheticAssemblyStep(R);
+  read = readAssembly(occt, bytes, 'synthetic');
+});
+const near = (a, b, tol = 1e-3) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+const projectWith = (asset, id = 'asm1') => { const P = emptyProject(); P.assets[id] = asset; return P; };
+
+test('import: one part per solid, names kept, one merged preview buffer with per-part ranges', () => {
+  const { asset, preview } = read;
+  assert.equal(asset.kind, 'assembly');
+  assert.equal(asset.parts.length, 4);
+  assert.deepEqual(asset.parts.map((p) => p.name), ['BOARD', 'M3_NUT_1', 'M3_NUT_2', 'USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME']);
+  assert.ok(near(asset.parts[0].bbox.min, [-20, -12, 0]) && near(asset.parts[0].bbox.max, [20, 12, 1.6]), JSON.stringify(asset.parts[0].bbox));
+  assert.equal(preview.parts.length, 4);
+  assert.equal(preview.idx.length, preview.tris * 3);
+  assert.equal(preview.pos.length, preview.verts * 3);
+  assert.equal(asset.tris, preview.tris);
+  let t = 0, v = 0;
+  preview.parts.forEach((p, i) => {
+    assert.equal(p.t0, t); assert.equal(p.v0, v); assert.equal(p.tn, asset.parts[i].tris); assert.ok(p.tn >= 12, 'a box is at least 12 triangles');
+    for (let q = p.t0 * 3; q < (p.t0 + p.tn) * 3; q++) assert.ok(preview.idx[q] >= p.v0 && preview.idx[q] < p.v0 + p.vn, 'a part indexes only its own vertices');
+    assert.deepEqual(p.box, asset.parts[i].bbox);
+    t += p.tn; v += p.vn;
+  });
+  assert.equal(t, preview.tris);
+});
+
+test('cache: keyed by asset id, rebuilt from stepB64 when a saved project opens, "missing" without the STEP bytes', async () => {
+  previewCache.clear();
+  const saved = JSON.parse(JSON.stringify(read.asset)); // what a saved project holds
+  assert.equal(previewCache.get('asm1', saved), null);
+  let loads = 0;
+  const r = await ensurePreview('asm1', saved, async () => { loads++; return occt; });
+  assert.equal(r.state, 'ready'); assert.equal(loads, 1);
+  assert.equal(r.preview.tris, read.preview.tris);
+  assert.equal(previewCache.get('asm1', saved), r.preview, 'cached');
+  const again = await ensurePreview('asm1', saved, async () => { loads++; return occt; });
+  assert.equal(again.preview, r.preview); assert.equal(loads, 1, 'no second read');
+  // different bytes under the same id are not served the old preview
+  assert.equal(previewCache.get('asm1', { ...saved, stepB64: saved.stepB64.slice(0, -8) + 'AAAAAAAA' }), null);
+  // STEP dropped for size, nothing cached: the UI shows "re-import to preview"
+  previewCache.clear();
+  const miss = await ensurePreview('asm1', { ...saved, stepB64: '', stepDropped: true }, async () => { throw new Error('must not load'); });
+  assert.equal(miss.state, 'missing');
+  const bad = await ensurePreview('asm2', { ...saved, stepB64: Buffer.from('not a step file').toString('base64') }, async () => occt);
+  assert.equal(bad.state, 'error');
+});
+
+test('project JSON stays small: names, boxes, tags and the STEP bytes, never the meshes', () => {
+  const P = projectWith(read.asset);
+  const j = JSON.stringify(P);
+  const meshBytes = read.preview.pos.byteLength + read.preview.idx.byteLength;
+  assert.ok(j.length < read.asset.stepB64.length + 4000, `project ${j.length} B, STEP ${read.asset.stepB64.length} B`);
+  assert.ok(!/"pos"|"idx"|"preview"/.test(j), 'no mesh arrays in the project');
+  assert.ok(meshBytes > 0);
+  // over the storage limit: the STEP bytes go first, tags and orientation stay
+  const Q = setOrient(setTag(P, 'asm1', 0, 'board'), 'asm1', 'x', -1);
+  const s = JSON.parse(storable(Q, 2000));
+  assert.equal(s.assets.asm1.stepB64, ''); assert.equal(s.assets.asm1.stepDropped, true);
+  assert.equal(s.assets.asm1.parts[0].tag, 'board'); assert.deepEqual(s.assets.asm1.orient, Q.assets.asm1.orient);
+  assert.equal(storable(Q), JSON.stringify(Q), 'under the limit it is the project itself');
+  assert.deepEqual(JSON.parse(storable(Q, 100)).assets, {}, 'still too big: no assets, as before');
+});
+
+test('tags: one tint per tag in both themes, from the STYLE.md tokens; untagged is neutral; the select has a placeholder', () => {
+  const html = fs.readFileSync('index.src.html', 'utf8');
+  const root = html.match(/:root\{([^}]*)\}/)[1], light = html.match(/body\.light\{([^}]*)\}/)[1];
+  const tok = (block, name) => block.match(new RegExp(`--${name}:(#[0-9a-f]{6})`, 'i'))[1].toLowerCase();
+  const want = { board: 'c-all', component: 'c-xf', keepout: 'c-cut', keep: 'c-ref', '': 'dim', hover: 'acc' };
+  for (const [tag, name] of Object.entries(want)) {
+    assert.equal(tintFor(tag, 'dark'), tok(root, name), `dark ${tag || 'untagged'}`);
+    assert.equal(tintFor(tag, 'light'), tok(light, name), `light ${tag || 'untagged'}`);
+  }
+  for (const [tag] of TAGS) assert.ok(TAG_TINT.dark[tag], 'every tag has a tint');
+  assert.equal(new Set(TAGS.map(([t]) => tintFor(t))).size, TAGS.length, 'distinct per tag');
+  assert.equal(tintFor('nonsense'), tintFor(''), 'unknown tags read as untagged');
+  assert.equal(TAGS[0][0], ''); assert.equal(TAGS[0][1], 'Tag…');
+});
+
+test('orientation: 90° turns are exact, compose and undo; the axis-angle form matches the matrix', () => {
+  for (const a of ['x', 'y', 'z']) {
+    let m = IDENTITY; for (let i = 0; i < 4; i++) m = turn(m, a);
+    assert.deepEqual(m, IDENTITY, `four turns about ${a}`);
+    assert.deepEqual(turn(turn(IDENTITY, a), a, -1), IDENTITY);
+  }
+  assert.deepEqual(apply3(turn(IDENTITY, 'x', -1), [0, 0, 1]), [0, 1, 0], 'z-up file -> y-up frame with one turn back about x');
+  // all 24 orientations reachable by turns; axis-angle (Rodrigues) reproduces each matrix
+  const seen = new Map(); const q = [IDENTITY];
+  while (q.length) { const m = q.pop(); const key = m.join(); if (seen.has(key)) continue; seen.set(key, m); for (const a of ['x', 'y', 'z']) q.push(turn(m, a)); }
+  assert.equal(seen.size, 24);
+  for (const m of seen.values()) {
+    const { angle, axis: [x, y, z] } = axisAngle(m), t = (angle * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), C = 1 - c;
+    const r = [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C];
+    assert.ok(near(r, m, 1e-9), `${m} vs ${r.map((v) => v.toFixed(3))}`);
+  }
+  assert.deepEqual(mul3(IDENTITY, turn(IDENTITY, 'y')), turn(IDENTITY, 'y'));
+});
+
+test('orientation: preview vertices, bounding boxes, keep-outs and the B-rep solid move the same way', () => {
+  const P0 = projectWith(read.asset);
+  let P = setTag(P0, 'asm1', 0, 'board'); P = setTag(P, 'asm1', 3, 'component'); P = setTag(P, 'asm1', 1, 'keep');
+  P = setOrient(P, 'asm1', 'x', -1); P = setOrient(P, 'asm1', 'y'); // z up -> y up, then a quarter turn about y
+  const M = P.assets.asm1.orient;
+  assert.notDeepEqual(M, IDENTITY);
+  const pv = read.preview;
+  const g = pcbFromTags(P, 'asm1', { addFeature: false });
+  for (const [i, kind] of [[0, 'board'], [3, 'component']]) {
+    // 1) the preview: the vertices of the part turned by M (what the view's group matrix does)
+    const p = pv.parts[i], turned = new Float32Array(p.vn * 3);
+    for (let v = 0; v < p.vn; v++) turned.set(apply3(M, [...pv.pos.subarray((p.v0 + v) * 3, (p.v0 + v) * 3 + 3)]), v * 3);
+    const vb = boxOf(turned);
+    // 2) the bounding box route
+    const ob = orientBox(read.asset.parts[i].bbox, M);
+    assert.ok(near(vb.min, ob.min) && near(vb.max, ob.max), `${kind}: preview ${JSON.stringify(vb)} vs box ${JSON.stringify(ob)}`);
+    // 3) the keep-out written into pcb.components (x0,x1,y0,y1,z0,z1)
+    const c = g.project.pcb.components.find((x) => x.role === kind);
+    assert.ok(c, kind + ' keep-out');
+    assert.ok(near(c.box, [ob.min[0], ob.max[0], ob.min[1], ob.max[1], ob.min[2], ob.max[2]]), `${kind}: keep-out ${c.box} vs ${JSON.stringify(ob)}`);
+  }
+  // the board is now y-up: thin in y
+  const b = g.project.pcb.components.find((x) => x.role === 'board').box;
+  assert.ok(Math.abs(b[3] - b[2] - 1.6) < 1e-3, 'board thickness along y after orienting: ' + b);
+  // 4) "keep original": boxes in the oriented frame, the part's own box kept in the file frame for the kernel to find the solid
+  const keep = g.project.pcb.keep[0];
+  assert.deepEqual(keep.part.bbox, read.asset.parts[1].bbox);
+  const okb = orientBox(read.asset.parts[1].bbox, M);
+  assert.ok(near(keep.boxes[0], [okb.min[0], okb.max[0], okb.min[1], okb.max[1], okb.min[2], okb.max[2]]));
+});
+
+test('orientation: the B-rep kernel turns a kept solid exactly like the keep-out boxes', async () => {
+  const comp = await R.importSTEP(new Blob([bytes]));
+  const sol = comp.solids || [comp];
+  assert.equal(sol.length, 4);
+  const asset = setOrient(setOrient(projectWith(read.asset), 'asm1', 'x', -1), 'asm1', 'z').assets.asm1;
+  for (const s of sol) {
+    const raw = k.bounds(s), want = orientBox(raw, asset.orient), got = k.bounds(orientShape(s, asset));
+    assert.ok(near(got.min, want.min, 1e-4) && near(got.max, want.max, 1e-4), `${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+  }
+  assert.equal(orientShape(sol[0], read.asset), sol[0], 'no orientation: the solid is used as it is');
+});
+
+test('tag all like this: instance suffixes group, distinct names do not', () => {
+  assert.equal(baseName('M3_NUT_1'), 'M3_NUT'); assert.equal(baseName('M3_NUT:2'), 'M3_NUT'); assert.equal(baseName('M3_NUT (3)'), 'M3_NUT');
+  assert.equal(baseName('R12'), 'R12'); assert.equal(baseName('C 7'), 'C'); assert.equal(baseName('BOARD'), 'BOARD');
+  const g = groupsOf(read.asset.parts);
+  assert.deepEqual(g.get('M3_NUT'), [1, 2]); assert.deepEqual(g.get('BOARD'), [0]);
+  const P = setTagMany(projectWith(read.asset), 'asm1', g.get('M3_NUT'), 'keepout');
+  assert.deepEqual(P.assets.asm1.parts.map((p) => p.tag), ['', 'keepout', 'keepout', '']);
+  assert.throws(() => setTagMany(P, 'asm1', [9], 'board'), /no such part/);
+  assert.equal(pcbFromTags(P, 'asm1', { addFeature: false }).components, 2);
+});

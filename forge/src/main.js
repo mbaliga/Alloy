@@ -13,7 +13,8 @@ import { describeChange } from './describe.js';
 import { tipText } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
-import { toSTL, toOBJ, toSTEP, importFile, importAssembly, zipOne } from './io.js';
+import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
+import { previewCache, ensurePreview, storable } from './assembly.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -63,7 +64,7 @@ function blip(f = 660, d = 0.04) {
 const S = {
   project: null, sel: null, selBody: null, solo: null, result: null, undo: [], redo: [], pick: null, measure: [], mode: 'orbit',
   clip: null, pane: 'layers', undoL: [], redoL: [], gizmo: 'translate', snap: true, theme: store.get('theme') || 'dark',
-  card: null, cardTok: 0, kstate: 'idle',
+  card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
 let wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
@@ -110,15 +111,16 @@ function renderKState() {
 function applyResult(res) {
   if (S.result) S.result.dispose();
   S.result = res; if (analyzeUi) analyzeUi.invalidate();
-  const first = !S.fitted && S.result.bodies.length;
+  syncAssemblies(false);
+  const first = !S.fitted && (S.result.bodies.length || view.asmBox());
   view.setResult(S.result, meta());
   if (first) { view.fit(); S.fitted = true; }
   renderPanes(); renderInspector(); renderStats(); updateGizmo(); renderKState(); refreshBar();
   const wsig = (res.extWarnings || []).map((w) => w.message).join('|');
   if (wsig && wsig !== S.warnSig) say('⚠ ' + res.extWarnings.map((w) => w.message).join(' '));
   S.warnSig = wsig;
-  const j = JSON.stringify(S.project);
-  store.set('project', j.length < 4e6 ? j : JSON.stringify({ ...S.project, assets: {} }));
+  const j = JSON.stringify(S.project); // the assembly preview meshes are never in here (assembly.js cache)
+  store.set('project', j.length < 4e6 ? j : storable(S.project)); // too big: drop assembly STEP bytes first (tags kept), then assets
   runCard(false);
 }
 async function rebuild() {
@@ -135,6 +137,25 @@ async function rebuild() {
   catch (e) { console.error(e); res = { bodies: [], refs: [], status: {}, params: {}, dispose() {}, fatal: 'OCCT kernel: ' + String(e.message || e) }; }
   if (tok !== buildTok) { res.dispose && res.dispose(); return; } // a newer edit superseded this build
   fin(res);
+}
+// Imported assemblies: the preview meshes come from the in-memory cache, rebuilt from the STEP bytes when a saved project opens.
+// S.asmPrev[id] = 'loading' | 'ready' | 'missing' (no STEP bytes: re-import to preview) | 'error: …'. S.asmView[id] = { hidden, onlyUntagged }.
+function assemblies() { return Object.entries(S.project.assets || {}).filter(([, a]) => a && a.kind === 'assembly'); }
+function syncAssemblies(redraw = true) {
+  const list = [];
+  for (const [id, a] of assemblies()) {
+    const pv = previewCache.get(id, a);
+    if (pv) { S.asmPrev[id] = 'ready'; const v = S.asmView[id] || {}; list.push({ id, preview: pv, orient: a.orient, tags: a.parts.map((p) => p.tag || ''), hidden: !!v.hidden, onlyUntagged: !!v.onlyUntagged, sel: S.asmSel && S.asmSel.id === id ? S.asmSel.i : null }); continue; }
+    if (S.asmPrev[id] === 'loading') continue;
+    S.asmPrev[id] = a.stepB64 ? 'loading' : 'missing';
+    if (a.stepB64) ensurePreview(id, a, () => loadOcct('')).then((r) => {
+      S.asmPrev[id] = r.state === 'error' ? 'error: ' + r.error : r.state;
+      if (r.state === 'ready') { syncAssemblies(); if (!S.fitted) { view.fit(); S.fitted = true; } }
+      renderPanes();
+    });
+  }
+  view.setAssemblies(list);
+  if (redraw && S.result) view.setResult(S.result, meta());
 }
 // Checks: exact B-rep scorecard on the OCCT path (runs in the worker), mesh estimates on Manifold.
 async function runCard(force) {
@@ -587,10 +608,20 @@ function addAtPick(type) {
 
 function onPick(e) {
   if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; view.setMarks(S.measure); renderPick(); blip(700); return; }
-  if (S.mode === 'pick') { if (!e) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
-  // orbit mode: click selects a body, empty space clears
+  if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
+  // orbit mode: click selects a body, empty space clears; a part of an imported assembly selects its row in Layers
+  if (e && e.asm) { selectAsmPart(e.asm, e.part); return; }
+  if (S.asmSel) { S.asmSel = null; syncAssemblies(false); }
   S.selBody = e ? e.body : null; S.sel = null; S.pick = e;
   refreshSel(); if (e) { blip(740); showSheet('insp'); }
+}
+function selectAsmPart(id, i) {
+  S.asmSel = { id, i }; S.sel = null; S.selBody = null; S.pick = null;
+  const a = S.project.assets[id], nm = a && a.parts[i] ? a.parts[i].name.toLowerCase() : '';
+  if (S.asmFilter && !nm.includes(S.asmFilter.toLowerCase())) S.asmFilter = '';
+  syncAssemblies(false); refreshSel(); showSheet('layers'); blip(740);
+  const row = document.querySelector(`#p-layers .asmrow[data-asm="${id}"][data-part="${i}"]`);
+  if (row) { row.scrollIntoView({ block: 'center' }); row.focus({ preventScroll: true }); }
 }
 function setMode(m) {
   S.mode = m; S.measure = []; S.pick = null; view.setMarks([]);
@@ -609,6 +640,7 @@ function showSheet(name) {
     $('#left').classList.toggle('show', showLeft);
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
+  const lf = $('#left'); view.setInset(mobile && showLeft && lf ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
   document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
 }
 
@@ -707,10 +739,15 @@ async function doImportAssembly(file) {
   if (!file) return;
   say('Reading ' + file.name + '…');
   try {
-    const a = await importAssembly(file, '');
-    const id = 'asm' + Date.now().toString(36);
+    const re = S.asmReplace && S.project.assets[S.asmReplace]; S.asmReplace = null;
+    const id = re ? Object.keys(S.project.assets).find((k) => S.project.assets[k] === re) : 'asm' + Date.now().toString(36);
+    const a = await importAssembly(file, '', id);
+    // re-import for the preview: the same solids keep their tags and the orientation
+    if (re && re.parts.length === a.parts.length && re.parts.every((p, i) => p.name === a.parts[i].name)) { a.parts.forEach((p, i) => { p.tag = re.parts[i].tag || ''; }); if (re.orient) a.orient = re.orient; }
+    else if (re) say('The solids differ from the ones tagged before; tags start over.');
     const np = clone(S.project); np.assets[id] = a;
-    commit(np); say(`Read ${a.name}: ${a.parts.length} solids. Tag them in Layers, then generate keep-outs.`); showSheet('layers');
+    delete S.asmPrev[id]; S.asmSel = null; S.fitted = false;
+    commit(np); say(`Read ${a.name}: ${a.parts.length} solids, ${a.tris.toLocaleString('en')} triangles. Tag them in Layers, then generate keep-outs.`); showSheet('layers');
   } catch (e) { say(String(e.message || e)); }
 }
 async function doImport(file) {
@@ -893,7 +930,8 @@ async function boot() {
   setTheme(S.theme);
   loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
-    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say }) });
+    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes,
+      reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   mountChromeNow();
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   window.__af = { analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };

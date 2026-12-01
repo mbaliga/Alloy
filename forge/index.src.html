@@ -432,6 +432,19 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .note{color:var(--faint);font-size:11.5px}
 .fatal{position:fixed;inset:20px;color:var(--bad);white-space:pre-wrap;z-index:99}
 ::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:6px}
+/* imported PCB assembly (Layers): the name truncates, the count never collides; swatch = tag tint, hollow when untagged (shape, not hue alone) */
+.asmhd{gap:8px}.asmhd .asmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.asmhd .asmcount{flex:none}
+.asmctl{align-items:center;margin:4px 0}.asmctl .tag{margin-right:2px}.chip.tg.on{color:var(--acc)}.chip.turn{min-width:40px}.chip:disabled{opacity:.4;cursor:default}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none;box-sizing:border-box}
+.sw.t-board{background:var(--c-all)}.sw.t-component{background:var(--c-xf)}.sw.t-keepout{background:var(--c-cut)}.sw.t-keep{background:var(--c-ref)}.sw.t-none{border:1.5px solid var(--dim)}
+.asmlegend{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:6px 0}
+.asmlegend>span{display:inline-flex;align-items:center;gap:4px}
+.asmfilter{width:100%;box-sizing:border-box;margin:4px 0 6px}
+.asmmiss{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:6px 0;padding:8px 10px;border-radius:12px;background:rgba(255,184,107,.1);color:var(--ink);font-size:12px}
+.asmrow{gap:6px;padding-left:8px}.asmrow .nm{min-width:0}.asmrow .dims{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.asmrow select{flex:none;width:104px;font-size:12px;padding:4px 6px}.asmrow select.untagged{color:var(--faint)}
+.asmrow .many{flex:none;width:auto;min-width:28px;padding:0 4px}
+@media(max-width:899px){.asmrow{min-height:44px}.asmrow select{min-height:40px;width:96px}.asmrow .many,.asmctl .chip,.asmmiss .chip{min-height:40px;min-width:40px}.asmrow .dims{font-size:9px}.asmfilter{min-height:40px}}
 </style>
 </head>
 <body>
