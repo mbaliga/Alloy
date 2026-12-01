@@ -28,8 +28,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME || un
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
 const errors = [], nets = [];
 let queue = [], asked = [];
-async function fresh(viewport) {
-  const ctx = await browser.newContext({ viewport });
+async function fresh(viewport, opts = {}) {
+  const ctx = await browser.newContext({ viewport, ...opts });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob|https:\/\/api\.anthropic\.com)/.test(r.url())) nets.push(r.url()); });
@@ -118,8 +118,8 @@ await shot(page, 'demo-B4-thermal');
 await page.close();
 
 // ───── phone: the button path works and the result is not hidden behind the sheet
-page = await fresh({ width: 390, height: 844 });
-await page.evaluate(() => {}); await page.tap('#hmore'); await page.tap('#imp'); await page.tap('#impasm');
+page = await fresh({ width: 390, height: 844 }, { hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+await page.tap('#hmore'); await page.tap('#imp'); await page.tap('#impasm');
 await page.setInputFiles('#file', { name: 'sensor-in-case.step', mimeType: 'application/step', buffer: stepB });
 await page.waitForSelector('#design-enc', { timeout: 30000 });
 await shot(page, 'demo-P1-imported');
