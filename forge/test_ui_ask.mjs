@@ -67,7 +67,7 @@ assert.ok(hit && hit.body, 'the view picks a body at that spot: ' + JSON.stringi
 await page.mouse.click(at[0], at[1]);
 await page.waitForSelector('#pf-chip:not([hidden])');
 assert.equal(await page.textContent('#pf-name'), 'body ' + hit.body); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'one pick, then back to normal');
-assert.equal(await page.evaluate(() => window.__af.S.selBody), null, 'the pick did not also select it');
+assert.equal(await page.evaluate(() => window.__af.S.selBody), 'Lid', 'the pick did not change the selection (still the Lid chosen earlier)');
 // the focus travels with the request, and Enter sends
 await page.fill('#ask', 'make it thicker'); await page.keyboard.press('Enter');
 await page.waitForFunction(() => /Thicker lid/.test(document.querySelector('#reply').textContent), null, { timeout: 20000 });
