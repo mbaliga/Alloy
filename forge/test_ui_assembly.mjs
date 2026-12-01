@@ -43,6 +43,9 @@ const importAsm = async (page) => {
   await page.evaluate(() => { window.__af.S.asmPending = true; });
   await page.setInputFiles('#file', { name: FILE, mimeType: 'application/step', buffer: step });
   await page.waitForFunction(() => document.querySelectorAll('#p-layers .asmrow').length === 4 && window.__af.view.asmInfo().length === 1, null, { timeout: 30000 });
+  // Import now guesses the orientation and the tags (see test_ui_demo); these tests start from the raw file: untagged, as exported
+  await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); for (const a of Object.values(P.assets)) { delete a.orient; a.parts.forEach((p) => { p.tag = ''; }); } A.commit(P); });
+  await page.waitForFunction(() => [...document.querySelectorAll('#p-layers .asmrow select')].every((s) => s.options[s.selectedIndex].text === 'Tag…'), null, { timeout: 10000 });
 };
 const info = (page) => page.evaluate(() => window.__af.view.asmInfo()[0]);
 const asmId = (page) => page.evaluate(() => Object.keys(window.__af.S.project.assets).find((k) => window.__af.S.project.assets[k].kind === 'assembly'));
