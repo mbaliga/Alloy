@@ -644,8 +644,16 @@ function openWizard() {
   d.showModal();
 }
 
+// The key field doubles as the access-code field for Alloy credits.
+function keyLabel() {
+  const alloy = $('#s-provider')?.value === 'alloy', l = $('#s-key-l'), tip = $('#s-key-tip');
+  if (!l || !tip) return;
+  l.firstChild.nodeValue = alloy ? 'Access code ' : 'API key ';
+  tip.title = alloy ? 'An invite code from Alloy. Your prompts go to Alloy Forge\'s own server function, which forwards them to Anthropic on Alloy\'s credits. Nothing is stored there.' : 'Stays in this browser. Sent only to the endpoint above.';
+}
 function openSettings() {
   $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key;
+  keyLabel();
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
   $('#s-sound').checked = soundOn; $('#s-labels').checked = store.get('labels') === '1'; $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
@@ -786,6 +794,7 @@ async function boot() {
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = openWizard; $('#wclose').onclick = () => $('#wizard').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
+  $('#s-provider').addEventListener('change', () => { keyLabel(); if (!$('#s-model').dataset.touched) $('#s-model').value = PROVIDERS[$('#s-provider').value].model; });
   $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });

@@ -4,6 +4,7 @@ import { TYPES, fieldsFor, projectForAI } from './model.js';
 export const PROVIDERS = {
   claude: { label: 'Claude (built in)', base: '', model: '' },
   anthropic: { label: 'Anthropic', base: 'https://api.anthropic.com', model: 'claude-sonnet-5-5' },
+  alloy: { label: 'Alloy credits (access code)', base: '/api/claude', model: 'claude-sonnet-5-5' },
   openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-4.1' },
 };
 
@@ -75,7 +76,19 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
     try { return (await sample(turns, { cache: false, signal })).text; }
     catch (e) { throw new Error(e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : (e && e.message) || 'Claude request failed'); }
   }
-  if (!cfg.key) throw new Error('Add your API key in Settings first.');
+  if (!cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
+  if (cfg.provider === 'alloy') {
+    // Invite-only credits: the key stays on the server; this browser sends only the access code.
+    const r = await fetch(cfg.base || PROVIDERS.alloy.base, {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', 'x-alloy-access': cfg.key },
+      body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: 4096, system, messages }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
+    if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
+    return (j.content || []).map((c) => c.text || '').join('');
+  }
   if (cfg.provider === 'anthropic') {
     const r = await fetch((cfg.base || PROVIDERS.anthropic.base).replace(/\/$/, '') + '/v1/messages', {
       method: 'POST', signal,

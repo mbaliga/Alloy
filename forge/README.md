@@ -20,7 +20,7 @@ With an analysis package installed and switched on, an **Analyze** tab appears: 
 
 ## Deploy (forge.asystemofcells.com)
 
-Forge is static files: `npm run build` writes everything to `dist/` (about 32 MB; most of it is the Open Cascade WebAssembly, fetched only when the B-rep kernel is first used). There is no server, no analytics and no backend; AI calls go from the browser to the endpoint each user configures.
+Forge is static files: `npm run build` writes everything to `dist/` (about 32 MB; most of it is the Open Cascade WebAssembly, fetched only when the B-rep kernel is first used). There is no analytics and no backend apart from one opt-in function, Alloy credits (below). AI calls go from the browser to the endpoint each user configures.
 
 One Vercel project, pointed at this repo:
 
@@ -31,6 +31,24 @@ One Vercel project, pointed at this repo:
 - Vercel Web Analytics: leave it off. Forge promises no telemetry.
 
 Every push to `main` deploys; pull requests get preview URLs. The `.dev`/`.com` site projects are separate and unaffected.
+
+### Alloy credits (invite-only AI, optional)
+
+`forge/api/claude.js` is a Vercel function at `/api/claude`. It lets invited people use Forge's AI on the owner's Anthropic credits without their own key:
+
+- The Anthropic key lives only in the function's environment. Browsers send an **access code**, never a key.
+- It accepts requests only from Forge's own origin, only listed models, with `max_tokens` capped and request size limited, and best-effort 20 requests a minute per code.
+- It never logs prompts or replies; it logs the code's name, model and token counts.
+- In Forge, people choose **Settings → AI provider → Alloy credits (access code)** and paste their code.
+
+Setup (owner):
+
+1. In the Anthropic Console, create a **separate workspace** for Alloy credits, set its **monthly spend limit** (the hard cap; the function's own limits are only a first line), and create an API key in it.
+2. In the Vercel project for Forge, under **Settings → Environment Variables** (Production), add:
+   - `ANTHROPIC_API_KEY`: the workspace key.
+   - `ALLOY_ACCESS_CODES`: comma-separated `name:code` pairs, e.g. `client:k7Qm-2fXa-9pLr`. Codes need at least 8 characters; make them long and random. Remove a pair to revoke it.
+   - Optional: `ALLOY_MODELS` (default `claude-sonnet-5-5,claude-haiku-5-5,claude-opus-5-5`), `ALLOY_MAX_TOKENS` (default 4096), `ALLOY_ALLOWED_ORIGINS` (extra origins, e.g. a preview URL).
+3. Redeploy. Without `ANTHROPIC_API_KEY` the function answers 503 and nothing is spent.
 
 ## Structural analysis (A3)
 

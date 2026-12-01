@@ -507,10 +507,10 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 
 <dialog id="settings"><h2>Settings</h2>
   <div class="sg">
-    <label><span class="l">AI provider</span><select id="s-provider"><option value="claude">Claude (built in, hosted page only — no key)</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI-compatible (OpenRouter, Ollama, …)</option></select></label>
+    <label><span class="l">AI provider</span><select id="s-provider"><option value="claude">Claude (built in, hosted page only — no key)</option><option value="anthropic">Anthropic</option><option value="alloy">Alloy credits (access code)</option><option value="openai">OpenAI-compatible (OpenRouter, Ollama, …)</option></select></label>
     <label><span class="l">Base URL <button class="i" title="Leave blank for the provider default. For a local model use e.g. http://localhost:11434/v1" type="button">i</button></span><input id="s-base" placeholder="default" spellcheck="false"></label>
     <label><span class="l">Model</span><input id="s-model" spellcheck="false"></label>
-    <label><span class="l">API key <button class="i" title="Stays in this browser. Sent only to the endpoint above. There is no Alloy server." type="button">i</button></span><input id="s-key" type="password" autocomplete="off" spellcheck="false"></label>
+    <label><span class="l" id="s-key-l">API key <button class="i" id="s-key-tip" title="Stays in this browser. Sent only to the endpoint above." type="button">i</button></span><input id="s-key" type="password" autocomplete="off" spellcheck="false"></label>
     <div class="chk"><span data-disctoggle id="s-remember" data-lbl="Remember key on this device"></span></div>
     <label><span class="l">Curve detail (segments)</span><input id="s-detail" type="number" min="8" max="160"></label>
     <label><span class="l">Material density g/cm³</span><input id="s-density" type="number" step="0.01"></label>
