@@ -14,7 +14,7 @@ import { orientShape } from './src/occt/session.js';
 import { emptyProject } from './src/model.js';
 import { readAssembly, previewCache, ensurePreview, storable, tintFor, TAG_TINT, turn, mul3, apply3, orientBox, axisAngle, IDENTITY, baseName, groupsOf, boxOf } from './src/assembly.js';
 import { setTag, setTagMany, setOrient, pcbFromTags, TAGS } from './src/pcb-tags.js';
-import { syntheticAssemblyStep } from './tools/synth-assembly.mjs';
+import { syntheticAssemblyStep, syntheticWithCaseStep } from './tools/synth-assembly.mjs';
 
 let k, occt, bytes, read;
 before(async () => {
@@ -87,7 +87,7 @@ test('tags: one tint per tag in both themes, from the STYLE.md tokens; untagged 
   const html = fs.readFileSync('index.src.html', 'utf8');
   const root = html.match(/:root\{([^}]*)\}/)[1], light = html.match(/body\.light\{([^}]*)\}/)[1];
   const tok = (block, name) => block.match(new RegExp(`--${name}:(#[0-9a-f]{6})`, 'i'))[1].toLowerCase();
-  const want = { board: 'c-all', component: 'c-xf', keepout: 'c-cut', keep: 'c-ref', '': 'dim', hover: 'acc' };
+  const want = { board: 'c-all', component: 'c-xf', keepout: 'c-cut', keep: 'c-ref', case: 'c-case', '': 'dim', hover: 'acc' };
   for (const [tag, name] of Object.entries(want)) {
     assert.equal(tintFor(tag, 'dark'), tok(root, name), `dark ${tag || 'untagged'}`);
     assert.equal(tintFor(tag, 'light'), tok(light, name), `light ${tag || 'untagged'}`);
@@ -225,4 +225,37 @@ test('design: one op turns an imported board into a fitted enclosure that builds
   // asking again updates the same enclosure (a different pattern and gap), not a second one
   const again = applyOps(P, [{ op: 'design_enclosure', style: 'monolith', clearance: 2 }]).project;
   assert.equal(again.features.filter((f) => f.type === 'enclosure').length, 1); assert.equal(again.features.find((f) => f.type === 'enclosure').clearance, '2');
+});
+
+// ---------------------------------------------------------------- a board that came in a case
+import { originalCase } from './src/assembly-design.js';
+test('case: a board inside a two-part case is recognised, not mistaken for the board or a component, and its plastic is measured', async () => {
+  const cb = await syntheticWithCaseStep(R), a = readAssembly(occt, cb, 'in-case').asset;
+  assert.equal(a.parts.length, 6);
+  assert.ok(a.parts.every((p) => p.vol > 0), 'every part carries its mesh volume');
+  assert.ok(Math.abs(a.parts[0].vol - 40 * 24 * 1.6) < 5, 'board volume ' + a.parts[0].vol);
+  assert.equal(findBoard(a.parts), 0, 'the board is the thin plate, not a wide half case');
+  const g = guessTags({ ...a, orient: guessOrient(a) });
+  assert.deepEqual(g.tags, ['board', 'component', 'component', 'component', 'case', 'case']);
+  assert.equal(g.cases, 2);
+  const P = projectWith({ ...a, parts: a.parts.map((p, i) => ({ ...p, tag: g.tags[i] })), orient: guessOrient(a) });
+  const oc = originalCase(P.assets.asm1);
+  assert.equal(oc.parts, 2); assert.ok(oc.plastic_mm3 > 20000 && oc.plastic_mm3 < 25000, 'plastic of both halves ' + oc.plastic_mm3);
+  assert.deepEqual(oc.envelope_mm.map(Math.round).sort((x, y) => x - y), [26, 46, 70]);
+  // the case never becomes a keep-out, and the original plastic is handed to the enclosure for the comparison
+  const r = applyOps(P, [{ op: 'design_enclosure', style: 'monolith', clearance: 0.6 }]);
+  assert.deepEqual(r.project.pcb.components.map((c) => c.role), ['board', 'component', 'component', 'component']);
+  assert.equal(r.project.features.find((f) => f.type === 'enclosure').spec.referencePlasticMm3, oc.plastic_mm3);
+  assert.ok(r.log.some((l) => /original case: .* kept as a ghost/.test(l)));
+  assert.equal(projectForAI(r.project).assets.asm1.original_case.envelope_mm.length, 3, 'the model sees the original envelope');
+  // it builds, and the scorecard reports the plastic against the original
+  const sess = createSession(k), b = await sess.build(r.project);
+  try {
+    assert.equal(b.status[r.project.features.find((f) => f.type === 'enclosure').id].ok, true);
+    const c = sess.check(b.id);
+    assert.ok(c.metrics.vs_original_plastic_pct < -20, 'far less plastic than the original: ' + c.metrics.vs_original_plastic_pct + '%');
+  } finally { sess.dispose(b.id); }
+  // a solid block above the board (covering its footprint, not hollow, not wrapping it) is a component, not a case
+  const block = { ...a, orient: guessOrient(a), parts: [a.parts[0], { ...a.parts[5], vol: 70 * 46 * 13 }] };
+  assert.deepEqual(guessTags(block).tags, ['board', 'component']);
 });

@@ -4,6 +4,7 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { designEnclosure } from './assembly-design.js';
 import { orientOf, orientBox } from './assembly.js';
+import { originalCase } from './assembly-design.js';
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -530,7 +531,7 @@ function assemblyForAI(a) {
   const M = orientOf(a), r1 = (v) => Math.round(v * 10) / 10;
   const parts = a.parts.map((p, i) => { const b = orientBox(p.bbox, M); return { i, name: p.name, tag: p.tag || undefined, size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
   parts.sort((x, y) => y.size_mm[0] * y.size_mm[1] * y.size_mm[2] - x.size_mm[0] * x.size_mm[1] * x.size_mm[2]);
-  return { kind: 'assembly', name: a.name, solids: a.parts.length, tagged: a.parts.filter((p) => p.tag).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
+  return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.length, tagged: a.parts.filter((p) => p.tag).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
 }
 
 /** Compact JSON for the AI: hide assets' bytes, drop default-valued optional fluff. */

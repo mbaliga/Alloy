@@ -17,15 +17,35 @@ function allOrients() {
   return [...seen.values()];
 }
 
-/** The index of the board: the flattest large part (thin in one axis, big in the other two); else the largest part. */
+const encloses = (a, b, tol = 0.5) => [0, 1, 2].every((k) => a.min[k] <= b.min[k] + tol && a.max[k] >= b.max[k] - tol);
+
+/**
+ * Parts that are the case the board came in: bigger than the board, covering its footprint, and either wrapping it or hollow
+ * (mesh volume under 40 % of the box, so a half case or a lid counts, a solid block does not). Needs the board's index.
+ */
+export function findCase(parts, boardIdx) {
+  if (boardIdx < 0) return [];
+  const bb = parts[boardIdx].bbox, bs = size(bb), thin = bs.indexOf(Math.min(...bs)), bv = vol(bb), tol = 1;
+  const covers = (p) => [0, 1, 2].filter((k) => k !== thin).every((k) => p.min[k] <= bb.min[k] + tol && p.max[k] >= bb.max[k] - tol);
+  const out = [];
+  parts.forEach((p, i) => {
+    if (i === boardIdx || vol(p.bbox) <= bv * 2 || !covers(p.bbox)) return;
+    const hollow = typeof p.vol === 'number' && p.vol > 0 && p.vol < 0.4 * vol(p.bbox);
+    if (hollow || encloses(p.bbox, bb)) out.push(i);
+  });
+  return out;
+}
+
+/** The index of the board: the largest thin plate; else the largest part that does not wrap another. */
 export function findBoard(parts) {
   let best = -1, score = 0;
   parts.forEach((p, i) => {
     const s = size(p.bbox).sort((a, b) => a - b), area = s[1] * s[2];
-    const flat = s[0] / Math.max(s[2], 1e-6) < 0.2; // thin plate
-    const sc = area * (flat ? 4 : 1);
-    if (sc > score) { score = sc; best = i; }
+    const wraps = parts.some((q, j) => j !== i && vol(q.bbox) < vol(p.bbox) && encloses(p.bbox, q.bbox));
+    if (s[0] / Math.max(s[2], 1e-6) < 0.1 && !wraps && area > score) { score = area; best = i; } // a PCB is a thin plate (under 1:10) and does not wrap other parts
   });
+  if (best >= 0) return best;
+  parts.forEach((p, i) => { const wraps = parts.some((q, j) => j !== i && vol(q.bbox) < vol(p.bbox) && encloses(p.bbox, q.bbox)); const v = vol(p.bbox); if (!wraps && v > score) { score = v; best = i; } });
   return best;
 }
 
@@ -36,7 +56,8 @@ export function findBoard(parts) {
 export function guessOrient(asset) {
   const parts = asset.parts, bi = findBoard(parts);
   if (bi < 0) return IDENTITY;
-  const bb = parts[bi].bbox, others = parts.filter((_, i) => i !== bi);
+  const caseIdx = new Set(findCase(parts, bi));
+  const bb = parts[bi].bbox, others = parts.filter((_, i) => i !== bi && !caseIdx.has(i));
   const cands = [];
   for (const m of allOrients()) {
     const ob = orientBox(bb, m), s = size(ob);
@@ -63,21 +84,31 @@ export function guessOrient(asset) {
 export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margin = 6 } = {}) {
   const M = orientOf(asset), parts = asset.parts.map((p) => ({ ...p, bbox: orientBox(p.bbox, M) }));
   const bi = findBoard(parts), tags = parts.map(() => '');
-  if (bi < 0) return { tags, board: -1, components: 0, ignored: parts.length };
+  if (bi < 0) return { tags, board: -1, components: 0, cases: 0, ignored: parts.length };
   tags[bi] = 'board';
+  const caseIdx = findCase(parts, bi); for (const i of caseIdx) tags[i] = 'case';
   const bb = parts[bi].bbox, cand = [];
   parts.forEach((p, i) => {
-    if (i === bi) return;
+    if (i === bi || tags[i] === 'case') return;
     const s = size(p.bbox), touches = p.bbox.max[0] > bb.min[0] - margin && p.bbox.min[0] < bb.max[0] + margin && p.bbox.max[2] > bb.min[2] - margin && p.bbox.min[2] < bb.max[2] + margin;
     if (touches && (vol(p.bbox) >= minVol || s[1] >= minHeight)) cand.push(i);
   });
   cand.sort((a, b) => vol(parts[b].bbox) - vol(parts[a].bbox));
   const used = cand.slice(0, max);
   for (const i of used) tags[i] = 'component';
-  return { tags, board: bi, components: used.length, ignored: parts.length - 1 - used.length };
+  return { tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length };
 }
 
 const STYLES = ['monolith', 'bullet', 'cell'];
+
+/** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
+export function originalCase(asset) {
+  const M = orientOf(asset), cs = asset.parts.filter((p) => p.tag === 'case');
+  if (!cs.length) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const p of cs) { const b = orientBox(p.bbox, M); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); } }
+  return { parts: cs.length, envelope_mm: [0, 1, 2].map((k) => Math.round((mx[k] - mn[k]) * 10) / 10), min: mn, max: mx, plastic_mm3: cs.reduce((a, p) => a + (p.vol || 0), 0) };
+}
 
 /**
  * Design an enclosure around an assembly.
@@ -106,13 +137,14 @@ export function designEnclosure(project, assetId, opts = {}) {
     g = guessTags(a);
     if (g.board < 0) throw new Error('could not find a board in the assembly; tag the solids by hand');
     a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
-    log.push(`tagged ${g.board >= 0 ? 'the board' : 'no board'}, ${g.components} component${g.components === 1 ? '' : 's'}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged (inside the clearance)`);
+    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged (inside the clearance)`);
   }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });
   P = r.project;
   if (!r.components) throw new Error('nothing is tagged as a board or component');
   const spec = autoSpec(P.pcb, { wall: wall ?? 1.6, clearance: clearance ?? 0.3 });
+  const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), ...(wall != null ? { wall: String(wall) } : {}), ...(clearance != null ? { clearance: String(clearance) } : {}),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : {}) };
@@ -127,6 +159,6 @@ export function designEnclosure(project, assetId, opts = {}) {
     const c = P.analysis.conditions; c.heat = (c.heat || []).filter((x) => x.id !== 'board'); if (w > 0) c.heat.push({ id: 'board', target: { pcb: board.name }, power_W: w });
     log.push(w > 0 ? `heat: ${w} W on the board` : 'heat: none');
   }
-  const summary = { asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components };
+  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components };
   return { project: P, log, summary };
 }

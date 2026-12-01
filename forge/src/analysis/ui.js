@@ -4,7 +4,7 @@
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
 import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from './materials.js';
 import { units, FACES, ACCEL_ASSUMPTION, G0 } from './conditions.js';
-import { VALIDITY_TEXT } from './result.js';
+import { VALIDITY_TEXT, compare } from './result.js';
 import { resolveSetup } from './setup.js';
 import { buildReport } from './report.js';
 import { gridText, vectorFieldSamples } from '../ext/overlay.js';
@@ -40,9 +40,11 @@ export function mountAnalyze(env) {
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays();
-      say(`${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. Validity: ${r.validity}.`); blip(980);
+      const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${m.metric.replace(/_/g, ' ')} ${+m.value.toPrecision(3)}${m.unit ? ' ' + m.unit : ''}`).join(' · ');
+      say(`${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}`); blip(980);
     } catch (e) { st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
     st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
+    return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
 
@@ -188,7 +190,14 @@ export function mountAnalyze(env) {
     const r = st.result, wrap = h('div', { class: 'ares', id: 'an-result' });
     const [vb, vt] = tip(VALIDITY_TEXT[r.validity]);
     wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto' }, r.cached ? 'cached' : `${r.seconds.toFixed(1)} s`)), vt);
-    wrap.append(h('div', { class: 'facts' }, r.summary.map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : '' }, h('span', {}, s.metric), `${+s.value.toPrecision(5)} ${s.unit}`))));
+    // the verdict first, in words and a mark (not colour alone): each declared check against its limit, whether or not the check is switched on for the scorecard
+    const d = current(), vs = ((d && d.item.checks) || []).map((c) => {
+      const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
+      const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
+      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, c.label), h('b', {}, `${+m.value.toPrecision(3)} ${c.unit || m.unit} ${ok ? 'within' : 'over'} ${lim}`));
+    }).filter(Boolean);
+    if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
+    wrap.append(h('div', { class: 'facts' }, r.summary.map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : '' }, h('span', {}, s.metric.replace(/_/g, ' ')), h('b', {}, `${+s.value.toPrecision(5)} ${s.unit || ''}`.trim())))));
     for (const w of r.warnings) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     if (r.fields.length) {
       wrap.append(h('div', { class: 'sub' }, 'Fields'));

@@ -54,8 +54,8 @@ export function axisAngle(m) {
 
 // ── tags: one tint per tag, for both themes, from the STYLE.md category tokens. Always paired with the tag word in the row.
 export const TAG_TINT = {
-  dark: { '': '#9db0ba', board: '#cfe46a', component: '#a593ff', keepout: '#f08ac0', keep: '#35e0ff', hover: '#8ff0c4' },
-  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', hover: '#0b7a58' },
+  dark: { '': '#9db0ba', board: '#cfe46a', component: '#a593ff', keepout: '#f08ac0', keep: '#35e0ff', case: '#e3eaee', hover: '#8ff0c4' },
+  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#0b7a58' },
 };
 export const tintFor = (tag, theme = 'dark') => { const T = TAG_TINT[theme] || TAG_TINT.dark; return T[tag || ''] || T['']; };
 
@@ -83,6 +83,15 @@ export function mergeMeshes(meshes) {
   }
   return { pos, idx, parts, tris: T, verts: V };
 }
+/** Enclosed volume of a closed triangle mesh (mm³), by signed tetrahedra. Used to compare plastic with an original case. */
+export function meshVolume(pos, idx) {
+  let v = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    v += pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1]) - pos[a + 1] * (pos[b] * pos[c + 2] - pos[b + 2] * pos[c]) + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c]);
+  }
+  return Math.abs(v / 6);
+}
 export function boxOf(pos) {
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { const v = pos[i + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
@@ -95,7 +104,7 @@ export function readAssembly(occt, bytes, name) {
   const r = occt.ReadStepFile(bytes, STEP_OPTS);
   if (!r.success || !r.meshes.length) throw new Error('STEP file could not be read');
   const preview = mergeMeshes(r.meshes);
-  const parts = r.meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, tag: '' }));
+  const parts = r.meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: '' }));
   const mn = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.bbox.min[k]))), mx = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.bbox.max[k])));
   const asset = { kind: 'assembly', name, tris: preview.tris, bbox: { min: mn, max: mx }, parts, stepB64: bytesToB64(bytes) };
   return { asset, preview };

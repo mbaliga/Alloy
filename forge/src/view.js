@@ -164,7 +164,7 @@ export function createView(el, cb) {
   // hover highlight and visibility are writes into its vertex range, not new objects. The orientation is the group matrix.
   const asms = new Map(); // id -> { pv, obj, fill, lines, lineRanges, st, wbox }
   let asmHover = null;
-  const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1 };
+  const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62, case: 0.06 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1, case: 0.6 };
   function asmBuild(id, pv) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pv.pos, 3));
@@ -199,7 +199,7 @@ export function createView(el, cb) {
     const st = a.st, tag = st.tags[i] || '';
     if (st.onlyUntagged && tag) return null;
     const hot = (asmHover && asmHover.id === id && asmHover.i === i) || (st.sel === i);
-    const k = hot ? 'hot' : tag ? 'tagged' : 'base';
+    const k = hot ? 'hot' : tag === 'case' ? 'case' : tag ? 'tagged' : 'base'; // an original case stays a faint shell so the board shows through
     return { c: rgb(hot ? tintFor('hover', theme === THEMES.light ? 'light' : 'dark') : tintFor(tag, theme === THEMES.light ? 'light' : 'dark')), fa: FILL_A[k], la: LINE_A[k] };
   }
   function paintPart(a, id, i) {

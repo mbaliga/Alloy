@@ -13,3 +13,15 @@ export async function syntheticAssemblyStep(R) {
   const w = process.stdout.write; process.stdout.write = () => true;
   try { return new Uint8Array(await R.exportSTEP(syntheticAssembly(R)).arrayBuffer()); } finally { process.stdout.write = w; }
 }
+
+/** The same board inside a case someone already made: a hollow shell (two halves) around it, as separate named solids (z up). */
+export function syntheticWithCase(R) {
+  const parts = syntheticAssembly(R);
+  const outer = R.makeBaseBox(70, 46, 26).translate(0, 0, -4), inner = R.makeBaseBox(66, 42, 22).translate(0, 0, -2);
+  const shell = outer.cut(inner), cut = R.makeBaseBox(80, 60, 20).translate(0, 0, 9); // split at z = 9: bottom half and lid
+  return [...parts, { shape: shell.cut(cut), name: 'CASE_BOTTOM' }, { shape: shell.intersect(cut), name: 'CASE_TOP' }];
+}
+export async function syntheticWithCaseStep(R) {
+  const w = process.stdout.write; process.stdout.write = () => true;
+  try { return new Uint8Array(await R.exportSTEP(syntheticWithCase(R)).arrayBuffer()); } finally { process.stdout.write = w; }
+}

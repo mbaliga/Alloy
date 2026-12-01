@@ -8,12 +8,13 @@
 //     board      the PCB: slides in from the rear, edge-supported
 //     component  a part inside the enclosure (battery, sensor, ...): cavity + cradle + wall check
 //     keepout    cavity only, no cradle (a cable swing, a clearance volume)
+//     case       the case the board came in: drawn as a ghost, compared against (envelope, plastic), never a keep-out
 //     keep       "keep from original": the solid's volume stays in the shell (a clamp region of the original casing)
 import { clone, emptyPcb, defaultFeature } from './model.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 
-export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original']];
+export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const boxOf = (bb) => [r3(bb.min[0]), r3(bb.max[0]), r3(bb.min[1]), r3(bb.max[1]), r3(bb.min[2]), r3(bb.max[2])];
 const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 28) || `part ${i}`);

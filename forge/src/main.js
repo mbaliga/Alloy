@@ -15,6 +15,7 @@ import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
+import { guessOrient, guessTags } from './assembly-design.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -119,10 +120,14 @@ function applyResult(res) {
   const wsig = (res.extWarnings || []).map((w) => w.message).join('|');
   if (wsig && wsig !== S.warnSig) say('⚠ ' + res.extWarnings.map((w) => w.message).join(' '));
   S.warnSig = wsig;
+  while (rebuildWaiters.length) rebuildWaiters.shift()();
   const j = JSON.stringify(S.project); // the assembly preview meshes are never in here (assembly.js cache)
   store.set('project', j.length < 4e6 ? j : storable(S.project)); // too big: drop assembly STEP bytes first (tags kept), then assets
   runCard(false);
 }
+// Resolves when the build started by the last commit has landed (the OCCT kernel builds in a Worker), so an analysis never reads a stale build.
+const rebuildWaiters = [];
+const rebuildDone = () => new Promise((res) => { rebuildWaiters.push(res); scheduleRebuild(); });
 async function rebuild() {
   const tok = ++buildTok;
   // Package feature types are expanded into built-in features first; the kernel builds a derived project and the saved one is untouched.
@@ -209,6 +214,10 @@ function renderTop() {
   $('#undo').disabled = !S.undo.length; $('#redo').disabled = !S.redo.length;
   setTip($('#undo'), S.undo.length ? `Undo ${S.undoL[S.undoL.length - 1] || 'change'}` : 'Nothing to undo', 'undo');
   setTip($('#redo'), S.redo.length ? `Redo ${S.redoL[S.redoL.length - 1] || 'change'}` : 'Nothing to redo', 'redo');
+  // the prompt says what to ask for at this point of the work
+  const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
+  const ask = $('#ask');
+  if (ask) ask.placeholder = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
 }
 
 function renderPanes() {
@@ -246,9 +255,18 @@ async function openAnalysis(kind, { run = false } = {}) {
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
   } catch (e) { say('✕ ' + String(e.message || e)); }
 }
+// Refine: the loop iterates against the checks. The thermal limits (hottest part, touch temperature) join them, so "cooler" is something it can measure.
+async function refineInLoop() {
+  await openAnalysis('thermal');
+  const ext = 'xyz.mdhv.thermal-estimate', m = registry.get(ext);
+  if (m && enabledIn(S.project, ext)) { const ids = ((m.manifest.contributes || {}).checks || []).map((c) => c.id); const cur = (S.project.extensions || []).find((e) => e.id === ext); if (ids.some((i) => !((cur && cur.checks) || []).includes(i))) setExtension({ op: 'set_extension', id: ext, name: m.manifest.name, version: m.manifest.version, enabled: true, checks: ids }); }
+  showSheet('loop'); S.pane = 'loop'; renderPanes();
+  loopPane.setGoal('Make it more compact and give it a cleaner look. Keep every check passing, including the hottest part under its limit; add vents if it runs hot.'); blip(740);
+}
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
-  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'));
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
 
@@ -761,17 +779,30 @@ function doExport(kind, body) {
 }
 async function doImportAssembly(file) {
   if (!file) return;
+  // A board starts its own design. The untouched starter (nothing edited yet) or an empty project is replaced silently; anything else asks first.
+  const starter = !S.undo.length || (!S.project.features.length && !Object.keys(S.project.assets || {}).length);
+  if (!starter && !(await confirmReplace('Import PCB assembly', [`The current design "${S.project.name || 'Untitled'}" is replaced by a new one built around ${file.name}`, 'Undo brings it back']))) return;
   say('Reading ' + file.name + '…');
   try {
     const re = S.asmReplace && S.project.assets[S.asmReplace]; S.asmReplace = null;
     const id = re ? Object.keys(S.project.assets).find((k) => S.project.assets[k] === re) : 'asm' + Date.now().toString(36);
     const a = await importAssembly(file, '', id);
-    // re-import for the preview: the same solids keep their tags and the orientation
-    if (re && re.parts.length === a.parts.length && re.parts.every((p, i) => p.name === a.parts[i].name)) { a.parts.forEach((p, i) => { p.tag = re.parts[i].tag || ''; }); if (re.orient) a.orient = re.orient; }
-    else if (re) say('The solids differ from the ones tagged before; tags start over.');
-    const np = clone(S.project); np.assets[id] = a;
-    delete S.asmPrev[id]; S.asmSel = null; S.fitted = false;
-    commit(np); say(`Read ${a.name}: ${a.parts.length} solids, ${a.tris.toLocaleString('en')} triangles. Tag them in Layers, then generate keep-outs.`); showSheet('layers');
+    let np;
+    if (re) {
+      // re-import for the preview: the same solids keep their tags and the orientation
+      if (re.parts.length === a.parts.length && re.parts.every((p, i) => p.name === a.parts[i].name)) { a.parts.forEach((p, i) => { p.tag = re.parts[i].tag || ''; }); if (re.orient) a.orient = re.orient; }
+      else say('The solids differ from the ones tagged before; tags start over.');
+      np = clone(S.project); np.assets[id] = a;
+    } else {
+      // first sight: guess the orientation, the board, the parts that matter and an original case, so the first picture is already readable
+      a.orient = guessOrient(a); const g = guessTags(a); a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
+      np = emptyProject(); np.name = a.name.slice(0, 40) || 'Board'; np.assets[id] = a; a.guess = { board: g.board >= 0, components: g.components, cases: g.cases };
+    }
+    delete S.asmPrev[id]; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+    commit(np);
+    const g = a.guess;
+    say(g ? `Read ${a.name}: ${a.parts.length} solids. ${g.board ? 'Found the board' : 'No board found'}${g.components ? `, ${g.components} parts that matter` : ''}${g.cases ? ' and the case it came in' : ''}. ${g.cases ? 'Ask for a more compact enclosure, or press redesign.' : 'Ask for an enclosure, or press design.'}` : `Read ${a.name}: ${a.parts.length} solids.`);
+    showSheet('layers');
   } catch (e) { say(String(e.message || e)); }
 }
 async function doImport(file) {
@@ -830,8 +861,10 @@ async function sendPrompt() {
     S.chat = S.chat.slice(-8);
     if (out.res.log.length) { commit(out.res.project); blip(980); }
     const undoBtn = out.res.log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null;
-    say(out.plan.explanation || 'Done.', h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
+    const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
+    say((out.plan.explanation || 'Done.') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+    if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
   } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
   S.busy = false; document.body.classList.remove('thinking');
 }
@@ -956,7 +989,7 @@ async function boot() {
   loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
-      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
+      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   mountChromeNow();
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');

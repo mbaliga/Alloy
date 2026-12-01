@@ -2,6 +2,7 @@
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js';
 import { baseName, groupsOf } from './assembly.js';
+import { originalCase } from './assembly-design.js';
 import { clone } from './model.js';
 
 export const KSTATE = {
@@ -87,7 +88,17 @@ function designPanel(host, id, a) {
   const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
   const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
-  return h('div', { class: 'asmdesign', id: 'asm-design' },
+  const oc = originalCase(a), shell = S.result && S.result.bodies.find((b) => b.name === 'Shell');
+  let cmp = null;
+  if (oc && shell) {
+    const cap = S.result.bodies.find((b) => b.name === 'Cap'), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
+    const vo = oc.envelope_mm.reduce((x, y) => x * y, 1), vn = env.reduce((x, y) => x * y, 1), pct = (n, o) => (o ? Math.round((n / o - 1) * 100) : 0);
+    const sign = (n) => (n > 0 ? '+' : '') + n + '%';
+    cmp = h('div', { class: 'asmcmp', id: 'asm-compare' }, h('div', { class: 'tag' }, 'compared with the original case'),
+      h('div', {}, h('span', {}, 'envelope'), h('b', {}, `${oc.envelope_mm.join(' × ')} → ${env.map((v) => v.toFixed(1)).join(' × ')} mm`), h('em', {}, sign(pct(vn, vo)) + ' volume')),
+      oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
+  }
+  return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
     h('div', { class: 'dgrid' }, field('style', style), field('space around parts, mm', num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
       field('wall, mm', num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field('board heat, W', num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
     h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orients the board, tags the parts that matter, and generates a fitted enclosure. Undoable. Or ask in the prompt.',
