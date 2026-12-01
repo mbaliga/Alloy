@@ -2,13 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta http-equiv="Content-Security-Policy" content="script-src 'self' blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#0e1215">
+<meta name="theme-color" content="#0e1215" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef1f3" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Forge">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
 <title>Alloy Forge — parametric tools</title>
 <style>
 :root{--ink:#e8f0f4;--dim:#9db0ba;--faint:#8296a1;--acc:#8ff0c4;--warn:#ffb86b;--bad:#ff7b7b;--glass:rgba(13,18,21,.66);--glass2:rgba(255,255,255,.05);
@@ -479,7 +485,7 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 @media(pointer:coarse){.itog{width:48px;padding:6px 0 5px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
 /* other floating panels step left of the rail */
 @media(min-width:900px){#inspsec{right:84px}#legend{right:84px}#stats{right:84px}}
-@media(max-height:760px) and (min-width:900px){#rail{padding:4px;gap:0}#rail .rbtn,#rail .itog{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
+@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:0}#rail .rbtn,#rail .itog{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
 /* phone: the rail is a slim strip at the right edge, centred; sheets cover it, the dock sits above the tab bar */
 @media(max-width:899px){
  #rail{right:6px;top:50%;width:48px;padding:4px 2px;border-radius:20px}
@@ -540,6 +546,76 @@ body.focuspick #vp canvas{cursor:crosshair}
  #barrow .brk{display:none!important}
 }
 @media(min-width:900px){#layersdlg{inset:auto 84px 120px auto;max-height:calc(100vh - 200px)}} /* beside the view rail, never over its Overlays button */
+
+/* ───── phone pass: iPhone first, then Android; safe areas, dynamic viewport, keyboard, compact rail, landscape (docs/STYLE.md "Phones") ───── */
+:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--kb:0px;--vh:100vh;--bot-top:70vh;--tabs-h:0px}
+@supports (height:100dvh){:root{--vh:100dvh}}
+html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%}
+button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#vp canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px + var(--sar))}
+#rail{right:calc(12px + var(--sar))}
+/* rail order is set here so the compact "more" panel can take its items out of the column */
+#view-face{order:1}#view-chev{order:2}#fit-btn{order:3}#rsep1{order:4}#ortho{order:5}[data-gz=snap]{order:6}#edges{order:7}#rail .rwrap{order:8}#layers-btn{order:9}#theme{order:11}#kchip{order:12}#rail-more{order:99;display:none}
+.railx{display:contents}
+#theme{position:relative;margin-top:8px}#theme::before{content:"";position:absolute;top:-5px;left:10px;right:10px;height:1px;background:var(--faint);opacity:.35}
+#rail .rsep#rsep1{margin:4px 0}
+#rail>*,#rail .railx>*{flex-shrink:0} /* in a height-limited rail the buttons keep their size and the rail scrolls */
+#kstate{position:fixed;bottom:auto;right:calc(74px + var(--sar));top:50%;z-index:6}
+/* small or short screens: the essentials stay in the column, the rest sit behind "more"; the column never runs under the bottom bar */
+@media(max-width:899px),(max-height:520px){
+ #rail{top:calc(var(--sat) + 64px);transform:none;right:calc(6px + var(--sar));width:50px;max-height:max(120px,calc(var(--bot-top) - var(--sat) - 72px));overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+ #rail::-webkit-scrollbar{display:none}
+ #rail-more{display:inline-flex}
+ .railx{display:none}
+ #rail.more .railx{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:7;position:fixed;width:56px}
+ #theme{margin-top:0}#theme::before{display:none}
+}
+@media(max-width:899px){
+ header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
+ input,select,textarea{font-size:16px!important} /* below 16 px iOS Safari zooms the page when a field takes focus */
+ #tabs{padding:4px calc(2px + var(--sar)) calc(4px + var(--sab)) calc(2px + var(--sal))}
+ #bottom{bottom:calc(var(--tabs-h) + 6px);width:calc(100vw - 16px - var(--sal) - var(--sar))}
+ .sec.show{bottom:var(--tabs-h);max-height:calc(var(--vh) * .54)}
+ body.hasbar .sec.show{max-height:calc(var(--vh) * .5)}
+ #moremenu{bottom:calc(var(--tabs-h) + 6px);right:calc(8px + var(--sar))}
+ #hsec{top:calc(60px + var(--sat));right:calc(8px + var(--sar))}
+ #stats{top:calc(64px + var(--sat));right:calc(62px + var(--sar))}
+ /* the on-screen keyboard: lift the prompt above it, and give the tab bar up (it is behind the keyboard anyway) */
+ body.kbd #tabs{display:none}
+ body.kbd #bottom{bottom:calc(var(--kb) + 6px)}
+ body.kbd .sec.show{bottom:var(--kb);max-height:calc(var(--vh) - var(--kb) - 80px)}
+}
+/* a phone on its side: the tab bar becomes a strip on the left, panels open beside it, the tools and prompt share one row */
+@media(max-width:899px) and (max-height:520px){
+ #tabs{top:calc(60px + var(--sat));bottom:calc(8px + var(--sab));left:calc(6px + var(--sal));right:auto;width:52px;flex-direction:column;justify-content:center;gap:2px;padding:4px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+ #tabs button{flex:none;min-height:44px;padding:2px 0}
+ #tabs button .lb{display:none}
+ .sec.show{left:calc(64px + var(--sal));right:auto;top:calc(60px + var(--sat));bottom:calc(8px + var(--sab));width:min(380px,48vw);max-height:none;border-radius:20px;padding-bottom:12px}
+ .sec.show::before{display:none}
+ #bottom{left:calc(68px + var(--sal));right:calc(62px + var(--sar));transform:none;width:auto;bottom:calc(8px + var(--sab))}
+ #bottom>*{width:auto}
+ #barrow{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:center}
+ #barrow #dock{align-self:auto}
+ #promptbar{flex:1 1 220px;min-width:200px}
+ #promptbar.open{flex:1 1 100%;order:-2}
+ #barrow.askopen .brk{display:block!important}
+ #reply{max-height:26vh}
+ #moremenu{left:calc(68px + var(--sal));right:auto;bottom:calc(8px + var(--sab))}
+ body.kbd #bottom{bottom:calc(var(--kb) + 6px)}
+ body.kbd .sec.show{bottom:var(--kb)}
+}
+/* a big phone on its side (≥ 900 px wide, short): the desktop layout with the panels fitted to the free height */
+@media(min-width:900px) and (max-height:520px){
+ header{top:calc(8px + var(--sat))}
+ #left,#inspsec{top:calc(60px + var(--sat));max-height:calc(var(--bot-top) - 68px - var(--sat))}
+ #left{left:calc(16px + var(--sal))}
+ #inspsec{right:calc(72px + var(--sar))}
+ #bottom{bottom:calc(8px + var(--sab))}
+ #reply{max-height:22vh}
+ #legend{right:calc(72px + var(--sar))}
+ #stats{right:calc(72px + var(--sar))}
+}
 </style>
 </head>
 <body>
@@ -569,9 +645,13 @@ body.focuspick #vp canvas{cursor:crosshair}
 <!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
 <aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
   <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
-  <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
-  <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
-  <span class="rsep"></span>
+  <div class="railx" id="railx">
+    <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
+    <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
+    <button class="ib rbtn" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
+    <button class="kchip rbtn" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+  </div>
+  <span class="rsep" id="rsep1"></span>
   <span data-itoggle id="ortho" data-ic="cuboid" data-tip="Orthographic view (off = perspective)" data-key="proj" data-lbl="Orthographic"></span>
   <span data-itoggle data-gz="snap" data-ic="magnet" data-tip="Snap to 0.5 mm / 15°" data-lbl="Snap" data-on="1"></span>
   <span data-itoggle id="edges" data-ic="hexagon" data-tip="Show edges" data-lbl="Edges" data-on="1"></span>
@@ -580,9 +660,7 @@ body.focuspick #vp canvas{cursor:crosshair}
     <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span>
   </div>
   <button class="ib rbtn" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Overlays: what analyses draw in the viewport" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
-  <span class="rsep"></span>
-  <button class="ib rbtn" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
-  <button class="kchip rbtn" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+  <button class="ib rbtn" id="rail-more" type="button" data-ic="ellipsis" data-tip="More view options" aria-expanded="false" aria-controls="railx"></button>
   <span id="kstate" aria-live="polite"></span>
   <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Views"></div>
 </aside>
