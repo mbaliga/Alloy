@@ -110,9 +110,9 @@ await page.click('#p-loop .approval .btn:has-text("Approve")');
 await page.waitForSelector('#p-loop .afterline:not([hidden])');
 // thermal with parameters defined by a prompt
 await ask(page, 'run thermal at 40 C ambient with 0.4 W on the board', [{ explanation: 'Ambient 40 C, run.', ops: [{ op: 'set_ambient', ambient: { temperature_K: 313.15 } }], run: 'thermal' }]);
-await page.waitForFunction(() => window.__af.analyze.state.result, null, { timeout: 120000 });
-const amb = await page.evaluate(() => window.__af.S.project.analysis.conditions.ambient.temperature_K);
-assert.equal(amb, 313.15); assert.ok(await page.isVisible('#an-result [data-verdict]'));
+await page.waitForFunction(() => window.__af.S.project.analysis.conditions.ambient.temperature_K === 313.15, null, { timeout: 60000 });
+await page.waitForSelector('#an-result [data-verdict]', { state: 'visible', timeout: 120000 }); // the pane switches to Analyze and shows the verdict
+await page.waitForFunction(() => /An estimate, not a validated result/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
 shot(page, 'demo-B4-thermal');
 await page.close();
 
