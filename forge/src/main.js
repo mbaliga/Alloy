@@ -469,14 +469,17 @@ function renderBodyInspector(box) {
     h('div', {}, h('span', {}, 'triangles'), String(b.tris))));
   if (!b.ghost) {
     box.append(h('div', { class: 'sub' }, 'Transform'));
-    box.append(h('div', { class: 'chips' }, ['move', 'rotate', 'scale', 'shear', 'twist', 'taper', 'bend'].map((md) =>
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('transform', { name: md[0].toUpperCase() + md.slice(1) + ' ' + name, mode: md, center: ctr.map(String), ...(md === 'twist' ? { amount: '45' } : md === 'taper' ? { amount: '0.7' } : md === 'bend' ? { amount: '30', axis: sz[0] >= sz[1] ? 'x' : 'y' } : {}) }) }, md))));
+    // icon buttons (the word is the tooltip and the accessible name; Show labels in Settings adds it beside the icon)
+    const TF = { move: ['move', 'Move'], rotate: ['rotate-3d', 'Rotate'], scale: ['scaling', 'Scale'], shear: ['arrow-right-left', 'Shear'], twist: ['tornado', 'Twist'], taper: ['triangle', 'Taper'], bend: ['spline', 'Bend'] };
+    const ib = (ic, label, fn, disabled, extra = {}, tip = label) => h('button', { class: 'ib ichip', type: 'button', disabled: !!disabled, title: tip, 'aria-label': tip, onclick: fn, ...extra }, icon(ic, 18), h('span', { class: 'lb' }, label));
+    box.append(h('div', { class: 'chips ichips' }, Object.entries(TF).map(([md, [ic, tip]]) =>
+      ib(ic, tip, () => addF('transform', { name: md[0].toUpperCase() + md.slice(1) + ' ' + name, mode: md, center: ctr.map(String), ...(md === 'twist' ? { amount: '45' } : md === 'taper' ? { amount: '0.7' } : md === 'bend' ? { amount: '30', axis: sz[0] >= sz[1] ? 'x' : 'y' } : {}) }), m.locked, { 'data-tf': md }, `${tip} ${name}`))));
     box.append(h('div', { class: 'sub' }, 'Add to body'));
-    box.append(h('div', { class: 'chips' },
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('hole', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.max[2]))], dir: '-z', op: 'cut' }) }, 'hole'),
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('standoff', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.min[2]))], op: 'add' }) }, 'boss'),
-      h('button', { class: 'chip', disabled: !!m.locked, onclick: () => addF('split', { axis: 'z', offset: String(ctr[2]), other: name + 'Top' }) }, 'split'),
-      h('button', { class: 'chip', onclick: () => doExport('stl', name) }, 'export STL')));
+    box.append(h('div', { class: 'chips ichips' },
+      ib('circle-dot', 'Hole', () => addF('hole', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.max[2]))], dir: '-z', op: 'cut' }), m.locked, { 'data-add': 'hole' }, 'Hole: cut a hole at the top centre'),
+      ib('cone', 'Boss', () => addF('standoff', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.min[2]))], op: 'add' }), m.locked, { 'data-add': 'boss' }, 'Boss: add a standoff at the bottom centre'),
+      ib('split', 'Split', () => addF('split', { axis: 'z', offset: String(ctr[2]), other: name + 'Top' }), m.locked, { 'data-add': 'split' }, 'Split the body in two at its middle'),
+      ib('upload', 'Export STL', () => doExport('stl', name), false, { 'data-add': 'export' }, `Export ${name} as STL`)));
   }
 }
 

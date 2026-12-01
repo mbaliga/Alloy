@@ -50,8 +50,10 @@ const face = (p) => p.textContent('#vf-name');
   assert.match(await page.textContent('#impdlg'), /STEP, STL or OBJ/); assert.ok(await page.isVisible('#impasm'), 'PCB assembly is an option inside the import sheet'); await page.click('#impclose');
   assert.equal(await page.$eval('#theme', (e) => e.getBoundingClientRect().height >= 32), true);
   assert.equal(await page.$eval('#undo', (e) => e.getBoundingClientRect().width >= 36), true);
-  // wide screens show labels beside icons
-  assert.equal(await page.$eval('#exp .lb', (e) => getComputedStyle(e).display !== 'none'), true, 'labels at >=1280');
+  // the header group and the tool bar are icons only; Show labels (Settings) brings the words back
+  const lbVisible = () => page.$eval('#exp .lb', (e) => getComputedStyle(e).display !== 'none');
+  assert.equal(await lbVisible(), false, 'icons only by default');
+  await page.evaluate(() => document.body.classList.add('labels')); assert.equal(await lbVisible(), true, 'labels with Show labels'); await page.evaluate(() => document.body.classList.remove('labels'));
 
   // Layers: one panel, bodies as groups, features nested, * steps in their own group, refs marked
   assert.equal(await page.locator('[data-pane=objects], [data-pane=tree]').count(), 0, 'the Objects and Features tabs are gone');
