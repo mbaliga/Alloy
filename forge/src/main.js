@@ -43,6 +43,7 @@ import { mountExtensions } from './ext/ui.js';
 import { createAnalysisRunner } from './analysis/runner.js';
 import { createRunnerClient } from './analysis/runner-client.js';
 import { mountAnalyze } from './analysis/ui.js';
+import { syncVents } from './vents.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -86,6 +87,8 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 // ───────────────────────── project lifecycle ─────────────────────────
 const snapshot = () => JSON.stringify(S.project);
 function commit(np) {
+  try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
+  if (np.features && np.features.some((f) => f.type === 'enclosure')) prewarmHeat();
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
@@ -258,6 +261,15 @@ function refreshAddMenu() {
 // press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
 // no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
 const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'] };
+// Once an enclosure exists the heat package is fetched (same origin) and installed in the background, so its first tap does not wait for the download. It is not switched on and nothing in the project changes.
+let heatTries = 0;
+async function prewarmHeat() {
+  const ext = 'xyz.mdhv.thermal-estimate'; if (heatTries >= 2 || !registry || !extHost) return; heatTries++;
+  try {
+    if (!registry.get(ext)) { const r = await fetch('ext-samples/thermal-estimate.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (!r.ok) return; await registry.install(new Uint8Array(await r.arrayBuffer())); }
+    heatTries = 9; // installed (not switched on: that is the person's tap); the worker starts on the first run
+  } catch (_) { /* offline or not served: the tap fetches it as before */ }
+}
 async function openAnalysis(kind, { run = false } = {}) {
   const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
   try {
@@ -286,6 +298,7 @@ async function refineInLoop() {
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
   return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+    b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower, more detailed than heat)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }

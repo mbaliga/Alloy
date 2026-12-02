@@ -162,9 +162,9 @@ function enclosure({ vents = true, air = 2, ext = {}, heat = [], extraFeatures =
 const inputOf = (P) => { const B = build(P, wasm); try { return prepareInput(P, B); } finally { B.dispose(); } };
 
 test('settings: defaults, validation with a plain message, fans, and unknown values fall back', () => {
-  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'normal'); assert.equal(d.settings.mode, 'forced'); assert.equal(d.settings.smagorinsky, 0.1); assert.deepEqual(d.warnings, []);
+  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.mode, 'forced'); assert.equal(d.settings.smagorinsky, 0.1); assert.deepEqual(d.warnings, []);
   const r = core.parseSettings({ quality: 'ultra', mode: 'x', flow_dir: 'up', speed_ms: -2, fans: [{ center: [1, 2, 3], dir: '+x', radius_mm: 10, dp_Pa: 20, q_m3s: 0.01 }, { center: [1, 2], dir: '+x', radius_mm: 10, dp_Pa: 20 }] });
-  assert.equal(r.settings.quality, 'normal'); assert.equal(r.settings.mode, 'forced'); assert.equal(r.settings.flow_dir, '+x'); assert.equal(r.settings.speed_ms, 0); assert.equal(r.settings.fans.length, 1);
+  assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.mode, 'forced'); assert.equal(r.settings.flow_dir, '+x'); assert.equal(r.settings.speed_ms, 0); assert.equal(r.settings.fans.length, 1);
   assert.ok(r.warnings.some((w) => /quality/.test(w)) && r.warnings.some((w) => /mode/.test(w)) && r.warnings.some((w) => /flow_dir/.test(w)) && r.warnings.some((w) => /speed_ms/.test(w)) && r.warnings.some((w) => /fan was ignored/.test(w)));
   const a = core.airProps(298.15); assert.ok(Math.abs(a.rho - 1.184) < 0.01 && Math.abs(a.nu - 1.56e-5) < 3e-7 && Math.abs(a.Pr - 0.71) < 0.02 && Math.abs(a.beta - 1 / 298.15) < 1e-12);
 });
@@ -261,7 +261,7 @@ test('package: natural convection is experimental, CPU only, reports a hotter so
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'airflow'); assert.equal(r.validity, 'experimental');
     assert.ok(get(r, 'max_temperature_rise') > 0.5 && get(r, 'max_temperature') > 25, `rise ${get(r, 'max_temperature_rise')}`); assert.equal(get(r, 'heat_in'), 3); assert.ok(r.fields.some((f) => f.name === 'temperature' && f.unit === 'C'));
     assert.match(r.warnings.join('\n'), /EXPERIMENTAL/); assert.match(r.warnings.join('\n'), /CPU only/); assert.match(r.warnings.join('\n'), /Radiation is not modelled/);
-    const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.ok(rows.length >= 2 && rows.every((x) => x.severity === 'advisory'), 'experimental rows are advisory');
+    const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.deepEqual(rows, [], 'a passive case has no forced-flow criteria (dead zone, through flow), so there is no row that could fail'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
   } finally { s.box.build.dispose(); }
 });
 
@@ -293,4 +293,44 @@ test('harness: the committed case files are well formed, cover every A5 case of 
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/airflow-slow.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []);
   assert.deepEqual(loadCaseFiles('airflow', true).map((f) => f.name), ['airflow-slow.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'airflow-slow.json'), 'the slow cases are not in the default run');
+});
+
+// ───────── resolution from the geometry, and a result that cannot be read as an answer (the starter enclosure, real OCCT build)
+import { starterEnclosure, inputOf as occtInput } from './tools/analysis-fixture.mjs';
+const ctxOf = () => ({ progress() {}, signal: { aborted: false } });
+const withSettings = (input, s) => { const i = { ...input, project: JSON.parse(JSON.stringify(input.project)) }; i.project.ext['xyz.mdhv.airflow'] = { ...(i.project.ext['xyz.mdhv.airflow'] || {}), settings: s }; return i; };
+
+test('auto resolution: the narrowest vent sets the voxel (half of it); when the time limit cannot afford that the run is refused with a plain reason, in a moment, and shows no flow numbers', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P);
+  assert.deepEqual(core.ventInfo(input), { count: 12, minWidth: 2.4 });
+  const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30 }).settings, freeSpeed: 0 };
+  const pl = core.autoPlan(input, set, { natural: true, gpu: false, device: 'laptop' });
+  assert.equal(pl.refuse, true); assert.ok(Math.abs(pl.hNeed - 1.2) < 1e-9 && pl.hTime > 1.9 && pl.secsNeed > 100, JSON.stringify(pl));
+  const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu' }), ctxOf());
+  assert.ok(Date.now() - t0 < 3000, 'it does not spend the time limit to show nothing');
+  assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Try Fine/); assert.match(r.warnings[0], /too coarse/);
+  assert.deepEqual(r.fields, []); assert.ok(!r.summary.some((x) => ['max_speed', 'through_flow', 'dead_zone_fraction'].includes(x.metric)), 'no normal-looking zero rows');
+  assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']); assert.equal(r.validity, 'experimental');
+  // enough time (a GPU, or a long limit) and the voxel is the half-width one, over the enclosure plus a small margin
+  const long = core.autoPlan(input, { ...set, max_seconds: 900 }, { natural: true, gpu: false, device: 'laptop' });
+  assert.ok(!long.refuse && Math.abs(long.h - 1.2) < 1e-9 && long.margin < 8, JSON.stringify(long));
+  const gpu = core.autoPlan(input, set, { natural: true, gpu: true, device: 'laptop' }); assert.ok(!gpu.refuse && gpu.h <= 1.2);
+  // no vent widths known (a forced-flow box, or a hand-made list): the normal cell budget, as before
+  const none = JSON.parse(JSON.stringify(input)); delete none.project.ext['xyz.mdhv.thermal-estimate']; assert.equal(core.autoPlan(none, set, { natural: true, gpu: false, device: 'laptop' }).h, 0);
+});
+
+test('a grid that closed the vents is marked invalid whatever the way it was chosen (draft on the 2.4 mm vents: 0 vents found, not a zero that looks normal)', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P);
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'draft', max_seconds: 6, backend: 'cpu', streamlines: 0 }), ctxOf());
+  assert.equal(r.summary.find((x) => x.metric === 'vents').value, 0);
+  assert.match(r.invalid, /too coarse to see the vents/); assert.match(r.warnings[0], /too coarse/); assert.ok(r.warnings.some((w) => /NOT CONVERGED/.test(w)), 'and it says it did not converge, first');
+  assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow'], 'a passive case has no forced-flow criteria');
+});
+
+test('vents the grid can see: the run goes ahead at the resolution the vents ask for, finds them, and carries no invalid flag', async () => {
+  const P = enclosure({ vents: true, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, flow_throughs: 3, backend: 'cpu' } });
+  const input = inputOf(P); input.project.ext['xyz.mdhv.thermal-estimate'] = { vents: [{ area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }, { area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }] }; // as the commit hook stores them
+  const r = await core.runAirflow(input, ctxOf());
+  assert.equal(r.invalid, undefined, r.invalid); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(Math.abs(r.summary.find((x) => x.metric === 'voxel_size').value - 4) < 1e-6, 'half of the 8 mm vent');
+  assert.ok(r.warnings.some((w) => /Resolution: automatic\. The narrowest vent is 8\.0 mm, so the voxel is 4\.00 mm/.test(w)), r.warnings.slice(0, 4).join('|')); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
 });

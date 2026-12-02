@@ -118,6 +118,8 @@ type AnalysisResult = {
 
 Every result carries `validity`. The UI shows it on the summary, never hidden. `experimental` results can't drive a pass/fail check. A6 adds two optional members: `flags[]` (risk flags, section 4A, validated by `src/analysis/risk.js`) and `series[]` (`{ name, x, y, xs, ys }` curves such as preload against time).
 
+Two more optional members say when a result must not be read as an answer. `invalid?: string` is a plain-language reason (no heat source set; the airflow grid is too coarse to see the vents): the UI shows it first, the scorecard rows for that analysis are advisory and say "not a valid result", and no check passes on it. `na?: string[]` lists the ids of checks that do not apply to this run (a passive natural-convection case has no forced-flow dead-zone or through-flow criterion): they get no row. Above both sits a one-sentence verdict written from the numbers (`forge/src/analysis/verdict.js`) at the top of every result.
+
 ### 3.4 Checks and the loop
 
 Each analysis can expose checks with thresholds, for example "max component temperature ≤ 60 °C" or "safety factor ≥ 2 under 1000 g". They join the scorecard and the F4 design loop. The loop budget gets an `analysisSeconds` cap. The critic gets the summary rows, not the fields.

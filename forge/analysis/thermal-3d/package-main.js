@@ -19,7 +19,7 @@ const PART_PROPS = { k: 5, rho: 2300, cp: 800, eps: 0.9, name: 'electronic part 
 const AIR_CP_RHO = 1.16 * 1007;
 
 const DEFAULT_SETTINGS = {
-  quality: 'normal', mode: 'steady', t_end_s: 600, dt_s: 0, limit_C: 85, backend: 'auto', voxelizer: 'conservative', h_mm: 0,
+  quality: 'auto', mode: 'steady', t_end_s: 600, dt_s: 0, limit_C: 85, backend: 'auto', voxelizer: 'conservative', h_mm: 0,
   board_k_inplane: 20, convection: 'correlation', h_W_m2K: 10, radiation: true, cavity: 'effective', initial_C: null, fixed: [], maxOuter: 60, outerTol_K: 1e-4,
 };
 
@@ -28,7 +28,7 @@ function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', QUALITIES_3D); en('mode', ['steady', 'transient']); en('backend', ['auto', 'gpu', 'cpu']); en('convection', ['correlation', 'fixed']); en('voxelizer', ['conservative', 'centre']); en('cavity', ['effective', 'conduction']);
+  en('quality', ['auto', ...QUALITIES_3D]); en('mode', ['steady', 'transient']); en('backend', ['auto', 'gpu', 'cpu']); en('convection', ['correlation', 'fixed']); en('voxelizer', ['conservative', 'centre']); en('cavity', ['effective', 'conduction']);
   nu('t_end_s', 0.001, 1e7); nu('dt_s', 0, 1e6); nu('limit_C', -50, 1500); nu('h_mm', 0, 200); nu('h_W_m2K', 0, 1e5); nu('board_k_inplane', 0.29, 400); nu('maxOuter', 1, 500); nu('outerTol_K', 1e-9, 1);
   if (r.initial_C !== undefined && r.initial_C !== null) { if (typeof r.initial_C === 'number' && r.initial_C > -100 && r.initial_C < 1500) s.initial_C = r.initial_C; else warnings.push('Setting initial_C must be a temperature in °C; the ambient temperature is used.'); }
   if (typeof r.radiation === 'boolean') s.radiation = r.radiation;
@@ -80,7 +80,7 @@ function buildModel(input, settings, ctx) {
     partOwners.push(owners.length - 1);
   }
   const bb = bboxOfBodies(bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]);
-  const { budget, cls } = gridBudget({ quality: settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   const meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
   const painted = {};
   const paint = (grid, mat) => { for (const id of partOwners) { const o = owners[id]; painted[id] = o.cylKind && o.cyl ? paintCylinder(grid, mat, o.cyl, id) : paintBox(grid, mat, o.box, id); } };
@@ -490,6 +490,7 @@ async function runThermal3D(input, ctx) {
   let gpu = null;
   if (wantGpu) { gpu = await gpuBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuBackend.lastError ? ` (${gpuBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
+  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in about half a minute'}). Set Resolution to Fine for a closer look; it takes longer.`); }
   let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
   if (gpu && settings.backend === 'auto' && model.n < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
   if (gpu) backend = gpu;

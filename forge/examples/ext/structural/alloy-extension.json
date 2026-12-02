@@ -32,12 +32,13 @@
             "label": "Resolution",
             "kind": "enum",
             "opts": [
+              "auto",
               "draft",
               "normal",
               "fine"
             ],
-            "def": "normal",
-            "tip": "Sets the voxel size so the grid has about this many solid voxels: draft 150 000, normal 600 000, fine 1 500 000 on a laptop GPU; 40 000, 120 000 and 250 000 on a phone or without WebGPU. Finer is slower and truer to thin walls and fillets. The voxel size is shown in the result."
+            "def": "auto",
+            "tip": "Auto picks draft when the browser has no WebGPU (about a minute on a CPU) and normal when it has. Otherwise this sets the voxel size so the grid has about this many solid voxels: draft 150 000, normal 600 000, fine 1 500 000 on a laptop GPU; 40 000, 120 000 and 250 000 on a phone or without WebGPU. Finer is slower and truer to thin walls and fillets. The voxel size is shown in the result."
           },
           {
             "key": "backend",
@@ -172,6 +173,7 @@
             "quality": {
               "type": "string",
               "enum": [
+                "auto",
                 "draft",
                 "normal",
                 "fine"

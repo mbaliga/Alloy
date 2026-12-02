@@ -35,6 +35,7 @@
     "test:thermal3d-ui": "node test_ui_thermal3d.mjs",
     "test:structural-ui": "node test_ui_structural.mjs",
     "test:airflow-ui": "node test_ui_airflow.mjs",
+    "test:analyses-ui": "node test_ui_analyses.mjs",
     "build:lbm-kernel": "node tools/gen-lbm-kernel.mjs",
     "test:runner": "cd ../runner && node --test test/*.test.mjs",
     "test:runner-ui": "node test_ui_runner.mjs",

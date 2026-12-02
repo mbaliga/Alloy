@@ -206,3 +206,12 @@ test('robustness: no heat path is an error; a vent outside the box is clamped wi
   assert.equal(new Set(names).size, 2);
 });
 const FACE_ALL = ['+x', '-x', '+y', '-y', '+z', '-z'];
+
+test('no heat source: the result is flagged invalid ("meaningless") instead of a clean pass at ambient; an assumed power is said first', async () => {
+  const run = async (P) => { const s = await rig(P); return s.runner.run(s.box.P, s.box.build, EXT, 'thermal-estimate', { force: true }); };
+  const cold = await run(design({ watts: 0 }));
+  assert.match(cold.invalid, /^No heat source: the result is meaningless/); assert.match(cold.warnings[0], /^No heat source/); assert.ok(Math.abs(cold.summary.find((x) => x.metric === 'max_component_temp').value - 25) < 0.01);
+  const warm = await run(design({ watts: 1 })); assert.equal(warm.invalid, undefined);
+  const P = design({ watts: 1 }); P.analysis.conditions.heat[0].assumed = true;
+  const guess = await run(P); assert.equal(guess.invalid, undefined); assert.match(guess.warnings.find((w) => /ASSUMED/.test(w)), /Set the real watts/);
+});

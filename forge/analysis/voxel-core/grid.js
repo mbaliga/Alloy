@@ -126,7 +126,8 @@ export function paintMeshTouch(grid, mat, mesh, id) {
 export function paintBox(grid, mat, box, id) {
   const { origin: lo, h, dims: [nx, ny, nz] } = grid;
   const b = [Math.min(box[0], box[1]), Math.max(box[0], box[1]), Math.min(box[2], box[3]), Math.max(box[2], box[3]), Math.min(box[4], box[5]), Math.max(box[4], box[5])];
-  const r = (k) => [Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5))];
+  // a part thinner than a voxel along an axis (a 1.6 mm board on a 2 mm grid) keeps the one layer of voxels that holds its middle, so a thin plate is never lost or reduced to one voxel
+  const r = (k) => { const a = Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), z = Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5)); if (a <= z) return [a, z]; const c = Math.floor(((b[2 * k] + b[2 * k + 1]) / 2 - lo[k]) / h); return c >= 0 && c < grid.dims[k] ? [c, c] : [a, z]; };
   let n = 0; const [ri, rj, rk] = [r(0), r(1), r(2)];
   for (let k = rk[0]; k <= rk[1]; k++) for (let j = rj[0]; j <= rj[1]; j++) for (let i = ri[0]; i <= ri[1]; i++) { const v = i + nx * (j + ny * k); if (mat[v] === 0) { mat[v] = id; n++; } }
   if (n === 0) { // sub-voxel part: the voxel that holds its centre

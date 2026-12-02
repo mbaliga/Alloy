@@ -128,7 +128,8 @@ function paintMeshTouch(grid, mat, mesh, id) {
 function paintBox(grid, mat, box, id) {
   const { origin: lo, h, dims: [nx, ny, nz] } = grid;
   const b = [Math.min(box[0], box[1]), Math.max(box[0], box[1]), Math.min(box[2], box[3]), Math.max(box[2], box[3]), Math.min(box[4], box[5]), Math.max(box[4], box[5])];
-  const r = (k) => [Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5))];
+  // a part thinner than a voxel along an axis (a 1.6 mm board on a 2 mm grid) keeps the one layer of voxels that holds its middle, so a thin plate is never lost or reduced to one voxel
+  const r = (k) => { const a = Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), z = Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5)); if (a <= z) return [a, z]; const c = Math.floor(((b[2 * k] + b[2 * k + 1]) / 2 - lo[k]) / h); return c >= 0 && c < grid.dims[k] ? [c, c] : [a, z]; };
   let n = 0; const [ri, rj, rk] = [r(0), r(1), r(2)];
   for (let k = rk[0]; k <= rk[1]; k++) for (let j = rj[0]; j <= rj[1]; j++) for (let i = ri[0]; i <= ri[1]; i++) { const v = i + nx * (j + ny * k); if (mat[v] === 0) { mat[v] = id; n++; } }
   if (n === 0) { // sub-voxel part: the voxel that holds its centre
@@ -839,7 +840,7 @@ const SF_CAP = 10;      // the safety-factor field is drawn up to this value
 const SF_BIG = 1000;    // the summary row when nothing is stressed
 
 const DEFAULT_SETTINGS = {
-  quality: 'normal', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
+  quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
   voxelizer: 'conservative', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
@@ -848,7 +849,7 @@ function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', QUALITIES_3D); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
+  en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
   en('voxelizer', ['conservative', 'centre']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
@@ -919,9 +920,10 @@ function buildModel(input, settings, ctx) {
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
-  if ((S.pcb && (S.pcb.components || []).length) || (cond.heat || []).length) warnings.push('PCB parts and heat sources are not structural: parts on the board have no stiffness and no mass here.');
+  const boardLoad = boardLoadOf(S);
+  if (!boardLoad && ((S.pcb && (S.pcb.components || []).length) || (cond.heat || []).length)) warnings.push('PCB parts and heat sources are not structural: parts on the board have no stiffness and no mass here.');
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
-  const { budget, cls } = gridBudget({ quality: settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
@@ -977,7 +979,28 @@ function buildModel(input, settings, ctx) {
   const dens = new Float64Array(owners.length).fill(1); // scale of the density so the mass of a body equals mesh volume x rho (the voxel solid is thicker than the mesh)
   for (const b of bodies) { const id = bodyOwner.get(b.name); if (vol[id] > 0 && b.volume_mm3 > 0) dens[id] = Math.min(2, Math.max(0.5, b.volume_mm3 / vol[id])); }
   const addFaceForce = (e, f, fx, fy, fz) => { for (const nd2 of faceNodes(e, f)) { F[3 * nd2] += fx / 4; F[3 * nd2 + 1] += fy / 4; F[3 * nd2 + 2] += fz / 4; } };
+  // the board's weight under an acceleration: its inertial force pushes on the faces under it (the inner floor), spread over the board's footprint
+  const boardNote = [];
+  const addBoard = (aVec, label) => {
+    if (!boardLoad) return;
+    const mag = Math.hypot(...aVec); if (!(mag > 0)) return;
+    const d = aVec.map((v) => v / mag), ax = d.map(Math.abs).indexOf(Math.max(...d.map(Math.abs))), sgn = Math.sign(d[ax]);
+    if (Math.abs(d[ax]) < 0.9) { boardNote.push(`The board's weight was left out of "${label}": that acceleration is not along an axis.`); return; }
+    const f = 2 * ax + (sgn > 0 ? 1 : 0), plus = (f & 1) === 0, o = [0, 1, 2].filter((q) => q !== ax), bx = boardLoad.box, mid = (bx[2 * ax] + bx[2 * ax + 1]) / 2, es = [];
+    for (let e = 0; e < ne; e++) {
+      if (!(exposed[e] & (1 << f))) continue;
+      const ix = idx3(e), facePos = lo[ax] + (ix[ax] + (plus ? 1 : 0)) * h; if ((facePos - mid) * sgn <= 0) continue;
+      const c = [0, 1, 2].map((q) => lo[q] + (ix[q] + 0.5) * h);
+      if (o.every((q) => c[q] >= Math.min(bx[2 * q], bx[2 * q + 1]) - 0.5 * h && c[q] <= Math.max(bx[2 * q], bx[2 * q + 1]) + 0.5 * h)) es.push([e, facePos]);
+    }
+    if (!es.length) { boardNote.push(`The board's weight was left out of "${label}": no face of the case lies under it at this voxel size.`); return; }
+    const near = Math.min(...es.map(([, p]) => Math.abs(p - mid))), use = es.filter(([, p]) => Math.abs(p - mid) < near + 3 * h).map(([e]) => e), fN = boardLoad.kg * mag; // N
+    const fv = d.map((c) => c * fN / use.length);
+    for (const e of use) addFaceForce(e, f, fv[0], fv[1], fv[2]);
+    loads.push({ label: `board weight (${(boardLoad.kg * 1000).toFixed(1)} g) in ${label}`, kind: 'force', total_N: d.map((c) => c * fN), faces: use.length });
+  };
   const addBody = (aVec_ms2, label) => {
+    addBoard(aVec_ms2, label);
     // body force rho a (N/m^3) times the cell volume; rho in kg/m^3, a in m/s^2, cell volume in m^3
     let tot = [0, 0, 0], mass = 0;
     for (let e = 0; e < ne; e++) {
@@ -1046,7 +1069,7 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -1241,6 +1264,20 @@ const ASSUMPTIONS = [
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];
 
+/**
+ * The board and its parts as a load, not as stiffness: their mass (assumed densities: FR-4 1850 kg/m3 for the board, 1200 kg/m3 of the box of
+ * each part, which allows for the air inside connectors and cans) pushes on whatever carries it when the case is dropped or accelerated.
+ * Returns { kg, box } (the board's box, mm) or null when the document has no board.
+ */
+function boardLoadOf(S) {
+  const comps = (S.pcb && S.pcb.components) || [], board = comps.find((c) => c.role === 'board' && c.box);
+  if (!board) return null;
+  const vol = (b) => Math.abs(b[1] - b[0]) * Math.abs(b[3] - b[2]) * Math.abs(b[5] - b[4]) * 1e-9; // m3
+  let kg = vol(board.box) * 1850;
+  for (const c of comps) { if (c === board || c.role === 'board') continue; if (c.box) kg += vol(c.box) * 1200; else if (c.cyl) kg += Math.PI * c.cyl.r * c.cyl.r * Math.abs(c.cyl.a1 - c.cyl.a0) * 1e-9 * 1200; }
+  return { kg, box: board.box.slice() };
+}
+
 /** The analysis run (in the Worker). */
 async function runStructural(input, ctx) {
   const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input), warnings = [...sw];
@@ -1248,6 +1285,7 @@ async function runStructural(input, ctx) {
   let backend = cpuElasticBackend, gpuNote = null, gpu = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
+  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in under a minute; the normal grid takes several minutes on a CPU'}). Set Resolution to Normal or Fine for a closer look.`); }
   let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
   if (gpu && settings.backend === 'auto' && model.ne < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
   if (gpu && model.nd > gpu.maxDofs) { warnings.push(`This grid has ${model.nd.toLocaleString('en')} dofs, more than this GPU's buffers hold (${gpu.maxDofs.toLocaleString('en')}); the CPU solver is used with a smaller grid.`); gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
@@ -1280,6 +1318,7 @@ async function runStructural(input, ctx) {
   if (sim.reac.applied > 1e-12 && sim.fu > 0) rows.push({ metric: 'stiffness', value: sim.reac.applied ** 2 / sim.fu, unit: 'N/mm' });
   rows.push({ metric: 'strain_energy', value: sim.energy, unit: 'N*mm' },
     { metric: 'applied_force', value: sim.reac.applied, unit: 'N' }, { metric: 'reaction_force', value: sim.reac.reaction, unit: 'N' }, { metric: 'equilibrium_error', value: sim.reac.balance, unit: 'N' },
+    ...(model.boardLoad ? [{ metric: 'board_mass', value: +(model.boardLoad.kg * 1000).toFixed(2), unit: 'g' }] : []),
     { metric: 'voxel_size', value: h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }, { metric: 'voxel_budget', value: model.budget, unit: '' }, { metric: 'dofs', value: model.nd, unit: '' },
     { metric: 'solver_iterations', value: r.iters, unit: '' }, { metric: 'solver_residual', value: r.rel, unit: '' }, { metric: 'solve_seconds', value: +tSolve.toFixed(3), unit: 's' });
   // surface fields per body (stress first so it is the one drawn by default)
@@ -1301,6 +1340,8 @@ async function runStructural(input, ctx) {
   const ratio = model.volVox / Math.max(model.volMesh, 1e-9);
   warnings.push(`Voxelised solid volume is ${(100 * ratio).toFixed(0)} % of the mesh volume${ratio > 1.15 ? ' (thin walls are thickened by the conservative voxelizer; stiffness and weight are overstated there, use fine or a smaller voxel size)' : ratio < 0.85 ? ' (the mesh is not closed or parts are thinner than a voxel)' : ''}.`);
   warnings.push(...model.warnings);
+  if (model.boardLoad) warnings.push(`The board and its parts (${(model.boardLoad.kg * 1000).toFixed(1)} g, assumed densities) are applied as a weight on the face of the case under them, not as stiffness.`);
+  warnings.push(...(model.boardNote || []));
   for (const o of owners.slice(1)) if (o.assumed) warnings.push(`Body "${o.name}" has no material: ${o.material} is assumed (E ${(o.E / 1000).toFixed(2)} GPa, ${o.strengthKind} ${o.strength.toFixed(0)} MPa).`);
   if (!r.converged) warnings.push(`The solve did not fully converge (relative residual ${r.rel.toExponential(1)}); treat the numbers as approximate.`);
   if (sim.reac.applied > 0 && sim.reac.balance > 1e-3 * sim.reac.applied) warnings.push(`Equilibrium of the reactions and the loads is off by ${sim.reac.balance.toExponential(1)} N (${(100 * sim.reac.balance / sim.reac.applied).toFixed(2)} % of the load).`);
