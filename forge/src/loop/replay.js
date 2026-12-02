@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* Deterministic replay of a recorded run — the web equivalent of Kotlin's RecordingGatewayPolicy used for replay.
    A recording (`execute(...).recording`) holds every node output (with its reported usage) and every gateway decision
    in order. Replaying re-walks the same definition with executors that answer from the recording and a gateway

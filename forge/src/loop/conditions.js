@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* Typed gateway conditions (LOOP_ENGINEERING_SPEC_V2.1 §5). `GatewayOutcome.conditionExpression` is a string; this
    module defines the small expression language the engine evaluates, with a static type check so a malformed or
    ill-typed condition is a validation finding, not a runtime surprise.

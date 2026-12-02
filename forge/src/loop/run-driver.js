@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* LoopRunDriver — the §9 lifecycle around GraphRunner. Port of Kotlin LoopRunDriver, with the state machine live
    (events are emitted as states are entered, not reconstructed afterwards) so a UI can show WAITING_USER, SUSPENDED
    and CANCELLING as they happen.

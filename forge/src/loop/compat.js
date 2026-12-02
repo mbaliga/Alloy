@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* compat.js: can THIS app run THIS loop? A loop is one format everywhere, but an app only has some of the things a loop may use: the steps
    (typed slots) it can run, the capabilities it provides, the node categories it supports, the engine it ships, and a model bound or not.
    `evaluateCompatibility` compares a LoopDefinition v2 with an app's PROFILE and answers with the outcome levels of LOOP_COMPATIBILITY_CONTRACT §3,

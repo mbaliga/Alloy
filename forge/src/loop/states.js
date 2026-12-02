@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* Run state machine — LOOP_ENGINEERING_SPEC_V2.1 §9 (17 states: 9 non-terminal, 8 terminal).
    Port of contracts/kotlin/LoopRuntimeContracts.kt `RunState` + `TerminalReasonCategory`. The transition table is
    reduced to (from, to) pairs exactly as the Kotlin contract does. */

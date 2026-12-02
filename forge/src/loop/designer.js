@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ e0253bb87d84a8526913b0cba95a889211a28138. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* designer.js: the loop designer core. Every app that lets a person design a loop (Forge's canvas, the web studio, the phone
    editor's counterpart) edits the same model through these pure functions, so a loop means the same thing in all of them. UIs differ;
    this does not. No DOM, no storage, no network.
