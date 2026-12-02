@@ -320,8 +320,12 @@ dialog{background:rgba(16,22,26,.97)}
 #inspsec.slim h3{margin:0}#inspsec.slim #insp .empty{padding:2px 0 0;font-size:11.5px}
 @media(max-width:899px){
  header{left:8px;right:8px;top:8px;gap:6px}
- .brand,.slash,.sp,.gapx{display:none}.hgrp.hl{gap:4px}.logo{width:64px;height:38px}
- .hgrp.hl{padding:2px 10px;flex:1;min-width:0}#pname{width:100%;min-width:0}
+ .sp,.gapx,.slash{display:none}.logo{width:64px;height:38px}
+ /* the product and the project are two different things: FORGE (the product) sits above the project name, both beside the mark */
+ .hgrp.hl{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:6px;row-gap:0;padding:2px 10px;flex:1;min-width:0}
+ .hgrp.hl .logo{grid-column:1;grid-row:1 / span 2}
+ .hgrp.hl .brand{display:block;grid-column:2;grid-row:1;align-self:end;font-size:9px;line-height:1;letter-spacing:.24em;margin-bottom:1px}
+ .hgrp.hl #pname{grid-column:2;grid-row:2;align-self:start;width:100%;min-width:0;height:24px;min-height:0;line-height:24px;padding:0;font-weight:500;text-overflow:ellipsis} /* the header's own field is compact; the 44 px touch size is for form fields */
  .hgrp{padding:2px 4px}
  #hmore{display:inline-flex}
  #hsec{display:none;position:fixed;top:60px;right:8px;z-index:20;flex-direction:column;align-items:stretch;padding:6px;border-radius:16px;min-width:210px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
@@ -628,7 +632,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 <div id="vp"></div>
 
 <header>
-  <div class="hgrp hl glass"><img class="logo" src="alloy-logo.png" alt="Alloy" width="76" height="44"><span class="brand"><em>FORGE</em></span><span class="slash">/</span><input id="pname" spellcheck="false" aria-label="Project name"></div>
+  <div class="hgrp hl glass"><img class="logo" src="alloy-logo.png" alt="Alloy" width="76" height="44"><span class="brand"><em>FORGE</em></span><span class="slash">/</span><input id="pname" spellcheck="false" aria-label="Project name" placeholder="Untitled project"></div>
   <span class="sp"></span>
   <div class="hgrp glass" id="topbar" role="toolbar" aria-label="Project">
     <button class="ib" id="undo" data-ic="undo-2" data-ic-size="20" data-tip="Undo" data-key="undo"></button><button class="ib" id="redo" data-ic="redo-2" data-ic-size="20" data-tip="Redo" data-key="redo"></button>

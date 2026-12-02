@@ -45,6 +45,16 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   await page.waitForTimeout(400);
   const T = `${name} (${W}x${H})`;
   const wide = W >= 900;
+  // the product name and the project name are both shown, and are two different things
+  {
+    const L = await rect(page, '.logo'), B = await rect(page, '.brand'), N = await rect(page, '#pname');
+    assert.ok(B && N && L, T + ': the logo, FORGE and the project name are all visible');
+    assert.equal((await page.textContent('.brand')).trim(), 'FORGE', T + ': the product name');
+    assert.ok(N.w >= 56, T + ': the project name field has room (' + N.w + ' px)');
+    assert.ok(L.r <= N.l + 1 && L.r <= B.l + 1, T + ': the logo does not run into the text');
+    if (W < 900) assert.ok(B.b <= N.t + 3 && Math.abs(B.l - N.l) < 3, T + ': FORGE sits above the project name, aligned with it');
+    else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
+  }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');
   const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#tabs'), bottom: await rect(page, '#bottom') };
   for (const [k, r] of Object.entries(R)) if (r) assert.ok(r.l >= -0.5 && r.r <= W + 0.5 && r.t >= -0.5 && r.b <= H + 0.5, `${T}: ${k} is on screen ${JSON.stringify(r)}`);

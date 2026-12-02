@@ -35,6 +35,7 @@ New UI work in any Alloy product is checked against this file. The current Forge
 ## Phones (iPhone first, then Android)
 
 - Safe areas are respected: nothing under the notch, the home indicator or the landscape side insets. The layout reads them from custom properties (`--sat --sab --sal --sar`) so they can be tested.
+- The header names the product and the project separately: `FORGE` (the product) sits above the project name, both beside the Alloy mark, so a project called "Enclosure" is never read as the product's name.
 - Fields are 16 px on a phone (iOS Safari zooms the page below that); tap targets are 44 px on touch.
 - The view rail is compact on small or short screens: the essentials stay in the column (view, Orthographic, Snap, Edges, Section, Overlays), the rest sit behind "more". The column never runs under the tool bar and scrolls instead of squeezing its buttons.
 - The on-screen keyboard lifts the prompt above it and the tab bar gives way while typing.
