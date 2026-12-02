@@ -17,6 +17,7 @@ import { build } from './src/kernel.js';
 import { emptyProject, applyOps, migrate } from './src/model.js';
 import { builtinMaterials, validateMaterial, allMaterials, QUALITIES } from './src/analysis/materials.js';
 import { makeDuty, newJoint } from './src/analysis/durability.js';
+import { packMaterial } from './src/analysis/setup.js';
 import { validateFlag, flagRows, gates } from './src/analysis/risk.js';
 import { validateManifest } from './src/ext/manifest.js';
 import { ExtRegistry, memoryStore } from './src/ext/registry.js';
@@ -62,7 +63,7 @@ test('materials: every fatigue item has quality and sources, is typical (never m
   for (const m of pl) {
     validateMaterial(m); const f = m.durability.fatigue; assert.ok(f, `${m.id} has fatigue data`);
     assert.equal(f.quality, 'typical'); assert.ok(f.sources.includes('typical-fatigue') && f.sources.length >= 2); assert.equal(f.R, -1);
-    assert.ok(f.points.length >= 2 && f.points[f.points.length - 1][0] === 1e7, 'the last point is the endurance at 1e7');
+    assert.ok(f.points.length >= 2 && f.points[f.points.length - 1][0] === 1e7, 'the last tabulated point is at 1e7');
     assert.ok(QUALITIES.includes(f.interlayer.quality) && f.interlayer.quality === 'typical' && f.interlayer.value < m.properties.interlayer_factor.value + 1e-9, 'the fatigue inter-layer factor is typical and not above the static one');
     for (let i = 1; i < f.points.length; i++) assert.ok(f.points[i][1] < f.points[i - 1][1]);
   }
@@ -90,7 +91,7 @@ test('package: the manifest is a plugin (doc.read only), the bundle is fresh, th
   const man = JSON.parse(fs.readFileSync('examples/ext/fatigue/alloy-extension.json', 'utf8'));
   assert.deepEqual(man.permissions, ['doc.read']); assert.equal(man.id, FAT);
   const a = man.contributes.analyses[0]; assert.ok(a.flags && a.upstreamFields && a.validity === 'estimate' && a.upstream.includes(UP) && a.upstream.includes(`${T3D}/thermal-3d`));
-  assert.deepEqual(a.settings.map((s) => s.key), ['mean_stress', 'thermal_restraint']);
+  assert.deepEqual(a.settings.map((s) => s.key), ['mean_stress', 'thermal_restraint', 'thermal_interlayer']);
   assert.doesNotThrow(() => execFileSync('node', ['tools/bundle-ext.mjs', '--check'], { stdio: 'pipe' }), 'examples/ext/fatigue/main.js is stale: run npm run build:ext');
   const a6a = {}; new Function('__core', fs.readFileSync('examples/ext/joint-creep/main.js', 'utf8'))(a6a);
   assert.deepEqual(Object.keys(a6a.BOLTS), Object.keys(core.BOLTS)); assert.equal(core.MIN_KEEP_FRACTION, 0.25);
@@ -158,6 +159,37 @@ test('data gaps: no duty, no Structural result, a Structural result that is not 
   r = core.evaluateFatigue(synth({ yieldT: null })); assert.ok(ids(r).includes('gap:yieldT:Part'));
   for (const f of core.evaluateFatigue(synth({ fatigue: null, humidity: 'wet' })).flags) validateFlag(f);
 });
+test('moisture and thermal cycling: humidity moves a thermal-dominated flag (dry damage recomputed for every block), two overlapping joints do not add the same thermal cycles, the inter-layer knock-down on the thermal stress is a setting, and missing rail or assembly data is a gap', () => {
+  const steel = packMaterial(allMaterials({}).get('steel-carbon'));
+  const wet = { kind: 'factors', conditioned: { E: 0.7, strength: 0.5 }, wet: { E: 0.5, strength: 0.4 } };
+  const mk = (over = {}, joints = null) => {
+    const inp = synth({ noStructural: true, humidity: 'wet', wet, years: 5, ...over }); inp.setup.materialsById = { 'steel-carbon': steel };
+    inp.setup.conditions.duty.temperature = { min_C: -40, max_C: 80, cycles_per_day: 1 };
+    inp.setup.joints = joints || [newJoint({ id: 'A', name: 'A', where: [0, 0, 0], clamps: [{ body: 'Part', thickness_mm: 3 }, { external: 'rail', material: 'steel-carbon', thickness_mm: 3 }], tightening: { mode: 'torque', method: 'nut_factor', torque_Nm: 0.9, nut_factor: 0.2, assembly_C: 20 } })];
+    return inp;
+  };
+  let r = core.evaluateFatigue(mk()); const f = flagOf(r, 'fatigue:Part'); assert.ok(f, 'a thermal-only fatigue flag'); const sm = Object.fromEntries(r.summary.map((x) => [x.metric, x.value]));
+  assert.ok(sm['damage_thermal.Part'] > 0 && sm['damage_recoil.Part'] === 0, 'thermal dominates');
+  const mo = flagOf(r, 'moisture:Part'); assert.ok(mo, 'the moisture flag appears when thermal cycling dominates'); validateFlag(mo);
+  assert.equal(mo.metric, 'fatigue_life_ratio_duty_humidity_over_dry'); assert.ok(mo.value > 0 && mo.value < 1 && mo.limit === 1, 'wet life over dry life, below 1');
+  assert.equal(flagOf(core.evaluateFatigue(mk({ humidity: 'dry' })), 'moisture:'), undefined);
+  // two joints on the same region: the thermal damage is the larger block, not the sum
+  const j2 = newJoint({ id: 'B', name: 'B', where: [0, 0, 0], clamps: [{ body: 'Part', thickness_mm: 3 }, { external: 'rail', material: 'steel-carbon', thickness_mm: 3 }], tightening: { mode: 'torque', method: 'nut_factor', torque_Nm: 0.9, nut_factor: 0.2, assembly_C: 20 } });
+  const one = core.evaluateFatigue(mk()), two = core.evaluateFatigue(mk({}, [mk().setup.joints[0], j2])), dth = (x) => x.summary.find((s) => s.metric === 'damage_thermal.Part').value;
+  assert.ok(Math.abs(dth(one) - dth(two)) < 1e-12 * Math.max(1, dth(one)), 'overlapping joints do not double count the thermal cycles');
+  // the knock-down setting
+  const off = mk(); off.project.ext[FAT] = { settings: { thermal_interlayer: 'off' } };
+  assert.ok(dth(core.evaluateFatigue(off)) < dth(one), 'no inter-layer knock-down on the thermal stress: less damage'); assert.match(flagOf(one, 'joint:A:thermal-fatigue').why, /inter-layer factor/);
+  // gaps instead of silent defaults
+  const noAsm = mk(); delete noAsm.setup.joints[0].tightening.assembly_C; r = core.evaluateFatigue(noAsm); assert.ok(r.flags.some((x) => x.id.startsWith('gap:thermal-assembly:A') && x.mechanism === 'data_gap'));
+  const noRail = mk(); noRail.setup.materialsById = {}; r = core.evaluateFatigue(noRail); assert.ok(r.flags.some((x) => x.id.startsWith('gap:thermal-rail:A')));
+  // loads besides the recoil preset: a gap and a confidence of low
+  const loaded = synth({ quality: 'datasheet' }); const base = core.evaluateFatigue(loaded); assert.notEqual(flagOf(base, 'fatigue:Part').confidence, 'low');
+  loaded.setup.conditions.loads = [{ id: 'L1', kind: 'force', body: 'Part', face: '+z', vector_N: [0, 0, 5] }]; r = core.evaluateFatigue(loaded);
+  assert.ok(r.flags.some((x) => x.id === 'gap:structural-extra-loads')); assert.equal(flagOf(r, 'fatigue:Part').confidence, 'low');
+  const sw = synth({ quality: 'datasheet' }); sw.project.ext[STR].settings.self_weight = 'on'; assert.ok(core.evaluateFatigue(sw).flags.some((x) => x.id === 'gap:structural-extra-loads'));
+});
+
 test('rest state and mean stress: the amplitude is taken about the assembly mean (preload included); a vibration block from A6c adds damage; humidity moves a flag and says so', () => {
   const a = core.summaryMap(synth({ sigPeak: 40 })), b = core.summaryMap(synth({ sigPeak: 40, sigRest: 20 }));
   assert.ok(Math.abs(b.amplitude_equivalent.Part) < a.amplitude_equivalent.Part, 'a preload leaves a smaller swing');
@@ -183,7 +215,7 @@ test('fixes: geometric proposals are typed ops (a thicker wall on the enclosure 
   // settings: Gerber is more lenient than Goodman, no restraint is no thermal stress
   const gdm = core.summaryMap(synth({ sigPeak: 60 })), ger = core.summaryMap({ ...synth({ sigPeak: 60 }), project: { features: [], ext: { [STR]: { settings: { preset: 'recoil' } }, [FAT]: { settings: { mean_stress: 'gerber' } } } } });
   assert.ok(ger.life_years.Part > gdm.life_years.Part, 'Gerber gives the longer life');
-  assert.deepEqual(core.fatigueSettings({ project: { ext: { [FAT]: { settings: { mean_stress: 'x', thermal_restraint: 7 } } } } }), { mean_stress: 'goodman', thermal_restraint: 1 });
+  assert.deepEqual(core.fatigueSettings({ project: { ext: { [FAT]: { settings: { mean_stress: 'x', thermal_restraint: 7 } } } } }), { mean_stress: 'goodman', thermal_restraint: 1, thermal_interlayer: 'on' });
 });
 
 // ───────── the whole chain through the real runner, Workers, the cache and the scorecard
@@ -323,7 +355,6 @@ test('worked example: the demo board with part masses, PETG, the placeholder dut
   assert.deepEqual([...new Set(r.flags.filter((f) => f.id.startsWith('joint:')).map((f) => f.id.split(':')[1]))].sort(), ['CAP1', 'CAP2', 'CLAMP1']);
   assert.ok(r.flags.some((f) => f.id === 'gap:wet:Shell' && f.mechanism === 'data_gap'), 'no wet/dry data for PETG is a gap, not a default');
   assert.ok(r.flags.every((f) => f.confidence === 'low'), 'every flag on the shipped data is low confidence');
-  if (process.env.A6B_PRINT) for (const f of r.flags) console.log(`${f.severity.padEnd(6)} ${f.confidence.padEnd(6)} ${f.mechanism.padEnd(15)} ${f.id} margin ${f.margin === null ? '-' : +f.margin.toPrecision(3)}`);
   const heavy = applyOps(box.P, [{ op: 'set_duty', duty: { ...box.P.analysis.conditions.duty, shots: { ...box.P.analysis.conditions.duty.shots, peak_g: 12000 } } }], { actor: 'user' }).project;
   assert.equal((await runner.run(heavy, B, STR, 'structural')).cached, true, 'the Strength result survives a duty edit');
   const h = await runner.run(heavy, B, FAT, 'fatigue'); const fs_ = flagOf(h, 'fatigue:Shell');

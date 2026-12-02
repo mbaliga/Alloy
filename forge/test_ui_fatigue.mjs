@@ -1,4 +1,4 @@
-// Browser smoke test for A6b (Playwright). Not part of `npm test`:
+// Browser smoke test for A6b (Playwright). Part of `npm test` (needs PLAYWRIGHT and CHROME):
 //   npm run build && PLAYWRIGHT=/opt/node-tools/node_modules/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_fatigue.mjs
 // Install Structural and Fatigue, give the starter design a material, a duty profile, supports, the recoil preset, part masses (through the PCB parts
 // rows: typed ops, a bad value refused) and a joint on a rail, run Strength, then run Fatigue: risk flags join the A6a Risk pane (list by severity, pins,
@@ -74,7 +74,7 @@ async function flow(page, { phone }) {
   assert.match(await page.textContent('#an-validity'), /estimate/);
   const rows = await page.$$eval('.rflag', (els) => els.map((e) => e.dataset.severity)), order = ['high', 'medium', 'low', 'info'];
   assert.ok(rows.length >= 3, `flags listed: ${rows.length}`); assert.deepEqual(rows, rows.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)), 'flags are listed by severity');
-  assert.ok(await page.$(`.rflag[data-flag="fatigue:${b0}"]`) || (await page.$$('.rflag')).length >= 3, 'the fatigue flag is in the list');
+  assert.ok(await page.$(`.rflag[data-flag="fatigue:${b0}"]`), `the fatigue:${b0} flag is in the list`);
   for (const el of await page.$$('.rflag .ico')) assert.ok((await el.textContent()).trim().length >= 1, 'each flag has a shape as well as a word');
   // the life overlay: a field per body, drawn with a legend in years, listed in the Layers sheet
   const fieldNames = await page.$$eval('#an-result [data-field]', (b) => b.map((x) => x.getAttribute('data-field')));

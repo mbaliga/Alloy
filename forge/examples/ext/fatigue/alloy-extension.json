@@ -46,6 +46,17 @@
             "min": 0,
             "max": 1,
             "tip": "How much of the free thermal strain mismatch between the part and the rail is held back as stress: 1 means held rigidly (the upper bound and the default), 0 means it slides freely. A slotted hole or a compliant mount lowers it; measure it before you rely on a lower number."
+          },
+          {
+            "key": "thermal_interlayer",
+            "label": "Thermal stress across layers",
+            "kind": "enum",
+            "opts": [
+              "on",
+              "off"
+            ],
+            "def": "on",
+            "tip": "The direction of the thermal mismatch stress in the printed part is unknown, so by default it is divided by the fatigue inter-layer factor of an FDM material (as if it acted across the layers): a large knock-down on the thermal life. Off applies it in the layer plane only, with no knock-down."
           }
         ]
       }

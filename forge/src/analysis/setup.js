@@ -4,7 +4,7 @@ import { materialOf, siProps, PROPS, allMaterials } from './materials.js';
 import { validateConditions, defaultConditions } from './conditions.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const packMaterial = (m) => ({ id: m.id, name: m.name, cls: m.class, props: siProps(m), quality: Object.fromEntries(PROPS.map((p) => [p.k, m.properties[p.k].quality])), durability: m.durability ? clone(m.durability) : null });
+export const packMaterial = (m) => ({ id: m.id, name: m.name, cls: m.class, props: siProps(m), quality: Object.fromEntries(PROPS.map((p) => [p.k, m.properties[p.k].quality])), durability: m.durability ? clone(m.durability) : null });
 /** Fastener metals every joint needs (the bolt, the nut, a sleeve, an insert) are always included. */
 const JOINT_METALS = ['steel-carbon', 'stainless-304', 'brass-cuzn'];
 

@@ -510,7 +510,7 @@ const ASSUMPTIONS = [
 // by tools/bundle-ext.mjs into examples/ext/fatigue/main.js, so the names of that file (matData, jointModel, proposals, confidenceOf, severityFromMargin, ...) are in scope.
 //
 //   S-N curve         log-log linear between stress-amplitude points [cycles, MPa] for fully reversed loading (R = -1), continued with the last slope beyond 1e7
-//                     (no endurance limit assumed): N(S) = N1 (S / S1)^(1 / b),  b = ln(S2 / S1) / ln(N2 / N1)           (Basquin, 1910)
+//                     (the 1e7 point is the last tabulated point, not an endurance limit; a life is capped at N_CAP only to stay finite): N(S) = N1 (S / S1)^(1 / b),  b = ln(S2 / S1) / ln(N2 / N1)           (Basquin, 1910)
 //   mean stress       Goodman  S_ar = S_a / (1 - S_m / S_u)   or Gerber  S_ar = S_a / (1 - (S_m / S_u)^2)  for S_m > 0; S_ar = S_a for S_m <= 0; S_m >= S_u: failure
 //   cumulative damage Palmgren-Miner  D = sum n_i / N_i  over the load blocks; failure at D = 1                          (Miner, 1945)
 //   recoil block      the A3 stress at the shot peak (its recoil preset) scaled linearly to the duty profile's recoil g; the cycle runs between the rest state of the
@@ -574,7 +574,7 @@ const safeName = (s) => String(s).replace(/[^\w.-]/g, '_').slice(0, 24);
 
 function fatigueSettings(input) {
   const st = ((input.project && input.project.ext && input.project.ext[FAT_ID] && input.project.ext[FAT_ID].settings) || {});
-  return { mean_stress: st.mean_stress === 'gerber' ? 'gerber' : 'goodman', thermal_restraint: finite(st.thermal_restraint) ? clamp(st.thermal_restraint, 0, 1) : 1 };
+  return { mean_stress: st.mean_stress === 'gerber' ? 'gerber' : 'goodman', thermal_restraint: finite(st.thermal_restraint) ? clamp(st.thermal_restraint, 0, 1) : 1, thermal_interlayer: st.thermal_interlayer === 'off' ? 'off' : 'on' };
 }
 
 function evaluateFatigue(input) {
@@ -604,6 +604,9 @@ function evaluateFatigue(input) {
   if (!sU) gap('structural-missing', '', w0, 'Structural (A3) has not been run on this design, so there is no shot stress to take fatigue from; only the thermal cycling was evaluated.', 'Run Analyze > Strength with the load preset "recoil" and a fixed mount, then run this analysis again.');
   else if ((strSet.preset || 'none') !== 'recoil') gap('structural-preset', '', w0, `The Structural result was not run with the load preset "recoil" (it is "${strSet.preset || 'none'}"), so its stress is not the stress of a shot; the recoil block was skipped.`, 'Set the load preset to "recoil" in the Strength settings, run it, then run this analysis again.');
   else { gA3 = sRow('preset_acceleration_g'); if (!(gA3 > 0)) gap('structural-g', '', w0, 'The Structural result carries no recoil acceleration, so the stress cannot be scaled to the duty profile; the recoil block was skipped.', 'Run Strength again with the recoil preset and a non-zero g.'); else recoilOk = true; }
+  // Structural puts every non-preload load in one solve: the stress difference peak - rest is only the shot when the recoil preset is the only load
+  const extraLoads = recoilOk ? [...(conditions.loads || []).map((l) => `${l.kind} load "${l.id}"`), ...(strSet.self_weight === 'on' ? ['self weight'] : [])] : [];
+  if (extraLoads.length) gap('structural-extra-loads', '', w0, `The Structural result has loads besides the recoil preset (${extraLoads.join(', ')}), and the peak minus rest stress contains them all, so scaling it by the recoil g gives a wrong shot stress; the recoil damage is shown with the confidence capped at low.`, 'Run Strength with only the recoil preset (and bolt preloads), no other loads and self weight off, then run this analysis again.', 'low');
   const kShot = recoilOk ? duty.shots.peak_g / gA3 : 0;
   if (recoilOk) {
     warnings.push(`Recoil: the Structural stress was computed at ${gA3.toFixed(0)} g (its recoil preset); linear elasticity scales it to the duty profile's ${duty.shots.peak_g} g (factor ${kShot.toFixed(3)}). Quasi-static: the dynamic amplification of the half-sine pulse (${duty.shots.pulse_ms} ms) is not modelled, which can make the real stress higher (A6d).`);
@@ -662,19 +665,27 @@ function evaluateFatigue(input) {
         const T = Tf ? Tf[i] : Tuse0, vp = vmP[i], vr = vmR ? vmR[i] : 0, tp = Math.max(0, spP[i]), tr = spR ? Math.max(0, spR[i]) : 0;
         const dvm = (vp - vr) * kShot, dtn = (tp - tr) * kShot;
         const r = blockDamage({ n: shotsTotal, a_vm: Math.abs(dvm) / 2, m_vm: Math.max(0, vr + dvm / 2), a_tn: Math.abs(dtn) / 2, m_tn: Math.max(0, tr + dtn / 2) }, { points, Su: Su(T), kTW: kT(T) * wetF, ff: fl, method: cfg.mean_stress });
-        Drec[i] = r.D; Dtot[i] += r.D; worstSar[i] = Number.isFinite(r.Sar) ? r.Sar : 1e9; worstM[i] = r.m;
+        Drec[i] = r.D; worstSar[i] = Number.isFinite(r.Sar) ? r.Sar : 1e9; worstM[i] = r.m;
       }
     }
     // thermal block, on the vertices near a joint on this body whose other clamped part expands differently
-    const thermalJoints = [];
+    const thermalJoints = [], thermalBlocks = [];
+    const thermalDamage = (bk, T, wf) => blockDamage({ n: nTh, a_vm: bk.a, m_vm: bk.m, a_tn: cfg.thermal_interlayer === 'on' ? bk.a : 0, m_tn: cfg.thermal_interlayer === 'on' ? bk.m : 0 }, { points, Su: Su0 * kT(T) * wf, kTW: kT(T) * wf, ff: fl, method: cfg.mean_stress });
     for (const j of joints) {
       const mine = j.clamps.some((c) => c.body === b.name) || (j.anchor && j.anchor.body === b.name);
       const ext = j.clamps.find((c) => c.external && c.material && setup.materialsById && setup.materialsById[c.material]);
+      if (mine && nTh > 0 && !ext) {
+        const xc = j.clamps.find((c) => c.external);
+        if (xc) gap(`thermal-rail:${j.id}:${b.name}`, b.name, j.where, `Joint ${j.name}: the external part it is held on (${xc.material ? `material "${xc.material}" is not in the material table` : 'no material'}) has no expansion data, so the thermal mismatch stress of ${b.name} was not calculated.`, 'Assign a material to the external part in Analyze > Joints.', 'low');
+      }
       if (!mine || !ext || nTh <= 0) continue;
-      const em = setup.materialsById[ext.material], T0 = j.tightening.assembly_C != null ? j.tightening.assembly_C : 20, Tmin = duty.temperature.min_C, Tmax = duty.temperature.max_C;
+      const assemblyKnown = j.tightening.assembly_C != null, T0 = assemblyKnown ? j.tightening.assembly_C : 20;
+      if (!assemblyKnown) { gap(`thermal-assembly:${j.id}:${b.name}`, b.name, j.where, `Joint ${j.name}: no assembly temperature is set, so 20 °C was assumed as the stress-free temperature of the thermal mismatch.`, 'Enter the assembly temperature in Analyze > Joints.', 'low'); quals.push('estimate'); }
+      const em = setup.materialsById[ext.material], Tmin = duty.temperature.min_C, Tmax = duty.temperature.max_C;
       const dA = matData(mat, T0, 'dry'), dE1 = matData(mat, Tmin, hum), dE2 = matData(mat, Tmax, hum), dX = matData(em, T0, 'dry');
       if (dA.alpha == null || dX.alpha == null || dE1.E == null || dE2.E == null) { gap(`thermal-data:${j.id}:${b.name}`, b.name, j.where, `Joint ${j.name}: the expansion or modulus of ${dA.alpha == null || dE1.E == null ? mat.name : em.name} is missing, so the thermal mismatch stress was not calculated.`, 'Add durability.cte and E to the material.', 'medium'); continue; }
-      const Y = matData(mat, Tmax, hum).Y, blk = thermalStressBlock({ E_Tmin: dE1.E / 1e6, E_Tmax: dE2.E / 1e6, dAlpha: dA.alpha - dX.alpha, T0, Tmin, Tmax, restraint: cfg.thermal_restraint, Ycap: Y != null ? Y / 1e6 : Infinity });
+      const mkBlk = (hh) => { const e1 = hh === hum ? dE1 : matData(mat, Tmin, hh), e2 = hh === hum ? dE2 : matData(mat, Tmax, hh), Yh = matData(mat, Tmax, hh).Y; return e1.E == null || e2.E == null ? null : thermalStressBlock({ E_Tmin: e1.E / 1e6, E_Tmax: e2.E / 1e6, dAlpha: dA.alpha - dX.alpha, T0, Tmin, Tmax, restraint: cfg.thermal_restraint, Ycap: Yh != null ? Yh / 1e6 : Infinity }); };
+      const blk = mkBlk(hum), blkDry = mkBlk('dry'), Y = matData(mat, Tmax, hum).Y;
       const capped = Y != null && (Math.abs(blk.s1) >= Y / 1e6 - 1e-9 || Math.abs(blk.s2) >= Y / 1e6 - 1e-9);
       const tq = [dA.qualities, dE1.qualities, dX.qualities].flat(); quals.push(...tq.filter((q) => q));
       const R = THERMAL_REGION_HEADS * (BOLTS[sizeKey(j.bolt.size)] || BOLTS.M3).dk, near = [];
@@ -683,20 +694,22 @@ function evaluateFatigue(input) {
       if (!near.length && bi >= 0) near.push(bi);
       let Dj = 0, Sj = 0;
       for (const i of near) {
-        const T = Tf ? Tf[i] : Tuse0;
-        const r = blockDamage({ n: nTh, a_vm: blk.a, m_vm: blk.m, a_tn: blk.a, m_tn: blk.m }, { points, Su: Su(T), kTW: kT(T) * wetF, ff: fl, method: cfg.mean_stress });
-        Dth[i] += r.D; Dtot[i] += r.D; if (r.D >= Dj) { Dj = r.D; Sj = r.Sar; }
+        const T = Tf ? Tf[i] : Tuse0, r = thermalDamage(blk, T, wetF);
+        // one temperature history per vertex: where two joints overlap the larger block counts, they are not added
+        Dth[i] = Math.max(Dth[i], r.D); if (r.D >= Dj) { Dj = r.D; Sj = r.Sar; }
         if (!worstSar[i]) { worstSar[i] = Number.isFinite(r.Sar) ? r.Sar : 1e9; worstM[i] = r.m; }
       }
-      thermalJoints.push(j.id);
+      thermalJoints.push(j.id); thermalBlocks.push({ near: new Set(near), blkDry });
       perJointThermal.set(j.id, { body: b.name, D: Dj, Sar: Sj, blk, capped, region: near.length, dAlpha: dA.alpha - dX.alpha, ext: em.name, q: [...quals], R, T0 });
       if (capped) warnings.push(`Joint ${j.name}: the elastic thermal stress (${fmtS(Math.max(Math.abs(blk.s1), Math.abs(blk.s2)))} MPa at full restraint) reaches the yield strength of ${mat.name}; it was limited to yield (the part would yield or slip on the rail). Lower the restraint in the settings if the joint slides.`);
     }
     // blocks from other packages
+    const vibDamage = (eb, am, mm_, i, wf) => { const T = Tf ? Tf[i] : Tuse0; return blockDamage({ n: eb.cycles, a_vm: am[i], m_vm: mm_ ? Math.max(0, mm_[i]) : 0, a_tn: 0, m_tn: 0 }, { points, Su: Su0 * kT(T) * wf, kTW: kT(T) * wf, ff: fl, method: cfg.mean_stress }).D; };
     for (const eb of extBlocks) {
       const am = eb.amplitude[b.name]; if (!am || am.length !== nv) continue; const mm_ = eb.mean && eb.mean[b.name];
-      for (let i = 0; i < nv; i++) { const T = Tf ? Tf[i] : Tuse0, r = blockDamage({ n: eb.cycles, a_vm: am[i], m_vm: mm_ ? Math.max(0, mm_[i]) : 0, a_tn: 0, m_tn: 0 }, { points, Su: Su(T), kTW: kT(T) * wetF, ff: fl, method: cfg.mean_stress }); Dvib[i] += r.D; Dtot[i] += r.D; }
+      for (let i = 0; i < nv; i++) Dvib[i] += vibDamage(eb, am, mm_, i, wetF);
     }
+    for (let i = 0; i < nv; i++) Dtot[i] = Drec[i] + Dth[i] + Dvib[i];
     if (!useRecoil && !thermalJoints.length && !extBlocks.length) continue;
 
     // worst vertex
@@ -711,7 +724,7 @@ function evaluateFatigue(input) {
     const dom = shares.length ? `${shares[0][0]} ${(100 * shares[0][1] / Dw).toFixed(0)} %` : 'no block';
     // edge artefact: the worst vertex is within EDGE_FRACTION of the Structural peak, and Structural put that peak on a boundary voxel
     const edge = useRecoil && Drec[iw] > 0 && peakBoundary && a3Max > 0 && vmP[iw] >= EDGE_FRACTION * a3Max;
-    let conf = confidenceOf(validity, quals); if (edge) conf = conf === 'high' ? 'medium' : 'low';
+    let conf = confidenceOf(validity, quals); if (extraLoads.length && Drec[iw] > 0) conf = 'low'; if (edge) conf = conf === 'high' ? 'medium' : 'low';
     const humNote = hum !== 'dry' && plastic && wetF !== 1 ? `; humidity ${hum} x${wetF}` : '';
     const why = `${mat.name}: at the worst point the damage over ${years} years is ${Dw >= 100 ? '>100' : Dw.toPrecision(3)} (${dom}), a life of ${fmtY(lifeY)} years (${Number.isFinite(lifeShots) ? Math.round(lifeShots).toLocaleString('en') : 'no'} shots) against the ${target} years targeted; equivalent amplitude ${fmtS(worstSar[iw])} MPa after the ${cfg.mean_stress} correction${humNote}, at ${Tf ? Tf[iw].toFixed(0) + ' °C (' + tempSource + ')' : tempSource}.${edge ? ' The peak is an edge artefact likely: confirm with the Alloy Runner (A4).' : ''}`.slice(0, 400);
     // fixes: typed ops
@@ -723,14 +736,17 @@ function evaluateFatigue(input) {
     flags[flags.length - 1].confidence = conf;
     // humidity: only when it moves the severity
     if (hum !== 'dry' && plastic && wetF !== 1) {
-      const Dd = (() => { // damage with the dry strength, same stresses: scale the recoil damage by recomputing at the worst vertex only
+      const Dd = (() => { // the same stresses, every block at the worst vertex recomputed with the dry strength and the dry modulus
         const T = Tf ? Tf[iw] : Tuse0; let d = 0;
         if (useRecoil) { const vp = vmP[iw], vr = vmR ? vmR[iw] : 0, tp = Math.max(0, spP[iw]), tr = spR ? Math.max(0, spR[iw]) : 0, dvm = (vp - vr) * kShot, dtn = (tp - tr) * kShot;
           d += blockDamage({ n: shotsTotal, a_vm: Math.abs(dvm) / 2, m_vm: Math.max(0, vr + dvm / 2), a_tn: Math.abs(dtn) / 2, m_tn: Math.max(0, tr + dtn / 2) }, { points, Su: Su0 * kT(T), kTW: kT(T), ff: fl, method: cfg.mean_stress }).D; }
-        return d + Dth[iw] + Dvib[iw]; })();
+        let dth = 0; for (const tb of thermalBlocks) if (tb.near.has(iw) && tb.blkDry) dth = Math.max(dth, thermalDamage(tb.blkDry, T, 1).D);
+        d += dth;
+        for (const eb of extBlocks) { const am = eb.amplitude[b.name]; if (am && am.length === nv) d += vibDamage(eb, am, eb.mean && eb.mean[b.name], iw, 1); }
+        return d; })();
       const marginDry = Dd > 0 ? capMargin((years / Dd) / target) : CAP, sevDry2 = severityFromMargin(marginDry, sf);
-      if (SEVRANK[sev] < SEVRANK[sevDry2]) flag({ id: `moisture:${b.name}`.replace(/[^\w.:-]/g, '_').slice(0, 80), mechanism: 'moisture', severity: sev, body: b.name, where: wh, metric: 'fatigue_life_ratio_dry_over_duty_humidity', value: marginDry > 0 ? margin / marginDry : 0, limit: 1, margin,
-        why: `${mat.name} at ${hum === 'wet' ? 'saturation' : '50 % RH'} loses ${((1 - wetF) * 100).toFixed(0)} % of its strength (typical data), which moves the fatigue flag from ${sevDry2} (dry) to ${sev}.`,
+      if (SEVRANK[sev] < SEVRANK[sevDry2]) flag({ id: `moisture:${b.name}`.replace(/[^\w.:-]/g, '_').slice(0, 80), mechanism: 'moisture', severity: sev, body: b.name, where: wh, metric: 'fatigue_life_ratio_duty_humidity_over_dry', value: Dd > 0 && Dw > 0 ? Math.min(1, Dd / Dw) : 1, limit: 1, margin,
+        why: `${mat.name} at ${hum === 'wet' ? 'saturation' : '50 % RH'} loses ${((1 - wetF) * 100).toFixed(0)} % of its strength (typical data), which moves the fatigue flag from ${sevDry2} (dry) to ${sev}; the life is ${(Dd / Dw * 100).toFixed(0)} % of the dry life (value: wet life over dry life, 1 means no loss; the margin is the wet-case life margin).`,
         fix: { text: 'Keep the part dry (seal it, a coating), or choose a material that absorbs less water.', proposals: [{ id: 'pc', label: 'Use PC (absorbs little water; check its fatigue data in your material table)', ops: [{ op: 'set_body_material', body: b.name, material: 'pc' }] }] } }, quals);
     }
     // rows
@@ -758,7 +774,7 @@ function evaluateFatigue(input) {
     if (tj) {
       const lifeY = tj.D > 0 ? Math.min(useCap, years / tj.D) : useCap, margin = capMargin(lifeY / target);
       flag({ id: at('thermal-fatigue'), mechanism: 'thermal_cycling', severity: severityFromMargin(margin, sf), body: tj.body, where, metric: 'thermal_fatigue_life_years', value: lifeY, limit: target, margin,
-        why: `${tj.body} is held on ${tj.ext} (expansion difference ${(tj.dAlpha * 1e6).toFixed(0)} ppm/K); ${duty.temperature.min_C} to ${duty.temperature.max_C} °C, ${duty.temperature.cycles_per_day}/day, swings its stress by ${fmtS(2 * tj.blk.a)} MPa (restraint ${cfg.thermal_restraint}), a thermal-cycling life of ${fmtY(lifeY)} years.`.slice(0, 400),
+        why: `${tj.body} is held on ${tj.ext} (expansion difference ${(tj.dAlpha * 1e6).toFixed(0)} ppm/K); ${duty.temperature.min_C} to ${duty.temperature.max_C} °C, ${duty.temperature.cycles_per_day}/day, swings its stress by ${fmtS(2 * tj.blk.a)} MPa (restraint ${cfg.thermal_restraint}${cfg.thermal_interlayer === 'on' ? '; the stress is divided by the inter-layer factor because its direction is unknown, the setting thermal_interlayer turns this off' : '; no inter-layer knock-down'}), a thermal-cycling life of ${fmtY(lifeY)} years.`.slice(0, 400),
         fix: { text: 'Let the part slide on the rail (a slotted hole, a compliant washer), pick a part material whose expansion is closer to the rail, or lower the temperature swing. No typed operation does this today.', proposals: [] } }, tj.q);
     }
     if (!m.ok) { gap(`joint:${id}`, body, where, `Joint ${j.name}: the preload change with temperature was not calculated (${m.reason}).`, 'Complete the joint and its materials (Analyze > Joints), then run again.'); continue; }
@@ -772,6 +788,7 @@ function evaluateFatigue(input) {
       fix: { text: 'A metal compression sleeve (steel parts expand with the bolt), a stiffer clamp or a larger bolt keeps the preload steadier over the temperature range.', proposals: proposals(j, ['sleeve', 'size', 'grade'], m) } }, q);
     // clamp gap: the thermal drop of the minimum-scatter preload against what is left after embedding and creep
     const Fref = m.force(m.FMmin, m.T0), raw = [Tmin, Tmax].map((T) => m.forceRaw(m.FMmin, T)), drop = Math.max(0, Fref - Math.min(...raw)), Fres = duty && m.creepKnown ? Math.min(Fref, m.cMin.force(m.Trest)) : Fref;
+    if (duty && !m.creepKnown) gap(`joint-creep:${id}`, body, where, `Joint ${j.name}: creep data is missing for a clamped layer, so the preload left for the clamp-gap check is after embedding only.`, 'Add durability.creep to the clamped materials.', 'low');
     const m2 = drop > 0 ? capMargin(Fres / drop) : CAP;
     flag({ id: at('clamp-gap'), mechanism: 'thermal_cycling', severity: severityFromMargin(m2, sf), body, where, metric: 'preload_left_over_thermal_drop', value: Fres, limit: drop, margin: m2,
       why: `The clamp keeps ${fmtN(Fres)} N at the worst scatter (${m.creepKnown && duty ? 'after embedding and creep' : 'after embedding; creep data is missing'}) against a thermal preload drop of ${fmtN(drop)} N over ${Tmin.toFixed(0)} to ${Tmax.toFixed(0)} °C${m2 < 1 ? ': the joint opens (a gap) at the extreme' : ''}.`.slice(0, 400),
@@ -786,6 +803,7 @@ function evaluateFatigue(input) {
 function summaryMap(input) {
   const out = {};
   for (const r of evaluateFatigue(input).summary) { const i = r.metric.indexOf('.'); if (i < 0) out[r.metric] = r.value; else (out[r.metric.slice(0, i)] = out[r.metric.slice(0, i)] || {})[r.metric.slice(i + 1)] = r.value; }
+  Object.defineProperty(out, 'validity', { value: 'estimate', enumerable: false });
   return out;
 }
 const R_ = (rows, metric, value, unit, where) => rows.push({ metric, value: +Number(value).toPrecision(6), unit, ...(where ? { where } : {}) });
@@ -797,7 +815,7 @@ const FATIGUE_ASSUMPTIONS = [
   'Stress is the von Mises stress recovered over 2 voxels by Structural at the surface vertex; stair-steps inflate it at curved edges (an edge artefact likely at the peak lowers the confidence one step and says to confirm with the Alloy Runner). Von Mises is unsigned, so every mean stress is treated as tensile (conservative).',
   'Mean stress: Goodman (or Gerber, a setting) against the tensile strength at the local temperature and humidity; a compressive or zero mean is not corrected. Damage: Palmgren-Miner, linear, no sequence effects; failure at D = 1. Life in shots and in years assume the loading continues at the duty rate.',
   'Temperature: the local surface temperature from Thermal 3D when it has been run on this design, otherwise the duty profile maximum everywhere (hot plastic is weaker, so this is conservative). Humidity: the duty condition scales the fatigue strength with the wet factor of the material when it has one, otherwise a data gap says so.',
-  'FDM: stress along the print axis (tension) is divided by the fatigue inter-layer factor of the material, the same rule Structural uses for the static safety factor with its own factor; the thermal mismatch stress has no known direction and is divided by it too.',
+  'FDM: stress along the print axis (tension) is divided by the fatigue inter-layer factor of the material, the same rule Structural uses for the static safety factor with its own factor; the thermal mismatch stress has no known direction and is divided by it too (the setting thermal_interlayer turns this off).',
   'Thermal cycling: the part is treated as held rigidly on the rail (restraint 1, a setting) over the duty temperature range from the assembly temperature; the stress is limited to the yield strength. It is applied to the vertices within three head diameters of the joint. A joint that slides, a rail that flexes or a gradient across the part are not modelled. Preload change and clamp gap reuse the A6a joint model (simplified VDI 2230).',
   'Not modelled: vibration (needs A6c), shock (A6d), notch and surface-finish effects beyond what the Structural smoothing keeps, multiaxial non-proportional loading, creep-fatigue interaction, moisture uptake over time, crack growth.',
 ];

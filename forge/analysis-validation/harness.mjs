@@ -113,7 +113,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {} }) {
             if (c.kind === 'core') { const P = projectFor(c); P.extensions = [{ id: ext, name: registry.get(ext).manifest.name, version: registry.get(ext).manifest.version, enabled: true }]; built = build(P, wasm); input = prepareInput(P, built); }
             for (const k of c.calls) {
               const args = (k.args || []).map((a) => (a === '$input' ? input : a));
-              const [fnName, ...sel] = k.fn.split('.'); let got = core[fnName](...args); for (const key of sel) got = got[key]; got *= k.mul ?? 1; const r = compareValue(got, k.value, k.tol), pass = r.pass && Number.isFinite(got);
+              const [fnName, ...sel] = k.fn.split('.'); let got = core[fnName](...args); if (got && typeof got.validity === 'string') stats.validity.add(got.validity); for (const key of sel) got = got[key]; got *= k.mul ?? 1; const r = compareValue(got, k.value, k.tol), pass = r.pass && Number.isFinite(got);
               if (!pass) casePass = false;
               rows.push({ file: file.name, case: c.id, metric: k.metric || k.fn, reference: c.reference, unit: k.unit || '', expected: k.value, computed: got, error: r.error, tolerance: r.mode === 'rel' ? `${(r.limit * 100).toPrecision(3)} %` : `${r.limit} ${k.unit || ''}`, errorText: r.mode === 'rel' ? `${(r.error * 100).toPrecision(3)} %` : `${r.error.toPrecision(3)} ${k.unit || ''}`, pass });
             }

@@ -103,7 +103,7 @@ export function validateDurability(m) {
     const sp = f.points;
     if (!(Array.isArray(sp) && sp.length >= 2 && sp.every((q) => Array.isArray(q) && q.length === 2 && q[0] > 0 && q[1] > 0 && q.every(Number.isFinite)))) throw new Error(`material "${id}": fatigue.points needs [[cycles, stress amplitude MPa], ...] with at least two points`);
     for (let i = 1; i < sp.length; i++) if (!(sp[i][0] > sp[i - 1][0] && sp[i][1] < sp[i - 1][1])) throw new Error(`material "${id}": fatigue.points must rise in cycles and fall in stress`);
-    if (sp[sp.length - 1][0] < 1e7) throw new Error(`material "${id}": fatigue.points must reach 1e7 cycles (the last point is the endurance)`);
+    if (sp[sp.length - 1][0] < 1e7) throw new Error(`material "${id}": fatigue.points must reach 1e7 cycles (the last tabulated point; the curve is continued past it, it is not an endurance limit)`);
     if (f.interlayer != null) { item(f.interlayer, 'fatigue.interlayer', id); if (!(f.interlayer.value > 0.05 && f.interlayer.value <= 1)) throw new Error(`material "${id}": fatigue.interlayer must be a factor between 0.05 and 1`); }
   }
   if (d.creep != null) {
