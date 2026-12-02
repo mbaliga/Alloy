@@ -39,7 +39,7 @@ async function fresh(viewport, opts = {}) {
     route.fulfill({ json: { content: [{ type: 'text', text: JSON.stringify(r) }], usage: { input_tokens: 900, output_tokens: 80 } } });
   });
   await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })));
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   return page;
 }
 // screenshots are evidence, not checks: software GL can be slow while an overlay is drawn, so a slow one is skipped, never fatal

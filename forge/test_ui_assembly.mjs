@@ -37,7 +37,7 @@ const open = async (ctx) => {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 }); return page;
+  await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 }); return page;
 };
 const importAsm = async (page) => {
   await page.evaluate(() => { window.__af.S.asmPending = true; });

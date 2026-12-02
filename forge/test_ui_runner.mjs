@@ -40,7 +40,7 @@ const newPage = async (ctx, log) => {
     if (u.origin === runnerUrl) { const dlg = await page.evaluate(() => { const d = document.querySelector('#remotedlg'); return !!(d && d.open); }).catch(() => false); log.push({ method: r.method(), path: u.pathname, dialogOpen: dlg, body: r.postData() ? r.postData().length : 0 }); }
     else foreign.push(r.url());
   });
-  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
+  await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const log = []; const page = await newPage(ctx, log);

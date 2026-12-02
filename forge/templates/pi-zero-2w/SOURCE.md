@@ -36,3 +36,7 @@ scale (4.3 px per mm). Re-check against the PDF before manufacturing anything.
 Not included. The public documentation (docs.flipper.net) gives no mechanical dimensions, the Flipper
 Devices repository has only a blank external-module model (GPL-3.0), and the forum states there is no
 official CAD. Rather than invent numbers, it was left out until a dimensioned drawing is published.
+
+## Starter board (src/starter.js)
+
+Forge opens on this same board as six boxes built in code (board, a 12 x 12 mm chip, mini HDMI, two micro-USB, the header footprint). The Flipper Zero Wi-Fi developer board was looked at again for the starter and is still not used: Flipper's documentation has schematics but no mechanical dimensions, and retailer listings give conflicting sizes. The chip size and place (assumed), the part heights and the 1.5 W (assumed typical load) are not from the drawing.

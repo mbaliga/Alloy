@@ -1,11 +1,15 @@
 // BYOK AI editing. The key stays in the browser and goes only to the provider endpoint the user chose.
 import { TYPES, fieldsFor, projectForAI } from './model.js';
+import { deviceModel } from './device-model.js';
 
 export const PROVIDERS = {
   claude: { label: 'Claude (built in)', base: '', model: '' },
   anthropic: { label: 'Anthropic', base: 'https://api.anthropic.com', model: 'claude-sonnet-5-5' },
   alloy: { label: 'Alloy credits (access code)', base: '/api/claude', model: 'claude-sonnet-5-5' },
   openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-4.1' },
+  local: { label: 'Local server (Ollama, LM Studio, llama.cpp)', base: 'http://localhost:11434/v1', model: '' },
+  device: { label: 'This device (built into iOS or Android)', base: '', model: '' },
+  rules: { label: 'No model (words read by rules)', base: '', model: '' },
 };
 
 export function systemPrompt() {
@@ -69,7 +73,10 @@ export function extractJSON(text) {
   throw new Error('The model did not return valid JSON.');
 }
 
-export const needsKey = (cfg) => cfg.provider !== 'claude';
+/** True when the provider is one that wants an API key or access code (not the hosted one, a local server, the device model or no model). */
+export const needsKey = (cfg) => !['claude', 'local', 'device', 'rules'].includes(cfg.provider);
+/** No usable model right now: the "no model" provider, or a keyed provider without its key. The prompt then falls back to rules (src/local-prompt.js). */
+export const noModel = (cfg) => cfg.provider === 'rules' || (needsKey(cfg) && !cfg.key);
 export async function hostedSample() { try { return window.claude ? await window.claude.use('sample') : null; } catch (_) { return null; } }
 
 /** `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it (used by the design loop for budgets). */
@@ -81,7 +88,13 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
     try { return (await sample(turns, { cache: false, signal })).text; }
     catch (e) { throw new Error(e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : (e && e.message) || 'Claude request failed'); }
   }
-  if (!cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
+  if (cfg.provider === 'rules') throw new Error('No model is selected: the prompt is read by rules. Pick a provider in Settings for free-form requests.');
+  if (cfg.provider === 'device') {
+    const dev = deviceModel();
+    if (!dev) throw new Error('This device has no built-in model that Forge can reach (needs the iOS or Android app on a device that has one). Pick a local server or a provider in Settings.');
+    return dev.generate({ system, messages, signal, model: cfg.model || '' });
+  }
+  if (needsKey(cfg) && !cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
   if (cfg.provider === 'alloy') {
     // Invite-only credits: the key stays on the server; this browser sends only the access code.
     const r = await fetch(cfg.base || PROVIDERS.alloy.base, {

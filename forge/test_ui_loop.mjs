@@ -27,7 +27,7 @@ await page.route('https://api.anthropic.com/**', (route) => {
   route.fulfill({ json: { content: [{ type: 'text', text }], usage: { input_tokens: 900, output_tokens: 80 } } });
 });
 await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })));
-await page.goto(url);
+await page.goto(url + 'index.html?start=box');
 await page.waitForSelector('#p-layers .row', { timeout: 20000 });
 await page.click('[data-pane=loop]');
 await page.waitForSelector('#p-loop .lgraph');

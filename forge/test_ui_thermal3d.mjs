@@ -32,7 +32,7 @@ const newPage = async (ctx) => {
   await page.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => setTimeout(() => raf(cb), 500); });
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
+  await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await newPage(ctx);
