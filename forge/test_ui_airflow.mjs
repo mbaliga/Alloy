@@ -73,7 +73,7 @@ await page.selectOption('#p-analyze select[aria-label="Analysis"]', `${AF}/airfl
 assert.ok(await page.$('#an-settings'), 'the analysis settings are in the Analyze pane');
 assert.equal(await page.$('[data-setting="flow_dir"]') !== null, true, 'forced mode shows the flow direction'); assert.ok(await page.$('[data-setting="speed_ms"]'));
 const setSettings = (settings) => page.evaluate(({ id, settings }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: settings }], { actor: 'user' }).project); }, { id: AF, settings });
-const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.querySelector('span').textContent, e.textContent.slice(e.querySelector('span').textContent.length)]))).map(([k, v]) => [k, v.trim()]));
+const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.dataset.metric, `${e.dataset.value} ${e.dataset.unit}`]))).map(([k, v]) => [k, v.trim()])); // keyed by the metric id and the full value: the label on screen is plain words (src/labels.js)
 const num = (s) => parseFloat(s);
 async function runOnce() { await page.click('#an-run'); await page.waitForFunction(() => document.querySelector('#an-result') || document.querySelector('#an-error'), null, { timeout: 300000 }); assert.equal(await page.$('#an-error'), null, 'no error: ' + (await page.textContent('#an-error').catch(() => ''))); return facts(); }
 await setSettings({ backend: 'cpu', quality: 'draft', max_seconds: 40, streamlines: 80, flow_throughs: 4 }); await page.waitForSelector('#an-run');

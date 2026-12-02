@@ -52,7 +52,7 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     assert.equal((await page.textContent('.brand')).trim(), 'FORGE', T + ': the product name');
     assert.ok(N.w >= 56, T + ': the project name field has room (' + N.w + ' px)');
     assert.ok(L.r <= N.l + 1 && L.r <= B.l + 1, T + ': the logo does not run into the text');
-    if (W < 900) assert.ok(B.b <= N.t + 3 && Math.abs(B.l - N.l) < 3, T + ': FORGE sits above the project name, aligned with it');
+    if (W < 900) assert.ok(B.b <= N.t + 11 /* the field has 8 px of padding that is its touch area */ && Math.abs(B.l - N.l) < 3, T + ': FORGE sits above the project name, aligned with it');
     else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');

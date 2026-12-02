@@ -10,6 +10,7 @@ import { buildReport } from './report.js';
 import { gridText, vectorFieldSamples } from '../ext/overlay.js';
 import { writeZip } from '../ext/zip.js';
 import { mountDurability } from './durability-ui.js';
+import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
 const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
@@ -42,7 +43,7 @@ export function mountAnalyze(env) {
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
-      const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${m.metric.replace(/_/g, ' ')} ${+m.value.toPrecision(3)}${m.unit ? ' ' + m.unit : ''}`).join(' · ');
+      const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
       say(`${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`); blip(980);
     } catch (e) { st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
     st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
@@ -153,12 +154,13 @@ export function mountAnalyze(env) {
     const l = list(), d = current();
     const sec = h('div', { class: 'asec' });
     const [ib, it] = tip('An analysis runs in its package\'s own Worker, so the viewport stays interactive. Results are cached in this browser and are not saved in the project; only the setup below is. Every result carries its validity, and an experimental result never decides a pass or fail.');
-    sec.append(h('div', { class: 'sub' }, 'Analysis', ib), it);
-    sec.append(sel(l.map((x) => ({ value: `${x.ext}/${x.item.id}`, label: `${x.item.label} · ${x.pkg.manifest.name}` })), d ? `${d.ext}/${d.item.id}` : '', (v) => { st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render(); }, 'Analysis'));
-    if (d && d.item.description) sec.append(h('div', { class: 'hint' }, d.item.description));
+    const [db, dt] = d && d.item.description ? tip(d.item.description) : [null, null]; // what this analysis does: behind an i tip, not on the surface
+    sec.append(h('div', { class: 'sub' }, 'Analysis', ib, db), it);
+    if (dt) sec.append(dt);
+    sec.append(sel(l.map((x) => ({ value: `${x.ext}/${x.item.id}`, label: analysisTitle(x.item.label, x.pkg.manifest.name) })), d ? `${d.ext}/${d.item.id}` : '', (v) => { st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render(); }, 'Analysis'));
     if (d && (d.item.settings || []).length) sec.append(settingsBlock(d));
     sec.append(h('div', { class: 'chips' },
-      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: !S.result || !S.result.bodies.length, onclick: run }, 'run')));
+      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: !S.result || !S.result.bodies.length, title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
     if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
     if (st.result) sec.append(resultBlock());
@@ -191,15 +193,15 @@ export function mountAnalyze(env) {
   function resultBlock() {
     const r = st.result, wrap = h('div', { class: 'ares', id: 'an-result' });
     const [vb, vt] = tip(VALIDITY_TEXT[r.validity]);
-    wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto' }, r.cached ? 'cached' : `${r.seconds.toFixed(1)} s`)), vt);
+    wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto', title: resultTiming(r).tip }, resultTiming(r).text)), vt);
     // the verdict first, in words and a mark (not colour alone): each declared check against its limit, whether or not the check is switched on for the scorecard
     const d = current(), vs = ((d && d.item.checks) || []).map((c) => {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
       const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
-      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, c.label), h('b', {}, `${+m.value.toPrecision(3)} ${c.unit || m.unit} ${ok ? 'within' : 'over'} ${lim}`));
+      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtValue(c.metric, m.value, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
-    wrap.append(h('div', { class: 'facts' }, r.summary.map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : '' }, h('span', {}, s.metric.replace(/_/g, ' ')), h('b', {}, `${+s.value.toPrecision(5)} ${s.unit || ''}`.trim())))));
+    wrap.append(h('div', { class: 'facts' }, r.summary.map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
     for (const w of [...new Set(r.warnings)]) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     if (r.fields.length) {
@@ -207,7 +209,7 @@ export function mountAnalyze(env) {
       for (const f of r.fields) {
         const on = st.shown.has(f.name), drawable = true;
         wrap.append(h('div', { class: 'row' + (on ? ' sel' : '') },
-          h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm' }, f.name),
+          h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm', title: f.name }, fieldLabel(f.name)),
           h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} vertices${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
           h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
       }
@@ -224,9 +226,9 @@ export function mountAnalyze(env) {
     for (const c of cs) {
       const key = `${d.ext}:${d.item.id}:${c.id}`, lim = conds().limits[key] ?? c.limit, row = st.rows.find((r) => r.id === key);
       wrap.append(h('div', { class: 'row crow ' + (row ? (row.pass ? 'pass' : 'fail') : ''), 'data-check': key },
-        h('span', { class: 'ico' }, row ? (row.pass ? '✓' : row.severity === 'advisory' ? '△' : '✕') : '·'), h('span', { class: 'nm' }, c.label),
-        h('span', { class: 'tag' }, `${c.metric} ${c.op}`), num(lim, (v) => ops([{ op: 'set_limit', key, value: v }]), { label: `${c.label} limit`, style: 'width:84px' }), h('span', { class: 'tag' }, c.unit || ''),
-        row ? h('span', { class: 'tag' }, row.detail) : null));
+        h('span', { class: 'ico' }, row ? (row.pass ? '✓' : row.severity === 'advisory' ? '△' : '✕') : '·'), h('span', { class: 'nm' }, checkLabel(c.label)),
+        h('span', { class: 'tag', title: `${c.metric} ${c.op}` }, ruleLabel(c.metric, c.op)), num(lim, (v) => ops([{ op: 'set_limit', key, value: v }]), { label: `${c.label} limit`, style: 'width:84px' }), h('span', { class: 'tag' }, c.unit || ''),
+        row ? h('span', { class: 'tag' }, detailLabel(row.detail)) : null));
     }
     return wrap;
   }

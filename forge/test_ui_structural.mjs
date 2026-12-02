@@ -76,7 +76,7 @@ assert.deepEqual(await page.$$eval('#p-analyze select[aria-label="Mount kind"] o
 const bodies = await page.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
 assert.ok(bodies.length >= 2, 'the starter design has two bodies: ' + bodies);
 const setSettings = (settings) => page.evaluate(({ id, settings }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: settings }], { actor: 'user' }).project); }, { id: STR, settings });
-const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.querySelector('span').textContent, e.textContent.slice(e.querySelector('span').textContent.length)]))).map(([k, v]) => [k, v.trim()]));
+const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.dataset.metric, `${e.dataset.value} ${e.dataset.unit}`]))).map(([k, v]) => [k, v.trim()])); // keyed by the metric id and the full value: the label on screen is plain words (src/labels.js)
 const num = (s) => parseFloat(s);
 async function runOnce() { await page.click('#an-run'); await page.waitForFunction(() => document.querySelector('#an-result') || document.querySelector('#an-error'), null, { timeout: 240000 }); assert.equal(await page.$('#an-error'), null, 'no error: ' + (await page.textContent('#an-error').catch(() => ''))); return facts(); }
 await setSettings({ h_mm: 2.5, backend: 'cpu' }); await page.waitForSelector('#an-run');
