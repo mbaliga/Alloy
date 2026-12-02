@@ -31,11 +31,12 @@ export function makeOps(R, oc) {
   /**
    * Closed wire of a trapezoid with two filleted corner pairs, in the plane x = X (u = y, v = z):
    * bottom edge at y = yb with half-width hb and fillet rb, top edge at y = yt with half-width ht and fillet rt.
+   * zc moves the whole section along z (the centre line of a board that is not centred on z = 0); 0 when omitted.
    */
-  function polySection(X, hb, ht, yb, yt, rb, rt) {
+  function polySection(X, hb, ht, yb, yt, rb, rt, zc = 0) {
     const P = [[yb, -hb], [yb, hb], [yt, ht], [yt, -ht]];
     const Rr = [rb, rb, rt, rt];
-    const W = (u, v) => [X, u, v];
+    const W = (u, v) => [X, u, v + zc];
     const segs = [];
     const corner = (i) => {
       const p = P[i], a = P[(i + 3) % 4], b = P[(i + 1) % 4];
@@ -64,8 +65,8 @@ export function makeOps(R, oc) {
     return R.assembleWire(segs);
   }
   const loft = (wires, ruled = true) => R.loft(wires, { ruled });
-  /** Ruled loft through filleted-trapezoid stations [{x, hb, ht, yb, yt, rb, rt}]. Planar faces between stations. */
-  const loftStations = (st) => loft(st.map((s) => polySection(s.x, s.hb, s.ht, s.yb, s.yt, s.rb, s.rt)), true);
+  /** Ruled loft through filleted-trapezoid stations [{x, hb, ht, yb, yt, rb, rt, zc?}]. Planar faces between stations. */
+  const loftStations = (st) => loft(st.map((s) => polySection(s.x, s.hb, s.ht, s.yb, s.yt, s.rb, s.rt, s.zc || 0)), true);
   /** Prism: a closed polygon [[a,b],...] on the plane perpendicular to `axis`, from a0 to a1 along it. */
   function prism(axis, pts, a0, a1) {
     const to3 = (p, a) => (axis === 'x' ? [a, p[0], p[1]] : axis === 'y' ? [p[0], a, p[1]] : [p[0], p[1], a]);
