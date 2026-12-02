@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "test:ui": "node test_ui_loop.mjs",
     "vendor:loop": "node tools/vendor-loop-engine.mjs",
-    "test": "node test_kernel.mjs && node --test test_loop_library.mjs test_starter.mjs test_native.mjs test_alloy_credits.mjs test_selbar.mjs test_loop.mjs test_occt.mjs test_assembly.mjs test_ext.mjs test_analysis.mjs test_thermal.mjs test_voxel_core.mjs test_thermal3d.mjs test_structural.mjs test_airflow.mjs test_runner.mjs test_layers.mjs test_audit.mjs test_durability.mjs && node test_ui_layers.mjs && node test_ui_assembly.mjs && node test_ui_design.mjs && node test_ui_demo.mjs && node test_ui_ask.mjs && node test_ui_phone.mjs",
+    "test": "node test_kernel.mjs && node --test test_loop_library.mjs test_starter.mjs test_native.mjs test_alloy_credits.mjs test_selbar.mjs test_loop.mjs test_occt.mjs test_assembly.mjs test_ext.mjs test_analysis.mjs test_thermal.mjs test_voxel_core.mjs test_thermal3d.mjs test_structural.mjs test_airflow.mjs test_runner.mjs test_layers.mjs test_audit.mjs test_durability.mjs test_local_focus.mjs && node test_ui_layers.mjs && node test_ui_assembly.mjs && node test_ui_design.mjs && node test_ui_demo.mjs && node test_ui_ask.mjs && node test_ui_point.mjs && node test_ui_phone.mjs",
     "serve": "cd dist && python3 -m http.server 8765",
     "native:sync": "npm run build && cap sync",
     "native:android": "npm run native:sync && cap open android",

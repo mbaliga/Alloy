@@ -6,6 +6,7 @@ import { validateDuty, validateJoint, jointBodies } from './analysis/durability.
 import { designEnclosure } from './assembly-design.js';
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
+import { setPort, setPartClearance } from './port-ops.js';
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -464,6 +465,8 @@ export function applyOps(project, ops, opts = {}) {
         if (P.pcb.components[i].locked) throw new Error(`pcb component "${op.name}" is locked by the user`);
         P.pcb.components.splice(i, 1); log.push(`− pcb component "${op.name}"`); break;
       }
+      case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
+      case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
       case 'ext_set': {
         if (actor === 'ai') throw new Error('ext_set is not available to the AI');
         if (actor === 'ext' && op.id !== opts.extId) throw new Error(`a package may only write its own storage ("${opts.extId}")`);

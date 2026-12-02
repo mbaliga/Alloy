@@ -1,0 +1,53 @@
+// Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
+// then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
+import { applyOps } from './model.js';
+import { planFocus } from './local-focus.js';
+
+/** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
+async function failingRows(env, rebuild) {
+  try {
+    if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
+    if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
+    const res = await R.check({});
+    return res.checks.filter((c) => !c.pass).map((c) => ({ key: c.label, text: plainRow(c) }));
+  } catch (_) { return null; }
+}
+/** One failing row in plain words. */
+export function plainRow(c) {
+  const m = /^no interference: (.+)$/.exec(c.label || '');
+  if (m) return `this would cut into ${m[1]} (${c.detail})`;
+  const w = /^wall around (.+?) >= /.exec(c.label || '');
+  if (w) return `the wall around ${w[1]} would be too thin (${c.detail})`;
+  return `${c.label}: ${c.detail}`;
+}
+
+/**
+ * env = { S, commit, rebuildDone, say, undo, blip, h }.
+ * Returns false when the request is not about the focus (the caller goes on to the global planner), 'applied' when the project changed,
+ * or 'said' when the answer was only words (help, or "Nothing changed: ...").
+ */
+export async function runFocusPrompt(env, prompt) {
+  const { S, commit, say, undo, blip, h } = env;
+  const plan = planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  if (!plan.handled) return false;
+  if (!plan.ops.length) { say(plan.say); blip(200, 0.08); return 'said'; }
+  S.busy = true;
+  try {
+    const before = await failingRows(env);
+    let r;
+    try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
+    if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
+    commit(r.project); blip(980);
+    const note = (extra) => say(plan.say + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
+    note('Checking the fit…');
+    const after = await failingRows(env, true);
+    if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
+    else {
+      const was = new Set((before || []).map((x) => x.key)), fresh = after.filter((x) => !was.has(x.key));
+      if (fresh.length) note(`Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.`);
+      else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
+      else note('Fit check passes.');
+    }
+    return 'applied';
+  } finally { S.busy = false; }
+}

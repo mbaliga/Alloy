@@ -110,6 +110,16 @@ Removing a package never breaks a project. Its features stay in the file untouch
 - Design and scope: [docs/EXTENSIONS_SPEC.md](../docs/EXTENSIONS_SPEC.md) (this is milestone X0).
 - Integrity is tamper-evidence (a SHA-256 over the files and the manifest), not a signature. The Worker sandbox is defence in depth, not a hard boundary; see "Security model" in EXTENSION_API.md.
 
+## Point at a part or a spot and improve it (no AI model needed)
+
+Pick a connector (its row in Layers, or a click on it in the view) or tap a spot on the shell, then press **Improve this…** in the selection bar or in the right-click / long-press menu. The prompt opens with a chip naming what you pointed at ("USB data connector", "Shell, top face") and one-tap actions under it. Without a model the words go to the rules in `src/local-focus.js`, which turn them into typed ops (validated, lock-checked, undoable) and then run the exact fit check:
+
+- a connector: *bigger opening*, *smaller opening*, *move the opening up / down / left / right* (add "2 mm"), *remove the opening*, *more room around this*, *add vents over it*. These write `pcb.portOverrides` and `pcb.partClearance`, which a redesign keeps (`set_port`, `set_part_clearance`).
+- a spot on the shell: *add vents here* (or "add 7 vents here"), *add a hole here* ("4 mm"), *add a boss here*, *thicker here*, *add a rib here*, *remove this vent*. Vents and holes cut through the wall at that point; a boss, a patch and a rib are added to the outside.
+- the Shell as a whole: *thicker / thinner walls*, *more / less room inside*.
+
+A request that changes nothing says "Nothing changed: …"; a request the rules cannot read names the focus and lists what they can do. A model, when one is set, gets the same focus including the point and face. Honest limits: "up" and "left" are as the standard view of that side shows them, a moved opening does not move the connector (you are told when it stops covering it), and rules cannot place text, fillets or free shapes.
+
 ## Selection actions
 
 Whatever mode you are in (Select, Pick or Measure), selecting a feature or body brings up a bar above the prompt with the actions that apply to it. Right-click on the model, or long-press on a phone, opens the same list as a menu.

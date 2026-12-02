@@ -6,6 +6,7 @@ import { clone, emptyAnalysis, defaultFeature } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -113,22 +114,28 @@ export function originalCase(asset) {
 /**
  * Hole cut-outs for the connectors. A component whose box reaches within `edge` mm of the board's outline on a side gets a box through the
  * wall on that side: the part's own cross-section plus `pad`, from `deep` mm inside its end to `out` mm beyond the outside of the wall.
- * The rear (+x) is the cap side and is left alone. Returns { cutouts, names }.
+ * The rear (+x) is the cap side and is left alone. Returns { cutouts, names, removed, dirs } (dirs: the side each opening faces, '+z' ...).
  */
-export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad = 0.3, deep = 2.0, out = 3.0 } = {}) {
+export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad: pad0 = PORT_PAD, deep = 2.0, out = 3.0 } = {}) {
   const comps = pcb.components || [], board = comps.find((x) => x.role === 'board' && x.box);
-  if (!board) return { cutouts: [], names: [] };
-  const [bx0, bx1, , , bz0, bz1] = board.box, cutouts = [], names = [], reach = clearance + wall + out;
+  if (!board) return { cutouts: [], names: [], removed: [], dirs: {} };
+  const [bx0, bx1, , , bz0, bz1] = board.box, cutouts = [], names = [], removed = [], dirs = {}, reach = clearance + wall + out;
   for (const comp of comps) {
     if (comp === board || comp.role === 'board' || !comp.box) continue;
     const [x0, x1, y0, y1, z0, z1] = comp.box;
-    if (z1 >= bz1 - edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(bz1 + reach)] });
-    else if (z0 <= bz0 + edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(bz0 - reach), r2(z0 + deep)] });
-    else if (x0 <= bx0 + edge && x1 - x0 < (bx1 - bx0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(bx0 - reach), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)] });
+    const ov = portOverride(pcb, comp.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0]; // per-part override (set_port): size and offset of this opening
+    let box, dir;
+    if (z1 >= bz1 - edge && z1 - z0 < (bz1 - bz0) * 0.5) box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(bz1 + reach)], dir = '+z';
+    else if (z0 <= bz0 + edge && z1 - z0 < (bz1 - bz0) * 0.5) box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(bz0 - reach), r2(z0 + deep)], dir = '-z';
+    else if (x0 <= bx0 + edge && x1 - x0 < (bx1 - bx0) * 0.5) box = [r2(bx0 - reach), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)], dir = '-x';
     else continue;
+    dirs[comp.name] = dir;
+    if (ov.remove) { removed.push(comp.name); continue; }
+    if (sh.some((v) => v)) box = box.map((v, i) => r2(v + (sh[i >> 1] || 0)));
+    cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box });
     names.push(comp.name);
   }
-  return { cutouts, names };
+  return { cutouts, names, removed, dirs };
 }
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -172,7 +179,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   const w = wall ?? (f0 && Number.isFinite(+f0.wall) ? +f0.wall : 1.6);
   let c = clearance ?? (f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : 0.3);
   if (w + c < 1.6) { c = Math.min(10, Math.ceil((1.6 - w) * 20) / 20); log.push(`clearance raised to ${c} mm: the rear cap needs wall + clearance of at least 1.6 mm behind the board`); }
-  const spec = autoSpec(P.pcb, { wall: w, clearance: c });
+  const spec = autoSpec(withPartClearance(P.pcb), { wall: w, clearance: c }); // a part with extra room asked for steps the shell out around it
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
   if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.join(', ')})`);

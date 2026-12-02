@@ -66,14 +66,14 @@ const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at);
 assert.ok(hit && hit.body, 'the view picks a body at that spot: ' + JSON.stringify(hit));
 await page.mouse.click(at[0], at[1]);
 await page.waitForSelector('#pf-chip:not([hidden])');
-assert.equal(await page.textContent('#pf-name'), 'body ' + hit.body); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'one pick, then back to normal');
+assert.equal(await page.textContent('#pf-name'), hit.body + ', ' + { '+x': 'right', '-x': 'left', '+y': 'back', '-y': 'front', '+z': 'top', '-z': 'bottom' }[await page.evaluate(() => window.__af.S.focus.face)] + ' face', 'a click on the model keeps the spot: the chip names the body and the face'); assert.equal(await page.evaluate(() => window.__af.S.focus.kind), 'point'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'one pick, then back to normal');
 assert.equal(await page.evaluate(() => window.__af.S.selBody), 'Lid', 'the pick did not change the selection (still the Lid chosen earlier)');
 // the focus travels with the request, and Enter sends
 await page.fill('#ask', 'make it thicker'); await page.keyboard.press('Enter');
 await page.waitForFunction(() => /Thicker lid/.test(document.querySelector('#reply').textContent), null, { timeout: 20000 });
 const ctx = JSON.stringify(sent.at(-1));
-assert.ok(ctx.includes('\\"focus\\":{\\"body\\":\\"' + hit.body + '\\"}'), 'selection.focus is sent: ' + ctx.slice(ctx.indexOf('focus') - 20, ctx.indexOf('focus') + 80));
-assert.match(ctx, /FOCUS: when selection\.focus is set/);
+assert.ok(ctx.includes('\\"focus\\":{\\"body\\":\\"' + hit.body + '\\",\\"point\\":['), 'selection.focus is sent with the point: ' + ctx.slice(ctx.indexOf('focus') - 20, ctx.indexOf('focus') + 80));
+assert.match(ctx, /FOCUS: when selection\.focus is set/); assert.match(ctx, /normal_axis\\":\\"[+-][xyz]\\",\\"face\\"/, 'and the face axis and its name');
 // Escape closes the panel; the focus is dropped if what it named is gone
 await page.keyboard.press('Escape'); assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'false');
 await page.context().close();

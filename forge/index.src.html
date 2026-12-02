@@ -583,6 +583,12 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
 .fchip .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--acc)}
 .fchip button{width:22px;height:22px;display:grid;place-items:center;border-radius:50%;color:var(--dim)}.fchip button:hover{color:var(--ink);background:var(--glass2)}
 .fhint{font-family:var(--mono);font-size:10.5px;color:var(--acc)}
+.pacts{display:none;flex-wrap:wrap;gap:6px;padding:0 2px 8px}
+#promptbar.open .pacts{display:flex}
+.pacts[hidden]{display:none!important}
+.pact{min-height:34px;padding:0 12px;border-radius:999px;background:var(--glass2);color:var(--ink);font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
+.pact:hover,.pact:focus-visible{color:var(--acc)}
+@media(pointer:coarse){.pact{min-height:40px}}
 body.focuspick #vp canvas{cursor:crosshair}
 @media(max-width:899px){
  #barrow{flex-direction:column;align-items:stretch;gap:6px}
@@ -756,6 +762,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <span class="sp"></span>
       <button class="ib" id="pclose" type="button" data-ic="x" data-ic-size="18" data-tip="Close the panel"></button>
     </div>
+    <div class="pacts" id="pf-acts" hidden aria-label="Quick changes for what you pointed at"></div>
     <div class="ask-row">
       <button class="ib" id="spark" type="button" data-ic="sparkles" data-ic-size="18" data-tip="Ask Forge: open the full panel" aria-expanded="false"></button>
       <textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea>

@@ -363,12 +363,12 @@ export function createView(el, cb) {
     down = gizmo.axis ? null : [e.clientX, e.clientY, performance.now()];
     clearTimeout(press);
     // long-press (touch / pen) opens the same context menu as a right-click
-    if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1]), d[0], d[1]); } }, 520);
+    if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1], false, true), d[0], d[1]); } }, 520);
   });
   renderer.domElement.addEventListener('pointermove', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press); });
   renderer.domElement.addEventListener('contextmenu', (e) => {
     e.preventDefault(); clearTimeout(press); down = null;
-    if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY), e.clientX, e.clientY);
+    if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY, false, true), e.clientX, e.clientY);
   });
   renderer.domElement.addEventListener('pointerup', (e) => {
     clearTimeout(press);

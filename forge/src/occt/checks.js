@@ -8,6 +8,7 @@
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
 import { componentBox, coord, CLEARANCE_CLASS } from '../../templates/pcb-enclosure/generate.js';
 import { estimateMinWall } from '../checks.js';
+import { partExtra } from '../part-overrides.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -90,7 +91,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const v = hit(ko);
     chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`);
     if (c.exposed || !c.wall) continue; // exposed contacts are flush with the outside by design; no wall rule
-    const need = enc.clearance + (c.wall.extra ?? 1.0);
+    const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
     let part = ko;
