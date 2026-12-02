@@ -1,5 +1,6 @@
 {
   "loopId": "forge.enclosure-design",
+  "name": "Enclosure design",
   "semanticVersion": "1.0.0",
   "objective": "Design or revise an enclosure: a model proposes typed ops, Forge applies and builds them, deterministic checks verify, an optional critic scores against a style brief, and the loop repeats until every hard check passes and the score clears the threshold. A person approves before the result is applied.",
   "documentationRef": null,

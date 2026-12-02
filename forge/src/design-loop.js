@@ -64,12 +64,13 @@ function summariseChecks(res) {
  * @returns {{cancel, on, promise}}  promise resolves to the result object (see bottom of this function)
  */
 export function runDesignLoop(o) {
+  const def = o.definition || designLoop; // a loop from the library (src/loop-library.js); the built-in one when none is given
   const env = {
     callModel: o.callModel || defaultCallModel, build: o.build || kernelBuild, wasm: o.wasm, occt: o.occt || null,
     ext: o.ext || null, analysisSeconds: o.analysisSeconds ?? 120, minWall: o.minWall ?? 1.2, maxRounds: Math.max(1, o.maxRounds ?? 4), prices: o.prices || null,
   };
   const params = { goal: o.goal || 'Improve this enclosure.', styleBrief: o.styleBrief || '', threshold: o.threshold ?? DEFAULT_THRESHOLD, hint: o.hint || 'none' };
-  const S = { analysisBudget: { left: o.analysisSeconds ?? 120 }, base: clone(o.project), current: clone(o.project), rounds: [], lastBuild: null, best: null, exported: null, feedback: null, tokens: 0, cost: 0 };
+  const S = { analysisBudget: { left: o.analysisSeconds ?? 120 }, base: clone(o.project), current: clone(o.project), rounds: [], lastBuild: null, best: null, exported: null, feedback: null, reviewNotes: [], reviewBlocked: false, tokens: 0, cost: 0 };
   const round = () => S.rounds[S.rounds.length - 1];
   const tick = () => o.onRound && o.onRound(S.rounds);
   const disposeBuild = () => { try { S.lastBuild?.dispose(); } catch (_) { /* already freed */ } S.lastBuild = null; };
@@ -97,6 +98,7 @@ export function runDesignLoop(o) {
       if (b && b.error) findings.push(`Your last ops were rejected: ${b.error}`);
       if (c && !c.passed) for (const x of c.checks.filter((x) => !x.pass)) findings.push(`FAILED CHECK ${x.id} — ${x.label}: ${x.detail}`);
       if (k && !k.skipped && k.score < k.threshold) findings.push(`Critic scored ${k.score}/10 (need ${k.threshold}): ${(k.notes || []).join('; ')}`);
+      for (const rn of S.reviewNotes) findings.push(rn); S.reviewNotes = []; S.reviewBlocked = false;
       if (S.feedback) { findings.push(`The person reviewing rejected the last result: ${S.feedback}`); S.feedback = null; }
       const user = 'CURRENT STATE (JSON):\n' + JSON.stringify({ project: projectForAI(S.current) })
         + `\n\nGOAL: ${params.goal}\nROUND: ${n} of ${env.maxRounds}\n`
@@ -171,7 +173,7 @@ export function runDesignLoop(o) {
     'forge-critic': async (node, input, ctx) => {
       const rd = round();
       const chk = input.outputs.check;
-      const out = { score: 0, threshold: params.threshold, hardPassed: !!chk.passed, skipped: false, notes: [] };
+      const out = { score: 0, threshold: params.threshold, hardPassed: !!chk.passed, reviewsOk: !S.reviewBlocked, skipped: false, notes: [] };
       if (!params.styleBrief.trim()) { out.skipped = true; out.notes = ['no style brief; critic skipped']; }
       else if (!chk.passed) { out.skipped = true; out.notes = ['hard checks failed; critic skipped']; }
       else {
@@ -193,6 +195,26 @@ export function runDesignLoop(o) {
       const pass = out.hardPassed && (out.skipped || out.score >= out.threshold);
       if (out.hardPassed && (!S.best || (out.score ?? 0) >= (S.best.score ?? 0))) S.best = { project: clone(S.current), score: out.skipped ? null : out.score, round: rd.n, checks: rd.checks };
       rd.passed = pass; tick();
+      return out;
+    },
+
+    // A reviewer: a model reads the built design with its own question. Its notes go to the designer next round; a low score counts as a note.
+    'forge-review': async (node, input, ctx) => {
+      const rd = round(); const chk = input.outputs.check;
+      const name = (node.config && node.config.name) || node.nodeId, out = { ok: true, skipped: false, score: null, notes: [], name };
+      if (!chk || !chk.passed) { out.skipped = true; out.notes = ['hard checks failed; reviewer skipped']; }
+      else {
+        try {
+          const content = 'DESIGN (JSON):\n' + JSON.stringify({ project: projectForAI(S.current), metrics: chk.metrics, checks: chk.checks }) + '\n\nReview it now.';
+          const j = extractJSON(await call(ctx, input.system, content));
+          out.notes = Array.isArray(j.notes) ? j.notes.map(String).slice(0, 8) : [];
+          const sc = Number(j.score); if (Number.isFinite(sc)) { out.score = Math.max(0, Math.min(10, r2(sc))); out.ok = out.score >= params.threshold; }
+          if (!out.ok) S.reviewBlocked = true;
+          if (out.notes.length && !out.ok) S.reviewNotes.push(`REVIEWER ${name} scored ${out.score}/10 (need ${params.threshold}): ${out.notes.join('; ')}`);
+          else if (out.notes.length) S.reviewNotes.push(`Reviewer ${name} (${out.score ?? 'no score'}): ${out.notes.join('; ')}`);
+        } catch (e) { if (ctx.signal?.aborted) throw e; out.skipped = true; out.notes = [`reviewer unavailable (${e.message}); skipped`]; }
+      }
+      (rd.reviews = rd.reviews || []).push({ name, score: out.score, notes: out.notes, skipped: out.skipped }); tick();
       return out;
     },
 
@@ -221,13 +243,13 @@ export function runDesignLoop(o) {
   };
 
   const driver = new LoopRunDriver({ executors });
-  const maxSteps = 4 * env.maxRounds + 2;
+  const maxSteps = Math.max(4, def.nodes.length - 2) * env.maxRounds + 4;
   const budget = { maxSteps };
   if (o.maxTokens) budget.maxTokensTotal = o.maxTokens;
   if (o.maxCost != null && env.prices) budget.maxCost = o.maxCost;
-  const limits = { rounds: env.maxRounds, tokens: o.maxTokens || designLoop.budgets.tokens, cost: o.maxCost ?? designLoop.budgets.cost.amount };
+  const limits = { rounds: env.maxRounds, tokens: o.maxTokens || def.budgets.tokens, cost: o.maxCost ?? def.budgets.cost.amount };
   let live = { steps: 0, tokens: 0, cost: 0, node: null };
-  const handle = driver.start(designLoop, params.goal, {
+  const handle = driver.start(def, params.goal, {
     params, budget, signal: o.signal, onStep: (s) => {
       live = { steps: s.index + 1, tokens: live.tokens + (s.tokensIn || 0) + (s.tokensOut || 0), cost: live.cost + (s.cost || 0), node: s.nodeId, estimated: !!s.estimated };
       if (o.onProgress) o.onProgress({ ...live, limits, maxSteps });

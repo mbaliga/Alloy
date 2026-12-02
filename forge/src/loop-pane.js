@@ -4,6 +4,8 @@
 
 import { LOOP_DEFINITION, runDesignLoop, runVariants, lockedIntact, DEFAULT_THRESHOLD } from './design-loop.js';
 import { featureLocked } from './model.js';
+import { mountLoopCanvas } from './loop-canvas.js';
+import { nameOf, defaultsOf, stepsOf, exportLoops, draftFrom } from './loop-library.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}, ...kids) => {
@@ -57,7 +59,10 @@ export function loopGraph(def = LOOP_DEFINITION) {
 export function mountLoopPane(host) {
   const { h, root } = host;
   const st = { running: false, run: null, ac: null, rounds: [], progress: null, state: null, approval: null, variants: null, vprog: [], result: null, applied: false, form: { goal: '', styleBrief: '', maxRounds: 4, threshold: DEFAULT_THRESHOLD, maxTokens: 120000, maxCost: 1, inPerM: '', outPerM: '', minWall: '', n: 1 } };
-  const graph = loopGraph();
+  let graph = loopGraph();
+  const lib = host.library;
+  let selId = 'forge.enclosure-design';
+  const selDef = () => (lib && lib.get(selId)) || LOOP_DEFINITION;
 
   const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); return [h('button', { class: 'i', type: 'button', title: text, onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; } }, 'i'), tip]; };
   const num = (k, label, opt = {}) => h('label', { class: 'lf' }, h('span', {}, label), h('input', { type: 'number', min: opt.min ?? 0, step: opt.step ?? 'any', value: st.form[k], placeholder: opt.ph || '', oninput: (e) => { const v = e.target.value; st.form[k] = v === '' ? '' : Number(v); } }));
@@ -88,6 +93,7 @@ export function mountLoopPane(host) {
     h('div', { class: 'lbtns' }, runBtn, stopBtn), meters, status, approvalBox, trace, vbox, after,
   );
 
+  function record(o) { if (lib) lib.record({ loopId: selId, goal: st.form.goal.trim() || '(default goal)', ...o }); renderHistory(); renderLibrary(); }
   function lockCount() {
     const P = host.getProject();
     return (P.features || []).filter((f) => featureLocked(P, f)).length + (P.params || []).filter((p) => p.locked).length + Object.values(P.bodies || {}).filter((b) => b && b.locked).length;
@@ -147,7 +153,7 @@ export function mountLoopPane(host) {
     const f = st.form;
     const prices = f.inPerM !== '' || f.outPerM !== '' ? { inPerM: Number(f.inPerM) || 0, outPerM: Number(f.outPerM) || 0 } : null;
     return {
-      project: host.getProject(), cfg: host.getCfg(), wasm: host.getWasm(), occt: host.getOcct ? host.getOcct() : null, ext: host.getExt ? host.getExt() : null, goal: f.goal.trim() || 'Improve this enclosure so it passes every check.', styleBrief: f.styleBrief,
+      definition: selDef(), project: host.getProject(), cfg: host.getCfg(), wasm: host.getWasm(), occt: host.getOcct ? host.getOcct() : null, ext: host.getExt ? host.getExt() : null, goal: f.goal.trim() || 'Improve this enclosure so it passes every check.', styleBrief: f.styleBrief,
       threshold: f.threshold === '' ? DEFAULT_THRESHOLD : f.threshold, maxRounds: f.maxRounds || 4, maxTokens: f.maxTokens || undefined, maxCost: f.maxCost === '' ? undefined : f.maxCost, prices, minWall: f.minWall === '' || f.minWall == null ? undefined : f.minWall,
     };
   }
@@ -179,6 +185,7 @@ export function mountLoopPane(host) {
     st.run = run;
     const r = await run.promise;
     st.rounds = r.rounds; st.state = r.state; st.reason = r.reason; st.result = r;
+    record({ state: r.state, ok: r.ok, rounds: r.rounds.length, score: r.score, tokens: r.usage && r.usage.tokens, cost: r.usage && r.usage.cost, reason: r.reason });
     renderTrace(); host.blip(r.ok ? 990 : 200, 0.12);
     if (!r.ok && r.bestEffort) {
       after.hidden = false; after.textContent = '';
@@ -198,6 +205,7 @@ export function mountLoopPane(host) {
     const list = await runVariants({
       ...o, n, onVariantRound: (i, rounds) => { st.vprog[i].rounds = rounds; draw(); }, onVariantProgress: (i, p) => { st.vprog[i].progress = p; draw(); },
     });
+    record({ state: list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET', ok: list.some((v) => v.ok), rounds: list.reduce((a, v) => a + v.rounds.length, 0), score: list.find((v) => v.ok)?.score ?? null, reason: `${n} variants` });
     st.variants = list; st.state = list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET'; st.reason = list.some((v) => v.ok) ? '' : 'no variant passed every check';
     renderVariants(base); host.blip(list.some((v) => v.ok) ? 990 : 200, 0.12);
   }
@@ -228,8 +236,69 @@ export function mountLoopPane(host) {
 
   function stop() { st.approval?.done && st.approval.done('rejected'); st.ac?.abort(); st.run?.cancel(); host.blip(300, 0.08); }
 
+  // ===== views: Run (the form above), Library (a table of loops), History (a table of runs), Canvas (design a loop)
+  const runView = h('div', { class: 'lview', id: 'lv-run' }); while (root.firstChild) runView.append(root.firstChild);
+  const libView = h('div', { class: 'lview', id: 'lv-lib', hidden: true }), histView = h('div', { class: 'lview', id: 'lv-hist', hidden: true }), canvasView = h('div', { class: 'lview', id: 'lv-canvas', hidden: true });
+  const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'The loops you can run, and which have run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Canvas', canvasView, 'Design a loop']];
+  const tabBtns = {}; let view = 'run';
+  const tabs = h('div', { class: 'seg lv-tabs', role: 'tablist', 'aria-label': 'Loop views' }, VIEWS.map(([k, label, , tip]) => (tabBtns[k] = h('button', { class: 'ib', type: 'button', role: 'tab', title: tip, 'data-view': k, 'aria-selected': k === view ? 'true' : 'false', 'aria-pressed': k === view ? 'true' : 'false', onclick: () => show(k) }, h('span', { class: 'lb' }, label)))));
+  function show(k) { view = k; for (const [key, , el] of VIEWS) { el.hidden = key !== k; tabBtns[key].setAttribute('aria-pressed', String(key === k)); tabBtns[key].setAttribute('aria-selected', String(key === k)); } if (k === 'lib') renderLibrary(); if (k === 'hist') renderHistory(); }
+  root.append(tabs, runView, libView, histView, canvasView);
+  const small = (t, fn, o = {}) => h('button', { class: 'chip', type: 'button', disabled: !!o.disabled, title: o.tip || t, onclick: fn }, t);
+  const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+
+  // the loop picked for the Run view: its graph, its name, its defaults
+  const runHead = h('div', { class: 'lcur' });
+  runView.prepend(runHead);
+  function choose(id, { go = true } = {}) {
+    if (!lib || !lib.get(id)) return; selId = id; const def = lib.get(id), d = defaultsOf(def);
+    Object.assign(st.form, { ...(d.goal !== undefined ? { goal: d.goal } : {}), ...(d.styleBrief !== undefined ? { styleBrief: d.styleBrief } : {}), ...(d.threshold !== undefined ? { threshold: d.threshold } : {}), ...(d.maxRounds !== undefined ? { maxRounds: d.maxRounds } : {}) });
+    goal.value = st.form.goal; brief.value = st.form.styleBrief || '';
+    runView.querySelectorAll('.lgrid input').forEach((i) => { const lab = i.parentNode.firstChild && i.parentNode.firstChild.textContent; if (lab === 'Rounds') i.value = st.form.maxRounds; if (lab === 'Score ≥') i.value = st.form.threshold; });
+    const g = loopGraph(def); graph.el.replaceWith(g.el); graph = g;
+    runHead.textContent = ''; runHead.append(h('span', { class: 'mono' }, 'Loop'), h('b', { class: 'lcur-name' }, nameOf(def)), small('Change…', () => show('lib'), { tip: 'Pick another loop from the library' }));
+    if (go) show('run'); renderLibrary();
+  }
+
+  function renderLibrary() {
+    if (!lib) return; libView.textContent = '';
+    const fileIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const r = lib.importText(await f.text()); renderLibrary(); host.say(r.loops.length ? `Imported ${r.loops.length} loop${r.loops.length === 1 ? '' : 's'}${r.rejected.length ? `; ${r.rejected.length} could not be used: ${r.rejected[0].errors[0]}` : ''}.` : `Nothing imported: ${r.rejected[0] ? r.rejected[0].errors[0] : 'the file has no loops'}.`); host.blip(r.loops.length ? 900 : 200, 0.1); } });
+    const mine = lib.list().filter((x) => x.source !== 'built-in');
+    libView.append(h('div', { class: 'lbtns' }, small('New loop', () => { openCanvas(draftFrom(lib.get('asoc.quick-pass') || LOOP_DEFINITION, 'New loop')); }, { tip: 'Start a loop on the canvas' }), small('Import…', () => fileIn.click(), { tip: 'Import a loop file (.json), one loop or several' }), small('Export yours', () => host.download(new Blob([exportLoops(mine.map((x) => x.def))], { type: 'application/json' }), 'alloy-loops.json'), { disabled: !mine.length, tip: 'Download the loops you made or imported' }), fileIn));
+    const rows = lib.list().map(({ def, source, stats }) => {
+      const steps = stepsOf(def).steps.filter((s) => !['start', 'end'].includes(s.type)).length;
+      const last = stats.last;
+      return h('tr', { 'data-loop': def.loopId, class: def.loopId === selId ? 'cur' : '' },
+        h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', {}, def.objective ? String(def.objective).slice(0, 110) : '')),
+        h('td', { 'data-l': 'From' }, h('span', { class: 'src ' + source }, source)),
+        h('td', { 'data-l': 'Steps' }, String(steps)),
+        h('td', { 'data-l': 'Runs' }, stats.runs ? `${stats.runs} · ${stats.ok} done` : h('span', { class: 'faint' }, 'not run yet')),
+        h('td', { 'data-l': 'Last' }, last ? h('span', { class: last.ok ? 'good' : 'warn' }, `${last.ok ? '✓' : '✕'} ${when(last.at)}`) : h('span', { class: 'faint' }, '—')),
+        h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { tip: 'Use this loop on the Run tab' }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
+          small('Export', () => host.download(new Blob([exportLoops([def])], { type: 'application/json' }), `${def.loopId}.loop.json`), { tip: 'Download this loop as a file' }),
+          source === 'built-in' ? null : small('Delete', () => { lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
+    });
+    libView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['Loop', 'From', 'Steps', 'Runs', 'Last run', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+  }
+  function renderHistory() {
+    if (!lib) return; histView.textContent = '';
+    const hist = lib.history();
+    if (!hist.length) { histView.append(h('p', { class: 'faint' }, 'Nothing has run yet. Pick a loop in the Library and run it; every run is listed here, newest first.')); return; }
+    histView.append(h('div', { class: 'lbtns' }, small('Clear history', () => { lib.clearHistory(); renderHistory(); renderLibrary(); })));
+    histView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['When', 'Loop', 'Goal', 'Result', 'Rounds', 'Score', 'Tokens', ''].map((t) => h('th', {}, t)))), h('tbody', {}, hist.map((e) => {
+      const def = lib.get(e.loopId);
+      return h('tr', {}, h('td', { 'data-l': 'When' }, when(e.at)), h('td', { 'data-l': 'Loop' }, def ? nameOf(def) : e.loopId), h('td', { class: 'ln1', 'data-l': 'Goal' }, h('small', {}, e.goal || '')),
+        h('td', { 'data-l': 'Result', class: e.ok ? 'good' : 'warn' }, (e.ok ? '✓ ' : '✕ ') + (STATE_LABEL[e.state] || e.state || '')), h('td', { 'data-l': 'Rounds' }, e.rounds != null ? String(e.rounds) : '—'), h('td', { 'data-l': 'Score' }, e.score != null ? String(e.score) : '—'), h('td', { 'data-l': 'Tokens' }, e.tokens ? fmt(e.tokens) : '—'),
+        h('td', { class: 'acts' }, def ? small('Run again', () => { choose(e.loopId); st.form.goal = e.goal === '(default goal)' ? st.form.goal : e.goal; goal.value = st.form.goal; }) : null));
+    }))));
+  }
+  const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, say: host.say, blip: host.blip, onSaved: () => { renderLibrary(); }, onRun: (id) => choose(id) }) : null;
+  function openCanvas(def) { if (!canvas) return; canvas.open(def); show('canvas'); }
+  if (lib) choose(selId, { go: false });
+  renderLibrary(); renderHistory();
+
   refresh();
   /** Prefill the goal (the Refine shortcut) and focus it. */
-  function setGoal(text) { st.form.goal = text; goal.value = text; goal.focus(); }
-  return { refresh, stop, state: st, setGoal };
+  function setGoal(text) { show('run'); st.form.goal = text; goal.value = text; goal.focus(); }
+  return { refresh, stop, state: st, setGoal, show, choose, openCanvas, library: lib, canvas };
 }
