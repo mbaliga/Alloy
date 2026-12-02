@@ -23,9 +23,12 @@ import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
+import { mountModels } from './models-ui.js';
+import { localPlan } from './local-prompt.js';
+import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
 import { mountLoopPane } from './loop-pane.js';
-import { assist, resolveField, PROVIDERS, needsKey, hostedSample } from './ai.js';
+import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample } from './ai.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from './ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from './ext/host.js';
 import { ExtApi } from './ext/api.js';
@@ -153,6 +156,7 @@ function assemblies() { return Object.entries(S.project.assets || {}).filter(([,
 function syncAssemblies(redraw = true) {
   const list = [];
   for (const [id, a] of assemblies()) {
+    ensureStarterPreview(id, a);
     const pv = previewCache.get(id, a);
     if (pv) { S.asmPrev[id] = 'ready'; const v = S.asmView[id] || {}; list.push({ id, preview: pv, orient: a.orient, tags: a.parts.map((p) => p.tag || ''), hidden: !!v.hidden, onlyUntagged: !!v.onlyUntagged, sel: S.asmSel && S.asmSel.id === id ? S.asmSel.i : null }); continue; }
     if (S.asmPrev[id] === 'loading') continue;
@@ -369,7 +373,7 @@ async function fieldInput(input, o) {
     o.apply(vec ? null : text, np, text);
     commit(np); return;
   }
-  if (needsKey(S.cfg) && !S.cfg.key) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
+  if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
   input.classList.add('nl'); input.disabled = true;
   say('✦ Working out “' + text + '”…');
   try {
@@ -839,6 +843,14 @@ async function doImport(file) {
 }
 
 // ───────────────────────── AI prompt bar ─────────────────────────
+// First visit: the board is on the screen and the prompt is the way in. Chips fill the prompt and send it (no model needed).
+function starterHint() {
+  const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
+  if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
+  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe the enclosure you want…';
+  const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
+  say(`${STARTER.name} loaded. Describe the enclosure you want, or tap one:`, chips);
+}
 function say(text, extra) {
   const box = $('#reply'); box.textContent = ''; box.hidden = !text;
   if (!text) return;
@@ -848,7 +860,19 @@ function say(text, extra) {
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt || S.busy) return;
-  if (needsKey(S.cfg) && !S.cfg.key) { say('Add your API key first.'); openSettings(); return; }
+  if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
+    const lp = localPlan(prompt, S.project);
+    if (!lp.understood) { say(lp.say); return; }
+    try {
+      const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
+      if (r) { S.fitted = false; commit(r.project); blip(980); }
+      inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+      const log = r ? r.log : [];
+      say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, lp.ops.some((o) => o.op === 'design_enclosure') && !lp.run ? nextStrip() : null));
+      if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
+    } catch (e) { say('✕ ' + String(e.message || e)); }
+    return;
+  }
   S.busy = true; document.body.classList.add('thinking'); say('Thinking…');
   const pre = Object.entries(S.result?.status || {}).filter(([, v]) => v.ok === false).map(([k]) => k);
   const f = selFeature();
@@ -893,7 +917,7 @@ async function boot() {
   buildToggles();
   let proj = null;
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
-  S.project = proj && proj.features ? migrate(proj) : wizardProject({ name: 'Enclosure' });
+  S.project = proj && proj.features ? migrate(proj) : new URLSearchParams(location.search).get('start') === 'box' ? wizardProject({ name: 'Enclosure' }) : starterProject(); // ?start=box opens the old box and lid (tests)
   S.project.bodies = S.project.bodies || {};
   let saw = false;
   try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = { ...S.cfg, ...c }; saw = true; } } catch (_) {}
@@ -902,6 +926,8 @@ async function boot() {
   $('#pname').addEventListener('change', (e) => { const np = clone(S.project); np.name = e.target.value || 'Untitled'; commit(np); });
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = openWizard; $('#wclose').onclick = () => $('#wizard').close();
+  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) { $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key; } } });
+  $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
   $('#s-provider').addEventListener('change', () => { keyLabel(); if (!$('#s-model').dataset.touched) $('#s-model').value = PROVIDERS[$('#s-provider').value].model; });
   $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
@@ -1002,7 +1028,7 @@ async function boot() {
   registry.subscribe(() => { resolver.clear(); });
 
   setTheme(S.theme);
-  loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, openSettings });
+  loopPane = mountLoopPane({ h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
@@ -1011,6 +1037,7 @@ async function boot() {
   mountChromeNow();
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
+  starterHint();
   window.__af = { viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }

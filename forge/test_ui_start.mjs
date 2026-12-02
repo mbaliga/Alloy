@@ -1,0 +1,60 @@
+// First visit (Playwright): Forge opens on an open board, one prompt designs the enclosure without a model, the heat analysis gives
+// real numbers, and the Models dialog lists the inventory. Desktop and a 390 px phone.
+//   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_start.mjs   (START_NO_BUILD=1 skips the build)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+let chromium;
+try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_start: Playwright is not available.'); process.exit(0); }
+if (!process.env.START_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
+const dist = path.resolve('dist');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const srv = http.createServer((q, s) => { const f = path.join(dist, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
+const url = `http://localhost:${srv.address().port}/`;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errors = [];
+
+async function visit(vp, touch, full) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
+  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  const T = `${vp.width}x${vp.height}`;
+  // the board is there, with no enclosure and no box and lid
+  const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
+  assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
+  assert.match(s0.say, /Describe the enclosure/); assert.equal(await page.getAttribute('#ask', 'placeholder'), 'Describe the enclosure you want…');
+  assert.equal(await page.locator('#reply .chip').count(), 3, T + ': three example prompts');
+  assert.equal(await page.textContent('#pname').catch(() => '') || await page.inputValue('#pname'), 'Pi Zero enclosure');
+  // one prompt, typed, no model configured
+  await page.fill('#ask', 'compact enclosure with a honeycomb pattern'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true })));
+  await page.click('#send');
+  await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2, null, { timeout: 90000 });
+  const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').innerText, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
+  assert.ok(s1.types.includes('enclosure') && s1.types.filter((t) => t === 'slot').length === 2, T + ': enclosure and vents ' + s1.types); assert.match(s1.say, /no AI model was used/); assert.equal(s1.heat, 1);
+  // the heat analysis: real numbers, not 25 °C everywhere
+  await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
+  await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
+  const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
+  const board = +/BOARD TEMP\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA INSTALLED\s*\n?\s*([\d.]+)/i.exec(txt)[1];
+  assert.ok(board > 35 && board < 120, T + ': the board runs warm, ' + board + ' °C'); assert.ok(vents > 100, T + ': the vents are counted, ' + vents + ' mm²');
+  if (full) {
+    // the other three analyses are runnable without anything set up by hand (not run to the end here: they are slow)
+    for (const k of ['airflow', 'thermal3d', 'structural']) { await page.evaluate((k) => window.__af.openAnalysis(k), k); assert.ok(await page.isVisible('#an-run'), T + ': ' + k + ' has a Run button'); }
+    const cond = await page.evaluate(() => { const P = window.__af.S.project; return { mounts: P.analysis.conditions.mounts.length, af: P.ext['xyz.mdhv.airflow']?.settings?.mode, st: P.ext['xyz.mdhv.structural']?.settings?.preset }; });
+    assert.deepEqual(cond, { mounts: 1, af: 'natural', st: 'drop' });
+    // Models dialog
+    await page.click('#gear'); await page.click('#s-models'); await page.waitForSelector('#modelsdlg[open]');
+    assert.ok((await page.locator('#modelsdlg .mrow').count()) >= 5, T + ': the inventory lists models'); assert.ok(await page.isVisible('#modelsdlg >> text=No model')); assert.ok(await page.isVisible('#modelsdlg >> text=Ollama'));
+    assert.match(await page.innerText('#modelsdlg'), /Not available in the browser/);
+    await page.click('#modelsdlg >> text=Ollama'); assert.equal(await page.evaluate(() => window.__af.S.cfg.provider), 'local');
+    await page.click('#modelsclose'); await page.click('#sclose');
+  }
+  await ctx.close();
+}
+await visit({ width: 1440, height: 900 }, false, true);
+await visit({ width: 390, height: 844 }, true, false);
+await browser.close(); srv.close();
+assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
+console.log('ui start ok');

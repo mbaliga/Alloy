@@ -26,7 +26,7 @@ const errors = []; page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());
 const nets = []; page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
 
-await page.goto(url);
+await page.goto(url + 'index.html?start=box');
 await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 const openExt = async () => { await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]'); };
 const closeExt = async () => { await page.click('#extclose'); };
@@ -122,7 +122,7 @@ assert.deepEqual(errors, []);
 // ── 8. phone: Settings > Extensions is a bottom sheet, no sideways scroll, 40 px targets
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const pp = await phone.newPage(); const perr = []; pp.on('pageerror', (e) => perr.push(e.message));
-await pp.goto(url); await pp.waitForSelector('body.ready', { timeout: 30000 });
+await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('body.ready', { timeout: 30000 });
 // (the header is wider than a 390 px screen on main too, so the gear is reached by scrolling the header)
 await pp.$eval('#gear', (e) => e.scrollIntoView({ inline: 'center' })); await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-rib.alloyext"]'); await pp.waitForSelector('#extconsent[open]');

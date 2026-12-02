@@ -39,7 +39,7 @@ const overlap = (a, b) => a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < 
 for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: dpr, hasTouch: true, isMobile: true, userAgent: ua });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(name + ': ' + e.message));
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   // the device's safe areas (Chromium has no notch): the app reads them from custom properties, so set those
   await page.evaluate(([t, r, b, l]) => { const s = document.documentElement.style; s.setProperty('--sat', t + 'px'); s.setProperty('--sar', r + 'px'); s.setProperty('--sab', b + 'px'); s.setProperty('--sal', l + 'px'); window.dispatchEvent(new Event('resize')); }, inset);
   await page.waitForTimeout(400);

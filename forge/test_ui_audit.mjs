@@ -23,7 +23,7 @@ const shot = async (page, name) => { if (process.env.AUDIT_SHOTS) await page.scr
 const boot = async (vp, touch) => {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto(url); await page.waitForFunction(() => window.__af?.S?.result?.bodies?.length >= 2, null, { timeout: 60000 });
+  await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => window.__af?.S?.result?.bodies?.length >= 2, null, { timeout: 60000 });
   return { ctx, page };
 };
 const feats = (p) => p.evaluate(() => window.__af.S.project.features.map((f) => ({ id: f.id, name: f.name, body: f.body, locked: !!f.locked, sup: !!f.suppressed })));

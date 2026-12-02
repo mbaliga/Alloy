@@ -2,6 +2,7 @@
 
 Browser-based parametric CAD for electronics enclosures and small product design, with an AI-native editing workflow (bring your own key). Part of Alloy; the native Android slicer lives in the rest of this repo.
 
+- **First visit**: Forge opens on a Raspberry Pi Zero 2 W built in code (outline and ports from Raspberry Pi's published mechanical drawing; heights, the chip and the 1.5 W heat are assumptions, see `templates/pi-zero-2w/SOURCE.md`). One prompt designs the enclosure around it, with no model: a request is read by rules (`src/local-prompt.js`) when none is configured. The enclosure comes with heat on the board, vents low and high, a desk mount and a drop, so the heat, airflow, heat 3D and strength analyses run straight away. `?start=box` opens the old box and lid.
 - **Parametric core**: named parameters and expressions (`outL = inL + 2*wall`), an ordered feature tree, patterns, mirrors, lid/base split.
 - **Enclosure wizard**: PCB size, standoffs and port cutouts generate a base, a lid with a lip and a reference PCB.
 - **Objects / Features / Params panes**: bodies work as layers (show, solo, lock, colour, rename); features are the history.

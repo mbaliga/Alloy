@@ -420,6 +420,10 @@ dialog.confirm ul{margin:0 0 10px;padding-left:18px}dialog.confirm li{margin:3px
 .kcard ul{margin:2px 0 0;padding-left:16px;font-size:11.5px;line-height:1.5;color:var(--dim);font-family:inherit}
 .kcard .ktag{margin-top:auto;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.kcard[aria-pressed=true] .ktag::before{content:"● ";color:var(--acc)}.kcard[aria-pressed=true] .ktag::after{content:" · in use"}
 @media(max-width:520px){.kcards{gap:8px}.kcard{padding:10px}.kcard ul{padding-left:14px;font-size:10.5px}.kcard .kart{height:64px}.kcard .kart svg{height:54px}}
+#modelsdlg{width:min(640px,94vw)}#models-body h3{font:600 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px}
+.mrows{display:flex;flex-direction:column;gap:6px}.mrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:var(--glass2)}.mrow.big{opacity:.7}
+.mrow .mn{display:flex;flex-direction:column;min-width:0}.mrow .mn small{color:var(--dim);font-size:11px}.mrow .macts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+@media(max-width:520px){.mrow{flex-direction:column;align-items:stretch}.mrow .macts{justify-content:flex-start}}
 dialog.sheet::backdrop{background:rgba(5,8,10,.55)}
 dialog{background:rgba(16,22,26,.96);color:var(--ink);border:0;border-radius:24px;padding:22px 22px 18px;width:min(560px,calc(100vw - 20px));max-height:90vh;overflow:auto}
 dialog::backdrop{background:rgba(5,8,10,.55);backdrop-filter:blur(3px)}
@@ -738,7 +742,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <dialog id="settings"><h2>Settings</h2>
   <div class="sg">
-    <label><span class="l">AI provider</span><select id="s-provider"><option value="claude">Claude (built in, hosted page only — no key)</option><option value="anthropic">Anthropic</option><option value="alloy">Alloy credits (access code)</option><option value="openai">OpenAI-compatible (OpenRouter, Ollama, …)</option></select></label>
+    <label><span class="l">AI provider</span><select id="s-provider"><option value="claude">Claude (built in, hosted page only — no key)</option><option value="anthropic">Anthropic</option><option value="alloy">Alloy credits (access code)</option><option value="local">Local server (Ollama, LM Studio, llama.cpp)</option><option value="device">This device (built into iOS or Android)</option><option value="rules">No model (words read by rules)</option><option value="openai">OpenAI-compatible (OpenRouter, Ollama, …)</option></select></label>
     <label><span class="l">Base URL <button class="i" title="Leave blank for the provider default. For a local model use e.g. http://localhost:11434/v1" type="button">i</button></span><input id="s-base" placeholder="default" spellcheck="false"></label>
     <label><span class="l">Model</span><input id="s-model" spellcheck="false"></label>
     <label><span class="l" id="s-key-l">API key <button class="i" id="s-key-tip" title="Stays in this browser. Sent only to the endpoint above." type="button">i</button></span><input id="s-key" type="password" autocomplete="off" spellcheck="false"></label>
@@ -748,10 +752,12 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <label><span class="l">Print volume X,Y,Z mm</span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
     <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
+    <button class="chip" id="s-models" type="button">Models…</button>
     <button class="chip" id="s-ext" type="button">Extensions…</button>
   </div>
   <div class="dact"><button class="btn" id="sclose">Done</button></div>
 </dialog>
+<dialog id="modelsdlg" class="sheet"><h2>Models</h2><div id="models-body"></div><div class="dact"><button class="btn" id="modelsclose" type="button">Done</button></div></dialog>
 <dialog id="kerneldlg" class="sheet kdlg"><h2>Geometry kernel</h2><div class="kcards" role="group" aria-label="Geometry kernel"><button type="button" class="kcard" data-k="manifold" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><polygon points="60,6 96,24 96,56 60,74 24,56 24,24" fill="rgba(143,240,196,.10)"/><path d="M60,6 60,40 M24,24 60,40 96,24 M60,40 60,74 M24,56 60,40 96,56 M24,24 24,56 M96,24 96,56" opacity=".8"/></g></svg></span><span class="kt">Mesh</span><span class="ks">Manifold</span><ul><li>Fast: builds from triangles</li><li>Default; small and light</li><li>Faceted curves</li></ul><span class="ktag">Everyday modelling</span></button><button type="button" class="kcard" data-k="occt" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M22,56 C22,22 98,22 98,56" fill="rgba(143,240,196,.10)"/><path d="M22,56 C22,72 98,72 98,56"/><path d="M34,38 C50,30 70,30 86,38" opacity=".55"/><path d="M60,20 C54,34 54,54 60,68" opacity=".45"/></g><circle cx="22" cy="56" r="2.6" fill="currentColor"/><circle cx="98" cy="56" r="2.6" fill="currentColor"/></svg></span><span class="kt">B-rep</span><span class="ks">Open CASCADE</span><ul><li>Exact curved surfaces</li><li>Fillets, true STEP export</li><li>Engine (22 MB) loads once</li></ul><span class="ktag">Production and hand-off</span></button></div><p class="note" id="kernel-note"></p><select id="kernel" hidden><option value="manifold">Mesh</option><option value="occt">B-rep</option></select><div class="dact"><button class="btn" id="kclose">Done</button></div></dialog>
 <dialog id="impdlg" class="sheet"><h2>Import</h2>
   <button class="opt" id="imp-model" data-ic="import" data-ic-size="20"><span>Model<small>STEP, STL or OBJ becomes a body you can cut and place.</small></span></button>

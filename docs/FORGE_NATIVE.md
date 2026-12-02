@@ -65,6 +65,24 @@ Verified here (a Linux sandbox with no Android SDK, no Xcode, no device):
 - a **local Alloy Runner on plain `http`**: the Android shell serves the app from `https://localhost`, so a `http://` runner address is
   mixed content and is blocked; use an `https` runner. iOS has the App Transport Security rule for the same reason.
 
+
+## Models on the phone
+
+The prompt can be read four ways (Settings > AI provider, or Settings > Models): a keyed cloud provider, a **local server** (Ollama, LM Studio,
+llama.cpp: any OpenAI-compatible endpoint), **the device's own model**, or **no model** (the words are read by rules and the analyses run
+as they always do, by arithmetic). The analyses never call a model.
+
+- **Inventory.** `forge/src/models-snapshot.json` is a snapshot of the official GGUF models in the shared catalogue
+  (`ai-catalogue/models.json` in the Nooz repository). Settings > Models > "Update list from GitHub" fetches the current file, only when the
+  button is pressed. Names, sizes and download addresses are the catalogue's; the catalogue's own rule applies, a download is checked
+  against its own checksum.
+- **Built-in and downloaded models: the web side is done, the native side is not.** `forge/src/device-model.js` defines the contract the
+  iOS and Android shells must implement as a Capacitor plugin named `DeviceLLM` (`status`, `generate`, `download`, `remove`). The plugin
+  does not exist yet: nothing in this repository calls Apple Foundation Models (iOS 26 and later, Apple Intelligence devices), Android
+  AICore / Gemini Nano, or an on-device llama.cpp engine. Until it does, choosing "This device" says so plainly and the app falls back to
+  rules. Writing and verifying that plugin needs Xcode, an Apple Intelligence device, an Android device with AICore and a GGUF engine;
+  none of them is available in the cloud sandbox.
+
 ## Before a store release (owner decisions, none made here)
 
 - Apple Developer and Google Play accounts, signing keys and the privacy forms. The apps send nothing to Alloy; they call the

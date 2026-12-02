@@ -20,7 +20,7 @@ const bodies = (page) => page.evaluate(() => window.__af.S.result.bodies.map((b)
 for (const vp of [{ width: 1280, height: 860, name: 'desktop' }, { width: 390, height: 844, name: 'phone', touch: true }]) {
   const page = await browser.newPage({ viewport: { width: vp.width, height: vp.height }, hasTouch: !!vp.touch });
   page.on('pageerror', (e) => errors.push(`${vp.name}: ${e.message}`));
-  await page.goto(`http://localhost:${srv.address().port}/`);
+  await page.goto(`http://localhost:${srv.address().port}/index.html?start=box`);
   await page.waitForFunction(() => window.__af?.S?.result?.bodies?.length >= 2, null, { timeout: 30000 });
   const n0 = (await bodies(page)).length;
 

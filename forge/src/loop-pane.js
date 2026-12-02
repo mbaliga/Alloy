@@ -154,7 +154,7 @@ export function mountLoopPane(host) {
 
   async function start() {
     if (st.running) return;
-    if (host.needsKey(host.getCfg()) && !host.getCfg().key) { host.say('Add your API key first (Settings), then run the loop.'); host.openSettings(); return; }
+    if (host.noModel(host.getCfg())) { host.say('The loop needs a model: pick one in Settings (a key, a local server or the device model), then run it.'); host.openSettings(); return; }
     Object.assign(st, { running: true, rounds: [], progress: null, state: 'RUNNING', reason: '', variants: null, result: null, applied: false, ac: new AbortController() });
     vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660);
     const base = host.getProject();
