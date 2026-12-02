@@ -4,6 +4,7 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { designEnclosure } from './assembly-design.js';
+import { fitForAI } from './compact.js';
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 
@@ -577,5 +578,5 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
 }

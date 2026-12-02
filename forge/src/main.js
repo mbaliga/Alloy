@@ -27,6 +27,7 @@ import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { NEEDS_FILE, isFetchFailure, kernelNote } from './offline-msg.js';
 import { localPlan } from './local-prompt.js';
+import { settle, stepText, compactState, reportParts } from './compact.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
 import { mountLoopPane } from './loop-pane.js';
@@ -861,25 +862,34 @@ function say(text, extra) {
   box.append(h('div', { class: 'txt' }, text));
   if (extra) box.append(extra);
 }
+/** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
+function addNote(text, tip) {
+  const box = $('#reply'); if (!text || box.hidden) return;
+  const line = h('div', { class: 'txt note', 'data-note': 'compact' }, text);
+  if (tip) { const [ib, it] = tipToggle(tip); line.append(' ', ib, it); }
+  const first = box.querySelector('.txt'); if (first && first.nextSibling) box.insertBefore(line, first.nextSibling); else box.append(line);
+}
 /**
  * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
- * not and the style is not the plain one, the plain one is tried with the same wall and clearance and the person is told why; if that fails
- * too, the failing rows are said plainly. Returns true when the design that stands passes.
+ * not, the design steps DOWN the ladder (src/compact.js): super compact -> compact -> normal -> a straight body, each time with the same walls
+ * and clearance the person asked for and the reason said plainly; a step replaces the design that failed, so one Undo still goes back to before
+ * the request. If nothing passes the failing rows are said. When a design stands, the reply gets the envelope against the smallest this board
+ * allows. Returns true when the design that stands passes.
  */
 async function designGuard() {
   try {
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
-    let res = await R.check({}); if (res.passed) return true;
-    const enc = S.project.features.find((f) => f.type === 'enclosure'), asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
+    const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
     const bad = (x) => x.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
-    if (enc && asm && enc.style !== 'monolith') {
-      const why = bad(res)[0];
-      const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, style: 'monolith', wall: +enc.wall, clearance: +enc.clearance }], { actor: 'user' }); commit(r.project);
-      await rebuildDone(); R = S.result; res = R && typeof R.check === 'function' ? await R.check({}) : { passed: true, checks: [] };
-      say(res.passed ? `The ${enc.style} body failed the exact check (${why}), so I kept a straight body with the same walls. It passes.` : `The ${enc.style} body failed the exact check (${why}) and the straight one did too: ${bad(res).join('; ')}. Undo, or ask for more room around the board.`);
-      return res.passed;
-    }
-    say('This design fails the exact check: ' + bad(res).join('; ') + '. Undo, or ask for more room around the board.'); return false;
+    const check = async () => { await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? R.check({}) : { passed: true, checks: [] }; };
+    const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
+    const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, wall: +enc.wall, clearance: +enc.clearance, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
+    const out = await settle({ check, read, redesign });
+    if (out.steps.length) addNote(out.steps.map(stepText).join(' '));
+    if (!out.passed) { say('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.'); return false; }
+    const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
+    if (st && st.meta && env) { const rp = reportParts(st.meta, env, S.project.pcb); addNote(rp.head, rp.limits); }
+    return true;
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
 }
 async function sendPrompt() {

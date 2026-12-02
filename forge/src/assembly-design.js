@@ -6,6 +6,7 @@ import { clone, emptyAnalysis, defaultFeature } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -135,7 +136,10 @@ const r2 = (v) => Math.round(v * 100) / 100;
 /**
  * Design an enclosure around an assembly.
  * opts: { style, wall, clearance (the space around every part, mm), textureDensity, orient: 'auto'|'keep', retag: bool,
- *         fastener, cap, power_W (heat of the board, for the analyses) }.
+ *         fastener, cap, power_W (heat of the board, for the analyses),
+ *         compact: 0 | 1 | 2 | 'normal' | 'compact' | 'tightest' (how tight the shell hugs the parts, src/compact.js; omitted = what the enclosure has),
+ *         step: +1 | -1 (one level tighter or looser than the enclosure now), screws: bool (keep the cap screws at the compact levels),
+ *         limit: { level, why } (set by the exact-check guard when a level failed: the board cannot go that tight) }.
  * Returns { project, log: [string], summary }.
  */
 export function designEnclosure(project, assetId, opts = {}) {
@@ -165,14 +169,38 @@ export function designEnclosure(project, assetId, opts = {}) {
   const r = pcbFromTags(P, id, { addFeature: false });
   P = r.project;
   if (!r.components) throw new Error('nothing is tagged as a board or component');
-  // wall and clearance: what was asked, else what the enclosure already has, else the defaults. The rear cap needs wall + clearance of at least 1.6 mm
-  // behind the board's end, or it cuts into the board (found with the exact check); a thinner request raises the clearance and says so.
+  // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
+  // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
   const f0 = P.features.find((x) => x.type === 'enclosure');
-  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: thinner walls do not pass the wall check'); }
-  const w = wall ?? (f0 && Number.isFinite(+f0.wall) ? +f0.wall : 1.6);
-  let c = clearance ?? (f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : 0.3);
-  if (w + c < 1.6) { c = Math.min(10, Math.ceil((1.6 - w) * 20) / 20); log.push(`clearance raised to ${c} mm: the rear cap needs wall + clearance of at least 1.6 mm behind the board`); }
-  const spec = autoSpec(P.pcb, { wall: w, clearance: c });
+  const st0 = compactState(P);
+  let level = opts.compact != null ? levelOf(opts.compact) : null;
+  if (opts.compact != null && level == null) throw new Error('compact must be 0 (normal), 1 (compact) or 2 (tightest)');
+  let atFloor = false;
+  if (opts.step != null) {
+    const s = Number(opts.step); if (!Number.isFinite(s) || s === 0) throw new Error('step must be +1 (tighter) or -1 (looser)');
+    const cur = level ?? (st0 ? st0.level : 0), top = maxLevel(st0), want = cur + (s > 0 ? 1 : -1);
+    level = Math.max(0, Math.min(top, want)); atFloor = s > 0 && want > top;
+  }
+  const explicitLevel = level != null;
+  if (level == null) level = st0 ? st0.level : 0;
+  const D = LEVEL_DEFAULTS[level];
+  // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
+  // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
+  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
+  const w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
+  const style = opts.style || (f0 && f0.style) || 'monolith';
+  const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
+  const spec = autoSpec(P.pcb, { wall: w, clearance: c, level, screws, fastener });
+  const meta = compactMeta(P.pcb, { level, wall: w, clearance: c, style, screws, fastener });
+  if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
+  spec.compact = meta;
+  if (level > 0) {
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest this board allows is about ${meta.floor_cm3} cm3`);
+    if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
+    if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
+  }
+  if (atFloor) log.push(`already at the smallest this board allows (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
   if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.join(', ')})`);
@@ -180,6 +208,10 @@ export function designEnclosure(project, assetId, opts = {}) {
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : {}) };
+  // the cell pattern is a recess in the wall: at the compact levels it is made shallower so 0.6 mm of wall is left under it
+  const prevDepth = f && f.spec && f.spec.compact && f.spec.compact.textureDepth;
+  if (level > 0) { const d = Math.max(0.2, Math.min(0.7, Math.floor((meta.minWall - 0.6) * 20) / 20)); meta.textureDepth = d; if (d < 0.7 || prevDepth) set.textureDepth = String(d); if (style === 'cell' && d < 0.7) log.push(`cell pattern ${d} mm deep, so 0.6 mm of wall is left under it`); }
+  else if (prevDepth) set.textureDepth = '0.7';
   if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
   P.settings.kernel = 'occt';
@@ -217,6 +249,6 @@ export function designEnclosure(project, assetId, opts = {}) {
     P.ext = P.ext || {}; P.ext[TE] = { ...(P.ext[TE] || {}), vents: [{ area_mm2: rowMm2, z_mm: +(ob.min[1] - clr2 - shellWall / 2).toFixed(2), note: 'intake row under the board' }, { area_mm2: rowMm2, z_mm: +(top - shellWall / 2).toFixed(2), note: 'exhaust row over the board' }] };
     log.push(`vents: ${wantVents} slots through the top and ${wantVents} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
   }
-  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components };
+  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor };
   return { project: P, log, summary };
 }

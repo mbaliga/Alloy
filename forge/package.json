@@ -22,6 +22,8 @@
     "test:ask-ui": "node test_ui_ask.mjs",
     "test:phone-ui": "node test_ui_phone.mjs",
     "test:start-ui": "node test_ui_start.mjs",
+    "test:compact": "node --test test_compact.mjs",
+    "test:compact-ui": "node test_ui_compact.mjs",
     "test:loops-ui": "node test_ui_loops.mjs",
     "loops:make": "node tools/make-loops.mjs",
     "test:analysis": "node analysis-validation/harness.mjs",
