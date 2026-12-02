@@ -256,7 +256,7 @@ async function openAnalysis(kind, { run = false } = {}) {
   try {
     if (!registry.get(ext)) {
       say(`Switching on ${label}…`);
-      const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); // our own files: a host that gates them behind a login cookie (a preview deployment) needs it
       if (!r.ok) throw new Error(`the server answered ${r.status}`);
       extHost.stop(ext); panes.drop(ext); resolver.clear();
       await registry.install(new Uint8Array(await r.arrayBuffer()));
@@ -265,7 +265,7 @@ async function openAnalysis(kind, { run = false } = {}) {
     if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
     extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
-  } catch (e) { say('✕ ' + String(e.message || e)); }
+  } catch (e) { const msg = String(e.message || e); say(/NetworkError|Failed to fetch|Load failed|fetch/i.test(msg) ? `✕ Could not load the ${label} analysis (${msg}). Check the connection and try again; if this is a preview link, open it signed in.` : '✕ ' + msg); }
 }
 // Refine: the loop iterates against the checks. The thermal limits (hottest part, touch temperature) join them, so "cooler" is something it can measure.
 async function refineInLoop() {
@@ -858,6 +858,27 @@ function say(text, extra) {
   box.append(h('div', { class: 'txt' }, text));
   if (extra) box.append(extra);
 }
+/**
+ * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
+ * not and the style is not the plain one, the plain one is tried with the same wall and clearance and the person is told why; if that fails
+ * too, the failing rows are said plainly. Returns true when the design that stands passes.
+ */
+async function designGuard() {
+  try {
+    await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
+    let res = await R.check({}); if (res.passed) return true;
+    const enc = S.project.features.find((f) => f.type === 'enclosure'), asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
+    const bad = (x) => x.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+    if (enc && asm && enc.style !== 'monolith') {
+      const why = bad(res)[0];
+      const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, style: 'monolith', wall: +enc.wall, clearance: +enc.clearance }], { actor: 'user' }); commit(r.project);
+      await rebuildDone(); R = S.result; res = R && typeof R.check === 'function' ? await R.check({}) : { passed: true, checks: [] };
+      say(res.passed ? `The ${enc.style} body failed the exact check (${why}), so I kept a straight body with the same walls. It passes.` : `The ${enc.style} body failed the exact check (${why}) and the straight one did too: ${bad(res).join('; ')}. Undo, or ask for more room around the board.`);
+      return res.passed;
+    }
+    say('This design fails the exact check: ' + bad(res).join('; ') + '. Undo, or ask for more room around the board.'); return false;
+  } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
+}
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt || S.busy) return;
@@ -870,6 +891,7 @@ async function sendPrompt() {
       inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
       const log = r ? r.log : [];
       say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, lp.ops.some((o) => o.op === 'design_enclosure') && !lp.run ? nextStrip() : null));
+      if (lp.ops.some((o) => o.op === 'design_enclosure')) await designGuard();
       if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
     } catch (e) { say('✕ ' + String(e.message || e)); }
     return;
@@ -904,6 +926,7 @@ async function sendPrompt() {
     const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
     say((out.plan.explanation || 'Done.') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+    if (out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly')) await designGuard();
     if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
   } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
   S.busy = false; document.body.classList.remove('thinking');

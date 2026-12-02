@@ -19,6 +19,9 @@ const errors = [];
 async function visit(vp, touch, full) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  // a host that gates its files behind a login cookie (a preview deployment): the built-in analyses are fetched with that cookie or not at all
+  await ctx.addCookies([{ name: 'gate', value: '1', url }]);
+  await page.route('**/ext-samples/**', (route) => (route.request().headers().cookie || '').includes('gate=1') ? route.continue() : route.abort('failed'));
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   const T = `${vp.width}x${vp.height}`;
   // the board is there, with no enclosure and no box and lid
@@ -33,6 +36,10 @@ async function visit(vp, touch, full) {
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2, null, { timeout: 90000 });
   const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').innerText, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
   assert.ok(s1.types.includes('enclosure') && s1.types.filter((t) => t === 'slot').length === 2, T + ': enclosure and vents ' + s1.types); assert.match(s1.say, /no AI model was used/); assert.equal(s1.heat, 1);
+  assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 3, T + ': openings for the three connectors');
+  // the heat chip under the reply does something: it opens the analysis and runs it
+  await page.click('#reply [data-an=thermal]');
+  await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
   // the heat analysis: real numbers, not 25 °C everywhere
   await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
   await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });

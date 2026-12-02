@@ -67,12 +67,16 @@ export function autoSpec(pcb, { wall = 1.6, clearance = 0.3 } = {}) {
   const r = (v) => Math.round(v * 100) / 100;
   const station = (x, d, rr) => [x, r(hw - d), r(hw - d), r(yB + d), r(yT - d), rr, rr];
   const mono = [[xF, ...station(0, 1.2, 2.2).slice(1)], [r(xF + 1.5), ...station(0, 0, 2.6).slice(1)], ['rear-1.2', ...station(0, 0, 2.6).slice(1)], ['rear', ...station(0, 0.8, 2.2).slice(1)]];
-  const bullet = [[xF, r(hw * 0.45), r(hw * 0.45), r(yT - (yT - yB) * 0.55), r(yT - 1.0), 3, 3], [r(xF + 3), r(hw * 0.75), r(hw * 0.75), r(yB + (yT - yB) * 0.25), r(yT), 3, 2.4], [r(xF + 12), ...station(0, 0, 2.6).slice(1)], ['rear-1.2', ...station(0, 0, 2.6).slice(1)], ['rear', ...station(0, 0.8, 2.2).slice(1)]];
+  // The tapered style: the snout is an addition IN FRONT of the straight body, so the taper never reaches the parts (a taper that starts at
+  // the front wall cuts across the board corners). The body is full size from xF back, as in the straight style; the nose adds NOSE mm.
+  const NOSE = 12, xN = r(xF - NOSE);
+  const bullet = [[xN, r(hw * 0.45), r(hw * 0.45), r(yT - (yT - yB) * 0.55), r(yT - 1.0), 3, 3], [r(xN + 4), r(hw * 0.75), r(hw * 0.75), r(yB + (yT - yB) * 0.25), r(yT), 3, 2.4], [xF, ...station(0, 0, 2.6).slice(1)], ['rear-1.2', ...station(0, 0, 2.6).slice(1)], ['rear', ...station(0, 0.8, 2.2).slice(1)]];
+  // the cap sits behind the board: it must be no thicker than the wall plus the clearance, or it cuts into the board's rear edge (found by the exact check)
   const zs = r(Math.min(hw * 0.55, 8));
   return {
     yBottom: r(yB), xFront: r(xF),
     stations: { monolith: mono, bullet },
-    cap: { thickness: 1.8, plugDepth: 1.6, plugShrink: 0.15, plugComponents: (pcb.components || []).filter((c) => c.insert === 'rear' && c.kind !== 'cylinder').map((c) => c.name), edgeFillet: 0.8, screwPositions: [[r(yB + 2.5), -zs], [r(yB + 2.5), zs]], pilotLen: 9 },
+    cap: { thickness: Math.max(0.8, Math.min(1.8, r(wall + clearance))), plugDepth: 1.6, plugShrink: 0.15, plugComponents: (pcb.components || []).filter((c) => c.insert === 'rear' && c.kind !== 'cylinder').map((c) => c.name), edgeFillet: 0.8, screwPositions: [[r(yB + 2.5), -zs], [r(yB + 2.5), zs]], pilotLen: 9 },
     texture: { window: [r(xF + 3.6), r(mx(1) - 4), r(yB + 2.4), r(yT - 2.4)], nx: 8, ny: 3, keepClearHalfWidth: r(hw - 3) },
     print: { up: [-1, 0, 0] }, bedName: 'A1 mini',
   };

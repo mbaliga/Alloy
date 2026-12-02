@@ -29,7 +29,7 @@ scale (4.3 px per mm). Re-check against the PDF before manufacturing anything.
 - Header row position along the 30 mm width (3.5 mm from the long edge) is read from the picture.
 - The microSD socket and the camera connector are not modelled (positions are not dimensioned in the drawing).
   Add keep-outs and cutouts for them in the pcb block before printing.
-- The bullet style fails the "wall around pcb" check on this board; monolith and cell pass.
+- The tapered (bullet) style used to cut across the board corners and fail the exact check; its snout is now an addition in front of the straight body (12 mm longer), and all three styles pass on this board (`test_occt.mjs`, "starter board").
 
 ## Flipper Zero Wi-Fi Developer Board (ESP32-S2)
 

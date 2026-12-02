@@ -23,7 +23,7 @@ export function localPlan(text, project) {
     if (has(t, /\b(compact|small(er|est)?|tight|minimal|thin(ner)?|slim|low[- ]profile|as small as)\b/)) { wall = wall ?? 1.2; clr = clr ?? 0.2; said.push('compact'); }
     if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
     if (has(t, /\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
-    if (wall != null) { o.wall = Math.min(6, Math.max(0.8, wall)); said.push(`wall ${o.wall} mm`); }
+    if (wall != null) { o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`); }
     if (clr != null) { o.clearance = Math.min(10, Math.max(0, clr)); said.push(`${o.clearance} mm around the parts`); }
     if (has(t, /\b(dense|fine|small cells)\b/)) o.textureDensity = 1.6; if (has(t, /\b(coarse|large cells|big cells)\b/)) o.textureDensity = 0.6;
     const w = num(t, /(\d+(?:\.\d+)?)\s*w(?:att|atts)?\b/); if (w != null && w <= 500) { o.power_W = w; said.push(`${w} W of board heat`); }
