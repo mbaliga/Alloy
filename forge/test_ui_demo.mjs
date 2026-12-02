@@ -49,7 +49,7 @@ const importAsm = async (page, name, buf) => {
   await page.setInputFiles('#file', { name, mimeType: 'application/step', buffer: buf });
   await page.waitForSelector('#design-enc', { timeout: 30000 });
 };
-const ask = async (page, text, replies) => { queue = replies; await page.fill('#ask', text); await page.click('#send'); };
+const ask = async (page, text, replies) => { queue = replies; await page.waitForFunction(() => !window.__af.S.busy, null, { timeout: 240000 }); /* a send while the last request (and its exact check) is still running is refused, with a message */ await page.fill('#ask', text); await page.click('#send'); };
 const hasShell = (page) => page.waitForFunction(() => window.__af.S.result && window.__af.S.result.bodies.some((b) => b.name === 'Shell') && window.__af.S.result.status && Object.values(window.__af.S.result.status).every((s) => s.ok !== false), null, { timeout: 240000 });
 const desk = { width: 1440, height: 900 };
 

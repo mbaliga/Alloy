@@ -883,7 +883,8 @@ async function designGuard() {
 }
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
-  if (!prompt || S.busy) return;
+  if (!prompt) return;
+  if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
     const lp = localPlan(prompt, S.project);
     if (!lp.understood) { say(lp.say); return; }
