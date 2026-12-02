@@ -111,6 +111,28 @@ export function originalCase(asset) {
 }
 
 /**
+ * Hole cut-outs for the connectors. A component whose box reaches within `edge` mm of the board's outline on a side gets a box through the
+ * wall on that side: the part's own cross-section plus `pad`, from `deep` mm inside its end to `out` mm beyond the outside of the wall.
+ * The rear (+x) is the cap side and is left alone. Returns { cutouts, names }.
+ */
+export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad = 0.3, deep = 2.0, out = 3.0 } = {}) {
+  const comps = pcb.components || [], board = comps.find((x) => x.role === 'board' && x.box);
+  if (!board) return { cutouts: [], names: [] };
+  const [bx0, bx1, , , bz0, bz1] = board.box, cutouts = [], names = [], reach = clearance + wall + out;
+  for (const comp of comps) {
+    if (comp === board || comp.role === 'board' || !comp.box) continue;
+    const [x0, x1, y0, y1, z0, z1] = comp.box;
+    if (z1 >= bz1 - edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(bz1 + reach)] });
+    else if (z0 <= bz0 + edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(bz0 - reach), r2(z0 + deep)] });
+    else if (x0 <= bx0 + edge && x1 - x0 < (bx1 - bx0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(bx0 - reach), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)] });
+    else continue;
+    names.push(comp.name);
+  }
+  return { cutouts, names };
+}
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/**
  * Design an enclosure around an assembly.
  * opts: { style, wall, clearance (the space around every part, mm), textureDensity, orient: 'auto'|'keep', retag: bool,
  *         fastener, cap, power_W (heat of the board, for the analyses) }.
@@ -124,7 +146,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (!a || a.kind !== 'assembly') throw new Error('there is no imported PCB assembly to design around (Import > PCB assembly first)');
   if (opts.style && !STYLES.includes(opts.style)) throw new Error(`style must be one of ${STYLES.join(', ')}`);
   const num = (v, d, lo, hi, name) => { if (v == null) return d; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name} must be between ${lo} and ${hi}`); return n; };
-  const wall = num(opts.wall, undefined, 0.8, 6, 'wall'), clearance = num(opts.clearance, undefined, 0, 10, 'clearance');
+  let wall = num(opts.wall, undefined, 0.8, 6, 'wall'); const clearance = num(opts.clearance, undefined, 0, 10, 'clearance');
   const log = [];
   // 1. orientation
   if (opts.orient !== 'keep' && (opts.orient === 'auto' || !Array.isArray(a.orient))) {
@@ -143,10 +165,20 @@ export function designEnclosure(project, assetId, opts = {}) {
   const r = pcbFromTags(P, id, { addFeature: false });
   P = r.project;
   if (!r.components) throw new Error('nothing is tagged as a board or component');
-  const spec = autoSpec(P.pcb, { wall: wall ?? 1.6, clearance: clearance ?? 0.3 });
+  // wall and clearance: what was asked, else what the enclosure already has, else the defaults. The rear cap needs wall + clearance of at least 1.6 mm
+  // behind the board's end, or it cuts into the board (found with the exact check); a thinner request raises the clearance and says so.
+  const f0 = P.features.find((x) => x.type === 'enclosure');
+  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: thinner walls do not pass the wall check'); }
+  const w = wall ?? (f0 && Number.isFinite(+f0.wall) ? +f0.wall : 1.6);
+  let c = clearance ?? (f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : 0.3);
+  if (w + c < 1.6) { c = Math.min(10, Math.ceil((1.6 - w) * 20) / 20); log.push(`clearance raised to ${c} mm: the rear cap needs wall + clearance of at least 1.6 mm behind the board`); }
+  const spec = autoSpec(P.pcb, { wall: w, clearance: c });
+  // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
+  const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
+  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.join(', ')})`);
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
-  const set = { ...(opts.style ? { style: opts.style } : {}), ...(wall != null ? { wall: String(wall) } : {}), ...(clearance != null ? { clearance: String(clearance) } : {}),
+  const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : {}) };
   if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }

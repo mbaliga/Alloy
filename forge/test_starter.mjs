@@ -88,3 +88,23 @@ test('the device model: absent on the web; in a shell it goes through the Device
   const bare = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', registerPlugin: () => ({ generate: async () => { throw new Error('"DeviceLLM" plugin is not implemented on android'); } }) } };
   await assert.rejects(deviceModel(bare).generate({ messages: [] }), /does not include the on-device model yet/);
 });
+
+test('the enclosure has openings for the connectors: one through the wall per part at the board edge, a little larger than the part, none for parts inside', () => {
+  const P = starterProject('a1'); const r = applyOps(P, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' });
+  const cuts = r.project.pcb.cutouts; assert.deepEqual(cuts.map((c) => c.name).sort(), ['port: MINI_HDMI', 'port: USB_DATA', 'port: USB_POWER']);
+  const board = r.project.pcb.components.find((c) => c.role === 'board').box, hdmi = r.project.pcb.components.find((c) => c.name === 'MINI_HDMI').box, cut = cuts.find((c) => c.name === 'port: MINI_HDMI').box;
+  assert.ok(cut[0] < hdmi[0] && cut[1] > hdmi[1] && cut[2] < hdmi[2] && cut[3] > hdmi[3], 'larger than the part');
+  assert.ok(cut[5] > board[5] + 0.3 + 1.6, 'runs out past the wall (board edge + clearance + wall)'); assert.ok(cut[4] < hdmi[5], 'starts inside the part\'s end');
+  assert.ok(!cuts.some((c) => /GPIO|SoC|BOARD/.test(c.name)), 'the header footprint, the chip and the board get no opening');
+  assert.match(r.log.join(' '), /ports: 3 openings/);
+  // designing again replaces the openings instead of stacking them
+  const again = applyOps(r.project, [{ op: 'design_enclosure', asset: 'a1', style: 'cell' }], { actor: 'user' }).project; assert.equal(again.pcb.cutouts.length, 3);
+});
+
+test('wall and clearance: a thin request is raised to what the rear cap and the wall check need, and the enclosure\'s own values are kept on the next design', () => {
+  const thin = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', wall: 1.2, clearance: 0.2 }], { actor: 'user' });
+  const f = thin.project.features.find((x) => x.type === 'enclosure'); assert.ok(+f.wall + +f.clearance >= 1.6, `${f.wall} + ${f.clearance}`); assert.match(thin.log.join(' '), /clearance raised/);
+  const floor = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', wall: 0.8 }], { actor: 'user' }); assert.equal(+floor.project.features.find((x) => x.type === 'enclosure').wall, 1.2); assert.match(floor.log.join(' '), /wall raised to 1.2/);
+  const kept = applyOps(thin.project, [{ op: 'design_enclosure', asset: 'a1', style: 'bullet' }], { actor: 'user' }).project.features.find((x) => x.type === 'enclosure'); assert.equal(kept.wall, f.wall); assert.equal(kept.clearance, f.clearance);
+  assert.equal(localPlan('very thin walls, 0.5 mm wall', starterProject('a1')).ops[0].wall, 1.2);
+});
