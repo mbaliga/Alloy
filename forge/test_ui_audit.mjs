@@ -203,7 +203,7 @@ const face = (p) => p.textContent('#vf-name');
   await page.click('#ask'); await page.keyboard.type('make it taller'); assert.equal(await page.isDisabled('#send'), false);
   await page.keyboard.press('Shift+Enter'); await page.keyboard.type('x'); assert.equal(await page.inputValue('#ask'), 'make it taller\nx');
   await page.fill('#ask', ''); assert.equal(await page.isDisabled('#send'), true);
-  await page.fill('#ask', 'hello'); await page.keyboard.press('Enter'); await page.waitForSelector('#settings[open]'); await page.click('#sclose'); // no key: Enter asked for one, so it did send
+  await page.fill('#ask', 'hello'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /simple rules/.test(document.querySelector('#reply').innerText), null, { timeout: 10000 }); // no key: Enter sends, and the words are read by rules
   // shortcut sheet
   await page.click('#vp canvas', { position: { x: 600, y: 300 } }); await page.keyboard.press('?'); await page.waitForSelector('#kbdlg[open]');
   const kb = await page.textContent('#kbbody'); for (const w of ['Undo', 'Iso', 'Perspective / orthographic', 'Section on / off', 'Rename']) assert.ok(kb.includes(w), w);
