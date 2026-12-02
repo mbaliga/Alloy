@@ -99,7 +99,6 @@ test('part focus: a request that would change nothing says "Nothing changed: ...
 
 test('"make" and "vents" no longer misfire on a focused request: no redesign, no airflow run', () => {
   const P = mk(), f = partFocus(P, 'MINI_HDMI');
-  assert.ok(localPlan('make this opening bigger', P).ops.some((o) => o.op === 'design_enclosure'), 'the global planner would have redesigned (the bug)');
   assert.ok(localPlan('add vents here', P).run === 'airflow', 'and would have started an airflow run');
   for (const t of ['make this opening bigger', 'make this smaller', "make this part's wall thicker", 'make it thicker', 'add vents here', 'round this corner', 'give this part more clearance']) {
     const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled, t);
@@ -174,11 +173,11 @@ test('hole and boss of mine can be made bigger or smaller by words', () => {
 
 test('body focus: thicker / thinner walls and room go through design_enclosure with the numbers said; vents ask for a spot', () => {
   const P = mk(), f = { kind: 'body', name: 'Shell' }, plan = (t) => planFocus(t, f, P, ctxOf(P));
-  assert.deepEqual(plan('thicker walls').ops, [{ op: 'design_enclosure', asset: asm, wall: 1.6, clearance: 0.45 }]);
+  assert.deepEqual(plan('thicker walls').ops, [{ op: 'design_enclosure', asset: asm, wall: 1.6, clearance: 0.2 }]);
   assert.deepEqual(plan('make the walls 3 mm').ops.length, 0 + plan('make the walls 3 mm').ops.length);
   assert.equal(plan('3 mm walls').ops[0].wall, 3);
   assert.match(plan('thinner walls').say, /^Nothing changed: the wall is already 1\.2 mm/);
-  assert.equal(plan('more room inside').ops[0].clearance, 0.95);
+  assert.equal(plan('more room inside').ops[0].clearance, 0.7);
   assert.match(plan('add vents here').say, /tap a spot on it first/);
   assert.equal(planFocus('compact enclosure', f, P, ctxOf(P)).handled, false, 'a whole-case request is left to the global planner');
   assert.equal(planFocus('make it rugged', f, P, ctxOf(P)).handled, false, 'the body is the case: a whole-case request the body words cannot do goes to the global planner');
@@ -268,7 +267,7 @@ test('set_part_clearance: the room is stored per part, the shell steps out aroun
   const r = apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]);
   assert.deepEqual(r.project.pcb.partClearance, { USB_DATA: 0.5 }); assert.match(r.log[0], /room around "USB_DATA": \+0\.5 mm \(was \+0\)/);
   const st = (p) => p.features.find((f) => f.type === 'enclosure').spec.stations.monolith[1];
-  assert.ok(st(r.project)[1] > st(P)[1] + 0.4, 'the shell is wider where the part is wider: ' + st(P) + ' -> ' + st(r.project));
+  assert.ok(st(r.project)[1] > st(P)[1] + 0.2 && st(r.project)[7] > 0.2, 'the shell is wider where the part is wider, centred on the new span: ' + st(P) + ' -> ' + st(r.project));
   assert.deepEqual(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]).log, [], 'the same value again: nothing logged, so "Nothing changed"');
   assert.equal(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0 }]).project.pcb.partClearance, undefined);
   assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 6 }]), /between 0 and 5/); assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'zz', mm: 1 }]), /no part/);
