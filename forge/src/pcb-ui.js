@@ -4,6 +4,7 @@ import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js'
 import { baseName, groupsOf } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { clone } from './model.js';
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel } from './labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
@@ -19,9 +20,10 @@ export function renderPcbSection(box, host) {
   const P = S.project;
   const comps = (P.pcb && P.pcb.components) || [];
   if (comps.length || (P.pcb && P.pcb.keep && P.pcb.keep.length)) {
-    box.append(h('div', { class: 'sub' }, 'PCB parts', h('span', { class: 'tag', style: 'margin-left:auto' }, `${comps.length} keep-outs`)));
+    const PT = pcbPartsTitle(comps.length);
+    box.append(h('div', { class: 'sub' }, PT.title, h('span', { class: 'tag', style: 'margin-left:auto', title: PT.tip }, PT.count)));
     comps.forEach((c, i) => {
-      const flags = [c.role, c.emitter ? 'emitter' : null, c.insert ? 'in:' + c.insert : null, c.exposed ? 'exposed' : null].filter(Boolean).join(' · ');
+      const flags = [c.role ? flagLabel(c.role) : null, c.emitter ? flagLabel('emitter') : null, c.insert ? insertLabel(c.insert) : null, c.exposed ? flagLabel('exposed') : null].filter(Boolean).join(' · ');
       box.append(h('div', { class: 'row' + (c.locked ? ' locked' : '') },
         h('span', { class: 'ico' }, c.kind === 'cylinder' ? '◯' : '▭'), h('span', { class: 'nm' }, c.name), h('span', { class: 'tag ref' }, flags),
         h('button', { class: 'g' + (c.locked ? ' on lk' : ''), title: c.locked ? 'Unlock' : 'Lock', onclick: () => { const np = clone(S.project); np.pcb.components[i].locked = !c.locked; commit(np); blip(400); } }, c.locked ? '⊠' : '□'),
@@ -61,7 +63,7 @@ function renderAssembly(box, host, id, a) {
     h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 're-import to preview')));
   else if (st === 'loading') box.append(h('div', { class: 'hint' }, 'Loading preview…'));
   else if (st && st.startsWith('error')) box.append(h('div', { class: 'errbox' }, 'Preview: ' + st.slice(7)));
-  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? TAG_LABEL[t] : 'untagged')),
+  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
     h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${a.parts.length} tagged`)));
   const list = h('div', { class: 'asmlist', 'data-asm': id });
   if (a.parts.length >= 4) {
@@ -152,7 +154,7 @@ export function renderCheckPane(box, host) {
   for (const k of res.checks) {
     box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : 'fail'), title: k.detail },
       h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : '✕'),
-      h('span', { class: 'nm' }, k.label || k.check), h('span', { class: 'tag' }, k.detail)));
+      h('span', { class: 'nm' }, checkLabel(k.label || k.check)), h('span', { class: 'tag' }, detailLabel(k.detail))));
   }
   const m = res.metrics || {};
   const rows = Object.entries(METRIC_LABEL).filter(([key]) => m[key] != null);

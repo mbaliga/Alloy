@@ -691,7 +691,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 <div id="pins" aria-label="Risk pins"></div>
 
 <header>
-  <div class="hgrp hl glass"><img class="logo" src="alloy-logo.png" alt="Alloy" width="76" height="44"><span class="brand"><em>FORGE</em></span><span class="slash">/</span><input id="pname" spellcheck="false" aria-label="Project name" placeholder="Untitled project"></div>
+  <div class="hgrp hl glass"><img class="logo" src="alloy-logo.png" alt="Alloy" width="76" height="44"><span class="brand"><em>FORGE</em></span><span class="slash">/</span><textarea id="pname" rows="1" spellcheck="false" aria-label="Project name" placeholder="Untitled project" enterkeyhint="done"></textarea></div>
   <span class="sp"></span>
   <div class="hgrp glass" id="topbar" role="toolbar" aria-label="Project">
     <button class="ib" id="undo" data-ic="undo-2" data-ic-size="20" data-tip="Undo" data-key="undo"></button><button class="ib" id="redo" data-ic="redo-2" data-ic-size="20" data-tip="Redo" data-key="redo"></button>
@@ -792,6 +792,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <dialog id="settings"><h2>Settings</h2>
   <div class="sg">
+    <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
     <label><span class="l">AI provider</span><select id="s-provider"><option value="claude">Claude (built in, hosted page only — no key)</option><option value="anthropic">Anthropic</option><option value="alloy">Alloy credits (access code)</option><option value="local">Local server (Ollama, LM Studio, llama.cpp)</option><option value="device">This device (built into iOS or Android)</option><option value="rules">No model (words read by rules)</option><option value="openai">OpenAI-compatible (OpenRouter, Ollama, …)</option></select></label>
     <label><span class="l">Base URL <button class="i" title="Leave blank for the provider default. For a local model use e.g. http://localhost:11434/v1" type="button">i</button></span><input id="s-base" placeholder="default" spellcheck="false"></label>
     <label><span class="l">Model</span><input id="s-model" spellcheck="false"></label>
@@ -801,7 +802,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <label><span class="l">Material density g/cm³</span><input id="s-density" type="number" step="0.01"></label>
     <label><span class="l">Print volume X,Y,Z mm</span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
-    <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
     <div class="orow" id="s-offline"></div>
     <button class="chip" id="s-models" type="button">Models…</button>
     <button class="chip" id="s-ext" type="button">Extensions…</button>

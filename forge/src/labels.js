@@ -1,0 +1,141 @@
+// Plain words for the surface. The analysis packages, the kernel and the PCB tools speak in ids (max_component_temp, SURFACE_TEMPERATURE:SHELL,
+// IN:REAR, REF); a person should read "Hottest part within limit", "Surface temperature (Shell)", "fits in from the rear", "Reference (not printed)".
+// This module is pure (no DOM) so it is unit tested headless (test_labels.mjs). The UI calls it where an id would otherwise be printed;
+// anything it does not know is humanised (snake_case to a sentence) rather than shown raw. Where a term has to stay, TERMS gives it a one-line
+// explanation for an `i` tip (STYLE.md: explanatory copy lives behind an i tip, never on the surface).
+
+/** snake_case / kebab-case / SCREAMING_CASE id to a short sentence: "max_component_temp" -> "Max component temp". */
+export function humanize(id) {
+  const s = String(id == null ? '' : id).replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
+// metric id -> [name, unit hint]. The unit hint only decides the number format when the package gives no unit.
+const METRICS = {
+  max_component_temp: 'Hottest part', max_outer_surface_temp: 'Outer surface (touch)', board_temp: 'Board temperature', internal_air_temp: 'Air inside the case',
+  total_heat: 'Heat produced', heat_out_convection: 'Heat lost to the air', heat_out_radiation: 'Heat radiated', heat_out_contact: 'Heat into the mount',
+  heat_out_fixed_temp: 'Heat into the mount', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Vent area now', vent_area_needed: 'Vent area needed',
+  vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
+  limit_reached: 'Limit reached', run_time: 'Run time', energy_balance_error: 'Heat balance residual', equilibrium_error: 'Force balance residual',
+  max_von_mises: 'Peak stress', max_von_mises_unsmoothed: 'Peak stress (raw)', min_safety_factor: 'Lowest safety factor', max_displacement: 'Largest movement',
+  stiffness: 'Stiffness', strain_energy: 'Strain energy', applied_force: 'Applied force', reaction_force: 'Support force', stress_over_linear_limit: 'Stress over the linear limit',
+  peak_on_boundary: 'Peak on the surface', total_mass: 'Total mass', carried_mass_g: 'Mass carried', total_volume: 'Total volume', solid_volume: 'Solid volume', max_density: 'Highest density',
+  solver_residual: 'Solver residual', solver_iterations: 'Solver steps', solve_seconds: 'Solve time', dofs: 'Unknowns solved', voxel_size: 'Grid cell size', voxel_budget: 'Grid cell budget',
+  active_voxels: 'Grid cells used', thread_engagement_mm: 'Screw thread engagement', material_assumed: 'Material (assumed)', material_data: 'Material data', duty_profile: 'Duty cycle', joints: 'Joints',
+  plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
+};
+/** "max_component_temp" -> "Hottest part". Unknown ids are humanised, never printed raw. */
+export function metricLabel(id) {
+  const raw = String(id || ''), k = raw.toLowerCase();
+  if (METRICS[k]) return METRICS[k];
+  // one temperature per part: component_temp_USB_DATA -> "Part temperature (USB DATA)" (the part's own spelling is kept)
+  const m = raw.match(/^component_temp[_:](.+)$/i); if (m) return `Part temperature (${m[1].replace(/_+/g, ' ').trim()})`;
+  return humanize(k);
+}
+
+const OPS = { '<=': 'within limit', '<': 'under the limit', '>=': 'at least the limit', '>': 'over the limit', '==': 'equal to the limit', '=': 'equal to the limit' };
+/** The rule a check applies: ("max_component_temp", "<=") -> "Hottest part within limit". */
+export function ruleLabel(metric, op) { return `${metricLabel(metric)} ${OPS[op] || humanize(op)}`.trim(); }
+/** A check's outcome line ("max_component_temp 60.144 °C <= 85 °C · estimate"): metric ids in words, the operator as a symbol. */
+export function detailLabel(detail) {
+  return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
+}
+/** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
+export function checkLabel(label) { return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+
+/** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
+export function fieldLabel(name) {
+  const s = String(name || ''), i = s.indexOf(':');
+  if (!/[_:]/.test(s)) return s; // a name a person typed ("Inlet zone") is left as it is; only ids are rewritten
+  if (i < 0) return humanize(s);
+  const what = humanize(s.slice(0, i)), where = s.slice(i + 1).trim();
+  if (!where) return what;
+  // the body name keeps its case if it had any lower-case letters; an all-caps one from an upper-cased label is shown as written lower-case
+  const w = /[a-z]/.test(where) || !/[A-Z]/.test(where) ? where : where[0] + where.slice(1).toLowerCase();
+  return `${what} (${w})`;
+}
+
+/** The analysis picker / panel title: "Thermal estimate · Thermal estimate" is one name, not two. */
+export function analysisTitle(item, pkg) {
+  const a = String(item || '').trim(), b = String(pkg || '').trim();
+  if (!b || a.toLowerCase() === b.toLowerCase() || a.toLowerCase().includes(b.toLowerCase())) return a || b;
+  if (b.toLowerCase().includes(a.toLowerCase())) return b;
+  return `${a} · ${b}`;
+}
+
+/** The result header's right-hand tag. */
+export function resultTiming(r) { return r && r.cached ? { text: 'same as last run', tip: 'Nothing changed since the last run, so this is the saved result and no new solve was needed.' } : { text: `${(+(r && r.seconds) || 0).toFixed(1)} s`, tip: 'How long the solve took.' }; }
+
+// Layer-row tags and the PCB legend.
+const TAGS = {
+  ref: { text: 'reference', long: 'Reference (not printed)', tip: 'Reference (not printed): drawn as a ghost so you can check the fit. It is not part of the printed body.' },
+  cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material from the body.' },
+  all: { text: 'all bodies', long: 'Applies to every body', tip: 'Applies to every body built before this step.' },
+  int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
+  board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
+  component: { text: 'part', long: 'Part on the board', tip: 'A part on the board that gets room inside the case.' },
+  keepout: { text: 'kept clear', long: 'Kept clear', tip: 'Space the case must keep free (a cable swing, a clearance volume).' },
+  keep: { text: 'keep original', long: 'Keep original', tip: 'This volume stays in the shell, as in the original case.' },
+  case: { text: 'original case', long: 'Original case', tip: 'The case the board came in: drawn as a ghost and compared against, never a keep-out.' },
+};
+/** { text, long, tip } for a layer-row or PCB tag. */
+export function tagLabel(kind) { const k = String(kind || '').toLowerCase(); return TAGS[k] || { text: humanize(k).toLowerCase(), long: humanize(k), tip: humanize(k) }; }
+
+/** The "PCB parts, 6 keep-outs" header. */
+export function pcbPartsTitle(n) { return { title: 'Board parts (kept clear)', count: `${n} part${n === 1 ? '' : 's'}`, tip: 'Each part on the board gets a cut-out in the case, with room around it. These are the keep-out volumes the case is designed around.' }; }
+
+const SIDES = { rear: 'the rear', front: 'the front', top: 'the top', bottom: 'the bottom', left: 'the left', right: 'the right', back: 'the back' };
+/** "IN:REAR" / "in:rear" / "rear" -> "fits in from the rear". */
+export function insertLabel(v) { const s = String(v || '').replace(/^in:/i, '').trim().toLowerCase(); return s ? `fits in from ${SIDES[s] || s}` : ''; }
+/** A PCB part's flags ("board · in:rear · emitter") in words. */
+export function flagLabel(flag) {
+  const f = String(flag || '').trim(), l = f.toLowerCase();
+  if (/^in:/.test(l)) return insertLabel(l);
+  return { board: 'board', component: 'part', keepout: 'kept clear', keep: 'keep original', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
+}
+
+const KERNELS = {
+  occt: { name: 'Exact curves', blurb: 'Exact curves (slower to start)', tip: 'B-rep kernel (OCCT): true curved surfaces and exact STEP export. The engine loads once, on first use.' },
+  manifold: { name: 'Fast', blurb: 'Fast, faceted', tip: 'Mesh kernel (Manifold): builds fast from triangles. Switch to exact curves for fillets and true STEP.' },
+};
+/** One plain sentence for each kernel card. */
+export function kernelBlurb(kind) { return (KERNELS[kind === 'occt' || kind === 'brep' || kind === 'b-rep' ? 'occt' : 'manifold']); }
+
+/** Short names for the three example prompts on the first screen (the full sentence is what is sent). */
+export function promptLabel(prompt, i = 0) {
+  const t = String(prompt || '').toLowerCase();
+  const parts = [];
+  if (/\b(as small as|thin|smallest|tiny|slim)\b/.test(t)) parts.push('Thin');
+  else if (/\b(compact|small|tight)\b/.test(t)) parts.push('Compact');
+  if (/\b(rugged|thick|tough|sturdy)\b/.test(t)) parts.push('Rugged');
+  if (/\b(honeycomb|cell|pattern)\b/.test(t)) parts.push(/honeycomb/.test(t) ? 'honeycomb' : 'cell pattern');
+  if (/\bports? open\b/.test(t)) parts.push('ports open');
+  const s = parts.join(', ');
+  if (s) return s[0].toUpperCase() + s.slice(1);
+  const w = String(prompt || '').replace(/\s+/g, ' ').trim();
+  return w.length > 26 ? w.slice(0, 25).replace(/\s+\S*$/, '') + '…' : w || `Example ${i + 1}`;
+}
+
+// Terms that have to stay on screen get a one-line explanation for an `i` tip.
+export const TERMS = {
+  estimate: 'An estimate: a quick model with stated assumptions. Good for comparing designs, not a substitute for a test.',
+  validated: 'Validated: checked against a known reference case.',
+  experimental: 'Experimental: shown for information; it never decides a pass or fail.',
+  energy_balance_error: 'How closely the heat in matches the heat out. A tiny number means the solve closed properly.',
+  cached: 'Nothing changed since the last run, so this is the saved result.',
+  ref: TAGS.ref.tip,
+};
+
+const DEC = { '°C': 1, '°': 1, K: 1, W: 2, mW: 1, 'W/m²K': 0, 'mm²': 0, mm: 2, 'mm³': 0, cm3: 1, 'cm³': 1, g: 1, N: 1, MPa: 1, Pa: 0, '%': 0, s: 1, 'm/s': 2, 'm³/s': 4 };
+/** A number at the precision a person reads: 60.144 °C -> "60.1 °C"; a residual like 4.4e-7 W -> "about 0 W". */
+export function fmtValue(metric, value, unit) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '' : String(value);
+  const u = unit ? ' ' + unit : '';
+  if (/(error|residual)/i.test(String(metric)) && Math.abs(value) < 1e-3) return 'about 0' + u;
+  const d = unit in DEC ? DEC[unit] : null;
+  let s;
+  if (d != null) s = value.toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+  else s = String(+value.toPrecision(3));
+  if (/^-?0$/.test(s) && value !== 0) s = String(+value.toPrecision(2));
+  return s + u;
+}

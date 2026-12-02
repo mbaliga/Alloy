@@ -376,7 +376,7 @@ export function createView(el, cb) {
     if (!down || gizmo.dragging || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || performance.now() - down[2] > 450) { down = null; return; }
     down = null;
     // a tap on an overlay point reads its value (probe) instead of selecting what is behind it
-    if (overlayGroup.children.length && cb.onProbe) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
+    if (overlayGroup.children.length && cb.onProbe && !(cb.isPicking && cb.isPicking())) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
     if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true));
   });
 
@@ -457,11 +457,13 @@ export function createView(el, cb) {
 
   let inset = 0; // px of the canvas covered at the bottom (the open sheet on a phone)
   function setInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== inset) { inset = px; resize(); } }
+  let insetL = 0; // px of the canvas covered at the left (the panel on a tablet): centre the model in the free part
+  function setSideInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== insetL) { insetL = px; resize(); } }
   function resize() {
     const w = el.clientWidth || 1, h = el.clientHeight || 1;
     renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
     persp.aspect = w / h;
-    if (inset > 0) persp.setViewOffset(w, h, 0, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
+    if (inset > 0 || insetL > 0) persp.setViewOffset(w, h, -insetL / 2, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
     persp.updateProjectionMatrix();
     const rad = (ortho.userData?.r || 60) * 1.6;
     ortho.left = -rad * (w / h); ortho.right = rad * (w / h); ortho.top = rad; ortho.bottom = -rad; ortho.updateProjectionMatrix();
@@ -479,5 +481,5 @@ export function createView(el, cb) {
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

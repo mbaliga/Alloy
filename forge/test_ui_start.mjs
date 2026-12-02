@@ -27,14 +27,14 @@ async function visit(vp, touch, full) {
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
-  assert.match(s0.say, /Describe the enclosure/); assert.equal(await page.getAttribute('#ask', 'placeholder'), 'Describe the enclosure you want…');
+  assert.match(s0.say, /Describe the enclosure/); assert.match(await page.getAttribute('#ask', 'placeholder'), /^Describe (the|your) enclosure/); // shortened to fit the line on a phone
   assert.equal(await page.locator('#reply .chip').count(), 3, T + ': three example prompts');
   assert.equal(await page.textContent('#pname').catch(() => '') || await page.inputValue('#pname'), 'Pi Zero enclosure');
   // one prompt, typed, no model configured
   await page.fill('#ask', 'compact enclosure with a honeycomb pattern'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true })));
   await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2, null, { timeout: 90000 });
-  const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').innerText, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
+  const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').textContent, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
   assert.ok(s1.types.includes('enclosure') && s1.types.filter((t) => t === 'slot').length === 2, T + ': enclosure and vents ' + s1.types); assert.match(s1.say, /no AI model was used/); assert.equal(s1.heat, 1);
   assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 3, T + ': openings for the three connectors');
   // the heat chip under the reply does something: it opens the analysis and runs it
@@ -44,7 +44,7 @@ async function visit(vp, touch, full) {
   await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
   await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
   const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
-  const board = +/BOARD TEMP\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA INSTALLED\s*\n?\s*([\d.]+)/i.exec(txt)[1];
+  const board = +/BOARD TEMPERATURE\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA NOW\s*\n?\s*([\d.]+)/i.exec(txt)[1]; // the plain names of board_temp and vent_area_installed (src/labels.js)
   assert.ok(board > 35 && board < 120, T + ': the board runs warm, ' + board + ' °C'); assert.ok(vents > 100, T + ': the vents are counted, ' + vents + ' mm²');
   if (full) {
     // the other three analyses are runnable without anything set up by hand (not run to the end here: they are slow)

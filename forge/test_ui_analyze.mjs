@@ -58,7 +58,7 @@ await page.selectOption('#p-analyze select[aria-label="Analysis"]', `${MASS}/mas
 await page.click('#an-run');
 await page.waitForSelector('#an-result', { timeout: 60000 });
 assert.match(await page.textContent('#an-validity'), /validated/);
-assert.match(await page.textContent('#an-result'), /total mass/);
+assert.match(await page.textContent('#an-result'), /total mass/i);
 assert.ok(await page.evaluate(() => Object.keys(window.__af.S.project).includes('analysis') && !JSON.stringify(window.__af.S.project).includes('inputsHash')), 'results are not saved in the document');
 
 // surface field: legend with unit and slider-free gradient, probe reads a value

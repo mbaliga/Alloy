@@ -44,6 +44,9 @@ import { createAnalysisRunner } from './analysis/runner.js';
 import { createRunnerClient } from './analysis/runner-client.js';
 import { mountAnalyze } from './analysis/ui.js';
 import { syncVents } from './vents.js';
+import { createBuildGate } from './build-gate.js';
+import { mountReplyCard } from './reply-card.js';
+import { mountUx } from './ux.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -80,6 +83,8 @@ const S = {
   card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
+const buildGate = createBuildGate();
+let replyCard, ux;
 let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
@@ -94,7 +99,7 @@ function commit(np) {
 }
 function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = JSON.parse(S.undo.pop()); scheduleRebuild(); renderTop(); blip(440); }
 function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = JSON.parse(S.redo.pop()); scheduleRebuild(); renderTop(); blip(520); }
-function scheduleRebuild() { clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild(), 30); }
+function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
   return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: S.solo, selBody: S.selBody, printVolume: S.project.settings.printVolume };
@@ -136,6 +141,7 @@ function applyResult(res) {
   if (wsig && wsig !== S.warnSig) say('⚠ ' + res.extWarnings.map((w) => w.message).join(' '));
   S.warnSig = wsig;
   while (rebuildWaiters.length) rebuildWaiters.shift()();
+  buildGate.done();
   const j = JSON.stringify(S.project); // the assembly preview meshes are never in here (assembly.js cache)
   store.set('project', j.length < 4e6 ? j : storable(S.project)); // too big: drop assembly STEP bytes first (tags kept), then assets
   runCard(false);
@@ -240,6 +246,7 @@ function renderTop() {
     ask.dataset.base = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
+  if (ux) ux.refresh();
 }
 
 function renderPanes() {
@@ -882,13 +889,7 @@ function starterHint() {
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
   const inp = $('#ask'); if (inp) inp.placeholder = 'Describe the enclosure you want…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
-  say(`${STARTER.name} loaded. Describe the enclosure you want, or tap one:`, chips);
-}
-function say(text, extra) {
-  const box = $('#reply'); box.textContent = ''; box.hidden = !text;
-  if (!text) return;
-  box.append(h('div', { class: 'txt' }, text));
-  if (extra) box.append(extra);
+  say('Describe the enclosure you want, or tap one', chips);
 }
 /** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
 function addNote(text, tip) {
@@ -897,6 +898,7 @@ function addNote(text, tip) {
   if (tip) { const [ib, it] = tipToggle(tip); line.append(' ', ib, it); }
   const first = box.querySelector('.txt'); if (first && first.nextSibling) box.insertBefore(line, first.nextSibling); else box.append(line);
 }
+function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
 /**
  * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
  * not, the design steps DOWN the ladder (src/compact.js): super compact -> compact -> normal -> a straight body, each time with the same walls
@@ -922,7 +924,8 @@ async function designGuard() {
 }
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
-  if (!prompt || S.busy) return;
+  if (!prompt) return;
+  if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
   if (S.focus && (noModel(S.cfg) || S.focusChip)) { // a request about what was pointed at is read against it first (src/local-focus.js): typed ops, never a silent redesign
     S.focusChip = false; const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h }, prompt);
     if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return; }
@@ -987,7 +990,7 @@ function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t ==
 // ───────────────────────── boot ─────────────────────────
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
-  view = createView($('#vp'), { onPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onCamera: (c) => chromeEnv.onCamera && chromeEnv.onCamera(c) });
+  view = createView($('#vp'), { onPick, isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onCamera: (c) => chromeEnv.onCamera && chromeEnv.onCamera(c) });
   buildToggles();
   let proj = null;
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
@@ -1108,12 +1111,14 @@ async function boot() {
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
+  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); } });
+  ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none') });
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   starterHint();
-  window.__af = { get offline() { return offlineUi; }, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

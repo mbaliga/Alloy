@@ -5,6 +5,7 @@ import { buildLayerTree, planDrop, checkMove, ALL } from './layers-tree.js';
 import { featureLocked, bodyLocked } from './model.js';
 import { icon } from './icons.js';
 import { tipText } from './shortcuts.js';
+import { tagLabel } from './labels.js';
 
 export const TYPE_ICON = { box: 'box', cylinder: 'cylinder', sphere: 'circle', slot: 'rectangle-horizontal', hole: 'circle-dot', standoff: 'cone', shell_box: 'package', enclosure: 'container', import: 'file-box', transform: 'move', split: 'split' };
 const PRIMS = new Set(['box', 'cylinder', 'sphere', 'slot']);
@@ -86,9 +87,9 @@ export function createLayersPanel(env) {
     const tag = (() => {
       if (f.type === 'split') return tg('xf', 'split', 'split', `Split: cuts body ${f.body} in two; the other half becomes ${f.other || 'nothing (discarded)'}`);
       if (f.type === 'transform') return tg('xf', 'move', f.mode, `Transform: ${f.mode}`);
-      if (f.op === 'ref') return tg('ref', 'eye', 'ref', 'Reference: drawn as a ghost to check fit; not part of the printed body');
+      if (f.op === 'ref') return tg('ref', 'eye', tagLabel('ref').text, tagLabel('ref').tip);
       if (f.op === 'cut') return tg('cut', 'scissors', 'cut', 'Cut (subtract): removes material from the body' + (group.kind === 'all' ? ' (every body)' : ''));
-      if (f.op === 'intersect') return tg('add', 'circle', 'int', 'Intersect: keeps only where this overlaps the body');
+      if (f.op === 'intersect') return tg('add', 'circle', tagLabel('int').text, tagLabel('int').tip);
       return group.kind === 'all' ? tg('all', 'layers-2', 'all', 'Applies to every body built before this step') : null;
     })();
     const row = h('div', { class: 'row feat' + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (f.suppressed ? ' off' : '') + (lk ? ' locked' : ''), 'data-fid': f.id, 'data-key': key, tabindex: '0', role: 'button', 'aria-pressed': String(sel),
@@ -122,7 +123,7 @@ export function createLayersPanel(env) {
       ondblclick: (e) => { if (!key || ghost || e.target.closest('.ra')) return; env.showSheet('layers'); rename((document.querySelector(`#p-layers [data-key="${key}"] .nm`) || row.querySelector('.nm')), g.name, (v) => env.renameBody(g.name, v)); },
       onkeydown: (e) => { if (e.target !== row) return; if (e.key === 'Enter' && key) select(key, e, row); else if (e.key === 'F2' && key && !ghost) rename(row.querySelector('.nm'), g.name, (v) => env.renameBody(g.name, v)); } });
     row.append(...[chev, lead, nm,
-      ghost ? h('span', { class: 'tag ref', title: 'Reference body: a ghost used to check fit. It is not part of the print.' }, 'ref') : g.result ? h('span', { class: 'tag', title: 'Volume' }, `${(g.result.volume / 1000).toFixed(1)} cm³`) : h('span', { class: 'tag', title: 'Applies to every body' }, 'all')].filter(Boolean));
+      ghost ? h('span', { class: 'tag ref', title: tagLabel('ref').tip }, tagLabel('ref').long) : g.result ? h('span', { class: 'tag', title: 'Volume' }, `${(g.result.volume / 1000).toFixed(1)} cm³`) : h('span', { class: 'tag', title: 'Applies to every body' }, 'all')].filter(Boolean));
     if (key) {
       row.append(...[act('hid', m.hidden ? 'eye-off' : 'eye', m.hidden ? 'Show body' : 'Hide body', 'hide', () => env.setBodyFlag(g.name, 'hidden', S.multi.has(key) ? S.multi : null), !!m.hidden),
         ghost ? null : act('lk', lk ? 'lock' : 'lock-open', m.locked ? 'Unlock body' : 'Lock body', 'lock', () => env.setBodyFlag(g.name, 'locked', S.multi.has(key) ? S.multi : null), !!m.locked),

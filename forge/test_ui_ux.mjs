@@ -1,0 +1,204 @@
+// "Easy to reach, simple to understand" (Playwright): the first screen at three viewports, the compact reply card, honest NEXT chips while the
+// model builds, plain words in the result and layer panels, the 44 px rule on a wide touch screen, labels on touch.
+//   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_ux.mjs   (UX_NO_BUILD=1 skips the build; SHOTS=<dir> saves screenshots)
+// Skips without Playwright. Chromium with each device's screen size and touch; not WebKit.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+let chromium;
+try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_ux: Playwright is not available.'); process.exit(0); }
+if (!process.env.UX_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
+const dist = path.resolve('dist');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const srv = http.createServer((q, s) => { const f = path.join(dist, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
+const url = `http://localhost:${srv.address().port}/`;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
+const errors = [];
+const VPS = [['desktop', { width: 1440, height: 900 }, false], ['ipad', { width: 1024, height: 768 }, true], ['phone', { width: 390, height: 844 }, true]];
+
+async function visit(vp, touch, query = '') {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch && vp.width < 900, deviceScaleFactor: touch ? 2 : 1 });
+  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url + query); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.waitForTimeout(600);
+  return { ctx, page };
+}
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + '.png') }); };
+// every visible interactive element, its box, and which are under 44 px in either direction
+const smallTargets = (page) => page.evaluate(() => {
+  const sel = 'button,a[href],input:not([type=hidden]):not([type=checkbox]):not([type=range]):not([type=file]),select,textarea,summary,[role=button],[role=tab],[role=switch],[tabindex="0"]';
+  const out = [];
+  for (const e of document.querySelectorAll(sel)) {
+    let p = e, hid = false; while (p) { const cs = getComputedStyle(p); if (p.hidden || cs.display === 'none' || cs.visibility === 'hidden') { hid = true; break; } p = p.parentElement; } if (hid) continue;
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height || r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight) continue;
+    if (r.width < 43.5 || r.height < 43.5) out.push(`${e.tagName.toLowerCase()}#${e.id}.${String(e.className).slice(0, 24)} ${Math.round(r.width)}x${Math.round(r.height)} "${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 24)}"`);
+  }
+  return out;
+});
+
+// ───────────────────────── 1. the first screen, three viewports ─────────────────────────
+for (const [name, vp, touch] of VPS) {
+  const { ctx, page } = await visit(vp, touch);
+  const T = `${name} ${vp.width}x${vp.height}`, H = vp.height, W = vp.width;
+  await shot(page, 'ux-1-first-' + name);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, T + ': no sideways scroll');
+  // one calm line, then the three examples (short names; the full sentence is in the tip and is what is sent)
+  assert.match(await page.textContent('#reply .txt'), /^Describe the enclosure you want, or tap one$/, T + ': one calm line says what to do');
+  const chips = await page.$$eval('#reply .chips.starter .chip', (cs) => cs.map((c) => ({ t: c.textContent, full: c.dataset.prompt, vis: !!c.offsetParent })));
+  assert.equal(chips.length, 3, T + ': three examples'); assert.ok(chips.every((c) => c.t.length <= 26 && c.full.length > c.t.length && c.vis), T + ': short names, full text kept ' + JSON.stringify(chips.map((c) => c.t)));
+  // the card is capped and never over the middle of the model
+  const R = await page.evaluate(() => { const r = document.querySelector('#reply').getBoundingClientRect(), b = document.querySelector('#bottom').getBoundingClientRect(), hd = document.querySelector('header').getBoundingClientRect(); return { h: r.height, top: r.top, bottomTop: b.top, headerBottom: hd.bottom }; });
+  assert.ok(R.h <= H * (W < 900 ? 0.22 : 0.26) + 1, `${T}: the reply card is ${Math.round(R.h)} px, within its cap`);
+  assert.ok(R.bottomTop - R.headerBottom >= H * 0.45, `${T}: the model keeps at least 45% of the height (${Math.round(R.bottomTop - R.headerBottom)} of ${H})`);
+  const over = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('#reply,#bottom,#left'), [W / 2 + (W > 900 ? 120 : 0), H * 0.4]);
+  assert.equal(over, false, T + ': nothing covers the middle of the model');
+  // the project name shows in full, the prompt placeholder is not cut mid-word
+  const nm = await page.evaluate(() => { const e = document.querySelector('#pname'); return { v: e.value, clipped: e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1 }; });
+  assert.equal(nm.v, 'Pi Zero enclosure'); assert.equal(nm.clipped, false, T + ': the project name is not clipped');
+  const ph = await page.evaluate(() => { const a = document.querySelector('#ask'), cs = getComputedStyle(a), c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontSize} ${cs.fontFamily}`; return { text: a.placeholder, w: c.measureText(a.placeholder).width, avail: a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), full: a.dataset.full }; });
+  assert.ok(ph.w <= ph.avail + 1, `${T}: the placeholder fits its line (${Math.round(ph.w)} <= ${Math.round(ph.avail)}) "${ph.text}"`);
+  assert.ok(/enclosure/i.test(ph.text), T + ': and still says what to do');
+  // Pick is reachable and asks to tap on touch
+  if (touch) assert.equal(await page.textContent('#pf-hint'), 'Tap a part in the view…');
+  await ctx.close();
+}
+
+// ───────────────────────── 2. the 44 px rule on any touch screen ─────────────────────────
+for (const [name, vp] of VPS.filter((v) => v[2])) {
+  const { ctx, page } = await visit(vp, true);
+  const T = `${name} touch`;
+  let small = await smallTargets(page);
+  assert.deepEqual(small, [], T + ': every visible control is at least 44 px: ' + small.join(' | '));
+  // each panel tab, then the prompt panel with its focus row
+  for (const pane of ['layers', 'params', 'check', 'loop', 'analyze']) {
+    if (vp.width >= 900) await page.tap(`.ptabs [data-pane=${pane}]`);
+    else if (pane === 'analyze') { await page.tap('#n-more'); await page.tap('#n-an'); } else await page.tap(`#tabs [data-sec=${pane}]`);
+    await page.waitForTimeout(150);
+    small = await smallTargets(page); assert.deepEqual(small, [], `${T}, ${pane} pane: ${small.join(' | ')}`);
+  }
+  if (vp.width < 900) { assert.equal(await page.isVisible('#left .sheet-close'), true); await page.tap('#left .sheet-close'); }
+  await page.tap('#spark'); await page.waitForSelector('#promptbar.open');
+  small = await smallTargets(page); assert.deepEqual(small, [], `${T}, prompt panel open: ${small.join(' | ')}`);
+  // the "i" tip: a 44 px hit area around a glyph that stays small
+  await ctx.close();
+}
+{ // wide touch: the panel tabs carry a visible word, and a long press names an icon (a title tooltip never shows on touch)
+  const { ctx, page } = await visit({ width: 1024, height: 768 }, true);
+  const labels = await page.$$eval('.ptabs button[data-pane]', (bs) => bs.filter((b) => b.offsetParent && getComputedStyle(b, '::after').display !== 'none').map((b) => getComputedStyle(b, '::after').content.replace(/"/g, '')));
+  assert.deepEqual(labels, ['Layers', 'Params', 'Check', 'Loop', 'Analyze'], 'iPad: the five panel tabs show their names');
+  await page.evaluate(() => { const e = document.querySelector('#exp'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 5, clientY: r.top + 5 })); });
+  await page.waitForSelector('#lptip:not([hidden])', { timeout: 3000 });
+  assert.match(await page.textContent('#lptip'), /Export/, 'iPad: a long press on the Export icon says what it is');
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })));
+  // the kernel cards carry one plain sentence
+  await page.tap('#kchip'); await page.waitForSelector('#kerneldlg[open]');
+  const kone = await page.$$eval('#kerneldlg .kcard .kone', (e) => e.map((x) => x.textContent));
+  assert.deepEqual(kone, ['Fast, faceted', 'Exact curves (slower to start)'], 'each kernel card has one plain sentence');
+  await ctx.close();
+}
+
+// ───────────────────────── 3. the first design, on a phone: card size, honest chips, plain words, pick ─────────────────────────
+{
+  const { ctx, page } = await visit({ width: 390, height: 844 }, true);
+  const H = 844, T = 'phone';
+  await page.evaluate(() => window.__af.replyCard.setDelays(1200, 2400));
+  await page.tap('#reply .chips.starter .chip'); // the first example, no typing
+  await page.waitForSelector('#reply .nextstrip [data-an=thermal]', { timeout: 15000 });
+  // the model is still building: the chips say so
+  assert.equal(await page.evaluate(() => window.__af.buildGate.isBuilding()), true, T + ': the model is still building when the next steps appear');
+  assert.match(await page.textContent('#reply .nsb'), /building/, T + ': the strip says it is building');
+  assert.equal(await page.evaluate(() => !!document.querySelector('#reply .nextstrip.waiting')), true);
+  await shot(page, 'ux-3a-building');
+  // exactly three next steps, in plain words; the others wait behind the details
+  const strip = await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent));
+  assert.deepEqual(strip, ['Heat', 'Make smaller', 'Point at a part'], T + ': three plain next steps');
+  const card = await page.evaluate(() => { const r = document.querySelector('#reply').getBoundingClientRect(); return { h: r.height, top: r.top }; });
+  assert.ok(card.h <= H * 0.22 + 1, `${T}: the reply card is ${Math.round(card.h)} px of ${H} (at most 22%)`);
+  assert.equal(await page.isVisible('#reply [data-an=airflow]'), false, T + ': the other steps are not on the surface');
+  // tap Heat while it builds: queued, never silently nothing
+  await page.tap('#reply [data-an=thermal]');
+  assert.equal(await page.evaluate(() => document.querySelector('#reply [data-an=thermal]').classList.contains('queued')), true, T + ': the tap is queued');
+  assert.match(await page.textContent('#reply [data-an=thermal]'), /waiting for the build/);
+  assert.equal(await page.evaluate(() => !!document.querySelector('#p-analyze #an-result')), false, T + ': nothing ran on the old board');
+  // the build lands, and the queued heat run starts by itself
+  await page.waitForFunction(() => !window.__af.buildGate.isBuilding(), null, { timeout: 150000 });
+  await page.waitForFunction(() => window.__af.analyze.state.running || document.querySelector('#p-analyze #an-result'), null, { timeout: 30000 });
+  await page.waitForSelector('#p-analyze #an-result', { timeout: 150000 });
+  assert.equal(await page.evaluate(() => window.__af.replyCard.queue.key), null, T + ': the queue is empty again');
+  await shot(page, 'ux-3b-result');
+  // plain words on the result
+  const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
+  const rawIds = (txt.match(/\S*\w_\w\S*/g) || []).filter((t) => t !== t.toUpperCase()) /* a part's own name such as USB_DATA is the person's data, not an id */; assert.deepEqual(rawIds, [], T + ': no raw ids (snake_case) in the result panel'); assert.ok(!/SURFACE_TEMPERATURE/i.test(txt));
+  assert.ok(!/Thermal estimate\s*·\s*Thermal estimate/i.test(txt), T + ': one title');
+  assert.match(txt, /Hottest part within limit/i); assert.match(txt, /\d+\.\d\s*°C/); assert.ok(!/\d\.\d{3,}\s*°C/.test(txt), T + ': temperatures at one decimal');
+  assert.ok(!/\bcached\b/i.test(txt) || /same as last run/i.test(txt), T + ': cached says what it means');
+  const lg = await page.evaluate(() => document.querySelector('#legend').innerText);
+  assert.ok(!/SURFACE_TEMPERATURE/.test(lg) && /Surface temperature \(/i.test(lg), T + ': the legend names the field in words: ' + lg.slice(0, 120));
+  // the analysis sheet covers the card and the prompt on a phone: its close button gives them back
+  await page.tap('#left .sheet-close'); assert.equal(await page.isVisible('#left.show'), false, T + ': the sheet closes');
+  // the card collapsed by itself (nothing wrong), tapping brings it back
+  await page.evaluate(() => window.__af.replyCard.show('Heat result is ready.', null));
+  await page.waitForFunction(() => document.querySelector('#reply').classList.contains('mini'), null, { timeout: 5000 });
+  await page.evaluate(() => window.__af.replyCard.show('✕ Something failed', null)); await page.waitForTimeout(1800);
+  assert.equal(await page.evaluate(() => document.querySelector('#reply').classList.contains('mini')), false, T + ': a problem never collapses by itself');
+  await page.evaluate(() => window.__af.replyCard.show('Heat result is ready.', null)); await page.waitForFunction(() => document.querySelector('#reply').classList.contains('mini'), null, { timeout: 5000 });
+  await page.tap('#reply .txt'); assert.equal(await page.evaluate(() => document.querySelector('#reply').classList.contains('mini')), false, T + ': a tap brings it back');
+  // layers in plain words
+  await page.tap('#tabs [data-sec=layers]'); await page.waitForTimeout(300);
+  const ly = await page.evaluate(() => document.querySelector('#p-layers').innerText);
+  assert.ok(!/IN:REAR|\bREF\b/.test(ly), T + ': no IN:REAR or bare REF in Layers: ' + ly.slice(0, 300));
+  assert.match(ly, /Reference \(not printed\)/i); assert.match(ly, /Board parts \(kept clear\)/i); assert.match(ly, /fits in from the rear/i);
+  await shot(page, 'ux-3c-layers');
+  assert.equal(await page.isVisible('#left .sheet-close'), true, T + ': the open sheet has a close button');
+  await page.tap('#left .sheet-close'); assert.equal(await page.isVisible('#left.show'), false, T + ': and it closes the sheet');
+  // pick for real: the sparkle, Pick, then a tap on the model itself sets the focus
+  await page.tap('#spark'); await page.tap('#pf-pick');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), true);
+  const pt = await page.evaluate(() => { const A = window.__af, b = A.S.result.bodies.find((x) => x.name === 'Shell') || A.S.result.bodies[0]; return A.view.toScreen(b.bbox.min.map((v, i) => (v + b.bbox.max[i]) / 2)); });
+  const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return { vp: !!e?.closest('#vp'), what: e ? `${e.tagName}#${e.id}.${e.className}` : null }; }, pt);
+  assert.equal(under.vp, true, T + ': the model is what is under the finger, not ' + under.what);
+  await page.touchscreen.tap(pt[0], pt[1]); await page.waitForTimeout(300);
+  assert.ok(await page.evaluate(() => !!window.__af.S.focus), T + ': a tap on the model while picking sets the focus (' + JSON.stringify(await page.evaluate(() => window.__af.S.focus)) + ')');
+  await shot(page, 'ux-3d-picked');
+  await ctx.close();
+}
+
+// ───────────────────────── 4. pick steps the card aside; the prompt panel stays small ─────────────────────────
+{
+  const { ctx, page } = await visit({ width: 390, height: 844 }, true);
+  const H = 844;
+  // a stand-in strip with the real chip wiring: ask for the same strip the app builds after a design
+  await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed.', l); });
+  assert.deepEqual(await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent)), ['Heat', 'Make smaller', 'Point at a part']);
+  // the details: the notes and the other next steps are one tap away, Undo is on the surface
+  await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; l.innerHTML = '<code>~ one</code><code>~ two</code><button class="lnk">Undo</button>'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed (cell pattern, wall 1.2 mm, 0.2 mm around the parts). (Read by rules: no AI model was used.)', l); });
+  assert.equal(await page.isVisible('#reply .lnk'), true, 'Undo is on the surface'); assert.equal(await page.isVisible('#reply .rc-body'), false);
+  assert.match(await page.textContent('#reply .rc-det'), /details/);
+  await page.tap('#reply .rc-det'); assert.equal(await page.isVisible('#reply .rc-body'), true, 'details open');
+  assert.ok((await page.innerText('#reply .rc-body')).includes('~ one') && /Cell pattern, wall 1\.2 mm/.test(await page.innerText('#reply .rc-body')) && /no AI model was used/.test(await page.innerText('#reply .rc-body')));
+  assert.equal(await page.isVisible('#reply [data-an=airflow]'), true, 'the other next steps are in the details');
+  const dh = await page.evaluate(() => document.querySelector('#reply').getBoundingClientRect().height); assert.ok(dh <= 844 * 0.22 + 1, 'even open the card stays within 22%: ' + dh);
+  await page.tap('#reply .rc-x'); assert.equal(await page.isVisible('#reply'), false, 'the card can be dismissed');
+  await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed.', l); });
+  await page.tap('#reply [data-act=point]');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), true, 'Point at a part starts picking');
+  assert.equal(await page.isVisible('#reply'), false, 'the card steps aside while picking');
+  const pp = await page.evaluate(() => { const r = document.querySelector('#promptbar').getBoundingClientRect(); return { h: r.height }; });
+  assert.ok(pp.h <= H / 3, `the prompt panel in pick mode is ${Math.round(pp.h)} px (at most a third of ${H})`);
+  assert.equal(await page.evaluate(() => !!document.elementFromPoint(195, 400)?.closest('#bottom,#left,#reply')), false, 'the middle of the view can be tapped');
+  await page.tap('#pclose'); assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), false);
+  // the open prompt panel (no pick) is at most a third of the screen, with the card minimised under it
+  await page.tap('#spark'); await page.waitForSelector('#promptbar.open');
+  await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; l.innerHTML = '<code>~ one</code>'; window.__af.replyCard.show('Enclosure designed. A second sentence.', l); });
+  const open = await page.evaluate(() => { const r = document.querySelector('#reply'), pb = document.querySelector('#promptbar').getBoundingClientRect(); return { prompt: pb.height, withCard: pb.bottom - (r.hidden ? pb.top : r.getBoundingClientRect().top) }; });
+  assert.ok(open.withCard <= 844 / 3, `the open prompt panel with the card above it is ${Math.round(open.withCard)} px (at most a third of 844)`);
+  await shot(page, 'ux-4-prompt-open');
+  await ctx.close();
+}
+
+assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
+console.log('ux ok');
+await browser.close(); srv.close();
