@@ -13,6 +13,7 @@
 //        cap:{...}, fastener, texture:{...}, ... }
 //   ctx  { sources: { id: Shape }, warn(msg) }
 import { cellLayout } from './voronoi.js';
+import { partExtra } from '../../src/part-overrides.js';
 
 export const FASTENERS = {
   M2: { pilotR: 0.8, clearR: 1.1, headR: 2.1 },
@@ -72,7 +73,7 @@ function cavityShapes(k, pcb, enc, ref) {
   const c = enc.clearance, yB = enc.yBottom, xr = ref.xRear + REAR_OVERRUN;
   const out = [];
   for (const comp of pcb.components || []) {
-    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1);
+    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp); // + the room asked for this part only (pcb.partClearance)
     const b = componentBox(comp);
     if (comp.kind === 'cylinder') {
       const cy = comp.cyl, ax = cy.axis || 'x';
@@ -108,7 +109,7 @@ function cradleShapes(k, pcb, enc, ref) {
   const out = [];
   for (const comp of pcb.components || []) {
     const cr = comp.cradle; if (!cr) continue;
-    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1), t = cr.t ?? 1.2;
+    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), t = cr.t ?? 1.2;
     const [x0, x1, y0, y1, z0, z1] = componentBox(comp);
     const ze = cr.zExtra || 0;
     out.push(k.box(x0 - cc - t, cr.rear ? xr : x1 + cc + t,
@@ -174,7 +175,7 @@ function buildCap(k, pcb, enc, ref, st, warn) {
   const plugs = [];
   for (const nm of cap.plugComponents || []) {
     const comp = comps.find((x) => x.name === nm); if (!comp) { warn(`cap: no component "${nm}" for the plug`); continue; }
-    const cc = enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1);
+    const cc = enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
     const [, , y0, y1, z0, z1] = componentBox(comp);
     plugs.push(k.box(ref.xRear - plugD, ref.xRear, y0 - cc + shrink, y1 + cc - shrink, z0 - cc + shrink, z1 + cc - shrink));
   }

@@ -16,7 +16,8 @@ import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
-import { mountAskFocus, focusForAI } from './ask-focus.js';
+import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection } from './ask-focus.js';
+import { runFocusPrompt } from './focus-run.js';
 import { mountViewport } from './viewport.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
@@ -173,7 +174,10 @@ function syncAssemblies(redraw = true) {
   }
   view.setAssemblies(list);
   if (redraw && S.result) view.setResult(S.result, meta());
+  if (S.asmSel || selBarShowsPart) refreshBar(); // a part chosen in Layers offers "Improve this…" in the selection bar
+  selBarShowsPart = !!S.asmSel;
 }
+let selBarShowsPart = false;
 // Checks: exact B-rep scorecard on the OCCT path (runs in the worker), mesh estimates on Manifold.
 async function runCard(force) {
   const R = S.result; if (!R) return;
@@ -342,7 +346,7 @@ function moveFeature(id, index, keepFocus) {
   return true;
 }
 function renameFeature(id, name) { const np = clone(S.project); const f = np.features.find((x) => x.id === id); if (!f) return; f.name = name; commit(np); blip(800); }
-function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), selectionActions(selCtx()), x, y, h); S.ctxAt = performance.now(); blip(700); }
+function openRowMenu(x, y) { openCtxMenu($('#ctxmenu'), withImprove(selectionActions(selCtx())), x, y, h); S.ctxAt = performance.now(); blip(700); }
 
 function renderParams() {
   const box = $('#p-params'); box.textContent = '';
@@ -532,7 +536,17 @@ function refreshSel() { renderPanes(); renderInspector(); renderStats(); view.se
 // ───────────────────────── universal actions (every mode) ─────────────────────────
 const selCtx = () => ({ S, commit, refreshSel, refreshBar, setGizmo, setBodyMeta, view, say, blip, writeDelta, doExport, confirm: confirmDialog,
   ev: (e) => makeScope(S.project.params).ev(e) });
+// "Improve this…": focus the prompt on what is selected or under the pointer and open it with that thing's one-tap actions (no model needed)
+function improveThis(hit) {
+  const f = hit ? focusFromHit(S, hit) : focusFromSelection(S); if (!f) return;
+  askFocus.set(f); chromeEnv.openAsk && chromeEnv.openAsk(); blip(740);
+}
+function withImprove(acts, hit) {
+  const f = hit ? focusFromHit(S, hit) : (acts.length || S.asmSel ? focusFromSelection(S) : null);
+  return f ? [...acts, { id: 'improve', label: 'Improve this…', title: 'Ask about this: one-tap changes to this part or spot, no AI model needed', run: () => improveThis(hit) }] : acts;
+}
 function selLabel() {
+  if (S.asmSel && !S.sel && !S.selBody) { const a = S.project.assets[S.asmSel.id], p = a && a.parts[S.asmSel.i]; if (p) return `Part / ${p.name}`; }
   const f = selFeature();
   if (f) return `${typeOf(f).label} / ${f.name}`;
   if (S.selBody) return `Body / ${S.selBody}`;
@@ -540,7 +554,7 @@ function selLabel() {
 }
 function refreshBar() {
   const box = $('#selbar'); if (!box || !S.project) return;
-  renderSelBar(box, selectionActions(selCtx()), selLabel(), h, () => { S.sel = null; S.selBody = null; refreshSel(); blip(480); });
+  renderSelBar(box, withImprove(selectionActions(selCtx())), selLabel(), h, () => { S.sel = null; S.selBody = null; if (S.asmSel) { S.asmSel = null; syncAssemblies(false); } refreshSel(); blip(480); });
 }
 function runAction(id) {
   const a = selectionActions(selCtx()).find((x) => x.id === id);
@@ -549,9 +563,10 @@ function runAction(id) {
 }
 function onContext(hit, x, y) {
   // right-click / long-press: select what is under the pointer (keeping a selected feature of that body), then show the actions
-  if (hit) { const f = selFeature(); if (!(f && f.body === hit.body) && S.selBody !== hit.body) { S.sel = null; S.selBody = hit.body; refreshSel(); } }
+  if (hit && hit.asm) { S.asmSel = { id: hit.asm, i: hit.part }; S.sel = null; S.selBody = null; S.pick = null; syncAssemblies(false); refreshSel(); }
+  else if (hit) { const f = selFeature(); if (!(f && f.body === hit.body) && S.selBody !== hit.body) { S.sel = null; S.selBody = hit.body; refreshSel(); } }
   else if (!S.clip) { S.sel = null; S.selBody = null; refreshSel(); }
-  openCtxMenu($('#ctxmenu'), selectionActions(selCtx()), x, y, h); S.ctxAt = performance.now(); blip(700);
+  openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); S.ctxAt = performance.now(); blip(700);
 }
 
 function updateGizmo() {
@@ -895,6 +910,10 @@ async function designGuard() {
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt || S.busy) return;
+  if (S.focus && (noModel(S.cfg) || S.focusChip)) { // a request about what was pointed at is read against it first (src/local-focus.js): typed ops, never a silent redesign
+    S.focusChip = false; const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h }, prompt);
+    if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return; }
+  }
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
     const lp = localPlan(prompt, S.project);
     if (!lp.understood) { say(lp.say); return; }
@@ -1075,7 +1094,7 @@ async function boot() {
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
-  askFocus = mountAskFocus({ S, $, say, blip });
+  askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
