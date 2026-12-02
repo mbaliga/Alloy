@@ -1,7 +1,7 @@
 // Hyle toggles. The disc: a flat disc with a white pill. On is green and the pill is long; off is grey (or red when it is a negative
 // outcome) and the pill is a dot. State is never colour alone: the pill changes shape. Two forms:
 //   discToggle: the disc beside a field or a label (settings).
-//   iconToggle: the disc under the feature's own icon, for the view rail (Orthographic, Snap, Edges, Section). The icon is the label;
+//   iconToggle: a raised key that is pressed in when on (no disc), for the view rail (Orthographic, Snap, Edges, Section). The icon is the label;
 //               the name and shortcut are in the tooltip and the aria-label.
 // Both are <button role="switch"> (Space and Enter work natively) with a `checked` property, a `toggle` event and opts.onChange.
 const DISC = '<span class="disc"><span class="pill"></span></span>';
@@ -21,7 +21,7 @@ export function discToggle(opts = {}) {
 }
 
 /**
- * The icon toggle: [icon] over [disc]. opts: { id, icon (svg node), label, tip, checked, className, onChange }.
+ * The icon toggle: a key that stands raised when off and sits pressed in when on. opts: { id, icon (svg node), label, tip, checked, className, onChange }.
  * `setChecked(v)` sets without firing; a click flips it and fires `toggle`.
  */
 export function iconToggle(opts = {}) {
@@ -29,7 +29,6 @@ export function iconToggle(opts = {}) {
   b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', 'false');
   const name = opts.tip || opts.label || ''; if (name) { b.title = name; b.setAttribute('aria-label', name); }
   if (opts.icon) b.append(opts.icon);
-  b.insertAdjacentHTML('beforeend', DISC);
   let on = false;
   const set = (v) => { on = !!v; b.setAttribute('aria-checked', String(on)); b.classList.toggle('on', on); };
   Object.defineProperty(b, 'checked', { get: () => on, set });

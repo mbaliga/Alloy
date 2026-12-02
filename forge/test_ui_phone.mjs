@@ -70,11 +70,11 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   const compact = W < 900 || H <= 520;
   if (compact) {
     assert.ok(await page.isVisible('#rail-more'), T + ': the rail has a "more" button');
-    assert.equal(await page.isVisible('#theme'), false, T + ': theme and the rest wait behind it');
+    assert.equal(await page.isVisible('#fit-btn'), false, T + ': fit and the rest wait behind it'); assert.ok(await page.isVisible('#theme'), T + ': theme sits beside settings');
     assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the rail ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
-    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#theme', { state: 'visible' });
+    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#fit-btn', { state: 'visible' });
     const x = await rect(page, '#railx'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the more panel is on screen ${JSON.stringify(x)}`);
-    for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) {
+    for (const id of ['view-chev', 'fit-btn', 'kchip']) {
       assert.ok(await page.isVisible('#' + id), T + ': ' + id);
       // really tappable: the topmost element at its centre is the button (not the canvas, not something over it)
       const top = await page.evaluate((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, id);

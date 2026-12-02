@@ -109,6 +109,7 @@ function renderKState() {
   const chip = $('#kchip'); if (chip) {
     $('#kname').textContent = on ? 'B-rep' : 'Mesh'; chip.classList.toggle('brep', on);
     setTip(chip, on ? 'Geometry kernel: B-rep (OCCT). Exact surfaces and true STEP export; the engine loads once. Click for kernel settings.' : 'Geometry kernel: Mesh (Manifold). Fast and faceted. Click for kernel settings, to switch to exact B-rep.');
+    document.querySelectorAll('#kerneldlg .kcard').forEach((c) => c.setAttribute('aria-pressed', String((c.dataset.k === 'occt') === on)));
     const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps true curved surfaces and writes exact STEP. The Open CASCADE engine (22 MB) loads once, on first use.' : 'Mesh builds fast from triangles and is the default. Switch to B-rep for exact surfaces, fillets and true STEP.';
   }
 }
@@ -915,6 +916,7 @@ async function boot() {
   };
   const pickFile = (kind) => { S.asmPending = kind === 'assembly'; const f = $('#file'); f.accept = kind === 'model' ? '.stp,.step,.stl,.obj' : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
+  document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { c.onclick = () => { const sel = $('#kernel'); if (sel.value !== c.dataset.k) { sel.value = c.dataset.k; sel.dispatchEvent(new Event('change')); } }; });
   $('#addf').addEventListener('change', (e) => {
     const t = e.target.value; e.target.value = ''; if (!t) return;
     const bodies = S.result?.bodies.map((b) => b.name) || [];

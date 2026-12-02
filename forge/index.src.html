@@ -411,6 +411,15 @@ dialog.confirm ul{margin:0 0 10px;padding-left:18px}dialog.confirm li{margin:3px
 @media(max-width:899px){#layersdlg{inset:auto 0 58px 0;width:100%;max-height:56vh;border-radius:24px 24px 0 0;border-bottom:0;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}#layersdlg .chip,#layersdlg .lysw,#layersdlg .g{min-height:40px}#layersdlg .lyop input[type=range]{min-height:40px}#layersdlg .g{min-width:40px}}
 @media(min-width:900px){#legend{left:auto;right:16px}}
 @media(max-width:899px){dialog.sheet{margin:auto 0 0;width:100%;max-width:none;border-radius:24px 24px 0 0;max-height:88vh}#legend{bottom:300px;left:10px}#probe{top:100px}.extframe{height:260px}.xpkg .chip,#extdlg .chip,#p-analyze .chip,#p-analyze button.g,#p-analyze select,#p-analyze input,#p-analyze summary{min-height:40px}#p-analyze button.g{min-width:40px}}
+.kdlg{width:min(680px,94vw)}.kcards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}
+.kcard{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px;border-radius:18px;background:var(--glass2);color:var(--ink);border:1.5px solid transparent;cursor:pointer;font-family:var(--mono);transition:border-color .15s,background .15s,transform .15s}
+.kcard:hover{background:rgba(255,255,255,.09);transform:translateY(-1px)}body.light .kcard:hover{background:rgba(0,0,0,.07)}
+.kcard[aria-pressed=true]{border-color:var(--acc);background:rgba(143,240,196,.10)}body.light .kcard[aria-pressed=true]{background:rgba(11,122,88,.10)}
+.kcard .kart{align-self:stretch;display:grid;place-items:center;height:92px;border-radius:12px;background:var(--glass2);color:var(--acc)}.kcard .kart svg{width:100%;height:80px}
+.kcard .kt{font-size:15px;letter-spacing:.1em;text-transform:uppercase}.kcard .ks{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.kcard ul{margin:2px 0 0;padding-left:16px;font-size:11.5px;line-height:1.5;color:var(--dim);font-family:inherit}
+.kcard .ktag{margin-top:auto;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.kcard[aria-pressed=true] .ktag::before{content:"● ";color:var(--acc)}.kcard[aria-pressed=true] .ktag::after{content:" · in use"}
+@media(max-width:520px){.kcards{gap:8px}.kcard{padding:10px}.kcard ul{padding-left:14px;font-size:10.5px}.kcard .kart{height:64px}.kcard .kart svg{height:54px}}
 dialog.sheet::backdrop{background:rgba(5,8,10,.55)}
 dialog{background:rgba(16,22,26,.96);color:var(--ink);border:0;border-radius:24px;padding:22px 22px 18px;width:min(560px,calc(100vw - 20px));max-height:90vh;overflow:auto}
 dialog::backdrop{background:rgba(5,8,10,.55);backdrop-filter:blur(3px)}
@@ -477,19 +486,19 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 #kstate{position:absolute;right:calc(100% + 10px);bottom:6px;max-width:260px;padding:4px 10px;border-radius:999px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 #kstate:empty{display:none}
 /* Hyle icon toggle: [icon] over [disc]; green + long pill = on, grey + dot = off (shape and colour) */
-.itog{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:46px;padding:5px 0 4px;border-radius:14px;color:var(--ink);cursor:pointer}
-.itog:hover{background:var(--glass2)}
-.itog.on{color:var(--acc)}
+.itog{display:flex;flex-direction:column;align-items:center;justify-content:center;width:46px;height:40px;padding:0;border-radius:13px;color:var(--dim);cursor:pointer;border:0;
+ background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.03));box-shadow:0 3px 0 rgba(0,0,0,.45),0 5px 8px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22);transform:translateY(-2px);transition:transform .12s ease-out,box-shadow .12s ease-out,color .12s,background .12s}
+body.light .itog{background:linear-gradient(180deg,#fff,#e3e8eb);box-shadow:0 3px 0 rgba(0,0,0,.22),0 5px 8px rgba(0,0,0,.14),inset 0 1px 0 #fff}
+.itog:hover{color:var(--ink)}
 .itog .ic{pointer-events:none}
-.itog .disc{width:24px;height:24px;border-radius:50%;background:var(--off-grey);display:grid;place-items:center;transition:background .18s ease-out}
-.itog.on .disc{background:var(--on-green)}
-.itog .pill{display:block;background:#fff;border-radius:99px;width:7px;height:7px;transition:width .18s ease-out,height .18s ease-out}
-.itog.on .pill{width:16px;height:7px}
+.itog.on,.itog[aria-checked=true]{color:var(--acc);transform:translateY(1px);background:linear-gradient(180deg,rgba(0,0,0,.34),rgba(0,0,0,.14));box-shadow:inset 0 3px 6px rgba(0,0,0,.55),inset 0 -1px 0 rgba(255,255,255,.08),0 0 0 1px rgba(143,240,196,.28)}
+body.light .itog.on,body.light .itog[aria-checked=true]{background:linear-gradient(180deg,#cfd6da,#dfe5e8);box-shadow:inset 0 3px 6px rgba(0,0,0,.3),0 0 0 1px rgba(11,122,88,.35)}
+.itog:active{transform:translateY(1px)}
 .itog:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-@media(pointer:coarse){.itog{width:48px;padding:6px 0 5px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
+@media(pointer:coarse){.itog{width:48px;height:44px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
 /* other floating panels step left of the rail */
 @media(min-width:900px){#inspsec{right:84px}#legend{right:84px}#stats{right:84px}}
-@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:0}#rail .rbtn,#rail .itog{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
+@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:4px}#rail .rbtn{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
 /* phone: the rail is a slim strip at the right edge, centred; sheets cover it, the dock sits above the tab bar */
 @media(max-width:899px){
  #rail{right:6px;top:50%;width:48px;padding:4px 2px;border-radius:20px}
@@ -560,9 +569,8 @@ button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:mani
 header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px + var(--sar))}
 #rail{right:calc(12px + var(--sar))}
 /* rail order is set here so the compact "more" panel can take its items out of the column */
-#view-face{order:1}#view-chev{order:2}#fit-btn{order:3}#rsep1{order:4}#ortho{order:5}[data-gz=snap]{order:6}#edges{order:7}#rail .rwrap{order:8}#layers-btn{order:9}#theme{order:11}#kchip{order:12}#rail-more{order:99;display:none}
+#view-face{order:1}#view-chev{order:2}#fit-btn{order:3}#rsep1{order:4}#ortho{order:5}[data-gz=snap]{order:6}#edges{order:7}#rail .rwrap{order:8}#layers-btn{order:9}#kchip{order:12}#rail-more{order:99;display:none}
 .railx{display:contents}
-#theme{position:relative;margin-top:8px}#theme::before{content:"";position:absolute;top:-5px;left:10px;right:10px;height:1px;background:var(--faint);opacity:.35}
 #rail .rsep#rsep1{margin:4px 0}
 #rail>*,#rail .railx>*{flex-shrink:0} /* in a height-limited rail the buttons keep their size and the rail scrolls */
 #kstate{position:fixed;bottom:auto;right:calc(74px + var(--sar));top:50%;z-index:6}
@@ -578,8 +586,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  .railx.flyout .kchip{background:none;justify-content:center}
  .railx.flyout #kname{font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;text-transform:uppercase;line-height:1;color:var(--dim)}
  .railx.flyout .rbtn .lb{display:none!important}
- .railx.flyout #theme::before{display:none}
- #theme{margin-top:0}#theme::before{display:none}
 }
 @media(max-width:899px){
  header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
@@ -626,6 +632,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  #legend{right:calc(72px + var(--sar))}
  #stats{right:calc(72px + var(--sar))}
 }
+@media(max-width:400px){header{gap:3px}.logo{width:46px;height:27px}.hgrp.hl{padding:2px 6px;column-gap:4px}}
 </style>
 </head>
 <body>
@@ -647,6 +654,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
     </span>
     <span class="gapx"></span>
+    <button class="ib" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
     <button class="ib" id="gear" data-ic="settings" data-tip="Settings and API key" data-lbl="Settings"></button>
   </div>
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
@@ -658,7 +666,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <div class="railx" id="railx">
     <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
     <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
-    <button class="ib rbtn" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
     <button class="kchip rbtn" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
   </div>
   <span class="rsep" id="rsep1"></span>
@@ -745,7 +752,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   </div>
   <div class="dact"><button class="btn" id="sclose">Done</button></div>
 </dialog>
-<dialog id="kerneldlg" class="sheet"><h2>Geometry kernel</h2><div class="sg"><label><span class="l">Kernel</span><select id="kernel"><option value="manifold">Mesh (Manifold: fast, faceted)</option><option value="occt">B-rep (OCCT: exact surfaces, loads once)</option></select></label><p class="note" id="kernel-note"></p></div><div class="dact"><button class="btn" id="kclose">Done</button></div></dialog>
+<dialog id="kerneldlg" class="sheet kdlg"><h2>Geometry kernel</h2><div class="kcards" role="group" aria-label="Geometry kernel"><button type="button" class="kcard" data-k="manifold" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><polygon points="60,6 96,24 96,56 60,74 24,56 24,24" fill="rgba(143,240,196,.10)"/><path d="M60,6 60,40 M24,24 60,40 96,24 M60,40 60,74 M24,56 60,40 96,56 M24,24 24,56 M96,24 96,56" opacity=".8"/></g></svg></span><span class="kt">Mesh</span><span class="ks">Manifold</span><ul><li>Fast: builds from triangles</li><li>Default; small and light</li><li>Faceted curves</li></ul><span class="ktag">Everyday modelling</span></button><button type="button" class="kcard" data-k="occt" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M22,56 C22,22 98,22 98,56" fill="rgba(143,240,196,.10)"/><path d="M22,56 C22,72 98,72 98,56"/><path d="M34,38 C50,30 70,30 86,38" opacity=".55"/><path d="M60,20 C54,34 54,54 60,68" opacity=".45"/></g><circle cx="22" cy="56" r="2.6" fill="currentColor"/><circle cx="98" cy="56" r="2.6" fill="currentColor"/></svg></span><span class="kt">B-rep</span><span class="ks">Open CASCADE</span><ul><li>Exact curved surfaces</li><li>Fillets, true STEP export</li><li>Engine (22 MB) loads once</li></ul><span class="ktag">Production and hand-off</span></button></div><p class="note" id="kernel-note"></p><select id="kernel" hidden><option value="manifold">Mesh</option><option value="occt">B-rep</option></select><div class="dact"><button class="btn" id="kclose">Done</button></div></dialog>
 <dialog id="impdlg" class="sheet"><h2>Import</h2>
   <button class="opt" id="imp-model" data-ic="import" data-ic-size="20"><span>Model<small>STEP, STL or OBJ becomes a body you can cut and place.</small></span></button>
   <button class="opt" id="impasm" data-ic="circuit-board" data-ic-size="20"><span>PCB assembly<small>A STEP assembly: tag its solids as board and parts, then make keep-outs.</small></span></button>

@@ -45,7 +45,11 @@ const face = (p) => p.textContent('#vf-name');
   assert.match(await page.getAttribute('#undo', 'title'), /Nothing to undo|Undo/); assert.match(await page.getAttribute('#undo', 'title'), /Ctrl\+Z|⌘Z/);
   assert.equal(await page.isDisabled('#undo'), true);
   assert.equal((await page.textContent('#kname')).trim(), 'Mesh'); assert.match(await page.getAttribute('#kchip', 'title'), /Mesh \(Manifold\)/);
-  await page.click('#kchip'); await page.waitForSelector('#kerneldlg[open]'); await page.click('#kclose');
+  await page.click('#kchip'); await page.waitForSelector('#kerneldlg[open]');
+  { const c = await page.$$eval('#kerneldlg .kcard', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, k: e.dataset.k, on: e.getAttribute('aria-pressed'), art: !!e.querySelector('svg') }; }));
+    assert.equal(c.length, 2); assert.ok(c[0].art && c[1].art, 'each card is illustrated'); assert.ok(Math.abs(c[0].t - c[1].t) < 2 && c[1].l > c[0].l + c[0].w - 1, 'the cards sit side by side');
+    assert.deepEqual(c.map((x) => x.on), ['true', 'false'], 'Mesh is in use'); }
+  await page.click('#kclose');
   await page.click('#imp'); await page.waitForSelector('#impdlg[open]');
   assert.match(await page.textContent('#impdlg'), /STEP, STL or OBJ/); assert.ok(await page.isVisible('#impasm'), 'PCB assembly is an option inside the import sheet'); await page.click('#impclose');
   assert.equal(await page.$eval('#theme', (e) => e.getBoundingClientRect().height >= 32), true);
@@ -146,18 +150,18 @@ const face = (p) => p.textContent('#vf-name');
   assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 5); assert.ok(await page.isVisible('#addwrap'));
   const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, cx: (r.top + r.bottom) / 2, h: innerHeight, w: r.width, hh: r.height }; });
   assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the rail is a vertical strip at the right edge: ' + JSON.stringify(rail)); assert.ok(Math.abs(rail.cx - rail.h / 2) < 6, 'and centred');
-  for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'theme', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
+  for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
   assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#rail')), true, 'Snap is in the rail');
   for (const id of ['analyze', 'exp', 'imp', 'gear']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
   const order = await page.$$eval('#analyze, #exp, #imp, #gear', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['analyze', 'exp', 'imp', 'gear'], 'Analyze, Export, Import, then Settings');
 
   // toggles: the Hyle disc under its icon, role=switch, Space and Enter; the pill changes shape, not only the colour
   assert.equal(await page.getAttribute('#edges', 'role'), 'switch'); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true');
-  assert.ok(await page.$eval('#edges', (e) => e.classList.contains('itog') && !!e.querySelector('svg.ic') && !!e.querySelector('.disc .pill')), 'icon and disc');
-  const pillW = () => page.$eval('#edges .pill', (e) => Math.round(e.getBoundingClientRect().width));
+  assert.ok(await page.$eval('#edges', (e) => e.classList.contains('itog') && !!e.querySelector('svg.ic') && !e.querySelector('.disc')), 'icon on a key, no disc');
+  const pillW = () => page.$eval('#edges', (e) => Math.round(e.getBoundingClientRect().top)); // pressed keys sit lower
   const w1 = await pillW(); await page.click('#edges'); await page.waitForTimeout(260);
-  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.ok(w1 > (await pillW()) + 5, 'the pill is long when on and a dot when off'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
-  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await pillW(), w1, 'back to the long pill');
+  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.ok(w1 > (await pillW()) - 4 || (await pillW()) < w1, 'a key rises when off and sinks when on'); assert.ok((await pillW()) < w1, 'off stands higher than on'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
+  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await pillW(), w1, 'pressed again');
   await page.keyboard.press('Enter'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); await page.keyboard.press('Enter'); await page.waitForTimeout(260);
   assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a Hyle toggle that starts on');
   await page.click('[data-gz=snap]'); assert.equal(await page.evaluate(() => window.__af.S.snap), false); await page.click('[data-gz=snap]');
