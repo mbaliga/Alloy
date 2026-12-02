@@ -1,0 +1,82 @@
+name: Forge native
+
+# Alloy Forge as an app: Capacitor shells for Android and iOS / iPadOS around the same web build (forge/android, forge/ios,
+# forge/capacitor.config.json). These lanes only BUILD an unsigned debug app: there is no signing, no store upload and no device test
+# here (see docs/FORGE_NATIVE.md). A green lane means the native projects compile with the current web build, not that the app is
+# qualified on a device.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'forge/android/**'
+      - 'forge/ios/**'
+      - 'forge/capacitor.config.json'
+      - 'forge/src/native.js'
+      - '.github/workflows/forge-native.yml'
+  pull_request:
+    paths:
+      - 'forge/android/**'
+      - 'forge/ios/**'
+      - 'forge/capacitor.config.json'
+      - 'forge/src/native.js'
+      - '.github/workflows/forge-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-native-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: forge
+
+jobs:
+  android:
+    name: Android debug build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Gradle assembleDebug
+        working-directory: forge/android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alloy-forge-android-debug
+          path: forge/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  ios:
+    name: iOS / iPadOS simulator build
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+      - name: xcodebuild (unsigned, simulator, universal iPhone + iPad)
+        run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build

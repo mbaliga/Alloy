@@ -229,5 +229,7 @@ export function mountLoopPane(host) {
   function stop() { st.approval?.done && st.approval.done('rejected'); st.ac?.abort(); st.run?.cancel(); host.blip(300, 0.08); }
 
   refresh();
-  return { refresh, stop, state: st };
+  /** Prefill the goal (the Refine shortcut) and focus it. */
+  function setGoal(text) { st.form.goal = text; goal.value = text; goal.focus(); }
+  return { refresh, stop, state: st, setGoal };
 }

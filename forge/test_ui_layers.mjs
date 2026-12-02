@@ -29,7 +29,7 @@ const open = async (ctx, init) => {
   const page = await ctx.newPage(); if (init) await page.addInitScript(init);
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-tree .row', { state: 'attached', timeout: 30000 }); return page;
+  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
 // three layers from two sources: an analysis, and an extension with a points layer and a vectors layer; the spy records what the view is asked to draw
 const addLayers = (page) => page.evaluate(() => {
@@ -53,12 +53,12 @@ const KT = 'analysis:Temperature', KV = 'xyz.test.air:flow', KB = 'xyz.test.air:
 // ───── phone
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 let page = await open(phone);
-assert.match(await page.textContent('#layers-btn'), /^Layers$/, 'a Layers button, with nothing drawn yet');
+assert.equal((await page.textContent('#layers-btn .cnt')).trim(), '', 'an Overlays button, with nothing drawn yet');
 await page.tap('#layers-btn'); await page.waitForSelector('#layersdlg[open]');
 assert.match(await page.textContent('#layersbody'), /No overlay layers yet/);
 await page.tap('#layersbody [data-act=close]'); assert.equal(await page.evaluate(() => document.querySelector('#layersdlg').open), false);
 await addLayers(page);
-assert.match(await page.textContent('#layers-btn'), /Layers 3\/3/);
+assert.match(await page.textContent('#layers-btn'), /3\/3/);
 await page.tap('#layers-btn'); await page.waitForSelector('#layersdlg[open]');
 
 // grouped, labelled, with unit and range, colour paired with a word
@@ -93,7 +93,7 @@ await page.tap(`${row(KV)} [data-act=solo]`); assert.equal((await drawn(page)).l
 // vectors: arrows in the viewport, a legend, and a probe with the speed and the vector (a real tap on the canvas)
 assert.ok((await page.textContent('#legend')).includes('Air velocity') && /m\/s/.test(await page.textContent('#legend')) && /arrows/.test(await page.textContent('#legend')));
 await page.tap('#layersbody [data-act=close]');
-const spot = await page.evaluate(() => { const v = window.__af.view, r = document.querySelector('#vp canvas').getBoundingClientRect(); for (let y = r.top + 10; y < r.bottom - 10; y += 6) for (let x = r.left + 10; x < r.right - 10; x += 6) { const p = v.probe(x, y); if (p && p.vector) return { x, y, p: { label: p.label, vector: p.vector, value: p.value } }; } return null; });
+const spot = await page.evaluate(() => { const v = window.__af.view, cv = document.querySelector('#vp canvas'), r = cv.getBoundingClientRect(); for (let y = r.top + 10; y < r.bottom - 10; y += 6) for (let x = r.left + 10; x < r.right - 10; x += 6) { if (document.elementFromPoint(x, y) !== cv) continue; const p = v.probe(x, y); if (p && p.vector) return { x, y, p: { label: p.label, vector: p.vector, value: p.value } }; } return null; });
 assert.ok(spot, 'a vectors sample can be probed'); assert.equal(spot.p.label, 'Air velocity'); assert.equal(spot.p.vector.length, 3);
 assert.ok(Math.abs(Math.hypot(...spot.p.vector) - spot.p.value) < 1e-3, 'the probe value is the vector magnitude');
 await page.touchscreen.tap(spot.x, spot.y); await page.waitForSelector('#probe:not([hidden])');

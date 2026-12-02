@@ -1,0 +1,78 @@
+# Alloy Forge as an app (Android, iOS, iPadOS)
+
+Forge is a web app. The native apps are [Capacitor](https://capacitorjs.com) shells around the same `dist/` build: one codebase, bundled
+into the app, working offline. There is no second UI, no telemetry and no backend; the only network call is still the model endpoint the
+person configured. Source: `forge/capacitor.config.json`, `forge/android/`, `forge/ios/`, `forge/src/native.js`.
+
+## What the apps are
+
+| | Android | iOS and iPadOS |
+|---|---|---|
+| Project | `forge/android` (Gradle) | `forge/ios/App/App.xcodeproj` (one universal target: iPhone and iPad) |
+| Identifier | `com.asoc.alloyforge` | same |
+| Minimum | Android 7 (API 24), target API 36 | iOS 15 |
+| Orientation | any | iPhone: portrait and both landscapes; iPad: all four |
+| Web view | the system WebView (Chromium) | WKWebView (WebKit) |
+
+The identifier `com.asoc.alloyforge` was chosen by the owner. **It cannot be changed after the first store upload.** It is set in `capacitor.config.json`, `android/app/build.gradle` (namespace and application id), the Android `MainActivity` package folder, `android/app/src/main/res/values/strings.xml` and the Xcode project.
+
+## Build
+
+Needs Node 22 or newer (Capacitor 8; Capacitor 9 needs Node 24, which Forge's CI does not use yet).
+
+```bash
+cd forge
+npm ci
+npm run native:sync       # build the web app, copy it into both native projects
+npm run native:android    # sync, then open Android Studio
+npm run native:ios        # sync, then open Xcode (macOS)
+```
+
+`android/app/src/main/assets/public` and `ios/App/App/public` are copies of `dist/` and are not committed. After changing the icon,
+`npm run native:icons` regenerates every icon and splash image from `brand/icon-512.png` (a 512 px master, so the 1024 px App Store icon
+is an upscale: supply a larger master before a release).
+
+CI: `.github/workflows/forge-native.yml` builds an unsigned Android debug APK and an unsigned iOS simulator build on every change to the
+native folders. It builds; it does not run the app.
+
+## What the shell adds to the web app
+
+- **Saving files.** A phone web view has no `<a download>`. Export, the analysis report and the project file are written to the app cache and
+  handed to the system share sheet (iOS: Save to Files, AirDrop, Mail; Android: Files, Drive, Share). `src/native.js`, tested headless
+  (`test_native.mjs`) against a fake Capacitor.
+- **Status bar** follows the light / dark theme; the splash screen is dismissed when the app is ready.
+- **Safe areas, keyboard, landscape.** The phone layout (`src/viewport.js`, STYLE.md "Phones") reads the notch, the home indicator and the
+  keyboard; the iOS shell sets `contentInset: never` so the page owns the whole screen and applies the insets itself.
+- Nothing else: the same `index.html`, workers and WebAssembly as the browser.
+
+## Verified and not verified
+
+Verified here (a Linux sandbox with no Android SDK, no Xcode, no device):
+- the web layout on 7 phone screen sizes in Chromium with emulated safe areas and keyboard (`npm run test:phone-ui`), and the iPad-sized
+  touch viewport (`test_ui_ask.mjs`);
+- the native bridge logic (`test_native.mjs`);
+- the generated projects exist and carry the Alloy identifier, icons and settings.
+
+**Not verified, and the first things to try on a real device:**
+- that either native project **builds** (the CI lanes are the first test of that) and launches;
+- **WebAssembly in the web views.** The B-rep kernel is a 22 MB Open CASCADE module loaded in a Worker. WKWebView serves local files from a
+  custom scheme and may not give `.wasm` the right MIME type; Android's WebView serves them over `https://localhost`. If the kernel does not
+  load, the symptom is the header saying "kernel error" and the Manifold kernel still working;
+- **memory.** A 200-solid assembly with the preview and the B-rep kernel is heavy for an older iPhone; WebKit may kill the page;
+- **WebGPU.** The analyses use it when present and fall back to the CPU; availability in each web view depends on the OS version;
+- **iOS Safari-specific behaviour** (keyboard resize, rubber banding, pinch) was checked through CSS variables and Chromium emulation, not WebKit;
+- the share sheet on Android 14+ and the file chooser for importing STEP files;
+- a **local Alloy Runner on plain `http`**: the Android shell serves the app from `https://localhost`, so a `http://` runner address is
+  mixed content and is blocked; use an `https` runner. iOS has the App Transport Security rule for the same reason.
+
+## Before a store release (owner decisions, none made here)
+
+- Apple Developer and Google Play accounts, signing keys and the privacy forms. The apps send nothing to Alloy; they call the
+  model endpoint the person sets, so the privacy label is "data not collected by the developer" only if that stays true.
+- **Export compliance (iOS).** The app uses only the system's HTTPS. Apple asks for a declaration (`ITSAppUsesNonExemptEncryption`); it is
+  not set in `Info.plist` because it is a legal statement for the owner to make.
+- Licence: the repository root and `forge/` are PolyForm Noncommercial 1.0.0. Capacitor and its plugins are MIT (see `forge/THIRD_PARTY.md`).
+  Check that store distribution fits the licence terms you intend.
+- App Store review guidelines on AI apps (an API key entered by the user, content generated by a model) and a review account if asked.
+- Real icons: replace the 512 px source; add store screenshots.
+- Android `allowBackup` is off, so the saved project and the API key are not copied into device backups. iOS keeps them in app storage.

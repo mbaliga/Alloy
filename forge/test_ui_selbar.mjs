@@ -57,6 +57,8 @@ for (const vp of [{ width: 1280, height: 860, name: 'desktop' }, { width: 390, h
 
   // delete from the bar, undo it
   await page.click('#selbar [data-act="del"]');
+  await page.waitForSelector('dialog.confirm[open]'); assert.equal(await page.evaluate(() => document.activeElement.dataset.act), 'cancel', 'focus starts on Cancel');
+  await page.click('dialog.confirm [data-act=confirm]');
   await page.waitForFunction((n) => window.__af.S.result.bodies.length === n, n0);
   await page.keyboard.press('Control+z');
   await page.waitForFunction((n) => window.__af.S.result.bodies.length === n + 1, n0);

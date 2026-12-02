@@ -4,6 +4,7 @@ import { TYPES, fieldsFor, projectForAI } from './model.js';
 export const PROVIDERS = {
   claude: { label: 'Claude (built in)', base: '', model: '' },
   anthropic: { label: 'Anthropic', base: 'https://api.anthropic.com', model: 'claude-sonnet-5-5' },
+  alloy: { label: 'Alloy credits (access code)', base: '/api/claude', model: 'claude-sonnet-5-5' },
   openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-4.1' },
 };
 
@@ -39,8 +40,12 @@ Ops:
  {"op":"set_pcb_component","component":{"name":"battery","kind":"box","box":[x0,x1,y0,y1,z0,z1],"insert":"rear"}}   (adds or replaces a keep-out in the pcb block; numbers only)
  {"op":"set_body_material","body":"Base","material":"pla"}   (material ids: pla petg asa abs pa12 pa-gf pc al6061 fr4 copper air steel-carbon stainless-304 al7075 brass-cuzn, or a project material; null clears)
  {"op":"set_condition","list":"heat","item":{"id":"u1","target":{"pcb":"battery"},"power_W":1.5}}   (analysis setup: lists heat | mounts | loads; mount kinds contact | fixed | slider, SI units: W, N, Pa, m/s^2; also remove_condition, set_ambient {ambient:{temperature_K,airspeed_ms,gravity}}, set_limit)
+ {"op":"design_enclosure","style":"monolith|bullet|cell","clearance":1.5,"wall":2,"textureDensity":1,"power_W":2,"orient":"auto"}   (PREFERRED for "design an enclosure around my board": uses the imported PCB assembly in project.assets, orients it, tags the board and the parts that matter, generates fitted keep-outs, the shell and the cap. clearance = air gap around every part in mm; style cell adds a Voronoi pattern, textureDensity scales it; power_W = heat of the board for the thermal and airflow analyses. Every field is optional; then adjust with update_feature on the "enclosure" feature (style, wall, clearance, fastener, cap, textureDensity, textureDepth, textureGap, textureSeed) and set_pcb_component for single parts.)
  {"op":"remove_pcb_component","name":"battery"}
  {"op":"set_joint","joint":{"id":"J1","name":"clamp cross-bolt","where":[0,0,0],"axis":"+z","bolt":{"size":"M3","grade":"8.8","length_mm":16},"tightening":{"mode":"torque","method":"nut_factor","torque_Nm":0.9,"nut_factor":0.2},"mu_clamp":0.2,"thread_locker":false,"clamps":[{"body":"Shell","thickness_mm":6},{"external":"rail","material":"steel-carbon","thickness_mm":3}],"insert":"none"}}   (a bolted joint for the durability analysis; insert none | heat_set_brass | metal_sleeve | moulded_nut; also remove_joint {id}, set_duty {duty} for the duty profile)
+ANALYSIS: heat and airflow are built in. Set the conditions with ops (set_ambient {ambient:{temperature_K,airspeed_ms}}, set_condition heat items in W, set_limit {key:"xyz.mdhv.thermal-estimate:thermal-estimate:max-outer-temp",value:48}  (keys are <package id>:<analysis id>:<check id>; values in the check's unit, °C for the thermal limits max-component-temp and max-outer-temp), set_body_material), then ask Forge to run an analysis by adding "run":"thermal" or "run":"airflow" next to "ops" in the reply. Never claim an analysis ran unless you set "run"; Forge runs it after your ops apply and shows the numbers itself, so do not invent results. Ambient temperature is in kelvin (25 C = 298.15), limits in °C.
+IMPROVING A DESIGN: when project.assets holds an assembly with original_case, the board came in a case. Make the new enclosure smaller or nicer with design_enclosure (smaller clearance and wall, a style, textureDensity) and compare with original_case.envelope_mm and build.bodies sizes in your explanation. Keep every part inside with at least 0.3 mm of clearance.
+FOCUS: when selection.focus is set the request is about that one body, step or imported part. Change only that (and what it needs); leave everything else exactly as it is. If the request cannot be done within the focus, return no ops and say so.
 LOCKS: features, parameters and bodies marked "locked": true were locked by the user. Never change, remove or reorder them, and never add cuts/adds into a locked body. If the request needs that, return no ops for it and say what must be unlocked.
 If the request is a question or needs no change, return "ops":[] and answer in "explanation". If the request is ambiguous in a way that matters, make the most reasonable choice, say so in "explanation", and keep it easy to change via parameters. Never invent feature types or fields. Imported assets can only be placed/cut, not edited.`;
 }
@@ -76,7 +81,19 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
     try { return (await sample(turns, { cache: false, signal })).text; }
     catch (e) { throw new Error(e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : (e && e.message) || 'Claude request failed'); }
   }
-  if (!cfg.key) throw new Error('Add your API key in Settings first.');
+  if (!cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
+  if (cfg.provider === 'alloy') {
+    // Invite-only credits: the key stays on the server; this browser sends only the access code.
+    const r = await fetch(cfg.base || PROVIDERS.alloy.base, {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', 'x-alloy-access': cfg.key },
+      body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: 4096, system, messages }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
+    if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
+    return (j.content || []).map((c) => c.text || '').join('');
+  }
   if (cfg.provider === 'anthropic') {
     const r = await fetch((cfg.base || PROVIDERS.anthropic.base).replace(/\/$/, '') + '/v1/messages', {
       method: 'POST', signal,

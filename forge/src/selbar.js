@@ -116,8 +116,9 @@ function dupFeature(ctx, f) {
   nudge(g, OFFSET, ctx.writeDelta, ctx.ev);
   np.features.splice(i + 1, 0, g); S.sel = g.id; ctx.commit(np); ctx.blip(800);
 }
-function delFeature(ctx, f) {
+async function delFeature(ctx, f) {
   const { S } = ctx;
+  if (ctx.confirm && !(await ctx.confirm({ title: 'Delete step', dontAsk: 'delete', lose: [`"${f.name}" (${f.type}${f.body === '*' ? ', all bodies' : ', body ' + f.body}) and its settings`], note: 'Undo brings it back.' }))) return; // headless callers pass no confirm
   const np = clone(S.project); np.features = np.features.filter((x) => x.id !== f.id); S.sel = null; ctx.commit(np); ctx.blip(200, 0.08);
 }
 function dupBody(ctx, name, bres) {
@@ -130,8 +131,10 @@ function placeFor(ctx, bbox) {
   const R = ctx.S.result; const others = (R?.bodies || []).filter((b) => !b.noPlate).map((b) => b.bbox);
   return placeBeside(bbox, others, ctx.S.project.settings?.printVolume);
 }
-function delBody(ctx, name) {
+async function delBody(ctx, name) {
   const { S } = ctx;
+  const fs = bodyFeatures(S.project, name);
+  if (ctx.confirm && !(await ctx.confirm({ title: 'Delete body', dontAsk: 'delete', lose: [`Body "${name}"`, `Its ${fs.length} step${fs.length === 1 ? '' : 's'}: ${fs.slice(0, 5).map((x) => x.name).join(', ')}${fs.length > 5 ? ` and ${fs.length - 5} more` : ''}`], note: 'Undo brings it back.' }))) return;
   const np = clone(S.project);
   np.features = np.features.filter((f) => f.body !== name);
   if (np.bodies) delete np.bodies[name];

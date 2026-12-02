@@ -1,0 +1,28 @@
+{
+  "name": "Raspberry Pi Zero 2 W enclosure",
+  "pcb": {
+    "name": "Raspberry Pi Zero 2 W (official mechanical drawing, see SOURCE.md)",
+    "board": {
+      "outline": [[-32.5, -15], [32.5, -15], [32.5, 15], [-32.5, 15]],
+      "thickness": 1.6,
+      "holes": [[-29, -11.5], [29, -11.5], [-29, 11.5], [29, 11.5]],
+      "holeDiameter": 2.75
+    },
+    "components": [
+      { "name": "pcb", "kind": "box", "role": "board", "box": [-32.5, 32.5, 2, 3.6, -15, 15], "insert": "rear",
+        "cradle": { "t": 1.2, "rear": true, "downTo": 0, "zExtra": 0.5 }, "wall": { "extra": 0.6 } },
+      { "name": "mini HDMI", "kind": "box", "role": "component", "box": [-25.7, -14.5, 3.6, 6.8, -15, -8.5], "insert": "rear", "wall": { "extra": 0.4 } },
+      { "name": "USB data", "kind": "box", "role": "component", "box": [5.15, 12.65, 3.6, 6.6, -15, -9], "insert": "rear", "wall": { "extra": 0.4 } },
+      { "name": "USB power", "kind": "box", "role": "component", "box": [17.75, 25.25, 3.6, 6.6, -15, -9], "insert": "rear", "wall": { "extra": 0.4 } },
+      { "name": "GPIO header footprint", "kind": "box", "role": "component", "box": [-25.4, 25.4, 3.6, 12.1, 7.7, 12.8], "insert": "rear", "wall": { "extra": 0.4 } }
+    ],
+    "cutouts": [
+      { "name": "mini HDMI port", "shape": "box", "box": [-25.2, -15, 3.6, 7.0, -19, -13] },
+      { "name": "USB data port", "shape": "box", "box": [5.65, 12.15, 3.6, 6.8, -19, -13] },
+      { "name": "USB power port", "shape": "box", "box": [18.25, 24.75, 3.6, 6.8, -19, -13] }
+    ],
+    "supports": [{ "name": "cap screw block", "box": ["rear-6.5", "rear+5", 0, 14, -30, 30] }],
+    "keep": []
+  },
+  "enclosure": { "name": "Pi Zero 2 W enclosure", "body": "Shell", "capBody": "Cap", "style": "monolith", "wall": "1.6", "clearance": "0.3", "cap": "plug-screws", "fastener": "M2", "textureDensity": "1", "textureDepth": "0.7", "textureGap": "1.1", "textureSeed": "11" }
+}

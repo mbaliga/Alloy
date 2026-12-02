@@ -239,3 +239,13 @@ test('design loop: with kernel = occt the check step runs the B-rep scorecard, f
   assert.equal(r.rounds[1].metrics.kernel, 'occt');
   assert.ok(r.rounds[1].metrics.plastic_cm3 > 10);
 });
+
+test('pi zero 2 w sample builds valid solids and passes the scorecard', async () => {
+  const { piZeroProject } = await import('./templates/pi-zero-2w/index.js');
+  const P = piZeroProject(); const r = await S.build(P);
+  try {
+    assert.deepEqual(r.warnings, []); assert.equal(r.status[P.features[0].id].ok, true);
+    for (const n of ['Shell', 'Cap']) { const b = r.bodies.find((x) => x.name === n); assert.ok(b && b.valid && b.solids === 1, n); }
+    assert.equal(S.check(r.id).passed, true);
+  } finally { S.dispose(r.id); }
+});
