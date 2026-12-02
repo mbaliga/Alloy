@@ -1,41 +1,53 @@
-// Writes the ASoC loops (forge/loops/asoc-*.loop.json) from the step model in src/loop-library.js, so they are valid by construction.
+// Writes the ASoC loops (forge/loops/asoc-*.loop.json) and brings the base loop in line with Forge's step kinds, using the shared designer core
+// (src/loop/designer.js), so they are valid by construction.
 //   node tools/make-loops.mjs        (run again after changing a recipe here; the JSON files are what ships)
 import fs from 'node:fs';
 import base from '../loops/enclosure-design.loop.json' with { type: 'json' };
-import { definitionOf, makeNode, setDefaults, validateLoop } from '../src/loop-library.js';
+import { FORGE_KINDS, validateLoop, toDefinition, setDefaults } from '../src/loop-library.js';
 
 const BRAND = 'A System of Cells: calm and organic; a Voronoi cell skin of even density that is also the structure; rounded corners; every port clean and open; nothing decorative that does no work.';
 const DESIGNER = (extra) => 'You are the designer in an iterate-until-the-checks-pass loop. Goal: ${goal}. Direction for this attempt: ${hint}. Style brief: ${styleBrief}. '
   + 'Prefer the design_enclosure op for a board that is already imported or tagged (one op sets style, wall, clearance, texture density, heat and vents); adjust the enclosure feature or add slot cuts for details. ' + extra
   + ' Return the usual JSON object of typed ops. Fix every failed check and finding from the previous round before anything else. Never touch locked features, parameters or bodies.';
-const step = (type, id, x, y, over) => ({ id, type, name: over?.name || ({ start: 'Start', end: 'End', build: 'Build', check: 'Check', critic: 'Critic', approve: 'Approve', export: 'Apply', designer: 'Designer', review: 'Reviewer' })[type], prompt: over?.prompt, x, y });
+const step = (kind, id, x, y, over = {}) => ({ id, kind, name: over.name || FORGE_KINDS.get(kind).label, prompt: over.prompt ?? '', x, y });
 const W = (from, to, label = '', cond = '') => ({ from, to, label, cond });
 const FINISH = 'hardPassed && reviewsOk && (skipped || score >= threshold)';
+const REVIEW = (q) => 'Review the built design. ' + q + ' Goal: ${goal}. Reply with JSON only: {"score": number (0 to 10), "notes": [short, specific strings the designer can act on]}.';
 
+/** A definition from steps and wires, starting from the base loop's non-graph fields. */
 function make(file, id, name, objective, steps, wires, defaults) {
   const def = JSON.parse(JSON.stringify(base));
   def.loopId = id; def.name = name; def.objective = objective; def.semanticVersion = '1.0.0';
   def.provenance = { sourceLocation: 'alloy/forge/loops/' + file, projectRevision: 'n/a', initiatingPrincipal: 'user:local', brand: 'asoc' };
-  // nodes that are not in the base graph (reviewers) come from the factory
-  def.nodes = steps.map((s) => { const old = base.nodes.find((n) => n.nodeId === s.id); const n = old ? JSON.parse(JSON.stringify(old)) : makeNode(s.type, s.id, s.x, s.y, { name: s.name, prompt: s.prompt }); if (s.prompt && n.config) n.config.systemPrompt = s.prompt; if (s.name && n.config && !n.config.passthrough) n.config.name = s.name; return n; });
-  const out = definitionOf(def, steps, wires);
+  def.nodes = []; def.edges = []; def.gateways = [];
+  const out = toDefinition({ def, steps, wires, kinds: FORGE_KINDS });
+  // ids fixed by the kinds keep the base loop's own explanation text where it has one
   setDefaults(out, defaults);
   const v = validateLoop(out); if (!v.ok) throw new Error(file + ': ' + v.errors.join('; '));
   fs.writeFileSync(new URL('../loops/' + file, import.meta.url), JSON.stringify(out, null, 2) + '\n');
   console.log('wrote', file, v.warnings.length ? `(${v.warnings.length} warnings)` : '');
+  return out;
 }
-
-const FULL = (reviewers) => {
-  const steps = [step('start', 'start', 40, 150), step('designer', 'designer', 150, 120, { prompt: reviewers.designer }), step('build', 'build', 330, 120), step('check', 'check', 500, 120)];
+const FULL = (r) => {
+  const steps = [step('start', 'start', 40, 150), step('designer', 'designer', 150, 120, { prompt: r.designer }), step('build', 'build', 330, 120), step('check', 'check', 500, 120)];
   const wires = [W('start', 'designer'), W('designer', 'build', 'ops'), W('build', 'check')];
   let prev = 'check', x = 670;
-  for (const r of reviewers.list) { steps.push(step('review', r.id, x, 120, { name: r.name, prompt: r.prompt })); wires.push(W(prev, r.id)); prev = r.id; x += 170; }
-  steps.push(step('critic', 'critic', x, 120), step('approve', 'approve', x, 270), step('export', 'export', x - 170, 270), step('end', 'end', x - 340, 285));
+  for (const q of r.list) { steps.push(step('review', q.id, x, 120, { name: q.name, prompt: q.prompt })); wires.push(W(prev, q.id)); prev = q.id; x += 170; }
+  steps.push(step('critic', 'critic', x, 120, { prompt: base.nodes.find((n) => n.nodeId === 'critic').config.systemPrompt }), step('approve', 'approve', x, 270), step('export', 'export', x - 170, 270), step('end', 'end', x - 340, 285));
   wires.push(W(prev, 'critic'), W('critic', 'approve', 'finish', FINISH), W('critic', 'designer', 'iterate'), W('approve', 'export', 'approved', 'decision == "approved"'), W('approve', 'designer', 'rework'), W('export', 'end'));
   return { steps, wires };
 };
-const REVIEW = (q) => 'Review the built design. ' + q + ' Goal: ${goal}. Reply with JSON only: {"score": number (0 to 10), "notes": [short, specific strings the designer can act on]}.';
+const BASE_PROMPT = (id) => base.nodes.find((n) => n.nodeId === id).config.systemPrompt;
 
+// the general loop, rebuilt on the kinds so its nodes carry their capabilities too
+{
+  const steps = [step('start', 'start', 40, 150), step('designer', 'designer', 150, 120, { prompt: BASE_PROMPT('designer') }), step('build', 'build', 340, 120), step('check', 'check', 530, 120), step('critic', 'critic', 720, 120, { prompt: BASE_PROMPT('critic') }), step('approve', 'approve', 720, 270), step('export', 'export', 530, 270), step('end', 'end', 340, 285)];
+  const wires = [W('start', 'designer'), W('designer', 'build', 'ops'), W('build', 'check'), W('check', 'critic'), W('critic', 'approve', 'finish', 'hardPassed && (skipped || score >= threshold)'), W('critic', 'designer', 'iterate'), W('approve', 'export', 'approved', 'decision == "approved"'), W('approve', 'designer', 'rework'), W('export', 'end')];
+  const def = JSON.parse(JSON.stringify(base)); def.nodes = []; def.edges = []; def.gateways = [];
+  const out = toDefinition({ def, steps, wires, kinds: FORGE_KINDS }); out.budgets = base.budgets; out.provenance = base.provenance; out.objective = base.objective; out.name = 'Enclosure design';
+  const v = validateLoop(out); if (!v.ok) throw new Error('base: ' + v.errors.join('; '));
+  fs.writeFileSync(new URL('../loops/enclosure-design.loop.json', import.meta.url), JSON.stringify(out, null, 2) + '\n'); console.log('wrote enclosure-design.loop.json');
+}
 {
   const f = FULL({ designer: DESIGNER('Use style "cell": the cell texture is the skin of the enclosure (textureDensity about 1, textureDepth and textureGap left at their defaults unless a check fails), the wall at least 1.6 mm, ports open, vents folded into the cell pattern. Do not add decoration.'),
     list: [{ id: 'review', name: 'Cell reviewer', prompt: REVIEW('Judge it as a cell-structure external enclosure: is the Voronoi cell skin even and calm, are the corners rounded, are the ports clean, is the form one coherent object rather than a box with a pattern on it?') }] });

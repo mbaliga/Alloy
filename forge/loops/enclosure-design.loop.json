@@ -80,7 +80,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Start marker.",
+      "explanation": "Where every run begins.",
       "config": {
         "name": "Start",
         "passthrough": true
@@ -99,7 +99,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-designer"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_propose"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -124,7 +126,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Proposes typed ops against the current project, addressing the last round's findings.",
+      "explanation": "The model proposes typed ops for the open project. It reads the failed checks and the notes from the last round.",
       "config": {
         "name": "Designer",
         "role": "designer",
@@ -144,7 +146,10 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-build"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_apply",
+        "fb.forge.kernel_build"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -169,10 +174,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Applies the proposed ops through applyOps (validated, locks enforced) and builds the result with the kernel.",
+      "explanation": "Applies the ops (validated, locks enforced) and builds the result with the kernel.",
       "config": {
         "name": "Build",
-        "role": "builder"
+        "role": "build"
       },
       "presentation": {
         "x": 340,
@@ -188,7 +193,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-check"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.check_run"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -215,10 +222,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Deterministic hard checks: failing features, body/reference interference, minimum wall thickness, fit in the print volume.",
+      "explanation": "The hard checks: failing features, interference, minimum wall, fit, and the analysis checks you added.",
       "config": {
         "name": "Check",
-        "role": "checker"
+        "role": "check"
       },
       "presentation": {
         "x": 530,
@@ -234,7 +241,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-critic"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_propose"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -259,7 +268,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Optional: scores the design 0-10 against the style brief. Skipped when there is no brief or a hard check failed.",
+      "explanation": "Optional: scores the design 0-10 against the style brief.",
       "config": {
         "name": "Critic",
         "role": "critic",
@@ -304,10 +313,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "A person approves the design before it is applied to the project.",
+      "explanation": "A person approves before the result is applied.",
       "config": {
         "name": "Approve",
-        "role": "approver"
+        "role": "approve"
       },
       "presentation": {
         "x": 720,
@@ -323,7 +332,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-export"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_apply"
+      ],
       "authorityClass": "MODIFY_DRAFT",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -340,7 +351,7 @@
       "idempotencyMode": "IDEMPOTENT_WITH_KEY",
       "compensation": {
         "compensable": true,
-        "compensationDescription": "Undo in the editor restores the previous project."
+        "compensationDescription": "Undo in the host restores the previous state."
       },
       "verificationRequirements": {
         "requiredForSuccess": false,
@@ -349,15 +360,15 @@
       "sideEffectClass": "REVERSIBLE_LOCAL",
       "onFailureTerminalState": "FAILED_SAFE",
       "explanation": "Applies the approved design to the project as one undoable change.",
-      "idempotencyKeyStrategy": "loopRunId+nodeId",
       "config": {
-        "name": "Export",
+        "name": "Apply",
         "role": "exporter"
       },
       "presentation": {
         "x": 530,
         "y": 270
-      }
+      },
+      "idempotencyKeyStrategy": "loopRunId+nodeId"
     },
     {
       "nodeId": "end",
@@ -393,7 +404,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "End marker.",
+      "explanation": "Where a finished run stops.",
       "config": {
         "name": "End",
         "passthrough": true
@@ -438,28 +449,28 @@
       "fromNodeId": "critic",
       "toNodeId": "approve",
       "label": "finish",
-      "gatewayId": "g-quality"
+      "gatewayId": "g-critic"
     },
     {
       "edgeId": "e6",
       "fromNodeId": "critic",
       "toNodeId": "designer",
       "label": "iterate",
-      "gatewayId": "g-quality"
+      "gatewayId": "g-critic"
     },
     {
       "edgeId": "e7",
       "fromNodeId": "approve",
       "toNodeId": "export",
       "label": "approved",
-      "gatewayId": "g-approval"
+      "gatewayId": "g-approve"
     },
     {
       "edgeId": "e8",
       "fromNodeId": "approve",
       "toNodeId": "designer",
       "label": "rework",
-      "gatewayId": "g-approval"
+      "gatewayId": "g-approve"
     },
     {
       "edgeId": "e9",
@@ -471,7 +482,7 @@
   ],
   "gateways": [
     {
-      "gatewayId": "g-quality",
+      "gatewayId": "g-critic",
       "exhaustive": false,
       "outcomes": [
         {
@@ -489,7 +500,7 @@
       }
     },
     {
-      "gatewayId": "g-approval",
+      "gatewayId": "g-approve",
       "exhaustive": false,
       "outcomes": [
         {

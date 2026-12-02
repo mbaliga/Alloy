@@ -1,5 +1,6 @@
 {
   "loopId": "asoc.rugged",
+  "name": "Rugged cell enclosure",
   "semanticVersion": "1.0.0",
   "objective": "A tough cell-structure enclosure: thick walls, bosses and ribs, a shallow cell skin, and a strength reviewer.",
   "documentationRef": null,
@@ -87,7 +88,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Start marker.",
+      "explanation": "Where every run begins.",
       "config": {
         "name": "Start",
         "passthrough": true
@@ -106,7 +107,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-designer"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_propose"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -131,7 +134,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Proposes typed ops against the current project, addressing the last round's findings.",
+      "explanation": "The model proposes typed ops for the open project. It reads the failed checks and the notes from the last round.",
       "config": {
         "name": "Designer",
         "role": "designer",
@@ -151,7 +154,10 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-build"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_apply",
+        "fb.forge.kernel_build"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -176,10 +182,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Applies the proposed ops through applyOps (validated, locks enforced) and builds the result with the kernel.",
+      "explanation": "Applies the ops (validated, locks enforced) and builds the result with the kernel.",
       "config": {
         "name": "Build",
-        "role": "builder"
+        "role": "build"
       },
       "presentation": {
         "x": 330,
@@ -195,7 +201,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-check"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.check_run"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -222,10 +230,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Deterministic hard checks: failing features, body/reference interference, minimum wall thickness, fit in the print volume.",
+      "explanation": "The hard checks: failing features, interference, minimum wall, fit, and the analysis checks you added.",
       "config": {
         "name": "Check",
-        "role": "checker"
+        "role": "check"
       },
       "presentation": {
         "x": 500,
@@ -241,7 +249,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-review"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_propose"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -270,7 +280,8 @@
       "config": {
         "name": "Strength reviewer",
         "role": "reviewer",
-        "systemPrompt": "Review the built design. Would it survive a drop onto a hard floor? Look at the thinnest walls, the unsupported spans and the fastener bosses. Goal: ${goal}. Reply with JSON only: {\"score\": number (0 to 10), \"notes\": [short, specific strings the designer can act on]}."
+        "systemPrompt": "Review the built design. Would it survive a drop onto a hard floor? Look at the thinnest walls, the unsupported spans and the fastener bosses. Goal: ${goal}. Reply with JSON only: {\"score\": number (0 to 10), \"notes\": [short, specific strings the designer can act on]}.",
+        "optional": true
       },
       "presentation": {
         "x": 670,
@@ -286,7 +297,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-critic"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_propose"
+      ],
       "authorityClass": "PROPOSE",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -311,7 +324,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "Optional: scores the design 0-10 against the style brief. Skipped when there is no brief or a hard check failed.",
+      "explanation": "Optional: scores the design 0-10 against the style brief.",
       "config": {
         "name": "Critic",
         "role": "critic",
@@ -356,10 +369,10 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "A person approves the design before it is applied to the project.",
+      "explanation": "A person approves before the result is applied.",
       "config": {
         "name": "Approve",
-        "role": "approver"
+        "role": "approve"
       },
       "presentation": {
         "x": 840,
@@ -375,7 +388,9 @@
         "kind": "TYPED_SLOT",
         "slotId": "forge-export"
       },
-      "requestedCapabilities": [],
+      "requestedCapabilities": [
+        "fb.forge.ops_apply"
+      ],
       "authorityClass": "MODIFY_DRAFT",
       "preferredExecutionTargets": [],
       "permittedExecutionTargets": [
@@ -392,7 +407,7 @@
       "idempotencyMode": "IDEMPOTENT_WITH_KEY",
       "compensation": {
         "compensable": true,
-        "compensationDescription": "Undo in the editor restores the previous project."
+        "compensationDescription": "Undo in the host restores the previous state."
       },
       "verificationRequirements": {
         "requiredForSuccess": false,
@@ -401,7 +416,6 @@
       "sideEffectClass": "REVERSIBLE_LOCAL",
       "onFailureTerminalState": "FAILED_SAFE",
       "explanation": "Applies the approved design to the project as one undoable change.",
-      "idempotencyKeyStrategy": "loopRunId+nodeId",
       "config": {
         "name": "Apply",
         "role": "exporter"
@@ -409,7 +423,8 @@
       "presentation": {
         "x": 670,
         "y": 270
-      }
+      },
+      "idempotencyKeyStrategy": "loopRunId+nodeId"
     },
     {
       "nodeId": "end",
@@ -445,7 +460,7 @@
       },
       "sideEffectClass": "NONE",
       "onFailureTerminalState": "FAILED_SAFE",
-      "explanation": "End marker.",
+      "explanation": "Where a finished run stops.",
       "config": {
         "name": "End",
         "passthrough": true
@@ -638,6 +653,5 @@
   },
   "licenseRef": {
     "licenseFileRef": "../../LICENSE"
-  },
-  "name": "Rugged cell enclosure"
+  }
 }

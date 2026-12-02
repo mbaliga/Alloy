@@ -4,6 +4,8 @@ A **loop** is a design process Forge can run on the open project: a model propos
 checks verify, reviewers and a critic say what they think, a person approves, and the result is applied as one undoable change. The model
 never edits geometry directly; locks hold. A loop is a LoopDefinition v2 (the vendored engine in `forge/src/loop/` runs it).
 
+**One core, shared.** The designer itself (drafts and edits with undo, validation, the library, the loop file format, the compatibility check) is `designer.js`, `library.js` and `compat.js` in `Shared-Libraries-asoc` `web/loop-engine`, vendored here with the rest of the engine (see its `DESIGNER.md`). `forge/src/loop-library.js` is only Forge's part: its step kinds, its profile (what it can run) and the loops it ships. Another app's designer edits the same loops the same way; only the screens differ.
+
 The Loop pane has four views: **Run** (the form and the trace), **Library** (a table of every loop: where it is from, its steps, how often it
 has run, the last result), **History** (every run, newest first, with a "Run again") and **Canvas** (design a loop).
 
@@ -36,6 +38,10 @@ rules, and a loop that does not validate cannot be saved. The canvas cannot make
 
 The ASoC style brief and prompts are the author's reading of "cell structure" from the enclosure generator's `cell` style; edit them on the canvas
 (duplicate first: shipped loops are read-only).
+
+## Loops from other apps, and what Forge can run
+
+A loop file is the same format in every app, so a loop made elsewhere imports here. Whether it runs here is a separate question, answered per step by the shared compatibility check against Forge's profile: the Library table's **Fits** column shows it (*Fits*, *Needs a model*, *Fits, without some steps*, *Needs a provider*, *Not for this app*), and the canvas marks the steps that cannot run (`✕`) or would be left out (`–`) with the reason and the remedy. A loop asks for capability IDs, never for MCP servers; Forge's profile lists its own (`fb.forge.*`) and whatever connected providers declare they provide. Forge has no MCP client yet, so today its profile has none. A loop that uses another app's steps imports but shows *Not for this app*; a missing reviewer is skipped (reviewers are optional); the critic and the approval decide where the loop goes, so they never are.
 
 ## Import and export
 

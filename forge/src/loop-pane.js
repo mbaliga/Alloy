@@ -5,7 +5,7 @@
 import { LOOP_DEFINITION, runDesignLoop, runVariants, lockedIntact, DEFAULT_THRESHOLD } from './design-loop.js';
 import { featureLocked } from './model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
-import { nameOf, defaultsOf, stepsOf, exportLoops, draftFrom } from './loop-library.js';
+import { nameOf, defaultsOf, openDraft, exportLoops, FORGE_KINDS, fitsForge, OUTCOME_LABEL, withoutUnavailable } from './loop-library.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}, ...kids) => {
@@ -63,6 +63,7 @@ export function mountLoopPane(host) {
   const lib = host.library;
   let selId = 'forge.enclosure-design';
   const selDef = () => (lib && lib.get(selId)) || LOOP_DEFINITION;
+  const profileOpts = () => ({ models: !host.noModel(host.getCfg()) });
 
   const tipBtn = (text) => { const tip = h('div', { class: 'tip', hidden: true }, text); return [h('button', { class: 'i', type: 'button', title: text, onclick: (e) => { e.preventDefault(); tip.hidden = !tip.hidden; } }, 'i'), tip]; };
   const num = (k, label, opt = {}) => h('label', { class: 'lf' }, h('span', {}, label), h('input', { type: 'number', min: opt.min ?? 0, step: opt.step ?? 'any', value: st.form[k], placeholder: opt.ph || '', oninput: (e) => { const v = e.target.value; st.form[k] = v === '' ? '' : Number(v); } }));
@@ -93,6 +94,13 @@ export function mountLoopPane(host) {
     h('div', { class: 'lbtns' }, runBtn, stopBtn), meters, status, approvalBox, trace, vbox, after,
   );
 
+  /** The loop that will run: the picked one, with optional steps this app lacks left out. Throws (with the reason) when it cannot run here. */
+  function runnable() {
+    const def = selDef(), fit = fitsForge(def, profileOpts());
+    if (fit.outcome === 'UNSUPPORTED' || fit.outcome === 'BLOCKED') throw new Error(`"${nameOf(def)}" cannot run in Forge: ${fit.findings[0].requirement} (${fit.findings[0].observed}). ${fit.findings[0].remediation}.`);
+    if (fit.outcome === 'DEGRADED') { host.say(`Running "${nameOf(def)}" without ${fit.findings.filter((f) => f.degraded).map((f) => f.requirement.split('(').pop().replace(')', '')).join(', ')}: this app does not have ${fit.findings.length === 1 ? 'it' : 'them'}.`); return withoutUnavailable(def, fit); }
+    return def;
+  }
   function record(o) { if (lib) lib.record({ loopId: selId, goal: st.form.goal.trim() || '(default goal)', ...o }); renderHistory(); renderLibrary(); }
   function lockCount() {
     const P = host.getProject();
@@ -149,11 +157,11 @@ export function mountLoopPane(host) {
     });
   }
 
-  function common() {
+  function common(def) {
     const f = st.form;
     const prices = f.inPerM !== '' || f.outPerM !== '' ? { inPerM: Number(f.inPerM) || 0, outPerM: Number(f.outPerM) || 0 } : null;
     return {
-      definition: selDef(), project: host.getProject(), cfg: host.getCfg(), wasm: host.getWasm(), occt: host.getOcct ? host.getOcct() : null, ext: host.getExt ? host.getExt() : null, goal: f.goal.trim() || 'Improve this enclosure so it passes every check.', styleBrief: f.styleBrief,
+      definition: def, project: host.getProject(), cfg: host.getCfg(), wasm: host.getWasm(), occt: host.getOcct ? host.getOcct() : null, ext: host.getExt ? host.getExt() : null, goal: f.goal.trim() || 'Improve this enclosure so it passes every check.', styleBrief: f.styleBrief,
       threshold: f.threshold === '' ? DEFAULT_THRESHOLD : f.threshold, maxRounds: f.maxRounds || 4, maxTokens: f.maxTokens || undefined, maxCost: f.maxCost === '' ? undefined : f.maxCost, prices, minWall: f.minWall === '' || f.minWall == null ? undefined : f.minWall,
     };
   }
@@ -161,10 +169,11 @@ export function mountLoopPane(host) {
   async function start() {
     if (st.running) return;
     if (host.noModel(host.getCfg())) { host.say('The loop needs a model: pick one in Settings (a key, a local server or the device model), then run it.'); host.openSettings(); return; }
+    let def; try { def = runnable(); } catch (e) { host.say('✕ ' + e.message); return; }
     Object.assign(st, { running: true, rounds: [], progress: null, state: 'RUNNING', reason: '', variants: null, result: null, applied: false, ac: new AbortController() });
     vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660);
     const base = host.getProject();
-    const o = { ...common(), signal: st.ac.signal };
+    const o = { ...common(def), signal: st.ac.signal };
     try {
       if ((st.form.n || 1) > 1) await runMany(o, base);
       else await runOne(o, base);
@@ -264,21 +273,22 @@ export function mountLoopPane(host) {
     if (!lib) return; libView.textContent = '';
     const fileIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const r = lib.importText(await f.text()); renderLibrary(); host.say(r.loops.length ? `Imported ${r.loops.length} loop${r.loops.length === 1 ? '' : 's'}${r.rejected.length ? `; ${r.rejected.length} could not be used: ${r.rejected[0].errors[0]}` : ''}.` : `Nothing imported: ${r.rejected[0] ? r.rejected[0].errors[0] : 'the file has no loops'}.`); host.blip(r.loops.length ? 900 : 200, 0.1); } });
     const mine = lib.list().filter((x) => x.source !== 'built-in');
-    libView.append(h('div', { class: 'lbtns' }, small('New loop', () => { openCanvas(draftFrom(lib.get('asoc.quick-pass') || LOOP_DEFINITION, 'New loop')); }, { tip: 'Start a loop on the canvas' }), small('Import…', () => fileIn.click(), { tip: 'Import a loop file (.json), one loop or several' }), small('Export yours', () => host.download(new Blob([exportLoops(mine.map((x) => x.def))], { type: 'application/json' }), 'alloy-loops.json'), { disabled: !mine.length, tip: 'Download the loops you made or imported' }), fileIn));
+    libView.append(h('div', { class: 'lbtns' }, small('New loop', () => { openCanvas(lib.draft('asoc.quick-pass', 'New loop')); }, { tip: 'Start a loop on the canvas' }), small('Import…', () => fileIn.click(), { tip: 'Import a loop file (.json), one loop or several' }), small('Export yours', () => host.download(new Blob([exportLoops(mine.map((x) => x.def))], { type: 'application/json' }), 'alloy-loops.json'), { disabled: !mine.length, tip: 'Download the loops you made or imported' }), fileIn));
     const rows = lib.list().map(({ def, source, stats }) => {
-      const steps = stepsOf(def).steps.filter((s) => !['start', 'end'].includes(s.type)).length;
+      const steps = openDraft(def, FORGE_KINDS).steps.filter((s) => !['start', 'end'].includes(s.kind)).length, fit = fitsForge(def, profileOpts());
       const last = stats.last;
       return h('tr', { 'data-loop': def.loopId, class: def.loopId === selId ? 'cur' : '' },
         h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', {}, def.objective ? String(def.objective).slice(0, 110) : '')),
         h('td', { 'data-l': 'From' }, h('span', { class: 'src ' + source }, source)),
         h('td', { 'data-l': 'Steps' }, String(steps)),
+        h('td', { 'data-l': 'Fits', title: fit.findings.map((f) => `${f.requirement}: ${f.observed}`).join('\n') || 'Everything this loop uses is in this app' }, h('span', { class: 'fit ' + (fit.runnable ? 'good' : 'warn') }, OUTCOME_LABEL[fit.outcome])),
         h('td', { 'data-l': 'Runs' }, stats.runs ? `${stats.runs} · ${stats.ok} done` : h('span', { class: 'faint' }, 'not run yet')),
         h('td', { 'data-l': 'Last' }, last ? h('span', { class: last.ok ? 'good' : 'warn' }, `${last.ok ? '✓' : '✕'} ${when(last.at)}`) : h('span', { class: 'faint' }, '—')),
-        h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { tip: 'Use this loop on the Run tab' }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
+        h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { disabled: !fit.runnable, tip: fit.runnable ? 'Use this loop on the Run tab' : `This loop cannot run here: ${fit.findings[0] ? fit.findings[0].requirement + ' — ' + fit.findings[0].remediation : OUTCOME_LABEL[fit.outcome]}` }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
           small('Export', () => host.download(new Blob([exportLoops([def])], { type: 'application/json' }), `${def.loopId}.loop.json`), { tip: 'Download this loop as a file' }),
           source === 'built-in' ? null : small('Delete', () => { lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
     });
-    libView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['Loop', 'From', 'Steps', 'Runs', 'Last run', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+    libView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['Loop', 'From', 'Steps', 'Fits', 'Runs', 'Last run', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
   }
   function renderHistory() {
     if (!lib) return; histView.textContent = '';
@@ -292,7 +302,7 @@ export function mountLoopPane(host) {
         h('td', { class: 'acts' }, def ? small('Run again', () => { choose(e.loopId); st.form.goal = e.goal === '(default goal)' ? st.form.goal : e.goal; goal.value = st.form.goal; }) : null));
     }))));
   }
-  const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, say: host.say, blip: host.blip, onSaved: () => { renderLibrary(); }, onRun: (id) => choose(id) }) : null;
+  const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: () => { renderLibrary(); }, onRun: (id) => choose(id) }) : null;
   function openCanvas(def) { if (!canvas) return; canvas.open(def); show('canvas'); }
   if (lib) choose(selId, { go: false });
   renderLibrary(); renderHistory();

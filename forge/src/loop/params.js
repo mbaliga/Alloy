@@ -1,4 +1,4 @@
-// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ 7a6ea4bf461aef0a94b812e550349755dd967d18. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
+// Vendored from mbaliga/Shared-Libraries-asoc web/loop-engine @ cbad32a7772dd3cacb2a1900606dc3812d84d006. Do not edit here: change the engine there and re-run tools/vendor-loop-engine.mjs.
 /* `${key}` placeholder substitution for a parameterized run — port of Kotlin LoopParams.
    Param specs come from scanning the definition's objective plus every node's `config.systemPrompt`. A run refuses
    to start when a key has no value (never a silent empty substitution). */

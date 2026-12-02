@@ -43,6 +43,7 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
   assert.ok(rows.length >= 6, 'the library lists the shipped loops'); assert.ok(rows.every((r) => r[2] === 'built-in' && r[3]), 'all built-in and not run yet');
   assert.ok(rows.some((r) => r[1] === 'Cell-structure external enclosure'), 'the ASoC cell enclosure loop is there');
   for (const id of ['asoc.cell-compact', 'asoc.cooling-first', 'asoc.rugged', 'asoc.quick-pass']) assert.ok(rows.some((r) => r[0] === id), id);
+  const fits = await page.$$eval('#lv-lib tr[data-loop] td[data-l=Fits]', (c) => c.map((x) => x.textContent)); assert.ok(fits.length >= 6 && fits.every((t) => t === 'Fits'), 'every shipped loop fits this app: ' + fits);
   // ── pick it for the Run tab: brand defaults and its graph
   await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("Run")'); await page.waitForSelector('#lv-run:not([hidden])');
   assert.equal(await page.textContent('#lv-run .lcur-name'), 'Cell-structure external enclosure');
@@ -57,6 +58,8 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
   // add a second reviewer, wire it, change a wire's test, rename, save
   const before = (await page.$$('#lv-canvas .lc-node')).length;
   await page.click('#lv-canvas .lc-bar button:has-text("+ Reviewer")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before + 1);
+  await page.click('#lv-canvas .lc-bar button:has-text("Undo")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before, 'undo takes the reviewer away'); await page.click('#lv-canvas .lc-bar button:has-text("Redo")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before + 1, 'redo brings it back');
+  await page.evaluate(() => { const g = document.querySelector('#lv-canvas [data-step=review2]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
   await page.waitForSelector('#lv-canvas .lc-side textarea'); await page.fill('#lv-canvas .lc-side input', 'Brand reviewer'); await page.fill('#lv-canvas .lc-side textarea', 'Is it on brand for ${goal}? Reply JSON only {"score":n,"notes":[]}.');
   await page.click('#lv-canvas [data-step=review] >> nth=0').catch(() => {});
   // wire: review (cell reviewer) -> review2 (new): select the old reviewer, Connect, pick the new one
