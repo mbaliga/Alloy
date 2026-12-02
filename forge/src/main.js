@@ -896,7 +896,8 @@ function addNote(text, tip) {
   const box = $('#reply'); if (!text || box.hidden) return;
   const line = h('div', { class: 'txt note', 'data-note': 'compact' }, text);
   if (tip) { const [ib, it] = tipToggle(tip); line.append(' ', ib, it); }
-  const first = box.querySelector('.txt'); if (first && first.nextSibling) box.insertBefore(line, first.nextSibling); else box.append(line);
+  const top = box.querySelector('.rc-top') || box.querySelector('.txt'); // the reply card (src/reply-card.js) keeps its summary in .rc-top: the note goes right under it
+  if (top && top.parentNode === box && top.nextSibling) box.insertBefore(line, top.nextSibling); else box.append(line);
 }
 function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
 /**

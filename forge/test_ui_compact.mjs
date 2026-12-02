@@ -23,7 +23,7 @@ const state = (page) => page.evaluate(async () => {
   const bodies = (A.S.result?.bodies || []).filter((b) => b.name === 'Shell' || b.name === 'Cap');
   const mn = [0, 1, 2].map((i) => Math.min(...bodies.map((b) => b.bbox.min[i]))), mx = [0, 1, 2].map((i) => Math.max(...bodies.map((b) => b.bbox.max[i])));
   const chk = A.S.result && typeof A.S.result.check === 'function' ? await A.S.result.check({}) : null;
-  return { level: f && f.spec && f.spec.compact ? f.spec.compact.level : null, floor: f && f.spec && f.spec.compact ? f.spec.compact.floor_cm3 : null, env: mx.map((v, i) => v - mn[i]), passed: chk && chk.passed, ctrl: chk && (chk.checks || []).filter((c) => !c.pass).map((c) => c.label), style: f && f.style, wall: f && +f.wall, clearance: f && +f.clearance, reply: document.querySelector('#reply')?.innerText || '', notes: [...document.querySelectorAll('#reply [data-note=compact]')].map((n) => n.innerText), undo: A.S.undo.length };
+  return { level: f && f.spec && f.spec.compact ? f.spec.compact.level : null, floor: f && f.spec && f.spec.compact ? f.spec.compact.floor_cm3 : null, env: mx.map((v, i) => v - mn[i]), passed: chk && chk.passed, ctrl: chk && (chk.checks || []).filter((c) => !c.pass).map((c) => c.label), style: f && f.style, wall: f && +f.wall, clearance: f && +f.clearance, reply: document.querySelector('#reply')?.textContent || '', notes: [...document.querySelectorAll('#reply [data-note=compact]')].map((n) => n.innerText), undo: A.S.undo.length };
 });
 const cm3 = (e) => e[0] * e[1] * e[2] / 1000;
 async function ask(page, text, want) {
@@ -44,17 +44,17 @@ async function visit(vp, touch) {
   assert.ok(cm3(s.env) <= s.floor * 1.05, `${T}: envelope ${s.env.map((v) => v.toFixed(1))} = ${cm3(s.env).toFixed(1)} cm3 vs the floor ${s.floor}`);
   assert.ok(cm3(s.env) < 30, T + ': the old compact preset was 40 cm3, this is ' + cm3(s.env).toFixed(1));
   assert.equal(s.clearance, 0.2, T + ': the 0.2 mm clearance is not raised'); assert.equal(s.wall, 1.2);
-  assert.match(s.reply, /Designing a fitted enclosure \(super compact/); assert.doesNotMatch(s.reply, /clearance raised/);
+  assert.match(s.reply, /Designing a fitted enclosure\.[\s\S]*super compact/i); assert.doesNotMatch(s.reply, /clearance raised/);
   assert.match(s.notes[0], /^Envelope \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm \(\d+\.\d cm3\); the smallest this board allows is about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface
   const tipHidden = await page.evaluate(() => { const t = document.querySelector('#reply [data-note=compact] .tip'); return t ? t.hidden : null; }); assert.equal(tipHidden, true, T + ': the limits are behind an i tip');
   await page.click('#reply [data-note=compact] button.i'); assert.match(await page.innerText('#reply [data-note=compact] .tip'), /length is the parts .*walls are 1\.2 mm/);
-  assert.ok(await page.isVisible('#reply .nextstrip'), T + ': Undo and the next steps are still there'); assert.ok(await page.isVisible('#reply .log .lnk'));
+  assert.ok(await page.isVisible('#reply .nextstrip'), T + ': Undo and the next steps are still there'); assert.ok(await page.isVisible('#reply button.lnk'));
   // no horizontal scroll, the reply stays in the view
   const sc = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, c: document.documentElement.clientWidth, r: document.querySelector('#reply').getBoundingClientRect().right })); assert.ok(sc.w <= sc.c + 1 && sc.r <= sc.c + 1, T + ': no horizontal scroll ' + JSON.stringify(sc));
   // 2. "even smaller" at the floor: no new design, the numbers
   const undo0 = s.undo;
-  await ask(page, 'even smaller', () => /Already at the smallest this board allows/.test(document.querySelector('#reply')?.innerText || ''));
+  await ask(page, 'even smaller', () => /Already at the smallest this board allows/.test(document.querySelector('#reply')?.textContent || ''));
   s = await state(page); assert.equal(s.undo, undo0, T + ': nothing was designed'); assert.equal(s.level, 2); assert.match(s.reply, /Already at the smallest this board allows: [\d.]+ x [\d.]+ x [\d.]+ mm \(\d+\.\d cm3\)/);
   // 3. one step back, then the same level by another wording that used to find nothing to do
   await ask(page, 'less compact', () => window.__af.S.project.features.find((x) => x.type === 'enclosure')?.spec?.compact?.level === 1 && document.querySelector('#reply [data-note=compact]'));
@@ -66,7 +66,7 @@ async function visit(vp, touch) {
   await ask(page, 'tapered compact enclosure', () => window.__af.S.project.features.find((x) => x.type === 'enclosure')?.style === 'bullet' && document.querySelector('#reply [data-note=compact]'));
   s = await state(page); assert.equal(s.passed, true, T + ': ' + JSON.stringify(s.ctrl)); assert.match(s.reply, /snout adds/);
   // 5. undo takes the design back in one step (the guard replaces, it does not stack)
-  await page.click('#reply .log .lnk'); s = await state(page); assert.equal(s.style, 'monolith', T + ': one Undo is one request');
+  await page.click('#reply button.lnk'); s = await state(page); assert.equal(s.style, 'monolith', T + ': one Undo is one request');
   await ctx.close();
 }
 await visit({ width: 1280, height: 800 }, false);

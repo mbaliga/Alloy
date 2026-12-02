@@ -29,15 +29,15 @@ assert.equal(await page.evaluate(() => window.__af.S.cfg.key), '', 'no model is 
 
 const send = async (text) => { await page.fill('#ask', text); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send'); };
 const built = (n = 1) => page.waitForFunction((n) => window.__af.S.result && window.__af.S.result.bodies.length >= 2 && window.__af.S.result.status && Object.values(window.__af.S.result.status).every((s) => s.ok !== undefined), n, { timeout: 120000 });
-const reply = () => page.evaluate(() => document.querySelector('#reply').innerText);
-const waitReply = (re, t = 120000) => page.waitForFunction((src) => new RegExp(src, 'i').test(document.querySelector('#reply').innerText), re.source, { timeout: t });
+const reply = () => page.evaluate(() => document.querySelector('#reply').textContent);
+const waitReply = (re, t = 120000) => page.waitForFunction((src) => new RegExp(src, 'i').test(document.querySelector('#reply').textContent), re.source, { timeout: t });
 const proj = () => page.evaluate(() => { const P = window.__af.S.project; return { pcb: P.pcb, feats: P.features.map((f) => ({ id: f.id, name: f.name, type: f.type, pos: f.pos, patN: f.patN, body: f.body })), wall: P.features.find((f) => f.type === 'enclosure')?.wall }; });
 const vol = () => page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').volume);
-const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').innerText.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForTimeout(400); };
+const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForTimeout(400); };
 
 // ───── design an enclosure by rules (no model), then point
 await send('compact enclosure'); await built();
-await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').innerText), null, { timeout: 60000 });
+await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
 let P0 = await proj();
 assert.equal(P0.pcb.cutouts.filter((c) => /^port:/.test(c.name)).length, 3, 'three connector openings');
 assert.equal(P0.pcb.portOverrides, undefined, 'no overrides before anyone asks');
@@ -71,7 +71,7 @@ assert.equal(await page.isVisible('#reply button.lnk'), true, 'an Undo link');
 await page.fill('#ask', 'make the opening 1 mm wider'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
 await waitReply(/0\.8 -> 1\.8 mm/); await settled();
 // undo goes back one step
-await page.click('#reply button.lnk'); await page.waitForFunction(() => document.querySelector('#reply').innerText.includes('Undone')); 
+await page.click('#reply button.lnk'); await page.waitForFunction(() => document.querySelector('#reply').textContent.includes('Undone')); 
 assert.deepEqual((await proj()).pcb.portOverrides, { USB_DATA: { pad: 0.8 } });
 // move up: the opening moves, and we are told the connector did not
 await page.click('#pf-acts .pact:has-text("move up")'); await waitReply(/Moved the opening for USB data connector 1 mm up/); await settled();
