@@ -6,7 +6,7 @@ import { TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_D
 import { build } from './kernel.js';
 import { createView } from './view.js';
 import { icon } from './icons.js';
-import { mountChrome, buildToggles, setTip, setIcon, closePops } from './chrome.js';
+import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop } from './chrome.js';
 import { createLayersPanel } from './layers-panel.js';
 import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
@@ -24,6 +24,8 @@ import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
+import { mountOffline } from './offline.js';
+import { NEEDS_FILE, isFetchFailure, kernelNote } from './offline-msg.js';
 import { localPlan } from './local-prompt.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
@@ -75,7 +77,7 @@ const S = {
   card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
-let viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
+let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
@@ -265,7 +267,8 @@ async function openAnalysis(kind, { run = false } = {}) {
     if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
     extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
-  } catch (e) { const msg = String(e.message || e); say(/NetworkError|Failed to fetch|Load failed|fetch/i.test(msg) ? `✕ Could not load the ${label} analysis (${msg}). Check the connection and try again; if this is a preview link, open it signed in.` : '✕ ' + msg); }
+    else if (run && kernelNote(S)) say('✕ ' + kernelNote(S));
+  } catch (e) { say('✕ ' + (isFetchFailure(e) ? NEEDS_FILE : String(e.message || e))); }
 }
 // Refine: the loop iterates against the checks. The thermal limits (hottest part, touch temperature) join them, so "cooler" is something it can measure.
 async function refineInLoop() {
@@ -892,6 +895,8 @@ async function sendPrompt() {
       const log = r ? r.log : [];
       say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, lp.ops.some((o) => o.op === 'design_enclosure') && !lp.run ? nextStrip() : null));
       if (lp.ops.some((o) => o.op === 'design_enclosure')) await designGuard();
+      const kf = lp.ops.some((o) => o.op === 'design_enclosure') ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
+      if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); return; }
       if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
     } catch (e) { say('✕ ' + String(e.message || e)); }
     return;
@@ -926,8 +931,11 @@ async function sendPrompt() {
     const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
     say((out.plan.explanation || 'Done.') + (want ? ` Running ${want === 'thermal' ? 'the heat' : want} analysis…` : ''), h('div', { class: 'log' }, out.res.log.map((l) => h('code', {}, l)), undoBtn, out.res.log.some((l) => /enclosure/.test(l)) ? nextStrip() : null));
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    if (out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly')) await designGuard();
-    if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
+    const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
+    if (guarded) await designGuard();
+    const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
+    if (kf) say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
+    else if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
   } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
   S.busy = false; document.body.classList.remove('thinking');
 }
@@ -1059,10 +1067,11 @@ async function boot() {
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip });
   mountChromeNow();
+  offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   starterHint();
-  window.__af = { get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { get offline() { return offlineUi; }, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

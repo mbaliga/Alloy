@@ -214,6 +214,16 @@ body.light .btn-add{color:#fff}
 .kchip:hover{color:var(--acc)}.kchip .kdot{width:7px;height:7px;border-radius:50%;background:var(--dim)}.kchip.brep .kdot{background:var(--acc)}
 #kstate{flex:none;font-family:var(--mono);font-size:9.5px;color:var(--dim);letter-spacing:.06em;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.kbusy #kstate{color:var(--acc)}
+/* offline use (src/offline.js): header icon, popover, Settings row, update notice */
+#offl[data-st=ok]{color:var(--acc)}#offl[data-st=busy]{color:var(--warn)}#offl[data-st=warn]{color:var(--warn)}#offl[data-st=off]{color:var(--faint)}
+#offl.upd::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--acc)}#offl{position:relative}
+#offpop{max-width:min(320px,calc(100vw - 16px))}.offline-line{font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink);padding:4px 10px}
+.orow .offline-line{padding:4px 0}.offline-detail{font-size:11.5px;color:var(--dim);padding:2px 10px 6px}.orow .offline-detail{padding:2px 0 6px}.offline-detail div{margin-top:4px}
+.offbar{height:4px;border-radius:2px;background:var(--glass2);margin:2px 10px 6px;overflow:hidden}.orow .offbar{margin:2px 0 6px}.offbar i{display:block;height:100%;background:var(--acc);transition:width .2s}
+.offline-acts{display:flex;gap:8px;flex-wrap:wrap}.orow{display:flex;flex-direction:column}.orow .l{display:flex;align-items:center}
+#offtoast{position:fixed;z-index:30;top:calc(64px + var(--sat,0px));right:calc(8px + var(--sar,0px));max-width:min(340px,calc(100vw - 16px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-radius:16px;font-size:12px}
+#offtoast[hidden]{display:none}
+@media(max-width:899px){#offtoast .chip,.orow .chip,#offpop button.mi{min-height:40px}}
 .pop{position:fixed;z-index:20;min-width:190px;padding:6px;display:flex;flex-direction:column;border-radius:16px}
 .pop[hidden]{display:none}
 .pop button.mi{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink);min-height:36px;font-size:13px;width:100%}
@@ -686,6 +696,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow and strength analysis of this design" data-lbl="Analyze"></button>
       <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
       <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
+      <button class="ib" id="offl" data-ic="hard-drive" data-tip="Works offline" data-lbl="Offline" aria-haspopup="true"></button>
     </span>
     <span class="gapx"></span>
     <button class="ib" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
@@ -782,6 +793,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <label><span class="l">Print volume X,Y,Z mm</span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
     <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
+    <div class="orow" id="s-offline"></div>
     <button class="chip" id="s-models" type="button">Models…</button>
     <button class="chip" id="s-ext" type="button">Extensions…</button>
   </div>

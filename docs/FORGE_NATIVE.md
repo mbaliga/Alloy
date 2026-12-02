@@ -43,6 +43,7 @@ native folders. It builds; it does not run the app.
 - **Status bar** follows the light / dark theme; the splash screen is dismissed when the app is ready.
 - **Safe areas, keyboard, landscape.** The phone layout (`src/viewport.js`, STYLE.md "Phones") reads the notch, the home indicator and the
   keyboard; the iOS shell sets `contentInset: never` so the page owns the whole screen and applies the insets itself.
+- **Offline.** The shell serves the bundled files, so the kernel, the STEP reader and the analysis packages are on the device by construction (after `cap sync`, which copies them: `android/app/src/main/assets/public` is build output and is not committed). The web build's service worker (`src/sw.js`, see `forge/README.md` "Works offline") is deliberately not registered inside a shell: `src/offline.js` checks `nativePlatform()` and the Settings row reads "Works offline: built into this app". Not run on a device here.
 - Nothing else: the same `index.html`, workers and WebAssembly as the browser.
 
 ## Verified and not verified

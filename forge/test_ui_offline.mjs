@@ -1,0 +1,180 @@
+// Offline, end to end in a browser (Playwright): load Forge online once, wait until it has saved itself, switch the network OFF,
+// reload, and do real work with NO AI model configured: prompt an enclosure on the starter board, run heat, airflow and strength, import
+// a synthetic STEP assembly, design around it by prompt, run heat, export STEP and STL. Nothing may fail and every request is
+// same-origin. Then: an update waits (and never reloads under the person) until asked; a blocked worker says so plainly and an
+// enclosure prompt never reads as a success when the kernel could not load; the phone menu reaches the status.
+//   PLAYWRIGHT=/opt/node-tools/node_modules/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_offline.mjs
+// OFFLINE_NO_BUILD=1 skips the build. Skips without Playwright. SHOTS=<dir> saves screenshots.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+let chromium;
+try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_offline: Playwright is not available (set PLAYWRIGHT=/path/to/playwright/index.mjs).'); process.exit(0); }
+if (!process.env.OFFLINE_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
+const { writeServiceWorker } = await import('./tools/offline-manifest.mjs');
+const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
+R.setOC(await initOC());
+const { syntheticAssemblyStep } = await import('./tools/synth-assembly.mjs');
+const step = Buffer.from(await syntheticAssemblyStep(R));
+
+const dist = path.resolve('dist');
+let root = dist; // swapped for a second version in the update test
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.alloyext': 'application/zip', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
+const srv = http.createServer((q, s) => {
+  const f = path.join(root, q.url === '/' ? 'index.html' : q.url.split('?')[0]);
+  if (!f.startsWith(root) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); }
+  s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream', 'cache-control': 'public, max-age=0, must-revalidate' }); fs.createReadStream(f).pipe(s);
+}).listen(0);
+const url = `http://localhost:${srv.address().port}/`, origin = new URL(url).origin;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
+const shot = async (page, n) => { if (shots) await page.screenshot({ path: path.join(shots, n + '.png'), timeout: 90000 }).catch(() => {}); };
+const errors = [], foreign = [], failed = [], seen = [];
+let recording = false;
+async function open(viewport, opts = {}) {
+  const ctx = await browser.newContext({ viewport, ...opts });
+  ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && new URL(r.url()).origin !== origin) foreign.push(r.url()); if (recording) seen.push(r.url()); });
+  ctx.on('requestfailed', (r) => { if (recording) failed.push(r.url() + ' ' + (r.failure() || {}).errorText); });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
+  return { ctx, page };
+}
+const ready = (page) => page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+const ask = async (page, text) => { await page.fill('#ask', text); await page.click('#send'); };
+const reply = (page) => page.textContent('#reply');
+const settled = (page) => page.waitForFunction(() => !document.body.classList.contains('kbusy') && !document.body.classList.contains('thinking'), null, { timeout: 240000 });
+const hasShell = (page) => page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 240000 });
+const analysisDone = (page) => page.waitForFunction(() => document.querySelector('#an-result') || document.querySelector('#an-error'), null, { timeout: 300000 });
+const confirmIfAsked = async (page) => { const b = await page.waitForSelector('dialog[open] [data-act=confirm]', { timeout: 3000 }).catch(() => null); if (b) await b.click(); };
+const download = async (page, label) => {
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), (async () => { await page.click('#exp'); await page.click(`#expm button.mi:text-is("${label}")`); })()]);
+  const p = await dl.path(); return { name: dl.suggestedFilename(), bytes: fs.readFileSync(p) };
+};
+
+// ───── 1. first visit, online: it saves itself and says so
+let { ctx, page } = await open({ width: 1280, height: 860 });
+await page.goto(url + 'index.html'); await ready(page);
+assert.ok(await page.isVisible('#offl'), 'the offline icon is in the header');
+await page.waitForFunction(() => window.__af.offline.state.phase === 'saving' || window.__af.offline.state.phase === 'ready', null, { timeout: 60000 });
+await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
+const info = await page.evaluate(() => { const s = window.__af.offline.state; return { total: s.total, bytes: s.bytes, persisted: s.persisted }; });
+assert.ok(info.total >= 20 && info.bytes > 25e6, 'the whole app is on the device: ' + JSON.stringify(info));
+await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
+assert.match(await page.textContent('#offpop'), /Works offline: ready \(\d+ MB\)/); assert.ok(await page.$('#offpop [data-act=save]'), 'Save again is there');
+await shot(page, 'offline-1-popover'); await page.keyboard.press('Escape');
+await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /Works offline: ready \(\d+ MB\)/); await page.click('#sclose');
+const keys = await page.evaluate(async () => { const out = []; for (const k of await caches.keys()) out.push(k, (await (await caches.open(k)).keys()).length); return out; });
+assert.match(keys[0], /^alloy-forge-/); assert.equal(keys[1], info.total, 'every file listed is in the cache');
+// Save again mends a missing file
+await page.evaluate(async () => { const k = (await caches.keys())[0], c = await caches.open(k); await c.delete(new URL('occt-import-js.wasm', location.href).href); });
+await page.evaluate(() => window.__af.offline.refresh()); await page.waitForFunction(() => window.__af.offline.state.phase === 'incomplete');
+await page.click('#offl'); assert.match(await page.textContent('#offpop'), /\d+ of \d+ files saved/); await page.click('#offpop [data-act=save]');
+await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 60000 });
+
+// ───── 2. the network goes away. Reload: the app opens from the device.
+await ctx.setOffline(true); recording = true;
+await page.reload(); await ready(page);
+assert.equal(await page.evaluate(() => navigator.onLine), false);
+assert.equal(await page.evaluate(() => window.__af.S.cfg.key || ''), '', 'no AI key');
+await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 30000 }); // still ready after an offline reload
+
+// 2a. the starter board, an enclosure by rules (no AI)
+await ask(page, 'compact enclosure, 1.2 mm walls');
+assert.match(await reply(page), /Read by rules|rules|no AI model/i);
+await hasShell(page); await settled(page);
+assert.ok(!/✕/.test(await reply(page)), 'no failure shown: ' + await reply(page));
+const bodies = await page.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
+assert.ok(bodies.includes('Shell'), 'the B-rep kernel built it offline: ' + bodies);
+await shot(page, 'offline-2a-enclosure');
+// 2b. heat
+await ask(page, 'run the heat analysis'); await analysisDone(page);
+assert.equal(await page.$('#an-error'), null, 'heat: ' + await page.textContent('#an-error').catch(() => ''));
+assert.match(await page.textContent('#an-result'), /°C|C\b/); await shot(page, 'offline-2b-heat');
+// 2c. airflow, draft quality, with a stream in the project
+await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'set_ambient', ambient: { airspeed_ms: 2 } }, { op: 'ext_set', id: 'xyz.mdhv.airflow', key: 'settings', value: { quality: 'draft', backend: 'cpu', max_seconds: 40, streamlines: 40, flow_throughs: 2 } }], { actor: 'user' }).project); });
+await ask(page, 'run the airflow analysis'); await page.waitForSelector('#an-run, #an-result, #an-error', { timeout: 60000 });
+if (await page.$('#an-run')) await page.click('#an-run');
+await analysisDone(page); assert.equal(await page.$('#an-error'), null, 'airflow: ' + await page.textContent('#an-error').catch(() => '')); await shot(page, 'offline-2c-airflow');
+// 2d. strength, draft quality, fixed at the bottom and a push
+await page.evaluate(() => { const A = window.__af, b = A.S.result.bodies.map((x) => x.name); A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id: 'xyz.mdhv.structural', key: 'settings', value: { quality: 'draft', backend: 'cpu', h_mm: 3 } }, ...b.map((n, i) => ({ op: 'set_condition', list: 'mounts', item: { id: 'm' + i, kind: 'fixed', body: n, face: '-z' } })), { op: 'set_condition', list: 'loads', item: { id: 'l1', kind: 'acceleration', accel_ms2: 4903.3, direction: '+y' } }], { actor: 'user' }).project); });
+await ask(page, 'run the strength analysis'); await page.waitForSelector('#an-run, #an-result, #an-error', { timeout: 60000 });
+if (await page.$('#an-run')) await page.click('#an-run');
+await analysisDone(page); assert.equal(await page.$('#an-error'), null, 'strength: ' + await page.textContent('#an-error').catch(() => '')); await shot(page, 'offline-2d-strength');
+
+// 2e. a STEP assembly, imported offline, designed around by prompt, analysed
+await page.click('#imp'); await page.click('#impasm');
+await page.setInputFiles('#file', { name: 'sensor-board-rev-b.step', mimeType: 'application/step', buffer: step });
+await confirmIfAsked(page); // the design on screen is replaced by one built around the board: asked first
+await page.waitForSelector('#design-enc', { state: 'visible', timeout: 60000 });
+assert.match(await reply(page), /Found the board|solids/, 'the STEP reader ran offline: ' + await reply(page));
+await ask(page, 'compact enclosure, the board dissipates 3 W'); await hasShell(page); await settled(page);
+assert.ok(!/✕/.test(await reply(page)), 'no failure: ' + await reply(page));
+await ask(page, 'run the heat analysis'); await analysisDone(page);
+assert.equal(await page.$('#an-error'), null, 'heat on the assembly: ' + await page.textContent('#an-error').catch(() => ''));
+await page.waitForSelector('#an-result [data-verdict]', { timeout: 60000 }); await shot(page, 'offline-2e-assembly-heat');
+// 2f. export STEP and STL
+const stp = await download(page, 'STEP'); assert.match(stp.name, /\.(step|stp)$/i); assert.ok(stp.bytes.length > 5000 && /ISO-10303/.test(stp.bytes.subarray(0, 200).toString()), 'a real STEP file: ' + stp.bytes.length);
+const stl = await download(page, 'STL (all bodies)'); assert.match(stl.name, /\.stl$/i); assert.ok(stl.bytes.length > 5000, 'an STL: ' + stl.bytes.length);
+recording = false;
+assert.deepEqual(failed, [], 'nothing failed while offline: ' + failed.join(', '));
+assert.ok(seen.length > 5 && seen.every((u) => /^(data|blob):/.test(u) || new URL(u).origin === origin), 'every request was same-origin');
+await page.close(); await ctx.close();
+
+// ───── 3. an update waits; it never reloads under the person
+({ ctx, page } = await open({ width: 1280, height: 860 }));
+await page.goto(url + 'index.html'); await ready(page);
+await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
+const v1 = await page.evaluate(async () => (await caches.keys())[0]);
+const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-v2-')); fs.cpSync(dist, copy, { recursive: true });
+fs.appendFileSync(path.join(copy, 'index.html'), '\n<!-- version 2 -->\n'); const m2 = writeServiceWorker(copy, 'src/sw.js');
+root = copy;
+await page.evaluate(() => { window.__marker = 'still here'; return navigator.serviceWorker.getRegistration().then((r) => r.update()); });
+await page.waitForFunction(() => window.__af.offline.state.update === true, null, { timeout: 120000 });
+await page.waitForSelector('#offtoast:not([hidden])'); assert.match(await page.textContent('#offtoast'), /Update ready, reload/);
+assert.equal(await page.evaluate(() => window.__marker), 'still here', 'the page was not reloaded under the person');
+assert.ok(await page.isVisible('#offl.upd'), 'the header icon carries a quiet mark');
+await page.waitForTimeout(1500); assert.equal(await page.evaluate(() => window.__marker), 'still here', 'and it still has not');
+await page.click('#offtoast [data-act=update]'); await page.waitForFunction(() => window.__marker === undefined, null, { timeout: 60000 }); await ready(page);
+const keys2 = await page.evaluate(async () => await caches.keys()); assert.deepEqual(keys2, ['alloy-forge-' + m2.version], 'the new version is in charge and the old one is gone (was ' + v1 + ')');
+assert.equal(await page.evaluate(() => window.__af.offline.state.update), false);
+await page.close(); await ctx.close(); root = dist;
+
+// ───── 4. no worker (blocked): the status says so, and a failed kernel is never reported as a success
+({ ctx, page } = await open({ width: 1280, height: 860 }, { serviceWorkers: 'block' }));
+await page.goto(url + 'index.html'); await ready(page);
+await page.waitForFunction(() => window.__af.offline.state.phase === 'unsupported', null, { timeout: 30000 });
+await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /not available in this browser/i); await page.click('#sclose');
+await ctx.setOffline(true);
+await ask(page, 'compact enclosure, 1.2 mm walls');
+await page.waitForFunction(() => /✕/.test(document.querySelector('#reply').textContent), null, { timeout: 120000 });
+const bad = await reply(page);
+assert.match(bad, /This needs a file that is not saved on this device yet\. Connect once and it will be kept\./); assert.match(bad, /could not be built/); assert.ok(!/Designing a fitted enclosure.*\.$/.test(bad) || /✕/.test(bad));
+assert.ok(await page.$('#reply .lnk'), 'Undo is offered'); assert.ok(!/NetworkError|Failed to fetch/.test(bad), 'no raw network error');
+await page.click('#reply .lnk'); await page.waitForFunction(() => !window.__af.S.project.features.some((f) => f.type === 'enclosure'), null, { timeout: 10000 });
+await ask(page, 'run the heat analysis'); await page.waitForFunction(() => /✕/.test(document.querySelector('#reply').textContent) && /not saved on this device yet/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
+await page.click('#imp'); await page.click('#impasm'); await page.setInputFiles('#file', { name: 'b.step', mimeType: 'application/step', buffer: step });
+await confirmIfAsked(page);
+await page.waitForFunction(() => /not saved on this device yet/.test(document.body.innerText), null, { timeout: 60000 });
+assert.ok(!/Serve the app over http/.test(await page.evaluate(() => document.body.innerText)));
+await page.close(); await ctx.close();
+
+// ───── 5. phone: the status is behind the "..." menu
+({ ctx, page } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true }));
+await page.goto(url + 'index.html'); await ready(page);
+await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 180000 });
+await page.click('#hmore'); assert.ok(await page.isVisible('#offl')); assert.match(await page.textContent('#offl'), /Offline/);
+await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
+assert.match(await page.textContent('#offpop'), /Works offline: ready/);
+const box = await page.$eval('#offpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; });
+assert.ok(box[0] >= 0 && box[1] <= 391 && box[2] >= 0 && box[3] <= 845, 'the popover is on the screen: ' + box);
+assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll');
+await shot(page, 'offline-5-phone');
+await page.close(); await ctx.close();
+
+await browser.close(); srv.close();
+assert.deepEqual(errors.filter((e) => !/Failed to fetch|NetworkError|not saved on this device|load error/i.test(e)), [], 'no page errors');
+assert.deepEqual(foreign, [], 'no request beyond the app\'s own origin');
+console.log('test_ui_offline: ok');

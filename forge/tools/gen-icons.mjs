@@ -7,7 +7,7 @@ const NAMES = `plus file-plus layout-template import upload sun moon settings un
 box cuboid panel-top panel-bottom panel-left panel-right square square-dashed layers layers-2 keyboard circle-help chevron-down chevron-right chevron-up
 grip-vertical ellipsis x arrow-up maximize copy trash-2 sparkles pencil slice scissors puzzle split hexagon circle circle-dot cone package container
 cylinder file-box eye eye-off lock lock-open triangle-alert circuit-board rectangle-horizontal focus check sliders-horizontal circle-check repeat scan-search
-flask-conical blocks zap chevron-left scaling arrow-right-left tornado spline triangle`.split(/\s+/);
+flask-conical blocks zap chevron-left scaling arrow-right-left tornado spline triangle hard-drive hard-drive-download cloud-off`.split(/\s+/);
 // Hyle glyphs (Apache-2.0, mbaliga/Hyle-Design-System src/components/icon/icons.ts): sharp, miter joins and flat caps. Where Hyle has the glyph it wins over Lucide.
 const HYLE = {
   plus: '<path d="M12 4 V20 M4 12 H20"/>', check: '<path d="M4 12 L10 18 L20 6"/>', x: '<path d="M6 6 L18 18 M18 6 L6 18"/>',
