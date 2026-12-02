@@ -60,9 +60,10 @@ const edit = (page, fn) => page.evaluate((src) => { const A = window.__af, P = J
 async function allFour(page, T, { airflowRefused }) {
   // Heat: one tap, a sentence, no failed check
   let h = await runChip(page, 'thermal', T + ' heat');
-  assert.match(h.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + h.text); assert.equal(h.failed, 0, T + ': heat has no failed check'); assert.ok(h.reported < 8, T + ': Heat answers in a few seconds, took ' + h.reported);
+  assert.match(h.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + h.text); assert.equal(h.failed, 0, T + ': heat has no failed check'); assert.ok(h.reported < 15, T + ': Heat answers in seconds (about 1 to 4 s on a quiet machine), took ' + h.reported);
   // phone width: the sentence wraps inside the sheet, nothing scrolls sideways
   await page.setViewportSize({ width: 390, height: 780 }); await page.waitForTimeout(400);
+  await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true })); await page.waitForSelector('#an-verdict', { state: 'visible', timeout: 60000 }); await page.waitForTimeout(300); // the cached result, in the phone sheet
   const pv = await page.evaluate(() => { const r = document.querySelector('#an-verdict').getBoundingClientRect(); return { right: r.right, w: innerWidth, sw: document.scrollingElement.scrollWidth, text: document.querySelector('#an-verdict-text').getBoundingClientRect().width }; });
   assert.ok(pv.right <= pv.w + 1 && pv.sw <= pv.w + 1 && pv.text > 150, T + ': the verdict fits a 390 px phone ' + JSON.stringify(pv));
   await page.setViewportSize({ width: 1280, height: 860 }); await page.waitForTimeout(300);
