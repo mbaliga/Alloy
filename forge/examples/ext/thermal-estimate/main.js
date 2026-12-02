@@ -397,8 +397,12 @@ if (typeof forge !== 'undefined') {
       if (r.outside) warnings.push('At least one correlation was used outside its tabulated Rayleigh-number range; its coefficient is an extrapolation.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
       const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, r) }));
+      // no heat at all: every temperature is the ambient, and a green "within the limit" would say nothing. Say so first, mark the result invalid.
+      let invalid;
+      if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless (every temperature simply equals the ambient). Set the board power under Analyze > Conditions > Heat sources.'; warnings.unshift(invalid); }
+      else if ((input.setup.conditions.heat || []).some((h) => h.assumed)) warnings.unshift('The board power is ASSUMED, not known (the imported file has no power information): the temperatures scale with it. Set the real watts under Analyze > Conditions > Heat sources.');
       ctx.progress(1);
-      return { summary: rows, fields, warnings, validity: 'estimate' };
+      return { summary: rows, fields, warnings, validity: 'estimate', ...(invalid ? { invalid } : {}) };
     },
   });
 
@@ -415,7 +419,7 @@ if (typeof forge !== 'undefined') {
   forge.agent.tool('set-vents', async (args) => {
     const v = (args && args.vents) || []; if (!Array.isArray(v) || v.length > 32) throw new Error('vents must be a list of at most 32 entries');
     const clean = v.map((x) => { if (!(x.area_mm2 >= 0 && x.area_mm2 < 1e6) || !Number.isFinite(x.z_mm)) throw new Error('each vent needs area_mm2 (0 to 1e6) and z_mm (height of its centre in the document frame)'); return { area_mm2: +x.area_mm2, z_mm: +x.z_mm, note: x.note ? String(x.note).slice(0, 80) : undefined }; });
-    await forge.storage.project.set('vents', clean);
+    await forge.storage.project.set('vents', clean.map((x) => ({ ...x, by: 'hand' }))); // marked as entered by hand: the vents measured from the features never overwrite it (src/vents.js)
     return { vents: clean.length, total_area_mm2: clean.reduce((a, x) => a + x.area_mm2, 0) };
   });
 }

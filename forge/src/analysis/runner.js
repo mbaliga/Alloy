@@ -103,6 +103,8 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
         const key = `${ext}:${item.id}:${c.id}`, limit = limits[key] ?? c.limit;
         if (problem) { out.push(row(c, { severity: (item.validity || 'estimate') === 'experimental' ? 'advisory' : 'hard', pass: false, detail: `analysis could not run: ${problem}`, validity: item.validity || 'estimate' })); continue; }
         if (!res) { out.push(row(c, { severity: 'advisory', pass: false, detail: skipped || 'not run yet (Analyze > Run)', validity: item.validity || 'estimate' })); continue; }
+        if ((res.na || []).includes(c.id)) continue; // does not apply to this run (informational there): no row, so a passive case shows no failed forced-flow check
+        if (res.invalid) { out.push(row(c, { severity: 'advisory', pass: false, detail: `not a valid result: ${res.invalid}`, validity: res.validity })); continue; }
         const m = res.summary.find((s) => s.metric === c.metric);
         if (!m) { out.push(row(c, { severity: 'hard', pass: false, detail: `the result has no metric "${c.metric}"`, validity: res.validity })); continue; }
         const pass = compare(m.value, c.op, limit);

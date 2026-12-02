@@ -128,7 +128,8 @@ function paintMeshTouch(grid, mat, mesh, id) {
 function paintBox(grid, mat, box, id) {
   const { origin: lo, h, dims: [nx, ny, nz] } = grid;
   const b = [Math.min(box[0], box[1]), Math.max(box[0], box[1]), Math.min(box[2], box[3]), Math.max(box[2], box[3]), Math.min(box[4], box[5]), Math.max(box[4], box[5])];
-  const r = (k) => [Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5))];
+  // a part thinner than a voxel along an axis (a 1.6 mm board on a 2 mm grid) keeps the one layer of voxels that holds its middle, so a thin plate is never lost or reduced to one voxel
+  const r = (k) => { const a = Math.max(0, Math.ceil((b[2 * k] - lo[k]) / h - 0.5)), z = Math.min(grid.dims[k] - 1, Math.floor((b[2 * k + 1] - lo[k]) / h - 0.5)); if (a <= z) return [a, z]; const c = Math.floor(((b[2 * k] + b[2 * k + 1]) / 2 - lo[k]) / h); return c >= 0 && c < grid.dims[k] ? [c, c] : [a, z]; };
   let n = 0; const [ri, rj, rk] = [r(0), r(1), r(2)];
   for (let k = rk[0]; k <= rk[1]; k++) for (let j = rj[0]; j <= rj[1]; j++) for (let i = ri[0]; i <= ri[1]; i++) { const v = i + nx * (j + ny * k); if (mat[v] === 0) { mat[v] = id; n++; } }
   if (n === 0) { // sub-voxel part: the voxel that holds its centre
@@ -963,7 +964,7 @@ const BOARD_PROPS = { name: 'PCB (assumed: FR-4)', k: 0.29 };
 const PART_PROPS = { name: 'electronic part (assumed)', k: 5 };
 
 const DEFAULT_SETTINGS = {
-  quality: 'normal', backend: 'auto', mode: 'forced', flow_dir: '+x', speed_ms: 0, margin_mm: 0, flow_throughs: 6, max_seconds: 90,
+  quality: 'auto', backend: 'auto', mode: 'forced', flow_dir: '+x', speed_ms: 0, margin_mm: 0, flow_throughs: 6, max_seconds: 90,
   smagorinsky: 0.1, min_tau: 0.51, dead_frac: 0.05, streamlines: 150, h_mm: 0, voxelizer: 'conservative', fans: [], delta_T_guess_K: 0,
 };
 
@@ -972,7 +973,7 @@ function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('quality', ['draft', 'normal', 'fine']); en('backend', ['auto', 'gpu', 'cpu']); en('mode', ['forced', 'natural']); en('flow_dir', FACE_LIST); en('voxelizer', ['conservative', 'centre']);
+  en('quality', ['auto', 'draft', 'normal', 'fine']); en('backend', ['auto', 'gpu', 'cpu']); en('mode', ['forced', 'natural']); en('flow_dir', FACE_LIST); en('voxelizer', ['conservative', 'centre']);
   nu('speed_ms', 0, 100); nu('margin_mm', 0, 5000); nu('flow_throughs', 1, 200); nu('max_seconds', 5, 7200); nu('smagorinsky', 0, 0.3); nu('min_tau', 0.501, 1); nu('dead_frac', 0.005, 0.5); nu('streamlines', 0, 600); nu('h_mm', 0, 200); nu('delta_T_guess_K', 0, 300);
   if (r.fans !== undefined) {
     const out = [];
@@ -990,6 +991,37 @@ function parseSettings(raw) {
 function airProps(T) {
   const rho = 101325 / (287.05 * T), mu = 1.458e-6 * T ** 1.5 / (T + 110.4), cp = 1007, k = 0.0262 * (T / 300) ** 0.82;
   return { rho, nu: mu / rho, mu, cp, k, Pr: mu * cp / k, beta: 1 / T };
+}
+
+// ───────────────────────── resolution from the geometry ─────────────────────────
+/** The vents the design says it has (measured from its vent features by src/vents.js and stored with the thermal estimate): count and the narrowest opening. */
+function ventInfo(input) {
+  const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'], vs = d && Array.isArray(d.vents) ? d.vents : [], w = vs.map((v) => v.width_mm).filter((x) => x > 0);
+  return { count: vs.reduce((t, v) => t + (v.n || 1), 0), minWidth: w.length ? Math.min(...w) : null };
+}
+/** Lattice updates per second per cell count: measured on the CPU (natural convection carries the temperature lattice too); the GPU figure is an assumption, not measured here. */
+const LBM_RATE = { cpuNatural: 3.9e6, cpuForced: 8e6, gpu: 2e8 };
+const lbmSteps = (settings, nMax, natural, free) => Math.round(settings.flow_throughs * nMax / (0.04 * (natural ? 0.5 : free ? 1 : 0.7)));
+/**
+ * Choose the voxel size from the geometry instead of a fixed cell budget: the domain is cropped to the enclosure plus a small margin
+ * (natural convection), the voxel is at most half the narrowest vent so the vents exist in the lattice, and the whole run must fit the time
+ * limit. When it cannot, the plan says so (`refuse`) and the run is not started: a lattice that closes the vents answers "no flow", which is wrong.
+ */
+function autoPlan(input, settings, { natural, gpu, device }) {
+  const bb = bboxOfBodies(input.bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]), maxDim = Math.max(...size), vi = ventInfo(input), free = settings.freeSpeed > 0;
+  const margin = settings.margin_mm > 0 ? settings.margin_mm : natural ? Math.max(6, 0.1 * maxDim) : Math.max(10, (free ? 0.35 : 0.2) * maxDim);
+  const dom = size.map((x) => x + 2 * margin), vol = dom[0] * dom[1] * dom[2], rate = gpu ? LBM_RATE.gpu : natural ? LBM_RATE.cpuNatural : LBM_RATE.cpuForced;
+  const secsAt = (h) => { const cells = dom.map((x) => Math.ceil(x / h)), n = cells[0] * cells[1] * cells[2]; return n * lbmSteps(settings, Math.max(...cells), natural, free) / rate; };
+  const base = lbmBudget({ quality: 'normal', device, backend: gpu ? 'gpu' : 'cpu' }).budget, hBudget = Math.cbrt(vol / base);
+  if (!vi.minWidth) return { quality: 'normal', h: 0, margin: natural ? margin : 0, note: `Resolution: automatic (no vent widths are known, so the ${gpu ? 'normal' : 'normal CPU'} cell budget is used).` };
+  const hNeed = vi.minWidth / 2, secsNeed = secsAt(hNeed), cap = Math.max(5, settings.max_seconds);
+  if (secsNeed <= cap) return { quality: 'normal', h: +hNeed.toFixed(3), margin, hNeed, minWidth: vi.minWidth, secsNeed, note: `Resolution: automatic. The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the voxel is ${hNeed.toFixed(2)} mm (half of it) over the enclosure plus ${margin.toFixed(0)} mm of margin; about ${Math.round(secsNeed)} s.` };
+  // too slow at the size that shows the vents: the best the time allows, and whether that can still see them at all
+  let lo = hNeed, hi = Math.max(hBudget, hNeed * 4); for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (secsAt(mid) > cap) lo = mid; else hi = mid; }
+  const hTime = hi, sees = hTime <= vi.minWidth * 0.95;
+  const note = `The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the grid needs voxels of ${hNeed.toFixed(2)} mm (about ${Math.round(secsNeed)} s here); the ${cap.toFixed(0)} s limit allows ${hTime.toFixed(2)} mm.`;
+  if (!sees) return { refuse: true, quality: 'normal', h: +hTime.toFixed(3), margin, hNeed, hTime, minWidth: vi.minWidth, secsNeed, note };
+  return { quality: 'normal', h: +hTime.toFixed(3), margin, hNeed, hTime, minWidth: vi.minWidth, secsNeed, coarse: true, note: `${note} The vents are only a voxel or two wide, so the flow through them is a rough picture.` };
 }
 
 // ───────────────────────── the model ─────────────────────────
@@ -1029,7 +1061,7 @@ function buildDomain(input, settings, ctx) {
   const lo = bb.lo.map((v) => v - m), hi = bb.hi.map((v) => v + m);
   if (free) { if (sgn > 0) hi[ax] += 1.5 * m; else lo[ax] -= 1.5 * m; }
   const box = { lo, hi }, vol = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
-  const { budget, cls } = lbmBudget({ quality: settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget, cls } = lbmBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   let h = settings.h_mm > 0 ? settings.h_mm : Math.cbrt(vol / budget);
   const meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
   const painted = {}, paint = (grid, mat) => { for (const id of partOwners) { const o = owners[id]; painted[id] = o.cylKind && o.cyl ? paintCylinder(grid, mat, o.cyl, id) : paintBox(grid, mat, o.box, id); } };
@@ -1265,6 +1297,12 @@ async function runAirflow(input, ctx) {
   if (settings.backend !== 'cpu' && !natural) { gpu = await lbmGpuBackend(); if (!gpu) warnings.push(`WebGPU is not available${lbmGpuBackend.lastError ? ` (${lbmGpuBackend.lastError})` : ''}; the CPU solver is used with a smaller lattice.`); }
   if (natural && settings.backend === 'gpu') warnings.push('Natural convection runs on the CPU only (the thermal lattice is not on the GPU); the CPU solver is used.');
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
+  if (settings.quality === 'auto') {
+    const pl = autoPlan(input, settings, { natural, gpu: !!gpu, device });
+    if (pl.refuse) return refusedResult(pl, settings, natural, warnings);
+    settings.quality = pl.quality; if (pl.h > 0 && !(settings.h_mm > 0)) settings.h_mm = pl.h; if (pl.margin > 0 && !(settings.margin_mm > 0)) settings.margin_mm = +pl.margin.toFixed(2);
+    warnings.push(pl.note); if (pl.coarse) warnings.push('The grid is coarse for these vents (the narrowest is under two voxels): the flow through them is approximate. Choose Fine for a closer picture.');
+  } else if (natural && settings.quality === 'fine') { settings.max_seconds = Math.max(settings.max_seconds, 240); warnings.push('Fine resolution: the time limit is raised to at least 4 minutes so the run can settle.'); }
   // everything that depends on the lattice, so it can be redone for the CPU when the GPU cannot take the grid
   const prepare = (backendKind, settings = settingsAll) => {
     const D = buildDomain(input, settings, { backendKind, device }), hM = D.h * 1e-3, g = G_STD, up = FACE_VEC[cond.ambient.gravity].map((v) => -v), w = [...D.warnings];
@@ -1311,15 +1349,15 @@ async function runAirflow(input, ctx) {
     }
     if (!gpu) { sim = createLbm({ ...P.spec, thermal: P.thSpec ? { ...P.thSpec } : undefined }); th = sim.thermal; dev = cpuDevice(sim); }
     ctx.progress(0.12);
-    try { run = await drive({ D: P.D, sim, dev, sc: P.sc, air, fans: P.fans, th, settings, ctx, plan: P.plan }); dev.destroy(); break; }
-    catch (e) { dev.destroy(); if (!e.unstable || attempt >= taus.length) throw e; warnings.push(`The flow became unstable with a relaxation time floor of ${tau}; the run was repeated with ${taus[attempt]} (a higher viscosity: the simulated Reynolds number is lower).`); }
+    try { run = await drive({ D: P.D, sim, dev, sc: P.sc, air, fans: P.fans, th, settings: { ...settings, max_seconds: Math.max(5, settings.max_seconds - (Date.now() - t0) / 1000) }, ctx, plan: P.plan }); dev.destroy(); break; }
+    catch (e) { dev.destroy(); if (!e.unstable || attempt >= taus.length) throw e; warnings.push(`The flow became unstable with a relaxation time floor of ${tau}; the run was repeated with ${taus[attempt]} (a higher viscosity: the simulated Reynolds number is lower). The repeat shares the time limit, so the total stays within it.`); }
   }
   warnings.push(...P.w);
-  return await postprocess({ D: P.D, run, sc: P.sc, air, settings, fans: P.fans, bnd: P.bnd, uRef: P.uRef, natural, qInfo: P.qInfo, gpu: !!gpu, warnings, ctx, t0, dT: P.dT, cond, Tamb, device });
+  return await postprocess({ input, D: P.D, run, sc: P.sc, air, settings, fans: P.fans, bnd: P.bnd, uRef: P.uRef, natural, qInfo: P.qInfo, gpu: !!gpu, warnings, ctx, t0, dT: P.dT, cond, Tamb, device });
 }
 
 /** Everything after the run: fields, vents, dead zones, streamlines, summary rows, honest statements. */
-async function postprocess({ D, run, sc, air, settings, fans, bnd, uRef, natural, qInfo, gpu, warnings, ctx, t0, dT, cond, Tamb, device }) {
+async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, natural, qInfo, gpu, warnings, ctx, t0, dT, cond, Tamb, device }) {
   const { N, h, grid } = D, hM = h * 1e-3, M = run.mean, k = sc.velToSI;
   const speed = new Float32Array(N), vel = new Float32Array(3 * N), pres = new Float32Array(N), dead = new Float32Array(N);
   let maxSp = 0, maxAt = 0;
@@ -1393,8 +1431,22 @@ async function postprocess({ D, run, sc, air, settings, fans, bnd, uRef, natural
   } else warnings.push('Validity "estimate": the lid-driven cavity (Ghia), flow past a cylinder (Strouhal number) and a channel flow (Poiseuille) cases pass in analysis-validation/cases/airflow.json, but the enclosure compared with OpenFOAM through the Alloy Runner has not been run (skipped, not a pass), so the velocities are not claimed as validated.');
   if (run.mean && !natural && D.dims.some((d) => d < 24)) warnings.push('A side of the lattice is under 24 cells: the flow there is coarse.');
   warnings.push(...AF_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
+  // a result that cannot be read as an answer is marked so, instead of showing a normal-looking zero
+  const vi = ventInfo(input), dropped = warnings.find((w) => /has no voxels to go into/.test(w));
+  let invalid;
+  if (vi.count > 0 && vents.length === 0) invalid = `The grid is too coarse to see the vents: the design has ${vi.count} vent opening${vi.count === 1 ? '' : 's'} (narrowest ${vi.minWidth ? vi.minWidth.toFixed(1) + ' mm' : 'unknown'}) but the ${h.toFixed(2)} mm voxels closed all of them, so the flow through them reads zero. Try Fine.`;
+  else if (natural && dropped) invalid = `A heat source is smaller than the grid can hold (${dropped.replace(/ \(.*$/, '')}), so its heat was left out and the temperatures are too low. Try Fine.`;
+  if (invalid) warnings.unshift(invalid);
+  if (natural && !run.converged) warnings.unshift(`NOT CONVERGED: the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
   ctx.progress(1);
-  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate' };
+  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
+}
+
+/** The run that was not started: the grid the time allows cannot see the vents. Rows say what is needed; nothing is drawn. */
+function refusedResult(pl, settings, natural, warnings) {
+  const msg = `The grid is too coarse to see the vents: the narrowest is ${pl.minWidth.toFixed(1)} mm and needs voxels of ${pl.hNeed.toFixed(2)} mm (about ${pl.secsNeed >= 90 ? Math.round(pl.secsNeed / 60) + ' min' : Math.round(pl.secsNeed) + ' s'} on this device), but the ${settings.max_seconds} s limit allows ${pl.hTime.toFixed(2)} mm. Try Fine (about ${Math.max(4, Math.round(pl.secsNeed / 60))} min), or use Heat or Heat 3D for the temperatures.`;
+  const rows = [{ metric: 'narrowest_vent', value: pl.minWidth, unit: 'mm' }, { metric: 'voxel_needed', value: +pl.hNeed.toFixed(3), unit: 'mm' }, { metric: 'voxel_allowed', value: +pl.hTime.toFixed(3), unit: 'mm' }, { metric: 'seconds_needed', value: Math.round(pl.secsNeed), unit: 's' }];
+  return { summary: rows, fields: [], warnings: [msg, ...warnings, 'Nothing was solved: a grid that closes the vents would report no flow, which is not what the design does.'], validity: natural ? 'experimental' : 'estimate', invalid: msg, ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
@@ -1508,4 +1560,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });
+if (typeof __core !== 'undefined') Object.assign(__core, { autoPlan, ventInfo, refusedResult, parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });

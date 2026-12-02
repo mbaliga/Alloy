@@ -39,6 +39,7 @@ import { mountExtensions } from './ext/ui.js';
 import { createAnalysisRunner } from './analysis/runner.js';
 import { createRunnerClient } from './analysis/runner-client.js';
 import { mountAnalyze } from './analysis/ui.js';
+import { syncVents } from './vents.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -82,6 +83,7 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 // ───────────────────────── project lifecycle ─────────────────────────
 const snapshot = () => JSON.stringify(S.project);
 function commit(np) {
+  try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
@@ -278,6 +280,7 @@ async function refineInLoop() {
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
   return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+    b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower, more detailed than heat)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }

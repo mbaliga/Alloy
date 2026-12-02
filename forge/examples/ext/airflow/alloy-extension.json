@@ -35,12 +35,13 @@
       "label": "Resolution",
       "kind": "enum",
       "opts": [
+       "auto",
        "draft",
        "normal",
        "fine"
       ],
-      "def": "normal",
-      "tip": "Sets the voxel size so the lattice has about this many cells (the whole box, margin included): draft 262 144, normal 1 000 000, fine 2 097 152 (128 cubed) on a laptop GPU; 32 768, 110 592 and 262 144 (64 cubed) on a phone; 16 000, 40 000 and 100 000 without WebGPU. Vents narrower than about three voxels are poorly resolved. The voxel size is shown in the result."
+      "def": "auto",
+      "tip": "Auto reads the narrowest vent from the design, crops the grid to the enclosure plus a small margin and picks a voxel at most half that wide if the time limit allows; if it cannot see the vents it says so instead of showing zero flow. Draft, normal and fine set about 16 000, 40 000 and 100 000 cells without WebGPU (more with it: 262 144, 1 000 000, 2 097 152). Vents narrower than about three voxels are poorly resolved."
      },
      {
       "key": "backend",
@@ -164,6 +165,7 @@
       "quality": {
        "type": "string",
        "enum": [
+        "auto",
         "draft",
         "normal",
         "fine"

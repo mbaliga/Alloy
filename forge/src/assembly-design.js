@@ -6,6 +6,7 @@ import { clone, emptyAnalysis, defaultFeature } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { syncVents, TE_ID } from './vents.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -100,6 +101,8 @@ export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margi
 }
 
 const STYLES = ['monolith', 'bullet', 'cell'];
+/** Board heat assumed when an imported assembly says nothing about power (shown as "assumed" in the log, the Conditions and every result verdict). */
+export const ASSUMED_POWER_W = 1.0;
 
 /** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
 export function originalCase(asset) {
@@ -195,16 +198,18 @@ export function designEnclosure(project, assetId, opts = {}) {
   P.analysis = P.analysis || emptyAnalysis(); P.ext = P.ext || {};
   const cond = P.analysis.conditions;
   if (opts.power_W == null && board && a.power_W > 0 && !(cond.heat || []).some((x) => x.id === 'board')) { cond.heat = [...(cond.heat || []), { id: 'board', target: { pcb: board.name }, power_W: a.power_W }]; log.push(`heat: ${a.power_W} W on the board (assumed)`); }
+  // no power information at all (a STEP carries none): do not leave 0 W, which would show a clean 25 °C pass. Assume 1 W on the board, flagged "assumed" everywhere it shows.
+  if (board && opts.power_W == null && !(cond.heat || []).some((x) => x.power_W > 0)) { cond.heat = [...(cond.heat || []).filter((x) => x.id !== 'board'), { id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
   if (cond.ambient.gravity === '-z') { cond.ambient.gravity = '-y'; log.push('gravity: the board lies flat (down is -y in the enclosure frame)'); }
   const AF = 'xyz.mdhv.airflow', ST = 'xyz.mdhv.structural';
-  if (!(P.ext[AF] && P.ext[AF].settings)) { P.ext[AF] = { ...(P.ext[AF] || {}), settings: { mode: 'natural', quality: 'draft', max_seconds: 30 } }; log.push('airflow: natural convection, draft resolution (nothing blows on it)'); }
+  if (!(P.ext[AF] && P.ext[AF].settings)) { P.ext[AF] = { ...(P.ext[AF] || {}), settings: { mode: 'natural', quality: 'auto', max_seconds: 30 } }; log.push('airflow: natural convection, resolution chosen from the vents (nothing blows on it)'); }
   if (!(cond.mounts || []).length) { cond.mounts = [{ id: 'desk', kind: 'fixed', body: f.body || 'Shell', face: '-y' }]; log.push('strength: resting on a desk (fixed face under the board)'); }
   if (!(P.ext[ST] && P.ext[ST].settings)) { P.ext[ST] = { ...(P.ext[ST] || {}), settings: { preset: 'drop', preset_dir: '-y' } }; log.push('strength: a 1 m drop onto a hard floor'); }
   // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
   P.features = P.features.filter((x) => !(x.type === 'slot' && /^Vents/.test(x.name || '') && x.auto));
   const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
   const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
-  if (!wantVents && P.ext && P.ext['xyz.mdhv.thermal-estimate']) delete P.ext['xyz.mdhv.thermal-estimate'].vents;
+  if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
     const ob = orientBox(a.bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
     const top = ob.max[1] + clr2 + shellWall, cx = (ob.min[0] + ob.max[0]) / 2, cz = (ob.min[2] + ob.max[2]) / 2, pitch = 4.6;
@@ -213,10 +218,10 @@ export function designEnclosure(project, assetId, opts = {}) {
       pos: [String(+(cx - pitch * (wantVents - 1) / 2).toFixed(2)), String(+(top - shellWall / 2).toFixed(2)), String(+cz.toFixed(2))], rot: ['-90', '90', '0'], pat: 'linear', patN: String(wantVents), patD: [String(pitch), '0', '0'] });
     v.auto = true; P.features.push(v);
     const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', pos: [v.pos[0], String(+(ob.min[1] - clr2 - shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; P.features.push(vl);
-    const slotMm2 = ((+len.toFixed(1)) - 2.4) * 2.4 + Math.PI * 1.2 * 1.2, rowMm2 = +(slotMm2 * wantVents).toFixed(0), TE = 'xyz.mdhv.thermal-estimate';
-    P.ext = P.ext || {}; P.ext[TE] = { ...(P.ext[TE] || {}), vents: [{ area_mm2: rowMm2, z_mm: +(ob.min[1] - clr2 - shellWall / 2).toFixed(2), note: 'intake row under the board' }, { area_mm2: rowMm2, z_mm: +(top - shellWall / 2).toFixed(2), note: 'exhaust row over the board' }] };
+    const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
     log.push(`vents: ${wantVents} slots through the top and ${wantVents} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
   }
+  syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
   const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components };
   return { project: P, log, summary };
 }
