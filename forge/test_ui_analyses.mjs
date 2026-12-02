@@ -36,6 +36,8 @@ async function open() {
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   return page;
 }
+/** The next-step strip under the reply offers all four analyses. */
+const chips = async (page, T) => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#reply .nextstrip [data-an]')].map((b) => b.dataset.an)), ['thermal', 'airflow', 'thermal3d', 'structural'], T + ': four chips in the next-step strip');
 const prompt = async (page, text) => {
   await page.fill('#ask', text); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2 && window.__af.S.project.features.some((f) => f.type === 'enclosure'), null, { timeout: 120000 });
@@ -55,12 +57,15 @@ async function runChip(page, kind, label, { timeout = 600000 } = {}) {
 }
 const edit = (page, fn) => page.evaluate((src) => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); new Function('P', src)(P); A.commit(P); }, fn.toString().replace(/^[^{]*\{|\}$/g, ''));
 
-async function allFour(page, T, { airflowResolved }) {
-  // the next-step strip offers all four analyses
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#reply .nextstrip [data-an]')].map((b) => b.dataset.an)), ['thermal', 'airflow', 'thermal3d', 'structural'], T + ': four chips in the next-step strip');
+async function allFour(page, T, { airflowRefused }) {
   // Heat: one tap, a sentence, no failed check
   let h = await runChip(page, 'thermal', T + ' heat');
   assert.match(h.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + h.text); assert.equal(h.failed, 0, T + ': heat has no failed check'); assert.ok(h.reported < 8, T + ': Heat answers in a few seconds, took ' + h.reported);
+  // phone width: the sentence wraps inside the sheet, nothing scrolls sideways
+  await page.setViewportSize({ width: 390, height: 780 }); await page.waitForTimeout(400);
+  const pv = await page.evaluate(() => { const r = document.querySelector('#an-verdict').getBoundingClientRect(); return { right: r.right, w: innerWidth, sw: document.scrollingElement.scrollWidth, text: document.querySelector('#an-verdict-text').getBoundingClientRect().width }; });
+  assert.ok(pv.right <= pv.w + 1 && pv.sw <= pv.w + 1 && pv.text > 150, T + ': the verdict fits a 390 px phone ' + JSON.stringify(pv));
+  await page.setViewportSize({ width: 1280, height: 860 }); await page.waitForTimeout(300);
   const board0 = await metric(page, 'board_temp'), area0 = await metric(page, 'vent_area_installed');
   assert.ok(area0 > 100, T + ': vent area counted ' + area0);
   // the vents are measured from the features: take them all away and the board gets hotter, the installed area is 0
@@ -75,15 +80,21 @@ async function allFour(page, T, { airflowResolved }) {
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   await runChip(page, 'thermal', T + ' heat (wide vents)');
   const board2 = await metric(page, 'board_temp'), area2 = await metric(page, 'vent_area_installed'); assert.ok(area2 > area0 && board2 < board0 - 0.3, `${T}: wider vents cool it ${board0.toFixed(1)} -> ${board2.toFixed(1)} C`);
-  if (!airflowResolved) { await edit(page, function () { P.features.forEach((f) => { if (f.type === 'slot') f.width = '2.4'; }); }); await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 }); }
+  await edit(page, function () { P.features.forEach((f) => { if (f.type === 'slot') f.width = '2.4'; }); }); await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   // Heat 3D at its default resolution
   const d3 = await runChip(page, 'thermal3d', T + ' heat 3D');
   assert.match(d3.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + d3.text); assert.ok(d3.wall < 60, T + ': Heat 3D under a minute here, took ' + d3.wall);
   if (/differ by \d+ K/.test(d3.text)) console.log('  ' + d3.text.match(/Heat and Heat 3D differ[^.]*\./)[0]);
+  // the two heat answers on one design: when they are more than 10 K apart the sentence says so and which is more detailed
+  const again = await runChip(page, 'thermal', T + ' heat (after heat 3D)');
+  const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value; const e = m(A.state.result, 'max_component_temp'), d = m(A.state.recent['thermal-3d'].result, 'max_temp'); return Math.abs(e - d); });
+  if (gap > 10.5) { assert.match(again.text, /Heat and Heat 3D differ by \d+ K/); assert.match(again.text, /Heat 3D is the more detailed one/); } else if (gap < 9.5) assert.ok(!/differ by/.test(again.text), T + ': no note for a ' + gap.toFixed(1) + ' K gap');
+  console.log(`  ${T}: heat vs heat 3D differ by ${gap.toFixed(1)} K`);
   // Airflow: natural convection, a passive case: never a failed forced-flow check
   const af = await runChip(page, 'airflow', T + ' airflow');
   assert.equal(af.failed, 0, T + ': a passive case shows no failed check'); assert.equal(await page.locator('#an-result .verdict').count(), 0, T + ': no pass or fail rows for natural convection');
-  if (airflowResolved) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^Natural convection \(experimental/); }
+  // the starter's 2.4 mm vents need a 1.2 mm grid: too slow on a CPU, so it says so; the small assembly case fits the time limit and is solved
+  if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
   else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents/); assert.match(af.text, /Try Fine/); assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); }
   assert.ok(await page.locator('#an-result [data-warning]').first().textContent().then((t) => t.length > 20), T + ': the reason is stated');
   // Strength: a screening estimate with the board's weight
@@ -96,9 +107,9 @@ async function allFour(page, T, { airflowResolved }) {
 console.log('starter enclosure');
 {
   const page = await open();
-  await prompt(page, 'compact enclosure for this board, 1.5 W');
+  await prompt(page, 'compact enclosure for this board, 1.5 W'); await chips(page, 'starter');
   assert.equal(await page.evaluate(() => window.__af.S.project.analysis.conditions.heat[0].assumed || false), false, 'the starter board has a stated power');
-  await allFour(page, 'starter', { airflowResolved: false });
+  await allFour(page, 'starter', { airflowRefused: true });
   // a hole-size the grid can see: wide vents let the passive airflow run for real, with informational rows only
   await edit(page, function () { P.features.forEach((f) => { if (f.type === 'slot') { f.width = '6'; f.length = '14'; } }); });
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
@@ -114,7 +125,7 @@ console.log('synthetic assembly');
   await page.evaluate(() => { window.__af.S.asmPending = true; });
   await page.setInputFiles('#file', { name: 'board.step', mimeType: 'application/step', buffer: step });
   await page.waitForFunction(() => Object.values(window.__af.S.project.assets).some((a) => a.kind === 'assembly' && a.parts.length === 4), null, { timeout: 60000 });
-  await prompt(page, 'compact enclosure for this board');
+  await prompt(page, 'compact enclosure for this board'); await chips(page, 'assembly');
   const heat = await page.evaluate(() => window.__af.S.project.analysis.conditions.heat);
   assert.deepEqual(heat.map((x) => [x.power_W, x.assumed]), [[1, true]], 'no power in the file: 1 W, flagged assumed');
   assert.match(await page.evaluate(() => document.querySelector('#reply').innerText), /ASSUMED/);
@@ -130,10 +141,10 @@ console.log('synthetic assembly');
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   const z = await runChip(page, 'thermal', 'assembly heat (no power)');
   assert.equal(z.level, 'invalid'); assert.match(z.text, /^No heat source: result is meaningless/); assert.equal(z.passed, 0, 'no green ticks'); assert.equal(await page.locator('#an-result .verdict').count(), 0);
-  // put 1.5 W back and run all four
-  await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'set_condition', list: 'heat', item: { id: 'board', target: { pcb: A.S.project.pcb.components.find((c) => c.role === 'board').name }, power_W: 1.5 } }], { actor: 'user' }).project); });
+  // a small known power back (1.5 W would run this tiny sealed case over its limit, which is a fair answer too), and run all four
+  await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'set_condition', list: 'heat', item: { id: 'board', target: { pcb: A.S.project.pcb.components.find((c) => c.role === 'board').name }, power_W: 0.6 } }], { actor: 'user' }).project); });
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
-  await allFour(page, 'assembly', { airflowResolved: false });
+  await allFour(page, 'assembly', { airflowRefused: false });
   await page.context().close();
 }
 

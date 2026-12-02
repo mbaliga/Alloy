@@ -84,6 +84,7 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 const snapshot = () => JSON.stringify(S.project);
 function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
+  if (np.features && np.features.some((f) => f.type === 'enclosure')) prewarmHeat();
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
@@ -253,6 +254,15 @@ function refreshAddMenu() {
 // press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
 // no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
 const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'] };
+// Once an enclosure exists the heat package is fetched (same origin) and installed in the background, so its first tap does not wait for the download. It is not switched on and nothing in the project changes.
+let heatTries = 0;
+async function prewarmHeat() {
+  const ext = 'xyz.mdhv.thermal-estimate'; if (heatTries >= 2 || !registry || !extHost) return; heatTries++;
+  try {
+    if (!registry.get(ext)) { const r = await fetch('ext-samples/thermal-estimate.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (!r.ok) return; await registry.install(new Uint8Array(await r.arrayBuffer())); }
+    heatTries = 9; // installed (not switched on: that is the person's tap); the worker starts on the first run
+  } catch (_) { /* offline or not served: the tap fetches it as before */ }
+}
 async function openAnalysis(kind, { run = false } = {}) {
   const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
   try {

@@ -63,19 +63,20 @@ const lbmSteps = (settings, nMax, natural, free) => Math.round(settings.flow_thr
  */
 function autoPlan(input, settings, { natural, gpu, device }) {
   const bb = bboxOfBodies(input.bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]), maxDim = Math.max(...size), vi = ventInfo(input), free = settings.freeSpeed > 0;
-  const margin = settings.margin_mm > 0 ? settings.margin_mm : natural ? Math.max(6, 0.1 * maxDim) : Math.max(10, (free ? 0.35 : 0.2) * maxDim);
-  const dom = size.map((x) => x + 2 * margin), vol = dom[0] * dom[1] * dom[2], rate = gpu ? LBM_RATE.gpu : natural ? LBM_RATE.cpuNatural : LBM_RATE.cpuForced;
-  const secsAt = (h) => { const cells = dom.map((x) => Math.ceil(x / h)), n = cells[0] * cells[1] * cells[2]; return n * lbmSteps(settings, Math.max(...cells), natural, free) / rate; };
-  const base = lbmBudget({ quality: 'normal', device, backend: gpu ? 'gpu' : 'cpu' }).budget, hBudget = Math.cbrt(vol / base);
-  if (!vi.minWidth) return { quality: 'normal', h: 0, margin: natural ? margin : 0, note: `Resolution: automatic (no vent widths are known, so the ${gpu ? 'normal' : 'normal CPU'} cell budget is used).` };
+  const margin0 = settings.margin_mm > 0 ? settings.margin_mm : natural ? Math.max(6, 0.1 * maxDim) : Math.max(10, (free ? 0.35 : 0.2) * maxDim);
+  const marginAt = (h) => (settings.margin_mm > 0 ? margin0 : Math.max(margin0, 3 * h)); // at least three voxels of air around the body, or the open faces touch the wall layer and the run is unstable
+  const domAt = (h) => size.map((x) => x + 2 * marginAt(h)), rate = gpu ? LBM_RATE.gpu : natural ? LBM_RATE.cpuNatural : LBM_RATE.cpuForced;
+  const secsAt = (h) => { const cells = domAt(h).map((x) => Math.ceil(x / h)), n = cells[0] * cells[1] * cells[2]; return n * lbmSteps(settings, Math.max(...cells), natural, free) / rate; };
+  const dom0 = domAt(0), vol = dom0[0] * dom0[1] * dom0[2], base = lbmBudget({ quality: 'normal', device, backend: gpu ? 'gpu' : 'cpu' }).budget, hBudget = Math.cbrt(vol / base);
+  if (!vi.minWidth) return { quality: 'normal', h: 0, margin: natural ? margin0 : 0, note: `Resolution: automatic (no vent widths are known, so the ${gpu ? 'normal' : 'normal CPU'} cell budget is used).` };
   const hNeed = vi.minWidth / 2, secsNeed = secsAt(hNeed), cap = Math.max(5, settings.max_seconds);
-  if (secsNeed <= cap) return { quality: 'normal', h: +hNeed.toFixed(3), margin, hNeed, minWidth: vi.minWidth, secsNeed, note: `Resolution: automatic. The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the voxel is ${hNeed.toFixed(2)} mm (half of it) over the enclosure plus ${margin.toFixed(0)} mm of margin; about ${Math.round(secsNeed)} s.` };
+  if (secsNeed <= cap) return { quality: 'normal', h: +hNeed.toFixed(3), margin: marginAt(hNeed), hNeed, minWidth: vi.minWidth, secsNeed, note: `Resolution: automatic. The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the voxel is ${hNeed.toFixed(2)} mm (half of it) over the enclosure plus ${marginAt(hNeed).toFixed(0)} mm of margin; about ${Math.round(secsNeed)} s.` };
   // too slow at the size that shows the vents: the best the time allows, and whether that can still see them at all
   let lo = hNeed, hi = Math.max(hBudget, hNeed * 4); for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (secsAt(mid) > cap) lo = mid; else hi = mid; }
   const hTime = hi, sees = hTime <= vi.minWidth * 0.95;
   const note = `The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the grid needs voxels of ${hNeed.toFixed(2)} mm (about ${Math.round(secsNeed)} s here); the ${cap.toFixed(0)} s limit allows ${hTime.toFixed(2)} mm.`;
-  if (!sees) return { refuse: true, quality: 'normal', h: +hTime.toFixed(3), margin, hNeed, hTime, minWidth: vi.minWidth, secsNeed, note };
-  return { quality: 'normal', h: +hTime.toFixed(3), margin, hNeed, hTime, minWidth: vi.minWidth, secsNeed, coarse: true, note: `${note} The vents are only a voxel or two wide, so the flow through them is a rough picture.` };
+  if (!sees) return { refuse: true, quality: 'normal', h: +hTime.toFixed(3), margin: marginAt(hTime), hNeed, hTime, minWidth: vi.minWidth, secsNeed, note };
+  return { quality: 'normal', h: +hTime.toFixed(3), margin: marginAt(hTime), hNeed, hTime, minWidth: vi.minWidth, secsNeed, coarse: true, note: `${note} The vents are only a voxel or two wide, so the flow through them is a rough picture.` };
 }
 
 // ───────────────────────── the model ─────────────────────────
@@ -490,8 +491,8 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   let invalid;
   if (vi.count > 0 && vents.length === 0) invalid = `The grid is too coarse to see the vents: the design has ${vi.count} vent opening${vi.count === 1 ? '' : 's'} (narrowest ${vi.minWidth ? vi.minWidth.toFixed(1) + ' mm' : 'unknown'}) but the ${h.toFixed(2)} mm voxels closed all of them, so the flow through them reads zero. Try Fine.`;
   else if (natural && dropped) invalid = `A heat source is smaller than the grid can hold (${dropped.replace(/ \(.*$/, '')}), so its heat was left out and the temperatures are too low. Try Fine.`;
-  if (invalid) warnings.unshift(invalid);
   if (natural && !run.converged) warnings.unshift(`NOT CONVERGED: the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
+  if (invalid) warnings.unshift(invalid);
   ctx.progress(1);
   return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
 }

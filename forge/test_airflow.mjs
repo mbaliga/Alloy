@@ -261,7 +261,7 @@ test('package: natural convection is experimental, CPU only, reports a hotter so
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'airflow'); assert.equal(r.validity, 'experimental');
     assert.ok(get(r, 'max_temperature_rise') > 0.5 && get(r, 'max_temperature') > 25, `rise ${get(r, 'max_temperature_rise')}`); assert.equal(get(r, 'heat_in'), 3); assert.ok(r.fields.some((f) => f.name === 'temperature' && f.unit === 'C'));
     assert.match(r.warnings.join('\n'), /EXPERIMENTAL/); assert.match(r.warnings.join('\n'), /CPU only/); assert.match(r.warnings.join('\n'), /Radiation is not modelled/);
-    const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.ok(rows.length >= 2 && rows.every((x) => x.severity === 'advisory'), 'experimental rows are advisory');
+    const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.deepEqual(rows, [], 'a passive case has no forced-flow criteria (dead zone, through flow), so there is no row that could fail'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
   } finally { s.box.build.dispose(); }
 });
 
@@ -328,9 +328,9 @@ test('a grid that closed the vents is marked invalid whatever the way it was cho
 });
 
 test('vents the grid can see: the run goes ahead at the resolution the vents ask for, finds them, and carries no invalid flag', async () => {
-  const P = starterEnclosure(); for (const f of P.features) if (f.type === 'slot') { f.width = '8'; f.length = '14'; }
-  const { input } = await occtInput(P); input.project.ext['xyz.mdhv.thermal-estimate'] = { vents: [{ area_mm2: 200, z_mm: -3, width_mm: 8, n: 6 }, { area_mm2: 200, z_mm: 12, width_mm: 8, n: 6 }] }; // as the commit hook stores them
-  const r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', max_seconds: 20, backend: 'cpu', streamlines: 0 }), ctxOf());
-  assert.equal(r.invalid, undefined, r.invalid); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(r.summary.find((x) => x.metric === 'voxel_size').value <= 4.01);
-  assert.ok(r.warnings.some((w) => /Resolution: automatic\. The narrowest vent is 8\.0 mm/.test(w)), r.warnings.slice(0, 4).join('|')); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
+  const P = enclosure({ vents: true, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, flow_throughs: 3, backend: 'cpu' } });
+  const input = inputOf(P); input.project.ext['xyz.mdhv.thermal-estimate'] = { vents: [{ area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }, { area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }] }; // as the commit hook stores them
+  const r = await core.runAirflow(input, ctxOf());
+  assert.equal(r.invalid, undefined, r.invalid); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(Math.abs(r.summary.find((x) => x.metric === 'voxel_size').value - 4) < 1e-6, 'half of the 8 mm vent');
+  assert.ok(r.warnings.some((w) => /Resolution: automatic\. The narrowest vent is 8\.0 mm, so the voxel is 4\.00 mm/.test(w)), r.warnings.slice(0, 4).join('|')); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
 });
