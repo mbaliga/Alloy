@@ -219,6 +219,22 @@ test('a board with its origin at a corner gets a shell centred on the parts, not
   assert.ok(Math.abs(Math.abs(enc(r.project).spec.stations.monolith[1][7]) - 15) < 0.01, 'the sections carry the centre line (the board spans z 0 to 30 turned to -30 to 0)');
 });
 
+// ---------------------------------------------------------------- boards nobody picked: seeded random boards (sizes, part heights, parts over every edge)
+test('random boards: 8 seeded boards with 1 to 5 parts of any size or height, some hanging over edges, at compact and tightest in every style, pass the exact check at the level asked (no step down)', async () => {
+  let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296, U = (a, b) => a + (b - a) * rnd();
+  for (let i = 0; i < 8; i++) {
+    const L = U(25, 90), W = U(15, 55), parts = [['BOARD', [-L / 2, L / 2, -W / 2, W / 2, 0, 1.6]]];
+    for (let j = 0, n = 1 + Math.floor(rnd() * 5); j < n; j++) { const w = U(2, 14), d = U(2, 14), h = U(0.8, 18), cx = U(-L / 2 - 3, L / 2 + 3), cy = U(-W / 2 - 3, W / 2 + 3); parts.push([`P${j}`, [cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2, 1.6, 1.6 + h]]); }
+    const name = 'random board ' + i; BOARDS[name] = parts;
+    for (const level of [1, 2]) {
+      const style = ['monolith', 'cell', 'bullet'][(i + level) % 3], r = design(boardProject(name), { compact: level, style }), x = await exact(r.project);
+      assert.equal(x.passed, true, `${name} level ${level} ${style} ${JSON.stringify(parts.map((p) => p[1].map((v) => +v.toFixed(1))))}: ${x.bad.join(' | ')}`);
+      assert.equal(compactState(r.project).level, level);
+    }
+    delete BOARDS[name];
+  }
+});
+
 // ---------------------------------------------------------------- synthetic STEP assemblies, read the way an import is read
 for (const [label, make] of [['board, nuts and USB-C', syntheticAssemblyStep], ['the same board inside a case', syntheticWithCaseStep]]) {
   test(`imported synthetic assembly (${label}): auto-tagged by guessTags, normal / compact / tightest pass the exact check`, async () => {
