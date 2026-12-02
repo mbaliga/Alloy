@@ -130,7 +130,7 @@ test('toggles: raised and pressed keys on the rail, the Hyle disc beside a label
   assert.match(src, /export function iconToggle/); assert.match(src, /export function discToggle/); assert.doesNotMatch(src, /capToggle|CAP_SHAPES|capSvg/);
   assert.doesNotMatch(html, /data-captoggle|\.cap-svg|\.ctog/, 'no cap switch markup or styles');
   // state is shape as well as colour: off stands raised, on sits pressed in (lower, inset shadow)
-  assert.match(html, /\.itog\.on,\.itog\[aria-checked=true\]\{[^}]*translateY\(1px\)[^}]*inset/); assert.match(html, /\.itog\{[^}]*translateY\(-2px\)/);
+  assert.match(html, /\.itog\.on,\.itog\[aria-checked=true\]\{[^}]*translateY\(1px\)[^}]*inset/); assert.match(html, /\.itog\{[^}]*translateY\(-1px\)/);
   assert.doesNotMatch(src.slice(src.indexOf('export function iconToggle')), /DISC/, 'the rail keys carry no disc');
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['icon toggle', 'view rail', 'disc']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });

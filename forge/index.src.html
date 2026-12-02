@@ -491,8 +491,8 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 #kstate:empty{display:none}
 /* Hyle icon toggle: [icon] over [disc]; green + long pill = on, grey + dot = off (shape and colour) */
 .itog{display:flex;flex-direction:column;align-items:center;justify-content:center;width:46px;height:40px;padding:0;border-radius:13px;color:var(--dim);cursor:pointer;border:0;
- background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.03));box-shadow:0 3px 0 rgba(0,0,0,.45),0 5px 8px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22);transform:translateY(-2px);transition:transform .12s ease-out,box-shadow .12s ease-out,color .12s,background .12s}
-body.light .itog{background:linear-gradient(180deg,#fff,#e3e8eb);box-shadow:0 3px 0 rgba(0,0,0,.22),0 5px 8px rgba(0,0,0,.14),inset 0 1px 0 #fff}
+ background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.03));box-shadow:0 2px 0 rgba(0,0,0,.45),0 3px 5px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.22);transform:translateY(-1px);margin:5px 0;transition:transform .12s ease-out,box-shadow .12s ease-out,color .12s,background .12s}
+body.light .itog{background:linear-gradient(180deg,#fff,#e3e8eb);box-shadow:0 2px 0 rgba(0,0,0,.22),0 3px 5px rgba(0,0,0,.14),inset 0 1px 0 #fff}
 .itog:hover{color:var(--ink)}
 .itog .ic{pointer-events:none}
 .itog.on,.itog[aria-checked=true]{color:var(--acc);transform:translateY(1px);background:linear-gradient(180deg,rgba(0,0,0,.34),rgba(0,0,0,.14));box-shadow:inset 0 3px 6px rgba(0,0,0,.55),inset 0 -1px 0 rgba(255,255,255,.08),0 0 0 1px rgba(143,240,196,.28)}
@@ -502,7 +502,7 @@ body.light .itog.on,body.light .itog[aria-checked=true]{background:linear-gradie
 @media(pointer:coarse){.itog{width:48px;height:44px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
 /* other floating panels step left of the rail */
 @media(min-width:900px){#inspsec{right:84px}#legend{right:84px}#stats{right:84px}}
-@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:4px}#rail .rbtn{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
+@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:2px}#rail .rbtn{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
 /* phone: the rail is a slim strip at the right edge, centred; sheets cover it, the dock sits above the tab bar */
 @media(max-width:899px){
  #rail{right:6px;top:50%;width:48px;padding:4px 2px;border-radius:20px}
