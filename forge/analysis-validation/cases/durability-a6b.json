@@ -1,0 +1,1776 @@
+{
+ "analysis": "xyz.mdhv.fatigue/fatigue",
+ "package": "examples/ext/fatigue",
+ "cases": [
+  {
+   "id": "unnotched-bar-sn-life",
+   "kind": "function",
+   "title": "Unnotched bar, a known S-N curve, a constant-amplitude shot cycle: life in shots and in years",
+   "reference": "Closed-form self-consistency reference (Basquin power law through two invented points, NOT a published curve and NOT a measurement): the curve passes (1e3 cycles, 60 MPa) and (1e7 cycles, 20 MPa) at R = -1, so b = log10(20/60) / log10(1e4) = -0.11928 and the life at an amplitude of 25 MPa is N = 1.54008e+6 cycles. The bar sees 100000 shots over 5 years, each a pulse from 0 to 50 MPa (amplitude 25, mean 25); the tensile strength is set to 1e9 MPa so the mean-stress correction vanishes. Life in shots = N, life in years = years N / shots = 77.0041. Tolerance 10 % (the figure in the spec).",
+   "calls": [
+    {
+     "fn": "snLife",
+     "metric": "cycles to failure at 25 MPa (S-N law)",
+     "unit": "cycles",
+     "args": [
+      [
+       [
+        1000,
+        60
+       ],
+       [
+        10000000,
+        20
+       ]
+      ],
+      25
+     ],
+     "value": 1540082.357127752,
+     "tol": {
+      "rel": 0.1
+     }
+    },
+    {
+     "fn": "summaryMap.life_shots_min",
+     "metric": "life in shots",
+     "unit": "shots",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 1000000000000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 50,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 1540082.357127752,
+     "tol": {
+      "rel": 0.1
+     }
+    },
+    {
+     "fn": "summaryMap.life_years_min",
+     "metric": "life in years",
+     "unit": "years",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 1000000000000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 50,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 77.0041178563876,
+     "tol": {
+      "rel": 0.1
+     }
+    },
+    {
+     "fn": "summaryMap.damage_peak",
+     "metric": "Miner damage over the service life",
+     "unit": "",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 1000000000000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 50,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 0.06493159248087202,
+     "tol": {
+      "rel": 0.1
+     }
+    }
+   ]
+  },
+  {
+   "id": "goodman-gerber-mean-stress",
+   "kind": "function",
+   "title": "Mean-stress correction: Goodman and Gerber, on the amplitude and on the life of the bar",
+   "reference": "Closed form (Goodman 1899, Gerber 1874; self-consistency reference, the formulas written out a second time): for an amplitude 25 MPa about a tensile mean 25 MPa and a tensile strength 400 MPa, Goodman S_ar = S_a / (1 - S_m / S_u) = 26.66667 MPa and Gerber S_ar = S_a / (1 - (S_m / S_u)^2) = 25.09804 MPa. A compressive mean is not corrected (S_ar = S_a). Through the pipeline, the same bar (a 0 to 50 MPa shot cycle, S-N curve as in the bar case) lives N = 896524 shots with Goodman and 1.49037e+6 with Gerber (the S-N law at the corrected amplitude).",
+   "calls": [
+    {
+     "fn": "equivalentAmplitude",
+     "metric": "Goodman equivalent amplitude",
+     "unit": "MPa",
+     "args": [
+      25,
+      25,
+      400,
+      "goodman"
+     ],
+     "value": 26.666666666666668,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "equivalentAmplitude",
+     "metric": "Gerber equivalent amplitude",
+     "unit": "MPa",
+     "args": [
+      25,
+      25,
+      400,
+      "gerber"
+     ],
+     "value": 25.098039215686274,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "equivalentAmplitude",
+     "metric": "compressive mean, no correction",
+     "unit": "MPa",
+     "args": [
+      25,
+      -40,
+      400,
+      "goodman"
+     ],
+     "value": 25,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "summaryMap.life_shots_min",
+     "metric": "life in shots, Goodman",
+     "unit": "shots",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 400000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 50,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 896524.1058704472,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "summaryMap.life_shots_min",
+     "metric": "life in shots, Gerber",
+     "unit": "shots",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 400000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {
+           "mean_stress": "gerber"
+          }
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 50,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 1490368.3080765675,
+     "tol": {
+      "rel": 0.01
+     }
+    }
+   ]
+  },
+  {
+   "id": "miner-two-blocks",
+   "kind": "function",
+   "title": "Palmgren-Miner damage summed over two blocks: the recoil block and an accepted vibration block",
+   "reference": "Closed form (Palmgren 1924, Miner 1945; self-consistency reference): D = n1 / N1 + n2 / N2. Block 1: 100000 shots of amplitude 22 about a mean 22 MPa, Goodman S_ar = 23.2804 MPa, N1 = 2.79904e+6 cycles, D1 = 0.0357265. Block 2: 4000000 cycles of amplitude 18 MPa, zero mean, N2 = 2.41887e+7, D2 = 0.165366. Total D = 0.201093, life = 5 years / D = 24.8641 years. S-N curve (1e3, 60 MPa) to (1e7, 20 MPa), tensile strength 400 MPa.",
+   "calls": [
+    {
+     "fn": "minerDamage",
+     "metric": "damage from the two blocks (function)",
+     "unit": "",
+     "args": [
+      [
+       {
+        "n": 100000,
+        "N": 2799042.7441684194
+       },
+       {
+        "n": 4000000,
+        "N": 24188731.687794015
+       }
+      ]
+     ],
+     "value": 0.20109275592640813,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "summaryMap.damage_peak",
+     "metric": "damage through the pipeline",
+     "unit": "",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 400000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 44,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            44,
+            44,
+            44,
+            44,
+            44,
+            44,
+            44,
+            44
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ],
+         "blocks": [
+          {
+           "id": "case-vibration",
+           "label": "Case vibration block",
+           "cycles": 4000000,
+           "amplitude": {
+            "Bar": [
+             18,
+             18,
+             18,
+             18,
+             18,
+             18,
+             18,
+             18
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 0.20109275592640813,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "summaryMap.life_years_min",
+     "metric": "life in years through the pipeline",
+     "unit": "years",
+     "args": [
+      {
+       "setup": {
+        "bodies": [
+         {
+          "name": "Bar",
+          "assumed": false,
+          "material": {
+           "id": "t-alloy",
+           "name": "Test alloy",
+           "cls": "custom",
+           "props": {
+            "E": 70000000000,
+            "nu": 0.33,
+            "yield_strength": 300000000,
+            "tensile_strength": 400000000,
+            "rho": 2700,
+            "interlayer_factor": 1
+           },
+           "quality": {
+            "E": "measured",
+            "nu": "measured",
+            "yield_strength": "measured",
+            "tensile_strength": "measured",
+            "interlayer_factor": "measured"
+           },
+           "durability": {
+            "fatigue": {
+             "model": "sn_points",
+             "R": -1,
+             "points": [
+              [
+               1000,
+               60
+              ],
+              [
+               10000000,
+               20
+              ]
+             ],
+             "quality": "measured",
+             "sources": [
+              "case"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "joints": [],
+        "materialsById": {},
+        "pcb": {},
+        "warnings": [],
+        "conditions": {
+         "ambient": {
+          "temperature_K": 293.15
+         },
+         "heat": [],
+         "mounts": [],
+         "loads": [],
+         "limits": {},
+         "duty": {
+          "preset": "case",
+          "placeholder": false,
+          "life": {
+           "years": 5,
+           "hours_per_day": 1,
+           "target_years": 5
+          },
+          "shots": {
+           "per_day": 100,
+           "total": 100000,
+           "peak_g": 500,
+           "pulse_ms": 2
+          },
+          "vibration": {
+           "psd": [],
+           "hours": 0
+          },
+          "temperature": {
+           "min_C": 20,
+           "max_C": 20,
+           "cycles_per_day": 0
+          },
+          "humidity": "dry",
+          "safety_factor": 3
+         }
+        }
+       },
+       "bodies": [
+        {
+         "name": "Bar",
+         "positions": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1
+         ],
+         "indices": [],
+         "bbox": {
+          "min": [
+           0,
+           0,
+           0
+          ],
+          "max": [
+           1,
+           1,
+           1
+          ]
+         },
+         "volume_mm3": 1
+        }
+       ],
+       "project": {
+        "features": [],
+        "ext": {
+         "xyz.mdhv.structural": {
+          "settings": {
+           "preset": "recoil"
+          }
+         },
+         "xyz.mdhv.fatigue": {
+          "settings": {}
+         }
+        }
+       },
+       "upstream": {
+        "xyz.mdhv.structural/structural": {
+         "validity": "estimate",
+         "hash": "case",
+         "probes": [],
+         "summary": [
+          {
+           "metric": "preset_acceleration_g",
+           "value": 500,
+           "unit": "g"
+          },
+          {
+           "metric": "peak_on_boundary",
+           "value": 0,
+           "unit": ""
+          },
+          {
+           "metric": "max_von_mises",
+           "value": 44,
+           "unit": "MPa"
+          }
+         ],
+         "fields": [
+          {
+           "name": "von_mises:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            44,
+            44,
+            44,
+            44,
+            44,
+            44,
+            44,
+            44
+           ]
+          },
+          {
+           "name": "sigma_print:Bar",
+           "unit": "MPa",
+           "body": "Bar",
+           "data": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+           ]
+          }
+         ],
+         "blocks": [
+          {
+           "id": "case-vibration",
+           "label": "Case vibration block",
+           "cycles": 4000000,
+           "amplitude": {
+            "Bar": [
+             18,
+             18,
+             18,
+             18,
+             18,
+             18,
+             18,
+             18
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "value": 24.864147775814455,
+     "tol": {
+      "rel": 0.01
+     }
+    }
+   ]
+  },
+  {
+   "id": "sn-interpolation-and-thermal-block",
+   "kind": "function",
+   "title": "S-N law across three points (the second segment) and the constrained thermal stress block",
+   "reference": "Closed form (self-consistency reference). Three points (1e3, 60), (1e5, 30), (1e7, 20 MPa): at 25 MPa the second segment applies (30 to 20 MPa over two decades), N = 1e5 (25/30)^(1/b) with b = log10(20/30) / 2 = -0.08805, N = 793087; and the curve gives 27.2341 MPa at 3e5 cycles. Thermal block, a part held rigidly on a rail: sigma(T) = -E dAlpha (T - T0) with E 2000 MPa, dAlpha 0.000048, T0 20, from -20 to 55 degC: 3.840 MPa at the cold end and -3.360 MPa at the hot end, amplitude 3.6000 MPa, tensile mean 0.2400 MPa.",
+   "calls": [
+    {
+     "fn": "snLife",
+     "metric": "cycles at 25 MPa on the second segment",
+     "unit": "cycles",
+     "args": [
+      [
+       [
+        1000,
+        60
+       ],
+       [
+        100000,
+        30
+       ],
+       [
+        10000000,
+        20
+       ]
+      ],
+      25
+     ],
+     "value": 793086.5296536721,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "snAmplitude",
+     "metric": "amplitude at 3e5 cycles",
+     "unit": "MPa",
+     "args": [
+      [
+       [
+        1000,
+        60
+       ],
+       [
+        100000,
+        30
+       ],
+       [
+        10000000,
+        20
+       ]
+      ],
+      300000
+     ],
+     "value": 27.23408656060054,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "thermalStressBlock.a",
+     "metric": "thermal stress amplitude",
+     "unit": "MPa",
+     "args": [
+      {
+       "E_Tmin": 2000,
+       "E_Tmax": 2000,
+       "dAlpha": 0.000048,
+       "T0": 20,
+       "Tmin": -20,
+       "Tmax": 55,
+       "restraint": 1
+      }
+     ],
+     "value": 3.5999999999999996,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "thermalStressBlock.m",
+     "metric": "thermal stress mean (tensile part)",
+     "unit": "MPa",
+     "args": [
+      {
+       "E_Tmin": 2000,
+       "E_Tmax": 2000,
+       "dAlpha": 0.000048,
+       "T0": 20,
+       "Tmin": -20,
+       "Tmax": 55,
+       "restraint": 1
+      }
+     ],
+     "value": 0.24,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "thermalStressBlock.a",
+     "metric": "thermal stress amplitude at half restraint",
+     "unit": "MPa",
+     "args": [
+      {
+       "E_Tmin": 2000,
+       "E_Tmax": 2000,
+       "dAlpha": 0.000048,
+       "T0": 20,
+       "Tmin": -20,
+       "Tmax": 55,
+       "restraint": 0.5
+      }
+     ],
+     "value": 1.7999999999999998,
+     "tol": {
+      "rel": 0.01
+     }
+    }
+   ]
+  }
+ ]
+}

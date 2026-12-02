@@ -1,0 +1,54 @@
+{
+  "id": "xyz.mdhv.fatigue",
+  "name": "Fatigue and thermal cycling",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "PolyForm-Noncommercial-1.0.0",
+  "description": "Fatigue of printed parts under repeated shots, thermal cycling against a rail, and humidity: S-N life per surface vertex from the Structural result (Goodman or Gerber, Palmgren-Miner, local temperature, wet/dry and inter-layer knock-downs), plus preload change and clamp gap. Life overlay and ranked risk flags. An estimate, never a sign-off.",
+  "main": "main.js",
+  "permissions": [
+    "doc.read"
+  ],
+  "contributes": {
+    "analyses": [
+      {
+        "id": "fatigue",
+        "label": "Fatigue and thermal cycling",
+        "validity": "estimate",
+        "flags": true,
+        "upstreamFields": true,
+        "upstream": [
+          "xyz.mdhv.structural/structural",
+          "xyz.mdhv.thermal-3d/thermal-3d"
+        ],
+        "description": "Run Strength first with the load preset recoil (and, for the local temperature, Heat 3D), set the duty profile and materials, then run this. It scales the Structural stress to the duty profile's recoil g, adds the thermal-cycling stress where a joint holds a part on a rail, and sums the damage. Without a Structural result only the thermal cycling is evaluated and a data-gap flag says so.",
+        "fields": [
+          "fatigue_life_years"
+        ],
+        "settings": [
+          {
+            "key": "mean_stress",
+            "label": "Mean stress",
+            "kind": "enum",
+            "opts": [
+              "goodman",
+              "gerber"
+            ],
+            "def": "goodman",
+            "tip": "How a tensile mean stress lowers the allowed amplitude. Goodman is a straight line to the tensile strength (conservative); Gerber is a parabola (closer to ductile data). A compressive or zero mean is not corrected."
+          },
+          {
+            "key": "thermal_restraint",
+            "label": "Thermal restraint",
+            "kind": "num",
+            "def": 1,
+            "min": 0,
+            "max": 1,
+            "tip": "How much of the free thermal strain mismatch between the part and the rail is held back as stress: 1 means held rigidly (the upper bound and the default), 0 means it slides freely. A slotted hole or a compliant mount lowers it; measure it before you rely on a lower number."
+          }
+        ]
+      }
+    ]
+  }
+}

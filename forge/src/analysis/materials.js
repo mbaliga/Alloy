@@ -92,10 +92,20 @@ const item = (v, what, id) => {
 export function validateDurability(m) {
   const d = m.durability, id = m.id;
   if (typeof d !== 'object' || Array.isArray(d)) throw new Error(`material "${id}": durability must be an object`);
-  for (const k of Object.keys(d)) if (!['cte', 'E_T', 'yield_T', 'wet', 'creep'].includes(k)) throw new Error(`material "${id}": unknown durability item "${k}"`);
+  for (const k of Object.keys(d)) if (!['cte', 'E_T', 'yield_T', 'wet', 'creep', 'fatigue'].includes(k)) throw new Error(`material "${id}": unknown durability item "${k}"`);
   if (d.cte != null) { item(d.cte, 'cte', id); if (!(typeof d.cte.value === 'number' && d.cte.value > 0 && d.cte.value < 1e-3)) throw new Error(`material "${id}": cte must be a number between 0 and 1e-3 per K`); }
   for (const k of ['E_T', 'yield_T']) if (d[k] != null) { item(d[k], k, id); pts(d[k].points, k, id); if (d[k].points.some((p) => !(p[1] > 0 && p[1] < 5))) throw new Error(`material "${id}": ${k} factors must be between 0 and 5`); }
   if (d.wet != null) { item(d.wet, 'wet', id); for (const s of ['conditioned', 'wet']) { const w = d.wet[s]; if (!w || !(w.E > 0 && w.E <= 1.5 && w.strength > 0 && w.strength <= 1.5)) throw new Error(`material "${id}": wet.${s} needs E and strength factors`); } }
+  if (d.fatigue != null) {
+    const f = d.fatigue; item(f, 'fatigue', id);
+    if (f.model !== 'sn_points') throw new Error(`material "${id}": fatigue.model must be "sn_points"`);
+    if (!(typeof f.R === 'number' && Number.isFinite(f.R) && f.R < 1)) throw new Error(`material "${id}": fatigue.R (the stress ratio the S-N points are for) must be a number below 1`);
+    const sp = f.points;
+    if (!(Array.isArray(sp) && sp.length >= 2 && sp.every((q) => Array.isArray(q) && q.length === 2 && q[0] > 0 && q[1] > 0 && q.every(Number.isFinite)))) throw new Error(`material "${id}": fatigue.points needs [[cycles, stress amplitude MPa], ...] with at least two points`);
+    for (let i = 1; i < sp.length; i++) if (!(sp[i][0] > sp[i - 1][0] && sp[i][1] < sp[i - 1][1])) throw new Error(`material "${id}": fatigue.points must rise in cycles and fall in stress`);
+    if (sp[sp.length - 1][0] < 1e7) throw new Error(`material "${id}": fatigue.points must reach 1e7 cycles (the last point is the endurance)`);
+    if (f.interlayer != null) { item(f.interlayer, 'fatigue.interlayer', id); if (!(f.interlayer.value > 0.05 && f.interlayer.value <= 1)) throw new Error(`material "${id}": fatigue.interlayer must be a factor between 0.05 and 1`); }
+  }
   if (d.creep != null) {
     const c = d.creep;
     if (c.model !== 'findley') throw new Error(`material "${id}": creep.model must be "findley"`);

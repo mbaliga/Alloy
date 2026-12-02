@@ -26,12 +26,12 @@ async function open(viewport, mobile) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-tree .row', { state: 'attached', timeout: 30000 });
+  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
   await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
   await page.click('button[data-sample="joint-creep.alloyext"]'); await page.waitForSelector('#extconsent[open]');
   assert.match(await page.textContent('#extc-body'), /Plugin/i); await page.click('#extc-ok');
   await page.waitForSelector(`.xpkg[data-ext="${EXT}"].on`); await page.click('#extclose');
-  await page.click(mobile ? '#n-an' : '#t-an'); await page.waitForSelector('#an-run');
+  if (mobile) await page.click('#n-more'); await page.click(mobile ? '#n-an' : '#t-an'); await page.waitForSelector('#an-run');
   return { ctx, page };
 }
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && (() => { const l = document.querySelector('#p-analyze'); return !l || l.scrollWidth <= l.clientWidth + 1; })());
@@ -96,7 +96,7 @@ async function flow(page, { phone }) {
   await page.waitForSelector('#pincard', { state: 'hidden' });
   await page.click('#undo'); await page.waitForFunction(() => window.__af.S.project.joints[0].insert === 'none');
   assert.equal(await page.evaluate(() => window.__af.S.undo.length), undoBefore, 'undo returns to the state before the fix');
-  if (phone) { await page.click('#n-an'); await page.waitForSelector('select[aria-label="Insert type"]'); }
+  if (phone) { await page.click('#n-more'); await page.click('#n-an'); await page.waitForSelector('select[aria-label="Insert type"]'); }
   // a locked body refuses the fix and says so
   await page.evaluate((b) => { const P = JSON.parse(JSON.stringify(window.__af.S.project)); P.bodies[b] = { ...(P.bodies[b] || {}), locked: true }; window.__af.commit(P); }, body);
   await page.selectOption('select[aria-label="Insert type"]', 'metal_sleeve');
