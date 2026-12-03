@@ -68,3 +68,17 @@ test('gathering: size facts against the original, analysis sections only for res
   S.project.analysis.conditions.heat = [{ id: 'board', target: { pcb: 'BOARD' }, power_W: 2, assumed: undefined }];
   const as = (await analysisSections(S, mk(true)))[0].assumptions; assert.ok(as.filter((t) => /of heat/.test(t.text)).every((t) => !t.assumed && /set by you/.test(t.text)), 'a number the user set is not marked assumed'); assert.ok(as.some((t) => t.assumed && /material chosen/.test(t.text)), 'a body with no material says PLA is assumed');
 });
+
+test('report: rows that have not run are "not run" (neutral) and the header says incomplete, never all pass; plain words; estimate labels', () => {
+  const b = base();
+  b.card = { passed: false, failed: ['x'], checks: [{ label: 'Wall around parts', pass: true, detail: '1.4 mm' }, { label: 'Heat 3D: hottest part within limit', pass: false, severity: 'advisory', detail: 'not run yet (Analyze > Run)' }] };
+  b.analyses[0].warnings = ['Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json) but the 3D enclosure reference from the Alloy Runner (Elmer) does not exist yet, so the result is not claimed as validated.'];
+  const html = buildReportHtml(b);
+  assert.match(html, /incomplete: 1 not run yet/); assert.doesNotMatch(html, /all checks pass/); assert.doesNotMatch(html, /mark f">FAIL/);
+  assert.match(html, /mark n">NOT RUN/); assert.match(html, /One tap to run it: Analyze, then Run/);
+  assert.doesNotMatch(html, /analysis-validation|Elmer|thermal-3d\.json/); assert.match(html, /Validated on simple test cases; not yet checked against a full 3D reference/);
+  assert.match(html, /Plastic \(cm³, estimate\)/); assert.match(html, /Mass \(g, estimate\)/);
+  const real = base(); real.card.checks.push({ label: 'x', pass: false, severity: 'advisory', detail: 'not run yet' });
+  assert.match(buildReportHtml(real), /1 check failing/, 'a real failure still shows as failing next to a not-run row');
+  const ok = base(); ok.card = { passed: true, failed: [], checks: [{ label: 'a', pass: true, detail: '' }] }; assert.match(buildReportHtml(ok), /all checks pass/);
+});
