@@ -48,6 +48,7 @@ import { syncVents } from './vents.js';
 import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
+import { mountExports } from './export-ui.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -503,6 +504,7 @@ function renderBodyInspector(box) {
   const nameIn = h('input', { value: name, spellcheck: 'false', disabled: !!m.locked || b.ghost, onchange: (e) => renameBody(name, e.target.value.trim()) });
   box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'name')), nameIn));
   if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
+  if (!b.ghost) box.append(exportsFor().printField(name, b));
   box.append(h('div', { class: 'facts' },
     h('div', {}, h('span', {}, 'size'), `${sz.map((v) => v.toFixed(2)).join(' × ')} mm`),
     h('div', {}, h('span', {}, 'centre'), ctr.join(', ')),
@@ -814,7 +816,7 @@ async function download(blob, name) {
   if (dl) {
     const ext = name.split('.').pop();
     try {
-      if (['json', 'txt', 'zip'].includes(ext)) await dl.save({ filename: name, data: blob });
+      if (['json', 'txt', 'zip', 'html'].includes(ext)) await dl.save({ filename: name, data: blob });
       else await dl.save({ filename: name.replace(/\.[^.]+$/, '') + '.zip', data: zipOne(name, new Uint8Array(await blob.arrayBuffer())) });
       return say('Saved ' + name + (ext === 'json' ? '' : ' (inside a .zip)'));
     } catch (e) { if (e && e.code !== 'declined') say('Download unavailable here: ' + (e.message || e.code)); return; }
@@ -823,6 +825,8 @@ async function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const slug = () => (S.project.name || 'part').replace(/[^\w-]+/g, '_');
+let exportsUi = null; // src/export-ui.js: Report (.html), 3MF print plate, the print-orientation field
+const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard }));
 function doExport(kind, body) {
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
@@ -1036,7 +1040,7 @@ async function boot() {
     const item = (t, fn) => exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; fn(); } }, t));
     item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
     S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
-    item('OBJ', () => doExport('obj')); item('Project (.json)', () => doExport('json'));
+    item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
     exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; pickFile('project'); } }, 'Open project…'));
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
@@ -1120,7 +1124,7 @@ async function boot() {
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   starterHint();
-  window.__af = { get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { exportsFor, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

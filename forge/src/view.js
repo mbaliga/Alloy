@@ -163,7 +163,7 @@ export function createView(el, cb) {
   // fill mesh and ONE line set (two draw calls whatever the part count), with an RGBA colour per vertex: a part's tag tint,
   // hover highlight and visibility are writes into its vertex range, not new objects. The orientation is the group matrix.
   const asms = new Map(); // id -> { pv, obj, fill, lines, lineRanges, st, wbox }
-  let asmHover = null;
+  let asmHover = null, capCaseOnly = false;
   const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62, case: 0.06 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1, case: 0.6 };
   function asmBuild(id, pv) {
     const g = new THREE.BufferGeometry();
@@ -198,6 +198,7 @@ export function createView(el, cb) {
   function partLook(a, id, i) {
     const st = a.st, tag = st.tags[i] || '';
     if (st.onlyUntagged && tag) return null;
+    if (capCaseOnly && tag !== 'case') return null; // an off-screen render (capture) draws only the original case as the ghost
     const hot = (asmHover && asmHover.id === id && asmHover.i === i) || (st.sel === i);
     const k = hot ? 'hot' : tag === 'case' ? 'case' : tag ? 'tagged' : 'base'; // an original case stays a faint shell so the board shows through
     return { c: rgb(hot ? tintFor('hover', theme === THEMES.light ? 'light' : 'dark') : tintFor(tag, theme === THEMES.light ? 'light' : 'dark')), fa: FILL_A[k], la: LINE_A[k] };
@@ -327,7 +328,9 @@ export function createView(el, cb) {
     else if (axis === 'y') { secPlane.rotation.set(Math.PI / 2, 0, 0); secPlane.position.set(c.x, offset, c.z); secPlane.scale.set(s.x * pad, s.z * pad, 1); }
     else { secPlane.position.set(c.x, c.y, offset); secPlane.scale.set(s.x * pad, s.y * pad, 1); }
   }
+  let secState = null;
   function setSection(axis, offset) {
+    secState = axis != null ? { axis, offset } : null;
     clipOn = axis != null;
     secPlane.visible = clipOn;
     if (clipOn) { placeSecPlane(axis, offset); }
@@ -480,6 +483,45 @@ export function createView(el, cb) {
   const onFrame = (fn) => { frameCbs.add(fn); return () => frameCbs.delete(fn); };
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
 
+
+  /**
+   * Off-screen renders from the same scene, lights and materials as the live view (reports, the design loop's pictures). specs: [{ view: 'iso'|'top'|..., section?: { axis, frac } }].
+   * opts: { width, height, type, quality, theme: 'light'|'dark', ghost: 'case' (only the original case of an imported board, faint) | 'none', grid }. Returns data URLs.
+   * The live camera, theme, section and ghost state are put back afterwards.
+   */
+  function capture(specs, o = {}) {
+    const w = o.width || 640, hh = o.height || 480, out = [];
+    const prev = { p: persp.position.clone(), q: persp.quaternion.clone(), t: controls.target.clone(), cam, sec: secState, theme: theme === THEMES.light ? 'light' : 'dark', ratio: renderer.getPixelRatio(), vis: [...asms].map(([id, a]) => [id, a.obj.visible]), gz: gHelper.visible, grid: grid.visible, vol: volGroup.visible, mark: markGroup.visible };
+    const dist0 = persp.position.distanceTo(controls.target);
+    try {
+      if (o.theme && o.theme !== prev.theme) setTheme(o.theme);
+      if (o.ghost) {
+        capCaseOnly = o.ghost === 'case';
+        for (const [id, a] of asms) { const hasCase = (a.st.tags || []).includes('case'); a.obj.visible = o.ghost === 'case' && hasCase && !!(a.st); paintAll(a, id); }
+      }
+      gHelper.visible = false; grid.visible = !!o.grid; volGroup.visible = false; markGroup.visible = false;
+      renderer.setPixelRatio(1); renderer.setSize(w, hh, false);
+      cam = persp; persp.aspect = w / hh; persp.clearViewOffset(); persp.updateProjectionMatrix();
+      const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3()), r = Math.max(s.length() / 2, 10) * 1.12;
+      const vf = (persp.fov * Math.PI) / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * persp.aspect), dist = r / Math.sin(Math.min(vf, hf) / 2);
+      for (const sp of specs) {
+        const sec = sp.section;
+        if (sec) { const k = { x: 0, y: 1, z: 2 }[sec.axis]; setSection(sec.axis, bounds.min.getComponent(k) + (sec.frac ?? 0.5) * s.getComponent(k)); } else setSection(null);
+        const d = new THREE.Vector3(...(VIEW_DIRS[sp.view] || VIEW_DIRS.iso)).normalize();
+        persp.up.set(0, 0, 1); persp.position.copy(c).addScaledVector(d, dist); persp.lookAt(c); persp.updateMatrixWorld(); fogFor(dist);
+        renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
+      }
+    } finally {
+      capCaseOnly = false; gHelper.visible = prev.gz; grid.visible = prev.grid; volGroup.visible = prev.vol; markGroup.visible = prev.mark;
+      if (prev.sec) setSection(prev.sec.axis, prev.sec.offset); else setSection(null);
+      if (o.theme && o.theme !== prev.theme) setTheme(prev.theme);
+      for (const [id, a] of asms) { const v = prev.vis.find((x) => x[0] === id); if (v) a.obj.visible = v[1]; paintAll(a, id); }
+      renderer.setPixelRatio(prev.ratio); cam = prev.cam; persp.position.copy(prev.p); persp.quaternion.copy(prev.q); controls.target.copy(prev.t);
+      resize(); fogFor(dist0); controls.update();
+    }
+    return out;
+  }
+
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, capture, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }
