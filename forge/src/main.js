@@ -921,7 +921,7 @@ async function doImport(file) {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe the enclosure you want…';
+  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure, or tap a part first…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
   say('Describe the enclosure you want, or tap one', chips);
 }

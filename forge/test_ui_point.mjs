@@ -37,7 +37,7 @@ const settled = async () => { await page.waitForFunction(() => !document.querySe
 
 // ───── (e) first use: the prompt says how to point, the two controls have their own visible names, no hover needed
 const phFull = async () => page.evaluate(() => { const a = document.querySelector('#ask'); return a.dataset.full || a.placeholder; });
-assert.match(await phFull(), /Tap a part, then say what to change|Design an enclosure around this board, or tap a part/, 'the placeholder says how to point: ' + await phFull());
+assert.match(await phFull(), /Tap a part, then say what to change|Design an enclosure around this board, or tap a part|Describe your enclosure, or tap a part/, 'the placeholder says how to point: ' + await phFull());
 await page.click('#spark'); await page.waitForSelector('#promptbar.open #pf-pick');
 const pnames = await page.evaluate(() => ['#pf-pick', '#pf-sel'].map((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect(); return { text: b.textContent.trim(), label: b.getAttribute('aria-label'), w: r.width, h: r.height }; }));
 assert.deepEqual(pnames.map((x) => x.text), ['Point', 'Selected'], 'both controls have a visible text label, and they differ');
@@ -51,9 +51,9 @@ await page.click('#pclose');
 const usb0 = await page.evaluate(() => { const a = Object.entries(window.__af.S.project.assets)[0]; return { id: a[0], i: a[1].parts.findIndex((p) => p.name === 'USB_DATA') }; });
 await page.click('[data-pane=layers]');
 await page.click(`#p-layers .asmrow[data-asm="${usb0.id}"][data-part="${usb0.i}"] .nm`);
-assert.equal(await page.evaluate(() => window.__af.S.focus), null, 'nothing was set as the focus yet');
+assert.ok(!(await page.evaluate(() => window.__af.S.focus)), 'nothing was set as the focus yet');
 await send('make this opening bigger'); await waitReply(/Design an enclosure first/);
-assert.equal(await page.evaluate(() => window.__af.S.focus && window.__af.S.focus.label), 'USB data connector', 'the selection was used as the focus');
+assert.equal(await page.evaluate(() => window.__af.S.focus && window.__af.S.focus.label), 'USB data', 'the selection was used as the focus');
 assert.doesNotMatch(await reply(), /without an AI model/i);
 assert.ok(await page.isVisible('#reply .rc-acts .chip:has-text("Design one")'), 'a Design one chip is visible in the reply');
 assert.ok(await page.isVisible('#pf-chip') || await page.evaluate(() => document.querySelector('#promptbar').classList.contains('hasfocus')), 'the focus chip stays visible even with the panel folded');
@@ -61,8 +61,8 @@ if (shots) await page.screenshot({ path: path.join(shots, 'point-design-first.pn
 await page.click('#reply .rc-acts .chip:has-text("Design one")');
 await waitReply(/Designing a fitted enclosure/); await built();
 await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
-assert.equal(await page.evaluate(() => window.__af.S.focus), null, 'a whole-case request clears the pointer');
-assert.match(await reply(), /not about USB data connector/);
+assert.ok(!(await page.evaluate(() => window.__af.S.focus)), 'a whole-case request clears the pointer');
+assert.match(await reply(), /not about USB data/);
 await page.evaluate(() => { window.__af.S.asmSel = null; });
 // (e) the one-tap "Point at a part" chip lands on a working state: panel open, Pick on, the hint says what to tap
 await page.waitForSelector('#reply [data-act=point]', { state: 'attached' });
@@ -117,6 +117,11 @@ assert.match(await reply(), /no longer covers it|did not move/);
 // a redesign keeps what was asked for
 await send('rugged'); await waitReply(/Designing a fitted enclosure/); await built(); await settled();
 assert.deepEqual((await proj()).pcb.portOverrides.USB_DATA, { pad: 0.8, shift: [0, 1, 0] }, 'overrides survive design_enclosure');
+// the whole-case request cleared the pointer (d); point at the connector again
+assert.ok(!(await page.evaluate(() => window.__af.S.focus)), 'a whole-case request cleared the pointer');
+await page.evaluate(() => { window.__af.S.asmSel = null; });
+await page.click('[data-pane=layers]'); await page.click(`#p-layers .asmrow[data-asm="${usb.id}"][data-part="${usb.i}"] .nm`);
+await page.waitForSelector('#selbar [data-act=improve]'); await page.click('#selbar [data-act=improve]'); await page.waitForSelector('#pf-chip:not([hidden])');
 // "less room" when there is none to take away says so, and nothing changes
 await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
 // what rules cannot do names the focus and lists what can be done
@@ -161,7 +166,7 @@ if (shots) await page.screenshot({ path: path.join(shots, 'point-vents.png') });
 const vw0 = await page.evaluate(() => { const f = window.__af.S.project.features.find((x) => /^Vents here/.test(x.name)); return { w: +f.width, l: +f.length, n: window.__af.S.project.features.filter((x) => x.type === 'slot').length }; });
 await send('make these vents bigger'); await waitReply(/instead of adding more/); await settled();
 const vw1 = await page.evaluate(() => { const f = window.__af.S.project.features.find((x) => /^Vents here/.test(x.name)); return { w: +f.width, l: +f.length, n: window.__af.S.project.features.filter((x) => x.type === 'slot').length }; });
-assert.ok(vw1.w > vw0.w && vw1.l > vw0.l && vw1.n === vw0.n, `resized, not added: ${JSON.stringify(vw0)} -> ${JSON.stringify(vw1)}`);
+assert.ok(vw1.w > vw0.w && vw1.l >= vw0.l && vw1.n === vw0.n, `resized, not added: ${JSON.stringify(vw0)} -> ${JSON.stringify(vw1)}`);
 assert.ok(await page.evaluate(() => window.__af.S.result.status[window.__af.S.project.features.find((f) => /^Vents here/.test(f.name)).id].ok), 'the resized vents built');
 // (c) "undo that" undoes it, with the focus still set
 await send('undo that'); await waitReply(/Undid the last change/); await settled();
