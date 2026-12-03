@@ -182,7 +182,7 @@ function fillList(list, host, id, a) {
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
       h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from where the file has it' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
-      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, dims(p)), sel);
+      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, `${dims(p)} mm`), sel);
     if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
     row.append(h('span', { class: 'pact' },

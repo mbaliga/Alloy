@@ -56,8 +56,9 @@ export function fieldLabel(name) {
 }
 
 /** The analysis picker / panel title: "Thermal estimate · Thermal estimate" is one name, not two. */
+export const canonAnalysis = (t) => String(t || '').trim().replace(/^thermal estimate\b/i, 'Heat').replace(/^thermal 3d\b/i, 'Heat 3D').replace(/^structural\b/i, 'Strength').replace(/^air ?flow\b/i, 'Airflow');
 export function analysisTitle(item, pkg) {
-  const a = String(item || '').trim(), b = String(pkg || '').trim();
+  const a = canonAnalysis(item), b = canonAnalysis(pkg);
   if (!b || a.toLowerCase() === b.toLowerCase() || a.toLowerCase().includes(b.toLowerCase())) return a || b;
   if (b.toLowerCase().includes(a.toLowerCase())) return b;
   return `${a} · ${b}`;

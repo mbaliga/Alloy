@@ -39,9 +39,9 @@ test('field and overlay names', () => {
 });
 
 test('one title, not the same words twice', () => {
-  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D · Thermal 3D package');
+  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Heat', 'one name everywhere: Heat, Heat 3D, Airflow, Strength');
+  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Heat'); assert.equal(analysisTitle('Thermal 3D', ''), 'Heat 3D'); assert.equal(analysisTitle('Structural', ''), 'Strength');
+  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D package');
   assert.equal(analysisTitle('Strength', ''), 'Strength');
 });
 

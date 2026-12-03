@@ -323,7 +323,7 @@ const nextAct = {
 };
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
-  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Heat: a quick estimate of the enclosure temperature with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
     b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower, more detailed than heat)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
 }

@@ -36,7 +36,7 @@ export function afterRunStrip({ h, project, result, kind, act }) {
       chips.push(chip('Make cooler', 'Let the model iterate against the checks until the hottest part is under its limit, then approve', () => act.refine(), { 'data-act': 'refine' }));
     }
     chips.push(chip('Airflow', 'Air flow through the vents and around the board', () => act.analyze('airflow'), { 'data-an': 'airflow' }));
-  } else chips.push(chip('Heat', 'Thermal estimate of the enclosure with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
+  } else chips.push(chip('Heat', 'Heat: a quick estimate of the enclosure temperature with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
   chips.push(chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
   chips.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => act.point(), { 'data-act': 'point' }));
   const strip = h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': kind || '' }, h('span', { class: 'tag' }, 'next'), ...chips);
