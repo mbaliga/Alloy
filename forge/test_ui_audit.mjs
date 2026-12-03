@@ -168,6 +168,7 @@ const face = (p) => p.textContent('#vf-name');
   await page.click('#sec-btn'); assert.equal(await page.getAttribute('#sec-btn', 'aria-checked'), 'true'); await page.click('#sec-btn'); await page.waitForTimeout(260);
   await page.click('#gear'); await page.waitForSelector('#settings[open]');
   assert.ok(await page.$eval('#s-sound', (e) => e.classList.contains('dtog') && e.getAttribute('role') === 'switch'), 'menu sounds is a Hyle disc toggle with its label');
+  await page.selectOption('#s-provider', 'anthropic'); // the key field and its remember switch only show for a provider that takes a key (Settings opens on the provider the app is really running)
   assert.equal(await page.getAttribute('#s-remember', 'role'), 'switch'); assert.ok(await page.$eval('#s-remember', (e) => e.classList.contains('dtog')), 'a disc toggle beside the key field');
   await page.click('#s-remember'); assert.equal(await page.$eval('#s-remember', (e) => e.checked), true); await page.click('#s-remember');
   await page.click('#s-labels'); await page.waitForTimeout(250); assert.ok(await page.$eval('body', (b) => b.classList.contains('labels')) === false, 'labels apply on Done'); await page.click('#s-labels');
