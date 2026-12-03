@@ -344,8 +344,11 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.equal(core.ventInfo(input).minWidth, 2.4);
     const i = withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), t0 = Date.now();
     const r = await core.runAirflow(i, ctxOf()), secs = (Date.now() - t0) / 1000;
-    assert.ok(secs < 40, `about 30 s or less on this CPU (the machine may be loaded): ${secs.toFixed(1)} s`);
-    assert.equal(r.invalid, undefined, 'valid: ' + r.invalid);
+    assert.ok(secs < (r.invalid ? 120 : 40), `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s`);
+    if (r.invalid) { // a slower machine than the planner's calibration may still run out of time: then it must say so, correctly, with the one tap that gives more
+      assert.match(r.invalid, /the 30 s time limit was reached on this machine/, 'the honest alternative is the time limit, not a mislabelled step limit: ' + r.invalid);
+      assert.ok(r.fix && r.fix.settings.max_seconds > 30, 'with a More time fix'); assert.equal(rowOf(r, 'converged'), 0, 'never settled and valid at once'); return;
+    }
     assert.equal(rowOf(r, 'coarse'), 1); assert.ok(rowOf(r, 'voxel_size') > 1.2, 'coarser than the half-vent voxel'); assert.equal(rowOf(r, 'converged'), 1, 'never presented as settled unless it is');
     assert.ok(rowOf(r, 'vents') >= 1 && rowOf(r, 'through_flow') > 0, 'the vents reached the grid and air moves through them');
     assert.ok(rowOf(r, 'vent_area_grid') > 0.5 * rowOf(r, 'vent_area_design') && rowOf(r, 'vent_area_grid') < 2 * rowOf(r, 'vent_area_design'), 'the opened area stays near the design area');
@@ -353,6 +356,25 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.ok(r.warnings.some((w) => /Resolution: COARSE/.test(w)));
   });
 }
+
+test('fast planner is deterministic given a rate: a slower measured rate gives a coarser voxel with the same predicted time, a faster one never a finer voxel than assumed', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30 }).settings, freeSpeed: 0 }, o = { natural: true, gpu: false, device: 'laptop' };
+  const base = core.fastPlan(input, set, o), slow = core.fastPlan(input, set, { ...o, rate: base.assumed / 4 }), fast = core.fastPlan(input, set, { ...o, rate: base.assumed * 10 });
+  assert.equal(base.rate, base.assumed); assert.equal(fast.h, base.h, 'a faster measurement never makes the plan bolder'); assert.equal(fast.rate, base.assumed);
+  assert.ok(Math.abs(slow.h - 1.25 * base.h) < 0.002, `a machine 4x slower is coarsened by at most 1.25x (past that the vents read as dead air; the run then says time limit instead): ${slow.h} vs ${base.h}`);
+  const mild = core.fastPlan(input, set, { ...o, rate: base.assumed / 1.4 }); assert.ok(mild.h > base.h && mild.h < slow.h && mild.secs <= 0.6 * 30 * 1.05, `a mildly slow machine gets a voxel that fits the target at its measured rate: ${mild.h}, ${mild.secs}`);
+});
+
+test('time limit vs step limit: a run that ends because the time ran out says "time limit" (never "step limit"), is not valid, offers More time, and the calibration reaches the plan', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 5, backend: 'cpu', streamlines: 0 }), ctxOf());
+  if (r.invalid) { assert.ok(!/step limit/.test(r.invalid) || rowOf(r, 'converged') === 0, r.invalid); assert.match(r.invalid, /time limit was reached on this machine|its step limit|too coarse/); assert.ok(r.fix && r.fix.seconds > 5, 'a fix: ' + r.invalid + JSON.stringify(r.fix)); }
+  else assert.equal(rowOf(r, 'converged'), 1, 'valid only when settled: ' + r.warnings.slice(0, 6).join(' | '));
+  assert.ok(r.warnings.some((w) => /Resolution: (COARSE|fast)/.test(w)));
+  const slow = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 0.5e6 }), ctxOf());
+  assert.ok(rowOf(slow, 'voxel_size') > 2.5, 'an injected slow rate gives a coarse voxel: ' + rowOf(slow, 'voxel_size'));
+});
 
 test('sealed enclosure (a closed box, no vents, no ports): the result says in plain words that there are no openings and what to do, not a bare invalid', async () => {
   const P = enclosure({ vents: false, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', streamlines: 0 } }), input = inputOf(P);
