@@ -31,7 +31,7 @@ function heatVerdict(kind, { result: r, setup, limits, other }) {
   const hot = rowOf(r, hotKey) ?? rowOf(r, 'max_component_temp'), out = rowOf(r, 'max_outer_surface_temp'), board = est ? rowOf(r, 'board_temp') : null;
   const hotLim = lim(limits, hotId, 85), outLim = lim(limits, 'max-outer-temp', 48);
   const notes = [];
-  if (r.invalid || (total !== null && !(total > 0))) return { level: 'invalid', headline: 'No heat source: result is meaningless.', text: 'No heat source: result is meaningless. Every temperature just equals the room. Set the board power under Conditions.', notes, assumed: null };
+  if (r.invalid || (total !== null && !(total > 0))) return { level: 'invalid', headline: 'No heat source: result is meaningless.', text: 'No heat source: result is meaningless. Set the board power under Conditions.', notes, assumed: null };
   if (hot === null) return { level: 'info', headline: 'No temperature in this result.', text: 'This run gave no temperature.', notes, assumed };
   const subject = board !== null && Math.abs(board - hot) < 1.5 ? 'The board' : 'The hottest part';
   // The two heat analyses on one design give ONE verdict, the same on either one's page: each limit is read from the higher of the two
@@ -61,7 +61,7 @@ function heatVerdict(kind, { result: r, setup, limits, other }) {
     const mine = [hot, out], theirs = [pair.hot2, pair.out2], [h1, o1, h3, o3] = est ? [hot, out, pair.hot2, pair.out2] : [pair.hot2, pair.out2, hot, out];
     const dHot = Math.abs(hot - pair.hot2), dOut = out !== null && pair.out2 !== null ? Math.abs(out - pair.out2) : 0, gap = Math.max(dHot, dOut);
     void mine; void theirs;
-    if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K on this design, so this reading is firmer than either alone. Heat 3D is more detailed; Heat is a quick estimate.`);
+    if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K, so this reading is firmer. Heat 3D is more detailed.`);
     else {
       const both = (a, b) => (a !== null && b !== null ? `${deg(a)} against ${deg(b)}` : null);
       const what = [dHot > 5 ? `the hottest part ${both(h1, h3)}` : null, dOut > 5 ? `the outside ${both(o1, o3)}` : null].filter(Boolean).join(' and ');
@@ -75,7 +75,7 @@ function airflowVerdict({ result: r, settings }) {
   const natural = (settings && settings.mode) === 'natural', conv = rowOf(r, 'converged'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   const q = rowOf(r, 'through_flow'), rise = rowOf(r, 'max_air_temperature_rise'), maxT = rowOf(r, 'max_temperature'), vents = rowOf(r, 'vents');
-  const sure = conv === 0 ? ' Not converged: the numbers are a snapshot; run again with a longer time limit or the Fine resolution.' : '';
+  const sure = conv === 0 ? ' Not converged: the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.' : '';
   if (natural) {
     const bits = [];
     if (rise !== null) bits.push(`the air inside rises about ${Math.round(rise)} K above the room`);
@@ -117,9 +117,9 @@ function strengthVerdict({ result: r, setup, settings, limits, bbox }) {
     text = `Strength: it survives ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}.`;
     if (!wide && sf < 2.5 * sfLim) level = 'ok';
   }
-  const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge or corner, so it may be overstated.' : '';
-  const flat = preset === 'drop' ? ' A flat landing is the gentlest case; a hit on a corner or an edge is harder on the snaps and posts and is not modelled.' : '';
-  const tip = `Screening estimate, not a drop test: it treats the hit as a steady push (the drop is turned into a force from the height and an assumed stopping distance) and does not model impact. Peak stress ${sig(vm)} MPa${Y ? ` against ${sig(Y)} MPa ${((setup.bodies[0] || {}).material.props.yield_strength) ? 'yield' : 'strength'}` : ''}${sf !== null ? `, lowest safety factor ${sig(Math.min(sf, 99.9), 2)}${sf >= 99 ? ' or more' : ''}` : ''}.${peak}${flat} Use it to compare designs, not as a sign-off.`;
+  const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge, so it may be overstated.' : '';
+  const flat = preset === 'drop' ? ' A flat landing is the gentlest case. Corner and edge hits are harder and not modelled.' : '';
+  const tip = `Screening estimate, not a drop test. The hit is a steady push; impact is not modelled. Peak stress ${sig(vm)} MPa${Y ? ` against ${sig(Y)} MPa ${((setup.bodies[0] || {}).material.props.yield_strength) ? 'yield' : 'strength'}` : ''}${sf !== null ? `, lowest safety factor ${sig(Math.min(sf, 99.9), 2)}${sf >= 99 ? ' or more' : ''}` : ''}.${peak}${flat} Compare designs; not a sign-off.`;
   return { level, headline: text, text, tip, notes, assumed: null };
 }
 

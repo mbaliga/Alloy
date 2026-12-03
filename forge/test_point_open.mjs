@@ -67,7 +67,7 @@ test('"add a screw boss here" adds a boss, "add a screw hole here" a hole; round
   assert.equal(planFocus('add a screw boss here', f, P, ctxOf()).ops[0].feature.type, 'standoff');
   assert.equal(planFocus('add a mounting hole here', f, P, ctxOf()).ops[0].feature.type, 'hole');
   assert.equal(planFocus('add a screw hole here', f, P, ctxOf()).ops[0].feature.type, 'hole');
-  const rc = planFocus('round this corner', f, P, ctxOf()); assert.ok(!rc.ops.length && /no typed "round one corner" op/.test(rc.say));
+  const rc = planFocus('round this corner', f, P, ctxOf()); assert.ok(!rc.ops.length && /no "round one corner" op/.test(rc.say));
   assert.match(planFocus('add a heatsink here', f, P, ctxOf()).say, /heatsink is a part/);
   const tx = planFocus('add text here', f, P, ctxOf()); assert.equal(tx.ops[0].feature.name, 'Label here'); assert.equal(tx.ops[0].feature.op, 'cut'); assert.match(tx.say, /cannot engrave/);
 });
@@ -119,7 +119,7 @@ test('nearestOpenings lists every opening in reach, best first, with its distanc
 test('a spot between two openings asks which one and changes nothing; a spot clearly nearer one does not ask', () => {
   const P = mk(), at = (x) => ({ kind: 'point', body: 'Shell', point: [x, 4, 17.9], normal: [0, 0, 1], face: '+z' });
   for (const words of ['make this opening bigger', 'close this opening', 'move this opening up']) {
-    const r = planFocus(words, at(15.15), P, ctxOf()); assert.deepEqual(r.ops, [], words); assert.equal(r.choices.length, 2, words); assert.match(r.say, /Which one do you mean\? Nothing changed yet\./);
+    const r = planFocus(words, at(15.15), P, ctxOf()); assert.deepEqual(r.ops, [], words); assert.equal(r.choices.length, 2, words); assert.match(r.say, /Which one\?.*Nothing changed yet\./);
   }
   const clear = planFocus('make this opening bigger', at(10), P, ctxOf()); assert.equal(clear.ops[0].part, 'USB_DATA'); assert.ok(!clear.choices);
 });

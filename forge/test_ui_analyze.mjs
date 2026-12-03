@@ -99,7 +99,7 @@ assert.ok(await page.$('#an-result .errbox.warn[data-warning]'), 'assumptions ar
 await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /°C/);
 
 // own material
-await page.click('summary:has-text("add your own material")');
+await page.click('summary:has-text("+ Material")');
 await page.fill('#mat-name', 'My resin'); await page.fill('input[data-prop="rho"]', '1180'); await page.fill('input[data-prop="k"]', '0.2');
 await page.click('#mat-add'); await page.waitForSelector('[data-material="my-resin"]');
 

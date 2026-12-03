@@ -34,7 +34,7 @@ export function resolveSetup(P, build) {
     for (const j of joints) for (const c of j.clamps || []) if (c.external && c.material) want.add(c.material);
     for (const id of want) if (all.has(id)) byId[id] = packMaterial(all.get(id));
   }
-  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, warnings, units: 'Physical quantities are SI (K, W, N, Pa, m/s, m/s²); geometry and positions are millimetres in the document frame.' };
+  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
 }
 
 /** The meshes of the bodies in a build (reference parts are left out: they are not part of the product). */

@@ -69,8 +69,8 @@ export function mountLoopPane(host) {
   const num = (k, label, opt = {}) => h('label', { class: 'lf' }, h('span', {}, label), h('input', { type: 'number', min: opt.min ?? 0, step: opt.step ?? 'any', value: st.form[k], placeholder: opt.ph || '', oninput: (e) => { const v = e.target.value; st.form[k] = v === '' ? '' : Number(v); } }));
 
   // ---- static form
-  const goal = h('textarea', { rows: 2, placeholder: 'What should the loop design or fix? e.g. "Make the lid snap-fit and add vents."', oninput: (e) => { st.form.goal = e.target.value; } });
-  const brief = h('input', { placeholder: 'Style brief (optional): e.g. "calm, rounded, minimal"', oninput: (e) => { st.form.styleBrief = e.target.value; } });
+  const goal = h('textarea', { rows: 2, placeholder: 'Goal, e.g. "snap-fit lid, add vents"', oninput: (e) => { st.form.goal = e.target.value; } });
+  const brief = h('input', { placeholder: 'Style, e.g. "calm, rounded"', oninput: (e) => { st.form.styleBrief = e.target.value; } });
   const lockline = h('div', { class: 'lockline', hidden: true });
   const runBtn = h('button', { class: 'btn', onclick: () => start() }, 'Run loop');
   const stopBtn = h('button', { class: 'btn ghost', hidden: true, onclick: () => stop() }, 'Stop');
@@ -82,15 +82,15 @@ export function mountLoopPane(host) {
   const after = h('div', { class: 'afterline', hidden: true });
 
   root.append(
-    h('div', { class: 'lhead' }, h('span', { class: 'mono' }, 'Design loop'), ...tipBtn('A model proposes typed ops, Forge applies and builds them, deterministic checks verify (no failing features, no interference with reference parts, minimum wall, fits the print volume), and an optional critic scores the result against your style brief. It repeats until everything passes, then waits for you to approve. Locked items are never changed. Your API key is used only to call the model you configured.')),
+    h('div', { class: 'lhead' }, h('span', { class: 'mono' }, 'Design loop'), ...tipBtn('A model proposes changes, Forge builds and checks them, and repeats until all pass. You approve; locked items never change.')),
     graph.el, goal, brief, lockline,
     h('div', { class: 'lgrid' },
       num('maxRounds', 'Rounds', { min: 1, step: 1 }), num('threshold', 'Score ≥', { min: 0, step: 0.5 }),
       num('maxTokens', 'Token cap', { min: 1000, step: 1000 }), num('maxCost', 'Cost cap $', { min: 0, step: 0.1 }),
       num('n', 'Variants', { min: 1, step: 1 }), num('minWall', 'Min wall mm', { min: 0, step: 0.1, ph: '1.2' })),
-    h('div', { class: 'lrow' }, h('span', { class: 'mono' }, 'Prices $/M tokens'), ...tipBtn('Optional. Cost is only counted (and the cost cap only applies) when you enter your model’s price per million tokens. Without prices the loop counts tokens and rounds only. Token counts are estimates (characters ÷ 4) unless the provider reports usage.')),
+    h('div', { class: 'lrow' }, h('span', { class: 'mono' }, 'Prices $/M tokens'), ...tipBtn('Optional. Cost is counted only with a price per million tokens. Token counts are estimates (characters ÷ 4) unless the provider reports usage.')),
     h('div', { class: 'lgrid two' }, num('inPerM', 'In', { ph: 'e.g. 3' }), num('outPerM', 'Out', { ph: 'e.g. 15' })),
-    h('div', { class: 'lrow' }, h('span', { class: 'mono' }, 'Variants'), ...tipBtn('Variants: N runs N independent loops in parallel, each with its own budget and a different design direction. Variants are not asked to approve; you pick the one you like from the list, and it is applied as one undoable step. Note that N runs cost roughly N times as much.')),
+    h('div', { class: 'lrow' }, h('span', { class: 'mono' }, 'Variants'), ...tipBtn('N runs N independent loops in parallel. You pick one; it applies as one undo step. Cost is about N times.')),
     h('div', { class: 'lbtns' }, runBtn, stopBtn), meters, status, approvalBox, trace, vbox, after,
   );
 
@@ -149,7 +149,7 @@ export function mountLoopPane(host) {
     return new Promise((resolve) => {
       host.blip(880, 0.08);
       approvalBox.hidden = false; approvalBox.textContent = '';
-      const fb = h('input', { placeholder: 'What should change? (used if you ask for rework)' });
+      const fb = h('input', { placeholder: 'What should change?' });
       const done = (d) => { approvalBox.hidden = true; st.approval = null; resolve({ decision: d, feedback: fb.value.trim() || (d === 'rejected' ? 'Please rework it.' : '') }); };
       approvalBox.append(h('div', { class: 'mono' }, 'Approve to apply'), h('div', { class: 'ex' }, `Round ${payload.round} passed${payload.score != null ? ` (score ${payload.score})` : ''}. ${payload.explanation || ''}`), fb,
         h('div', { class: 'lbtns' }, h('button', { class: 'btn', onclick: () => done('approved') }, 'Approve and apply'), h('button', { class: 'btn ghost', onclick: () => done('rejected') }, 'Rework')));
@@ -168,7 +168,7 @@ export function mountLoopPane(host) {
 
   async function start() {
     if (st.running) return;
-    if (host.noModel(host.getCfg())) { host.say('The loop needs a model: pick one in Settings (a key, a local server or the device model), then run it.'); host.openSettings(); return; }
+    if (host.noModel(host.getCfg())) { host.say('The loop needs a model. Pick one in Settings, then run it.'); host.openSettings(); return; }
     let def; try { def = runnable(); } catch (e) { host.say('✕ ' + e.message); return; }
     Object.assign(st, { running: true, rounds: [], progress: null, state: 'RUNNING', reason: '', variants: null, result: null, applied: false, ac: new AbortController() });
     vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660);
@@ -248,7 +248,7 @@ export function mountLoopPane(host) {
   // ===== views: Run (the form above), Library (a table of loops), History (a table of runs), Canvas (design a loop)
   const runView = h('div', { class: 'lview', id: 'lv-run' }); while (root.firstChild) runView.append(root.firstChild);
   const libView = h('div', { class: 'lview', id: 'lv-lib', hidden: true }), histView = h('div', { class: 'lview', id: 'lv-hist', hidden: true }), canvasView = h('div', { class: 'lview', id: 'lv-canvas', hidden: true });
-  const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'The loops you can run, and which have run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Canvas', canvasView, 'Design a loop']];
+  const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'Loops you can run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Canvas', canvasView, 'Design a loop']];
   const tabBtns = {}; let view = 'run';
   const tabs = h('div', { class: 'seg lv-tabs', role: 'tablist', 'aria-label': 'Loop views' }, VIEWS.map(([k, label, , tip]) => (tabBtns[k] = h('button', { class: 'ib', type: 'button', role: 'tab', title: tip, 'data-view': k, 'aria-selected': k === view ? 'true' : 'false', 'aria-pressed': k === view ? 'true' : 'false', onclick: () => show(k) }, h('span', { class: 'lb' }, label)))));
   function show(k) { view = k; for (const [key, , el] of VIEWS) { el.hidden = key !== k; tabBtns[key].setAttribute('aria-pressed', String(key === k)); tabBtns[key].setAttribute('aria-selected', String(key === k)); } if (k === 'lib') renderLibrary(); if (k === 'hist') renderHistory(); }
@@ -273,18 +273,18 @@ export function mountLoopPane(host) {
     if (!lib) return; libView.textContent = '';
     const fileIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const r = lib.importText(await f.text()); renderLibrary(); host.say(r.loops.length ? `Imported ${r.loops.length} loop${r.loops.length === 1 ? '' : 's'}${r.rejected.length ? `; ${r.rejected.length} could not be used: ${r.rejected[0].errors[0]}` : ''}.` : `Nothing imported: ${r.rejected[0] ? r.rejected[0].errors[0] : 'the file has no loops'}.`); host.blip(r.loops.length ? 900 : 200, 0.1); } });
     const mine = lib.list().filter((x) => x.source !== 'built-in');
-    libView.append(h('div', { class: 'lbtns' }, small('New loop', () => { openCanvas(lib.draft('asoc.quick-pass', 'New loop')); }, { tip: 'Start a loop on the canvas' }), small('Import…', () => fileIn.click(), { tip: 'Import a loop file (.json), one loop or several' }), small('Export yours', () => host.download(new Blob([exportLoops(mine.map((x) => x.def))], { type: 'application/json' }), 'alloy-loops.json'), { disabled: !mine.length, tip: 'Download the loops you made or imported' }), fileIn));
+    libView.append(h('div', { class: 'lbtns' }, small('New loop', () => { openCanvas(lib.draft('asoc.quick-pass', 'New loop')); }, { tip: 'Start a loop on the canvas' }), small('Import…', () => fileIn.click(), { tip: 'Import loop files' }), small('Export yours', () => host.download(new Blob([exportLoops(mine.map((x) => x.def))], { type: 'application/json' }), 'alloy-loops.json'), { disabled: !mine.length, tip: 'Download your loops' }), fileIn));
     const rows = lib.list().map(({ def, source, stats }) => {
       const steps = openDraft(def, FORGE_KINDS).steps.filter((s) => !['start', 'end'].includes(s.kind)).length, fit = fitsForge(def, profileOpts());
       const last = stats.last;
       return h('tr', { 'data-loop': def.loopId, class: def.loopId === selId ? 'cur' : '' },
-        h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', { class: 'ldesc', title: def.objective ? String(def.objective) : '', onclick: (e) => e.currentTarget.classList.toggle('open') }, def.objective ? String(def.objective) : '')),
+        h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', { class: 'ldesc', title: def.objective ? 'Tap to expand' : '', onclick: (e) => e.currentTarget.classList.toggle('open') }, def.objective ? String(def.objective) : '')),
         h('td', { 'data-l': 'From' }, h('span', { class: 'src ' + source }, source)),
         h('td', { 'data-l': 'Steps' }, String(steps)),
         h('td', { 'data-l': 'Fits', title: fit.findings.map((f) => `${f.requirement}: ${f.observed}`).join('\n') || 'Everything this loop uses is in this app' }, h('span', { class: 'fit ' + (fit.runnable ? 'good' : 'warn') }, OUTCOME_LABEL[fit.outcome])),
         h('td', { 'data-l': 'Runs' }, stats.runs ? `${stats.runs} · ${stats.ok} done` : h('span', { class: 'faint' }, 'not run yet')),
         h('td', { 'data-l': 'Last' }, last ? h('span', { class: last.ok ? 'good' : 'warn' }, `${last.ok ? '✓' : '✕'} ${when(last.at)}`) : h('span', { class: 'faint' }, '—')),
-        h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { disabled: !fit.runnable, tip: fit.runnable ? 'Use this loop on the Run tab' : `This loop cannot run here: ${fit.findings[0] ? fit.findings[0].requirement + ' — ' + fit.findings[0].remediation : OUTCOME_LABEL[fit.outcome]}` }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
+        h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { disabled: !fit.runnable, tip: fit.runnable ? 'Use on the Run tab' : `This loop cannot run here: ${fit.findings[0] ? fit.findings[0].requirement + ' — ' + fit.findings[0].remediation : OUTCOME_LABEL[fit.outcome]}` }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
           small('Export', () => host.download(new Blob([exportLoops([def])], { type: 'application/json' }), `${def.loopId}.loop.json`), { tip: 'Download this loop as a file' }),
           source === 'built-in' ? null : small('Delete', () => { lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
     });

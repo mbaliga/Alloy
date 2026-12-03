@@ -66,12 +66,12 @@ export function limitsText(meta, pcb) {
   const len = L.front && L.rear ? r1(L.rear.v - L.front.v) : null;
   const wid = L.width ? r1(2 * L.width.v) : null;
   const ends = L.front && L.rear && name(L.front) !== name(L.rear) ? `${name(L.front)} to ${name(L.rear)}` : name(L.front);
-  bits.push(`length is the parts (${ends}, ${len} mm) plus ${r1(meta.wall + meta.clearance)} mm of wall and clearance at each end; width is ${name(L.width)} (${wid} mm) plus the walls; height is ${name(L.tall)}, the tallest part (${h} mm from the board's underside) plus the walls`);
-  if (meta.level > 0) bits.push(`walls are ${meta.wall} mm, the thinnest that prints reliably${meta.level >= 2 ? `; where a wall hugs a part it is ${meta.minWall} mm, as thin as the exact check allows (${CHECK_WALL} mm)` : ''}, with ${meta.clearance} mm of clearance around the parts`);
-  else bits.push(`walls are ${meta.wall} mm with ${meta.clearance} mm of clearance, and the cradle rails and air gap add room around the board`);
-  if (meta.level > 0 && !meta.screws) bits.push(`there is no room for screw bosses at this size, so the cap is a push fit (add a dab of glue or tape; ask for "with screws" to get bosses back at the cost of about ${meta.screw_cost_mm} mm of height)`);
-  if (meta.level > 0) bits.push('the smaller volume has not been checked for heat or strength yet: run the heat analysis (next: heat) before you print it');
-  return bits.join('; ') + '.';
+  bits.push(`Length: parts (${ends}, ${len} mm) plus ${r1(meta.wall + meta.clearance)} mm wall and clearance per end. Width is ${name(L.width)} (${wid} mm) plus walls. Height is ${name(L.tall)}, the tallest part (${h} mm), plus walls.`);
+  if (meta.level > 0) bits.push(`Walls are ${meta.wall} mm, the thinnest that prints.${meta.level >= 2 ? ` Next to a part: ${meta.minWall} mm, near the exact check's ${CHECK_WALL} mm limit.` : ''} Clearance is ${meta.clearance} mm.`);
+  else bits.push(`Walls are ${meta.wall} mm with ${meta.clearance} mm clearance. Cradle rails and an air gap add room.`);
+  if (meta.level > 0 && !meta.screws) bits.push(`No room for screw bosses, so the cap is a push fit. Say "with screws" to restore them (about ${meta.screw_cost_mm} mm taller).`);
+  if (meta.level > 0) bits.push('Not checked for heat or strength yet: run the heat analysis before printing.');
+  return bits.join(' ');
 }
 
 /**
@@ -84,7 +84,7 @@ export function reportParts(meta, env, pcb) {
   const size = `${env.map((v) => r1(v)).join(' x ')} mm (${(Math.round(cm3 * 10) / 10).toFixed(1)} cm3)`;
   const rel = over < 0.5 ? 'this is that size' : `you are ${Math.round(over)}% above it`;
   const hint = over < 0.5 || meta.level >= 2 ? '' : meta.level === 0 ? ' Say "compact" or "super compact" to tighten it.' : ' Say "even smaller" to tighten it.';
-  const head = `Envelope ${size}; the smallest under Forge's rules (${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance) is about ${fl.toFixed(1)} cm3 (${meta.floor_mm.join(' x ')} mm), ${rel}.${hint}`;
+  const head = `Envelope ${size}. Smallest under Forge's rules: about ${fl.toFixed(1)} cm3 (${meta.floor_mm.join(' x ')} mm; ${Math.min(meta.wall, 1.2)} mm walls, ${meta.clearance} mm clearance), ${rel}.${hint}`;
   const limits = limitsText(meta, pcb);
   return { head, limits, text: `${head} What limits it: ${limits}` };
 }
@@ -99,10 +99,10 @@ export function leversText(P) {
   const m = st.meta, w = Math.min(st.wall || m.wall, 1.2), c = Number.isFinite(st.clearance) ? st.clearance : m.clearance, pcb = P.pcb || {};
   const at = (clearance) => { try { return envelopeOf(pcb, { wall: w, clearance, level: 2, screws: !!m.screws, fastener: 'M2', style: 'monolith' }); } catch (_) { return null; } };
   const sz = (e) => `${e.mm.join(' x ')} mm (${e.cm3.toFixed(1)} cm3)`;
-  const bits = [`That is the minimum under Forge's rules, not a physical minimum: ${c} mm of clearance around the parts and ${w} mm walls (the thinnest that prints reliably; the exact check keeps ${CHECK_WALL} mm of wall around every part), so it is a limit of these rules, not of physics.`];
-  if (c > 1e-9) { const e = at(0); if (e) bits.push(`The one lower figure I measured is "0 mm clearance": about ${sz(e)}. That is an option, not a recommendation: it leaves no room for print tolerance, so parts may not slide in (say "0 mm clearance" to try it; undo brings the other back).`); }
-  else bits.push('The clearance is already at 0 mm, so the parts alone set the size.');
-  bits.push(`A wall asked for below 1.2 mm is raised to 1.2 mm, so the wall lever stops there; ask for a thicker one by number ("2 mm walls") if you want strength back.`);
+  const bits = [`That is the minimum under Forge's rules, not a physical minimum. It uses ${c} mm clearance and ${w} mm walls; the exact check keeps ${CHECK_WALL} mm around every part.`];
+  if (c > 1e-9) { const e = at(0); if (e) bits.push(`The one lower figure is "0 mm clearance": about ${sz(e)}. It leaves no room for print tolerance, so parts may not slide in. Undo brings the other back.`); }
+  else bits.push('Clearance is already 0 mm, so the parts set the size.');
+  bits.push(`Walls below 1.2 mm are raised to 1.2 mm. Ask for thicker by number ("2 mm walls") for strength.`);
   return bits.join(' ');
 }
 
@@ -145,7 +145,7 @@ export async function settle({ check, read, redesign }) {
 
 /** The sentence for a step down. */
 export function stepText(s) {
-  if (s.kind === 'straight') return `The ${s.from} body failed the exact check (${s.why}), so I kept a straight body with the same walls.`;
+  if (s.kind === 'straight') return `The ${s.from} body failed the exact check (${s.why}); kept a straight body.`;
   return `${levelLabel(s.from)[0].toUpperCase() + levelLabel(s.from).slice(1)} did not pass the exact check on this board (${s.why}), so I stepped back to ${levelLabel(s.to)}.`;
 }
 

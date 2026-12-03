@@ -2,7 +2,7 @@
   "loopId": "asoc.rugged",
   "name": "Rugged cell enclosure",
   "semanticVersion": "1.0.0",
-  "objective": "A tough cell-structure enclosure: thick walls, bosses and ribs, a shallow cell skin, and a strength reviewer.",
+  "objective": "A tough cell-structure enclosure: thick walls, bosses, ribs, strength reviewer.",
   "documentationRef": null,
   "inputSchema": {
     "location": "INLINE",

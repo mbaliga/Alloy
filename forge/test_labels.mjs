@@ -53,7 +53,7 @@ test('result timing: cached says what it means', () => {
 
 test('layer tags, board parts, insert direction', () => {
   assert.equal(tagLabel('ref').long, 'Not printed'); assert.match(tagLabel('ref').tip, /^Reference \(not printed\)/); // short on the row, the long words behind the tip
-  assert.match(tagLabel('ref').tip, /not part of the printed body/);
+  assert.match(tagLabel('ref').tip, /a ghost for checking fit/);
   assert.equal(pcbPartsTitle(6).title, 'Board parts (room around each)');
   assert.equal(pcbPartsTitle(6).count, '6 parts'); assert.equal(pcbPartsTitle(1).count, '1 part');
   assert.equal(insertLabel('IN:REAR'), 'fits in from the rear');

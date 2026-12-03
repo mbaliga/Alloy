@@ -2,7 +2,7 @@
   "loopId": "asoc.cell-compact",
   "name": "Compact cell enclosure",
   "semanticVersion": "1.0.0",
-  "objective": "The smallest cell-structure enclosure that still passes every check: tight clearance, thin walls, a sparser cell skin.",
+  "objective": "The smallest cell-structure enclosure that passes every check.",
   "documentationRef": null,
   "inputSchema": {
     "location": "INLINE",

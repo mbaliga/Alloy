@@ -74,7 +74,7 @@ function plan(text, project, sel) {
   function pickFrom(phrase, useSel) {
     if (useSel) {
       if (sel && sel.id === id && a.parts[sel.i] && live(a.parts[sel.i])) return { i: sel.i };
-      return { say: { ops: [], run: null, understood: false, say: 'Select a part first (click it in the view or in the Layers list), then say it again.' + tail } };
+      return { say: { ops: [], run: null, understood: false, say: 'Select a part first, then say it again.' + tail } };
     }
     const f = findPart(a, phrase);
     if (f.i != null) return f;

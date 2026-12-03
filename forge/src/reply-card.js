@@ -59,7 +59,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
       if (st.building) {
         if (!b) { b = h('span', { class: 'nsb', role: 'status' }); s.insertBefore(b, s.children[1] || null); }
         b.textContent = `building… ${Math.round(st.seconds)} s`;
-        b.title = 'The model is still being built (the first build loads the geometry engine and can take about 30 s). A step you tap now waits and runs when it is ready.';
+        b.title = 'Building; your tap will wait';
       } else if (b) b.remove();
     }
   }
@@ -87,9 +87,9 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const tag = strip.querySelector('.tag'), heat = strip.querySelector('[data-an=thermal]');
     const others = [...strip.querySelectorAll('.chip')].filter((c) => c !== heat);
     if (heat) { heat.dataset.label = 'Heat'; heat.textContent = 'Heat'; }
-    const smaller = chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' });
-    const point = chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => pickPart(), { 'data-act': 'point' });
-    const moreA = chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => (more ? more() : null), { 'data-act': 'more' });
+    const smaller = chip('Make smaller', 'Redesign smaller, thin walls', () => send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' });
+    const point = chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' });
+    const moreA = chip('More analyses', 'Pick an analysis', () => (more ? more() : null), { 'data-act': 'more' });
     const kids = [tag, heat, smaller, point, moreA].filter(Boolean);
     for (const c of others) c.dataset.label = c.textContent;
     strip.replaceChildren(...kids);
@@ -129,8 +129,8 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
     // a reply that says something failed must not be a dead end: it keeps a next step even though the NEXT row was dropped
     if (problem && !isUndone && !hasStrip) {
-      acts.push(chip('Say it differently', 'Put the change in other words in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
-      if (pickPart) acts.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => pickPart(), { 'data-act': 'point' }));
+      acts.push(chip('Rephrase', 'Rephrase in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
+      if (pickPart) acts.push(chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' }));
     }
     const row = acts.length ? h('div', { class: 'rc-acts' }, acts) : null;
     const moreSteps = [];
@@ -150,7 +150,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (note) body.append(h('p', { class: 'rc-note' }, note));
     if (problem && !rest && !note) body.append(h('p', { class: 'rc-rest' }, 'Nothing was changed. Try the same thing in other words, or point at the part you mean.'));
     if (nDetails) {
-      const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show what was done, the notes and more next steps' }, 'details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
+      const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
       det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       top.append(det);
     }
@@ -180,7 +180,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     let det = box.querySelector('.rc-det');
     if (!det) { // no details toggle yet: make one
       const top = box.querySelector('.rc-top'), x = box.querySelector('.rc-x');
-      det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show what was done, the notes and more next steps' }, 'details', h('span', { class: 'rc-n' }, '0'));
+      det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, '0'));
       det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       if (top) top.insertBefore(det, x || null);
     }

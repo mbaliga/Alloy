@@ -5,7 +5,7 @@
  "forgeApi": "^1.0",
  "author": "Madhav Baliga",
  "licence": "PolyForm-Noncommercial-1.0.0",
- "description": "Airflow around and through your design on a voxel lattice (lattice Boltzmann D3Q19 with a Smagorinsky closure). Free stream or fans in, flow per vent, dead zones, speed, pressure and streamlines. WebGPU, else CPU. An estimate; natural convection with conducting solids is experimental.",
+ "description": "Airflow through your design: free stream or fans, flow per vent, dead zones. An estimate; natural convection is experimental.",
  "main": "main.js",
  "permissions": [
   "doc.read",
@@ -21,7 +21,7 @@
     "id": "airflow",
     "label": "Airflow",
     "validity": "estimate",
-    "description": "Air speed, flow through each vent, dead zones and streamlines. Set the air speed under Conditions (ambient) or add a fan with the set-airflow tool, then pick the resolution. Natural convection (mode) adds the heat sources and the conduction of the bodies, and is experimental: it never decides a pass or fail.",
+    "description": "Air speed, flow per vent, dead zones and streamlines. Natural mode is experimental and never decides a pass or fail.",
     "fields": [
      "speed",
      "velocity",
@@ -41,7 +41,7 @@
        "fine"
       ],
       "def": "auto",
-      "tip": "Auto reads the narrowest vent from the design, crops the grid to the enclosure plus a small margin and picks a voxel at most half that wide if the time limit allows; if it cannot see the vents it says so instead of showing zero flow. Draft, normal and fine set about 16 000, 40 000 and 100 000 cells without WebGPU (more with it: 262 144, 1 000 000, 2 097 152). Vents narrower than about three voxels are poorly resolved."
+      "tip": "Auto sizes the grid from the narrowest vent. Draft, normal and fine trade speed for detail."
      },
      {
       "key": "detail",
@@ -52,7 +52,7 @@
        "more"
       ],
       "def": "fast",
-      "tip": "Fast (the default) picks a coarse voxel so the run finishes in about half the time limit (30 s or less here) and says it is COARSE, with its voxel size; vents narrower than two voxels are opened in the grid by area from the design, and the result is lower confidence. More detail (slower) uses a voxel at most half the narrowest vent and the time limit you set; if that does not fit it says what time it needs."
+      "tip": "Fast uses a coarse grid and is labelled COARSE, with lower confidence. More detail is slower and uses your time limit."
      },
      {
       "key": "backend",
@@ -64,7 +64,7 @@
        "cpu"
       ],
       "def": "auto",
-      "tip": "Auto uses WebGPU when the browser offers it and the lattice is big enough to benefit; the CPU solver is the fallback and uses much smaller lattices. Natural convection runs on the CPU."
+      "tip": "Auto uses WebGPU when available; the CPU solver is the fallback. Natural convection runs on the CPU."
      },
      {
       "key": "mode",
@@ -75,7 +75,7 @@
        "natural"
       ],
       "def": "forced",
-      "tip": "Forced: a free stream and/or fans drive the air (an estimate). Natural: buoyancy from the heat sources of the Conditions, coupled to the conduction of the bodies (experimental, CPU only)."
+      "tip": "Forced: a free stream or fans drive the air. Natural: buoyancy from the heat sources (experimental, CPU only)."
      },
      {
       "key": "flow_dir",
@@ -93,7 +93,7 @@
        "-z"
       ],
       "def": "+x",
-      "tip": "The direction the free stream blows in. The model sits in a box: the upstream face and the sides carry the free-stream speed, the downstream face is open at gauge pressure 0."
+      "tip": "The direction the free stream blows in."
      },
      {
       "key": "speed_ms",
@@ -106,7 +106,7 @@
       "def": 0,
       "min": 0,
       "max": 100,
-      "tip": "The free-stream speed. 0 takes the air speed of the Conditions (ambient). With 0 and no fan the analysis says nothing drives the air."
+      "tip": "Free-stream speed. 0 uses the ambient air speed; with no fan, nothing drives the air."
      },
      {
       "key": "flow_throughs",
@@ -116,7 +116,7 @@
       "def": 6,
       "min": 1,
       "max": 200,
-      "tip": "How many times the air crosses the box before the result is taken. The run stops early once the kinetic energy settles, or at the time limit."
+      "tip": "Times the air crosses the box before the result is taken. The run stops early once it settles."
      },
      {
       "key": "max_seconds",
@@ -126,7 +126,7 @@
       "def": 90,
       "min": 5,
       "max": 7200,
-      "tip": "The run is stopped after this long and says that it did not settle. The CPU fallback is slow: expect about a million cell updates per 0.1 s."
+      "tip": "The run stops after this long and says if it did not settle. The CPU fallback is slow."
      },
      {
       "key": "dead_frac",
@@ -136,7 +136,7 @@
       "def": 0.05,
       "min": 0.005,
       "max": 0.5,
-      "tip": "Interior air slower than this fraction of the reference speed (the free stream, else the mean speed through the inflow vents) counts as dead."
+      "tip": "Air slower than this fraction of the reference speed counts as dead."
      }
     ],
     "checks": [

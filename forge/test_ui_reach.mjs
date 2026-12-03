@@ -49,7 +49,7 @@ async function scenario(label, viewport) {
 
   // 3. the reply card: three coach chips plus More analyses; the details list the whole strip
   const labels = await page.evaluate(() => [...document.querySelectorAll('#reply .nextstrip[data-coach] .chip')].map((c) => c.textContent));
-  for (const l of ['Heat', 'Make smaller', 'Point at a part', 'More analyses']) assert.ok(labels.includes(l), `${label}: chip ${l} in ${JSON.stringify(labels)}`);
+  for (const l of ['Heat', 'Make smaller', 'Point', 'More analyses']) assert.ok(labels.includes(l), `${label}: chip ${l} in ${JSON.stringify(labels)}`);
   const det = await page.evaluate(() => [...document.querySelectorAll('#reply .nsmore .chip')].map((c) => c.dataset.an).filter(Boolean));
   for (const k of ['airflow', 'thermal3d', 'structural']) assert.ok(det.includes(k), `${label}: details list ${k}: ${det}`);
 

@@ -115,7 +115,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await shot(page, 'ux-3a-building');
   // exactly three next steps, in plain words; the others wait behind the details
   const strip = await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent));
-  assert.deepEqual(strip, ['Heat', 'Make smaller', 'Point at a part'], T + ': three plain next steps');
+  assert.deepEqual(strip, ['Heat', 'Make smaller', 'Point'], T + ': three plain next steps');
   const card = await page.evaluate(() => { const r = document.querySelector('#reply').getBoundingClientRect(); return { h: r.height, top: r.top }; });
   assert.ok(card.h <= H * 0.22 + 1, `${T}: the reply card is ${Math.round(card.h)} px of ${H} (at most 22%)`);
   assert.equal(await page.isVisible('#reply [data-an=airflow]'), false, T + ': the other steps are not on the surface');
@@ -175,7 +175,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   const H = 844;
   // a stand-in strip with the real chip wiring: ask for the same strip the app builds after a design
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed.', l); });
-  assert.deepEqual(await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent)), ['Heat', 'Make smaller', 'Point at a part']);
+  assert.deepEqual(await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent)), ['Heat', 'Make smaller', 'Point']);
   // the details: the notes and the other next steps are one tap away, Undo is on the surface
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; l.innerHTML = '<code>~ one</code><code>~ two</code><button class="lnk">Undo</button>'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed (cell pattern, wall 1.2 mm, 0.2 mm around the parts). (Read by rules: no AI model was used.)', l); });
   assert.equal(await page.isVisible('#reply .lnk'), true, 'Undo is on the surface'); assert.equal(await page.isVisible('#reply .rc-body'), false);
@@ -217,7 +217,7 @@ for (const [name, vp, touch] of R2) {
   await page.waitForFunction(() => window.__af.analyze.state.result, null, { timeout: 150000 }); await page.waitForTimeout(500);
   const card = await page.evaluate(() => { const b = document.querySelector('#reply'); return { chips: [...b.querySelectorAll('.nextstrip .chip')].map((c) => c.textContent.replace(/ · waiting.*/, '')), undo: !!b.querySelector('.lnk'), notes: [...b.querySelectorAll('[data-note]')].map((n) => n.textContent), text: b.textContent }; });
   assert.ok(card.undo, T + ': the heat reply still has Undo');
-  assert.ok(card.chips.includes('Make smaller') && card.chips.includes('Point at a part'), T + ': next steps after heat: ' + card.chips);
+  assert.ok(card.chips.includes('Make smaller') && card.chips.includes('Point'), T + ': next steps after heat: ' + card.chips);
   assert.ok(card.chips.includes('Make cooler') ? card.chips.includes('Add vents') : card.chips.includes('Airflow'), T + ': the improving actions follow the result: ' + card.chips);
   assert.deepEqual(card.notes.filter((n) => /Envelope|next: heat|run the heat/i.test(n)), [], T + ': no stale note from the design reply');
   // the notes of a reply live on that reply only: a note made for a replaced reply is dropped

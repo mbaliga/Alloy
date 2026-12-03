@@ -37,7 +37,7 @@ const settled = async () => { await page.waitForFunction(() => !document.querySe
 
 // ───── (e) first use: the prompt says how to point, the two controls have their own visible names, no hover needed
 const phFull = async () => page.evaluate(() => { const a = document.querySelector('#ask'); return a.dataset.full || a.placeholder; });
-assert.match(await phFull(), /Tap a part, then say what to change|Design an enclosure around this board, or tap a part|Describe your enclosure, or tap a part/, 'the placeholder says how to point: ' + await phFull());
+assert.match(await phFull(), /Tap a part, then say what|Design around this board|Tap a part, or refine|Describe your enclosure/, 'the placeholder says how to point: ' + await phFull());
 await page.click('#spark'); await page.waitForSelector('#promptbar.open #pf-pick');
 const pnames = await page.evaluate(() => ['#pf-pick', '#pf-sel'].map((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect(); return { text: b.textContent.trim(), label: b.getAttribute('aria-label'), w: r.width, h: r.height }; }));
 assert.deepEqual(pnames.map((x) => x.text), ['Point', 'Selected'], 'both controls have a visible text label, and they differ');
@@ -59,7 +59,7 @@ assert.ok(await page.isVisible('#reply .rc-acts .chip:has-text("Design one")'), 
 assert.ok(await page.isVisible('#pf-chip') || await page.evaluate(() => document.querySelector('#promptbar').classList.contains('hasfocus')), 'the focus chip stays visible even with the panel folded');
 if (shots) await page.screenshot({ path: path.join(shots, 'point-design-first.png') });
 await page.click('#reply .rc-acts .chip:has-text("Design one")');
-await waitReply(/Designing a fitted enclosure/); await built();
+await waitReply(/Designed a fitted enclosure/); await built();
 await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
 assert.ok(!(await page.evaluate(() => window.__af.S.focus)), 'a whole-case request clears the pointer');
 assert.match(await reply(), /not about USB data/);
@@ -126,7 +126,7 @@ await page.waitForSelector('#selbar [data-act=improve]'); await page.click('#sel
 await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
 // what rules cannot do names the focus and lists what can be done
 await send('make it purple'); await waitReply(/Pointing at USB data connector:/);
-assert.match(await reply(), /I can do "bigger opening"/);
+assert.match(await reply(), /Try "bigger opening"/);
 assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was redesigned');
 // "make" and "vents" no longer misfire: no redesign, no analysis
 const n0 = await page.evaluate(() => window.__af.S.undo.length);

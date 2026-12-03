@@ -93,7 +93,7 @@ export function partActions(ctx) {
     { id: 'pdel', label: 'Delete', key: '⌫', danger: true, title: lk ? 'This part is locked' : 'Remove this part from the assembly (undo brings it back)', disabled: lk, run: () => deletePart(host, id, i) },
     { id: 'phide', label: p.hidden ? 'Show' : 'Hide', title: p.hidden ? 'Draw this part again' : 'Stop drawing this part (nothing else changes)', run: () => toggleHidden(host, id, i) },
     { id: 'prename', label: 'Rename', title: 'Give this part a plain name', run: () => open('rename') },
-    { id: 'pisolate', label: 'Isolate', title: 'Show only this part; press again to show everything', run: () => isolate(host, id, i) },
+    { id: 'pisolate', label: 'Isolate', title: 'Show only this part', run: () => isolate(host, id, i) },
     { id: 'pframe', label: 'Frame', title: 'Zoom the view to this part', run: () => frame(host, id, i) },
   ];
 }
@@ -131,14 +131,14 @@ export function renderParts(box, host, id, a) {
     const enc = S.project.features.find((f) => f.type === 'enclosure');
     box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'out of date'),
       h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
-      h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Fit the enclosure to the parts as they are now. Your openings and extra room are kept.',
+      h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Refit to the parts; openings kept',
         onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep', wall: +enc.wall, clearance: +enc.clearance }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
   }
   const lv = a.parts.filter(live);
   if (lv.length === 1) {
     const k = a.parts.findIndex(live);
     box.append(h('div', { class: 'psingle', id: 'parts-single' }, h('span', {}, 'This file is one solid, so there is nothing separate to tag or move.'),
-      h('button', { class: 'chip', type: 'button', id: 'parts-split-one', title: 'Cut it into its separate pieces when it is made of pieces that do not touch', onclick: () => splitSolid(host, id, k) }, 'Split into separate solids')));
+      h('button', { class: 'chip', type: 'button', id: 'parts-split-one', title: 'Cut into separate pieces', onclick: () => splitSolid(host, id, k) }, 'Split into separate solids')));
   }
   const nTagged = lv.filter((p) => p.tag).length;
   box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
@@ -167,7 +167,7 @@ function fillList(list, host, id, a) {
     if (v.onlyUntagged && p.tag) return;
     shown++;
     const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
-    const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'What this part is to the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
+    const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'Role in the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
       TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : ASM_WORDS.noRole[0])));
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
@@ -182,8 +182,8 @@ function fillList(list, host, id, a) {
         host.renderPanes();
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
-      h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from where the file has it' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
-      h('span', { class: 'tag dims', title: 'Size (x × y × z, in the file frame)' }, `${dims(p)} ${unitLabel()}`), sel);
+      h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
+      h('span', { class: 'tag dims', title: 'Size (x × y × z)' }, `${dims(p)} ${unitLabel()}`), sel);
     if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
     row.append(h('span', { class: 'pact' },
@@ -225,8 +225,8 @@ function tray(host, id, a, i) {
       form.append(h('div', { class: 'ax' }, h('label', { title: tipTxt }, word), inp,
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
-    form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Put this part back where the file has it', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
-      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the case axes (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
+    form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Back to the file position', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
+      h('span', { class: 'tag', title: 'Offset in mm along case axes' }, 'mm offset')));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });

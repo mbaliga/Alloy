@@ -46,10 +46,10 @@ function renderAssembly(box, host, id, a) {
   const { h, S, commit, blip, view, tip, syncAssemblies } = host;
   const v = S.asmView[id] || (S.asmView[id] = { hidden: false, onlyUntagged: false });
   box.append(h('div', { class: 'sub asmhd' }, h('span', { class: 'asmname', title: a.name }, `Assembly: ${a.name}`), h('span', { class: 'tag asmcount' }, `${a.parts.filter(live).length} solids`)));
-  const [ib, it] = tip ? tip('Tag each solid. Orient the assembly first: x = length (front at −x), y = up, z = width. Each turn button rotates it 90° about that axis; the clear space around each part uses the same orientation. Hover a row to light its solid; click a solid in the view to find its row. ×N tags every solid with the same name the same way.') : [null, null];
+  const [ib, it] = tip ? tip('Orient the assembly first: x = length, y = up, z = width. Then tag each solid; ×N tags all with the same name.') : [null, null];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
-  const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn the assembly 90 degrees about ${axis}`,
+  const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn 90° about ${axis}`,
     onclick: () => { commit(setOrient(S.project, id, axis)); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
   const turnTip = tip ? tip(ASM_WORDS.turn[1]) : [null, null];
   const turned = Array.isArray(a.orient) && a.orient.some((x, i) => x !== [1, 0, 0, 0, 1, 0, 0, 0, 1][i]);
@@ -59,7 +59,7 @@ function renderAssembly(box, host, id, a) {
     tog('onlyUntagged', ASM_WORDS.onlyUntagged[0], ASM_WORDS.onlyUntagged[1]), ib));
   if (it) box.append(it);
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
-    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the orientation in the file', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
+    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
   if (turnTip[1]) box.append(turnTip[1]);
   const st = S.asmPrev[id];
   if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the STEP data was dropped to fit browser storage.'),
@@ -75,7 +75,7 @@ function renderAssembly(box, host, id, a) {
     h('button', { class: 'chip', disabled: !nTagged, id: 'gen-keepouts', onclick: () => {
       try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? '; added a PCB enclosure feature on the OCCT kernel' : ''}.`); }
       catch (e) { host.say('✕ ' + e.message); }
-    } , title: 'Generates the keep-out volumes (the clear space around each part) from the tagged solids and adds the enclosure.' }, 'Make the case fit the tagged parts')));
+    } , title: 'Keep-outs from tagged parts, then enclosure' }, 'Fit the case')));
   box.append(det);
 }
 
@@ -103,7 +103,7 @@ function designPanel(host, id, a) {
     h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(ASM_WORDS.space[0], num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
       field(ASM_WORDS.wall[0], num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
     dtip ? dtip[1] : null,
-    h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orients the board, tags the parts that matter, and generates a fitted enclosure. Undoable. Or ask in the prompt.',
+    h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orient, tag and fit; undoable',
       onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 

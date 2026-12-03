@@ -133,6 +133,6 @@ test('heat: a value within the model margin of a limit is "close to the limit (X
   assert.equal(verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM }).text, v.text, 'deterministic');
   const d3 = heat({ max_temp: 62, max_component_temp: 62, max_outer_surface_temp: 49.5 });
   const a = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: d3 } }), b = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } });
-  assert.equal(a.text, b.text); assert.equal(a.level, 'warn'); assert.match(a.text, /Heat 3D is more detailed; Heat is a quick estimate/);
+  assert.equal(a.text, b.text); assert.equal(a.level, 'warn'); assert.match(a.text, /Heat 3D is more detailed/);
   const lowOnly = verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 40, max_component_temp: 40, max_outer_surface_temp: 30 }), setup: setup(), limits: LIM }); assert.equal(lowOnly.level, 'ok');
 });

@@ -28,12 +28,12 @@ const mb = (n) => Math.max(1, Math.round((n || 0) / 1e6)); // decimal MB, the fi
  */
 export function describeOffline(st) {
   const done = st.done || 0, total = st.total || 0;
-  const ONLINE_FIRST = 'The first visit has to be online. A browser may clear stored data on its own (Safari after about 7 days unused): press Check offline now to confirm every file is still here.';
+  const ONLINE_FIRST = 'The first visit has to be online. A browser may clear stored data (Safari after about 7 days); Check offline confirms every file is here.';
   switch (st.phase) {
-    case 'native': return { icon: 'hard-drive', line: 'Works offline: built into this app', detail: 'Everything is stored in the app: the 3D kernel, the STEP reader and every analysis.', tone: 'ok', save: false, check: false };
-    case 'unsupported': return { icon: 'cloud-off', line: 'Offline: not available here', detail: st.protocol === 'file:' ? 'This page was opened from a file, and browsers do not keep files for offline use that way. Open Forge from its https address once while online, or install the app.' : st.secure === false ? 'This address is plain http, and browsers only keep a site offline over https (or localhost on the same computer). Open Forge over https, or run it at localhost. Everything else works while you are connected.' : 'This browser cannot keep files for offline use. Everything else works while you are connected.', tone: 'off', save: false, check: false };
+    case 'native': return { icon: 'hard-drive', line: 'Works offline: built into this app', detail: 'The kernel, STEP reader and analyses are stored in the app.', tone: 'ok', save: false, check: false };
+    case 'unsupported': return { icon: 'cloud-off', line: 'Offline: not available here', detail: st.protocol === 'file:' ? 'Opened from a file: browsers cannot keep it offline. Open Forge over https once, or install the app.' : st.secure === false ? 'This address is plain http. Browsers keep sites offline only over https or localhost. Everything else works while connected.' : 'This browser cannot keep files offline. Everything else works while connected.', tone: 'off', save: false, check: false };
     case 'saving': return { icon: 'hard-drive-download', line: 'Not ready yet: stay online until this finishes', detail: `Saved ${done} of ${total || '…'} files. It runs in the background and you can keep working, but closing the page or losing the connection stops it. ${ONLINE_FIRST}`, tone: 'busy', save: false, check: false };
-    case 'ready': return { icon: 'hard-drive', line: `Ready offline: ${done || total} files, ${mb(st.bytes)} MB`, detail: `Everything is stored on this device: the 3D kernel, the STEP reader and every analysis. Nothing is downloaded or sent when you use them. ${ONLINE_FIRST}`, tone: 'ok', save: true, check: true };
+    case 'ready': return { icon: 'hard-drive', line: `Ready offline: ${done || total} files, ${mb(st.bytes)} MB`, detail: `The kernel, STEP reader and analyses are stored on this device. Nothing is sent when you use them. ${ONLINE_FIRST}`, tone: 'ok', save: true, check: true };
     case 'incomplete': return { icon: 'triangle-alert', line: `Not ready yet: ${done} of ${total} files saved`, detail: 'Some files are missing from this device (the browser may have cleared them). Connect and press Try again.', tone: 'warn', save: true, check: true };
     case 'error': return st.error === 'quota'
       ? { icon: 'triangle-alert', line: 'Not ready yet: not enough storage', detail: `This device has no room for the ${mb(st.bytes)} MB. Free some space, then press Try again.`, tone: 'warn', save: true, check: false }
@@ -45,7 +45,7 @@ export function describeOffline(st) {
 /** What the browser's storage promise means, in plain words (null when unknown). */
 export function describePersist(st) {
   if (st.persisted === true) return 'Kept: your browser has agreed not to clear it when space runs low.';
-  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return 'Not guaranteed: your browser may clear it when space runs low, or on Safari after about 7 days unused. Check offline now tells you if anything is gone; Try again puts it back.';
+  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return 'Not guaranteed: a browser may clear it (Safari after about 7 days). Check offline finds gaps; Try again restores them.';
   return null;
 }
 /** The result of "Check offline now", in plain words. */

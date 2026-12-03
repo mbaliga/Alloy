@@ -5,7 +5,7 @@
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "PolyForm-Noncommercial-1.0.0",
-  "description": "Sends the design to an Alloy Runner you run yourself (gmsh meshing, Elmer solver) for structural and thermal results, and draws the solution on the body surfaces. Your geometry leaves the browser only when you confirm, and only to the runner address in Settings.",
+  "description": "Sends the design to your own Alloy Runner (gmsh, Elmer) for structural and thermal results. Geometry leaves the browser only when you confirm, and only to the address in Settings.",
   "main": "main.js",
   "permissions": [
     "doc.read",
@@ -20,7 +20,7 @@
         "id": "runner-structural",
         "label": "Structural (Runner)",
         "validity": "estimate",
-        "description": "Linear elasticity with Elmer on a tetrahedral mesh, run on your Alloy Runner. Add a fixed mount (every body needs one: bodies are meshed separately) and loads under Conditions. Sends the geometry of every body to the runner after you confirm.",
+        "description": "Linear elasticity with Elmer on your Alloy Runner. Every body needs a fixed mount; the geometry is sent only after you confirm.",
         "fields": [
           "runner_von_mises",
           "runner_displacement",
@@ -36,7 +36,7 @@
               "elmer"
             ],
             "def": "auto",
-            "tip": "Auto lets the runner pick: Elmer when it is installed there. The runner's simulated solver (protocol tests only, off by default) is chosen by auto only when nothing real is available, and every result from it says SIMULATED and is experimental."
+            "tip": "Auto lets the runner pick, Elmer if installed. The simulated solver is a fallback and its results say SIMULATED and are experimental."
           },
           {
             "key": "mesh_size_mm",
@@ -46,7 +46,7 @@
             "def": 0,
             "min": 0,
             "max": 1000,
-            "tip": "Element size of the tetrahedral mesh. 0 lets the runner choose from the geometry and its element limit. A smaller size is slower and closer to the true solution; the mesh study shows how much a result still changes."
+            "tip": "Tetrahedral element size. 0 lets the runner choose. Smaller is slower and closer to the true solution."
           },
           {
             "key": "mesh_study",
@@ -57,7 +57,7 @@
               "on"
             ],
             "def": "off",
-            "tip": "Solve twice, at the mesh size and at a size 1.5 times finer, and report how much each result changed. A result can only be graded validated when this converged. Takes about four times as long."
+            "tip": "Solves at the mesh size and at 1.5 times finer, and reports the change. Takes about four times as long."
           },
           {
             "key": "keep",
@@ -68,7 +68,7 @@
               "on"
             ],
             "def": "off",
-            "tip": "Normally the runner deletes the job and its files once Forge has downloaded the result. Keep leaves them there (until you delete them or the runner's time limit passes), for example to look at the files yourself."
+            "tip": "Normally the runner deletes the job once you have the result. Keep leaves the files there."
           },
           {
             "key": "self_weight",
@@ -105,7 +105,7 @@
         "id": "runner-thermal",
         "label": "Thermal (Runner)",
         "validity": "estimate",
-        "description": "Steady heat conduction with Elmer on a tetrahedral mesh, run on your Alloy Runner. Heat sources must be on bodies (PCB parts are not sent). Contact mounts become conductances to the ambient; every other surface loses heat to the air through the film coefficient below.",
+        "description": "Steady heat conduction with Elmer on your Alloy Runner. Heat sources must be on bodies; contact mounts conduct to the ambient.",
         "fields": [
           "runner_temperature"
         ],
@@ -119,7 +119,7 @@
               "elmer"
             ],
             "def": "auto",
-            "tip": "Auto lets the runner pick: Elmer when it is installed there. The runner's simulated solver (protocol tests only, off by default) is chosen by auto only when nothing real is available, and every result from it says SIMULATED and is experimental."
+            "tip": "Auto lets the runner pick, Elmer if installed. The simulated solver is a fallback and its results say SIMULATED and are experimental."
           },
           {
             "key": "mesh_size_mm",
@@ -129,7 +129,7 @@
             "def": 0,
             "min": 0,
             "max": 1000,
-            "tip": "Element size of the tetrahedral mesh. 0 lets the runner choose from the geometry and its element limit. A smaller size is slower and closer to the true solution; the mesh study shows how much a result still changes."
+            "tip": "Tetrahedral element size. 0 lets the runner choose. Smaller is slower and closer to the true solution."
           },
           {
             "key": "mesh_study",
@@ -140,7 +140,7 @@
               "on"
             ],
             "def": "off",
-            "tip": "Solve twice, at the mesh size and at a size 1.5 times finer, and report how much each result changed. A result can only be graded validated when this converged. Takes about four times as long."
+            "tip": "Solves at the mesh size and at 1.5 times finer, and reports the change. Takes about four times as long."
           },
           {
             "key": "keep",
@@ -151,7 +151,7 @@
               "on"
             ],
             "def": "off",
-            "tip": "Normally the runner deletes the job and its files once Forge has downloaded the result. Keep leaves them there (until you delete them or the runner's time limit passes), for example to look at the files yourself."
+            "tip": "Normally the runner deletes the job once you have the result. Keep leaves the files there."
           },
           {
             "key": "h_conv_W_m2K",
@@ -161,7 +161,7 @@
             "def": 10,
             "min": 0,
             "max": 100000,
-            "tip": "Convection from every surface that is not a contact mount, to the ambient air. A typical value for still indoor air is 5 to 10. Radiation is not modelled separately."
+            "tip": "Convection from every surface that is not a contact mount. Still indoor air is about 5 to 10."
           }
         ],
         "checks": [

@@ -43,6 +43,6 @@ export const nice = (name) => String(name || '').replace(/\s*\(.*$/, '').replace
 const short = (t) => (/header/i.test(t.name) ? 'the header' : nice(t.name));
 /** The plain sentence for the reply: which part is tallest, that its size is assumed, and the saving as a number. */
 export function assumedTallText(w) {
-  return `The tallest part is ${/header/i.test(w.name) ? 'the ' + nice(w.name) : nice(w.name)} (${w.height_mm} mm of the ${w.total_mm} mm height) and its size is an assumption, not measured from your board. Without it the case is about ${w.saving_cm3.toFixed(1)} cm3 smaller (${w.now_cm3.toFixed(1)} to ${w.then_cm3.toFixed(1)} cm3, ${w.then_mm.join(' x ')} mm). Tap "Without ${short(w)}" to try it; Undo brings it back.`;
+  return `Tallest part: ${/header/i.test(w.name) ? 'the ' + nice(w.name) : nice(w.name)} (${w.height_mm} mm of ${w.total_mm} mm). Its size is assumed, not measured. Without it the case is about ${w.saving_cm3.toFixed(1)} cm3 smaller (${w.now_cm3.toFixed(1)} to ${w.then_cm3.toFixed(1)} cm3, ${w.then_mm.join(' x ')} mm). Tap "Without ${short(w)}" to try it; Undo brings it back.`;
 }
 export const chipLabel = (w) => `Without ${short(w)}`;

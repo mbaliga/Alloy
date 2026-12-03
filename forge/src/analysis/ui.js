@@ -19,10 +19,10 @@ import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTi
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
 // The four analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
 export const BUILT_IN = [
-  { kind: 'thermal', ext: 'xyz.mdhv.thermal-estimate', item: 'thermal-estimate', name: 'Heat (estimate)', what: 'Quick estimate of how hot it gets. Takes a few seconds.' },
-  { kind: 'thermal3d', ext: 'xyz.mdhv.thermal-3d', item: 'thermal-3d', name: 'Heat 3D', what: 'Slower and more detailed than Heat: temperatures through the walls and parts.' },
-  { kind: 'airflow', ext: 'xyz.mdhv.airflow', item: 'airflow', name: 'Airflow', what: 'How air moves through the vents. A coarse estimate, slower than Heat.' },
-  { kind: 'structural', ext: 'xyz.mdhv.structural', item: 'structural', name: 'Strength', what: 'Screening check of a 1 m drop. About a minute at draft quality.' },
+  { kind: 'thermal', ext: 'xyz.mdhv.thermal-estimate', item: 'thermal-estimate', name: 'Heat (estimate)', what: 'Quick heat estimate' },
+  { kind: 'thermal3d', ext: 'xyz.mdhv.thermal-3d', item: 'thermal-3d', name: 'Heat 3D', what: 'Heat through walls and parts' },
+  { kind: 'airflow', ext: 'xyz.mdhv.airflow', item: 'airflow', name: 'Airflow', what: 'Coarse airflow estimate' },
+  { kind: 'structural', ext: 'xyz.mdhv.structural', item: 'structural', name: 'Strength', what: 'Screening check of a drop' },
 ];
 const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 
@@ -47,7 +47,7 @@ export function mountAnalyze(env) {
   const ICON = { ok: '✓', warn: '△', bad: '✕', invalid: '⚠', info: 'ℹ' };
   function assumeControl(a) {
     const wrap = h('span', { class: 'assume', id: 'an-assume' });
-    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'The imported file has no power information, so 1 W was assumed. Tap to type the real power.' }, `Assuming ${a.watts.toFixed(1)} W: change`);
+    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'Assumed 1 W: no file power' }, `Assuming ${a.watts.toFixed(1)} W: change`);
     btn.onclick = () => {
       const inp = h('input', { type: 'number', step: 'any', min: '0', value: String(a.watts), id: 'an-assume-w', 'aria-label': 'Board power in watts' });
       const set = async () => { const w = parseFloat(inp.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const hs = conds().heat.find((x) => x.id === a.heatId); if (!hs) return; if (ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, w) }])) { await new Promise((r) => setTimeout(r, 120)); run(); } };
@@ -120,7 +120,7 @@ export function mountAnalyze(env) {
     const dlg = env.$('#remotedlg'), body = env.$('#remote-body'); if (!dlg || !body) return Promise.resolve(false);
     const d = current(), bs = S.result ? S.result.bodies : [], mb = (info.bytes / 1048576).toFixed(info.bytes < 1048576 ? 2 : 1);
     body.textContent = '';
-    const [tb, tt] = tip('Forge talks to no server except the ones you set up yourself. The Alloy Runner is yours: you start it, you choose where it runs, and you paste its token here. This window is the only moment the design leaves the browser for it, and only because you pressed Run.');
+    const [tb, tt] = tip('Only servers you set up are contacted. Your Alloy Runner receives the design only when you press Run.');
     body.append(
       h('p', { id: 'remote-url' }, 'This sends your design to the Alloy Runner at ', h('b', {}, info.url), tb), tt,
       h('div', { class: 'sub' }, `Sent (about ${mb} MB)`),
@@ -153,7 +153,7 @@ export function mountAnalyze(env) {
   function renderJobsOnly() { const old = box && box.querySelector('#rjobs'); if (old) old.replaceWith(jobsBlock()); }
   function jobsBlock() {
     const wrap = h('div', { class: 'ajobs', id: 'rjobs' });
-    const [ib, it] = tip('Jobs on your Alloy Runner, most recent first. A finished job is deleted by the runner once its result has been downloaded (unless you chose to keep it). Cancel stops a queued or running job. Nothing here sends your design.');
+    const [ib, it] = tip('Runner jobs, newest first; finished jobs are deleted after download unless kept. Cancel stops a queued or running job.');
     wrap.append(h('div', { class: 'sub' }, 'Runner jobs', ib, h('button', { class: 'chip', id: 'rj-refresh', style: 'margin-left:auto', onclick: refreshJobs }, 'refresh')), it);
     if (!runnerUrl()) { wrap.append(h('div', { class: 'hint' }, 'No runner is set: Settings > Extensions > Alloy Runner.')); return wrap; }
     if (st.jobsError) wrap.append(h('div', { class: 'errbox warn', id: 'rj-error' }, st.jobsError));
@@ -213,7 +213,7 @@ export function mountAnalyze(env) {
   const sel = (opts, value, fn, label) => h('select', { 'aria-label': label || '', onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
 
   const builtOf = (x) => BUILT_IN.find((b) => b.ext === x.ext && b.item === x.item.id);
-  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Heat is quick; Heat 3D is slower and more detailed; Airflow looks at the vents; Strength checks a drop.'; };
+  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Pick Heat, Heat 3D, Airflow or Strength.'; };
   // One list for everything: the four built-in analyses always (by plain name), then any other package that is switched on.
   function pickerSelect(l, d) {
     const have = new Set(l.map((x) => `${x.ext}/${x.item.id}`));
@@ -235,7 +235,7 @@ export function mountAnalyze(env) {
     sec.append(pickerSelect(l, d), h('div', { class: 'hint', id: 'an-what' }, whatText(d)));
     if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
-      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
+      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'run')));
     if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, 'Takes ' + etaText(e.seconds, e.measured) + '.')); }
     if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
@@ -255,7 +255,7 @@ export function mountAnalyze(env) {
     const stored = (S.project.ext && S.project.ext[d.ext] && S.project.ext[d.ext].settings) || {}, cur = (k, def) => (stored[k] !== undefined ? stored[k] : def);
     const set = (key, value) => ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: { ...stored, [key]: value } }]);
     const wrap = h('div', { class: 'asettings', id: 'an-settings' });
-    const [ib, it] = tip('Settings of this analysis. They are saved with the project and change the result, so a changed setting means a new run.');
+    const [ib, it] = tip('Saved with the project. A changed setting means a new run.');
     wrap.append(h('div', { class: 'sub' }, 'Settings', ib), it);
     for (const s of d.item.settings) {
       if (s.when) { const [wk, wv] = Object.entries(s.when)[0]; if (cur(wk, (d.item.settings.find((x) => x.key === wk) || {}).def) !== wv) continue; }
@@ -284,7 +284,7 @@ export function mountAnalyze(env) {
       return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtValue(c.metric, m.value, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
-    const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number of the result, and the assumptions and notes that come with it.' }, 'All numbers and notes'));
+    const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
@@ -308,7 +308,7 @@ export function mountAnalyze(env) {
   function checksBlock(d) {
     const cs = d.item.checks || []; if (!cs.length) return h('div', {});
     const wrap = h('div', { class: 'achecks' });
-    const [cb, ct] = tip('Thresholds for this analysis. A check on an experimental result is shown but never fails the design. Change a limit and run the checks in the Check pane.');
+    const [cb, ct] = tip('Thresholds for this analysis. A check on an experimental result is shown but never fails the design.');
     wrap.append(h('div', { class: 'sub' }, 'Checks', cb), ct);
     for (const c of cs) {
       if (st.result && (st.result.na || []).includes(c.id)) { wrap.append(h('div', { class: 'row crow', 'data-check': `${d.ext}:${d.item.id}:${c.id}`, 'data-na': '' }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, c.label), h('span', { class: 'tag' }, 'not used for natural convection'))); continue; }
@@ -323,7 +323,7 @@ export function mountAnalyze(env) {
 
   function conditionsSection() {
     const c = conds(), sec = h('div', { class: 'asec' });
-    const [ib, it] = tip('Loads and conditions are saved in the project and used by every analysis. Physical quantities are SI inside (K, W, N, Pa, m/s); this pane shows °C, W, N, Pa, m/s and g. Positions are millimetres in the document frame.');
+    const [ib, it] = tip('Loads and conditions are saved in the project and shared by all analyses. Shown in °C, W, N, Pa, m/s and g; positions in mm.');
     sec.append(h('div', { class: 'sub' }, 'Conditions', ib), it);
     sec.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'ambient °C')), num(+units.kToC(c.ambient.temperature_K).toFixed(2), (v) => ops([{ op: 'set_ambient', ambient: { temperature_K: units.cToK(v) } }]), { label: 'Ambient temperature °C' })));
     sec.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'air m/s')), num(c.ambient.airspeed_ms, (v) => ops([{ op: 'set_ambient', ambient: { airspeed_ms: Math.max(0, v) } }]), { label: 'Air speed m/s' }), h('span', { class: 'rv' }, c.ambient.airspeed_ms > 0 ? 'forced air' : 'still air')));
@@ -341,12 +341,12 @@ export function mountAnalyze(env) {
     const mk = sel(['contact', 'fixed', 'slider'], 'contact', () => {}, 'Mount kind'), mb = sel(bs.length ? bs : [''], bs[0] || '', () => {}, 'Mount body'), mf = sel(FACES, '-z', () => {}, 'Mount face'), mc = h('input', { type: 'number', value: '50', step: 'any', 'aria-label': 'Contact conductance W/m²K', style: 'width:84px' });
     sec.append(h('div', { class: 'xrow' }, mk, mb, mf, mc, h('button', { class: 'chip', id: 'mount-add', disabled: !bs.length, onclick: () => ops([{ op: 'set_condition', list: 'mounts', item: { id: nextId('m', c.mounts), kind: mk.value, body: mb.value, face: mf.value, ...(mk.value === 'contact' ? { conductance_W_m2K: parseFloat(mc.value) || 0 } : {}) } }]) }, '+ add')));
     // loads
-    const [lb, lt] = tip(ACCEL_ASSUMPTION + ' A drop or recoil becomes an equivalent acceleration in g; the assumption is shown with the load and in reports.');
+    const [lb, lt] = tip(ACCEL_ASSUMPTION + ' A drop or recoil becomes an equivalent g.');
     sec.append(h('div', { class: 'sub' }, 'Loads', lb), lt);
     for (const l of c.loads) sec.append(h('div', { class: 'row', 'data-load': l.id }, h('span', { class: 'ico' }, l.kind === 'acceleration' ? 'g' : l.kind === 'force' ? '➜' : 'P'),
       h('span', { class: 'nm' }, l.kind === 'acceleration' ? `${+units.ms2ToG(l.accel_ms2).toFixed(2)} g toward ${l.direction}` : l.kind === 'force' ? `${Math.hypot(...l.vector_N).toFixed(1)} N on ${l.body} ${l.face}` : `${l.pressure_Pa} Pa on ${l.body} ${l.face}`),
       h('span', { class: 'tag' }, l.kind === 'acceleration' ? 'quasi-static' : l.kind), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'loads', id: l.id }]) }, '✕')));
-    const lk = sel(['acceleration', 'force', 'pressure'], 'acceleration', () => {}, 'Load kind'), lg = h('input', { type: 'number', value: '1000', step: 'any', 'aria-label': 'Acceleration g, force N or pressure Pa', style: 'width:84px' }), ld = sel(FACES, '-z', () => {}, 'Direction or face'), lbd = sel(bs.length ? bs : [''], bs[0] || '', () => {}, 'Load body');
+    const lk = sel(['acceleration', 'force', 'pressure'], 'acceleration', () => {}, 'Load kind'), lg = h('input', { type: 'number', value: '1000', step: 'any', 'aria-label': 'Load value (g, N or Pa)', style: 'width:84px' }), ld = sel(FACES, '-z', () => {}, 'Direction or face'), lbd = sel(bs.length ? bs : [''], bs[0] || '', () => {}, 'Load body');
     sec.append(h('div', { class: 'xrow' }, lk, lg, ld, lbd, h('button', { class: 'chip', id: 'load-add', onclick: () => {
       const v = parseFloat(lg.value); if (!Number.isFinite(v)) return say('Enter a number.');
       const item = lk.value === 'acceleration' ? { id: nextId('l', c.loads), kind: 'acceleration', accel_ms2: Math.abs(v) * G0, direction: ld.value }
@@ -358,7 +358,7 @@ export function mountAnalyze(env) {
 
   function materialsSection() {
     const sec = h('div', { class: 'asec' }), mats = [...allMaterials(S.project).values()];
-    const [ib, it] = tip('Typical published values, not measurements of your material. Each property shows where it comes from and how good it is: datasheet, handbook or estimate. Override with your own datasheet by adding a material below. Bodies with no material are assumed to be PLA, and every result says so.');
+    const [ib, it] = tip('Typical published values, not measurements; each shows its source and quality. Bodies with no material are assumed PLA, and results say so.');
     sec.append(h('div', { class: 'sub' }, 'Materials', ib), it);
     for (const n of bodies()) {
       const { material, assumed } = materialOf(S.project, n);
@@ -370,13 +370,13 @@ export function mountAnalyze(env) {
     const selBody = S.selBody && bodies().includes(S.selBody) ? S.selBody : bodies()[0];
     if (selBody) {
       const { material } = materialOf(S.project, selBody);
-      sec.append(h('details', { class: 'xlog' }, h('summary', {}, `${material.name}: properties and sources`),
+      sec.append(h('details', { class: 'xlog' }, h('summary', {}, `${material.name} sources`),
         h('div', { class: 'facts' }, PROPS.map((p) => { const v = material.properties[p.k]; return h('div', { title: (v.sources || []).map((s) => (SOURCES[s] ? SOURCES[s].citation : s)).join('; ') + (v.note ? ' — ' + v.note : '') }, h('span', {}, p.label), v.value == null ? 'n/a' : `${toUi(p, v.value)} ${p.ui} · ${v.quality}${v.range ? ` (${toUi(p, v.range[0])} to ${toUi(p, v.range[1])})` : ''}`); })),
         h('div', { class: 'hint' }, material.notes || '')));
     }
     // custom materials
     for (const m of S.project.analysis.materials) sec.append(h('div', { class: 'row', 'data-material': m.id }, h('span', { class: 'ico' }, '◆'), h('span', { class: 'nm' }, m.name), h('span', { class: 'tag' }, 'yours'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_material', id: m.id }]) }, '✕')));
-    const form = h('details', { class: 'xlog' }, h('summary', {}, '+ add your own material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
+    const form = h('details', { class: 'xlog' }, h('summary', {}, '+ Material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
     const inputs = PROPS.map((p) => h('label', { class: 'matf' }, h('span', { class: 'lb' }, `${p.label}${p.ui ? ' · ' + p.ui : ''}`), h('input', { type: 'number', step: 'any', 'data-prop': p.k, placeholder: p.k })));
     const qsel = sel(QUALITIES.filter((q) => q !== 'n/a'), 'measured', () => {}, 'Quality of the values');
     form.append(name, h('div', { class: 'matgrid' }, inputs), h('div', { class: 'xrow' }, qsel, h('button', { class: 'chip', id: 'mat-add', onclick: () => {
@@ -394,12 +394,12 @@ export function mountAnalyze(env) {
     if (!box) return;
     bar = null; remEl = null; box.textContent = '';
     if (!list().length) {
-      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in: nothing is sent anywhere. Pick one and it switches on for this project.'), pickerSelect([], null), h('div', { class: 'hint', id: 'an-what' }, whatText(null)),
+      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in; nothing is sent. Pick one to switch it on.'), pickerSelect([], null), h('div', { class: 'hint', id: 'an-what' }, whatText(null)),
         h('div', { class: 'chips', id: 'an-builtin' }, ...BUILT_IN.map((b) => h('button', { class: 'chip', 'data-an': b.kind, title: b.what, onclick: () => env.openAnalysis && env.openAnalysis(b.kind) }, b.name))));
       return;
     }
     const parts = { inner: [] }, main = analysisSection(parts);
-    const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, heat sources, mounts, loads, duty, joints, materials and limits. The defaults are fine for a first look.' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
+    const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, loads, materials and limits' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
     if (st.moreOpen) more.open = true;
     more.addEventListener('toggle', () => { st.moreOpen = more.open; try { localStorage.setItem(moreKey, more.open ? '1' : '0'); } catch (_) {} });
     box.append(main, more);

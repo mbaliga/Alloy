@@ -65,12 +65,12 @@ export function analysisTitle(item, pkg) {
 }
 
 /** The result header's right-hand tag. */
-export function resultTiming(r) { return r && r.cached ? { text: 'same as last run', tip: 'Nothing changed since the last run, so this is the saved result and no new solve was needed.' } : { text: `${(+(r && r.seconds) || 0).toFixed(1)} s`, tip: 'How long the solve took.' }; }
+export function resultTiming(r) { return r && r.cached ? { text: 'same as last run', tip: 'Unchanged since the last run: the saved result.' } : { text: `${(+(r && r.seconds) || 0).toFixed(1)} s`, tip: 'How long the solve took.' }; }
 
 // Layer-row tags and the PCB legend.
 const TAGS = {
-  ref: { text: 'not printed', long: 'Not printed', tip: 'Reference (not printed): drawn as a ghost so you can check the fit. It is not part of the printed body.' },
-  cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material from the body.' },
+  ref: { text: 'not printed', long: 'Not printed', tip: 'Reference (not printed): a ghost for checking fit.' },
+  cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material.' },
   all: { text: 'all bodies', long: 'Applies to every body', tip: 'Applies to every body built before this step.' },
   int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
   board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
@@ -122,7 +122,7 @@ export const TERMS = {
   estimate: 'An estimate: a quick model with stated assumptions. Good for comparing designs, not a substitute for a test.',
   validated: 'Validated: checked against a known reference case.',
   experimental: 'Experimental: shown for information; it never decides a pass or fail.',
-  energy_balance_error: 'How closely the heat in matches the heat out. A tiny number means the solve closed properly.',
+  energy_balance_error: 'Heat in versus heat out. A tiny number means the solve closed.',
   cached: 'Nothing changed since the last run, so this is the saved result.',
   ref: TAGS.ref.tip,
 };
@@ -143,12 +143,12 @@ export function fmtValue(metric, value, unit) {
 
 // The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
 export const ASM_WORDS = {
-  onlyUntagged: ['not labelled yet', 'Show only the solids that are not labelled yet (board, part, clear space, left as it is), in the view and in the list. Technical name: untagged.'],
+  onlyUntagged: ['not labelled yet', 'Shows only unlabelled solids (technical name: untagged).'],
   space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
   wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
   heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
   style: ['Style', 'Plain, tapered, or with a cell pattern in the wall.'],
-  turn: ['Turn the board', 'Turns the whole board 90 degrees about its length, height or width, so the long side runs front to back, up is up and the ports face the right way. The case is built in the same orientation.'],
+  turn: ['Turn the board', 'Turns the board 90° about its length, height or width. The case follows the same orientation.'],
   noRole: ['no role', 'No role has been given to this solid yet.'],
   roles: { board: 'Board', component: 'Part', keepout: 'Room left free', keep: 'Left as it is', case: 'Original case' },
   axes: { x: 'length', y: 'height', z: 'width' },

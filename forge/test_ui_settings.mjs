@@ -35,7 +35,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 let { ctx, page } = await open({ width: 390, height: 844, touch: true });
 assert.equal(await page.evaluate(() => window.__af.S.cfg.provider), 'rules', 'with no key saved the app runs the rules provider');
 assert.ok(await page.isVisible('#nokey'), 'the no-key line is on the first screen');
-assert.equal((await page.textContent('#nokey .nk-t')).trim(), 'No AI key is set: working offline with simple rules. Add a key in Settings for free-form requests.');
+assert.equal((await page.textContent('#nokey .nk-t')).trim(), 'No AI key: working offline with simple rules. Add one in Settings.');
 await page.click('#nokey-set'); await page.waitForSelector('#settings[open]');
 assert.equal(await page.inputValue('#s-provider'), 'rules', 'Settings opens on the provider the app is running, not on Anthropic');
 const opts = await page.$$eval('#s-provider option', (o) => o.map((x) => x.textContent));

@@ -11,7 +11,7 @@ const pct = (a, b) => (b ? `${a / b - 1 > 0 ? '+' : ''}${Math.round((a / b - 1) 
 /** Plain words for the report: no file paths, no internal roadmap talk, no solver names. */
 export function plainText(t) {
   return String(t == null ? '' : t)
-    .replace(/^Validity "estimate":.*analysis-validation\/.*$/s, 'Validated on simple test cases; not yet checked against a full 3D reference, so the numbers are an estimate, not a sign-off.')
+    .replace(/^Validity "estimate":.*analysis-validation\/.*$/s, 'Validated on simple cases only: an estimate, not a sign-off.')
     .replace(/\s*\(?analysis-validation\/[\w./-]+\)?/g, '')
     .replace(/\bAlloy Runner \(Elmer\)/g, 'a full 3D reference')
     .replace(/\bElmer reference\b/g, 'full 3D reference').replace(/\bElmer\b/g, 'a full 3D reference')

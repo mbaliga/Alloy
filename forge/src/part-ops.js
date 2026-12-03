@@ -236,7 +236,7 @@ export function splitCheck(id, asset, i) {
   const pv = previewCache.get(id, asset);
   if (!pv) return 'The preview is not loaded yet, so the solid cannot be looked at. Wait for it to appear.';
   const s = sliceOfPreview(pv, i), n = componentsOf(s.pos, s.idx).length;
-  if (n < 2) return `"${p.name}" is one connected solid: every face of it touches the others, so there is no seam to split along without cutting it. Splitting works on a file whose parts are only fused into one body but are not touching each other.`;
+  if (n < 2) return `"${p.name}" is one connected solid, so there is no seam to split along. Splitting works on a body made of pieces that do not touch.`;
   if (n > 400) return `"${p.name}" would become ${n} pieces, which is too many to list. Delete the small ones in the source first.`;
   return null;
 }

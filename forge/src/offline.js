@@ -115,7 +115,7 @@ export function mountOffline(env) {
     return bits;
   };
   const saveBtn = (cls, s) => h('button', { type: 'button', class: cls, 'data-act': 'save', onclick: (e) => { e.stopPropagation(); blip(740); off.saveAgain(); } }, s && s.phase === 'ready' ? 'Save again' : 'Try again');
-  const checkBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'check', onclick: (e) => { e.stopPropagation(); blip(620); off.checkNow(); } }, 'Check offline now');
+  const checkBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'check', onclick: (e) => { e.stopPropagation(); blip(620); off.checkNow(); } }, 'Check offline');
   const updBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'update', onclick: (e) => { e.stopPropagation(); off.applyUpdate(); } }, 'Update ready, reload');
   const bar = (s) => (s.phase === 'saving' && s.total ? h('div', { class: 'offbar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': s.total, 'aria-valuenow': s.done }, h('i', { style: `width:${Math.round(100 * s.done / s.total)}%` })) : null);
 

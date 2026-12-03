@@ -38,7 +38,7 @@ async function runChip(kind) {
 // ───── Airflow: said before it runs, then the same in the result, one tap each
 await page.evaluate(() => window.__af.openAnalysis('airflow')); await page.waitForSelector('#an-run');
 await page.waitForSelector('#an-preflight', { timeout: 10000 });
-const pre = await page.textContent('#an-preflight'); assert.match(pre, /Airflow would not run: the 2\.4 mm vents need voxels of 1\.20 mm/); assert.match(pre, /closes the slots and reports no flow/);
+const pre = await page.textContent('#an-preflight'); assert.match(pre, /Airflow would not run: the 2\.4 mm vents need 1\.20 mm voxels/); assert.match(pre, /a coarser grid would close the slots/);
 assert.match(await page.textContent('#an-preflight-fix'), /^Allow \d+ (min|s) and run$/); assert.match(await page.textContent('#an-eta'), /^Takes about/);
 const af = await runChip('airflow');
 assert.equal(af.level, 'invalid'); assert.match(af.text, /too coarse to see the vents/); assert.match(af.text, /Heat and Heat 3D give the temperatures and the vent flow/);

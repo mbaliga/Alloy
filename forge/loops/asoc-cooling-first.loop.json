@@ -2,7 +2,7 @@
   "loopId": "asoc.cooling-first",
   "name": "Cooling-first cell enclosure",
   "semanticVersion": "1.0.0",
-  "objective": "A cell-structure enclosure designed around heat: vent rows low and high, clear air paths, and a thermal reviewer, with the analysis checks you switched on gating the result.",
+  "objective": "A cell-structure enclosure built around heat, with a thermal reviewer.",
   "documentationRef": null,
   "inputSchema": {
     "location": "INLINE",

@@ -75,4 +75,4 @@ export function validateConditions(c, project) {
 }
 
 /** Plain-language statement of what an acceleration load means, shown next to it in the UI and in reports (spec 3.2). */
-export const ACCEL_ASSUMPTION = 'Quasi-static: the part is loaded as if it were held at constant acceleration. Impact and vibration dynamics are not modelled.';
+export const ACCEL_ASSUMPTION = 'Quasi-static: loaded as if held at constant acceleration. Impact and vibration are not modelled.';

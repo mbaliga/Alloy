@@ -147,9 +147,9 @@ function renderKState() {
   $('#kernel').value = on ? 'occt' : 'manifold';
   const chip = $('#kchip'); if (chip) {
     $('#kname').textContent = on ? 'B-rep' : 'Mesh'; chip.classList.toggle('brep', on);
-    setTip(chip, on ? 'Geometry kernel: B-rep (OCCT). Exact surfaces and true STEP export; the engine loads once. Click for kernel settings.' : 'Geometry kernel: Mesh (Manifold). Fast and faceted. Click for kernel settings, to switch to exact B-rep.');
+    setTip(chip, on ? 'Kernel: B-rep (exact)' : 'Kernel: Mesh (fast)');
     document.querySelectorAll('#kerneldlg .kcard').forEach((c) => c.setAttribute('aria-pressed', String((c.dataset.k === 'occt') === on)));
-    const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps true curved surfaces and writes exact STEP. The Open CASCADE engine (22 MB) loads once, on first use.' : 'Mesh builds fast from triangles and is the default. Switch to B-rep for exact surfaces, fillets and true STEP.';
+    const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps exact curves and writes true STEP. The 22 MB engine loads once.' : 'Mesh is fast and the default. B-rep gives exact surfaces, fillets and true STEP.';
   }
 }
 function applyResult(res) {
@@ -267,7 +267,7 @@ function renderTop() {
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
   const ask = $('#ask');
   if (ask) {
-    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board, or tap a part first…' : asm && enc ? 'Tap a part, then say what to change… or refine the whole enclosure' : 'Tap a part, then say what to change…';
+    ask.dataset.base = asm && !enc ? 'Design around this board…' : asm && enc ? 'Tap a part, or refine…' : 'Tap a part, then say what…';
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -309,7 +309,7 @@ function needEnclosure() {
   if (!noEnclosure()) return false;
   const hasBoard = Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
   if (matchMedia('(max-width:899px)').matches) showSheet('none'); // on a phone the sheet would hide the answer
-  say('Design an enclosure first', h('div', { class: 'chips' }, h('button', { class: 'chip on', type: 'button', 'data-act': 'design-one', title: 'Design a fitted enclosure around the board, then run the analysis', onclick: () => nextAct.send(hasBoard ? STARTER.prompts[0] : 'Design an enclosure') }, 'Design one')));
+  say('Design an enclosure first', h('div', { class: 'chips' }, h('button', { class: 'chip on', type: 'button', 'data-act': 'design-one', title: 'Fitted enclosure around the board', onclick: () => nextAct.send(hasBoard ? STARTER.prompts[0] : 'Design an enclosure') }, 'Design one')));
   return true;
 }
 // "More analyses": the Analysis tab with the picker open (Heat, Heat 3D, Airflow, Strength; one pick installs and switches it on)
@@ -346,15 +346,15 @@ async function refineInLoop() {
 }
 // the actions behind the "next steps" chips after an analysis or an edit (src/next-steps.js); each is a typed op or an existing prompt
 const nextAct = {
-  addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('There is no board assembly to add vents to: use "Point at a part" and "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots in each row now. Run Heat again to see the difference.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
+  addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('No board assembly to add vents to. Point at a part and say "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots per row. Run Heat again.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
   refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
   point: () => startPick(), analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
 };
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
-  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat (quick)'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
-    b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower and more detailed than heat, which is the quick estimate)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
-    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Quick heat estimate'), b('airflow', 'airflow', 'Airflow through the vents'),
+    b('thermal3d', 'heat 3D', 'Wall and part temperatures; slower than Heat'), b('structural', 'strength', 'Screening drop check'),
+    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Iterate against the checks', onclick: refineInLoop }, 'Refine loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
 
@@ -383,7 +383,7 @@ async function bulk(kind) {
   const bs = keys.filter((k) => k[0] === 'b').map((k) => k.slice(2));
   if (kind === 'del') {
     const del = fs.filter((f) => !featureLocked(S.project, f));
-    if (!del.length) return say('Nothing to delete: the selected steps are locked, or are bodies (use the row menu to delete a body).');
+    if (!del.length) return say('Nothing to delete: steps are locked or are bodies. Use the row menu for bodies.');
     if (!await confirmDialog({ title: `Delete ${del.length} step${del.length > 1 ? 's' : ''}`, dontAsk: 'delete', lose: del.slice(0, 8).map((f) => `"${f.name}" (${f.type})`).concat(del.length > 8 ? [`and ${del.length - 8} more`] : []), note: 'Undo brings them back.' })) return;
     try { const r = applyOps(S.project, del.map((f) => ({ op: 'remove_feature', id: f.id })), { actor: 'user' }); S.sel = null; S.multi = new Set(); commit(r.project); blip(200, 0.08); if (del.length < keys.length) say('Locked steps and bodies were kept.'); } catch (e) { say(String(e.message || e)); }
     return;
@@ -592,7 +592,7 @@ function renderStats() {
     box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
       h('span', { title: 'Size: width × depth × height' }, fmtLens(sz)),
       h('span', {}, `${(b.volume / 1000 * dens).toFixed(1)} g`),
-      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Does not fit the print bed: the build volume is ${pv.join(' × ')} mm (width × depth × height). Shrink it, rotate it, or change the print volume in Settings.` }, 'too big for the print bed')));
+      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Over the ${pv.join(' × ')} mm print volume` }, 'too big for the print bed')));
   }
   if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;
@@ -612,7 +612,7 @@ function improveThis(hit) {
 }
 function withImprove(acts, hit) {
   const f = hit ? focusFromHit(S, hit) : (acts.length || S.asmSel ? focusFromSelection(S) : null);
-  return f ? [...acts, { id: 'improve', label: 'Improve this…', title: 'Ask about this: one-tap changes to this part or spot, no AI model needed', run: () => improveThis(hit) }] : acts;
+  return f ? [...acts, { id: 'improve', label: 'Improve this…', title: 'One-tap changes, no AI needed', run: () => improveThis(hit) }] : acts;
 }
 function selLabel() {
   if (S.asmSel && !S.sel && !S.selBody) { const a = S.project.assets[S.asmSel.id], p = a && a.parts[S.asmSel.i]; if (p) return `Part / ${p.name}`; }
@@ -856,7 +856,7 @@ function openWizard() {
       h('button', { class: 'x', onclick: () => { w.ports.splice(i, 1); drawPorts(); } }, '×'))));
   };
   drawPorts();
-  const [tb, tt] = tipToggle('Cutouts through the wall. along = offset along that side from centre, lift = height above the PCB top, w × h = opening size.');
+  const [tb, tt] = tipToggle('Wall cutouts. along = offset from centre; lift = height above the PCB; w × h = size.');
   body.append(grid, h('div', { class: 'sub' }, 'Ports', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); } }, '+ add')), tt, portBox);
   $('#wgo').onclick = async () => {
     if (!await confirmReplace('Start a new enclosure')) return;
@@ -868,13 +868,13 @@ function openWizard() {
 // The key field doubles as the access-code field for Alloy credits. One place decides what each provider shows and says.
 const PROV_NAME = { rules: 'No AI (works offline)', claude: 'Built-in Claude', anthropic: 'Anthropic', alloy: 'Alloy credits', local: 'Local server', openai: 'OpenAI-compatible', device: 'this device\u2019s model' };
 const PROV_HINT = {
-  rules: 'Your words are read by simple rules on this device. Nothing is sent anywhere. Analyses and exports never need an AI.',
-  claude: 'Uses the Claude of the page you are on, with no key. Only works on the hosted page.',
-  anthropic: 'Free-form requests go to Anthropic with your key. Paste it below.',
-  alloy: 'Free-form requests go through Alloy credits with the access code you were given.',
-  local: 'Free-form requests go to a model on your own computer or network. Most need no key.',
-  openai: 'Free-form requests go to the OpenAI-compatible endpoint you set, with your key.',
-  device: 'Uses the model built into this phone or tablet, if it has one.',
+  rules: 'Simple rules on this device; nothing is sent anywhere.',
+  claude: 'Uses the Claude of this page, no key; hosted page only.',
+  anthropic: 'Requests go to Anthropic with your key.',
+  alloy: 'Requests go through Alloy credits with your access code.',
+  local: 'Requests go to a model on your own network; most need no key.',
+  openai: 'Requests go to your OpenAI-compatible endpoint with your key.',
+  device: 'Uses the model built into this device, if any.',
 };
 const KEY_PLACEHOLDER = { anthropic: 'sk-ant-…', openai: 'sk-… (or your service\u2019s key)', alloy: 'your access code', local: 'optional: most local servers need none' };
 /** The provider Settings should show: the one the app is actually running. A keyed provider with no key runs as "No AI". */
@@ -1030,7 +1030,7 @@ async function doImport(file) {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure, or tap a part first…';
+  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
   say('Describe the enclosure you want, or tap one', chips);
 }
@@ -1060,7 +1060,7 @@ async function designGuard({ before } = {}) {
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
       if (replyCard) replyCard.headline(`Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${(S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')) ? ', ports open' : ''}.`, rid); // the card says what was made, in the past tense, once it is measured
-      if (before != null && before > now + 0.05) addNote(`That is ${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured on the built case).`, null, rid);
+      if (before != null && before > now + 0.05) addNote(`${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured).`, null, rid);
       S.lastCm3 = now;
       const w = withoutTallest(S.project);
       if (w) { addNote(assumedTallText(w), null, rid); if (replyCard) replyCard.addChip(chipLabel(w), `Delete the assumed ${nice(w.name)} (undoable) and design the same enclosure again: about ${w.saving_cm3.toFixed(1)} cm3 smaller`, () => dropAssumed(w), { 'data-act': 'no-header' }, rid); }
@@ -1188,7 +1188,7 @@ async function boot() {
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Raspberry Pi Zero 2 W enclosure: outline, holes and port positions from the official drawing; heights are assumptions (see templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel (once).'); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.'); }
     if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).'); }
   };
   const pickFile = (kind) => { S.asmPending = kind === 'assembly'; const f = $('#file'); f.accept = kind === 'model' ? '.stp,.step,.stl,.obj' : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };

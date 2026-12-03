@@ -11,7 +11,7 @@ export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 *
 
 export const VALIDITY_TEXT = {
   validated: 'Validated: agrees with reference cases within the stated tolerance (analysis-validation/).',
-  estimate: 'Estimate: a simplified model; use it to compare designs and catch gross errors, not as a sign-off.',
+  estimate: 'Estimate: a simplified model for comparing designs, not a sign-off.',
   experimental: 'Experimental: not validated. Shown for exploration; it never decides a pass or fail.',
 };
 
