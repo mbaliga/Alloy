@@ -74,7 +74,7 @@ const TAGS = {
   int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
   board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
   component: { text: 'part', long: 'Part on the board', tip: 'A part on the board that gets room inside the case.' },
-  keepout: { text: 'room left free', long: 'Room left free', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
+  keepout: { text: 'clear space', long: 'Clear space', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
   keep: { text: 'left as it is', long: 'Left as it is', tip: 'This volume stays in the shell, as in the original case (keep original).' },
   case: { text: 'original case', long: 'Original case', tip: 'The case the board came in: drawn as a ghost and compared against, never a keep-out.' },
 };
@@ -91,7 +91,7 @@ export function insertLabel(v) { const s = String(v || '').replace(/^in:/i, '').
 export function flagLabel(flag) {
   const f = String(flag || '').trim(), l = f.toLowerCase();
   if (/^in:/.test(l)) return insertLabel(l);
-  return { board: 'board', component: 'part', keepout: 'room left free', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
+  return { board: 'board', component: 'part', keepout: 'clear space', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
 }
 
 const KERNELS = {
@@ -142,7 +142,7 @@ export function fmtValue(metric, value, unit) {
 
 // The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
 export const ASM_WORDS = {
-  onlyUntagged: ['no role yet', 'Show only the solids that have no role yet (board, part, room left free, left as it is), in the view and in the list.'],
+  onlyUntagged: ['not labelled yet', 'Show only the solids that are not labelled yet (board, part, clear space, left as it is), in the view and in the list. Technical name: untagged.'],
   space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
   wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
   heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],

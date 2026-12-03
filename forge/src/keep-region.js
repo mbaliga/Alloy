@@ -1,5 +1,5 @@
 // Keep a region of the original case: pure helpers (no kernel, no DOM). The feature "keep_from" intersects named solids of an
-// imported assembly with a box (in the enclosure frame, after the asset's orientation) and unions the result into a body, so a
+// imported assembly with a box (in the case axes, after the asset's orientation) and unions the result into a body, so a
 // mounting clamp, boss or rail interface of the old case survives in the new shell. The kernel part is in src/occt/session.js.
 //   feature: { type:'keep_from', asset, part:'CASE_TOP|3', min:[e,e,e], max:[e,e,e], body:'Shell', op:'add', locked:true }
 //   op:      { op:'keep_from', asset?, part:'name' | index | [names/indices], box:[x0,x1,y0,y1,z0,z1], body?, name? }
@@ -31,7 +31,7 @@ export function resolveParts(asset, part) {
 
 /** Validate a box [x0,x1,y0,y1,z0,z1] of finite numbers with min < max. Returns it as numbers. */
 export function checkBox(box) {
-  if (!Array.isArray(box) || box.length !== 6 || !box.every((v) => v !== '' && v !== null && Number.isFinite(+v))) throw new Error('keep_from: box must be [x0,x1,y0,y1,z0,z1] in mm (enclosure frame: x length, y up, z width)');
+  if (!Array.isArray(box) || box.length !== 6 || !box.every((v) => v !== '' && v !== null && Number.isFinite(+v))) throw new Error('keep_from: box must be [x0,x1,y0,y1,z0,z1] in mm (x length, y up, z width of the case)');
   const b = box.map(Number);
   for (let k = 0; k < 3; k++) if (!(b[2 * k + 1] - b[2 * k] > 0.05)) throw new Error('keep_from: box needs x0<x1, y0<y1, z0<z1');
   return b;

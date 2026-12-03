@@ -225,7 +225,7 @@ function tray(host, id, a, i) {
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
     form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Put this part back where the file has it', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
-      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the enclosure frame (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
+      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the case axes (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });

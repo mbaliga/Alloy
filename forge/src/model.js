@@ -107,7 +107,7 @@ export const TYPES = {
   },
   enclosure: {
     label: 'PCB enclosure', icon: '⬢', place: false, noCommon: true, occt: true,
-    desc: 'Parametric enclosure generated from the pcb block (components, keep-outs, cut-outs). Needs the OCCT kernel. Builds a shell body and a rear cap body, with a B-rep scorecard.',
+    desc: 'Parametric enclosure generated from the pcb block (components, clear space around parts, cut-outs). Needs the OCCT kernel. Builds a shell body and a rear cap body, with a B-rep scorecard.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
@@ -131,8 +131,8 @@ export const TYPES = {
       { k: 'name', kind: 'text', def: '' },
       { k: 'asset', kind: 'text', def: '', tip: 'Id of the imported assembly' },
       { k: 'part', kind: 'text', def: '', tip: 'Name(s) of the original case solid(s) to keep a region of, separated by |  (a bare number is a part index)' },
-      { k: 'min', kind: 'vec3', def: V3(0, 0, 0), tip: 'Box corner x0, y0, z0 (mm, enclosure frame)' },
-      { k: 'max', kind: 'vec3', def: V3(10, 10, 10), tip: 'Box corner x1, y1, z1 (mm, enclosure frame)' },
+      { k: 'min', kind: 'vec3', def: V3(0, 0, 0), tip: 'Box corner x0, y0, z0 (mm, case axes)' },
+      { k: 'max', kind: 'vec3', def: V3(10, 10, 10), tip: 'Box corner x1, y1, z1 (mm, case axes)' },
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body the kept region is unioned into' },
     ],
   },

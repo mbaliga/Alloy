@@ -13,7 +13,7 @@ const ovl = (a0, a1, b0, b1) => [Math.max(a0, b0), Math.min(a1, b1)];
 const partBox = (asset, i) => { const o = orientBox(asset.parts[i].bbox, orientOf(asset)); return [o.min[0], o.max[0], o.min[1], o.max[1], o.min[2], o.max[2]]; };
 
 /**
- * A sensible first box for a first-time user, in the enclosure frame (after the asset's orientation). `ctx` = { shell: {min,max}, wall } is the
+ * A sensible first box for a first-time user, in the case axes (after the asset's orientation). `ctx` = { shell: {min,max}, wall } is the
  * new shell (its outer box and wall thickness) when there is one. A part under 30 mm in every direction is kept whole. A bigger one is cut to the
  * wall band of the new shell: where it meets the shell, as deep as the wall plus 1 mm of overlap. Without a shell it is the part's own box capped
  * at 30 mm per side around its centre.
@@ -69,7 +69,7 @@ export function renderKeepRegions(box, host) {
   const show = () => { if (view && view.setKeepBoxes) view.setKeepBoxes([...keeps.filter((f) => !f.suppressed).map((f) => ({ box: boxOfFeature(f), kind: 'kept' })), ...(draft ? [{ box: draft.box, kind: 'draft' }] : [])].filter((x) => x.box)); };
   show();
   if (!a && !keeps.length) return;
-  const [ib, it] = tip ? tip('Keep a region of the old case in the new shell: a mounting clamp, bosses or a rail interface. Pick the solid in the list above, press Keep a region, set the box (enclosure frame: x length, y up, z width) and press Keep it. Only the old case inside the box is kept; the parts still get their room. The result is locked so the AI cannot change it; unlock it to edit.') : [null, null];
+  const [ib, it] = tip ? tip('Keep a region of the old case in the new shell: a mounting clamp, bosses or a rail interface. Pick the solid in the list above, press Keep a region, set the box (x length, y up, z width of the case) and press Keep it. Only the old case inside the box is kept; the parts still get their room. The result is locked so the AI cannot change it; unlock it to edit.') : [null, null];
   box.append(h('div', { class: 'sub keephd' }, 'Keep a region of the original case')); if (it) box.append(it);
   let tipRow = false; const withTip = (row) => { if (ib && !tipRow) { row.append(ib); tipRow = true; } return row; };
 
@@ -114,7 +114,7 @@ export function renderKeepRegions(box, host) {
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(presetKeepBox(a2, draft.part, 'end', ctx)) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
   const sliders = h('div', { class: 'keepsliders' }, AXES.map((nm, k) => {
     const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10), readout = h('span', { class: 'tag' }, String(r1(draft.box[k])));
-    const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.5', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move the ${SIDE[k]} side of the kept box (${nm})`,
+    const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move the ${SIDE[k]} side of the kept box (${nm})`,
       oninput: (e) => { let v = Number(e.target.value); const other = draft.box[k ^ 1]; if (k % 2 === 0) v = Math.min(v, other); else v = Math.max(v, other); draft.box[k] = v; readout.textContent = String(r1(v)); const num = box.querySelector(`[data-keep=${nm}]`); if (num) num.value = String(r1(v)); show(); } });
     return h('label', { class: 'keepsl' }, h('span', { class: 'lb' }, `${SIDE[k]} (${nm})`), inp, readout);
   }));
