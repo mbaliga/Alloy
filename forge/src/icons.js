@@ -79,6 +79,12 @@ export const ICONS = {
   "hard-drive": "<path d=\"M10 16h.01\" /><path d=\"M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\" /><path d=\"M21.946 12.013H2.054\" /><path d=\"M6 16h.01\" />",
   "hard-drive-download": "<path d=\"M10 18h.01\" /><path d=\"M12 2v8\" /><path d=\"m15 7-3 3-3-3\" /><path d=\"M6 18h.01\" /><rect x=\"2\" y=\"14\" width=\"20\" height=\"8\" rx=\"2\" />",
   "cloud-off": "<path d=\"M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057\" /><path d=\"M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78\" /><path d=\"m2 2 20 20\" />",
+  "orbit": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><ellipse cx=\"12\" cy=\"12\" rx=\"9.5\" ry=\"4\" transform=\"rotate(-35 12 12)\"/><circle cx=\"12\" cy=\"12\" r=\"2.2\"/></g>",
+  "zoom": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M20.5 20.5l-4.8-4.8M8.5 11h5M11 8.5v5\"/></g>",
+  "grid": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16\"/></g>",
+  "home": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 11.5l9-8 9 8M5.5 10v10h4.5v-6h4v6h4.5V10\"/></g>",
+  "volume": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 9.5v5h4l5 4V5.5l-5 4z\"/><path d=\"M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11\"/></g>",
+  "volume-off": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 9.5v5h4l5 4V5.5l-5 4z\"/><path d=\"M17 9.5l4 5M21 9.5l-4 5\"/></g>",
 };
 
 export function iconSvg(name, size = 18) {

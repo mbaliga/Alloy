@@ -92,7 +92,7 @@ export function mountExports(env) {
       for (const b of bodies) if (b.valid === false) warnings.push(`${b.name} is not a valid solid`);
       const sz = sizeFacts(S, S.card);
       const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed }));
-      const html = buildReportHtml({ name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses: await analysisSections(S, env.runner), warnings });
+      const html = buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses: await analysisSections(S, env.runner), warnings });
       await download(new Blob([html], { type: 'text/html' }), `${slug()}_report.html`);
       say(`Report saved as ${slug()}_report.html: one page, printable (Print > Save as PDF).${card ? '' : ' The checks could not be run, so the scorecard section says so.'}`);
     } catch (e) { say('✕ Report: ' + String(e.message || e)); }

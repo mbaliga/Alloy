@@ -94,7 +94,7 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
  /* :not(#_) lifts these above the narrow-screen rules that set 40 px (an id counts more than any class) */
  .chip:not(#_),.lnk:not(#_){min-height:44px;display:inline-flex;align-items:center;justify-content:center}
  .ptabs button{min-width:48px;min-height:44px;justify-content:center;padding:6px 8px}
- #rail .rbtn,#rail .rbtn.rsm,#view-chev{min-height:44px;height:44px}
+ #rail .rbtn{min-height:44px;height:44px}
  .fchip{height:44px;padding-left:12px}.fchip button{width:44px;height:44px}
  .pfocus .ib{min-width:44px;height:44px}
  #reply .rc-det,#reply .rc-x,#reply .rc-acts .lnk{min-height:44px}#reply .rc-x{width:44px;height:44px}

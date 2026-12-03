@@ -61,33 +61,34 @@ export function mountChrome(env) {
   applyLabels();
 
   // ── views: split button + popover with every standard view, Fit and a small view cube
-  const face = $('#view-face'), chev = $('#view-chev'), pop = $('#viewpop');
+  const face = $('#view-face'), pop = $('#viewpop');
   const ICON = Object.fromEntries(VIEWS.map((v) => [v.id, v.icon]));
-  const cube = h('div', { class: 'cube' }, ['front', 'back', 'right', 'left', 'top', 'bottom'].map((n) => h('button', { class: 'f-' + n, 'data-view': n, 'aria-label': viewLabel(n) + ' view', title: viewLabel(n), onclick: () => { env.setView(n); } }, n.slice(0, 3))));
   pop.append(h('div', { class: 'vrow' },
     h('div', { class: 'vgrid' }, VIEWS.map((v) => { const b = h('button', { class: 'vitem', 'data-view': v.id, title: `${v.label} view (${v.key})`, onclick: () => env.setView(v.id) }, h('kbd', {}, v.key)); b.prepend(...[(() => { const t = document.createElement('template'); t.innerHTML = iconSvg(v.icon, 16); return t.content.firstChild; })(), v.label]); return b; })),
-    h('div', { class: 'cubewrap' }, cube)),
+    ),
     h('div', { class: 'vfoot' }, (() => { const b = h('button', { class: 'vitem', id: 'v-fit', title: 'Fit all (F)', onclick: () => { view.fit(); blip(620); } }, 'Fit all', h('kbd', {}, 'F')); const t = document.createElement('template'); t.innerHTML = iconSvg('maximize', 16); b.prepend(t.content.firstChild); return b; })()));
   S.viewName = 'iso';
   env.onCamera = ({ name, az, el }) => {
+    if (S.ortho == null) S.ortho = false;
     S.viewName = name;
     $('#vf-name').textContent = viewLabel(name);
-    setIcon($('#vf-ic'), ICON[name] || 'rotate-3d', 16);
-    const next = nextView(name);
-    face.title = `${viewLabel(name)} view. Click for ${viewLabel(next)} (Iso, Top, Front, Right).`;
-    face.setAttribute('aria-label', face.title);
     face.dataset.view = name;
-    cube.style.transform = `rotateX(${-el}deg) rotateY(${-az}deg)`;
+    if (env.viewkit) env.viewkit.update({ name, az, el, ortho: S.ortho });
     pop.querySelectorAll('[data-view]').forEach((b) => { if (b.dataset.view === name) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
   };
-  face.onclick = () => { env.setView(nextView(S.viewName)); };
-  chev.onclick = (e) => { e.stopPropagation(); togglePop(pop, chev, 'left'); blip(520, 0.03); };
-  pop.addEventListener('click', (e) => { if (e.target.closest('.vitem') || e.target.closest('.cube button')) { /* keep open so the cube can be explored; Esc or outside click closes */ } });
-  setIcon($('#vf-ic'), 'box', 16);
+  face.onclick = (e) => { e.stopPropagation(); togglePop(pop, face, 'left'); blip(520, 0.03); }; // Look at: the view menu
+  pop.addEventListener('click', (e) => { if (e.target.closest('.vitem')) closePops(); });
+  // navigation tools: what a one-pointer drag does in the viewport
+  const navBtns = [...document.querySelectorAll('#rail [data-nav]')];
+  env.setNav = (m) => { view.setNav(m); navBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.nav === m))); };
+  navBtns.forEach((b) => b.addEventListener('click', () => { env.setNav(b.dataset.nav); blip(620); }));
 
   // ── projection: one Hyle toggle (on = orthographic), and Fit all
-  const setProj = (ortho) => { view.setOrtho(ortho); $('#ortho').checked = ortho; S.ortho = ortho; blip(620); };
-  $('#ortho').addEventListener('toggle', (e) => { view.setOrtho(e.detail.checked); S.ortho = e.detail.checked; blip(620); });
+  const projUi = (o) => { $('#ortho').dataset.sb = o ? 'ORTH' : 'PERSP'; const k = $('#vk-proj'); if (k) { k.dataset.sb = o ? 'ORTH' : 'PERSP'; k.setAttribute('aria-pressed', String(o)); } };
+  const setProj = (ortho) => { view.setOrtho(ortho); $('#ortho').checked = ortho; S.ortho = ortho; projUi(ortho); blip(620); };
+  $('#ortho').addEventListener('toggle', (e) => { view.setOrtho(e.detail.checked); S.ortho = e.detail.checked; projUi(e.detail.checked); blip(620); });
+  env.setProj = setProj; env.projUi = projUi;
+  $('#gridtog').addEventListener('toggle', (e) => { view.setGrid(e.detail.checked); blip(620); });
   env.toggleProj = () => setProj(!S.ortho);
   $('#fit-btn').onclick = () => { view.fit(); blip(620); };
 

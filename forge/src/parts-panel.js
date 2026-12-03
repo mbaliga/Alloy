@@ -1,3 +1,4 @@
+import { fmtLens, getUnits, unitLabel } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
 // Split and Lock. Everything is a typed op through applyOps (src/part-ops.js): validated, locks enforced, undoable.
@@ -12,7 +13,7 @@ import { icon } from './icons.js';
 import { tagLabel } from './labels.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
-const dims = (p) => [0, 1, 2].map((k) => (p.bbox.max[k] - p.bbox.min[k]).toFixed(1)).join('×');
+const dims = (p) => fmtLens([0, 1, 2].map((k) => p.bbox.max[k] - p.bbox.min[k]), { bare: true, sep: '×', dec: Math.max(1, getUnits().dec) });
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const AX = [['x', 'length', 'Along the length of the board (x). The front of the enclosure is at −x.'], ['y', 'up', 'Up, away from the board (y).'], ['z', 'width', 'Across the width of the board (z).']];
 
@@ -172,7 +173,7 @@ function fillList(list, host, id, a) {
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
-    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} mm · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
+    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} ${unitLabel()} · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
       onmouseenter: () => view.hoverPart(id, i), onmouseleave: () => view.hoverPart(null, null),
       onfocusin: () => view.hoverPart(id, i), onfocusout: () => view.hoverPart(null, null),
       onclick: (e) => {
@@ -182,7 +183,7 @@ function fillList(list, host, id, a) {
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
       h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from where the file has it' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
-      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, `${dims(p)} mm`), sel);
+      h('span', { class: 'tag dims', title: 'Size (x × y × z, in the file frame)' }, `${dims(p)} ${unitLabel()}`), sel);
     if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
     row.append(h('span', { class: 'pact' },

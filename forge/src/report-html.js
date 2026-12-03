@@ -3,6 +3,9 @@
 //
 //   buildReportHtml({ name, when, kernel, images:[{id,label,src}], ghost, card, size, heat, conditions, analyses, warnings }) -> string
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { fmtLen, LEN } from './units.js';
+let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
+const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');
 const pct = (a, b) => (b ? `${a / b - 1 > 0 ? '+' : ''}${Math.round((a / b - 1) * 100)} %` : '');
 /** Plain words for the report: no file paths, no internal roadmap talk, no solver names. */
@@ -42,6 +45,7 @@ const tr = (cells, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${cells.join
 const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
 
 export function buildReportHtml(d) {
+  UNIT = { len: d.units && LEN[d.units.len] ? d.units.len : 'mm', dec: d.units && d.units.dec != null ? Math.max(0, Math.min(4, d.units.dec)) : 1 };
   const out = [], name = d.name || 'Untitled', when = d.when ? new Date(d.when).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
   const card = d.card, notRun = card ? card.checks.filter((c) => !c.pass && NOT_RUN.test(c.detail || '')) : [], fails = card ? card.checks.filter((c) => !c.pass && !NOT_RUN.test(c.detail || '')) : [];
   const sizeNow = d.size || {};
@@ -68,14 +72,14 @@ export function buildReportHtml(d) {
   const o = sizeNow.original;
   if (sizeNow.envelope_mm) {
     const vol = (e) => e.reduce((a, b) => a * b, 1);
-    const rows = [tr([td('Envelope (mm)'), td(esc(o ? o.envelope_mm.map(n1).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(n1).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
+    const rows = [tr([td(`Envelope (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
     if (o && o.plastic_mm3) rows.push(tr([td('Plastic (cm³, estimate)'), td(n1(o.plastic_mm3 / 1000), 'num'), td(n1(sizeNow.plastic_mm3 / 1000), 'num'), td(esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)), 'num')]));
     else rows.push(tr([td('Plastic (cm³, estimate)'), td('–', 'num'), td(n1((sizeNow.plastic_mm3 || 0) / 1000), 'num'), td('', 'num')]));
     rows.push(tr([td(`Mass (g, estimate) at ${esc(sizeNow.density)} g/cm³`), td(o && o.plastic_mm3 ? n1(o.plastic_mm3 / 1000 * sizeNow.density) : '–', 'num'), td(n1(sizeNow.mass_g), 'num'), td(o && o.plastic_mm3 ? esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)) : '', 'num')]));
     out.push(table(['', o ? 'Original case' : 'Original', 'This design', 'Change'], rows, ['', 'num', 'num', 'num']));
     out.push(`<p class="dim sub">Mass is the printed plastic only (volume × the density in the project settings, ${esc(sizeNow.density)} g/cm³: an estimate, it ignores infill and walls the slicer will choose).${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
   }
-  if ((sizeNow.bodies || []).length) out.push(table(['Body', 'Size (mm)', 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(n1).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
+  if ((sizeNow.bodies || []).length) out.push(table(['Body', `Size (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
   out.push('</section>');
 
   // 4 analyses
