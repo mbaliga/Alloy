@@ -130,7 +130,7 @@
       "config": {
         "name": "Designer",
         "role": "designer",
-        "systemPrompt": "You are the designer in an iterate-until-the-checks-pass loop. Goal: ${goal}. Direction for this attempt: ${hint}. Style brief: ${styleBrief}. Return the usual JSON object of typed ops. Fix every failed check and finding from the previous round before anything else. Never touch locked features, parameters or bodies."
+        "systemPrompt": "You are the designer in an iterate-until-the-checks-pass loop. Goal: ${goal}. Direction for this attempt: ${hint}. Style brief: ${styleBrief}. Return the usual JSON object of typed ops. Fix every failed check and finding from the previous round before anything else. Never touch locked features, parameters or bodies. When pictures of the last build are attached (iso, top, side, a mid section, the original case as a faint outline), judge proportion, style and fit against the original case from them before choosing ops; if there are no pictures, work from the numbers."
       },
       "presentation": {
         "x": 150,
@@ -272,7 +272,7 @@
       "config": {
         "name": "Critic",
         "role": "critic",
-        "systemPrompt": "Score the design from 0 to 10 against the style brief: ${styleBrief}. The pass threshold is ${threshold}. Reply with JSON only: {\"score\": number, \"notes\": [short strings]}."
+        "systemPrompt": "Score the design from 0 to 10 against the style brief: ${styleBrief}. The pass threshold is ${threshold}. Reply with JSON only: {\"score\": number, \"notes\": [short strings]}. When pictures are attached, judge proportion, style and fit against the original case (the faint outline) from them as well as the numbers; say what you see in the notes."
       },
       "presentation": {
         "x": 720,

@@ -7,6 +7,7 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 const ANTHROPIC = 'https://api.anthropic.com/v1/messages';
 const DEFAULT_MODELS = ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'];
 const MAX_BODY = 256 * 1024;       // bytes of JSON accepted from the browser
+const MAX_IMAGE_BODY = 4 * 1024 * 1024; // the cap for a request that carries images (the design loop's pictures); text-only requests stay at MAX_BODY
 const MAX_MESSAGES = 40;
 const PER_MINUTE = 20;             // per code, per warm instance (best effort; the workspace cap is the real limit)
 
@@ -41,11 +42,19 @@ function rateOk(name, now = Date.now()) {
 const send = (res, status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store'); res.end(JSON.stringify(body)); };
 const err = (res, status, message) => send(res, status, { error: { type: 'alloy_proxy', message } });
 
+export const hasImages = (body) => Array.isArray(body && body.messages) && body.messages.some((m) => m && Array.isArray(m.content) && m.content.some((p) => p && p.type === 'image'));
+const tooLarge = () => Object.assign(new Error('too large'), { status: 413 });
 async function readJson(req) {
-  if (req.body && typeof req.body === 'object') return req.body;
+  if (req.body && typeof req.body === 'object') { // already parsed by the platform
+    const size = Buffer.byteLength(JSON.stringify(req.body));
+    if (size > MAX_IMAGE_BODY || (size > MAX_BODY && !hasImages(req.body))) throw tooLarge();
+    return req.body;
+  }
   let size = 0; const chunks = [];
-  for await (const c of req) { size += c.length; if (size > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 }); chunks.push(c); }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  for await (const c of req) { size += c.length; if (size > MAX_IMAGE_BODY) throw tooLarge(); chunks.push(c); }
+  const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  if (size > MAX_BODY && !hasImages(body)) throw tooLarge(); // only a request with image blocks may exceed 256 KB
+  return body;
 }
 
 export default async function handler(req, res, env = process.env, fetchImpl = fetch) {

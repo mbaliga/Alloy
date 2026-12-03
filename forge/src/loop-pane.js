@@ -187,7 +187,7 @@ export function mountLoopPane(host) {
       onRound: (rounds) => { st.rounds = rounds.slice(); renderTrace(); renderMeters(); },
       onProgress: (p) => { st.progress = p; renderMeters(); },
       onEvent: (e) => { if (e.type === 'node:started') graph.setActive(e.nodeId); },
-      approve: askApproval,
+      approve: askApproval, renderImages: host.getImages || undefined,
       // the one write to the user's project: a single commit, so one Undo reverts the whole loop result
       onExport: (project) => applyResult(project, base),
     });

@@ -11,6 +11,7 @@ import { LoopRunDriver } from './loop/index.js';
 import designLoop from '../loops/enclosure-design.loop.json' with { type: 'json' };
 import { applyOps, projectForAI, clone, featureLocked, usesOcct } from './model.js';
 import { build as kernelBuild } from './kernel.js';
+import { withImages } from './model-images.js';
 import { callModel as defaultCallModel, systemPrompt, extractJSON } from './ai.js';
 import { runChecks } from './checks.js';
 
@@ -67,7 +68,7 @@ export function runDesignLoop(o) {
   const def = o.definition || designLoop; // a loop from the library (src/loop-library.js); the built-in one when none is given
   const env = {
     callModel: o.callModel || defaultCallModel, build: o.build || kernelBuild, wasm: o.wasm, occt: o.occt || null,
-    ext: o.ext || null, analysisSeconds: o.analysisSeconds ?? 120, minWall: o.minWall ?? 1.2, maxRounds: Math.max(1, o.maxRounds ?? 4), prices: o.prices || null,
+    ext: o.ext || null, renderImages: o.renderImages || null, analysisSeconds: o.analysisSeconds ?? 120, minWall: o.minWall ?? 1.2, maxRounds: Math.max(1, o.maxRounds ?? 4), prices: o.prices || null,
   };
   const params = { goal: o.goal || 'Improve this enclosure.', styleBrief: o.styleBrief || '', threshold: o.threshold ?? DEFAULT_THRESHOLD, hint: o.hint || 'none' };
   const S = { analysisBudget: { left: o.analysisSeconds ?? 120 }, base: clone(o.project), current: clone(o.project), rounds: [], lastBuild: null, best: null, exported: null, feedback: null, reviewNotes: [], reviewBlocked: false, tokens: 0, cost: 0 };
@@ -78,9 +79,9 @@ export function runDesignLoop(o) {
     const cost = env.prices ? (tin * (env.prices.inPerM || 0) + tout * (env.prices.outPerM || 0)) / 1e6 : 0;
     return { tokensIn: tin, tokensOut: tout, cost, estimated };
   };
-  const call = async (ctx, system, content) => {
+  const call = async (ctx, system, content, images = null) => {
     const meta = {};
-    const text = await env.callModel(o.cfg || {}, [{ role: 'user', content }], ctx.signal, system, meta);
+    const text = await env.callModel(o.cfg || {}, [{ role: 'user', content: images && images.length ? withImages(content, images) : content }], ctx.signal, system, meta); // callModel drops the pictures for a provider that cannot read them
     const u = meta.usage ? usageOf(meta.usage.inputTokens, meta.usage.outputTokens, false) : usageOf(est(system) + est(content), est(text), true);
     ctx.reportUsage(u);
     return text;
@@ -106,7 +107,7 @@ export function runDesignLoop(o) {
         + 'Return the JSON object of typed ops now.';
       const rd = { n, explanation: '', ops: [], findings };
       S.rounds.push(rd); tick();
-      const text = await call(ctx, systemPrompt() + '\n\nLOOP INSTRUCTIONS:\n' + input.system, user);
+      const text = await call(ctx, systemPrompt() + '\n\nLOOP INSTRUCTIONS:\n' + input.system, user + (S.images && S.images.length ? '\nPictures of the last build are attached (iso, top, side, a mid section; the original case is the faint outline). Judge proportion, style and fit against the original from them.' : ''), S.images);
       try {
         const plan = extractJSON(text);
         rd.explanation = String(plan.explanation || '');
@@ -147,6 +148,7 @@ export function runDesignLoop(o) {
       let built;
       try { built = await buildWith(next); } catch (e) { error = error || `build failed: ${e.message}`; next = base; built = await buildWith(base); }
       S.lastBuild = built; S.candidate = next; if (!error) S.current = next;
+      S.images = null; if (env.renderImages) { try { S.images = await env.renderImages(built, S.current); } catch (_) { S.images = null; /* pictures are a help, never a blocker */ } }
       rd.log = log; rd.opsError = error; tick();
       return { ok: !error, error, applied: log.length, log, bodies: built.bodies.map((x) => x.name) };
     },
@@ -179,7 +181,7 @@ export function runDesignLoop(o) {
       else {
         try {
           const content = 'DESIGN (JSON):\n' + JSON.stringify({ project: projectForAI(S.current), metrics: chk.metrics, checks: chk.checks }) + '\n\nScore it now.';
-          const text = await call(ctx, input.system, content);
+          const text = await call(ctx, input.system, content + (S.images && S.images.length ? '\n\nPictures of this build are attached: judge proportion, style and fit against the original case (the faint outline) from them as well as from the numbers.' : ''), S.images);
           const j = extractJSON(text);
           const s = Number(j.score);
           if (!Number.isFinite(s)) throw new Error('critic returned no numeric score');

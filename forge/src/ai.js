@@ -1,6 +1,7 @@
 // BYOK AI editing. The key stays in the browser and goes only to the provider endpoint the user chose.
 import { TYPES, fieldsFor, projectForAI } from './model.js';
 import { deviceModel } from './device-model.js';
+import { acceptsImages, toProvider } from './model-images.js';
 
 export const PROVIDERS = {
   claude: { label: 'Claude (built in)', base: '', model: '' },
@@ -85,6 +86,9 @@ export async function hostedSample() { try { return window.claude ? await window
 
 /** `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it (used by the design loop for budgets). */
 export async function callModel(cfg, messages, signal, system = systemPrompt(), meta = null) {
+  const okImg = acceptsImages(cfg); // message parts with images (src/model-images.js) reach only providers that take them; the rest get the text
+  const textMsgs = toProvider(messages, 'text');
+  if (!okImg) messages = textMsgs;
   if (cfg.provider === 'claude') {
     const sample = await hostedSample();
     if (!sample) throw new Error('Built-in Claude is only available on the hosted page. Pick a provider and add a key in Settings.');
@@ -104,7 +108,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
     const r = await fetch(cfg.base || PROVIDERS.alloy.base, {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', 'x-alloy-access': cfg.key },
-      body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: 4096, system, messages }),
+      body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: 4096, system, messages: toProvider(messages, 'anthropic') }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
@@ -118,7 +122,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
         'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model: cfg.model, max_tokens: 4096, system, messages }),
+      body: JSON.stringify({ model: cfg.model, max_tokens: 4096, system, messages: toProvider(messages, 'anthropic') }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j?.error?.message || `Anthropic API error ${r.status}`);
@@ -128,7 +132,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
   const r = await fetch((cfg.base || PROVIDERS.openai.base).replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', signal,
     headers: { 'content-type': 'application/json', ...(cfg.key ? { authorization: 'Bearer ' + cfg.key } : {}) },
-    body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: system }, ...messages] }),
+    body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j?.error?.message || `API error ${r.status}`);
