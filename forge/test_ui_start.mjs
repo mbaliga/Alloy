@@ -24,6 +24,13 @@ async function visit(vp, touch, full) {
   await page.route('**/ext-samples/**', (route) => (route.request().headers().cookie || '').includes('gate=1') ? route.continue() : route.abort('failed'));
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   const T = `${vp.width}x${vp.height}`;
+  // every text field is readable in both themes: the prompt box once took the browser's black on the dark glass
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((t) => document.body.classList.toggle('light', t === 'light'), theme);
+    const c = await page.evaluate(() => [...document.querySelectorAll('textarea, input[type=text], input:not([type])')].filter((e) => e.offsetParent).map((e) => { const m = getComputedStyle(e).color.match(/[\d.]+/g).map(Number); return [e.id || e.className || e.tagName, 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]]; }));
+    for (const [id, lum] of c) assert.ok(theme === 'dark' ? lum > 150 : lum < 100, `${T} ${theme}: the text in ${id} is readable (luma ${lum.toFixed(0)})`);
+  }
+  await page.evaluate(() => document.body.classList.remove('light'));
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
