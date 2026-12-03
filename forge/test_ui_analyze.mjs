@@ -66,7 +66,8 @@ assert.ok(await page.evaluate(() => Object.keys(window.__af.S.project).includes(
 // the first field is drawn as soon as a run finishes
 await page.waitForSelector('#legend:not([hidden])');
 assert.match(await page.textContent('#legend'), /mm/);
-await page.click('#vp', { position: { x: 640, y: 400 } });
+// the Analysis page widens the left panel over the middle of the view, so probe the surface to the right of it
+await page.click('#vp', { position: { x: 880, y: 470 } });
 
 // voxel field from the experimental analysis: slice slider, voxel size and grid limit stated; experimental marked
 await page.selectOption('#p-analyze select[aria-label="Analysis"]', `${MASS}/section-density`);

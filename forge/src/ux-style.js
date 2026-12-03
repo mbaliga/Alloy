@@ -35,6 +35,8 @@ export const UX_CSS = `
 .nsb{font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--warn);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .nsb::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);animation:pulse .9s infinite alternate}
 body.focuspick #reply{display:none}
+/* the prompt dock is invisible on the Analysis and Loops pages; its children must not still catch taps meant for the panel above them */
+body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-events:none}
 @media(max-width:899px){
  #reply.rc{max-height:calc(var(--vh) * .22)}
  #bottom:has(#barrow.askopen) #reply .rc-body{display:none}
@@ -115,6 +117,7 @@ body.focuspick #reply{display:none}
 #p-layers .row:not(.grp):not(.feat) .tag.ref{white-space:normal;text-align:right;line-height:1.2;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #p-layers .row:not(.grp):not(.feat) .nm{flex:0 0 auto;max-width:88px;overflow:hidden;text-overflow:ellipsis}
 @media(min-width:900px){#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
+@media(min-width:900px){#stats:not(#_){top:auto}} /* on desktop the readout is bottom-anchored (above the reply card); a top offset would stretch it under the Inspector */
 @media(pointer:coarse) and (min-width:900px){#left{width:372px}}
 /* a phone sheet's close button */
 .sheet-close{display:none}
