@@ -42,6 +42,13 @@ export function focusForAI(f, project) {
   }
   return null;
 }
+/** A key for what is selected now (a part, a step or a body), or '' when nothing is: to tell a selection made since the focus was set from one already used. */
+export function selectionKey(S) {
+  if (S.asmSel) return `part:${S.asmSel.id}:${S.asmSel.i}`;
+  if (S.sel) return `step:${S.sel}`;
+  if (S.selBody) return `body:${S.selBody}`;
+  return '';
+}
 /** The focus implied by the current selection, or null. */
 export function focusFromSelection(S) {
   const P = S.project;
@@ -69,8 +76,9 @@ function partFocus(P, asset, i, p) { const f = { kind: 'part', asset, i, name: p
 export function mountAskFocus({ S, $, say, blip, run, mark }) {
   const chip = $('#pf-chip'), name = $('#pf-name'), hint = $('#pf-hint'), pick = $('#pf-pick');
   function render() {
+    const bar = $('#promptbar'); if (bar) bar.classList.toggle('hasfocus', !!S.focus); // a focus stays visible (chip and x) when the panel is folded, so a leftover one is never invisible
     chip.hidden = !S.focus; name.textContent = focusLabel(S.focus); name.title = focusLabel(S.focus);
-    hint.hidden = !S.focusPick; pick.setAttribute('aria-pressed', String(!!S.focusPick));
+    hint.hidden = !S.focusPick; const how = $('#pf-how'); if (how) how.hidden = !!S.focus || !!S.focusPick; pick.setAttribute('aria-pressed', String(!!S.focusPick));
     document.body.classList.toggle('focuspick', !!S.focusPick);
     const ask = $('#ask'); if (ask) ask.placeholder = S.focus ? `Ask about ${focusLabel(S.focus)}…` : (ask.dataset.base || ask.placeholder);
     renderActs();
@@ -86,8 +94,8 @@ export function mountAskFocus({ S, $, say, blip, run, mark }) {
       b.onclick = () => run && run(a.text); acts.append(b);
     }
   }
-  const setFocus = (f) => { S.focus = f; S.focusPick = false; render(); if (mark) mark(f && f.point ? [f.point] : []); };
-  $('#pf-sel').onclick = () => { const f = focusFromSelection(S); if (!f) { say('Nothing is selected. Select a body or a step, or use Pick and click one.'); blip(200, 0.08); return; } setFocus(f); blip(740); };
+  const setFocus = (f) => { S.focus = f; S.focusSelKey = selectionKey(S); S.focusPick = false; render(); if (mark) mark(f && f.point ? [f.point] : []); };
+  $('#pf-sel').onclick = () => { const f = focusFromSelection(S); if (!f) { say('Nothing is selected. Select a part, a body or a step (a row in Layers, or a tap in the view), or use "Point at a part" and tap one.'); blip(200, 0.08); return; } setFocus(f); blip(740); };
   pick.onclick = () => { S.focusPick = !S.focusPick; if (S.focusPick) S.mode = 'orbit'; render(); blip(700); };
   $('#pf-clear').onclick = () => { setFocus(null); blip(400); };
   return {
@@ -95,7 +103,7 @@ export function mountAskFocus({ S, $, say, blip, run, mark }) {
     /** Focus on something (the context menu's "Improve this…"). */
     set(f) { setFocus(f); },
     /** Opening the panel with something selected focuses on it, so "make this thicker" just works. */
-    onOpen() { if (!S.focus) { const f = focusFromSelection(S); if (f) S.focus = f; } render(); },
+    onOpen() { if (!S.focus) { const f = focusFromSelection(S); if (f) { S.focus = f; S.focusSelKey = selectionKey(S); } } render(); },
     onClose() { S.focusPick = false; render(); },
     /** A click in the view while Pick is on sets the focus and is consumed. Returns true when it was consumed. */
     consume(hit) {

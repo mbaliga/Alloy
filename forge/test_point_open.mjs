@@ -103,3 +103,28 @@ test('the model is given the opening (box, pad, shift, size) for a part and the 
   assert.ok(!JSON.stringify(ai).includes('vertices'));
   assert.deepEqual(focusForAI({ kind: 'point', body: 'Shell', point: [1, 2, 3], face: '+z' }), { body: 'Shell', point: [1, 2, 3], normal_axis: '+z', face: 'top' }, 'without the project: unchanged');
 });
+
+// ───────────────────────── round 3: which opening, and which thing was selected
+import { nearestOpenings } from './src/focus-open.js';
+import { selectionKey } from './src/ask-focus.js';
+test('nearestOpenings lists every opening in reach, best first, with its distance; nearestOpening is its first', () => {
+  const P = mk(), list = nearestOpenings(P, [15.15, 4, 17.9], '+z', 8);
+  assert.deepEqual(list.map((o) => o.name), ['USB_DATA', 'USB_POWER'].sort((a, b) => list.findIndex((x) => x.name === a) - list.findIndex((x) => x.name === b)));
+  assert.equal(list.length, 2); assert.ok(Math.abs(list[0].dist - list[1].dist) <= 0.1, 'between the two: 2.25 mm from each');
+  assert.equal(nearestOpening(P, [15.15, 4, 17.9], '+z', 8).name, list[0].name);
+  assert.deepEqual(nearestOpenings(P, [1000, 0, 0], '+z', 8), []);
+  assert.equal(nearestOpenings(P, null, '+z').length, 0);
+});
+
+test('a spot between two openings asks which one and changes nothing; a spot clearly nearer one does not ask', () => {
+  const P = mk(), at = (x) => ({ kind: 'point', body: 'Shell', point: [x, 4, 17.9], normal: [0, 0, 1], face: '+z' });
+  for (const words of ['make this opening bigger', 'close this opening', 'move this opening up']) {
+    const r = planFocus(words, at(15.15), P, ctxOf()); assert.deepEqual(r.ops, [], words); assert.equal(r.choices.length, 2, words); assert.match(r.say, /Which one do you mean\? Nothing changed yet\./);
+  }
+  const clear = planFocus('make this opening bigger', at(10), P, ctxOf()); assert.equal(clear.ops[0].part, 'USB_DATA'); assert.ok(!clear.choices);
+});
+
+test('selectionKey tells a selection made since the focus was set from one already used', () => {
+  assert.equal(selectionKey({}), ''); assert.equal(selectionKey({ asmSel: { id: 'a', i: 3 } }), 'part:a:3'); assert.equal(selectionKey({ sel: 'f1' }), 'step:f1'); assert.equal(selectionKey({ selBody: 'Shell' }), 'body:Shell');
+  assert.equal(selectionKey({ asmSel: { id: 'a', i: 3 }, selBody: 'Shell' }), 'part:a:3', 'a part wins, as in focusFromSelection');
+});

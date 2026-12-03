@@ -1,7 +1,7 @@
 // Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
 import { applyOps } from './model.js';
-import { planFocus } from './local-focus.js';
+import { planFocus, plainLabel } from './local-focus.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
 async function failingRows(env, rebuild) {
@@ -30,9 +30,21 @@ export async function runFocusPrompt(env, prompt) {
   const { S, commit, say, undo, blip, h } = env;
   const plan = planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
   if (!plan.handled) return false;
-  if (!plan.ops.length) { // words only; a question with a few answers (which way?) gets one chip per answer
-    const chips = plan.choices && h('div', { class: 'chips' }, plan.choices.map((c) => h('button', { class: 'chip', type: 'button', onclick: () => { S.focusChip = true; const a = document.querySelector('#ask'); a.value = c.text; document.querySelector('#send').click(); } }, c.label)));
-    say(plan.say, chips || undefined); blip(200, 0.08); return 'said';
+  const who = plainLabel(S.project, S.focus), used = (txt) => (txt && who && !txt.includes(who) ? `${txt} (About: ${who}.)` : txt); // the reply always says which thing it used
+  if (plan.undo) { // "undo that": the same undo as the button
+    if (!S.undo || !S.undo.length) { say('Nothing to undo yet: no change has been made in this session.'); blip(200, 0.08); return 'said'; }
+    undo(); say('Undid the last change.'); return 'applied';
+  }
+  if (!plan.ops.length) { // words only; a question with a few answers (which way? which opening?) gets one chip per answer
+    const chips = plan.choices && plan.choices.length && h('div', { class: 'chips' }, plan.choices.map((c) => h('button', { class: 'chip', type: 'button', onclick: () => {
+      if (c.pick) { env.pick && env.pick(); return; }
+      if (c.focus && env.setFocus) env.setFocus(c.focus); // "which one?": the answer is the new focus
+      S.focusChip = true; const a = document.querySelector('#ask'); a.value = c.text; a.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#send').click();
+    } }, c.label)));
+    say(used(plan.say), chips || undefined); blip(200, 0.08);
+    if (chips && env.collapse) env.collapse(); // the reply card hides its chips while the prompt panel is open: fold the panel so the answers can be tapped
+    if (plan.run && env.runAnalysis) await env.runAnalysis(plan.run);
+    return 'said';
   }
   S.busy = true;
   try {
@@ -41,7 +53,7 @@ export async function runFocusPrompt(env, prompt) {
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
     commit(r.project); blip(980);
-    const note = (extra) => say(plan.say + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
+    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
     note('Checking the fit…');
     const after = await failingRows(env, true);
     if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
@@ -51,6 +63,7 @@ export async function runFocusPrompt(env, prompt) {
       else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
       else note('Fit check passes.');
     }
+    if (plan.run && env.runAnalysis) { S.busy = false; await env.runAnalysis(plan.run); } // "make it cooler": the Heat run that shows the difference
     return 'applied';
   } finally { S.busy = false; }
 }

@@ -35,6 +35,43 @@ const proj = () => page.evaluate(() => { const P = window.__af.S.project; return
 const vol = () => page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').volume);
 const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForTimeout(400); };
 
+// ───── (e) first use: the prompt says how to point, the two controls have their own visible names, no hover needed
+const phFull = async () => page.evaluate(() => { const a = document.querySelector('#ask'); return a.dataset.full || a.placeholder; });
+assert.match(await phFull(), /Tap a part, then say what to change|Design an enclosure around this board, or tap a part/, 'the placeholder says how to point: ' + await phFull());
+await page.click('#spark'); await page.waitForSelector('#promptbar.open #pf-pick');
+const pnames = await page.evaluate(() => ['#pf-pick', '#pf-sel'].map((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect(); return { text: b.textContent.trim(), label: b.getAttribute('aria-label'), w: r.width, h: r.height }; }));
+assert.deepEqual(pnames.map((x) => x.text), ['Point', 'Selected'], 'both controls have a visible text label, and they differ');
+assert.ok(pnames.every((x) => x.w > 40 && x.label), 'visible and named');
+assert.ok(await page.isVisible('#pf-how') && /Tap a part, then say what to change/.test(await page.textContent('#pf-how')), 'the first-use line is in the panel');
+assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => /^pick$/i.test((b.dataset.lbl || b.textContent).trim())).length), 0, 'nothing else is called Pick');
+if (shots) await page.screenshot({ path: path.join(shots, 'point-first-use.png') });
+await page.click('#pclose');
+
+// ───── (b)(d) before any enclosure: select a connector in Layers and just type: the selection is the focus; the answer is "Design an enclosure first" with a "Design one" chip
+const usb0 = await page.evaluate(() => { const a = Object.entries(window.__af.S.project.assets)[0]; return { id: a[0], i: a[1].parts.findIndex((p) => p.name === 'USB_DATA') }; });
+await page.click('[data-pane=layers]');
+await page.click(`#p-layers .asmrow[data-asm="${usb0.id}"][data-part="${usb0.i}"] .nm`);
+assert.equal(await page.evaluate(() => window.__af.S.focus), null, 'nothing was set as the focus yet');
+await send('make this opening bigger'); await waitReply(/Design an enclosure first/);
+assert.equal(await page.evaluate(() => window.__af.S.focus && window.__af.S.focus.label), 'USB data connector', 'the selection was used as the focus');
+assert.doesNotMatch(await reply(), /without an AI model/i);
+assert.ok(await page.isVisible('#reply .rc-acts .chip:has-text("Design one")'), 'a Design one chip is visible in the reply');
+assert.ok(await page.isVisible('#pf-chip') || await page.evaluate(() => document.querySelector('#promptbar').classList.contains('hasfocus')), 'the focus chip stays visible even with the panel folded');
+if (shots) await page.screenshot({ path: path.join(shots, 'point-design-first.png') });
+await page.click('#reply .rc-acts .chip:has-text("Design one")');
+await waitReply(/Designing a fitted enclosure/); await built();
+await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
+assert.equal(await page.evaluate(() => window.__af.S.focus), null, 'a whole-case request clears the pointer');
+assert.match(await reply(), /not about USB data connector/);
+await page.evaluate(() => { window.__af.S.asmSel = null; });
+// (e) the one-tap "Point at a part" chip lands on a working state: panel open, Pick on, the hint says what to tap
+await page.waitForSelector('#reply [data-act=point]', { state: 'attached' });
+await page.evaluate(() => document.querySelector('#reply [data-act=point]').click());
+await page.waitForFunction(() => window.__af.S.focusPick === true, null, { timeout: 5000 });
+assert.equal(await page.getAttribute('#pf-pick', 'aria-pressed'), 'true'); assert.ok(await page.isVisible('#promptbar.open #pf-hint'), 'the hint is visible'); assert.match(await page.textContent('#pf-hint'), /(Click|Tap) a part in the view/);
+await page.click('#pf-pick'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'tapping Point again cancels');
+await page.click('#pclose');
+
 // ───── design an enclosure by rules (no model), then point
 await send('compact enclosure'); await built();
 await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
@@ -84,7 +121,7 @@ assert.deepEqual((await proj()).pcb.portOverrides.USB_DATA, { pad: 0.8, shift: [
 await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
 // what rules cannot do names the focus and lists what can be done
 await send('make it purple'); await waitReply(/Pointing at USB data connector:/);
-assert.match(await reply(), /Without a model I can do "bigger opening"/);
+assert.match(await reply(), /I can do "bigger opening"/);
 assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was redesigned');
 // "make" and "vents" no longer misfire: no redesign, no analysis
 const n0 = await page.evaluate(() => window.__af.S.undo.length);
@@ -95,6 +132,7 @@ assert.ok(!/Designing a fitted enclosure|Running the/.test(await reply()));
 await page.evaluate(() => window.__af.view.setView('top'));
 await page.evaluate(() => window.__af.S.focus && 0);
 await page.click('#pf-clear');
+if (!(await page.isVisible('#pf-pick'))) await page.click('#spark'); // a reply with chips folds the panel
 await page.click('#pf-pick');
 const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return [-4.6, 8, b.bbox.max[2]]; }); // the face the Top view looks at (+z), clear of the three openings
 const at = await page.evaluate((p) => window.__af.view.toScreen(p), top);
@@ -119,6 +157,18 @@ const vs2 = await vol(); assert.ok(vs2 < vs - 20, `the vents cut the shell: ${vs
 assert.ok(await page.evaluate(() => window.__af.S.result.status[window.__af.S.project.features.find((f) => /^Vents here/.test(f.name)).id].ok), 'the vents built');
 assert.ok(!/Running the/.test(await reply()), 'no airflow run was started');
 if (shots) await page.screenshot({ path: path.join(shots, 'point-vents.png') });
+// (a) "make these vents bigger" resizes the row that is there, never adds another set
+const vw0 = await page.evaluate(() => { const f = window.__af.S.project.features.find((x) => /^Vents here/.test(x.name)); return { w: +f.width, l: +f.length, n: window.__af.S.project.features.filter((x) => x.type === 'slot').length }; });
+await send('make these vents bigger'); await waitReply(/instead of adding more/); await settled();
+const vw1 = await page.evaluate(() => { const f = window.__af.S.project.features.find((x) => /^Vents here/.test(x.name)); return { w: +f.width, l: +f.length, n: window.__af.S.project.features.filter((x) => x.type === 'slot').length }; });
+assert.ok(vw1.w > vw0.w && vw1.l > vw0.l && vw1.n === vw0.n, `resized, not added: ${JSON.stringify(vw0)} -> ${JSON.stringify(vw1)}`);
+assert.ok(await page.evaluate(() => window.__af.S.result.status[window.__af.S.project.features.find((f) => /^Vents here/.test(f.name)).id].ok), 'the resized vents built');
+// (c) "undo that" undoes it, with the focus still set
+await send('undo that'); await waitReply(/Undid the last change/); await settled();
+assert.equal(await page.evaluate(() => +window.__af.S.project.features.find((x) => /^Vents here/.test(x.name)).width), vw0.w, 'undone');
+// (c) improve / cooler give chips, not a dead end
+await send('improve this'); await waitReply(/What should change/); assert.ok(await page.isVisible('#reply .rc-acts .chip:has-text("add vents here")') || (await page.$$('#reply .chip')).length >= 3, 'chips under the improve reply');
+await page.evaluate(() => { window.__af.S.focus && 0; });
 // remove them again: "remove this vent" removes what we added (and not a guess)
 await send('remove this vent'); await waitReply(/Removed "Vents here/); await settled();
 assert.ok(!(await proj()).feats.some((f) => /^Vents here/.test(f.name)), 'removed');
