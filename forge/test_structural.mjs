@@ -304,7 +304,7 @@ test('strength: the resolution is automatic: the small grid without WebGPU, said
   const P = block({ size: [20, 10, 10], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] }], ext: {} });
   const r = await core.runStructural(inputOf(P), { progress() {}, signal: { aborted: false } });
   assert.ok(r.warnings.some((w) => /Resolution is automatic: draft \(no WebGPU here/.test(w)), r.warnings.slice(0, 3).join('|'));
-  assert.match(r.warnings.join(' '), /budget 40,000 for draft on the CPU/);
+  assert.match(r.warnings.join(' '), /budget 36,000 for draft on the CPU/);
   const P2 = block({ size: [20, 10, 10], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] }], ext: { quality: 'normal' } });
   assert.ok(!(await core.runStructural(inputOf(P2), { progress() {}, signal: { aborted: false } })).warnings.some((w) => /Resolution is automatic/.test(w)));
 });

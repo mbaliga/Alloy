@@ -923,7 +923,7 @@ function buildModel(input, settings, ctx) {
   const boardLoad = boardLoadOf(S);
   if (!boardLoad && ((S.pcb && (S.pcb.components || []).length) || (cond.heat || []).length)) warnings.push('PCB parts and heat sources are not structural: parts on the board have no stiffness and no mass here.');
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
-  const { budget, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind }), budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
   const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
@@ -1285,7 +1285,8 @@ async function runStructural(input, ctx) {
   let backend = cpuElasticBackend, gpuNote = null, gpu = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
-  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in under a minute; the normal grid takes several minutes on a CPU'}). Set Resolution to Normal or Fine for a closer look.`); }
+  let screening = false;
+  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; screening = !gpu; if (screening) settings.screenScale = 0.9; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so a screening grid is used to answer in about 15 seconds; the normal grid takes several minutes on a CPU'}). Set Resolution to Normal or Fine for a closer look.`); }
   let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
   if (gpu && settings.backend === 'auto' && model.ne < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
   if (gpu && model.nd > gpu.maxDofs) { warnings.push(`This grid has ${model.nd.toLocaleString('en')} dofs, more than this GPU's buffers hold (${gpu.maxDofs.toLocaleString('en')}); the CPU solver is used with a smaller grid.`); gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
@@ -1300,7 +1301,8 @@ async function runStructural(input, ctx) {
     warnings.push(`WebGPU could not allocate this grid (${String((e && e.message) || e).slice(0, 120)}); the CPU solver is used with a smaller grid.`);
     gpu = null; backend = cpuElasticBackend; model = buildModel(input, settings, { backendKind: 'cpu', device }); op = await backend.createOperator(specOf(model));
   }
-  const tol = settings.tol > 0 ? settings.tol : backend.kind === 'gpu' ? 1e-5 : 1e-8, b = Float64Array.from(model.F), x0 = new Float64Array(model.nd);
+  const tol = settings.tol > 0 ? settings.tol : backend.kind === 'gpu' ? 1e-5 : screening && model.nd > 40000 ? 1e-3 : 1e-8, // a screening run of a big model (over 40,000 dofs, where the time matters) stops at a relative residual of 1e-3; a small one is solved tightly, it costs nothing: the peak stress moves by under 0.1 % between 1e-3 and 1e-8 (checked on the starter), the iterations nearly halve
+   b = Float64Array.from(model.F), x0 = new Float64Array(model.nd);
   for (let q = 0; q < model.nd; q++) if (model.held[q]) b[q] = 0;
   const t1 = Date.now(), lt = Math.log10(1 / tol); let r, lastP = 0.1;
   try { r = await op.solve(b, x0, { tol, maxIter: 50000, signal: ctx.signal, onStep: (s) => { const v = Math.min(0.9, 0.1 + 0.8 * Math.max(0, Math.log10(1 / Math.max(s.rel, 1e-30))) / lt); if (v - lastP >= 0.01) { lastP = v; ctx.progress(v); } } }); } finally { op.destroy && op.destroy(); }

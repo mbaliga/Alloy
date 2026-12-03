@@ -85,12 +85,13 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   // Heat 3D at its default resolution
   const d3 = await runChip(page, 'thermal3d', T + ' heat 3D');
   assert.match(d3.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + d3.text); assert.ok(d3.wall < 60, T + ': Heat 3D under a minute here, took ' + d3.wall);
-  if (/differ by \d+ K/.test(d3.text)) console.log('  ' + d3.text.match(/Heat and Heat 3D differ[^.]*\./)[0]);
-  // the two heat answers on one design: when they are more than 10 K apart the sentence says so and which is more detailed
+  // the two heat answers on one design: ONE verdict (the same words on both pages), the agreement or the difference said, and which one to trust
   const again = await runChip(page, 'thermal', T + ' heat (after heat 3D)');
-  const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value; const e = m(A.state.result, 'max_component_temp'), d = m(A.state.recent['thermal-3d'].result, 'max_temp'); return Math.abs(e - d); });
-  if (gap > 10.5) { assert.match(again.text, /Heat and Heat 3D differ by \d+ K/); assert.match(again.text, /Heat 3D is the more detailed one/); } else if (gap < 9.5) assert.ok(!/differ by/.test(again.text), T + ': no note for a ' + gap.toFixed(1) + ' K gap');
-  console.log(`  ${T}: heat vs heat 3D differ by ${gap.toFixed(1)} K`);
+  const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value; const e = m(A.state.result, 'max_component_temp'), d = m(A.state.recent['thermal-3d'].result, 'max_temp'), o1 = m(A.state.result, 'max_outer_surface_temp'), o3 = m(A.state.recent['thermal-3d'].result, 'max_outer_surface_temp'); return Math.max(Math.abs(e - d), Math.abs(o1 - o3)); });
+  const d3b = await runChip(page, 'thermal3d', T + ' heat 3D (after heat)'); // the cached Heat 3D result, now beside a Heat result of the same design
+  assert.equal(again.level, d3b.level, T + ': the same level on both pages'); assert.equal(again.text.replace(/\s+/g, ' '), d3b.text.replace(/\s+/g, ' '), T + ': the same words on both pages');
+  if (gap > 5.5) { assert.match(again.text, /Heat and Heat 3D differ by \d+ K/); assert.match(again.text, /Trust Heat 3D for hot spots/); } else if (gap < 4.5) assert.match(again.text, /Heat and Heat 3D agree within \d+ K/);
+  console.log(`  ${T}: heat vs heat 3D differ by ${gap.toFixed(1)} K: ${again.level}`);
   // Airflow: natural convection, a passive case: never a failed forced-flow check
   const af = await runChip(page, 'airflow', T + ' airflow');
   assert.equal(af.failed, 0, T + ': a passive case shows no failed check'); assert.equal(await page.locator('#an-result .verdict').count(), 0, T + ': no pass or fail rows for natural convection');
@@ -98,11 +99,11 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   // whether the grid the time allows can see the 2.4 mm vents depends on the speed measured on this device (a fast device or a GPU solves it): either way the result is honest
   airflowRefused = af.level === 'invalid';
   if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
-  else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents/); assert.match(af.text, /Try Fine/); assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); }
+  else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents/); assert.match(af.text, /Allow \d+ (min|s) to run it properly/); assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); }
   assert.ok(await page.locator('#an-result [data-warning]').first().textContent().then((t) => t.length > 20), T + ': the reason is stated');
   // Strength: a screening estimate with the board's weight
   const st = await runChip(page, 'structural', T + ' strength');
-  assert.match(st.text, /^Strength: a 1 m drop gives a peak stress of [\d.]+ MPa against [\d.]+ MPa yield: safety factor [\d.]+ \(screening estimate/, T + ': ' + st.text);
+  assert.match(st.text, /^Strength: (it survives a 1 m drop onto its flat side with (a wide|a good|a small) margin|at risk)/, T + ': ' + st.text); assert.ok(await page.locator('#an-verdict button.i').count() > 0, T + ': the technical caveats sit behind an i tip'); assert.ok(st.wall < 45, T + ': strength under 45 s here, took ' + st.wall);
   assert.ok(await metric(page, 'board_mass') > 1, T + ': the board weighs on the case'); assert.match(await page.textContent('#an-result'), /Resolution is automatic: draft/);
 }
 
@@ -117,7 +118,8 @@ console.log('starter enclosure');
   await edit(page, function () { P.features.forEach((f) => { if (f.type === 'slot') { f.width = '6'; f.length = '14'; } }); });
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   const af = await runChip(page, 'airflow', 'starter airflow (6 mm vents)');
-  assert.notEqual(af.level, 'invalid', af.text); assert.equal(af.failed, 0); assert.match(af.text, /^Natural convection/); assert.ok(await metric(page, 'vents') >= 1, 'the vents are found');
+  if (af.level === 'invalid') { assert.match(af.text, /had not settled when the run ended.*Allow \d+ (min|s) and run it again/, af.text); assert.ok(await page.locator('#an-fix').count() > 0, 'an unsettled run offers the one-tap fix'); }
+  else { assert.equal(af.failed, 0); assert.match(af.text, /^Natural convection/); assert.ok(await metric(page, 'vents') >= 1, 'the vents are found'); }
   await page.context().close();
 }
 

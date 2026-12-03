@@ -45,22 +45,34 @@ test('heat: an assumed power is said in the verdict and offered for change', () 
   assert.equal(assumedPower(setup([{ id: 'board', power_W: 1 }])), null, 'a number a person set is not an assumption');
 });
 
-test('heat and heat 3D on one design: more than 10 K apart is said in one line with which is more detailed; closer is not mentioned', () => {
+test('heat and heat 3D on one design: ONE verdict from the higher reading on either page, which one to trust said when they differ by more than 5 K, agreement said when they do not', () => {
   const est = heat({ board_temp: 60.2, max_component_temp: 60.2, max_outer_surface_temp: 37.9 }), d3 = heat({ max_temp: 46, max_component_temp: 46, max_outer_surface_temp: 45.8 });
-  let v = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: d3 } });
-  assert.equal(v.notes.length, 1); assert.match(v.text, /Heat and Heat 3D differ by 14 K/); assert.match(v.text, /Heat 3D is the more detailed one/);
-  v = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } }); assert.match(v.text, /Heat and Heat 3D differ by 14 K/);
-  v = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: heat({ max_temp: 56, max_component_temp: 56 }) } }); assert.equal(v.notes.length, 0);
+  const a = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: d3 } });
+  const b = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } });
+  assert.equal(a.notes.length, 1); assert.match(a.text, /Heat and Heat 3D differ by 14 K/); assert.match(a.text, /Trust Heat 3D for hot spots on the outside/); assert.match(a.text, /uses the higher reading/);
+  assert.equal(a.text, b.text, 'the same words on both pages'); assert.equal(a.level, b.level);
+  assert.match(a.text, /about 60 °C \(limit 85 °C\) and the outside about 46 °C/, 'the higher reading of each');
+  // the case that used to give opposite touch verdicts: 39 against 49 degrees on the outside, 48 limit
+  const lo = heat({ board_temp: 62, max_component_temp: 62, max_outer_surface_temp: 39.2 }), hi = heat({ max_temp: 50, max_component_temp: 50, max_outer_surface_temp: 49 });
+  const x = verdictFor({ id: 'thermal-estimate', result: lo, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: hi } }), y = verdictFor({ id: 'thermal-3d', result: hi, setup: setup(), limits: LIM, other: { kind: 'heat', result: lo } });
+  assert.equal(x.level, 'bad'); assert.equal(y.level, 'bad'); assert.equal(x.text, y.text); assert.match(x.text, /too hot to hold/);
+  const near = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: heat({ max_temp: 56, max_component_temp: 56, max_outer_surface_temp: 38.5 }) } });
+  assert.equal(near.notes.length, 1); assert.match(near.text, /agree within 4 K/);
+  const alone = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM }); assert.equal(alone.notes.length, 0);
 });
 
-test('strength: a screening sentence with the stress, the yield, the safety factor, and the honest caveat; low safety factors warn', () => {
-  const body = { name: 'Shell', material: { name: 'PLA', props: { yield_strength: 45e6 } } };
+test('strength: one plain sentence (survives ... with a wide margin / at risk at the ...), the technical caveats behind a tip', () => {
+  const body = { name: 'Shell', material: { name: 'PLA', props: { yield_strength: 45e6 } } }, bbox = { min: [0, 0, 0], max: [60, 20, 30] };
   const r = { summary: rows({ max_von_mises: 0.58, min_safety_factor: 44.3, peak_on_boundary: 1 }), warnings: [], fields: [], validity: 'estimate' };
   let v = verdictFor({ id: 'structural', result: r, setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM });
-  assert.equal(v.level, 'ok'); assert.match(v.text, /^Strength: a 1 m drop gives a peak stress of 0\.58 MPa against 45 MPa yield: safety factor 44 \(screening estimate/); assert.match(v.text, /does not model impact/);
-  const weak = { ...r, summary: rows({ max_von_mises: 40, min_safety_factor: 1.1 }) };
-  v = verdictFor({ id: 'structural', result: weak, setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM }); assert.equal(v.level, 'warn'); assert.match(v.text, /under the 2 limit/);
-  v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 90, min_safety_factor: 0.5 }) }, setup: setup([], [body]), settings: {}, limits: LIM }); assert.equal(v.level, 'bad'); assert.match(v.text, /would break/); assert.match(v.text, /the loads you set/);
+  assert.equal(v.level, 'ok'); assert.equal(v.text, 'Strength: it survives a 1 m drop onto its flat side with a wide margin.');
+  assert.match(v.tip, /not a drop test/); assert.match(v.tip, /0\.58 MPa against 45 MPa yield/); assert.match(v.tip, /safety factor 44/); assert.match(v.tip, /voxel edge/); assert.ok(!/MPa/.test(v.text) && !/voxel/.test(v.text), 'no technical words in the sentence');
+  const at = (where) => ({ summary: rows({ max_von_mises: 40, min_safety_factor: 1.1 }).map((x) => (x.metric === 'min_safety_factor' ? { ...x, where } : x)), warnings: [], fields: [], validity: 'estimate' });
+  v = verdictFor({ id: 'structural', result: at([55, 10, 15]), setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM, bbox }); assert.equal(v.level, 'warn'); assert.match(v.text, /^Strength: at risk at the right end\. It may crack or deform in a 1 m drop onto its flat side: the margin is thin \(safety factor 1\.1/);
+  v = verdictFor({ id: 'structural', result: at([30, 10, 29]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk at the top/);
+  v = verdictFor({ id: 'structural', result: at([30, 10, 15]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk in the middle/);
+  v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 90, min_safety_factor: 0.5 }) }, setup: setup([], [body]), settings: {}, limits: LIM }); assert.equal(v.level, 'bad'); assert.match(v.text, /would likely break/); assert.match(v.text, /the loads you set/);
+  v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 10, min_safety_factor: 6 }) }, setup: setup([], [body]), settings: { preset: 'drop' }, limits: LIM }); assert.match(v.text, /with a good margin/); assert.match(v.text, /safety factor 6/);
 });
 
 test('airflow: natural convection is informational (no pass or fail words) and says "not converged" with what to do; an invalid result shows its reason', () => {

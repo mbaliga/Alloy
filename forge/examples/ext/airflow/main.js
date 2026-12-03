@@ -1017,12 +1017,12 @@ function autoPlan(input, settings, { natural, gpu, device }) {
   if (!vi.minWidth) return { quality: 'normal', h: 0, margin: natural ? margin0 : 0, note: `Resolution: automatic (no vent widths are known, so the ${gpu ? 'normal' : 'normal CPU'} cell budget is used).` };
   const hNeed = vi.minWidth / 2, secsNeed = secsAt(hNeed), cap = Math.max(5, settings.max_seconds);
   if (secsNeed <= cap) return { quality: 'normal', h: +hNeed.toFixed(3), margin: marginAt(hNeed), hNeed, minWidth: vi.minWidth, secsNeed, note: `Resolution: automatic. The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the voxel is ${hNeed.toFixed(2)} mm (half of it) over the enclosure plus ${marginAt(hNeed).toFixed(0)} mm of margin; about ${Math.round(secsNeed)} s.` };
-  // too slow at the size that shows the vents: the best the time allows, and whether that can still see them at all
+  // too slow at the size that shows the vents. A coarser grid is not offered: with the voxel above half the narrowest vent the conservative voxelizer fills the slot
+  // with the wall layers and the interior reads as one dead zone with no flow (measured on the starter: 1.9 mm voxels on 2.4 mm slots gave 0.0001 L/s and 100 % dead air).
   let lo = hNeed, hi = Math.max(hBudget, hNeed * 4); for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (secsAt(mid) > cap) lo = mid; else hi = mid; }
-  const hTime = hi, sees = hTime <= vi.minWidth * 0.95;
+  const hTime = hi, capNeed = Math.ceil(Math.min(secsNeed, 1e5) * 1.15 / 5) * 5; // the time limit at which the grid the vents need fits, with 15 % to spare
   const note = `The narrowest vent is ${vi.minWidth.toFixed(1)} mm, so the grid needs voxels of ${hNeed.toFixed(2)} mm (about ${Math.round(secsNeed)} s here); the ${cap.toFixed(0)} s limit allows ${hTime.toFixed(2)} mm.`;
-  if (!sees) return { refuse: true, quality: 'normal', h: +hTime.toFixed(3), margin: marginAt(hTime), hNeed, hTime, minWidth: vi.minWidth, secsNeed, note };
-  return { quality: 'normal', h: +hTime.toFixed(3), margin: marginAt(hTime), hNeed, hTime, minWidth: vi.minWidth, secsNeed, coarse: true, note: `${note} The vents are only a voxel or two wide, so the flow through them is a rough picture.` };
+  return { refuse: true, quality: 'normal', h: +hTime.toFixed(3), margin: marginAt(hTime), hNeed, hTime, minWidth: vi.minWidth, secsNeed, capNeed, note };
 }
 
 // ───────────────────────── the model ─────────────────────────
@@ -1302,7 +1302,7 @@ async function runAirflow(input, ctx) {
     const pl = autoPlan(input, settings, { natural, gpu: !!gpu, device });
     if (pl.refuse) return refusedResult(pl, settings, natural, warnings);
     settings.quality = pl.quality; if (pl.h > 0 && !(settings.h_mm > 0)) settings.h_mm = pl.h; if (pl.margin > 0 && !(settings.margin_mm > 0)) settings.margin_mm = +pl.margin.toFixed(2);
-    warnings.push(pl.note); if (pl.coarse) warnings.push('The grid is coarse for these vents (the narrowest is under two voxels): the flow through them is approximate. Choose Fine for a closer picture.');
+    warnings.push(pl.note);
   } else if (natural && settings.quality === 'fine') { settings.max_seconds = Math.max(settings.max_seconds, 240); warnings.push('Fine resolution: the time limit is raised to at least 4 minutes so the run can settle.'); }
   // everything that depends on the lattice, so it can be redone for the CPU when the GPU cannot take the grid
   const prepare = (backendKind, settings = settingsAll) => {
@@ -1437,17 +1437,27 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   let invalid;
   if (vi.count > 0 && vents.length === 0) invalid = `The grid is too coarse to see the vents: the design has ${vi.count} vent opening${vi.count === 1 ? '' : 's'} (narrowest ${vi.minWidth ? vi.minWidth.toFixed(1) + ' mm' : 'unknown'}) but the ${h.toFixed(2)} mm voxels closed all of them, so the flow through them reads zero. Try Fine.`;
   else if (natural && dropped) invalid = `A heat source is smaller than the grid can hold (${dropped.replace(/ \(.*$/, '')}), so its heat was left out and the temperatures are too low. Try Fine.`;
+  let fix = null;
+  const riseRow = rows.find((x) => x.metric === 'max_air_temperature_rise'), snap = `${riseRow ? `The air inside had warmed by ${riseRow.value.toFixed(0)} K` : 'The run'} and ${+(through * 1e6).toPrecision(2)} mL/s was moving through the vents at that moment`;
+  if (!invalid && natural && !run.converged) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
+    const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
+    invalid = `The flow had not settled when the run ended (${run.capped ? `the ${Math.round(settings.max_seconds)} s time limit` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
+    fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
+  } else if (!invalid && natural && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) {
+    invalid = `The air inside settled without moving: every part of the inside reads as dead air and the flow through the vents is ${through < 1e-9 ? 'zero' : +(through * 1e6).toPrecision(2) + ' mL/s'}. That is what a grid that closes the slots gives, not what the design does, so it is not shown as an answer. ${snap}. Use a finer resolution, or Heat for the vent flow.`;
+  }
   if (natural && !run.converged) warnings.unshift(`NOT CONVERGED: the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
   if (invalid) warnings.unshift(invalid);
   ctx.progress(1);
-  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
+  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(fix ? { fix } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
 }
 
 /** The run that was not started: the grid the time allows cannot see the vents. Rows say what is needed; nothing is drawn. */
 function refusedResult(pl, settings, natural, warnings) {
-  const msg = `The grid is too coarse to see the vents: the narrowest is ${pl.minWidth.toFixed(1)} mm and needs voxels of ${pl.hNeed.toFixed(2)} mm (about ${pl.secsNeed >= 90 ? Math.round(pl.secsNeed / 60) + ' min' : Math.round(pl.secsNeed) + ' s'} on this device), but the ${settings.max_seconds} s limit allows ${pl.hTime.toFixed(2)} mm. Try Fine (about ${Math.max(4, Math.round(pl.secsNeed / 60))} min), or use Heat or Heat 3D for the temperatures.`;
+  const mins = (x) => (x >= 90 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s'), canFix = pl.capNeed > 0 && pl.capNeed <= 900;
+  const msg = `The grid is too coarse to see the vents, so airflow was not run in ${settings.max_seconds} s. The narrowest vent is ${pl.minWidth.toFixed(1)} mm, which needs voxels of ${pl.hNeed.toFixed(2)} mm (about ${mins(pl.secsNeed)} on this device); the time limit allows only ${pl.hTime.toFixed(2)} mm, and a grid that coarse closes the slots and reports no flow. ${canFix ? `Allow ${mins(pl.capNeed)} to run it properly` : 'This device cannot do that in a reasonable time'}; Heat and Heat 3D give the temperatures and the vent flow meanwhile.`;
   const rows = [{ metric: 'narrowest_vent', value: pl.minWidth, unit: 'mm' }, { metric: 'voxel_needed', value: +pl.hNeed.toFixed(3), unit: 'mm' }, { metric: 'voxel_allowed', value: +pl.hTime.toFixed(3), unit: 'mm' }, { metric: 'seconds_needed', value: Math.round(pl.secsNeed), unit: 's' }];
-  return { summary: rows, fields: [], warnings: [msg, ...warnings, 'Nothing was solved: a grid that closes the vents would report no flow, which is not what the design does.'], validity: natural ? 'experimental' : 'estimate', invalid: msg, ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
+  return { summary: rows, fields: [], warnings: [msg, ...warnings, 'Nothing was solved: a grid that closes the vents would report no flow, which is not what the design does.'], validity: natural ? 'experimental' : 'estimate', invalid: msg, ...(canFix ? { fix: { label: `Allow ${mins(pl.capNeed)} and run`, settings: { max_seconds: pl.capNeed }, seconds: pl.capNeed } } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

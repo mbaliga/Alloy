@@ -166,7 +166,9 @@ function thermalModel(input, opts = {}) {
   const nodes = [];
   const board = boardC ? (() => {
     const d = boxDims(boardC.box), thin = d.indexOf(Math.min(...d)), o = [0, 1, 2].filter((k) => k !== thin);
-    return { thin, name: boardC.name || 'pcb', t: d[thin] * mm, A: d[o[0]] * d[o[1]] * mm * mm, orient: thin === gAx ? 'horizontal' : 'side', L: thin === gAx ? (d[o[0]] * d[o[1]] * mm * mm) / (2 * (d[o[0]] + d[o[1]]) * mm) : d[gAx] * mm };
+    const lo = Math.min(boardC.box[2 * thin], boardC.box[2 * thin + 1]), hi = Math.max(boardC.box[2 * thin], boardC.box[2 * thin + 1]), wallT = t;
+    const sides = [{ face: '-' + 'xyz'[thin], gap: (lo - (bb.lo[thin] + wallT)) * mm }, { face: '+' + 'xyz'[thin], gap: ((bb.hi[thin] - wallT) - hi) * mm }].filter((x) => Number.isFinite(x.gap) && x.gap >= -1e-9);
+    return { thin, sides, name: boardC.name || 'pcb', t: d[thin] * mm, A: d[o[0]] * d[o[1]] * mm * mm, orient: thin === gAx ? 'horizontal' : 'side', L: thin === gAx ? (d[o[0]] * d[o[1]] * mm * mm) / (2 * (d[o[0]] + d[o[1]]) * mm) : d[gAx] * mm };
   })() : null;
   const cs = comps.map((c) => {
     const b = compBox(c), d = boxDims(b).map((x) => x * mm), fp = Math.min(d[0] * d[1], d[0] * d[2], d[1] * d[2]);
@@ -252,6 +254,13 @@ function thermalModel(input, opts = {}) {
       const up = hFace({ orient: o ? 'up' : 'side', hotter: T[iB] > Ta, L: board.L, Ts: T[iB], Tf: Ta }), dn = hFace({ orient: o ? 'down' : 'side', hotter: T[iB] > Ta, L: board.L, Ts: T[iB], Tf: Ta });
       outside = outside || up.outside || dn.outside;
       edges.push([iB, iA, (up.h + dn.h) * board.A]);
+      // a board close to a wall (a clearance of a millimetre or less behind it) loses heat across that air gap by conduction and radiation straight into the wall,
+      // not through the free-plate coefficients above, which know nothing of the wall: the gap conductance (Nu = 1 on the gap) goes to the wall face it faces
+      for (const side of board.sides || []) {
+        const wf = faces.findIndex((f) => f.face === side.face); if (wf < 0 || !(side.gap < 0.3 * inner[board.thin])) continue;
+        const kAir = airProps((T[iB] + T[iW + wf]) / 2).k, hr = hRadiation(1 / (1 / 0.9 + 1 / wallEps - 1), T[iB], T[iW + wf]);
+        edges.push([iB, iW + wf, (kAir / Math.max(side.gap, 2e-4) + hr) * Math.min(board.A, faces[wf].Ai)]);
+      }
       faces.forEach((f, i) => edges.push([iB, iW + i, radG(2 * board.A, T[iB], T[iW + i], f)]));
       Q[iB] += board.Q || 0;
     }
