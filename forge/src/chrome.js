@@ -57,7 +57,7 @@ export function mountChrome(env) {
 
   // ── labels
   // words beside the icons: on by default on a wide desktop with a mouse (icons alone are guesses); the person's own choice in Settings wins
-  const applyLabels = () => { const v = store.get('labels'); document.body.classList.toggle('labels', v === '1' || (v !== '0' && matchMedia('(min-width:1200px) and (hover:hover) and (pointer:fine)').matches)); };
+  const applyLabels = () => document.body.classList.toggle('labels', store.get('labels') === '1'); // icons only by default; Show labels (Settings or the More menu) adds the words
   applyLabels();
 
   // ── views: split button + popover with every standard view, Fit and a small view cube
