@@ -57,7 +57,7 @@ assert.deepEqual(objs.map((o) => o.name).sort(), ['Cap', 'Shell']);
 for (const o of objs) { assert.ok(o.vol > 0, o.name + ' outward'); assert.ok(o.mn[0] >= 0 && o.mn[1] >= 0 && o.mx[0] <= 180 && o.mx[1] <= 180 && Math.abs(o.mn[2]) < 1e-3, o.name + ' on the plate'); }
 const sv = await page.evaluate(() => window.__af.S.result.bodies.filter((b) => !b.ghost).map((b) => [b.name, b.volume]));
 for (const [n, v] of sv) assert.ok(Math.abs(objs.find((o) => o.name === n).vol - v) < v * 0.03, `${n} volume ${v} vs 3MF`);
-const reply = await page.textContent('#reply'); assert.match(reply, /3MF print plate saved: 2 objects/); assert.match(reply, /Shell: rear face down/);
+const reply = await page.textContent('#reply'); assert.match(reply, /3MF print plate saved: 2 objects/); assert.match(reply, /Shell: rear face down/); assert.match(reply, /plain 3MF \(no slicer settings\); orientation as listed/i);
 
 // the per-body print orientation field is in the body inspector
 await page.evaluate(() => { const A = window.__af; A.S.selBody = 'Cap'; A.S.sel = null; });
@@ -86,6 +86,10 @@ assert.match(html, /mark p">PASS/); assert.match(html, /\(sampled on the real pa
 assert.match(html, /Heat sources:.*assumed/s, 'the guessed board power is labelled assumed');
 assert.match(html, /data-analysis="xyz\.mdhv\.thermal-estimate\/thermal-estimate"/); assert.match(html, /<span class="tag">estimate<\/span>/); assert.match(html, /Hottest part/);
 assert.match(html, /<span class="tag assumed">assumed<\/span> [^<]*of heat/, 'the heat assumption is labelled in the analysis');
+assert.doesNotMatch(html, /analysis-validation|Elmer|\.json\)/, 'no file paths or solver names in the report');
+const pill = (html.match(/<div class="dim sub">[^<]*(<span class="pill[^>]*>[^<]*<\/span>\s*)+/) || [''])[0], notRunRows = (html.match(/mark n">NOT RUN/g) || []).length;
+if (notRunRows) assert.ok(/incomplete|failing/.test(pill) && !/all checks pass/.test(pill), 'rows not run: the header is never all pass: ' + pill);
+assert.doesNotMatch(html, /mark f">FAIL<\/span><\/td><td>[^<]*(?:<[^>]+>[^<]*)*<\/td><td>not run yet/, 'a not-run row is not a red FAIL');
 assert.deepEqual(nets, [], 'no network requests: ' + nets.join(', '));
 // the live view is back to normal after the off-screen renders
 const sane = await page.evaluate(() => { const c = document.querySelector('#vp canvas, canvas'); return !!c && c.clientWidth > 300; }); assert.ok(sane, 'the viewport canvas is still its normal size');
