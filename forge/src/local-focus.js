@@ -41,7 +41,7 @@ const FACE_WORD = { '+z': 'top', '-z': 'bottom', '-y': 'front', '+y': 'back', '-
 export const faceWord = (face) => FACE_WORD[face] || face;
 
 // ───────────────────────── what a focus is
-const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 28) || `part ${i}`);
+const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 64) || `part ${i}`);
 const TAGGED = ['board', 'component', 'keepout'];
 /** The pcb component of a focused imported part (null when the part is not tagged as board, component or keep-out). */
 export function componentFor(project, f) {
@@ -49,6 +49,7 @@ export function componentFor(project, f) {
   const a = project.assets && project.assets[f.asset], p = a && a.parts && a.parts[f.i];
   if (!p || !TAGGED.includes(p.tag)) return null;
   const mine = ((project.pcb && project.pcb.components) || []).filter((c) => c.source === f.asset);
+  const byIdx = mine.find((x) => x.part === f.i); if (byIdx) return byIdx; // the component records the part it came from (pcb-tags.js)
   let j = 0; for (let k = 0; k < f.i; k++) if (TAGGED.includes(a.parts[k].tag)) j++;
   const base = (n) => String(n).replace(/ \d+$/, '');
   const c = mine[j];

@@ -233,7 +233,7 @@ test('set_port: bad input is refused with a reason and changes nothing', () => {
   assert.throws(() => apply(P, [{ op: 'set_port', part: 'USB_DATA', shift: [50, 0, 0] }]), /shift must be/);
   assert.throws(() => apply(P, [{ op: 'set_port', part: 'USB_DATA', shift: [1, 2] }]), /shift must be/);
   assert.throws(() => apply(P, [{ op: 'set_port', part: 'nope', pad: 1 }]), /no part "nope"/);
-  assert.throws(() => apply(P, [{ op: 'set_port', part: 'RP3A0 SoC assumed size and p', pad: 1 }]), /has no opening/);
+  assert.throws(() => apply(P, [{ op: 'set_port', part: 'RP3A0 SoC assumed size and place', pad: 1 }]), /has no opening/);
   assert.throws(() => apply(starterProject(), [{ op: 'set_port', part: 'USB_DATA', pad: 1 }]), /design one first|no part/);
 });
 
