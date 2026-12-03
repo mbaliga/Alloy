@@ -22,6 +22,15 @@ function findPart(a, phrase) {
   return m.length === 1 ? { i: m[0] } : m.length ? { many: m } : { none: true };
 }
 
+/** A named part of the last assembly: { i, id, name } | { many: [names] } | { none: true }. Used where a part is named inside a design request ("without the GPIO header"). */
+export function findPartIn(project, phrase) {
+  const ids = Object.keys((project && project.assets) || {}).filter((k) => project.assets[k] && project.assets[k].kind === 'assembly');
+  if (!ids.length) return { none: true };
+  const id = ids[ids.length - 1], a = project.assets[id], f = findPart(a, phrase);
+  if (f.i != null) return { i: f.i, id, name: a.parts[f.i].name };
+  return f.many ? { many: f.many.map((k) => a.parts[k].name) } : { none: true };
+}
+
 /** planParts(text, project, sel) -> { ops, run: null, say, understood } | null. sel = { id, i } of the selected part. */
 export function planParts(text, project, sel = partSelection.cur) {
   const out = plan(text, project, sel); return out === NONE ? null : out;

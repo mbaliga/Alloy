@@ -78,7 +78,7 @@ await page.click('#pf-acts .pact:has-text("move up")'); await waitReply(/Moved t
 assert.deepEqual((await proj()).pcb.portOverrides.USB_DATA.shift, [0, 1, 0]);
 assert.match(await reply(), /no longer covers it|did not move/);
 // a redesign keeps what was asked for
-await send('rugged'); await waitReply(/Designing a fitted enclosure/); await built(); await settled();
+await send('rugged'); await waitReply(/Designed a fitted enclosure/); await built(); await settled();
 assert.deepEqual((await proj()).pcb.portOverrides.USB_DATA, { pad: 0.8, shift: [0, 1, 0] }, 'overrides survive design_enclosure');
 // "less room" when there is none to take away says so, and nothing changes
 await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
@@ -89,7 +89,7 @@ assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was re
 // "make" and "vents" no longer misfire: no redesign, no analysis
 const n0 = await page.evaluate(() => window.__af.S.undo.length);
 await send('make this part bigger'); await waitReply(/Opening for USB data connector|Nothing changed/); await settled();
-assert.ok(!/Designing a fitted enclosure|Running the/.test(await reply()));
+assert.ok(!/Designed a fitted enclosure|Running the/.test(await reply()));
 
 // ───── a spot on the shell: tap it with Pick, then "add vents here"
 await page.evaluate(() => window.__af.view.setView('top'));
