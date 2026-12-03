@@ -141,7 +141,7 @@ export function createLayersPanel(env) {
       act('', 'eye-off', 'Hide / show selected', 'hide', () => env.bulk('hide')), act('', 'lock', 'Lock / unlock selected', 'lock', () => env.bulk('lock')), act('', 'trash-2', 'Delete selected', 'del', () => env.bulk('del')), act('', 'x', 'Clear selection', 'deselect', () => { S.multi = new Set(); render(); })));
     box.append(lhd, it);
     // task first: a board with no enclosure yet puts its design controls on top, the (empty) layer tree below
-    const asmFirst = env.renderPcb && Object.values(P.assets || {}).some((a) => a && a.kind === 'assembly') && !P.features.some((f) => f.type === 'enclosure');
+    const asmFirst = env.renderPcb && Object.values(P.assets || {}).some((a) => a && a.kind === 'assembly'); // the parts of an imported board come first, with or without an enclosure
     if (asmFirst) env.renderPcb(box);
     const tree = buildLayerTree(P, R);
     for (const g of tree) {

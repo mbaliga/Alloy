@@ -10,6 +10,7 @@ import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULT
 import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 import { edgeDir, boardOf } from './port-edges.js';
 import { syncVents, TE_ID } from './vents.js';
+import { effAsset, live } from './part-ops.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -57,8 +58,8 @@ export function findBoard(parts) {
  * The orientation that puts the board flat (thin axis = y, up), its long side along x, and the taller parts above it.
  * Returns the 9-integer matrix, or IDENTITY when there is no board to go by.
  */
-export function guessOrient(asset) {
-  const parts = asset.parts, bi = findBoard(parts);
+export function guessOrient(asset0) {
+  const asset = { ...effAsset(asset0), parts: effAsset(asset0).parts.filter(live) }, parts = asset.parts, bi = findBoard(parts); // deleted solids do not count, moved ones are where they were moved to
   if (bi < 0) return IDENTITY;
   const caseIdx = new Set(findCase(parts, bi));
   const bb = parts[bi].bbox, others = parts.filter((_, i) => i !== bi && !caseIdx.has(i));
@@ -86,9 +87,11 @@ export function guessOrient(asset) {
  * Works on the oriented boxes. Returns { tags: [tag per part], board, components, ignored }.
  */
 export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margin = 6 } = {}) {
-  const M = orientOf(asset), parts = asset.parts.map((p) => ({ ...p, bbox: orientBox(p.bbox, M) }));
+  const M = orientOf(asset), all = effAsset(asset).parts, map = all.map((_, k) => k).filter((k) => live(all[k])); // deleted solids are not looked at; indexes are mapped back at the end
+  const parts = map.map((k) => ({ ...all[k], bbox: orientBox(all[k].bbox, M) }));
   const bi = findBoard(parts), tags = parts.map(() => '');
-  if (bi < 0) return { tags, board: -1, components: 0, cases: 0, ignored: parts.length };
+  const back = (r) => ({ ...r, tags: all.map((_, k) => (map.indexOf(k) >= 0 ? r.tags[map.indexOf(k)] : '')), board: r.board >= 0 ? map[r.board] : -1 });
+  if (bi < 0) return back({ tags, board: -1, components: 0, cases: 0, ignored: parts.length });
   tags[bi] = 'board';
   const caseIdx = findCase(parts, bi); for (const i of caseIdx) tags[i] = 'case';
   const bb = parts[bi].bbox, cand = [];
@@ -100,7 +103,7 @@ export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margi
   cand.sort((a, b) => vol(parts[b].bbox) - vol(parts[a].bbox));
   const used = cand.slice(0, max);
   for (const i of used) tags[i] = 'component';
-  return { tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length };
+  return back({ tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length });
 }
 
 const STYLES = ['monolith', 'bullet', 'cell'];
@@ -109,7 +112,7 @@ export const ASSUMED_POWER_W = 1.0;
 
 /** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
 export function originalCase(asset) {
-  const M = orientOf(asset), cs = asset.parts.filter((p) => p.tag === 'case');
+  const M = orientOf(asset), cs = effAsset(asset).parts.filter((p) => p.tag === 'case');
   if (!cs.length) return null;
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   for (const p of cs) { const b = orientBox(p.bbox, M); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); } }
@@ -180,7 +183,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });
-  P = r.project;
+  P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
   if (!r.components) throw new Error('nothing is tagged as a board or component');
   // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
   // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
@@ -254,7 +257,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
   if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
-    const ob = orientBox(a.bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
+    const ob = orientBox(effAsset(a).bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
     const top = ob.max[1] + clr2 + shellWall, cx = (ob.min[0] + ob.max[0]) / 2, cz = (ob.min[2] + ob.max[2]) / 2, pitch = 4.6;
     const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
     const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',
