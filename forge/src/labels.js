@@ -172,3 +172,15 @@ export function paramLabel(name) {
   const t = spaced ? spaced[0].toUpperCase() + spaced.slice(1) : raw;
   return { text: t, name: t, unit: '', known: false };
 }
+
+// A part name from a CAD file can be very long (USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME). The surface shows a short label cut at a word,
+// and the full name stays in a title; `expandNames` turns a line with short labels back into the full text for that title.
+const FULL = new Map();
+/** { text, title }: "USB_C_RECEPTACLE_WITH_A_VERY_LONG_NAME" -> "USB C RECEPTACLE WITH…" with the full name as the title. */
+export function partLabel(name, max = 22) {
+  const full = String(name == null ? '' : name).replace(/\s*\(.*$/, '').trim(), words = full.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (full.length <= max) return { text: full, title: full };
+  const cut = words.slice(0, max).replace(/\s+\S*$/, '') || words.slice(0, max), text = cut + '…';
+  FULL.set(text, full); return { text, title: full };
+}
+export function expandNames(line) { let s = String(line == null ? '' : line); for (const [short, full] of FULL) if (s.includes(short)) s = s.split(short).join(full); return s; }

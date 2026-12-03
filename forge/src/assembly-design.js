@@ -11,6 +11,7 @@ import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
 import { edgeDir, boardOf } from './port-edges.js';
 import { syncVents, TE_ID } from './vents.js';
 import { effAsset, live } from './part-ops.js';
+import { partLabel } from './labels.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -212,15 +213,15 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
   spec.compact = meta;
   if (level > 0) {
-    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest this board allows is about ${meta.floor_cm3} cm3`);
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
     if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
     if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
   }
-  if (atFloor) log.push(`already at the smallest this board allows (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
+  if (atFloor) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
   if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
-  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => ports.dirs[n] === '+x' ? n + ' on the rear, through the cap' : n).join(', ')})`);
+  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => { const l = partLabel(n.replace(/\s*\(.*$/, '')).text; return ports.dirs[n] === '+x' ? l + ' on the rear, through the cap' : l; }).join(', ')})`);
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),

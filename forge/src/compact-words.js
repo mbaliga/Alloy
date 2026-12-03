@@ -44,7 +44,7 @@ export function readCompact(text, project) {
   if (st && MORE.test(t)) {
     const top = maxLevel(st);
     out.step = 1; out.target = Math.min(top, st.level + 1); out.atFloor = st.level >= top;
-    out.label = out.atFloor ? 'already at the smallest this board allows' : `one step tighter (${levelLabel(out.target)})`;
+    out.label = out.atFloor ? "already at the smallest under Forge's rules" : `one step tighter (${levelLabel(out.target)})`;
     return out;
   }
   out.level = 1; out.target = 1; out.label = 'compact';

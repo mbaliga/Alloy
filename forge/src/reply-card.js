@@ -10,7 +10,7 @@
 // The caller (main.js say()) still passes the same (text, extra) pair; the DOM it builds is re-arranged here, so existing hooks keep working
 // (#reply .nextstrip [data-an=thermal], [data-act=refine], .lnk Undo).
 import { createActionQueue } from './build-gate.js';
-import { promptLabel } from './labels.js';
+import { promptLabel, expandNames } from './labels.js';
 
 const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;
@@ -133,6 +133,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
       row.querySelectorAll('.nextstrip').forEach((st) => { const m = coachify(st); if (m) moreSteps.push(m); });
       row.querySelectorAll('.chips.starter .chip').forEach((c, i) => { const full = c.textContent; c.dataset.prompt = full; c.title = full; c.textContent = promptLabel(full, i); c.setAttribute('aria-label', full); });
     }
+    for (const c of codes) { const full = expandNames(c.textContent); if (full !== c.textContent) c.title = full; } // a long part name is shortened on the surface; the full text stays in a title
     box.dataset.undo = acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk'))) ? '1' : '';
     const nDetails = codes.length + moreSteps.length + (rest ? 1 : 0) + (note ? 1 : 0);
     const txt = h('div', { class: 'txt', tabindex: '0', role: 'button', 'aria-label': summary, title: 'Tap to expand or shrink' }, h('span', {}, summary));
@@ -175,5 +176,17 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const n = det.querySelector('.rc-n'); if (n) n.textContent = String((+n.textContent || 0) + 1);
     return true;
   }
-  return { show, note, id: () => rid, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
+  /** Replace the first line of the reply showing as `forRid` once the result is known ("Designed a fitted enclosure." becomes the measured sentence). */
+  function headline(text, forRid) {
+    if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
+    const txt = box.querySelector('.rc-top .txt'), sp = txt && txt.querySelector('span'); if (!sp) return false;
+    sp.textContent = text; txt.setAttribute('aria-label', text); return true;
+  }
+  /** One more chip on the reply's next-step row (a lever the reply just named), for the reply `forRid`. */
+  function addChip(label, tip, fn, extra, forRid) {
+    if (box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return null;
+    const host = box.querySelector('.nextstrip') || box.querySelector('.rc-acts'); if (!host) return null;
+    const c = chip(label, tip, fn, extra); host.append(c); return c;
+  }
+  return { show, note, headline, addChip, id: () => rid, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
 }

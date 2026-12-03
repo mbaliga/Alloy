@@ -31,7 +31,8 @@ import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { NEEDS_FILE, isFetchFailure, kernelNote } from './offline-msg.js';
 import { localPlan } from './local-prompt.js';
-import { settle, stepText, compactState, reportParts } from './compact.js';
+import { settle, stepText, compactState, reportParts, levelLabel } from './compact.js';
+import { withoutTallest, assumedTallText, chipLabel, nice } from './compact-lever.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
 import { partActions, attachPartGizmo } from './parts-panel.js';
@@ -950,7 +951,7 @@ function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src
  * the request. If nothing passes the failing rows are said. When a design stands, the reply gets the envelope against the smallest this board
  * allows. Returns true when the design that stands passes.
  */
-async function designGuard() {
+async function designGuard({ before } = {}) {
   const rid = replyCard && replyCard.id();
   try {
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
@@ -963,9 +964,38 @@ async function designGuard() {
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
     if (!out.passed) { say('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.'); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
-    if (st && st.meta && env) { const rp = reportParts(st.meta, env, S.project.pcb); addNote(rp.head, rp.limits, rid); }
+    if (st && st.meta && env) {
+      const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
+      if (replyCard) replyCard.headline(`Designed a fitted enclosure: ${env.map((v) => Math.round(v * 10) / 10).join(' x ')} mm${(S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')) ? ', ports open' : ''}.`, rid); // the card says what was made, in the past tense, once it is measured
+      if (before != null && before > now + 0.05) addNote(`That is ${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured on the built case).`, null, rid);
+      S.lastCm3 = now;
+      const w = withoutTallest(S.project);
+      if (w) { addNote(assumedTallText(w), null, rid); if (replyCard) replyCard.addChip(chipLabel(w), `Delete the assumed ${nice(w.name)} (undoable) and design the same enclosure again: about ${w.saving_cm3.toFixed(1)} cm3 smaller`, () => dropAssumed(w), { 'data-act': 'no-header' }, rid); }
+      addNote(rp.head, rp.limits, rid);
+    }
     return true;
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
+}
+/** Apply a plan the rules made (or a chip made) as typed ops, say what was done, check the design on the exact scorecard, then run the analysis it asked for. */
+async function runLocalPlan(lp, { before } = {}) {
+  const inp = $('#ask');
+  try {
+    const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
+    if (r) { S.fitted = false; commit(r.project); blip(980); }
+    inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
+    const log = r ? r.log : [];
+    const designed = lp.ops.some((o) => o.op === 'design_enclosure');
+    say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, designed && !lp.run ? nextStrip() : null));
+    if (designed) await designGuard({ before });
+    const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
+    if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); return; }
+    if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
+  } catch (e) { say('✕ ' + String(e.message || e)); }
+}
+/** The chip "Without the header": delete the assumed tallest part and design the same enclosure again, in one undoable step. */
+function dropAssumed(w) {
+  const lv = compactState(S.project);
+  return runLocalPlan({ ops: w.ops, run: null, understood: true, say: `Removed the assumed ${nice(w.name)} and designed the ${lv ? levelLabel(lv.level) : 'compact'} enclosure again. (Read by rules: no AI model was used.)` }, { before: S.lastCm3 });
 }
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
@@ -978,17 +1008,7 @@ async function sendPrompt() {
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
     const lp = localPlan(prompt, S.project);
     if (!lp.understood) { say(lp.say); return; }
-    try {
-      const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
-      if (r) { S.fitted = false; commit(r.project); blip(980); }
-      inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-      const log = r ? r.log : [];
-      say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, lp.ops.some((o) => o.op === 'design_enclosure') && !lp.run ? nextStrip() : null));
-      if (lp.ops.some((o) => o.op === 'design_enclosure')) await designGuard();
-      const kf = lp.ops.some((o) => o.op === 'design_enclosure') ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
-      if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); return; }
-      if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
-    } catch (e) { say('✕ ' + String(e.message || e)); }
+    await runLocalPlan(lp);
     return;
   }
   S.busy = true; document.body.classList.add('thinking'); say('Thinking…');
@@ -1154,7 +1174,7 @@ async function boot() {
   loopPane = mountLoopPane({ library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, getImages: loopImages, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
-      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
+      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });

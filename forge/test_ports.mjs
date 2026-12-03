@@ -69,18 +69,22 @@ test('planner: "ports open" is satisfied by default and the reply names the open
 test('"even smaller" at the floor names the levers by number: clearance 0.2 and wall 1.2, how to go past, and that it is Forge\'s rules', () => {
   let P = design(starterProject('a1'), { compact: 2 }).project;
   const t = floorText(P);
-  assert.match(t, /^Already at the smallest this board allows: 67\.8 x 12\.6 x 32\.5 mm/);
+  assert.match(t, /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
   assert.match(t, /0\.2 mm of clearance/); assert.match(t, /1\.2 mm walls/); assert.match(t, /not of physics/);
-  assert.match(t, /"0\.1 mm clearance" gives about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /"0 mm clearance"/);
+  assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /no room for print tolerance/); assert.doesNotMatch(t, /"0\.1 mm clearance" gives/, 'only the one measured lower figure is offered'); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
   assert.match(t, /below 1\.2 mm is raised to 1\.2 mm/);
-  const lp = localPlan('even smaller', P); assert.match(lp.say, /0\.1 mm clearance/);
+  const lp = localPlan('even smaller', P); assert.match(lp.say, /"0 mm clearance"/);
 });
 
-test('the number the reply offers works: 0.1 mm clearance on the starter is smaller and still passes the exact check', async () => {
+test('the number the reply offers works: 0 mm clearance on the starter is smaller and still passes the exact check; 0.1 mm too', async () => {
   const a = await (await client.build(design(starterProject('a1'), { compact: 2 }).project)).check({});
   const r = design(starterProject('a1'), { compact: 2, wall: 1.2, clearance: 0.1 }), b = await (await client.build(r.project)).check({});
   assert.equal(b.passed, true, b.checks.filter((c) => !c.pass).map((c) => c.label + ': ' + c.detail).join(' | '));
   assert.ok(b.metrics.envelope_mm[0] < a.metrics.envelope_mm[0] && b.metrics.envelope_mm[2] < a.metrics.envelope_mm[2]);
+  const z = await (await client.build(design(starterProject('a1'), { compact: 2, wall: 1.2, clearance: 0 }).project)).check({});
+  assert.equal(z.passed, true, z.checks.filter((c) => !c.pass).map((c) => c.label + ': ' + c.detail).join(' | '));
+  const cm = (e) => e[0] * e[1] * e[2], f = floorText(design(starterProject('a1'), { compact: 2 }).project);
+  assert.ok(Math.abs(cm(z.metrics.envelope_mm) / 1000 - +f.match(/"0 mm clearance": about [\d.x ]+ mm \(([\d.]+) cm3\)/)[1]) < 0.15, 'the 0 mm figure the reply quotes is the one that gets built');
 });
 
 test('parts hanging over an edge and the tapered snout: the opening reaches the part, not just the board outline (found by the new row)', async () => {
