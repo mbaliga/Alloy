@@ -415,7 +415,7 @@ export function createView(el, cb) {
       if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const h = hoverXY; if (h) cb.onHover(hitAt(h[0], h[1], false, true), h[0], h[1], overlayGroup.children.length ? probe(h[0], h[1]) : null); });
     }
   });
-  renderer.domElement.addEventListener('pointerleave', () => { hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
+  renderer.domElement.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
   renderer.domElement.addEventListener('contextmenu', (e) => {
     e.preventDefault(); clearTimeout(press); down = null;
     if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY, false, true), e.clientX, e.clientY);
