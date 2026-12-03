@@ -1,4 +1,4 @@
-// Browser test for the page-level tabs (DESIGN / ANALYSIS / LOOPS) under the header (Playwright). Needs a browser:
+// Browser test for the page-level tabs (DESIGN / ANALYSIS / LOOPS) docked to the bottom edge, shaped like browser tabs (Playwright). Needs a browser:
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_tabs.mjs     (SHOTS=<dir> saves screenshots)
 // Per size (1440x900 desktop, 390x844 touch phone) and theme (dark, light): the strip is visible and labelled in words, a tab is 44 px
 // on touch, nothing scrolls sideways, arrow keys move between tabs, the choice survives a reload, openAnalysis switches to ANALYSIS, the
@@ -46,11 +46,21 @@ for (const [size, opts, touch] of SIZES) {
     assert.deepEqual(tabs.map((t) => t.text.replace(/[✓●]/g, '').trim().toUpperCase()), ['DESIGN', 'ANALYSIS', 'LOOPS'], T + ': the three tabs, in words');
     assert.equal(await page.getAttribute('#ptabs', 'role'), 'tablist');
     for (const t of tabs) { assert.ok(t.l >= 0 && t.r <= opts.viewport.width && t.b <= opts.viewport.height, T + ': tab on screen'); assert.ok(t.h >= (touch ? 44 : 36), `${T}: tab height ${t.h}`); assert.equal(t.tt, 'uppercase'); assert.match(t.font, /mono/i); }
-    const hdr = await page.evaluate(() => document.querySelector('header').getBoundingClientRect().bottom); assert.ok(tabs[0].t >= hdr - 1, T + ': the strip sits under the header');
+    // docked at the bottom edge, full width, nothing overlapping it, shaped like browser tabs
+    const bar = await page.evaluate(() => { const r = document.querySelector('#ptabs').getBoundingClientRect(), cs = getComputedStyle(document.querySelector('#ptabs')); return { t: r.top, b: r.bottom, l: r.left, r: r.right, pos: cs.position, bg: cs.backgroundColor, sab: parseFloat(cs.paddingBottom) }; });
+    assert.equal(bar.pos, 'fixed'); assert.ok(Math.abs(bar.b - opts.viewport.height) <= 1, T + ': the bar sits on the bottom edge ' + bar.b); assert.ok(bar.l <= 1 && bar.r >= opts.viewport.width - 1, T + ': the bar spans the width');
+    assert.equal(await page.evaluate(() => document.querySelector('#tabs')), null, T + ': there is no second bottom nav');
+    const shape = await page.evaluate(() => [...document.querySelectorAll('#ptabs [role=tab]')].map((b) => { const cs = getComputedStyle(b); return { tl: parseFloat(cs.borderTopLeftRadius), tr: parseFloat(cs.borderTopRightRadius), bl: parseFloat(cs.borderBottomLeftRadius), h: b.getBoundingClientRect().height, bg: cs.backgroundColor, ic: !!b.querySelector('svg') }; }));
+    for (const x of shape) { assert.ok(x.tl >= 8 && x.tr >= 8 && x.bl === 0, T + ': rounded top corners only ' + JSON.stringify(x)); assert.ok(x.ic, T + ': an icon per tab'); assert.ok(x.h >= 44, T + ': 44 px'); }
+    assert.ok(shape[0].h > shape[1].h, T + ': the selected tab is raised above the others'); assert.notEqual(shape[0].bg, shape[1].bg, T + ': the selected tab has its own fill');
+    assert.ok(await page.evaluate(() => getComputedStyle(document.querySelector('#pt-loops'), '::before').width === '1px'), T + ': a thin separator between tabs');
+    // nothing sits over the bar: the stack above it (prompt, dock, reply, stats, rail, sheets) ends at its top edge
+    assert.deepEqual(await page.evaluate((top) => ['#bottom', '#left.show', '#inspsec.show', '#rail', '#stats', '#moremenu:not([hidden])'].map((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return r.width && r.bottom > top + 1 ? s + ' ' + r.bottom : null; }).filter(Boolean), bar.t + 6), [], T + ': nothing overlaps the bar');
+    assert.ok(tabs[0].b <= opts.viewport.height + 1);
     assert.deepEqual(tabs.map((t) => t.sel), ['true', 'false', 'false']); assert.equal(await page_(page), 'design');
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#left .ptabs [data-pane]')].map((b) => b.dataset.pane).filter((p) => p !== 'ext')), ['layers', 'params', 'check'], T + ': the old strip keeps Layers, Params, Check');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#left .ptabs [data-pane]')].map((b) => b.dataset.pane).filter((p) => p !== 'ext')), ['layers', 'params', 'check'], T + ': the panel strip keeps Layers, Params, Check');
+    if (touch) assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#left .ptabs .phone-only')].map((b) => b.dataset.sec || b.id)), ['insp', 'n-more'], T + ': the old bottom-nav items Inspect and More moved into the Design strip');
     await noSideScroll(page, T);
-    if (touch) assert.ok(await page.evaluate(() => { const rows = ['#ptabs', 'header', '#rail'].map((s) => document.querySelector(s).getBoundingClientRect()); const [p, hd, rl] = rows; return p.top >= hd.bottom - 1 && !(p.left < rl.right && p.right > rl.left && p.top < rl.bottom && p.bottom > rl.top); }), T + ': the strip does not overlap the header or the view rail');
     await shot(page, `${size}-${theme}-design`);
 
     // arrow keys move between tabs; Home/End too
@@ -72,7 +82,7 @@ for (const [size, opts, touch] of SIZES) {
     assert.equal(await page_(page), 'design', T + ': Design is remembered');
 
     // the old pane buttons still work and the Loop/Analyze buttons switch tab
-    await page.click(touch ? '#tabs [data-sec=params]' : '[data-pane=params]'); assert.equal(await page_(page), 'design');
+    if (touch) { await page.tap('#pt-design'); assert.equal(await page.getAttribute('#pt-design', 'aria-expanded'), 'true', T + ': the selected Design tab opens its panels'); } await page.click(touch ? '#left .ptabs [data-pane=params]' : '[data-pane=params]'); assert.equal(await page_(page), 'design');
     await page.click('#t-an'); assert.equal(await page_(page), 'analysis'); await page.waitForSelector('#an-builtin [data-an=thermal]');
     await noSideScroll(page, T + ' analysis'); await shot(page, `${size}-${theme}-analysis-empty`);
     await page.click('#pt-design'); assert.equal(await page_(page), 'design'); assert.equal(await page.evaluate(() => window.__af.S.pane), 'params', T + ': Design comes back to the pane you had');

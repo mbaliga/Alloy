@@ -19,6 +19,7 @@ const srv = http.createServer((q, s) => {
   if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); }
   s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s);
 }).listen(0);
+const openPane = async (page, pane) => { for (let i = 0; i < 2 && !(await page.$('#left.show')); i++) await (page.tap ? page.click('#pt-design') : null); await page.click(`#left .ptabs [data-pane=${pane}]`); }; // the phone's panels live under the Design tab now
 const url = `http://localhost:${srv.address().port}/index.html`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -43,7 +44,7 @@ for (const light of [false, true]) {
   // ── 1 params, phone
   {
     const page = await open({ width: 390, height: 844 }, light);
-    await page.click('#tabs [data-sec=params]'); await page.waitForTimeout(500);
+    await openPane(page, 'params'); await page.waitForTimeout(500);
     const rows = await page.$$eval('#p-params .prow:not(.add)', (rs) => rs.map((r) => { const n = r.querySelector('.pn'), cs = getComputedStyle(n), root = getComputedStyle(document.body); return { h: r.getBoundingClientRect().height, label: n.textContent, title: n.title, font: cs.fontFamily, color: cs.color, acc: root.getPropertyValue('--acc'), ink: root.getPropertyValue('--ink'), field: r.querySelector('.pe').getBoundingClientRect().height, sameLine: Math.abs((n.getBoundingClientRect().top + n.getBoundingClientRect().height / 2) - (r.querySelector('.pe').getBoundingClientRect().top + r.querySelector('.pe').getBoundingClientRect().height / 2)) < 12 }; }));
     assert.ok(rows.length >= 15, T + ': the template has its parameters');
     for (const r of rows) {
@@ -61,7 +62,7 @@ for (const light of [false, true]) {
   // ── 2 confirm dialog, phone and desktop
   for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     const page = await open(vp, light), W = `${T} ${vp.width}`;
-    if (vp.width < 900) await page.click('#tabs [data-sec=layers]');
+    if (vp.width < 900) await openPane(page, 'layers');
     await page.click('#p-layers .row[data-key] .nm'); await page.keyboard.press('Delete'); await page.waitForSelector('dialog.confirm[open]'); await page.waitForTimeout(300);
     const d = await page.evaluate(() => {
       const dlg = document.querySelector('dialog.confirm'), c = dlg.querySelector('[data-act=cancel]'), ok = dlg.querySelector('[data-act=confirm]'), cs = getComputedStyle(c), ds = getComputedStyle(dlg);
@@ -86,7 +87,7 @@ for (const light of [false, true]) {
   // ── 3 loop library cards, phone
   {
     const page = await open({ width: 390, height: 844 }, light);
-    await page.click('#tabs [data-sec=loop]'); await page.click('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]'); await page.waitForTimeout(300);
+    await page.click('#pt-loops'); await page.click('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]'); await page.waitForTimeout(300);
     const m = await page.$$eval('#lv-lib tr[data-loop]', (rs) => rs.map((r) => {
       const d = r.querySelector('.ldesc'), cs = getComputedStyle(d), tds = [...r.querySelectorAll('td[data-l]')], btns = [...r.querySelectorAll('td.acts button')].map((b) => b.getBoundingClientRect());
       const lh = parseFloat(cs.lineHeight) || 16; return { lines: Math.round(d.getBoundingClientRect().height / lh), ta: cs.textAlign, desc: d.textContent, title: d.title, clamp: cs.webkitLineClamp, ovf: cs.overflow, tds: tds.map((t) => { const b = t.querySelector(':scope > *') ? t.querySelector(':scope > *').getBoundingClientRect() : null; const k = getComputedStyle(t, '::before'); return { l: t.dataset.l, h: t.getBoundingClientRect().height, gap: parseFloat(getComputedStyle(t).columnGap), pw: parseFloat(k.minWidth) || 0 }; }),
@@ -121,14 +122,14 @@ for (const light of [false, true]) for (const vp of [{ width: 390, height: 844 }
       const vis = (e) => { if (!e) return null; const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden') return null; const r = e.getBoundingClientRect(); return r.width && r.height ? r : null; };
       const s = vis(document.querySelector('#stats')); if (!s) return { hidden: true };
       const out = [], hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
-      for (const sel of ['#left', '#bottom', '#reply', '#tabs', '#rail', '#inspsec', '.hdr,header,#top', '#dock']) { const r = vis(document.querySelector(sel)); if (r && hit(s, r)) out.push(sel); }
+      for (const sel of ['#left', '#bottom', '#reply', '#ptabs', '#rail', '#inspsec', '.hdr,header,#top', '#dock']) { const r = vis(document.querySelector(sel)); if (r && hit(s, r)) out.push(sel); }
       if (s.left < 0 || s.right > innerWidth + 0.5 || s.top < 0 || s.bottom > innerHeight) out.push('off screen');
       return { out, s: [s.left, s.top, s.right, s.bottom].map(Math.round) };
     });
     assert.ok(bad.hidden || bad.out.length === 0, `${T} (${what}): stats overlaps ${bad.out} at ${bad.s}`);
   };
   await check('no panel');
-  if (phone) { await page.click('#tabs [data-sec=layers]'); await page.waitForTimeout(400); await check('layers sheet'); await page.click('#tabs [data-sec=params]'); await page.waitForTimeout(400); await check('params sheet'); }
+  if (phone) { await openPane(page, 'layers'); await page.waitForTimeout(400); await check('layers sheet'); await openPane(page, 'params'); await page.waitForTimeout(400); await check('params sheet'); }
   else { await page.click('.ptabs [data-pane=params]'); await page.waitForTimeout(300); await check('params panel'); }
   await shot(page, `stats-${T.replace(/ /g, '-')}`); await page.context().close();
 }

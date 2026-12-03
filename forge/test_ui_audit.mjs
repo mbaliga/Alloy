@@ -223,24 +223,24 @@ const face = (p) => p.textContent('#vf-name');
   const W = 390;
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'no sideways scroll');
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
-  for (const sel of ['header button, header select', '#dock button', '#tabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
+  for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '[data-mode=orbit]', '[data-gz=rotate]', '#tabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
-  const tabs = await page.$$eval('#tabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.trim())); assert.deepEqual(tabs, ['Layers', 'Params', 'Check', 'Loop', 'Inspect', 'More']);
-  assert.equal((await inView('#tabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
-  assert.equal(await page.$eval('#tabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '[data-mode=orbit]', '[data-gz=rotate]', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Design', 'Analysis', 'Loops']);
+  assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
+  assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
   // the dock sits above the tabs, above the prompt
-  const rects = await page.evaluate(() => ['#dock', '#promptbar', '#tabs'].map((s) => document.querySelector(s).getBoundingClientRect().top));
+  const rects = await page.evaluate(() => ['#dock', '#promptbar', '#ptabs'].map((s) => document.querySelector(s).getBoundingClientRect().top));
   assert.ok(rects[0] < rects[1] && rects[1] < rects[2], 'dock, prompt, tabs from top to bottom');
   await shot(page, 'phone_final');
   // Layers is a bottom sheet with no clipped rows
-  await page.tap('#tabs button[data-sec=layers]'); await page.waitForSelector('#left.show');
+  await page.tap('#pt-design'); await page.waitForSelector('#left.show');
   const sheet = await page.$eval('#left', (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, b: r.bottom }; }); assert.ok(sheet.l <= 1 && sheet.r >= W - 1, 'a full-width sheet');
   const rows = await page.$$eval('#left .row', (rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return { r: b.right, w: b.width, ra: [...r.querySelectorAll('.ra')].map((x) => { const q = x.getBoundingClientRect(); return [q.width, q.height, q.right]; }) }; }));
   assert.ok(rows.length >= 8); for (const r of rows) { assert.ok(r.r <= W + 0.5, 'row inside the sheet'); for (const [w, h, right] of r.ra) assert.ok(w >= 43.5 && h >= 43.5 && right <= W + 0.5, `row action ${w}x${h}`); }
   assert.ok(await page.$eval('#p-layers .row.feat .ra', (e) => getComputedStyle(e).opacity === '1'), 'on touch the row icons are always shown');
   await shot(page, 'phone_layers');
-  await page.tap('#tabs button[data-sec=layers]');
+  await page.tap('#pt-design');
   // header overflow and More
   await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'analyze', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');

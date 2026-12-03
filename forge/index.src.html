@@ -85,7 +85,6 @@ body.kbusy #kstate{color:var(--acc)}
  .sec{display:block}
  #left{left:16px;top:56px;width:292px;max-height:calc(100vh - 250px)}
  #inspsec{right:16px;top:56px;width:324px;max-height:calc(100vh - 250px)}
- #tabs{display:none!important}
 }
 .ptabs{display:flex;gap:11px;margin:0 0 10px 2px}
 .ptabs button{font-family:var(--mono);text-transform:uppercase;letter-spacing:.09em;font-size:10px;color:var(--faint);padding:2px 0}
@@ -310,7 +309,6 @@ body.light .row.sel{background:rgba(11,122,88,.12)}
 .ptabs button{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.05em;font-size:10px;color:var(--dim);padding:6px 7px;border-radius:10px}
 .ptabs button:hover{color:var(--ink)}.ptabs button.on{color:var(--acc);background:var(--glass2)}
 .ptabs button[hidden]{display:none}
-#tabs{display:none}
 #moremenu{min-width:210px}
 /* prompt bar */
 #ask{font-size:14px;resize:none;max-height:110px;line-height:1.4;overflow-y:auto}
@@ -329,7 +327,6 @@ dialog{background:rgba(16,22,26,.97)}
  #left{left:16px;top:64px;width:300px;max-height:calc(100vh - 290px)}
  #inspsec{right:16px;top:64px;width:324px;max-height:calc(100vh - 290px)}
  #inspsec.slim{max-height:none;padding:8px 14px}
- #tabs{display:none!important}
 }
 #inspsec.slim h3{margin:0}#inspsec.slim #insp .empty{padding:2px 0 0;font-size:11.5px}
 @media(max-width:899px){
@@ -362,10 +359,6 @@ dialog{background:rgba(16,22,26,.97)}
  #stats{right:10px;top:64px;bottom:auto}
  #legend{bottom:300px;left:10px}
  #pickbar{top:64px}#probe{top:100px}
- #tabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:10;justify-content:space-around;padding:4px 2px calc(4px + env(safe-area-inset-bottom));background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
- #tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1;min-width:0;min-height:50px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.04em;font-size:9px;color:var(--dim);padding:4px 0;border-radius:12px}
- #tabs button.on{color:var(--acc)}
- #tabs button[hidden]{display:none}
  #moremenu{position:fixed;right:8px;bottom:64px}
 }
 @media(max-width:899px) and (min-width:1px){body.hasbar .sec.show{max-height:50vh}}
@@ -647,7 +640,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 @media(max-width:899px){
  header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
  input,select,textarea{font-size:16px!important} /* below 16 px iOS Safari zooms the page when a field takes focus */
- #tabs{padding:4px calc(2px + var(--sar)) calc(4px + var(--sab)) calc(2px + var(--sal))}
  #bottom{bottom:calc(var(--tabs-h) + 6px);width:calc(100vw - 16px - var(--sal) - var(--sar))}
  .sec.show{bottom:var(--tabs-h);max-height:calc(var(--vh) * .54)}
  body.hasbar .sec.show{max-height:calc(var(--vh) * .5)}
@@ -655,15 +647,12 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  #hsec{top:calc(60px + var(--sat));right:calc(8px + var(--sar))}
  #stats{top:calc(64px + var(--sat));right:calc(62px + var(--sar))}
  /* the on-screen keyboard: lift the prompt above it, and give the tab bar up (it is behind the keyboard anyway) */
- body.kbd #tabs{display:none}
+ body.kbd #ptabs{display:none}
  body.kbd #bottom{bottom:calc(var(--kb) + 6px)}
  body.kbd .sec.show{bottom:var(--kb);max-height:calc(var(--vh) - var(--kb) - 80px)}
 }
 /* a phone on its side: the tab bar becomes a strip on the left, panels open beside it, the tools and prompt share one row */
 @media(max-width:899px) and (max-height:520px){
- #tabs{top:calc(60px + var(--sat));bottom:calc(8px + var(--sab));left:calc(6px + var(--sal));right:auto;width:52px;flex-direction:column;justify-content:center;gap:2px;padding:4px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
- #tabs button{flex:none;min-height:44px;padding:2px 0}
- #tabs button .lb{display:none}
  .sec.show{left:calc(64px + var(--sal));right:auto;top:calc(60px + var(--sat));bottom:calc(8px + var(--sab));width:min(380px,48vw);max-height:none;border-radius:20px;padding-bottom:12px}
  .sec.show::before{display:none}
  #bottom{left:calc(68px + var(--sal));right:calc(62px + var(--sar));transform:none;width:auto;bottom:calc(8px + var(--sab))}
@@ -719,7 +708,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
 </header>
 
-<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left">Design</button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: let the model iterate against the checks" aria-selected="false" aria-controls="left"><span class="pt-l">Loops</span></button></nav>
+<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span data-ic="box" data-ic-size="16"></span><span class="pt-l">Design</span><span class="pt-chev" data-ic="chevron-up" data-ic-size="14"></span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span data-ic="flask-conical" data-ic-size="16"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: let the model iterate against the checks" aria-selected="false" aria-controls="left"><span data-ic="repeat" data-ic-size="16"></span><span class="pt-l">Loops</span></button></nav>
 <!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
 <aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
   <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
@@ -744,10 +733,10 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
-  <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button></div>
+  <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-sec="insp" class="phone-only" data-ic="scan-search" data-ic-size="18" data-tip="Inspect" role="tab"></button><button id="n-more" class="phone-only" data-ic="ellipsis" data-ic-size="18" data-tip="More" aria-haspopup="true"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button></div>
   <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div>
 </section>
-<section class="sec glass" id="inspsec"><h3>Inspector</h3><div id="insp"></div></section>
+<section class="sec glass" id="inspsec"><div class="ptabs phone-only" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-sec="insp" class="on" data-ic="scan-search" data-ic-size="18" data-tip="Inspect" role="tab"></button></div><h3>Inspector</h3><div id="insp"></div></section>
 
 <div id="pickbar" class="glass" hidden></div>
 <div id="ctxmenu" class="glass" hidden></div>
@@ -792,8 +781,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <span class="brk" aria-hidden="true"></span>
   </div>
 </div>
-<nav id="tabs" aria-label="Panels"><button data-sec="layers" data-ic="layers-2" data-lbl="Layers"></button><button data-sec="params" data-ic="sliders-horizontal" data-lbl="Params"></button><button data-sec="check" data-ic="circle-check" data-lbl="Check"></button><button data-sec="loop" data-ic="repeat" data-lbl="Loop"></button><button data-sec="insp" data-ic="scan-search" data-lbl="Inspect"></button><button id="n-more" data-ic="ellipsis" data-lbl="More" aria-haspopup="true"></button></nav>
-<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="analyze" id="n-an"></button><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>
+<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>
 
 <dialog id="wizard"><h2>New enclosure</h2><div id="wbody"></div><div class="dact"><button class="btn ghost" id="wclose">Cancel</button><button class="btn" id="wgo">Generate</button></div></dialog>
 

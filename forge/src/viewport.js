@@ -10,7 +10,7 @@
 export function mountViewport({ $ }) {
   const root = document.documentElement;
   const set = (k, v) => root.style.setProperty(k, v);
-  const bottom = $('#bottom'), tabs = $('#tabs'), rail = $('#rail'), more = $('#rail-more'), railx = $('#railx'), sec = $('#secctl'), sbtn = $('#sec-btn');
+  const bottom = $('#bottom'), tabs = $('#ptabs'), rail = $('#rail'), more = $('#rail-more'), railx = $('#railx'), sec = $('#secctl'), sbtn = $('#sec-btn');
   const px = (n) => Math.round(n) + 'px';
   let kbForce = null; // tests (and nothing else) can pin the keyboard height: Chromium has no on-screen keyboard
   const sat = () => parseFloat(getComputedStyle(root).getPropertyValue('--sat')) || 0;

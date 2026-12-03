@@ -23,6 +23,7 @@ const srv = http.createServer((q, s) => {
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const openPane = async (page, pane) => { for (let i = 0; i < 2 && !(await page.$('#left.show')); i++) await page.tap('#pt-design'); await page.tap(`#left .ptabs [data-pane=${pane}]`); }; // the phone's panels live under the Design tab now
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
 const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
@@ -56,7 +57,7 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');
-  const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#tabs'), bottom: await rect(page, '#bottom') };
+  const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#ptabs'), bottom: await rect(page, '#bottom') };
   for (const [k, r] of Object.entries(R)) if (r) assert.ok(r.l >= -0.5 && r.r <= W + 0.5 && r.t >= -0.5 && r.b <= H + 0.5, `${T}: ${k} is on screen ${JSON.stringify(r)}`);
   for (const [a, b] of [['header', 'rail'], ['header', 'dock'], ['rail', 'dock'], ['rail', 'prompt'], ['dock', 'prompt'], ['dock', 'tabs'], ['prompt', 'tabs'], ['rail', 'tabs'], ['header', 'tabs']]) assert.ok(!overlap(R[a], R[b]), `${T}: ${a} and ${b} overlap ${JSON.stringify([R[a], R[b]])}`);
   // safe areas: below the notch, above the home indicator, inside the side insets
@@ -90,25 +91,24 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     await page.tap('#sec-btn');
   }
   // touch targets: the tab bar, the tool bar, the rail's own buttons
-  const small = await page.evaluate(() => [...document.querySelectorAll('#dock .ib, #dock .btn-add, #tabs button, #rail .itog, #rail .rbtn:not(.rsm), #undo, #redo, #gear, #hmore, #spark, #send')].filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.className, w: r.width, h: r.height }; }).filter((x) => x.w && x.h && (x.w < 36 || x.h < 36)));
+  const small = await page.evaluate(() => [...document.querySelectorAll('#dock .ib, #dock .btn-add, #ptabs button, #rail .itog, #rail .rbtn:not(.rsm), #undo, #redo, #gear, #hmore, #spark, #send')].filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.className, w: r.width, h: r.height }; }).filter((x) => x.w && x.h && (x.w < 36 || x.h < 36)));
   assert.deepEqual(small, [], T + ': touch targets are at least 36 px');
   // fields are 16 px on a phone (iOS Safari zooms the page below that)
   if (W < 900) {
     const tiny = await page.evaluate(() => [...document.querySelectorAll('input:not([type=range]):not([type=color]):not([type=checkbox]),select,textarea')].filter((e) => e.offsetParent !== null).map((e) => ({ id: e.id || e.className, f: parseFloat(getComputedStyle(e).fontSize) })).filter((x) => x.f < 16));
     assert.deepEqual(tiny, [], T + ': fields are at least 16 px');
-    await page.tap('#tabs [data-sec=params]'); await page.waitForSelector('#left.show');
+    await openPane(page, 'params'); await page.waitForSelector('#left.show');
     const tiny2 = await page.evaluate(() => [...document.querySelectorAll('#left input,#left select')].filter((e) => e.offsetParent !== null).map((e) => parseFloat(getComputedStyle(e).fontSize)).filter((f) => f < 16));
     assert.deepEqual(tiny2, [], T + ': fields in the sheet are 16 px');
     const sh = await rect(page, '#left'), pr = await rect(page, '#promptbar');
     assert.ok(sh.l >= -0.5 && sh.r <= W + 0.5 && sh.b <= H + 0.5 && sh.t >= inset[0], `${T}: the panel sheet is on screen ${JSON.stringify(sh)}`);
-    if (H > 520) assert.ok(sh.b <= (R.tabs ? R.tabs.t : H) + 1, T + ': the sheet stops at the tab bar');
-    else assert.ok(!overlap(sh, R.tabs), T + ': the sheet opens beside the tab strip');
+    assert.ok(sh.b <= (R.tabs ? R.tabs.t : H) + 1, T + ': the sheet stops at the tab bar'); // the page tab bar is at the bottom on every phone orientation now
     if (shots) await page.screenshot({ path: path.join(shots, `phone-${name.replace(/\W+/g, '_')}-sheet.png`) });
-    await page.tap('#tabs [data-sec=params]');
+    await page.tap('#pt-design'); // the selected Design tab closes its panels
     // the keyboard: the prompt rises above it and the tab bar gives way
     await page.evaluate(() => window.__af.viewport.setKeyboard(290));
     await page.waitForTimeout(150);
-    const kb = await rect(page, '#bottom'), kt = await rect(page, '#tabs');
+    const kb = await rect(page, '#bottom'), kt = await rect(page, '#ptabs');
     assert.ok(kb.b <= H - 290 + 0.5, `${T}: the prompt sits above a 290 px keyboard (${kb.b} <= ${H - 290})`); assert.equal(kt, null, T + ': the tab bar hides while typing');
     await page.evaluate(() => window.__af.viewport.setKeyboard(null));
   }

@@ -71,7 +71,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet }) {
   const cancelLp = () => { clearTimeout(lp); lp = 0; };
   addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
-    const el = e.target.closest && e.target.closest('.ib,.rbtn,.itog,.ptabs button,#tabs button,[data-tip]'); if (!el || !textOf(el)) return;
+    const el = e.target.closest && e.target.closest('.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]'); if (!el || !textOf(el)) return;
     lpTarget = el; lpXY = [e.clientX, e.clientY]; cancelLp();
     lp = setTimeout(() => {
       lp = 0; const r = el.getBoundingClientRect(); tip.textContent = textOf(el); tip.hidden = false;
