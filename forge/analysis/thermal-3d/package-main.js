@@ -639,7 +639,7 @@ async function runThermal3D(input, ctx) {
   warnings.push(...model.warnings);
   if (model.nCav && sim.cav) warnings.push(`Enclosed air: ${model.nCav.toLocaleString('en')} voxels with effective conductivity ${sim.cav.k.toFixed(3)} W/(m K) (Ra ${sim.cav.Ra.toExponential(1)}, Nu ${sim.cav.Nu.toFixed(2)}, radiation ${sim.cav.kRad.toFixed(3)}, gap ${(sim.cav.L * 1e3).toFixed(1)} mm).`);
   if (!sim.converged) warnings.push(`The solve did not fully converge (last outer change ${sim.lastChange_K.toExponential(1)} K); treat the numbers as approximate.`);
-  if (sim.tabs && sim.tabs.outside) warnings.push('A convection correlation was used outside its tabulated Rayleigh-number range; its coefficient is an extrapolation.');
+  if (sim.tabs && sim.tabs.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
   const hot = C(settings.mode === 'transient' ? sim.hist.peakK : sm.maxT);
   if (hot > 150) warnings.push(`The hottest point is ${hot.toFixed(0)} °C, above what the plastics and parts of a hand-held device tolerate.`);
   if (settings.mode === 'transient') {

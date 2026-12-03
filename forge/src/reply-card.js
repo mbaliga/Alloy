@@ -88,7 +88,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const others = [...strip.querySelectorAll('.chip')].filter((c) => c !== heat);
     if (heat) { heat.dataset.label = 'Heat'; heat.textContent = 'Heat'; }
     const smaller = chip('Make smaller', 'Redesign smaller, thin walls', () => send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' });
-    const point = chip('Point at a part', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' });
+    const point = chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' });
     const moreA = chip('More analyses', 'Pick an analysis', () => (more ? more() : null), { 'data-act': 'more' });
     const kids = [tag, heat, smaller, point, moreA].filter(Boolean);
     for (const c of others) c.dataset.label = c.textContent;
@@ -129,8 +129,8 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
     // a reply that says something failed must not be a dead end: it keeps a next step even though the NEXT row was dropped
     if (problem && !isUndone && !hasStrip) {
-      acts.push(chip('Say it differently', 'Rephrase in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
-      if (pickPart) acts.push(chip('Point at a part', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' }));
+      acts.push(chip('Rephrase', 'Rephrase in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
+      if (pickPart) acts.push(chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' }));
     }
     const row = acts.length ? h('div', { class: 'rc-acts' }, acts) : null;
     const moreSteps = [];

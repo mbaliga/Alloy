@@ -60,7 +60,7 @@ await importAsm(page, 'sensor-board-rev-b.step', stepA);
 let st = await page.evaluate(() => { const P = window.__af.S.project, a = Object.values(P.assets)[0]; return { features: P.features.length, tags: a.parts.map((p) => p.tag), name: P.name, orient: a.orient }; });
 assert.equal(st.features, 0, 'the board starts its own design: the starter box is gone');
 assert.deepEqual(st.tags, ['board', 'component', 'component', 'component']); assert.equal(st.name, 'sensor-board-rev-b');
-assert.match(await page.getAttribute('#ask', 'placeholder'), /Design an enclosure around this board/);
+assert.match(await page.getAttribute('#ask', 'placeholder'), /Design around this board/);
 assert.match(await page.textContent('#reply'), /Found the board, 3 parts that matter/);
 assert.ok(await page.isVisible('#design-enc'), 'the design controls are on top, not below a long list');
 await shot(page, 'demo-A1-imported');

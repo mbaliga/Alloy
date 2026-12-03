@@ -12,7 +12,7 @@ export const STARTER = {
   power_W: 1.5, // assumed typical load; the board is rated for about 1 to 2 W
   note: 'Outline and ports from the official drawing; heights, chip and power are assumed.',
   prompts: [
-    'Design a fitted compact enclosure with a honeycomb pattern and vents over the chip.',
+    'Design a fitted enclosure around this board: compact, honeycomb pattern, vents over the chip.',
     'Make a rugged enclosure with thick walls and a cell pattern.',
     'A thin enclosure, as small as it can be, with ports open.',
   ],

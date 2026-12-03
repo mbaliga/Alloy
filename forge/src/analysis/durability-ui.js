@@ -8,7 +8,7 @@ import { SEVERITIES, sortFlags, flagsToCsv, flagsToMarkdown } from './risk.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };
 const CONF_TEXT = {
-  low: 'Capped at low: the material data behind it are typical values (not measured) or estimates, or the result is experimental. A high flag with low confidence is shown but does not fail the design.',
+  low: 'Capped at low: material data are typical or estimated, or the result is experimental. A high flag with low confidence does not fail the design.',
   medium: 'Medium: an estimate model with handbook or datasheet data. Never higher while the result is an estimate.',
   high: 'High: a validated result with measured data.',
 };
@@ -55,7 +55,7 @@ export function mountDurability(env, api) {
   }
   function jointsSection() {
     const sec = h('div', { class: 'asec', id: 'joints-sec' }), js = S.project.joints || [];
-    const [ib, it] = tip('A joint is a bolt clamping parts: size, grade, torque or preload, friction and what it clamps. The joint analysis uses it for preload, creep and loosening.');
+    const [ib, it] = tip('A joint is a bolt clamping parts. The joint analysis uses it for preload, creep and loosening.');
     sec.append(h('div', { class: 'sub' }, 'Joints', ib), it);
     if (!js.length) sec.append(h('div', { class: 'hint', id: 'joints-none' }, 'No joints yet. Add one below.'));
     for (const j of js) {
@@ -105,7 +105,7 @@ export function mountDurability(env, api) {
       num(c.thickness_mm, (v) => upd((x) => { x.clamps[i].thickness_mm = v; }), `Layer ${i + 1} thickness mm`, { style: 'width:64px' }), h('span', { class: 'tag' }, 'mm'),
       h('button', { class: 'g', title: 'Remove this layer', disabled: j.clamps.length < 2, onclick: () => upd((x) => { x.clamps.splice(i, 1); }) }, '×'))));
     wrap.append(h('div', { class: 'xrow' }, h('button', { class: 'chip', onclick: () => upd((x) => { x.clamps.push({ body: bodies[0] || '', thickness_mm: 3 }); }) }, '+ body layer'), h('button', { class: 'chip', onclick: () => upd((x) => { x.clamps.push({ external: 'rail', material: 'steel-carbon', thickness_mm: 3 }); }) }, '+ outside part')));
-    const [ob, ot] = tip('Optional numbers. Carried mass: the total mass that rides on the joint (default: the bodies\' own mass, the electronics are not counted and that is flagged). Washer: outer diameter of a large washer under the head. Minimum clamp: the clamp load the joint must keep (default a quarter of the nominal preload, a placeholder). Embedding: your measured settling in µm (default: VDI guide values for metal interfaces).');
+    const [ob, ot] = tip('Carried mass defaults to the bodies\' own mass, electronics excluded. Minimum clamp defaults to a placeholder quarter of the preload.');
     wrap.append(h('div', { class: 'sub' }, 'Optional', ob), ot,
       fld('carried g', num(j.carried_mass_g, (v) => upd((x) => { if (v == null) delete x.carried_mass_g; else x.carried_mass_g = v; }), 'Carried mass in grams', { optional: true, style: 'width:80px' })),
       fld('washer Ø mm', num(j.washer && j.washer.od_mm, (v) => upd((x) => { if (v == null) delete x.washer; else x.washer = { od_mm: v }; }), 'Washer outer diameter mm', { optional: true, style: 'width:70px' })),
@@ -139,12 +139,12 @@ export function mountDurability(env, api) {
   function riskBlock(result, item) {
     const flags = (result && result.flags) || null; if (!flags) return null;
     const wrap = h('div', { class: 'arisk', id: 'risk-pane' });
-    const [ib, it] = tip('Each flag says what could fail, where, with what margin (capacity over demand: under 1 is high, under the life safety factor medium, under 10 low), how sure the tool is, and a suggested fix. High flags fail the scorecard unless their confidence is low (then they are advisory); an experimental result never decides. Confidence is capped by the quality of the material data: typical values cap it at low. Tap a pin in the viewport to see the same detail.');
+    const [ib, it] = tip('Each flag names what could fail, the margin, the confidence and a fix. High flags fail the scorecard unless confidence is low; experimental results never decide.');
     const counts = Object.fromEntries(SEVERITIES.map((s) => [s, flags.filter((f) => f.severity === s).length]));
     wrap.append(h('div', { class: 'sub' }, 'Risk', h('span', { class: 'tag', id: 'risk-counts', style: 'margin-left:8px' }, SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${counts[s]} ${s}`).join('  ')), ib), it);
     wrap.append(h('div', { class: 'chips' },
       h('button', { class: 'chip' + (st.pins ? ' on' : ''), id: 'risk-pins', onclick: () => { st.pins = !st.pins; api.rerender(); drawPins(); } }, st.pins ? 'pins on' : 'pins off'),
-      env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close this panel to see the pins on the model', onclick: () => env.closeSheet() }, 'view pins') : null,
+      env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close panel to see pins', onclick: () => env.closeSheet() }, 'view pins') : null,
       h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'export table (csv)'),
       h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'export table (md)')));
     for (const f of sortFlags(flags)) {

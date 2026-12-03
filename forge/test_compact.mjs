@@ -356,7 +356,7 @@ test('(b) bare lever phrases the reply recommends are a design re-run when a des
     const lp = localPlan(q, P), op = lp.ops.find((o) => o.op === 'design_enclosure');
     assert.ok(op, `"${q}": ${lp.say}`); assert.equal(op[field], v, q); assert.doesNotMatch(lp.say, /found nothing/);
   }
-  assert.match(localPlan('wall 1 mm', P).say, /raised the wall from 1 mm to 1\.2 mm/); assert.match(localPlan('thinner walls', P).say, /already 1\.2 mm/);
+  assert.match(localPlan('wall 1 mm', P).say, /[Rr]aised the wall from 1 mm to 1\.2 mm/); assert.match(localPlan('thinner walls', P).say, /already 1\.2 mm/);
   assert.equal(localPlan('0.1 mm clearance', starterProject('a1')).understood, false, 'with no enclosure there is nothing to re-run');
   const r = applyOps(P, localPlan('0.1 mm clearance', P).ops, { actor: 'user' }); assert.equal(+enc(r.project).clearance, 0.1); assert.equal(compactState(r.project).level, 2, 'the level is kept');
   assert.match(localPlan('0 mm clearance', P).say, /no room for print tolerance/);

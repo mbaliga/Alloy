@@ -284,7 +284,7 @@ export function mountAnalyze(env) {
       return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtValue(c.metric, m.value, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
-    const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers and notes'));
+    const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
@@ -370,13 +370,13 @@ export function mountAnalyze(env) {
     const selBody = S.selBody && bodies().includes(S.selBody) ? S.selBody : bodies()[0];
     if (selBody) {
       const { material } = materialOf(S.project, selBody);
-      sec.append(h('details', { class: 'xlog' }, h('summary', {}, `${material.name}: properties and sources`),
+      sec.append(h('details', { class: 'xlog' }, h('summary', {}, `${material.name} sources`),
         h('div', { class: 'facts' }, PROPS.map((p) => { const v = material.properties[p.k]; return h('div', { title: (v.sources || []).map((s) => (SOURCES[s] ? SOURCES[s].citation : s)).join('; ') + (v.note ? ' — ' + v.note : '') }, h('span', {}, p.label), v.value == null ? 'n/a' : `${toUi(p, v.value)} ${p.ui} · ${v.quality}${v.range ? ` (${toUi(p, v.range[0])} to ${toUi(p, v.range[1])})` : ''}`); })),
         h('div', { class: 'hint' }, material.notes || '')));
     }
     // custom materials
     for (const m of S.project.analysis.materials) sec.append(h('div', { class: 'row', 'data-material': m.id }, h('span', { class: 'ico' }, '◆'), h('span', { class: 'nm' }, m.name), h('span', { class: 'tag' }, 'yours'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_material', id: m.id }]) }, '✕')));
-    const form = h('details', { class: 'xlog' }, h('summary', {}, '+ add your own material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
+    const form = h('details', { class: 'xlog' }, h('summary', {}, '+ Material')), name = h('input', { placeholder: 'name', 'aria-label': 'Material name', id: 'mat-name' });
     const inputs = PROPS.map((p) => h('label', { class: 'matf' }, h('span', { class: 'lb' }, `${p.label}${p.ui ? ' · ' + p.ui : ''}`), h('input', { type: 'number', step: 'any', 'data-prop': p.k, placeholder: p.k })));
     const qsel = sel(QUALITIES.filter((q) => q !== 'n/a'), 'measured', () => {}, 'Quality of the values');
     form.append(name, h('div', { class: 'matgrid' }, inputs), h('div', { class: 'xrow' }, qsel, h('button', { class: 'chip', id: 'mat-add', onclick: () => {

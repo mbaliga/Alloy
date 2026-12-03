@@ -256,7 +256,7 @@ function renderTop() {
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
   const ask = $('#ask');
   if (ask) {
-    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board, or tap a part first…' : asm && enc ? 'Tap a part, then say what to change… or refine the case' : 'Tap a part, then say what to change…';
+    ask.dataset.base = asm && !enc ? 'Design around this board…' : asm && enc ? 'Tap a part, or refine…' : 'Tap a part, then say what…';
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -343,7 +343,7 @@ function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
   return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Quick heat estimate'), b('airflow', 'airflow', 'Airflow through the vents'),
     b('thermal3d', 'heat 3D', 'Wall and part temperatures; slower than Heat'), b('structural', 'strength', 'Screening drop check'),
-    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Iterate against the checks', onclick: refineInLoop }, 'refine in a loop'));
+    h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Iterate against the checks', onclick: refineInLoop }, 'Refine loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
 
@@ -581,7 +581,7 @@ function renderStats() {
     box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
       h('span', { title: 'Size in mm: width × depth × height' }, `${sz.map((v) => v.toFixed(1)).join(' × ')} mm`),
       h('span', {}, `${(b.volume / 1000 * dens).toFixed(1)} g`),
-      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Over the ${pv.join(' × ')} mm print volume` }, 'too big for the bed')));
+      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Over the ${pv.join(' × ')} mm print volume` }, 'too big for the print bed')));
   }
   if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;
@@ -980,7 +980,7 @@ async function doImport(file) {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure, or tap a part first…';
+  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
   say('Describe the enclosure you want, or tap one', chips);
 }

@@ -33,7 +33,7 @@ export function airflowPreflight({ bodies, project, settings = {}, gpu = false }
   if (need <= cap) return null;
   const capNeed = Math.ceil(Math.min(need, 1e5) * 1.15 / 5) * 5, mins = (x) => (x >= 90 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s');
   const text = capNeed <= 900
-    ? `Airflow would not run: the ${vi.minWidth.toFixed(1)} mm vents need voxels of ${hNeed.toFixed(2)} mm, about ${mins(need)} on this device, and the limit is ${Math.round(cap)} s (a coarser grid closes the slots and reports no flow). Allow ${mins(capNeed)} to run it properly.`
-    : `Airflow would not run: the ${vi.minWidth.toFixed(1)} mm vents need voxels of ${hNeed.toFixed(2)} mm, about ${mins(need)} on this device. Heat and Heat 3D give the temperatures and the vent flow.`;
+    ? `Airflow would not run: the ${vi.minWidth.toFixed(1)} mm vents need ${hNeed.toFixed(2)} mm voxels. That takes about ${mins(need)} here; the limit is ${Math.round(cap)} s. Allow ${mins(capNeed)}; a coarser grid would close the slots.`
+    : `Airflow would not run: the ${vi.minWidth.toFixed(1)} mm vents need ${hNeed.toFixed(2)} mm voxels. That takes about ${mins(need)} here. Heat and Heat 3D still give temperatures.`;
   return { cap, needSeconds: need, capNeed: capNeed <= 900 ? capNeed : null, hNeed, minWidth: vi.minWidth, text };
 }

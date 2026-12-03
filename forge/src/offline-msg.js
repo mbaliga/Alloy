@@ -28,7 +28,7 @@ const mb = (n) => Math.max(1, Math.round((n || 0) / 1e6)); // decimal MB, the fi
  */
 export function describeOffline(st) {
   const done = st.done || 0, total = st.total || 0;
-  const ONLINE_FIRST = 'The first visit has to be online. A browser may clear stored data on its own (Safari after about 7 days unused): press Check offline now to confirm every file is still here.';
+  const ONLINE_FIRST = 'The first visit has to be online. A browser may clear stored data (Safari after about 7 days); Check offline confirms every file is here.';
   switch (st.phase) {
     case 'native': return { icon: 'hard-drive', line: 'Works offline: built into this app', detail: 'The kernel, STEP reader and analyses are stored in the app.', tone: 'ok', save: false, check: false };
     case 'unsupported': return { icon: 'cloud-off', line: 'Offline: not available here', detail: st.protocol === 'file:' ? 'Opened from a file: browsers cannot keep it offline. Open Forge over https once, or install the app.' : st.secure === false ? 'This address is plain http. Browsers keep sites offline only over https or localhost. Everything else works while connected.' : 'This browser cannot keep files offline. Everything else works while connected.', tone: 'off', save: false, check: false };
@@ -45,7 +45,7 @@ export function describeOffline(st) {
 /** What the browser's storage promise means, in plain words (null when unknown). */
 export function describePersist(st) {
   if (st.persisted === true) return 'Kept: your browser has agreed not to clear it when space runs low.';
-  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return 'Not guaranteed: a browser may clear it (Safari after about 7 days). Check offline now finds gaps; Try again restores them.';
+  if (st.persisted === false && (st.phase === 'ready' || st.phase === 'incomplete')) return 'Not guaranteed: a browser may clear it (Safari after about 7 days). Check offline finds gaps; Try again restores them.';
   return null;
 }
 /** The result of "Check offline now", in plain words. */

@@ -28,7 +28,7 @@ export function mountExtensions(env) {
   // ───────── install flow
   async function consent(pkg, replaced) {
     const d = describeInstall(pkg.manifest), dlg = $('#extconsent'), body = $('#extc-body'); body.textContent = '';
-    const [tb, tt] = tip('Plugins read or edit your design through typed ops, like the AI does. Extensions bring their own engine or interface: a pane, an overlay, your GPU, a network host. A package can only do what it lists here; Forge checks every call.');
+    const [tb, tt] = tip('Plugins edit your design through typed ops, like the AI. A package can only do what it lists here; Forge checks every call.');
     body.append(
       h('div', { class: 'xhead' }, h('b', {}, pkg.manifest.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), tb),
       tt, h('div', { class: 'xsub' }, `${pkg.manifest.id} · v${pkg.manifest.version}${pkg.manifest.author ? ' · ' + pkg.manifest.author : ''}${replaced ? ' · replaces v' + replaced : ''}`),
@@ -68,11 +68,11 @@ export function mountExtensions(env) {
   // ───────── the Extensions dialog
   function renderList() {
     const box = $('#extbody'); if (!box) return; box.textContent = '';
-    const [ib, it] = tip('A package is a .alloyext file. Installing asks you first and shows every permission. Packages are stored in this browser only. Switching one off in a project keeps what it made; removing it never breaks a saved project.');
+    const [ib, it] = tip('A package is a .alloyext file; installing shows every permission first. Packages stay in this browser; removing one never breaks a saved project.');
     box.append(h('div', { class: 'sub' }, 'Install', ib), it);
     const file = h('input', { type: 'file', accept: '.alloyext,application/zip', hidden: true, id: 'extfile', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) f.arrayBuffer().then((b) => installBytes(new Uint8Array(b), f.name)); } });
     const url = h('input', { placeholder: 'https://…/package.alloyext', spellcheck: 'false', id: 'exturl', 'aria-label': 'Package address' });
-    const [ub, ut] = tip('Fetching a package from an address contacts that address once, from your browser. Nothing is sent but the request. Prefer a file you trust.');
+    const [ub, ut] = tip('Fetching contacts that address once, from your browser. Prefer a file you trust.');
     box.append(h('div', { class: 'xrow' }, file, h('button', { class: 'chip', id: 'extpick', onclick: () => file.click() }, 'choose file'),
       ...SAMPLES.map(([t, p]) => h('button', { class: 'chip', 'data-sample': p.split('/').pop(), onclick: () => installFromUrl(p) }, 'sample · ' + t))),
       h('div', { class: 'xrow' }, url, h('button', { class: 'chip', onclick: () => url.value.trim() && installFromUrl(url.value.trim()) }, 'fetch'), ub), ut);
@@ -87,7 +87,7 @@ export function mountExtensions(env) {
     for (const e of S.project.extensions || []) if (!registry.get(e.id)) box.append(h('div', { class: 'xpkg missing' }, h('div', { class: 'xhead' }, h('b', {}, e.name || e.id), h('span', { class: 'tier' }, 'needs install')), h('div', { class: 'xsub' }, `${e.id}${e.version ? ' · v' + e.version : ''} · used by this project, not installed. Its features are kept and skipped in builds.`)));
 
     const r = runner.get();
-    const [rb, rt] = tip('The Alloy Runner is an optional server you run yourself for heavy analysis. Packages that need it reach only this address, and Forge adds the token; packages never see it. The token stays in this browser.');
+    const [rb, rt] = tip('An optional server you run for heavy analysis. Packages reach only this address; they never see the token, which stays in this browser.');
     const ru = h('input', { value: r.url, placeholder: 'https://runner.example.org', spellcheck: 'false', id: 'runner-url', 'aria-label': 'Runner URL' });
     const rk = h('input', { value: r.token, type: 'password', autocomplete: 'off', spellcheck: 'false', id: 'runner-token', 'aria-label': 'Runner token' });
     const save = () => { const v = ru.value.trim(); if (v && !validRunnerUrl(v)) { say('✕ The runner address must be https (or http on localhost).'); return; } runner.set({ url: v.replace(/\/+$/, ''), token: rk.value.trim() }); say(v ? 'Runner saved.' : 'Runner cleared.'); blip(700); };
@@ -123,7 +123,7 @@ export function mountExtensions(env) {
 
   async function removePkg(pkg) {
     const id = pkg.manifest.id;
-    if (!await confirmDialog({ title: 'Remove package', confirmLabel: 'Remove', lose: [`"${pkg.manifest.name}" (${pkg.manifest.id}) from this browser`], note: `Projects that use it keep its features, marked "needs ${pkg.manifest.name}", and skip them in builds. Installing it again restores them.` })) return;
+    if (!await confirmDialog({ title: 'Remove package', confirmLabel: 'Remove', lose: [`"${pkg.manifest.name}" (${pkg.manifest.id}) from this browser`], note: `Projects keep its features, marked "needs ${pkg.manifest.name}", and skip them in builds. Installing again restores them.` })) return;
     host.stop(id); panes.drop(id); clearOverlaysOf(id); resolver.clear();
     await registry.remove(id);
     blip(300); say(`${pkg.manifest.name} removed. Projects that used it keep their features.`);
@@ -198,7 +198,7 @@ export function mountExtensions(env) {
     if (btn) { const n = all.filter((o) => layers.isOn(o.key)).length; const c = btn.querySelector('.cnt'); if (c) c.textContent = all.length ? `${n}/${all.length}` : ''; const tt = all.length ? `Overlays ${n}/${all.length} (O)` : 'Overlays (O)'; btn.title = tt; btn.setAttribute('aria-label', tt); btn.classList.toggle('on', lyDlg().open); }
     const dlg = lyDlg(); if (!dlg.open) return;
     const body = $('#layersbody'), ids = all.map((o) => o.key), top = body.scrollTop; body.textContent = '';
-    const [tb, tt] = tip('A layer is one thing an analysis or extension draws in the viewport. Switch it off to hide it, or lower its opacity to see the model through it. Solo shows only that layer; tap Solo again to bring the others back. The colour bar next to a name is the colour map for that layer: the numbers are in the readout below it. Your choices are remembered in this browser, not in the project, and they survive re-running an analysis.');
+    const [tb, tt] = tip('A layer is one thing an analysis draws in the viewport. Hide, fade or Solo it; choices stay in this browser.');
     const sw = (on, label, act) => h('button', { class: 'chip', type: 'button', 'data-act': act, 'aria-pressed': String(on), onclick: () => { ({ all: () => layers.showAll(ids), none: () => layers.hideAll(ids) })[act](); applyOverlays(); blip(on ? 700 : 360, 0.03); } }, label);
     body.append(h('div', { class: 'lyhead' }, sw(true, 'Show all', 'all'), sw(false, 'Hide all', 'none'), h('button', { class: 'chip', type: 'button', 'data-act': 'close', onclick: () => { dlg.close(); renderLayers(); } }, 'Close'), tb), tt);
     if (!all.length) { body.append(h('div', { class: 'lyempty' }, 'No overlay layers yet. Run an analysis, or switch on an extension that draws in the viewport, and its layers appear here.')); return; }

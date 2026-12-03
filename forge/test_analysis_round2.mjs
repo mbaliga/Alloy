@@ -23,7 +23,7 @@ test('airflow preflight (the UI) and the planner (the package) agree: the starte
   assert.deepEqual(ventWidths(input.project), AF.ventInfo(input));
   const pf = airflowPreflight({ bodies, project: input.project, settings: set }), t0 = Date.now(), r = await AF.runAirflow(withExt(input, 'xyz.mdhv.airflow', set), ctx());
   assert.ok(Date.now() - t0 < 3000, 'refused in a moment'); assert.ok(pf && pf.capNeed > 100, JSON.stringify(pf)); assert.equal(r.fix.settings.max_seconds, pf.capNeed, 'the same fix in the UI before the run and in the result');
-  assert.match(pf.text, /Airflow would not run: the 2\.4 mm vents need voxels of 1\.20 mm/); assert.match(r.invalid, /too coarse to see the vents/); assert.match(r.invalid, /Heat and Heat 3D give the temperatures and the vent flow/);
+  assert.match(pf.text, /Airflow would not run: the 2\.4 mm vents need 1\.20 mm voxels/); assert.match(r.invalid, /too coarse to see the vents/); assert.match(r.invalid, /Heat and Heat 3D give the temperatures and the vent flow/);
   assert.ok(!r.summary.some((x) => ['through_flow', 'dead_zone_fraction', 'max_speed'].includes(x.metric)), 'no normal-looking zero rows'); assert.deepEqual(r.fields, []);
   const plan = AF.autoPlan(input, { ...AF.parseSettings(set).settings, freeSpeed: 0 }, { natural: true, gpu: false, device: 'laptop' });
   assert.ok(plan.refuse && Math.abs(plan.secsNeed - pf.needSeconds) / plan.secsNeed < 1e-9, `${plan.secsNeed} against ${pf.needSeconds}`);

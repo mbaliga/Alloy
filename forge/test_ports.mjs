@@ -62,7 +62,7 @@ test('planner: "ports open" is satisfied by default and the reply names the open
   lp = localPlan('smallest rugged enclosure', P); assert.equal(lp.ops[0].wall, 1.2); assert.ok(!/\brugged\b[,)]/.test(lp.say.split('.')[0]), 'rugged is not listed as applied');
   assert.match(lp.say, /I ignored "rugged"/);
   lp = localPlan('rugged enclosure', P); assert.equal(lp.ops[0].wall, 3); assert.doesNotMatch(lp.say, /ignored/);
-  lp = localPlan('super compact with 1.0 mm walls', P); assert.equal(lp.ops[0].wall, 1.2); assert.match(lp.say, /raised the wall from 1 mm to 1\.2 mm/);
+  lp = localPlan('super compact with 1.0 mm walls', P); assert.equal(lp.ops[0].wall, 1.2); assert.match(lp.say, /[Rr]aised the wall from 1 mm to 1\.2 mm/);
   lp = localPlan('compact enclosure', P); assert.doesNotMatch(lp.say, /Ports open|ignored|raised/);
 });
 
@@ -70,7 +70,7 @@ test('"even smaller" at the floor names the levers by number: clearance 0.2 and 
   let P = design(starterProject('a1'), { compact: 2 }).project;
   const t = floorText(P);
   assert.match(t, /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
-  assert.match(t, /0\.2 mm of clearance/); assert.match(t, /1\.2 mm walls/); assert.match(t, /not of physics/);
+  assert.match(t, /0\.2 mm clearance/); assert.match(t, /1\.2 mm walls/); assert.match(t, /not a physical minimum/);
   assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /no room for print tolerance/); assert.doesNotMatch(t, /"0\.1 mm clearance" gives/, 'only the one measured lower figure is offered'); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
   assert.match(t, /below 1\.2 mm is raised to 1\.2 mm/);
   const lp = localPlan('even smaller', P); assert.match(lp.say, /"0 mm clearance"/);

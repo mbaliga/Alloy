@@ -228,7 +228,7 @@ body.kbusy #kstate{color:var(--acc)}
 .offline-acts{display:flex;gap:8px;flex-wrap:wrap}.orow{display:flex;flex-direction:column}.orow .l{display:flex;align-items:center}
 #offtoast{position:fixed;z-index:30;top:calc(64px + var(--sat,0px));right:calc(8px + var(--sar,0px));max-width:min(340px,calc(100vw - 16px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-radius:16px;font-size:12px}
 #offtoast[hidden]{display:none}#offtoast[data-mode=first]{pointer-events:none;z-index:12}#offtoast[data-mode=first] button{pointer-events:auto}
-@media(max-width:899px){#offtoast .chip,.orow .chip,#offpop button.mi{min-height:40px}}
+@media(max-width:899px){#offtoast .chip,.orow .chip,#offpop button.mi{min-height:40px;min-width:44px}}
 .pop{position:fixed;z-index:20;min-width:190px;padding:6px;display:flex;flex-direction:column;border-radius:16px}
 .pop[hidden]{display:none}
 .pop button.mi{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink);min-height:36px;font-size:13px;width:100%}

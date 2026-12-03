@@ -94,7 +94,9 @@ function kindOf(L) {
   if (/\b(?:error|message|msg|text|warn|warning|reason|why|summary|detail|body|note|hint|empty|help|desc|description|lede|intro)\s*:\s*$/.test(b)) return 'reply';
   return 'other';
 }
-const JS_FILES = ['main.js', 'labels.js', 'reply-card.js', 'next-steps.js', 'local-prompt.js', 'local-focus.js', 'compact.js', 'compact-words.js', 'compact-lever.js', 'offline.js', 'offline-msg.js', 'export-ui.js', 'keep-region-ui.js', 'parts-panel.js', 'pcb-ui.js', 'loop-pane.js', 'loop-canvas.js', 'loop-library.js', 'ux.js', 'ux2.js', 'confirm.js', 'layers-panel.js', 'selbar.js', 'starter.js', 'focus-open.js', 'focus-run.js', 'ask-focus.js', 'nokey.js', 'models-ui.js', 'assembly-design.js', 'describe.js', 'chrome.js', 'page-tabs.js', 'viewnav.js', 'part-words.js', 'part-overrides.js', 'port-ops.js', 'enclosure-stations.js', 'build-gate.js', 'checks.js', 'sampled-checks.js', 'shortcuts.js', 'toggles.js', 'ai.js', 'report-html.js', 'export-3mf.js', 'analysis/ui.js', 'analysis/verdict.js'];
+// every UI source file; not the op schema and loop prompts written for the model (model.js, design-loop.js), the style sheet, the icon set, the service worker, the extension API reference (docs for package authors) or the model catalogue
+const SKIP = new Set(['model.js', 'design-loop.js', 'icons.js', 'sw.js', 'ux-style.js', 'ext/api-spec.js', 'models-catalogue.js']);
+const JS_FILES = fs.readdirSync(path.join(root, 'src'), { recursive: true }).map(String).filter((f) => /\.js$/.test(f) && !/^(loop|occt)\//.test(f) && !SKIP.has(f));
 function scanJs(rel) {
   const file = 'src/' + rel; if (!fs.existsSync(path.join(root, file))) return;
   const src = fs.readFileSync(path.join(root, file), 'utf8');
@@ -145,7 +147,7 @@ async function scanDom() {
     for (const e of document.querySelectorAll('[title],[data-tip],[aria-label],[placeholder]')) for (const a of ['title', 'data-tip', 'aria-label', 'placeholder']) { const v = e.getAttribute(a); if (v && (a === 'title' && e.classList.contains('i') ? false : true)) out.push({ kind: e.classList.contains('i') ? 'skip' : 'tooltip', text: v, where: nm(e) + '[' + a + ']' }); }
     for (const e of document.querySelectorAll('.tip')) out.push({ kind: 'tip', text: e.textContent, where: nm(e) });
     for (const e of document.querySelectorAll('.i[title]')) out.push({ kind: 'tip', text: e.getAttribute('title'), where: nm(e) + '[title]' });
-    for (const e of document.querySelectorAll('button,summary,[role=tab],[role=switch],.chip')) { if (!vis(e) || e.closest('.tip,.chips.starter') || e.querySelector('div,p,h1,h2,h3,h4,small')) continue; const t = [...e.childNodes].filter((n) => n.nodeType === 3 || n.nodeType === 1 && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(n.tagName)).map((n) => n.textContent).join(' '); out.push({ kind: 'label', text: t, where: nm(e) }); }
+    /* menu entries (.mi), import options (.opt) and cards (.kcard) are names of things; their parts are judged separately */ for (const e of document.querySelectorAll('button,summary,[role=tab],[role=switch],.chip')) { if (!vis(e) || e.closest('.tip,.chips.starter') || e.matches('.mi,.opt,.kcard') || e.querySelector('div,p,h1,h2,h3,h4,small')) continue; const t = [...e.childNodes].filter((n) => n.nodeType === 3 || n.nodeType === 1 && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(n.tagName)).map((n) => n.textContent).join(' '); out.push({ kind: 'label', text: t, where: nm(e) }); }
     for (const e of document.querySelectorAll('.chips.starter .chip')) if (vis(e)) out.push({ kind: 'tooltip', text: e.textContent, where: 'starter chip' });
     const prose = 'p,.hint,.note,.fhint,.sub,.faint,.empty,.txt,.warn,.err,.msg,li,.lede,[role=status],[role=alert]';
     for (const e of document.querySelectorAll(prose)) { if (!vis(e) || e.closest('.tip') || e.querySelector(prose)) continue; out.push({ kind: e.closest('#reply') ? 'reply' : 'prose', text: e.textContent, where: nm(e) }); }
