@@ -291,9 +291,10 @@ async function prewarmHeat() {
 }
 async function openAnalysis(kind, { run = false } = {}) {
   const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
+  let switching = false; // only the transient "Switching on…" note is cleared afterwards: a reply (with its Undo and next steps) that started this analysis must stay
   try {
     if (!registry.get(ext)) {
-      say(`Switching on ${label}…`);
+      switching = true; say(`Switching on ${label}…`);
       const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); // our own files: a host that gates them behind a login cookie (a preview deployment) needs it
       if (!r.ok) throw new Error(`the server answered ${r.status}`);
       extHost.stop(ext); panes.drop(ext); resolver.clear();
@@ -301,7 +302,7 @@ async function openAnalysis(kind, { run = false } = {}) {
     }
     const m = registry.get(ext).manifest;
     if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ }
-    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); /* opening an analysis, from a chip or anywhere, switches to the ANALYSIS tab */ renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
+    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); /* opening an analysis, from a chip or anywhere, switches to the ANALYSIS tab */ renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); if (switching) say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
     else if (run && kernelNote(S)) say('✕ ' + kernelNote(S));
   } catch (e) { say('✕ ' + (isFetchFailure(e) ? NEEDS_FILE : String(e.message || e))); }
@@ -761,7 +762,7 @@ function showSheet(name) {
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
   const lf = $('#left'); view.setInset(mobile && showLeft && lf && pageOf(S.pane) === 'design' ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
-  document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
+  document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
 }
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -1074,7 +1075,7 @@ async function boot() {
   document.querySelectorAll('[data-gz]').forEach((b) => b.onclick = () => setGizmo(b.dataset.gz));
   $('#edges').onclick = (e) => { view.setEdges(e.currentTarget.checked); blip(620); };
   document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => setMode(b.dataset.mode));
-  document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.onclick = () => { const was = b.classList.contains('on'); showSheet(was ? 'none' : b.dataset.sec); blip(740); });
+  document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.onclick = () => { showSheet(b.dataset.sec); blip(740); }); // the phone's panel strip: Inspect (More has its own menu)
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
     chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };

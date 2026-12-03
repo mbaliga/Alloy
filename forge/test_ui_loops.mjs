@@ -31,7 +31,7 @@ async function open(vp, touch) {
   await page.evaluate(() => { window.__af.S.cfg = { provider: 'local', base: 'http://localhost:11434/v1', model: 'm', key: '' }; });
   return { ctx, page };
 }
-const openLoopPane = async (page) => { await page.evaluate(() => document.querySelector('[data-pane=loop], #tabs [data-sec=loop]')?.click()); await page.waitForSelector('#p-loop:not([hidden])'); };
+const openLoopPane = async (page) => { await page.evaluate(() => document.querySelector('[data-pane=loop], #pt-loops')?.click()); await page.waitForSelector('#p-loop:not([hidden])'); };
 const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
 
 {
@@ -95,7 +95,7 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
 }
 { // phone: the tables stack, nothing runs off the screen
   const { ctx, page } = await open({ width: 390, height: 844 }, true);
-  await page.evaluate(() => document.querySelector('#tabs [data-sec=loop]')?.click()); await page.waitForSelector('#p-loop:not([hidden])');
+  await page.evaluate(() => document.querySelector('#pt-loops')?.click()); await page.waitForSelector('#p-loop:not([hidden])');
   await page.tap('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]');
   const over = await page.evaluate(() => { const r = document.querySelector('#lv-lib').getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, sw: document.documentElement.scrollWidth }; });
   assert.ok(over.l >= 0 && over.r <= over.w + 1 && over.sw <= over.w + 1, 'the library fits the phone ' + JSON.stringify(over));

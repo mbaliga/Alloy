@@ -15,6 +15,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 const srv = http.createServer((q, s) => { const f = path.join(dist, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const openPane = async (page, pane) => { for (let i = 0; i < 2 && !(await page.$('#left.show')); i++) await page.tap('#pt-design'); await page.tap(`#left .ptabs [data-pane=${pane}]`); }; // the phone's panels live under the Design tab now
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
 const errors = [];
 const VPS = [['desktop', { width: 1440, height: 900 }, false], ['ipad', { width: 1024, height: 768 }, true], ['phone', { width: 390, height: 844 }, true]];
@@ -75,7 +76,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   // each panel tab, then the prompt panel with its focus row
   for (const pane of ['layers', 'params', 'check', 'loop', 'analyze']) {
     if (vp.width >= 900) await page.tap(`[data-pane=${pane}]`);
-    else if (pane === 'analyze') { await page.tap('#n-more'); await page.tap('#n-an'); } else await page.tap(`#tabs [data-sec=${pane}]`);
+    else if (pane === 'analyze') await page.tap('#t-an'); else if (pane === 'loop') await page.tap('#pt-loops'); else await openPane(page, pane);
     await page.waitForTimeout(150);
     small = await smallTargets(page); assert.deepEqual(small, [], `${T}, ${pane} pane: ${small.join(' | ')}`);
   }
@@ -129,7 +130,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.waitForSelector('#p-analyze #an-result', { state: 'attached', timeout: 150000 });
   assert.equal(await page.evaluate(() => window.__af.replyCard.queue.key), null, T + ': the queue is empty again');
   assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis', T + ': a run from a next-step chip opens the ANALYSIS tab (owner decision: Analysis has its own page; the viewport is one tap away on the DESIGN tab)');
-  await page.tap('#n-more'); await page.tap('#n-an'); await page.waitForSelector('#left.show #an-result'); // the person opens it when they want the numbers
+  await page.tap('#t-an'); await page.waitForSelector('#left.show #an-result'); // the person opens it when they want the numbers
   await shot(page, 'ux-3b-result');
   // plain words on the result
   const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
@@ -149,7 +150,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.evaluate(() => window.__af.replyCard.show('Heat result is ready.', null)); await page.waitForFunction(() => document.querySelector('#reply').classList.contains('mini'), null, { timeout: 5000 });
   await page.tap('#reply .txt'); assert.equal(await page.evaluate(() => document.querySelector('#reply').classList.contains('mini')), false, T + ': a tap brings it back');
   // layers in plain words
-  await page.tap('#tabs [data-sec=layers]'); await page.waitForTimeout(300);
+  await openPane(page, 'layers'); await page.waitForTimeout(300);
   const ly = await page.evaluate(() => document.querySelector('#p-layers').innerText);
   assert.ok(!/IN:REAR|\bREF\b/.test(ly), T + ': no IN:REAR or bare REF in Layers: ' + ly.slice(0, 300));
   assert.match(ly, /Not printed/i); assert.match(ly, /Board parts \(room around each\)/i); assert.match(ly, /fits in from the rear/i);
@@ -247,7 +248,7 @@ for (const [name, vp, touch] of R2) {
   }
   await page.evaluate(() => document.querySelector('#pclose').click());
   // (4) Layers in plain words, names whole
-  if (vp.width >= 900) await click('.ptabs [data-pane=layers]'); else await click('#tabs [data-sec=layers]');
+  if (vp.width >= 900) await click('.ptabs [data-pane=layers]'); else { await openPane(page, 'layers'); }
   await page.waitForTimeout(300);
   const L = await page.evaluate(() => { const p = document.querySelector('#p-layers'); const nm = [...p.querySelectorAll('.nm')].filter((e) => e.offsetParent); return { text: p.innerText, clipped: nm.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent), notPrinted: [...p.querySelectorAll('.tag.ref')].filter((e) => /not printed|reference/i.test(e.textContent)).map((e) => e.textContent) }; });
   assert.doesNotMatch(L.text, /untagged only|kept clear|keep original|board heat, W|space around parts, mm|\borient\b|reference \(not printed\)/i, T + ': plain words in Layers: ' + L.text.replace(/\n/g, ' | ').slice(0, 400));
@@ -256,7 +257,7 @@ for (const [name, vp, touch] of R2) {
   assert.match(L.text, /Space around parts \(mm\)/i); assert.match(L.text, /Board heat \(W\)/i); assert.match(L.text, /Turn the board/i);
   if (vp.width < 900) await page.tap('#left .sheet-close');
   // (5) Analyze: the sentence and the improving action first, the settings behind a disclosure
-  if (vp.width >= 900) await click('#ptabs [data-pane=analyze]'); else { await click('#n-more'); await click('#n-an'); }
+  await click('#t-an');
   await page.waitForSelector('#p-analyze #an-result');
   const A = await page.evaluate(() => { const p = document.querySelector('#p-analyze'), pos = (s) => { const e = p.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return { verdict: pos('#an-verdict'), improve: pos('#an-improve'), more: pos('#an-more'), open: p.querySelector('#an-more').open, scroll: p.scrollHeight, view: p.clientHeight, summary: p.querySelector('#an-more > summary').textContent, tips: p.querySelector('.asec > .sub').querySelectorAll('.i').length }; });
   assert.ok(A.verdict !== null && A.improve !== null && A.verdict < A.improve && A.improve < A.more, T + ': sentence, then what to do, then Settings ' + JSON.stringify(A));

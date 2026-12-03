@@ -152,7 +152,7 @@ export function mountChrome(env) {
   // ── phone: More menu
   const more = $('#moremenu'), nm = $('#n-more');
   const mi = (btn, icon, text) => { btn.textContent = ''; btn.insertAdjacentHTML('afterbegin', iconSvg(icon, 18)); btn.append(text); };
-  mi($('#n-an'), 'flask-conical', 'Analyze'); mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels');
+  mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels');
   nm.onclick = (e) => { e.stopPropagation(); togglePop(more, nm, 'above'); blip(740); };
   $('#n-kernel').onclick = () => { closePops(); openKernel(); };
   $('#n-labels').onclick = () => { store.set('labels', document.body.classList.contains('labels') ? '0' : '1'); applyLabels(); closePops(); };

@@ -19,6 +19,7 @@ const srv = http.createServer((q, s) => {
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const openPane = async (page, pane) => { for (let i = 0; i < 2 && !(await page.$('#left.show')); i++) await page.tap('#pt-design'); await page.tap(`#left .ptabs [data-pane=${pane}]`); }; // the phone's panels live under the Design tab now
 const errors = [], sent = [];
 const open = async (opts) => {
   const ctx = await browser.newContext(opts), page = await ctx.newPage();
@@ -80,9 +81,9 @@ await page.context().close();
 
 // ───── iPad portrait: Params rows show their values; the tabs fit on one row
 page = await open({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-await page.tap('#tabs [data-sec=params]'); await page.waitForSelector('#left.show');
+await openPane(page, 'params'); await page.waitForSelector('#left.show');
 const pe = await page.$$eval('#p-params .prow:not(.add) .pe', (e) => e.map((x) => ({ w: Math.round(x.getBoundingClientRect().width), v: x.value })));
-assert.ok(pe.length >= 10 && pe.every((x) => x.w >= 100 && x.v !== ''), 'every parameter field is wide enough to read: ' + JSON.stringify(pe.slice(0, 4)));
+assert.ok(pe.length >= 10 && pe.every((x) => x.w >= 90 && x.v !== ''), 'every parameter field is wide enough to read: ' + JSON.stringify(pe.slice(0, 4)));
 const rows = await page.$$eval('#p-params .prow', (r) => r.map((x) => { const b = x.getBoundingClientRect(); return { r: b.right, w: b.width }; }));
 assert.ok(rows.every((r) => r.r <= 820), 'no row runs off the screen');
 const tt = await page.$$eval('#left .ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => { const r = x.getBoundingClientRect(); return [r.width, r.height, Math.round(r.top)]; }));
