@@ -72,7 +72,7 @@ test('"even smaller" at the floor names the levers by number: clearance 0.2 and 
   assert.match(t, /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
   assert.match(t, /0\.2 mm clearance/); assert.match(t, /1\.2 mm walls/); assert.match(t, /not a physical minimum/);
   assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /no room for print tolerance/); assert.doesNotMatch(t, /"0\.1 mm clearance" gives/, 'only the one measured lower figure is offered'); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
-  assert.match(t, /below 1\.2 mm is raised to 1\.2 mm/);
+  assert.match(t, /below 1\.2 mm (is|are) raised to 1\.2 mm/);
   const lp = localPlan('even smaller', P); assert.match(lp.say, /"0 mm clearance"/);
 });
 
