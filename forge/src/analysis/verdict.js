@@ -13,6 +13,8 @@ export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); cons
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
 const deg = (v) => `${Math.round(v)} °C`;
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
+// Stated uncertainty of each heat model, in K: Heat is a lumped estimate, Heat 3D follows the real walls.
+export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
 const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[id] : d);
 
 /** The assumed board power, when the heat on the board was a guess (conditions.heat[].assumed). */
@@ -39,24 +41,31 @@ function heatVerdict(kind, { result: r, setup, limits, other }) {
     return h2 === null || other.result.invalid ? null : { hot2: h2, out2: u2 };
   })() : null;
   const hotUse = pair ? Math.max(hot, pair.hot2) : hot, outUse = pair && pair.out2 !== null ? (out !== null ? Math.max(out, pair.out2) : pair.out2) : out;
-  const hotOver = hotUse > hotLim, outOver = outUse !== null && outUse > outLim;
+  // The model's own stated uncertainty (K): a value inside it of a limit is never a pass and never a fail, it is "close to the limit".
+  const unc = pair || !est ? HEAT3D_UNCERTAINTY_K : HEAT_UNCERTAINTY_K;
+  const state = (v, L) => (v === null ? 'ok' : v > L + unc ? 'over' : v >= L - unc ? 'close' : 'ok');
+  const hotS = state(hotUse, hotLim), outS = state(outUse, outLim), hotOver = hotS === 'over', outOver = outS === 'over';
+  const num = (v) => String(+v.toFixed(2));
   const parts = [`${pair ? 'The hottest part' : subject} reaches about ${deg(hotUse)} (limit ${deg(hotLim)})`];
   if (outUse !== null) parts.push(`the outside about ${deg(outUse)} (touch limit ${deg(outLim)})`);
   let text, level;
-  if (!hotOver && !outOver) { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
-  else if (hotOver && outOver) { text = `${parts.join(' and ')}: too hot inside and too hot to touch. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
+  if (hotOver && outOver) { text = `${parts.join(' and ')}: too hot inside and too hot to touch. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
   else if (hotOver) { text = `${parts.join(' and ')}: the part is too hot. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
-  else { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
+  else if (outOver) { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
+  else if (hotS === 'close' || outS === 'close') {
+    const bits = [hotS === 'close' ? `the part ${num(hotUse)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(outUse)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
+    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
+  } else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
   text += assumedText(assumed);
   if (pair) {
     const mine = [hot, out], theirs = [pair.hot2, pair.out2], [h1, o1, h3, o3] = est ? [hot, out, pair.hot2, pair.out2] : [pair.hot2, pair.out2, hot, out];
     const dHot = Math.abs(hot - pair.hot2), dOut = out !== null && pair.out2 !== null ? Math.abs(out - pair.out2) : 0, gap = Math.max(dHot, dOut);
     void mine; void theirs;
-    if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K on this design, so this reading is firmer than either alone.`);
+    if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K on this design, so this reading is firmer than either alone. Heat 3D is more detailed; Heat is a quick estimate.`);
     else {
       const both = (a, b) => (a !== null && b !== null ? `${deg(a)} against ${deg(b)}` : null);
       const what = [dHot > 5 ? `the hottest part ${both(h1, h3)}` : null, dOut > 5 ? `the outside ${both(o1, o3)}` : null].filter(Boolean).join(' and ');
-      notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K on this design (Heat first: ${what}). One verdict is given and it uses the higher reading, so it is not too optimistic. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
+      notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K on this design (Heat first: ${what}). One verdict is given and it uses the higher reading, so it is not too optimistic. Heat 3D is more detailed; Heat is a quick estimate. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
     }
   }
   return { level, headline: text, text: text + (notes.length ? ' ' + notes.join(' ') : ''), notes, assumed };
