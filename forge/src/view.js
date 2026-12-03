@@ -509,7 +509,7 @@ export function createView(el, cb) {
         if (sec) { const k = { x: 0, y: 1, z: 2 }[sec.axis]; setSection(sec.axis, bounds.min.getComponent(k) + (sec.frac ?? 0.5) * s.getComponent(k)); } else setSection(null);
         const d = new THREE.Vector3(...(VIEW_DIRS[sp.view] || VIEW_DIRS.iso)).normalize();
         persp.up.set(0, 0, 1); persp.position.copy(c).addScaledVector(d, dist); persp.lookAt(c); persp.updateMatrixWorld(); fogFor(dist);
-        renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
+        secPlane.visible = false; renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
       }
     } finally {
       capCaseOnly = false; gHelper.visible = prev.gz; grid.visible = prev.grid; volGroup.visible = prev.vol; markGroup.visible = prev.mark;

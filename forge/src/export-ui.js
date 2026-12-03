@@ -14,7 +14,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 export function renderViews(view, S, { width = 640, height = 480, type = 'image/jpeg', quality = 0.85, theme = 'light', views = [['iso', 'Iso'], ['top', 'Top'], ['front', 'Side']], section = null } = {}) {
   const hasCase = Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly' && (a.parts || []).some((p) => p.tag === 'case'));
   const specs = views.map(([v]) => ({ view: v }));
-  if (section) specs.push({ view: section.view || 'iso', section: { axis: section.axis || 'y', frac: section.frac ?? 0.5 } });
+  if (section) specs.push({ view: section.view || 'back', section: { axis: section.axis || 'y', frac: section.frac ?? 0.5 } });
   const srcs = view.capture(specs, { width, height, type, quality, theme, ghost: hasCase ? 'case' : 'none' });
   const labels = views.map(([, l]) => l); if (section) labels.push(section.label || 'Section');
   return { images: srcs.map((src, i) => ({ id: specs[i].view + (specs[i].section ? '-section' : ''), label: labels[i], src })), ghost: hasCase };

@@ -69,6 +69,11 @@ await page.waitForFunction(() => window.__af.analyze.state.result, null, { timeo
 const ran = await page.evaluate(() => { const r = window.__af.analyze.state.result; return r ? { validity: r.validity, n: r.summary.length, invalid: r.invalid || null } : null; });
 assert.ok(ran && !ran.invalid && ran.n > 0, 'the heat estimate ran: ' + JSON.stringify(ran));
 
+// the design loop's pictures: iso, top, side and a mid section, JPEG about 512 px, the live view untouched afterwards
+const li = await page.evaluate(async () => { const A = window.__af, before = A.S.result, im = await A.loopImages(A.S.result); return { n: im.length, labels: im.map((i) => i.label), jpeg: im.every((i) => i.src.startsWith('data:image/jpeg;base64,') && i.src.length > 3000), same: A.S.result === before }; });
+if (process.env.SHOTS) { const im = await page.evaluate(async () => (await window.__af.loopImages(window.__af.S.result)).map((i) => i.src)); fs.mkdirSync(process.env.SHOTS, { recursive: true }); im.forEach((d, i) => fs.writeFileSync(path.join(process.env.SHOTS, `loop${i}.jpg`), Buffer.from(d.split(',')[1], 'base64'))); }
+assert.deepEqual(li.labels, ['Iso', 'Top', 'Side', 'Mid section']); assert.ok(li.jpeg && li.same, JSON.stringify(li));
+
 // Report
 const r = await exportItem('Report (.html)');
 assert.match(r.name, /_report\.html$/);
