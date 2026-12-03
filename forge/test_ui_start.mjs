@@ -31,6 +31,19 @@ async function visit(vp, touch, full) {
     for (const [id, lum] of c) assert.ok(theme === 'dark' ? lum > 150 : lum < 100, `${T} ${theme}: the text in ${id} is readable (luma ${lum.toFixed(0)})`);
   }
   await page.evaluate(() => document.body.classList.remove('light'));
+  // the theme button sends a ripple through the screen: a view transition runs, a ring travels, and the theme has changed when it ends
+  const rip = await page.evaluate(async () => {
+    const seen = { vt: 0, ring: 0 }, orig = document.startViewTransition ? document.startViewTransition.bind(document) : null;
+    if (orig) document.startViewTransition = (cb) => { seen.vt++; return orig(cb); };
+    const mo = new MutationObserver(() => { if (document.querySelector('.theme-ring')) seen.ring++; }); mo.observe(document.body, { childList: true });
+    const before = window.__af.S.theme; document.querySelector('#theme').click();
+    await new Promise((r) => setTimeout(r, 1500)); mo.disconnect();
+    const after = window.__af.S.theme; document.querySelector('#theme').click(); await new Promise((r) => setTimeout(r, 1500));
+    return { ...seen, before, after, back: window.__af.S.theme, has: !!orig, left: document.querySelectorAll('.theme-ring').length };
+  });
+  assert.notEqual(rip.after, rip.before, T + ': the theme changed'); assert.equal(rip.back, rip.before, T + ': and back');
+  if (rip.has) { assert.ok(rip.vt >= 1, T + ': a view transition ran'); assert.ok(rip.ring >= 1, T + ': the ring travelled'); }
+  assert.equal(rip.left, 0, T + ': nothing is left behind');
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');

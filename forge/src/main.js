@@ -1,3 +1,4 @@
+import { rippleTheme, originOf } from './theme-ripple.js';
 import Module from 'manifold-3d';
 import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
 import { makeScope, checkSyntax } from './expr.js';
@@ -1008,7 +1009,7 @@ async function boot() {
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
   $('#s-provider').addEventListener('change', () => { keyLabel(); if (!$('#s-model').dataset.touched) $('#s-model').value = PROVIDERS[$('#s-provider').value].model; });
-  $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
+  $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
   $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
