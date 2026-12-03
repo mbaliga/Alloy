@@ -93,6 +93,7 @@ body.kbd #bottom{bottom:calc(var(--kb) + 6px)}
  #statusbar{flex:none;margin-left:0}
  #statusbar #sb-more,#statusbar #layers-btn{display:inline-flex;width:48px;justify-content:center;padding:0}
  #statusbar #layers-btn::after{display:none}
+ #statusbar #layers-btn{order:-1}
  #sbitems{display:none}
  #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(8px + var(--sar));bottom:calc(var(--tabs-h) + 8px);width:min(340px,calc(100vw - 16px));height:auto;padding:8px;border-radius:18px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
  #sbitems.open .sbi,#sbitems.open .itog{flex-direction:column;justify-content:center;gap:4px;height:56px;min-height:44px;padding:4px 2px;border-radius:12px;background:var(--glass2)}
