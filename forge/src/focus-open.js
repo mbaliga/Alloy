@@ -56,6 +56,13 @@ export function nearestOpening(project, pt, face, within = NEAR_OPENING_MM) {
   return best;
 }
 
+/** Every opening within `within` mm of the point, best first (an opening on the pointed face wins a near tie), each with its distance. */
+export function nearestOpenings(project, pt, face, within = NEAR_OPENING_MM) {
+  if (!Array.isArray(pt)) return [];
+  return openingsOf(project).map((o) => { const d = distToBox(pt, o.box); return { ...o, dist: r2(d), score: d - (face && o.dir === face ? 1.5 : 0) }; })
+    .filter((o) => o.dist <= within).sort((a, b) => a.score - b.score).map(({ score, ...o }) => o);
+}
+
 /** The boxes a click is tested against: the opening, trimmed so it reaches only 0.5 mm beyond the outside of the wall (not the 3 mm the cutter uses). */
 export function openingPickBoxes(project) {
   const P = project, out = [], os = openingsOf(P);

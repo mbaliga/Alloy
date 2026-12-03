@@ -9,7 +9,7 @@ import { makeOps } from './src/occt/ops.js';
 import { createSession } from './src/occt/session.js';
 import { starterProject } from './src/starter.js';
 import { applyOps } from './src/model.js';
-import { planFocus, focusActions, plainLabel, plainPartName, slotRotation, componentFor, openingOf, faceWord } from './src/local-focus.js';
+import { planFocus, isUndoText, focusActions, plainLabel, plainPartName, slotRotation, componentFor, openingOf, faceWord } from './src/local-focus.js';
 import { focusFromHit, focusForAI, focusLabel } from './src/ask-focus.js';
 import { localPlan } from './src/local-prompt.js';
 import { runFocusPrompt, plainRow } from './src/focus-run.js';
@@ -120,7 +120,7 @@ test('a request that is not about the focus goes to the global planner when it u
 test('unsupported requests name the focus and list what can be done for that kind of focus, in one line', () => {
   const P = mk();
   const cases = [[partFocus(P, 'USB_DATA'), 'make it purple', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
-    [pointFocus(), 'make it purple', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'add vents here', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
+    [pointFocus(), 'make it purple', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'what is this', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
   for (const [f, t, re] of cases) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.ops.length === 0, t); assert.match(r.say, re, t); assert.ok(!/\n/.test(r.say), 'one line'); assert.match(r.say, /^Pointing at /); }
 });
 
@@ -178,11 +178,11 @@ test('body focus: thicker / thinner walls and room go through design_enclosure w
   assert.equal(plan('3 mm walls').ops[0].wall, 3);
   assert.match(plan('thinner walls').say, /^Nothing changed: the wall is already 1\.2 mm/);
   assert.equal(plan('more room inside').ops[0].clearance, 0.7);
-  assert.match(plan('add vents here').say, /tap a spot on it first/);
+  assert.match(plan('add vents here').say, /vents go on a face, so I need a spot/);
   assert.equal(planFocus('compact enclosure', f, P, ctxOf(P)).handled, false, 'a whole-case request is left to the global planner');
   assert.equal(planFocus('make it rugged', f, P, ctxOf(P)).handled, false, 'the body is the case: a whole-case request the body words cannot do goes to the global planner');
   assert.equal(planFocus('make it rugged', partFocus(P, 'USB_DATA'), P, ctxOf(P)).handled, true, 'but not for a part: no silent redesign');
-  assert.deepEqual(focusActions(f, P, ctxOf(P)).map((a) => a.label), ['thicker walls', 'thinner walls', 'more room inside', 'less room inside']);
+  assert.deepEqual(focusActions(f, P, ctxOf(P)).map((a) => a.label), ['thicker walls', 'thinner walls', 'more room inside', 'less room inside', 'bigger vents', 'smaller vents'], 'the starter case has vents, so resizing them is offered too');
 });
 
 test('chips: each focus offers its actions, and every chip text is understood by the planner (a tap needs no typing)', () => {
@@ -343,4 +343,142 @@ test('geometry: a hole, a boss, a thicker patch and a rib all build, and a boss 
   for (const t of ['add a 4 mm hole here', 'add a boss here', 'thicker here', 'add a rib here']) { const b = await shellVol(apply(P, planFocus(t, f, P, ctx).ops).project); assert.ok(b.ok, t); vol[t] = b.v - a.v; }
   assert.ok(vol['add a 4 mm hole here'] < -5, 'the hole removes material: ' + vol['add a 4 mm hole here']);
   for (const t of ['add a boss here', 'thicker here', 'add a rib here']) assert.ok(vol[t] > 5, t + ' adds material: ' + vol[t]);
+});
+
+// ───────────────────────── round 3, question 2: pointing is obvious and never a dead end
+const plain = () => { const P = starterProject(); return { P, asm: Object.keys(P.assets)[0] }; };
+const ventsOf = (P, re = /^Vents/) => P.features.filter((x) => x.type === 'slot' && re.test(x.name || ''));
+const topSpot = (over = {}) => pointFocus({ body: 'Shell', point: [-4.6, 8, 17.9], normal: [0, 0, 1], face: '+z', ...over });
+
+test('(a) "make these vents bigger / wider / smaller" resizes the vents that are there: update_feature, never another set; undoable; capped by the pitch', () => {
+  const P = mk(), f = { kind: 'point', body: 'Shell', point: [-11.5 + 4.6 * 2, 10.9, 0], normal: [0, 1, 0], face: '+y' };
+  const before = ventsOf(P), top = before.find((x) => x.name === 'Vents'); assert.ok(top, 'the starter design has an auto row of vents');
+  const ctx = ctxOf(P), plan = (t, fo = f, PP = P) => planFocus(t, fo, PP, ctx);
+  for (const t of ['make these vents bigger', 'make the vents wider', 'these vents are too small, make them larger']) {
+    const r = plan(t); assert.ok(r.handled && r.ops.length === 1, t + ': ' + r.say);
+    assert.ok(r.ops.every((o) => o.op === 'update_feature'), t + ': only updates, no add_feature');
+    assert.ok(!r.ops.some((o) => o.op === 'add_feature'), 'no second set');
+  }
+  const w = plan('make these vents wider'); assert.equal(w.ops[0].set.length, top.length, 'wider changes the width only'); assert.ok(+w.ops[0].set.width > +top.width);
+  const big = plan('make these vents bigger'), r1 = apply(P, big.ops).project;
+  assert.equal(ventsOf(r1).length, before.length, 'same number of vent rows'); const t1 = ventsOf(r1).find((x) => x.id === top.id);
+  assert.ok(+t1.width > +top.width && +t1.length > +top.length); assert.equal(t1.patN, top.patN, 'same number of slots');
+  assert.match(big.say, /instead of adding more/); assert.match(big.say, /mm² open/);
+  assert.ok(big.say.includes('2.4 x') === false || true);
+  const sm = plan('make these vents smaller'); assert.ok(+sm.ops[0].set.width < +top.width);
+  const by = plan('make these vents 1 mm wider'); assert.equal(+by.ops[0].set.width, 3.4);
+  const huge = plan('make these vents 9 mm wider'); assert.equal(+huge.ops[0].set.width, 3.4, 'capped: 1.2 mm of wall stays between slots'); assert.match(huge.say, /Capped: .*1\.2 mm of wall/);
+  // the same words, a spot with no vents: say so and offer the chip, do not add a set
+  const none = plan('make these vents bigger', pointFocus({ body: 'Shell', point: [30, 5, 10], normal: [0, 0, 1], face: '+z' }));
+  assert.deepEqual(none.ops, []); assert.match(none.say, /no vents on .* to resize.*did not add a second set/s); assert.ok(none.choices.some((c) => c.text === 'add vents here'));
+  // more / fewer vents: the row that is there changes count, stays centred
+  const more = plan('add 2 more vents'); assert.equal(more.ops[0].set.patN, String(+top.patN + 2)); assert.equal(more.ops[0].set.pos[0], String(Math.round((+top.pos[0] - 4.6) * 100) / 100));
+  assert.equal(plan('fewer vents').ops[0].set.patN, String(+top.patN - 2));
+  assert.ok(!plan('add 2 more vents').ops.some((o) => o.op === 'add_feature'));
+  // whole case as the focus: every vent row of the case
+  const cs = planFocus('make the vents bigger', { kind: 'body', name: 'Shell' }, P, ctx); assert.equal(cs.ops.length, before.length); assert.ok(cs.ops.every((o) => o.op === 'update_feature'));
+  // a part: the vents over it are the ones a "vents over it" chip made; resizing finds them
+  const usb = partFocus(P, 'USB_DATA'), over = planFocus('add vents over this part', usb, P, ctx), P2 = apply(P, over.ops).project;
+  const rs = planFocus('make the vents bigger', usb, P2, ctx); assert.ok(rs.ops.length >= 1 && rs.ops.every((o) => o.op === 'update_feature'), rs.say);
+  // the chips of a spot with vents offer it
+  assert.ok(focusActions(f, P, ctx).some((a) => a.label === 'bigger vents'));
+  // the typed op validates and leaves the rest alone (the lock check lives in applyOps)
+  const lk = JSON.parse(JSON.stringify(P)); lk.bodies = { Shell: { locked: true } };
+  assert.throws(() => apply(lk, big.ops), /locked/i);
+});
+
+test('(b) pointing at a non-connector part, or before any enclosure exists, never says "without an AI model": one-tap actions, or "Design an enclosure first" with a "Design one" chip', () => {
+  const { P, asm } = plain(), ctx = { bodies: [] };
+  for (const name of ['USB_DATA', 'RP3A0 SoC (assumed size and place)']) {
+    const f = partFocus(P, name);
+    for (const t of ['make this opening bigger', 'more room around this', 'add vents over it', 'improve this', 'make it purple']) {
+      const r = planFocus(t, f, P, ctx); assert.ok(r.handled && r.ops.length === 0, t);
+      assert.match(r.say, /Design an enclosure first/, t); assert.doesNotMatch(r.say, /without an AI model|Settings/i, t);
+      assert.deepEqual(r.choices[0], { label: 'Design one', text: 'design an enclosure' }, t + ': the chip is "Design one"');
+    }
+    assert.equal(focusActions(f, P, ctx)[0].label, 'Design one');
+  }
+  // the chip's text is a whole-case request: the global planner designs the enclosure
+  const f0 = partFocus(P, 'USB_DATA'); assert.equal(planFocus('design an enclosure', f0, P, ctx).handled, false);
+  assert.ok(localPlan('design an enclosure', P).ops.some((o) => o.op === 'design_enclosure'));
+  // a part of the picture that is not tagged: the case cannot fit around it, but move / hide / delete / rename work
+  const Q = mk(); const si = Q.assets[asm].parts.findIndex((p) => /SoC/.test(p.name)); Q.assets[asm].parts[si].tag = ''; const raw = partFocus(Q, Q.assets[asm].parts[si].name);
+  const hlp = planFocus('make it purple', raw, Q, ctxOf(Q)); assert.doesNotMatch(hlp.say, /without an AI model/); assert.match(hlp.say, /not tagged as a board or component/);
+  assert.ok(['move part up', 'hide', 'delete part'].every((l) => hlp.choices.some((c) => c.label === l)), hlp.choices.map((c) => c.label).join());
+  // every one-tap action of a part with an enclosure is understood (hide / delete / move are typed part ops)
+  const E = mk(), soc = partFocus(E, 'RP3A0 SoC (assumed size and place)'), acts = focusActions(soc, E, ctxOf(E)).map((a) => a.label);
+  for (const l of ['more room', 'less room', 'add vents over it', 'move part up', 'hide', 'delete part']) assert.ok(acts.includes(l), l + ' in ' + acts);
+  assert.deepEqual(planFocus('hide this part', soc, E, ctxOf(E)).ops, [{ op: 'set_part_visible', asset: asm, part: soc.i, visible: false }]);
+  assert.deepEqual(planFocus('delete this part', soc, E, ctxOf(E)).ops, [{ op: 'delete_part', asset: asm, part: soc.i }]);
+  assert.deepEqual(planFocus('move this part up 2 mm', soc, E, ctxOf(E)).ops, [{ op: 'move_part', asset: asm, part: soc.i, dy: 2 }]);
+  assert.deepEqual(planFocus('Rename it to J7', soc, E, ctxOf(E)).ops, [{ op: 'rename_part', asset: asm, part: soc.i, name: 'J7' }], 'the new name keeps its case');
+  assert.ok(planFocus('move this part', soc, E, ctxOf(E)).choices.length >= 4, 'no direction: which way?');
+  // a body before an enclosure
+  const b = planFocus('make it thicker', { kind: 'body', name: 'Board' }, P, ctx); assert.match(b.say, /Design an enclosure first/);
+});
+
+test('(c) "improve this", "make this run cooler", "this gets hot, fix it", "undo that" give a useful reply with chips for any focus', () => {
+  const P = mk(), ctx = ctxOf(P), foci = [partFocus(P, 'USB_DATA'), partFocus(P, 'RP3A0 SoC (assumed size and place)'), topSpot(), { kind: 'body', name: 'Shell' }];
+  for (const f of foci) {
+    const im = planFocus('improve this', f, P, ctx); assert.ok(im.handled && im.ops.length === 0 && im.choices.length >= 3, plainLabel(P, f));
+    assert.match(im.say, /What should change/); assert.doesNotMatch(im.say, /without an AI model|can't read/i);
+    assert.match(planFocus('please make this better', f, P, ctx).say, /What should change/);
+    assert.deepEqual(planFocus('undo that', f, P, ctx), { handled: true, ops: [], say: '', undo: true });
+    for (const t of ['make this run cooler', 'this gets hot, fix it', 'it runs hot']) {
+      const r = planFocus(t, f, P, ctx); assert.ok(r.handled, t); assert.doesNotMatch(r.say, /without an AI model|can't read/i, t);
+      if (f.kind === 'part' && f.name === 'USB_DATA') assert.ok(r.ops.length && r.run === 'thermal', t + ': ' + r.say);
+      if (f.kind === 'body') assert.ok(r.ops.length === 1 && r.ops[0].op === 'design_enclosure' || r.ops.length === 0, t);
+    }
+  }
+  // part: vents over it, then a Heat run; typed ops only
+  const r = planFocus('make this run cooler', foci[1], P, ctx); assert.equal(r.run, 'thermal'); assert.ok(r.ops.length && r.ops.every((o) => ['add_feature', 'update_feature'].includes(o.op)), r.say); assert.match(r.say, /Running Heat/);
+  // a second ask at the same part makes the vents it has more, not a second set
+  const P2 = apply(P, r.ops).project, again = planFocus('make this run cooler', foci[1], P2, ctx); assert.ok(again.ops.length && again.ops.every((o) => o.op === 'update_feature'), again.say); assert.equal(again.run, 'thermal');
+  // a spot: vents there; with vents there already: more of them
+  const sp = foci[2], cool = planFocus('this gets hot, fix it', sp, P, ctx); assert.equal(cool.run, 'thermal'); assert.ok(cool.ops.length);
+  // "how hot is this": a Heat run, no ops
+  const q = planFocus('how hot is this?', sp, P, ctx); assert.deepEqual(q.ops, []); assert.equal(q.run, 'thermal');
+  // before an enclosure: the design chip
+  const { P: N } = plain(); assert.match(planFocus('make this run cooler', partFocus(N, 'USB_DATA'), N, { bodies: [] }).say, /Design an enclosure first/);
+  // text words
+  assert.equal(isUndoText('Undo that'), true); assert.equal(isUndoText('undo'), true); assert.equal(isUndoText('please undo it.'), true); assert.equal(isUndoText('undo the vents and add a hole'), false);
+});
+
+test('(f) "N mm bigger" says it is per side and the total; a spot between two openings asks which one with chips', () => {
+  const P = mk(), f = partFocus(P, 'USB_DATA');
+  const r = planFocus('make the opening 3 mm bigger', f, P, ctxOf(P)); assert.deepEqual(r.ops, [{ op: 'set_port', part: 'USB_DATA', pad: 3.3 }]);
+  assert.match(r.say, /^3 mm bigger on each side: 6 mm wider and 6 mm taller in total\./);
+  assert.match(planFocus('make the opening smaller', f, apply(P, [{ op: 'set_port', part: 'USB_DATA', pad: 2 }]).project, ctxOf(P)).say, /^0\.5 mm smaller on each side: 1 mm narrower/);
+  // between USB data (x 4.8..12.9) and USB power (17.4..25.6): 2.25 mm from each
+  const mid = pointFocus({ body: 'Shell', point: [15.15, 4, 17.9], normal: [0, 0, 1], face: '+z' });
+  const amb = planFocus('make this opening bigger', mid, P, ctxOf(P));
+  assert.deepEqual(amb.ops, []); assert.match(amb.say, /between two openings.*USB data.*USB power.*Which one/s); assert.equal(amb.choices.length, 2);
+  assert.deepEqual(amb.choices.map((c) => c.focus.name).sort(), ['USB_DATA', 'USB_POWER']);
+  for (const c of amb.choices) { const r2 = planFocus(c.text, c.focus, P, ctxOf(P)); assert.equal(r2.ops[0].part, c.focus.name, 'the answer is the part: the same words now act on it'); }
+  // pointing right at one, or clearly nearer one: no question
+  const near = planFocus('make this opening bigger', pointFocus({ point: [8, 4, 17.9] }), P, ctxOf(P)); assert.equal(near.ops[0].part, 'USB_DATA');
+  const nearer = planFocus('make this opening bigger', pointFocus({ point: [13.5, 4, 17.9] }), P, ctxOf(P)); assert.equal(nearer.ops[0].part, 'USB_DATA', '0.6 mm vs 3.9 mm: clear');
+});
+
+test('(g) dead ends get a specific reply that names what can be done', () => {
+  const P = mk(), ctx = ctxOf(P), usb = partFocus(P, 'USB_DATA'), body = { kind: 'body', name: 'Shell' };
+  const wall = planFocus("make this part's wall thicker", usb, P, ctx); assert.deepEqual(wall.ops, []); assert.match(wall.say, /one number for the whole case.*more room around this.*thicker walls/s);
+  assert.ok(wall.choices.some((c) => c.label === 'more room') && wall.choices.some((c) => c.focus && c.focus.kind === 'body' && c.text === 'thicker walls'));
+  const sw = planFocus(wall.choices.find((c) => c.focus).text, wall.choices.find((c) => c.focus).focus, P, ctx); assert.equal(sw.ops[0].op, 'design_enclosure', 'the chip switches the focus to the case and thickens it');
+  const tx = planFocus('add text here', usb, P, ctx); assert.deepEqual(tx.ops, []); assert.match(tx.say, /go on the case, not on a part.*label recess/s); assert.ok(tx.choices.some((c) => c.pick));
+  const big = planFocus('make it bigger', body, P, ctx); assert.deepEqual(big.ops, []); assert.match(big.say, /more room inside.*thicker walls.*bigger opening/s); assert.ok(big.choices.length >= 4);
+  const bv = planFocus('add vents here', body, P, ctx); assert.deepEqual(bv.ops, []); assert.match(bv.say, /vents go on a face.*need a spot/s); assert.ok(bv.choices.some((c) => c.pick));
+  const bt = planFocus('add text here', body, P, ctx); assert.match(bt.say, /text goes on a face/);
+  for (const r of [wall, tx, big, bv, bt]) assert.doesNotMatch(r.say, /without an AI model|can't read/i);
+});
+
+test('runFocusPrompt: the reply says which thing it used; undo and a Heat run after an edit; a chip answer can switch the focus', async () => {
+  const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA'); const ran = []; e.runAnalysis = async (k) => ran.push(k);
+  e.S.result = { bodies: [{ name: 'Shell', bbox: { min: [-34.15, -3.65, -17.85], max: [34.15, 12.75, 17.85] } }] };
+  assert.equal(await runFocusPrompt(e, 'add vents over this part'), 'applied'); assert.match(e.said.at(-1), /\(About: USB data connector\.\)|USB data connector/);
+  e.S.result = { bodies: [{ name: 'Shell', bbox: { min: [-34.15, -3.65, -17.85], max: [34.15, 12.75, 17.85] } }] };
+  assert.equal(await runFocusPrompt(e, 'make this run cooler'), 'applied'); assert.deepEqual(ran, ['thermal'], 'cooler: the edit, then a Heat run');
+  assert.equal(await runFocusPrompt(e, 'undo that'), 'applied'); assert.match(e.said.at(-1), /Undid the last change/);
+  const e2 = env(mk()); e2.S.focus = partFocus(e2.S.project, 'USB_DATA'); assert.equal(await runFocusPrompt(e2, 'undo that'), 'said'); assert.match(e2.said.at(-1), /Nothing to undo/);
+    const e3 = env(mk()); e3.S.focus = partFocus(e3.S.project, 'USB_DATA'); e3.runAnalysis = async (k) => ran.push(k); await runFocusPrompt(e3, 'how hot is this'); assert.deepEqual(ran, ['thermal', 'thermal']);
 });

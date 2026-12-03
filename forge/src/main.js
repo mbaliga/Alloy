@@ -18,7 +18,8 @@ import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
-import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection } from './ask-focus.js';
+import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
+import { isUndoText, plainLabel as focusPlainLabel } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { mountViewport } from './viewport.js';
@@ -254,7 +255,7 @@ function renderTop() {
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), enc = S.project.features.some((f) => f.type === 'enclosure');
   const ask = $('#ask');
   if (ask) {
-    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board: style, space, heat…' : asm && enc ? 'Refine it (more compact, other pattern) or run heat at 40 °C ambient…' : 'Ask for a change…';
+    ask.dataset.base = asm && !enc ? 'Design an enclosure around this board, or tap a part first…' : asm && enc ? 'Tap a part, then say what to change… or refine the whole enclosure' : 'Tap a part, then say what to change…';
     if (askFocus) askFocus.render(); else ask.placeholder = ask.dataset.base;
   }
   if (ux) ux.refresh();
@@ -335,7 +336,7 @@ async function refineInLoop() {
 const nextAct = {
   addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('There is no board assembly to add vents to: use "Point at a part" and "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots in each row now. Run Heat again to see the difference.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
   refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
-  point: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
+  point: () => startPick(), analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
 };
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
@@ -937,7 +938,7 @@ async function doImport(file) {
 function starterHint() {
   const P = S.project, asm = Object.values(P.assets || {}).find((a) => a && a.starter);
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
-  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe the enclosure you want…';
+  const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure, or tap a part first…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
   say('Describe the enclosure you want, or tap one', chips);
 }
@@ -997,17 +998,28 @@ function dropAssumed(w) {
   const lv = compactState(S.project);
   return runLocalPlan({ ops: w.ops, run: null, understood: true, say: `Removed the assumed ${nice(w.name)} and designed the ${lv ? levelLabel(lv.level) : 'compact'} enclosure again. (Read by rules: no AI model was used.)` }, { before: S.lastCm3 });
 }
+/** "Point at a part": open the prompt panel and switch Pick on, so the next tap in the view chooses what the request is about. */
+function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt) return;
   if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
+  if (isUndoText(prompt)) { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { undo(); say('Undid the last change.'); } return; }
+  // a part or body selected since the focus was last set is what "this" means: adopt it (a stale selection that was already used or cleared is not brought back)
+  if (askFocus && selectionKey(S) && selectionKey(S) !== S.focusSelKey) { const sf = focusFromSelection(S); if (sf) askFocus.set(sf); else S.focusSelKey = selectionKey(S); }
+  const pointed = S.focus ? focusPlainLabel(S.project, S.focus) : '';
   if (S.focus && (noModel(S.cfg) || S.focusChip)) { // a request about what was pointed at is read against it first (src/local-focus.js): typed ops, never a silent redesign
-    S.focusChip = false; const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h }, prompt);
+    S.focusChip = false;
+    const fr = await runFocusPrompt({ S, commit, rebuildDone, say, undo, blip, h, setFocus: (f) => askFocus.set(f), pick: startPick, collapse: () => { const c = $('#pclose'); if (c) c.click(); }, runAnalysis: async (k) => { await rebuildDone(); await openAnalysis(k, { run: true }); } }, prompt);
     if (fr) { if (fr === 'applied') { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); } return; }
   }
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
     const lp = localPlan(prompt, S.project);
-    if (!lp.understood) { say(lp.say); return; }
+    if (!lp.understood) {
+      if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say('"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return; }
+      say(lp.say); return;
+    }
+    if (S.focus) { lp.say += ` (Read as a whole-case request, not about ${pointed}: the pointer was cleared.)`; askFocus.set(null); } // a leftover focus never reaches the next whole-case request
     await runLocalPlan(lp);
     return;
   }
