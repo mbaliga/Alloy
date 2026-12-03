@@ -599,13 +599,14 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
 .fchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border-radius:999px;background:var(--glass2);font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;max-width:240px}
 .fchip[hidden],.fhint[hidden]{display:none}
 .pfocus .pfb{display:inline-flex;align-items:center;gap:5px;padding:0 9px}
-.pfocus .pfb .lb{font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em;font-size:10px}
+.pfocus .pfb .pfl{font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em;font-size:10px}
 .fchip .fl{font-family:var(--mono);text-transform:uppercase;letter-spacing:.1em;font-size:9px;color:var(--dim)}
 #pf-how{color:var(--dim);flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pf-how[hidden]{display:none}
 .fchip .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--acc)}
 .fchip button{width:22px;height:22px;display:grid;place-items:center;border-radius:50%;color:var(--dim)}.fchip button:hover{color:var(--ink);background:var(--glass2)}
 .fhint{font-family:var(--mono);font-size:10.5px;color:var(--acc)}
-.pfocus .pfb .lb{white-space:nowrap}
+.pfocus .pfb .pfl{white-space:nowrap}
+@media(max-width:899px){#promptbar{min-width:0;max-width:100%}.pfocus{flex-wrap:wrap!important}.pfocus .fchip{flex:1 1 100%!important;order:5}.pfocus #pclose{order:4;margin-left:auto}}
 #promptbar.hasfocus:not(.open){border-radius:22px}
 #promptbar.hasfocus:not(.open) .pfocus{display:flex;padding:0 2px 4px}
 #promptbar.hasfocus:not(.open) .pfocus :is(.pfb,#pf-how,#pf-hint,#pclose,.ptitle,#pf-ai,.sp){display:none}
@@ -783,8 +784,8 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <div id="promptbar" class="glass">
     <div class="pfocus" id="pfocus" hidden>
       <span class="ptitle">Ask Forge</span>
-      <button class="ib pfb" id="pf-pick" type="button" data-tip="Point at a part: tap it in the view, then say what to change" aria-label="Point at a part: tap one in the view" aria-pressed="false"><span data-ic="crosshair" data-ic-size="18"></span><span class="lb">Point</span></button>
-      <button class="ib pfb" id="pf-sel" type="button" data-tip="Use what is selected (a row in Layers, a body or a step) as what the request is about" aria-label="Use the selected part, body or step"><span data-ic="mouse-pointer-2" data-ic-size="18"></span><span class="lb">Selected</span></button>
+      <button class="ib pfb" id="pf-pick" type="button" data-tip="Point at a part: tap it in the view, then say what to change" aria-label="Point at a part: tap one in the view" aria-pressed="false"><span data-ic="crosshair" data-ic-size="18"></span><span class="pfl">Point</span></button>
+      <button class="ib pfb" id="pf-sel" type="button" data-tip="Use what is selected (a row in Layers, a body or a step) as what the request is about" aria-label="Use the selected part, body or step"><span data-ic="mouse-pointer-2" data-ic-size="18"></span><span class="pfl">Selected</span></button>
       <span class="fchip" id="pf-chip" hidden><span class="fl">About</span><span class="fn" id="pf-name"></span><button type="button" id="pf-clear" data-ic="x" data-ic-size="12" data-tip="Clear: ask about the whole design again" aria-label="Clear what the request is about"></button></span>
       <span class="fhint" id="pf-hint" hidden>Click a part in the view…</span>
       <span class="fhint" id="pf-how">Tap a part, then say what to change.</span>

@@ -247,6 +247,8 @@ await page.setViewportSize({ width: 390, height: 800 });
 await page.waitForTimeout(300);
 const btns = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => { const r = x.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height }; }));
 assert.ok(btns.length >= 5 && btns.every((r) => r.l >= 0 && r.r <= 390 && r.t >= 0 && r.b <= 800), 'every action is on screen on a phone: ' + JSON.stringify(btns));
+const phoneLbl = await page.evaluate(() => ['#pf-pick .pfl', '#pf-sel .pfl'].map((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return [e.textContent, r.width > 20 && getComputedStyle(e).display !== 'none']; }));
+assert.deepEqual(phoneLbl, [['Point', true], ['Selected', true]], 'on a phone the two controls show their names (no hover tip)');
 if (shots) await page.screenshot({ path: path.join(shots, 'point-phone.png') });
 // long-press on the model (touch) opens the same menu with "Improve this…"
 await page.click('#pclose', { timeout: 2000 }).catch(() => {}); await page.evaluate(() => { window.__af.S.focus = null; window.__af.S.asmSel = null; });
