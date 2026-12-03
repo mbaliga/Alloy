@@ -90,6 +90,24 @@ export function reportParts(meta, env, pcb) {
 }
 export const reportText = (meta, env, pcb) => reportParts(meta, env, pcb).text;
 
+/**
+ * What "smallest" stands on and how to go past it: Forge's own rules (clearance and wall, by number), what each lever would give on this
+ * board (from the parts, no build), and what each costs. The floor is a product of these rules, not of physics, and the reply says so.
+ */
+export function leversText(P) {
+  const st = compactState(P); if (!st || !st.meta) return '';
+  const m = st.meta, w = Math.min(st.wall || m.wall, 1.2), c = Number.isFinite(st.clearance) ? st.clearance : m.clearance, pcb = P.pcb || {};
+  const at = (clearance) => { try { return envelopeOf(pcb, { wall: w, clearance, level: 2, screws: !!m.screws, fastener: 'M2', style: 'monolith' }); } catch (_) { return null; } };
+  const sz = (e) => `${e.mm.join(' x ')} mm (${e.cm3.toFixed(1)} cm3)`;
+  const bits = [`That is the smallest under Forge's rules: ${c} mm of clearance around the parts and ${w} mm walls (the thinnest that prints reliably; the exact check keeps ${CHECK_WALL} mm of wall around every part), so it is a limit of these rules, not of physics.`];
+  const lever = [];
+  for (const cl of [0.1, 0]) if (cl < c - 1e-9) { const e = at(cl); if (e) lever.push(`"${cl} mm clearance" gives about ${sz(e)}${cl === 0 ? ', with no room for print tolerance, so parts may not slide in' : ''}`); }
+  if (lever.length) bits.push(`To go past it, name the number yourself: ${lever.join('; ')}.`);
+  else bits.push('The clearance is already at 0 mm, so the parts alone set the size.');
+  bits.push(`A wall asked for below 1.2 mm is raised to 1.2 mm, so the wall lever stops there; ask for a thicker one by number ("2 mm walls") if you want strength back.`);
+  return bits.join(' ');
+}
+
 /** The "already at the floor" reply, from the document alone. */
 export function floorText(P) {
   const st = compactState(P); if (!st) return '';
@@ -97,7 +115,7 @@ export function floorText(P) {
   if (!m) return '';
   const env = m.predicted_mm || m.floor_mm;
   const why = st.limit ? ` Super compact did not pass the exact check on this board (${st.limit.why}).` : '';
-  return `Already at the smallest this board allows: ${env.join(' x ')} mm (${cm3Of(env).toFixed(1)} cm3) at level ${st.level} (${levelLabel(st.level)}).${why} ${limitsText(m, P.pcb || {})}`;
+  return `Already at the smallest this board allows: ${env.join(' x ')} mm (${cm3Of(env).toFixed(1)} cm3) at level ${st.level} (${levelLabel(st.level)}).${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
 }
 
 /** What the model is told about how tight the enclosure is: the level, the envelope it should give, the smallest this board allows, and any limit found. */

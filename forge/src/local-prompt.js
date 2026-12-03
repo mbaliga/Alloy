@@ -3,6 +3,8 @@
 // small, honest vocabulary and says what it understood; anything else it says it could not read. It never invents geometry.
 import { readCompact, COMPACT_ANY } from './compact-words.js';
 import { compactState, floorText } from './compact.js';
+import { pcbFromTags } from './pcb-tags.js';
+import { portCutouts } from './assembly-design.js';
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 
@@ -10,7 +12,7 @@ const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : nu
 export function localPlan(text, project) {
   const t = String(text || '').toLowerCase();
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
-  const ops = [], said = [];
+  const ops = [], said = [], notes = [];
   let run = null, floorMsg = '';
   const cs = project ? compactState(project) : null;
 
@@ -35,10 +37,18 @@ export function localPlan(text, project) {
     }
     if (has(t, /\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
     else if (has(t, /\b(with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bscrew (?:holes|bosses)\b/)) { o.screws = true; said.push('with screws'); }
-    if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
+    if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
+      if (o.compact >= 1 && !rc.step) notes.push(`I ignored "rugged": thick walls and a small enclosure pull opposite ways, and you asked for the small one (${wall ?? 1.2} mm walls). Say "${wall != null && wall > 1.2 ? wall : 2.5} mm walls" to keep a tight fit with stronger walls, or drop "compact" for a rugged one.`);
+      else { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
+    }
     if (has(t, /\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
-    if (wall != null) { o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`); }
+    if (wall != null) {
+      o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`);
+      if (wall < 1.2) notes.push(`I raised the wall from ${wall} mm to 1.2 mm: that is the thinnest wall Forge prints reliably.`);
+      if (wall > 6) notes.push(`I lowered the wall from ${wall} mm to 6 mm, the most Forge makes.`);
+    }
     if (clr != null) { o.clearance = Math.min(10, Math.max(0, clr)); said.push(`${o.clearance} mm around the parts`); }
+    if (has(t, /\b(?:ports?|connectors?|usb|hdmi)\b[^.,;]*\b(?:open|accessible|exposed|reachable|free|clear|usable)\b|\b(?:open|accessible|exposed|reachable|free|clear|usable)\s+(?:ports?|connectors?)\b|\bwith (?:the )?(?:ports|connectors)\b/) && !has(t, /\b(?:ports?|connectors?)\b[^.,;]*\b(?:closed|sealed|covered|blocked)\b/)) notes.push(portsNote(project, asm, o, wall, clr));
     if (has(t, /\b(dense|fine|small cells)\b/)) o.textureDensity = 1.6; if (has(t, /\b(coarse|large cells|big cells)\b/)) o.textureDensity = 0.6;
     const w = num(t, /(\d+(?:\.\d+)?)\s*w(?:att|atts)?\b/); if (w != null && w <= 500) { o.power_W = w; said.push(`${w} W of board heat`); }
     if (o.style === 'bullet' && o.compact >= 1) said.push('the snout adds length to a compact body');
@@ -62,5 +72,16 @@ export function localPlan(text, project) {
     : 'No AI model is set up, so I read your words with simple rules and found nothing to do. Import a board first (Import, PCB assembly), or add an AI key or a local model in Settings.';
   else if (floorMsg && !ops.length && !run) msg = floorMsg + ' (Read by rules: no AI model was used.)';
   else msg = (floorMsg ? floorMsg + ' ' : '') + (ops.some((o) => o.op === 'design_enclosure') ? `Designing a fitted enclosure (${said.join(', ') || 'default settings'}).` : said.length ? `Set ${said.join(', ')}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run} analysis.` : '') + ' (Read by rules: no AI model was used.)';
+  if (notes.length && ops.length) msg = msg.replace(' (Read by rules: no AI model was used.)', ` ${notes.join(' ')} (Read by rules: no AI model was used.)`);
   return { ops, run, say: msg, understood };
+}
+
+/** "Ports open" is how Forge designs every enclosure: say which openings it makes (from the part boxes, no build). */
+function portsNote(project, asm, o, wall, clr) {
+  try {
+    const P = pcbFromTags(project, asm, { addFeature: false }).project;
+    const w = o.wall ?? wall ?? 1.6, c = o.clearance ?? clr ?? 0.3, r = portCutouts(P.pcb, w, c);
+    if (!r.names.length) return 'Ports open is the default: Forge opens every connector that reaches the board edge, but none reaches an edge on this board, so there are no openings to make.';
+    return `Ports open is the default, so no extra step is needed: openings for ${r.names.map((n) => `${n.replace(/\s*\(.*$/, '')} (${r.dirs[n] === '+x' ? 'rear, through the cap' : r.dirs[n]})`).join(', ')}, each the part plus a little margin, and the exact check fails if any is closed.`;
+  } catch (_) { return 'Ports open is the default: every connector at the board edge gets an opening through the wall, and the exact check fails if one is closed.'; }
 }

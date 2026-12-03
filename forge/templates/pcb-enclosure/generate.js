@@ -191,6 +191,8 @@ function buildCap(k, pcb, enc, ref, st, warn) {
     tools.push(k.cyl('x', f.clearR, ref.xRear - t - 4, ref.xRear + 4, y, z));
     tools.push(k.cone('x', f.clearR, f.headR, ref.xRear - 1.0, ref.xRear + 0.001, y, z));
   }
+  // rear connectors: an opening flagged cap goes through the cap too, the part's cross-section plus the pad (the shell side is cut by cavityShapes)
+  for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...co.box.map((v) => coord(v, ref))));
   return k.cutMany(body, tools);
 }
 
