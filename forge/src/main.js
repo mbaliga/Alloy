@@ -4,6 +4,7 @@ import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
 import { makeScope, checkSyntax } from './expr.js';
 import { selectionActions, renderSelBar, openCtxMenu } from './selbar.js';
 import { TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from './model.js';
+import { paramLabel } from './labels.js';
 import { build } from './kernel.js';
 import { createView } from './view.js';
 import { icon } from './icons.js';
@@ -386,11 +387,11 @@ function renderParams() {
   const box = $('#p-params'); box.textContent = '';
   const vals = S.result?.params || {};
   S.project.params.forEach((p, i) => {
-    const v = vals[p.name];
-    const inp = h('input', { class: 'pe', value: p.expr, spellcheck: 'false', disabled: !!p.locked,
+    const v = vals[p.name], pl = paramLabel(p.name);
+    const inp = h('input', { class: 'pe', value: p.expr, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
       onchange: (e) => fieldInput(e.target, { kind: 'param', name: p.name, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }) });
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
-      h('span', { class: 'pn', title: p.name }, p.name), inp,
+      h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
       h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + +v.toFixed(3) : '= ?'),
       ibtn('ra g' + (p.locked ? ' on lk' : ''), p.locked ? 'lock' : 'lock-open', p.locked ? 'Unlock parameter' : 'Lock parameter', null, () => { const np = clone(S.project); np.params[i].locked = !np.params[i].locked; commit(np); blip(400); }),
       ibtn('ra g', 'trash-2', 'Remove parameter', null, () => { const np = clone(S.project); np.params.splice(i, 1); commit(np); }, { disabled: !!p.locked })));
@@ -556,9 +557,9 @@ function renderStats() {
     const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
     const fits = (bb) => b.noPlate || fits0(bb);
     box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
-      h('span', {}, `${sz.map((v) => v.toFixed(1)).join(' × ')}`),
+      h('span', { title: 'Size in mm: width × depth × height' }, `${sz.map((v) => v.toFixed(1)).join(' × ')} mm`),
       h('span', {}, `${(b.volume / 1000 * dens).toFixed(1)} g`),
-      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Outside the ${pv.join('×')} build volume` }, 'off plate')));
+      fits(b.bbox) ? null : h('span', { class: 'warn', title: `Does not fit the print bed: the build volume is ${pv.join(' × ')} mm (width × depth × height). Shrink it, rotate it, or change the print volume in Settings.` }, 'too big for the print bed')));
   }
   if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;

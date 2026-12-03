@@ -154,3 +154,21 @@ export const ASM_WORDS = {
 };
 /** A role in plain words ("keepout" -> "Room left free"); a role it does not know is humanised. */
 export function roleLabel(role, fallback) { const r = String(role || '').toLowerCase(); return ASM_WORDS.roles[r] || fallback || humanize(r); }
+
+// Parameter names are the variables the model's expressions use (pcbL, clr, wall). The panel shows them in plain words with the unit;
+// the raw name stays in the title and in the edit tip. Unknown names are split at camelCase and underscores, never shown as typed.
+export const PARAM_WORDS = {
+  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
+  floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
+  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
+  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
+  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'],
+};
+/** "pcbL" -> { text: 'Board length, mm', name: 'Board length', unit: 'mm', known: true }; "myWidthX" -> 'My width x'. */
+export function paramLabel(name) {
+  const raw = String(name == null ? '' : name), w = PARAM_WORDS[raw];
+  if (w) return { text: `${w[0]}, ${w[1]}`, name: w[0], unit: w[1], known: true };
+  const spaced = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const t = spaced ? spaced[0].toUpperCase() + spaced.slice(1) : raw;
+  return { text: t, name: t, unit: '', known: false };
+}

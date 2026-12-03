@@ -278,7 +278,7 @@ export function mountLoopPane(host) {
       const steps = openDraft(def, FORGE_KINDS).steps.filter((s) => !['start', 'end'].includes(s.kind)).length, fit = fitsForge(def, profileOpts());
       const last = stats.last;
       return h('tr', { 'data-loop': def.loopId, class: def.loopId === selId ? 'cur' : '' },
-        h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', {}, def.objective ? String(def.objective).slice(0, 110) : '')),
+        h('td', { class: 'ln1', 'data-l': 'Loop' }, h('b', {}, nameOf(def)), h('small', { class: 'ldesc', title: def.objective ? String(def.objective) : '', onclick: (e) => e.currentTarget.classList.toggle('open') }, def.objective ? String(def.objective) : '')),
         h('td', { 'data-l': 'From' }, h('span', { class: 'src ' + source }, source)),
         h('td', { 'data-l': 'Steps' }, String(steps)),
         h('td', { 'data-l': 'Fits', title: fit.findings.map((f) => `${f.requirement}: ${f.observed}`).join('\n') || 'Everything this loop uses is in this app' }, h('span', { class: 'fit ' + (fit.runnable ? 'good' : 'warn') }, OUTCOME_LABEL[fit.outcome])),
