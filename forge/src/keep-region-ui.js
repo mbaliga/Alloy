@@ -69,7 +69,7 @@ export function renderKeepRegions(box, host) {
   const show = () => { if (view && view.setKeepBoxes) view.setKeepBoxes([...keeps.filter((f) => !f.suppressed).map((f) => ({ box: boxOfFeature(f), kind: 'kept' })), ...(draft ? [{ box: draft.box, kind: 'draft' }] : [])].filter((x) => x.box)); };
   show();
   if (!a && !keeps.length) return;
-  const [ib, it] = tip ? tip('Keep a region of the old case in the new shell: a mounting clamp, bosses or a rail interface. Pick the solid in the list above, press Keep a region, set the box (x length, y up, z width of the case) and press Keep it. Only the old case inside the box is kept; the parts still get their room. The result is locked so the AI cannot change it; unlock it to edit.') : [null, null];
+  const [ib, it] = tip ? tip('Keep part of the old case, such as a clamp or rail. Pick a solid, set the box, press Keep it; the result stays locked.') : [null, null];
   box.append(h('div', { class: 'sub keephd' }, 'Keep a region of the original case')); if (it) box.append(it);
   let tipRow = false; const withTip = (row) => { if (ib && !tipRow) { row.append(ib); tipRow = true; } return row; };
 
@@ -80,7 +80,7 @@ export function renderKeepRegions(box, host) {
     const b = boxOfFeature(f); if (!b) continue;
     const upd = (nb) => { const np = clone(S.project), g = np.features.find((x) => x.id === f.id); g.min = [nb[0], nb[2], nb[4]].map(String); g.max = [nb[1], nb[3], nb[5]].map(String); commit(np); blip(500); };
     box.append(h('div', { class: 'row keeprow' + (f.locked ? ' locked' : ''), 'data-keep-feature': f.id }, h('span', { class: 'ico' }, '▣'), h('span', { class: 'nm', title: `${f.name}\n${f.part}` }, f.name), h('span', { class: 'tag ref' }, 'kept from ' + f.part),
-      h('button', { class: 'g' + (f.locked ? ' on lk' : ''), type: 'button', title: f.locked ? 'Unlock (the box can then be edited)' : 'Lock', onclick: () => { const np = clone(S.project); np.features.find((x) => x.id === f.id).locked = !f.locked; commit(np); blip(400); } }, f.locked ? '⊠' : '□'),
+      h('button', { class: 'g' + (f.locked ? ' on lk' : ''), type: 'button', title: f.locked ? 'Unlock to edit' : 'Lock', onclick: () => { const np = clone(S.project); np.features.find((x) => x.id === f.id).locked = !f.locked; commit(np); blip(400); } }, f.locked ? '⊠' : '□'),
       h('button', { class: 'g', type: 'button', title: 'Remove', disabled: !!f.locked, onclick: () => { const np = clone(S.project); np.features.splice(np.features.findIndex((x) => x.id === f.id), 1); commit(np); blip(200, 0.08); } }, '×')));
     box.append(boxFields([...b], upd, f.locked));
   }
@@ -90,7 +90,7 @@ export function renderKeepRegions(box, host) {
     const caseIdx = a.parts.map((p, i) => (p.tag === 'case' ? i : -1)).filter((i) => i >= 0);
     const pick = () => (S.asmSel && S.asmSel.id === aid ? S.asmSel.i : caseIdx[0]); // read when pressed: a click on a row does not redraw this section
     box.append(withTip(h('div', { class: 'chips asmctl' }, h('button', { class: 'chip', type: 'button', 'data-act': 'keep-region', disabled: !a.parts.length,
-      title: 'Keep a region of the solid selected in the list above (or of the part tagged original case)',
+      title: 'Keep part of the selected solid',
       onclick: () => { const i = pick(); if (i == null) { say('Select the solid of the old case in the list above first.'); return; } S.keepDraft = { asset: aid, part: i, box: defaultKeepBox(a, i, shellContext(S)), gizmo: false }; blip(700); host.renderPanes(); } }, 'Keep a region…'))));
     return;
   }
@@ -103,18 +103,18 @@ export function renderKeepRegions(box, host) {
     view.attachGizmo(c, [0, 0, 0], 'translate', { t: 0.5, r: 5 }, { change: (p) => { draft.box = [p.pos[0] - half[0], p.pos[0] + half[0], p.pos[1] - half[1], p.pos[1] + half[1], p.pos[2] - half[2], p.pos[2] + half[2]].map(r1); show(); },
       end: () => { host.renderPanes(); } });
   };
-  const partSel = h('select', { 'aria-label': 'Solid of the original case to keep a region of', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part, shellContext(S)); host.renderPanes(); } },
+  const partSel = h('select', { 'aria-label': 'Solid to keep from', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part, shellContext(S)); host.renderPanes(); } },
     a2.parts.map((p, i) => h('option', { value: i, selected: draft.part === i }, `${p.name}${p.tag === 'case' ? ' (original case)' : ''}`)));
   box.append(withTip(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'solid'), partSel)));
   const ctx = shellContext(S), pbx = partBox(a2, draft.part), SIDE = ['left', 'right', 'bottom', 'top', 'back', 'front'];
   const setBox = (nb) => { draft.box = nb; host.renderPanes(); show(); };
-  const [pi, pt] = tip ? tip('The box is the part of the old case that is kept. Drag a slider to move one side of the box; the cyan box in the 3D view follows. The numbers below are the precise way. The first box is the part where it meets the new wall, plus 1 mm of overlap.') : [null, null];
+  const [pi, pt] = tip ? tip('The box is the part of the old case that is kept. Drag a slider to move a side; the cyan box follows.') : [null, null];
   box.append(h('div', { class: 'chips keeppresets' },
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-whole', onclick: () => setBox(presetKeepBox(a2, draft.part, 'whole', ctx)) }, 'Keep the whole part'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(presetKeepBox(a2, draft.part, 'end', ctx)) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
   const sliders = h('div', { class: 'keepsliders' }, AXES.map((nm, k) => {
     const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10), readout = h('span', { class: 'tag' }, String(r1(draft.box[k])));
-    const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move the ${SIDE[k]} side of the kept box (${nm})`,
+    const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move ${SIDE[k]} side (${nm})`,
       oninput: (e) => { let v = Number(e.target.value); const other = draft.box[k ^ 1]; if (k % 2 === 0) v = Math.min(v, other); else v = Math.max(v, other); draft.box[k] = v; readout.textContent = String(r1(v)); const num = box.querySelector(`[data-keep=${nm}]`); if (num) num.value = String(r1(v)); show(); } });
     return h('label', { class: 'keepsl' }, h('span', { class: 'lb' }, `${SIDE[k]} (${nm})`), inp, readout);
   }));
@@ -130,7 +130,7 @@ export function renderKeepRegions(box, host) {
     } catch (e) { say(String(e.message || e)); blip(180, 0.08); }
   };
   box.append(h('div', { class: 'chips' },
-    h('button', { class: 'chip tg' + (draft.gizmo ? ' on' : ''), type: 'button', 'aria-pressed': String(!!draft.gizmo), 'data-act': 'keep-gizmo', title: 'Drag the box in the view with the move gizmo',
+    h('button', { class: 'chip tg' + (draft.gizmo ? ' on' : ''), type: 'button', 'aria-pressed': String(!!draft.gizmo), 'data-act': 'keep-gizmo', title: 'Drag the box in the view',
       onclick: () => { draft.gizmo = !draft.gizmo; if (draft.gizmo && view && view.attachGizmo) attach(); else if (view && view.detachGizmo) view.detachGizmo(); blip(620); host.renderPanes(); } }, 'move in view'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-apply', onclick: keepIt }, 'Keep it'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-cancel', onclick: () => { if (view && view.detachGizmo) view.detachGizmo(); S.keepDraft = null; blip(300); host.renderPanes(); } }, 'cancel')));

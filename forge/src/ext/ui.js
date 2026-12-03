@@ -172,7 +172,7 @@ export function mountExtensions(env) {
       const row = h('div', { class: 'lg' + (hid ? ' off' : ''), 'data-overlay': o.key },
         h('div', { class: 'lgh' }, h('b', { title: ov.label }, fieldLabel(ov.label)), h('span', { class: 'tag' }, ov.validity), h('span', { class: 'tag' }, o.name),
           h('button', { class: 'g lgbtn', 'aria-label': hid ? 'Show the colours' : 'Hide the colours', title: hid ? 'Show overlay' : 'Hide overlay', onclick: () => { layers.set(o.key, { on: hid }); applyOverlays(); } }, hid ? '○ Show' : '● Hide'),
-          h('button', { class: 'g lgbtn', 'aria-label': 'Close the legend and remove the colours', title: 'Remove overlay', onclick: () => { overlays.delete(o.key); applyOverlays(); } }, '✕ Close')));
+          h('button', { class: 'g lgbtn', 'aria-label': 'Close legend', title: 'Remove overlay', onclick: () => { overlays.delete(o.key); applyOverlays(); } }, '✕ Close')));
       if (ov.kind === 'points' || ov.kind === 'vectors' || ov.kind === 'surface' || ov.kind === 'slice') {
         row.append(h('div', { class: 'lgbar', style: `background:${cssGradient()}` }), h('div', { class: 'lgt' }, legendTicks(o.range).map((t) => h('span', {}, String(t)))));
         const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? `one value per vertex on ${ov.body} · tap the surface to read it` : `${gridText(ov.field.grid)} · tap the slice to read it`;
@@ -195,7 +195,7 @@ export function mountExtensions(env) {
   const lyDlg = () => $('#layersdlg');
   function renderLayers() {
     const btn = $('#layers-btn'), all = [...overlays.values()];
-    if (btn) { const n = all.filter((o) => layers.isOn(o.key)).length; const c = btn.querySelector('.cnt'); if (c) c.textContent = all.length ? `${n}/${all.length}` : ''; const tt = all.length ? `Overlays ${n}/${all.length}: what analyses draw in the viewport (O)` : 'Overlays: what analyses draw in the viewport (O)'; btn.title = tt; btn.setAttribute('aria-label', tt); btn.classList.toggle('on', lyDlg().open); }
+    if (btn) { const n = all.filter((o) => layers.isOn(o.key)).length; const c = btn.querySelector('.cnt'); if (c) c.textContent = all.length ? `${n}/${all.length}` : ''; const tt = all.length ? `Overlays ${n}/${all.length} (O)` : 'Overlays (O)'; btn.title = tt; btn.setAttribute('aria-label', tt); btn.classList.toggle('on', lyDlg().open); }
     const dlg = lyDlg(); if (!dlg.open) return;
     const body = $('#layersbody'), ids = all.map((o) => o.key), top = body.scrollTop; body.textContent = '';
     const [tb, tt] = tip('A layer is one thing an analysis or extension draws in the viewport. Switch it off to hide it, or lower its opacity to see the model through it. Solo shows only that layer; tap Solo again to bring the others back. The colour bar next to a name is the colour map for that layer: the numbers are in the readout below it. Your choices are remembered in this browser, not in the project, and they survive re-running an analysis.');

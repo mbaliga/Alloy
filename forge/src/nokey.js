@@ -1,6 +1,6 @@
 // The one line that says, once and in plain sight, that no AI key is set: the app then reads words with simple rules on this device.
 // It sits above the reply card (never only in "details"), has a button to Settings, and goes away when a key is set or when dismissed.
-const TEXT = 'No AI key is set: working offline with simple rules. Add a key in Settings for free-form requests.';
+const TEXT = 'No AI key: working offline with simple rules. Add one in Settings.';
 
 export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   const bottom = $('#bottom'); if (!bottom) return { refresh() {}, dismiss() {} };

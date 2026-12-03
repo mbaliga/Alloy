@@ -720,9 +720,9 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="new" data-ic="file-plus" data-tip="New enclosure…" data-lbl="New"></button>
       <span class="menu"><button class="ib" id="tmpl" data-ic="layout-template" data-tip="New from template" data-lbl="Template" aria-haspopup="true"></button><div id="tmplm" class="pop glass" hidden></div></span>
       <span class="gapx"></span>
-      <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow and strength analysis of this design" data-lbl="Analyze"></button>
+      <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow, strength" data-lbl="Analyze"></button>
       <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
-      <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
+      <button class="ib" id="imp" data-ic="import" data-tip="Import model or project…" data-lbl="Import" aria-haspopup="dialog"></button>
       <button class="ib" id="offl" data-ic="hard-drive" data-tip="Works offline" data-lbl="Offline" aria-haspopup="true"></button>
     </span>
     <span class="gapx"></span>
@@ -732,10 +732,10 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
 </header>
 
-<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span data-ic="box" data-ic-size="16"></span><span class="pt-l">Design</span><span class="pt-chev" data-ic="chevron-up" data-ic-size="14"></span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span data-ic="flask-conical" data-ic-size="16"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: let the model iterate against the checks" aria-selected="false" aria-controls="left"><span data-ic="repeat" data-ic-size="16"></span><span class="pt-l">Loops</span></button></nav>
+<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span data-ic="box" data-ic-size="16"></span><span class="pt-l">Design</span><span class="pt-chev" data-ic="chevron-up" data-ic-size="14"></span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span data-ic="flask-conical" data-ic-size="16"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Design loops" aria-selected="false" aria-controls="left"><span data-ic="repeat" data-ic-size="16"></span><span class="pt-l">Loops</span></button></nav>
 <!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
 <aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
-  <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
+  <button class="ib rbtn" id="view-face" data-tip="Cycle view"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
   <div class="railx" id="railx">
     <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
     <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
@@ -749,7 +749,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <span data-itoggle id="sec-btn" data-ic="slice" data-tip="Section view" data-key="section" data-lbl="Section"></span>
     <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span>
   </div>
-  <button class="ib rbtn" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Overlays: what analyses draw in the viewport" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
+  <button class="ib rbtn" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Analysis overlays" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
   <button class="ib rbtn" id="rail-more" type="button" data-ic="ellipsis" data-tip="More view options" aria-expanded="false" aria-controls="railx"></button>
   <span id="kstate" aria-live="polite"></span>
   <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Views"></div>
@@ -788,15 +788,15 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <div id="promptbar" class="glass">
     <div class="pfocus" id="pfocus" hidden>
       <span class="ptitle">Ask Forge</span>
-      <button class="ib pfb" id="pf-pick" type="button" data-tip="Point at a part: tap it in the view, then say what to change" aria-label="Point at a part: tap one in the view" aria-pressed="false"><span data-ic="crosshair" data-ic-size="18"></span><span class="pfl">Point</span></button>
-      <button class="ib pfb" id="pf-sel" type="button" data-tip="Use what is selected (a row in Layers, a body or a step) as what the request is about" aria-label="Use the selected part, body or step"><span data-ic="mouse-pointer-2" data-ic-size="18"></span><span class="pfl">Selected</span></button>
-      <span class="fchip" id="pf-chip" hidden><span class="fl">About</span><span class="fn" id="pf-name"></span><button type="button" id="pf-clear" data-ic="x" data-ic-size="12" data-tip="Clear: ask about the whole design again" aria-label="Clear what the request is about"></button></span>
+      <button class="ib pfb" id="pf-pick" type="button" data-tip="Point at a part" aria-label="Point at a part" aria-pressed="false"><span data-ic="crosshair" data-ic-size="18"></span><span class="pfl">Point</span></button>
+      <button class="ib pfb" id="pf-sel" type="button" data-tip="Use the selection" aria-label="Use the selection"><span data-ic="mouse-pointer-2" data-ic-size="18"></span><span class="pfl">Selected</span></button>
+      <span class="fchip" id="pf-chip" hidden><span class="fl">About</span><span class="fn" id="pf-name"></span><button type="button" id="pf-clear" data-ic="x" data-ic-size="12" data-tip="Ask about the whole design" aria-label="Clear what the request is about"></button></span>
       <span class="fhint" id="pf-hint" hidden>Click a part in the view…</span>
       <span class="fhint" id="pf-how">Tap a part, then say what to change.</span>
       <span class="sp"></span>
       <button class="ib" id="pclose" type="button" data-ic="x" data-ic-size="18" data-tip="Close the panel"></button>
     </div>
-    <div class="pacts" id="pf-acts" hidden aria-label="Quick changes for what you pointed at"></div>
+    <div class="pacts" id="pf-acts" hidden aria-label="Quick changes"></div>
     <div class="ask-row">
       <button class="ib" id="spark" type="button" data-ic="sparkles" data-ic-size="18" data-tip="Ask Forge: open the full panel" aria-expanded="false"></button>
       <textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea>
@@ -812,10 +812,10 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <dialog id="settings" aria-labelledby="s-title"><h2 id="s-title">Settings</h2>
   <div class="sg">
-    <label class="fld"><span class="l">How requests are read <button class="i" title="Pick No AI to work fully offline with simple rules. Any other choice sends your prompt text to that provider only, never anywhere else. Analyses and exports never need an AI." type="button">i</button></span><select id="s-provider" aria-describedby="s-prov-note"><option value="rules">No AI (works offline)</option><option value="claude">Built-in Claude (hosted page, no key)</option><option value="anthropic">Anthropic key</option><option value="alloy">Alloy credits code</option><option value="local">Local server (Ollama, LM Studio, llama.cpp)</option><option value="openai">OpenAI-compatible (OpenRouter, …)</option><option value="device">This device (built into iOS or Android)</option></select></label>
+    <label class="fld"><span class="l">How requests are read <button class="i" title="No AI works offline; other choices send prompts only to that provider. Analyses and exports never need AI." type="button">i</button></span><select id="s-provider" aria-describedby="s-prov-note"><option value="rules">No AI (works offline)</option><option value="claude">Built-in Claude (hosted page, no key)</option><option value="anthropic">Anthropic key</option><option value="alloy">Alloy credits code</option><option value="local">Local server (Ollama, LM Studio, llama.cpp)</option><option value="openai">OpenAI-compatible (OpenRouter, …)</option><option value="device">This device (built into iOS or Android)</option></select></label>
     <p class="note" id="s-prov-note" role="status"></p>
     <div class="sg" id="s-aibox">
-      <label class="fld"><span class="l">Base URL <button class="i" title="Leave blank for the provider default. For a local model use e.g. http://localhost:11434/v1" type="button">i</button></span><input id="s-base" placeholder="default" spellcheck="false"></label>
+      <label class="fld"><span class="l">Base URL <button class="i" title="Blank uses the provider default. Local example: http://localhost:11434/v1" type="button">i</button></span><input id="s-base" placeholder="default" spellcheck="false"></label>
       <label class="fld"><span class="l">Model</span><input id="s-model" spellcheck="false"></label>
       <div class="fld" id="s-keyrow">
         <label class="l" id="s-key-l" for="s-key">API key </label><button class="i" id="s-key-tip" title="Stays in this browser. Sent only to the endpoint above." type="button">i</button>
@@ -825,9 +825,9 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <div class="chk"><span data-disctoggle id="s-remember" data-lbl="Remember key on this device"></span></div>
     </div>
     <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
-    <label class="fld"><span class="l">Curve detail (segments) <button class="i" title="How many straight pieces draw a full circle. More is smoother and slower." type="button">i</button></span><input id="s-detail" type="number" min="8" max="160"></label>
-    <label class="fld"><span class="l">Material density g/cm³ <button class="i" title="Used for every weight figure. PLA is about 1.24, PETG about 1.27." type="button">i</button></span><input id="s-density" type="number" step="0.01"></label>
-    <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="The size of your printer bed. Three numbers separated by commas, e.g. 220,220,250." type="button">i</button></span><input id="s-pv"></label>
+    <label class="fld"><span class="l">Curve detail (segments) <button class="i" title="Segments per full circle. More is smoother and slower." type="button">i</button></span><input id="s-detail" type="number" min="8" max="160"></label>
+    <label class="fld"><span class="l">Material density g/cm³ <button class="i" title="Used for all weights. PLA about 1.24, PETG about 1.27." type="button">i</button></span><input id="s-density" type="number" step="0.01"></label>
+    <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="Your printer bed size: three numbers, e.g. 220,220,250." type="button">i</button></span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
     <div class="orow" id="s-offline"></div>
     <button class="chip" id="s-models" type="button">Models…</button>
@@ -838,15 +838,15 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 <dialog id="modelsdlg" class="sheet"><h2>Models</h2><div id="models-body"></div><div class="dact"><button class="btn" id="modelsclose" type="button">Done</button></div></dialog>
 <dialog id="kerneldlg" class="sheet kdlg"><h2>Geometry kernel</h2><div class="kcards" role="group" aria-label="Geometry kernel"><button type="button" class="kcard" data-k="manifold" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><polygon points="60,6 96,24 96,56 60,74 24,56 24,24" fill="rgba(143,240,196,.10)"/><path d="M60,6 60,40 M24,24 60,40 96,24 M60,40 60,74 M24,56 60,40 96,56 M24,24 24,56 M96,24 96,56" opacity=".8"/></g></svg></span><span class="kt">Mesh</span><span class="ks">Manifold</span><ul><li>Fast: builds from triangles</li><li>Default; small and light</li><li>Faceted curves</li></ul><span class="ktag">Everyday modelling</span></button><button type="button" class="kcard" data-k="occt" aria-pressed="false"><span class="kart"><svg viewBox="0 0 120 80" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M22,56 C22,22 98,22 98,56" fill="rgba(143,240,196,.10)"/><path d="M22,56 C22,72 98,72 98,56"/><path d="M34,38 C50,30 70,30 86,38" opacity=".55"/><path d="M60,20 C54,34 54,54 60,68" opacity=".45"/></g><circle cx="22" cy="56" r="2.6" fill="currentColor"/><circle cx="98" cy="56" r="2.6" fill="currentColor"/></svg></span><span class="kt">B-rep</span><span class="ks">Open CASCADE</span><ul><li>Exact curved surfaces</li><li>Fillets, true STEP export</li><li>Engine (22 MB) loads once</li></ul><span class="ktag">Production and hand-off</span></button></div><p class="note" id="kernel-note"></p><select id="kernel" hidden><option value="manifold">Mesh</option><option value="occt">B-rep</option></select><div class="dact"><button class="btn" id="kclose">Done</button></div></dialog>
 <dialog id="impdlg" class="sheet"><h2>Import</h2>
-  <button class="opt" id="imp-model" data-ic="import" data-ic-size="20"><span>Model<small>STEP, STL or OBJ becomes a body you can cut and place.</small></span></button>
-  <button class="opt" id="impasm" data-ic="circuit-board" data-ic-size="20"><span>PCB assembly<small>A STEP assembly: tag its solids as board and parts, then make keep-outs.</small></span></button>
-  <button class="opt" id="imp-proj" data-ic="file-box" data-ic-size="20"><span>Project<small>An Alloy Forge .json project.</small></span></button>
+  <button class="opt" id="imp-model" data-ic="import" data-ic-size="20"><span>Model<small>STEP, STL or OBJ body</small></span></button>
+  <button class="opt" id="impasm" data-ic="circuit-board" data-ic-size="20"><span>PCB assembly<small>STEP assembly: tag board and parts</small></span></button>
+  <button class="opt" id="imp-proj" data-ic="file-box" data-ic-size="20"><span>Project<small>Alloy Forge .json project</small></span></button>
   <div class="dact"><button class="btn ghost" id="impclose">Cancel</button></div></dialog>
 <dialog id="kbdlg" class="sheet"><h2>Keyboard shortcuts</h2><div id="kbbody" class="kgrid"></div><div class="dact"><button class="btn" id="kbclose">Done</button></div></dialog>
 <dialog id="layersdlg" aria-label="Overlays"><h2>Overlays</h2><div id="layersbody"></div></dialog>
 <dialog id="extdlg" class="sheet"><h2>Settings / Extensions</h2><div id="extbody"></div><div class="dact"><button class="btn" id="extclose">Done</button></div></dialog>
 <dialog id="extconsent" class="sheet"><h2>Install package</h2><div id="extc-body"></div><div class="dact"><button class="btn ghost" id="extc-no">Cancel</button><button class="btn" id="extc-ok">Install</button></div></dialog>
-<dialog id="remotedlg" class="sheet"><h2>Send to your Alloy Runner</h2><div id="remote-body"></div><div class="dact"><button class="btn ghost" id="remote-no">Cancel: send nothing</button><button class="btn" id="remote-ok">Send and run</button></div></dialog>
+<dialog id="remotedlg" class="sheet"><h2>Send to your Alloy Runner</h2><div id="remote-body"></div><div class="dact"><button class="btn ghost" id="remote-no">Cancel</button><button class="btn" id="remote-ok">Send</button></div></dialog>
 <div id="pincard" class="glass" hidden role="dialog" aria-label="Risk flag detail"></div><div id="legend" class="glass" hidden></div><div id="probe" class="glass" hidden role="status"></div>
 <script src="app.js"></script>
 </body>

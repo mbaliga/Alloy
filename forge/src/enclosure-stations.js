@@ -25,7 +25,7 @@ export function stationsForAI(P) {
   const style = tableKey(f.style), tab = f.spec.stations[style] || f.spec.stations.monolith; if (!tab) return undefined;
   let ref; try { ref = refOf(P, f).ref; } catch (_) { return undefined; }
   return {
-    style, frame: 'x along the length (front at the small x), y up, z across; the sections are symmetric about the centre line z = center_z_mm. Edit with set_enclosure_stations (rows by index i).',
+    style, frame: 'x along the length (front at small x), y up, z across. Symmetric about z = center_z_mm; edit with set_enclosure_stations.',
     wall_mm: num(f.wall, 1.6), clearance_mm: num(f.clearance, 0.3), min_wall_mm: MIN_WALL,
     stations: tab.map((r, i) => { const o = { i }; for (const [name, c] of COLS) o[name] = c === 0 ? r2(coord(r[0], ref)) : r2(num(r[c], 0)); return o; }),
   };
@@ -75,9 +75,9 @@ export function setStations(P, op) {
     const cc = clearance + (Number(c.clearanceExtra) || 0), x0 = Math.max(b[0] - cc, lo), x1 = Math.min(c.insert === 'rear' ? ref.xRear - wall : b[1] + cc, hi);
     for (let x = x0, n = 0; x <= x1 + 1e-6 && n < 400; x += Math.max((x1 - x0) / 20, 0.25), n++) {
       const p = profileAt(rows, x), need = cc + wall, half = Math.min(p.hb, p.ht), zext = Math.max(Math.abs(b[4] - p.zc), Math.abs(b[5] - p.zc));
-      if (zext + need > half + 1e-6) throw new Error(`the section is too narrow at x = ${r2(x)} mm: part "${c.name}" reaches ${r2(zext)} mm from the centre line and needs ${r2(zext + need)} mm of half width (${cc} mm clearance + ${wall} mm wall), the table gives ${r2(half)} mm`);
-      if (c.insert !== 'bottom' && p.yb + need > b[2] + 1e-6) throw new Error(`the section is too low at x = ${r2(x)} mm: part "${c.name}" starts at y = ${r2(b[2])} mm but the bottom wall plus clearance ends at ${r2(p.yb + need)} mm`);
-      if (p.yt - need < b[3] - 1e-6) throw new Error(`the section is too short at x = ${r2(x)} mm: part "${c.name}" reaches y = ${r2(b[3])} mm but the top wall plus clearance starts at ${r2(p.yt - need)} mm`);
+      if (zext + need > half + 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too narrow for part "${c.name}". It needs ${r2(zext + need)} mm half width; the table has ${r2(half)} mm`);
+      if (c.insert !== 'bottom' && p.yb + need > b[2] + 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too low for part "${c.name}". It starts at y = ${r2(b[2])} mm; wall and clearance end at ${r2(p.yb + need)} mm`);
+      if (p.yt - need < b[3] - 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too short for part "${c.name}". It reaches y = ${r2(b[3])} mm; wall and clearance start at ${r2(p.yt - need)} mm`);
     }
   }
   f.spec.stations[style] = next;

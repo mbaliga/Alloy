@@ -47,7 +47,7 @@ export function mountModels({ h, $, S, say, applyCfg, blip }) {
         h('button', { class: 'chip', type: 'button', onclick: () => { applyCfg({ provider: 'local', base: 'http://localhost:11434/v1', model: S.cfg.model && S.cfg.provider === 'local' ? S.cfg.model : '', key: '' }); render(); } }, 'Ollama'),
         h('button', { class: 'chip', type: 'button', onclick: () => { applyCfg({ provider: 'local', base: 'http://localhost:1234/v1', model: S.cfg.provider === 'local' ? S.cfg.model : '', key: '' }); render(); } }, 'LM Studio'),
         h('button', { class: 'chip', type: 'button', onclick: () => { applyCfg({ provider: 'local', base: 'http://localhost:8080/v1', model: S.cfg.provider === 'local' ? S.cfg.model : '', key: '' }); render(); } }, 'llama.cpp server')),
-      h('p', { class: 'note' }, 'A local server needs its model name in Settings > Model (for Ollama: the name you pulled). Any OpenAI-compatible endpoint works under Settings > AI provider.'),
+      h('p', { class: 'note' }, 'A local server needs its model name in Settings > Model. Any OpenAI-compatible endpoint works.'),
       h('h3', {}, 'This device'), deviceBlock(),
       h('h3', {}, 'Open models (GGUF)'),
       h('p', { class: 'note' }, `List from the Nooz catalogue, updated ${cat.updated || 'unknown'}. Official releases only. Check a download against its own checksum.`),

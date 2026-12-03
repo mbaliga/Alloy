@@ -46,11 +46,11 @@ async function visit(vp, touch) {
   assert.equal(s.clearance, 0.2, T + ': the 0.2 mm clearance is not raised'); assert.equal(s.wall, 1.2);
   assert.match(s.reply, /Designed a fitted enclosure: \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm, ports open\./, T + ': the first line is a finished past-tense sentence with the measured size'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
   assert.equal(await page.evaluate(() => /…$/.test(document.querySelector('#reply .txt').textContent)), false, T + ': the first line is not cut mid-phrase');
-  assert.match(s.notes[0], /^Envelope \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm \(\d+\.\d cm3\); the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\) is about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
+  assert.match(s.notes[0], /^Envelope \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm \(\d+\.\d cm3\)\. Smallest under Forge's rules: about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface
   const tipHidden = await page.evaluate(() => { const t = document.querySelector('#reply [data-note=compact] .tip'); return t ? t.hidden : null; }); assert.equal(tipHidden, true, T + ': the limits are behind an i tip');
   if (!(await page.isVisible('#reply [data-note=compact]'))) await page.click('#reply .rc-det'); // the note sits behind the card's details
-  await page.click('#reply [data-note=compact] button.i'); assert.match(await page.innerText('#reply [data-note=compact] .tip'), /length is the parts .*walls are 1\.2 mm/);
+  await page.click('#reply [data-note=compact] button.i'); assert.match(await page.innerText('#reply [data-note=compact] .tip'), /Length: parts .*Walls are 1\.2 mm/);
   assert.ok(await page.isVisible('#reply .nextstrip'), T + ': Undo and the next steps are still there'); assert.ok(await page.isVisible('#reply button.lnk'));
   // no horizontal scroll, the reply stays in the view
   const sc = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, c: document.documentElement.clientWidth, r: document.querySelector('#reply').getBoundingClientRect().right })); assert.ok(sc.w <= sc.c + 1 && sc.r <= sc.c + 1, T + ': no horizontal scroll ' + JSON.stringify(sc));
@@ -65,7 +65,7 @@ async function visit(vp, touch) {
   // 2c. "Without the header": one tap, undoable, the case gets smaller by a measured number
   const before = cm3(s.env), undoN = s.undo;
   assert.ok(await page.isVisible('#reply .nextstrip [data-act=no-header]'), T + ': the chip sits on the next-step row');
-  assert.match(await page.textContent('#reply'), /GPIO header[\s\S]*assumption/); await page.click('#reply [data-act=no-header]');
+  assert.match(await page.textContent('#reply'), /GPIO header[\s\S]*assumed/); await page.click('#reply [data-act=no-header]');
   await page.waitForFunction((u) => window.__af.S.undo.length === u + 1 && window.__af.S.result?.bodies?.length >= 2 && /smaller than before/.test(document.querySelector('#reply')?.textContent || ''), undoN, { timeout: 90000 });
   s = await state(page); assert.equal(s.passed, true, T + ': ' + JSON.stringify(s.ctrl)); assert.equal(s.level, 2); assert.ok(cm3(s.env) < before - 8, `${T}: ${cm3(s.env).toFixed(1)} vs ${before.toFixed(1)} cm3`);
   assert.match(s.reply, /Designed a fitted enclosure: [\d.]+ x [\d.]+ x [\d.]+ mm/); assert.match(s.reply, /cm3 smaller than before/); assert.equal(await page.isVisible('#reply [data-act=no-header]'), false, T + ': nothing assumed is left to drop');

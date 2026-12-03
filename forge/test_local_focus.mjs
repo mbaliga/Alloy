@@ -88,7 +88,7 @@ test('part focus: a request that would change nothing says "Nothing changed: ...
   const P = mk(), f = partFocus(P, 'USB_DATA');
   for (const t of ['less room', 'smaller opening by 1 mm'].slice(0, 1)) { const r = planFocus(t, f, P, ctxOf(P)); assert.deepEqual(r.ops, []); assert.match(r.say, /^Nothing changed: /); }
   const big = apply(P, [{ op: 'set_port', part: 'USB_DATA', pad: 4 }]).project;
-  assert.match(planFocus('bigger opening', f, big, ctxOf(big)).say, /^Nothing changed: .*largest I allow/);
+  assert.match(planFocus('bigger opening', f, big, ctxOf(big)).say, /^Nothing changed: .*at its largest/);
   const closed = apply(P, [{ op: 'set_port', part: 'USB_DATA', remove: true }]).project;
   assert.match(planFocus('bigger opening', f, closed, ctxOf(closed)).say, /^Nothing changed: .*closed/);
   assert.match(planFocus('remove the opening', f, closed, ctxOf(closed)).say, /^Nothing changed: .*already closed/);
@@ -146,7 +146,7 @@ test('vents: a spot off the middle of a narrow face is nudged inward, one too fa
   const mid = planFocus('add vents here', pointFocus({ point: [-4.6, 4.55, 17.9] }), P, ctx);
   assert.equal(mid.ops.length, 1); assert.doesNotMatch(mid.say, /nudged/);
   const off = planFocus('add vents here', pointFocus({ point: [-4.6, 8, 17.9] }), P, ctx);
-  assert.equal(off.ops.length, 1); assert.match(off.say, /nudged 3\.45 mm inward/);
+  assert.equal(off.ops.length, 1); assert.match(off.say, /[Nn]udged 3\.45 mm inward/);
   const far = planFocus('add vents here', pointFocus({ point: [-4.6, 11.5, 17.9] }), P, ctx);
   assert.deepEqual(far.ops, []); assert.match(far.say, /^Nothing changed: there is no room for vents/);
   const corner = planFocus('add vents here', pointFocus({ point: [-33, 12.5, 17.9] }), P, ctx);
@@ -178,7 +178,7 @@ test('body focus: thicker / thinner walls and room go through design_enclosure w
   assert.equal(plan('3 mm walls').ops[0].wall, 3);
   assert.match(plan('thinner walls').say, /^Nothing changed: the wall is already 1\.2 mm/);
   assert.equal(plan('more room inside').ops[0].clearance, 0.7);
-  assert.match(plan('add vents here').say, /vents go on a face, so I need a spot/);
+  assert.match(plan('add vents here').say, /Vents go on a face, so I need a spot/);
   assert.equal(planFocus('compact enclosure', f, P, ctxOf(P)).handled, false, 'a whole-case request is left to the global planner');
   assert.equal(planFocus('make it rugged', f, P, ctxOf(P)).handled, false, 'the body is the case: a whole-case request the body words cannot do goes to the global planner');
   assert.equal(planFocus('make it rugged', partFocus(P, 'USB_DATA'), P, ctxOf(P)).handled, true, 'but not for a part: no silent redesign');
@@ -370,7 +370,7 @@ test('(a) "make these vents bigger / wider / smaller" resizes the vents that are
   const huge = plan('make these vents 9 mm wider'); assert.equal(+huge.ops[0].set.width, 3.4, 'capped: 1.2 mm of wall stays between slots'); assert.match(huge.say, /Capped: .*1\.2 mm of wall/);
   // the same words, a spot with no vents: say so and offer the chip, do not add a set
   const none = plan('make these vents bigger', pointFocus({ body: 'Shell', point: [30, 5, 10], normal: [0, 0, 1], face: '+z' }));
-  assert.deepEqual(none.ops, []); assert.match(none.say, /no vents on .* to resize.*did not add a second set/s); assert.ok(none.choices.some((c) => c.text === 'add vents here'));
+  assert.deepEqual(none.ops, []); assert.match(none.say, /no vents on .* to resize.*Say "add vents here"/s); assert.ok(none.choices.some((c) => c.text === 'add vents here'));
   // more / fewer vents: the row that is there changes count, stays centred
   const more = plan('add 2 more vents'); assert.equal(more.ops[0].set.patN, String(+top.patN + 2)); assert.equal(more.ops[0].set.pos[0], String(Math.round((+top.pos[0] - 4.6) * 100) / 100));
   assert.equal(plan('fewer vents').ops[0].set.patN, String(+top.patN - 2));
@@ -452,7 +452,7 @@ test('(f) "N mm bigger" says it is per side and the total; a spot between two op
   // between USB data (x 4.8..12.9) and USB power (17.4..25.6): 2.25 mm from each
   const mid = pointFocus({ body: 'Shell', point: [15.15, 4, 17.9], normal: [0, 0, 1], face: '+z' });
   const amb = planFocus('make this opening bigger', mid, P, ctxOf(P));
-  assert.deepEqual(amb.ops, []); assert.match(amb.say, /between two openings.*USB data.*USB power.*Which one/s); assert.equal(amb.choices.length, 2);
+  assert.deepEqual(amb.ops, []); assert.match(amb.say, /Two openings are near.*Which one\?.*USB data.*USB power/s); assert.equal(amb.choices.length, 2);
   assert.deepEqual(amb.choices.map((c) => c.focus.name).sort(), ['USB_DATA', 'USB_POWER']);
   for (const c of amb.choices) { const r2 = planFocus(c.text, c.focus, P, ctxOf(P)); assert.equal(r2.ops[0].part, c.focus.name, 'the answer is the part: the same words now act on it'); }
   // pointing right at one, or clearly nearer one: no question
@@ -467,8 +467,8 @@ test('(g) dead ends get a specific reply that names what can be done', () => {
   const sw = planFocus(wall.choices.find((c) => c.focus).text, wall.choices.find((c) => c.focus).focus, P, ctx); assert.equal(sw.ops[0].op, 'design_enclosure', 'the chip switches the focus to the case and thickens it');
   const tx = planFocus('add text here', usb, P, ctx); assert.deepEqual(tx.ops, []); assert.match(tx.say, /go on the case, not on a part.*label recess/s); assert.ok(tx.choices.some((c) => c.pick));
   const big = planFocus('make it bigger', body, P, ctx); assert.deepEqual(big.ops, []); assert.match(big.say, /more room inside.*thicker walls.*bigger opening/s); assert.ok(big.choices.length >= 4);
-  const bv = planFocus('add vents here', body, P, ctx); assert.deepEqual(bv.ops, []); assert.match(bv.say, /vents go on a face.*need a spot/s); assert.ok(bv.choices.some((c) => c.pick));
-  const bt = planFocus('add text here', body, P, ctx); assert.match(bt.say, /text goes on a face/);
+  const bv = planFocus('add vents here', body, P, ctx); assert.deepEqual(bv.ops, []); assert.match(bv.say, /Vents go on a face.*need a spot/s); assert.ok(bv.choices.some((c) => c.pick));
+  const bt = planFocus('add text here', body, P, ctx); assert.match(bt.say, /Text goes on a face/);
   for (const r of [wall, tx, big, bv, bt]) assert.doesNotMatch(r.say, /without an AI model|can't read/i);
 });
 

@@ -106,7 +106,7 @@ export function mountLoopCanvas({ h, root, library, say, blip, onSaved, onRun, g
       if (w.cond && !T.some(([c]) => c === w.cond)) sel.append(h('option', { value: w.cond, selected: true }, w.cond));
       side.append(h('div', { class: 'mono' }, `Wire: ${(stepById(w.from) || {}).name} → ${(stepById(w.to) || {}).name}`),
         h('label', { class: 'lf' }, h('span', {}, 'Label'), h('input', { value: w.label, disabled: ro, oninput: (e) => { live((d) => setWire(d, w.id, { label: e.target.value })); draw(); }, onchange: settle })),
-        h('label', { class: 'lf' }, h('span', {}, 'Goes this way'), sel), h('div', { class: 'faint' }, 'A step with more than one way out needs a test on all but one wire; the one without a test is where the loop goes otherwise.'));
+        h('label', { class: 'lf' }, h('span', {}, 'Goes this way'), sel), h('div', { class: 'faint' }, 'Test all but one wire; the untested wire is the default.'));
       return;
     }
     const s = st.sel && stepById(st.sel);

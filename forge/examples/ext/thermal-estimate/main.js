@@ -375,11 +375,11 @@ function surfaceField(b, res) {
 
 const safe = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 40);
 const ASSUMPTIONS = [
-  'Steady state. One enclosure (all bodies together), treated as a hollow box with the wall thickness implied by its volume and surface area.',
-  'One uniform internal air temperature; components and board are single nodes; component-to-board conduction uses the board thickness with 45° spreading (use a datasheet value for real parts).',
-  'Inside the box the board and components radiate to the inner walls as grey bodies (emissivity 0.9 for parts, the wall material\'s emissivity for the wall, view factors by wall area); the air is one mixed node.',
-  'Air properties near 1 atm. Convection coefficients come from isothermal-plate correlations applied to each face of the box; ribs, curvature, standoffs and gaps are ignored.',
-  'Vents act through stack flow only (discharge coefficient 0.6); wind-driven flow and internal fans are not modelled.',
+  'Steady state; one enclosure treated as a hollow box, wall thickness from its volume and surface.',
+  'One uniform air temperature; parts and board are single nodes; board conduction spreads at 45°.',
+  'Board and parts radiate to the walls as grey bodies (emissivity 0.9 for parts); the air is one node.',
+  'Air near 1 atm; isothermal-plate convection on each face; ribs, curvature, standoffs and gaps ignored.',
+  'Vents act by stack flow only (discharge coefficient 0.6); wind and fans are not modelled.',
 ];
 
 async function loadVents() { try { const v = await forge.storage.project.get('vents'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
@@ -403,12 +403,12 @@ if (typeof forge !== 'undefined') {
         else warnings.push(`Even vents of ${Math.round(need.maxArea)} mm² (half the wall area) leave the hottest part at ${need.atArea.toFixed(1)} °C, above the ${tC} °C target; vents alone cannot meet it.`);
       }
       rows.push({ metric: 'vent_area_installed', value: vents.reduce((a, v) => a + (v.area_mm2 || 0), 0), unit: 'mm²' });
-      if (r.outside) warnings.push('At least one correlation was used outside its tabulated Rayleigh-number range; its coefficient is an extrapolation.');
+      if (r.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
       const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, r) }));
       // no heat at all: every temperature is the ambient, and a green "within the limit" would say nothing. Say so first, mark the result invalid.
       let invalid;
-      if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless (every temperature simply equals the ambient). Set the board power under Analyze > Conditions > Heat sources.'; warnings.unshift(invalid); }
+      if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless. Set the board power under Conditions.'; warnings.unshift(invalid); }
       else if ((input.setup.conditions.heat || []).some((h) => h.assumed)) warnings.unshift('The board power is ASSUMED, not known (the imported file has no power information): the temperatures scale with it. Set the real watts under Analyze > Conditions > Heat sources.');
       ctx.progress(1);
       return { summary: rows, fields, warnings, validity: 'estimate', ...(invalid ? { invalid } : {}) };

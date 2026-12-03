@@ -21,7 +21,7 @@ export function systemPrompt() {
     });
     return `• ${t}: ${T.desc}\n    ${fs.join('\n    ')}`;
   }).join('\n');
-  return `You are the design copilot inside Alloy Forge, a lightweight parametric CAD editor for electronics enclosures and small products. You edit the user's project by returning structured operations.
+  return /* copy-audit:keep model prompt */ `You are the design copilot inside Alloy Forge, a lightweight parametric CAD editor for electronics enclosures and small products. You edit the user's project by returning structured operations.
 
 COORDINATES: millimetres, right-handed, Z up. Angles in degrees. Trig functions in expressions use degrees.
 PARAMETERS: the project has named parameters (name = expression). Every numeric field of a feature is an EXPRESSION STRING that may use parameters, + - * / % ^, parentheses, pi, and sin cos tan sqrt abs min max round floor ceil pow hypot atan2. Prefer adding or editing parameters over hard-coding numbers so the model stays parametric.
@@ -104,7 +104,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
   if (cfg.provider === 'rules') throw new Error('No model is selected: the prompt is read by rules. Pick a provider in Settings for free-form requests.');
   if (cfg.provider === 'device') {
     const dev = deviceModel();
-    if (!dev) throw new Error('This device has no built-in model that Forge can reach (needs the iOS or Android app on a device that has one). Pick a local server or a provider in Settings.');
+    if (!dev) throw new Error('This device has no built-in model. Pick a local server or a provider in Settings.');
     return dev.generate({ system, messages, signal, model: cfg.model || '' });
   }
   if (needsKey(cfg) && !cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
@@ -169,7 +169,7 @@ export async function assist({ cfg, history, prompt, project, summary, selection
   throw lastErr;
 }
 
-const FIELD_SYSTEM = `You convert a designer's plain-language value into an expression for one field of a parametric CAD feature (units: mm, degrees).
+const FIELD_SYSTEM = /* copy-audit:keep model prompt */ `You convert a designer's plain-language value into an expression for one field of a parametric CAD feature (units: mm, degrees).
 Expression syntax: numbers, parameter names, + - * / % ^, parentheses, pi, sin cos tan sqrt abs min max round floor ceil pow hypot atan2 (trig in degrees).
 Prefer referencing existing parameters so the value stays parametric. If a new named quantity is clearly implied, you may add it to new_params instead of hard-coding.
 Reply with ONE JSON object only:

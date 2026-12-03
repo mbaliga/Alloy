@@ -28,7 +28,7 @@ test('heat with short vents: Add vents and Make cooler first, then the fixed one
   const by = (l) => s.kids.find((k) => k.attrs && k.attrs['data-label'] === l);
   by('Add vents').attrs.onclick(); by('Make cooler').attrs.onclick(); by('Make smaller').attrs.onclick(); by('Point at a part').attrs.onclick();
   assert.equal(log[0][0], 'vents'); assert.ok(log[0][1] > 5); assert.deepEqual(log[1], ['refine']); assert.equal(log[2][0], 'send'); assert.deepEqual(log[3], ['point']);
-  assert.match(by('Add vents').attrs.title, /460 mm² and about 700 mm² is needed/);
+  assert.match(by('Add vents').attrs.title, /460 of 700 mm² vent area/);
 });
 test('heat with enough vents, or another analysis: no vent chips, still not a dead end', () => {
   const ok = afterRunStrip({ h, project: proj(5), result: R(800, 700), kind: 'thermal', act: act([]) });

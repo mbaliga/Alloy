@@ -74,7 +74,7 @@ export function mountChrome(env) {
     $('#vf-name').textContent = viewLabel(name);
     setIcon($('#vf-ic'), ICON[name] || 'rotate-3d', 16);
     const next = nextView(name);
-    face.title = `${viewLabel(name)} view. Click for ${viewLabel(next)} (Iso, Top, Front, Right).`;
+    face.title = `${viewLabel(name)} view; next ${viewLabel(next)}`;
     face.setAttribute('aria-label', face.title);
     face.dataset.view = name;
     cube.style.transform = `rotateX(${-el}deg) rotateY(${-az}deg)`;

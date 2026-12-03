@@ -2,7 +2,7 @@
   "loopId": "asoc.quick-pass",
   "name": "Quick cell pass",
   "semanticVersion": "1.0.0",
-  "objective": "The shortest loop: design, build, check, apply. No critic and no approval step; for a first look or a demo.",
+  "objective": "Shortest loop: design, build, check, apply; no critic or approval.",
   "documentationRef": null,
   "inputSchema": {
     "location": "INLINE",

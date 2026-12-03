@@ -180,7 +180,7 @@ export function designEnclosure(project, assetId, opts = {}) {
     g = guessTags(a);
     if (g.board < 0) throw new Error('could not find a board in the assembly; tag the solids by hand');
     a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
-    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged (inside the clearance)`);
+    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged`);
   }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });

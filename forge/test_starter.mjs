@@ -18,7 +18,7 @@ test('the starter is the Pi Zero 2 W built in code: 6 solids, 65 x 30 mm board, 
   const P = starterProject('a1'), a = P.assets.a1;
   assert.equal(a.parts.filter((p) => p.tag === 'board').length, 1); assert.ok(a.parts.filter((p) => p.tag === 'component').length >= 4);
   assert.equal(P.features.length, 0, 'no enclosure yet: that is what the first prompt is for');
-  assert.ok(STARTER.note.includes('assumption'));
+  assert.ok(STARTER.note.includes('assumed'));
 });
 
 test('one prompt, no model: "compact, honeycomb pattern" becomes a design_enclosure op with the words it understood', () => {

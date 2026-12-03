@@ -2,7 +2,7 @@
   "loopId": "asoc.cell-enclosure",
   "name": "Cell-structure external enclosure",
   "semanticVersion": "1.0.0",
-  "objective": "Design the external enclosure of a board in the A System of Cells language: a Voronoi cell skin that is also the structure, rounded, ports open, vents folded into the cells. A cell reviewer and a style critic score it before you approve.",
+  "objective": "A Voronoi cell-skin enclosure: ports open, vents in the cells, reviewed before you approve.",
   "documentationRef": null,
   "inputSchema": {
     "location": "INLINE",

@@ -76,7 +76,7 @@ test('report: rows that have not run are "not run" (neutral) and the header says
   const html = buildReportHtml(b);
   assert.match(html, /incomplete: 1 not run yet/); assert.doesNotMatch(html, /all checks pass/); assert.doesNotMatch(html, /mark f">FAIL/);
   assert.match(html, /mark n">NOT RUN/); assert.match(html, /One tap to run it: Analyze, then Run/);
-  assert.doesNotMatch(html, /analysis-validation|Elmer|thermal-3d\.json/); assert.match(html, /Validated on simple test cases; not yet checked against a full 3D reference/);
+  assert.doesNotMatch(html, /analysis-validation|Elmer|thermal-3d\.json/); assert.match(html, /Validated on simple cases only: an estimate, not a sign-off/);
   assert.match(html, /Plastic \(cm³, estimate\)/); assert.match(html, /Mass \(g, estimate\)/);
   const real = base(); real.card.checks.push({ label: 'x', pass: false, severity: 'advisory', detail: 'not run yet' });
   assert.match(buildReportHtml(real), /1 check failing/, 'a real failure still shows as failing next to a not-run row');

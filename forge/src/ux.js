@@ -97,7 +97,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
     if (badge) {
       const off = noModel(S.cfg), name = aiLabel ? aiLabel() : (off ? 'No AI' : S.cfg.provider);
       badge.textContent = off ? 'No AI · rules' : name; badge.dataset.ai = off ? 'rules' : S.cfg.provider;
-      badge.title = (off ? 'No AI key is set, so your words are read by simple rules on this device. ' : `Requests are read by ${name}. `) + 'Tap to open Settings.'; badge.setAttribute('aria-label', badge.title);
+      badge.title = (off ? 'No AI key: simple rules on this device. ' : `Requests are read by ${name}. `) + 'Tap to open Settings.'; badge.setAttribute('aria-label', badge.title);
     }
     if (pn && document.activeElement !== pn) pn.title = pn.value || 'Project name';
     fitPlaceholder(); sideInset();

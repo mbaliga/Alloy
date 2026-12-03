@@ -111,7 +111,7 @@ export function mountExports(env) {
   function printField(name, body) {
     const cur = ((S.project.bodies || {})[name] || {}).print, val = cur && typeof cur.orient === 'string' ? cur.orient : '';
     const isShell = (S.project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed && (f.body || 'Shell') === name), dflt = { label: isShell ? ORIENT_LABEL.rear : ORIENT_LABEL.auto };
-    const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'How this body is turned on the plate in the 3MF export', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
+    const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'Orientation on the 3MF plate', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
       h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...['auto', 'asbuilt', 'rear', 'front', 'top', 'bottom', 'left', 'right'].map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
     return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
   }

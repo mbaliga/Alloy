@@ -83,7 +83,7 @@
    "url": null
   },
   "estimate": {
-   "citation": "Engineering estimate from typical published ranges for this material class. Not checked against a datasheet. Replace with your own material data.",
+   "citation": "Typical range, not from a datasheet. Replace with your own data.",
    "url": null
   },
   "user": {
@@ -124,7 +124,7 @@
    "id": "pla",
    "name": "PLA",
    "class": "fdm-polymer",
-   "notes": "Printed (FDM) PLA. Properties vary by grade, filament and print settings; use your datasheet for anything that matters.",
+   "notes": "Printed (FDM) PLA. Properties vary by grade and print settings; check your datasheet.",
    "properties": {
     "k": {
      "value": 0.13,

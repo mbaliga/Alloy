@@ -26,11 +26,11 @@ export function mountDurability(env, api) {
   // ───────── duty profile
   function dutySection() {
     const d = conds().duty, sec = h('div', { class: 'asec', id: 'duty-sec' });
-    const [ib, it] = tip('The duty profile says how the product is used: service life, shots, vibration, temperatures, humidity, and a safety factor on life (3 for plastics). It is saved in the project and used by the durability analyses. A preset is a placeholder with invented round numbers: replace it with measured duty before reading a result as more than a ranking.');
+    const [ib, it] = tip('How the product is used: life, shots, vibration, temperatures and a life safety factor. A preset is a placeholder with invented numbers; use measured duty for more than a ranking.');
     sec.append(h('div', { class: 'sub' }, 'Duty profile', ib), it);
     const presets = [{ value: '', label: d ? 'Preset: (keep my numbers)' : 'Choose a preset' }, ...Object.keys(DUTY_PRESETS).map((k) => ({ value: k, label: `${makeDuty(k).label} (placeholder)` })), { value: 'none', label: 'Clear the duty profile' }];
     sec.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'preset')), sel(presets, '', (v) => { if (v === 'none') api.ops([{ op: 'set_duty', duty: null }]); else if (v) api.ops([{ op: 'set_duty', duty: makeDuty(v) }]); }, 'Duty preset', { id: 'duty-preset' })));
-    if (!d) { sec.append(h('div', { class: 'hint', id: 'duty-none' }, 'No duty profile: creep, slip and the temperature swing are reported as a data gap.')); return sec; }
+    if (!d) { sec.append(h('div', { class: 'hint', id: 'duty-none' }, 'No duty profile: creep, slip and temperature swing are a data gap.')); return sec; }
     const set = (path, v) => { const nd = JSON.parse(JSON.stringify(d)); let o = nd; const ks = path.split('.'); for (const k of ks.slice(0, -1)) o = o[k]; o[ks[ks.length - 1]] = v; if (path === 'shots.per_day' || path === 'life.years') nd.shots.total = Math.round(nd.shots.per_day * 365 * nd.life.years); api.ops([{ op: 'set_duty', duty: nd }]); };
     sec.append(h('div', { class: 'errbox warn', id: 'duty-flag', 'data-placeholder': String(!!d.placeholder) }, d.placeholder ? `▲ PLACEHOLDER. ${DUTY_NOTE}` : '◆ Your own numbers (not marked as a placeholder).'));
     sec.append(h('label', { class: 'lysw' }, h('input', { type: 'checkbox', checked: !d.placeholder, 'aria-label': 'These are my measured numbers', onchange: (e) => set('placeholder', !e.target.checked) }), 'these are my measured numbers'));
@@ -55,9 +55,9 @@ export function mountDurability(env, api) {
   }
   function jointsSection() {
     const sec = h('div', { class: 'asec', id: 'joints-sec' }), js = S.project.joints || [];
-    const [ib, it] = tip('A joint is a bolt that clamps parts together: its size, grade, length, torque or preload, friction, thread locker, what it clamps (a body of this design, or an outside part such as a steel rail) and the insert. The joint analysis uses it for the preload, creep and loosening. Changes are typed ops: validated, lock-checked, undoable.');
+    const [ib, it] = tip('A joint is a bolt clamping parts: size, grade, torque or preload, friction and what it clamps. The joint analysis uses it for preload, creep and loosening.');
     sec.append(h('div', { class: 'sub' }, 'Joints', ib), it);
-    if (!js.length) sec.append(h('div', { class: 'hint', id: 'joints-none' }, 'No joints yet. Add one below, or start from the PCB enclosure template, which marks its cap screws.'));
+    if (!js.length) sec.append(h('div', { class: 'hint', id: 'joints-none' }, 'No joints yet. Add one below.'));
     for (const j of js) {
       const open = st.open === j.id;
       sec.append(h('div', { class: 'row' + (open ? ' sel' : ''), 'data-joint': j.id, onclick: () => { st.open = open ? null : j.id; api.rerender(); } },
