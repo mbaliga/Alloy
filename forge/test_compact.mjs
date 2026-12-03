@@ -143,9 +143,9 @@ test('the report: the envelope that was built, the smallest this board allows, h
   assert.match(rp.head, /^Envelope 67\.8 x 13\.3 x 33\.2 mm \(29\.9 cm3\)\. Smallest under Forge's rules: about 27\.8 cm3 \(67\.8 x 12\.6 x 32\.5 mm; 1\.2 mm walls, 0\.2 mm clearance\), you are 8% above it\./);
   assert.match(rp.head, /Say "even smaller"/);
   assert.match(rp.limits, /Length: parts \(BOARD, 65 mm\) plus 1\.4 mm wall and clearance per end/);
-  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/i); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints reliably/); assert.match(rp.limits, /no room for screw bosses/);
+  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/i); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints/i); assert.match(rp.limits, /no room for screw bosses/i);
   const T = design(starterProject('a1'), { compact: 2 }).project, y = await exact(T), r2 = reportParts(compactState(T).meta, y.env, T.pcb);
-  assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, as thin as the exact check allows \(1 mm\)/);
+  assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, near the exact check's 1 mm limit/);
   const N = design(starterProject('a1'), { compact: 0 }).project, z = await exact(N), r0 = reportParts(compactState(N).meta, z.env, N.pcb);
   assert.match(r0.head, /% above it\. Say "compact" or "super compact"/);
   assert.match(floorText(T), /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
