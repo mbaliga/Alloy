@@ -70,6 +70,11 @@ export function mountAnalyze(env) {
     const P = S.project, c = P.analysis ? { ...P.analysis.conditions, limits: undefined } : null;
     return JSON.stringify([(S.result ? S.result.bodies : []).map((b) => [b.name, +(b.volume || 0).toFixed(6)]), c, P.analysis && P.analysis.materials, Object.entries(P.bodies || {}).map(([n, b]) => [n, b.material]), P.ext, P.joints]);
   };
+  // the improving actions for a result (add vents, make cooler, ...): shown in the reply card and first in the pane (src/next-steps.js)
+  const improveStrip = (r, d) => { try { return env.afterRun ? env.afterRun(r, d || current()) : null; } catch (_) { return null; } };
+  const moreKey = 'alloy.an.settings';
+  const readMore = () => { try { return localStorage.getItem(moreKey) === '1'; } catch (_) { return false; } };
+  if (st.moreOpen === undefined) st.moreOpen = readMore();
   // ───────── running
   /** One tap from a result or a warning that says what to change: set the analysis settings it names, then run again. */
   async function applyFix(d, fix) {
@@ -86,7 +91,8 @@ export function mountAnalyze(env) {
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
-      if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say(`${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`); blip(980);
+      const vb0 = r.invalid ? null : verdictBlock(r), vtext = vb0 && vb0.querySelector('#an-verdict-text') ? vb0.querySelector('#an-verdict-text').textContent.trim() : '';
+      if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
     } catch (e) { st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
     st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
     return st.result;
@@ -192,15 +198,13 @@ export function mountAnalyze(env) {
   const num = (v, fn, o = {}) => h('input', { type: 'number', step: 'any', value: v, 'aria-label': o.label || '', style: o.style || '', onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) fn(x); } });
   const sel = (opts, value, fn, label) => h('select', { 'aria-label': label || '', onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
 
-  function analysisSection() {
+  function analysisSection(parts) {
     const l = list(), d = current();
     const sec = h('div', { class: 'asec' });
-    const [ib, it] = tip('An analysis runs in its package\'s own Worker, so the viewport stays interactive. Results are cached in this browser and are not saved in the project; only the setup below is. Every result carries its validity, and an experimental result never decides a pass or fail.');
-    const [db, dt] = d && d.item.description ? tip(d.item.description) : [null, null]; // what this analysis does: behind an i tip, not on the surface
-    sec.append(h('div', { class: 'sub' }, 'Analysis', ib, db), it);
-    if (dt) sec.append(dt);
+    const [ib, it] = tip((d && d.item.description ? d.item.description + ' ' : '') + 'An analysis runs in its package\'s own Worker, so the viewport stays interactive. Results are cached in this browser and are not saved in the project; only the setup is. Every result carries its validity, and an experimental result never decides a pass or fail.'); // one tip: what this does and how it runs
+    sec.append(h('div', { class: 'sub' }, 'Analysis', ib), it);
     sec.append(sel(l.map((x) => ({ value: `${x.ext}/${x.item.id}`, label: analysisTitle(x.item.label, x.pkg.manifest.name) })), d ? `${d.ext}/${d.item.id}` : '', (v) => { st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render(); }, 'Analysis'));
-    if (d && (d.item.settings || []).length) sec.append(settingsBlock(d));
+    if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
       st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: !S.result || !S.result.bodies.length, title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
     if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, 'Takes ' + etaText(e.seconds, e.measured) + '.')); }
@@ -212,7 +216,7 @@ export function mountAnalyze(env) {
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
     if (st.result) sec.append(resultBlock());
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
-    if (d) sec.append(checksBlock(d));
+    if (d) parts.inner.push(checksBlock(d));
     return sec;
   }
 
@@ -242,6 +246,7 @@ export function mountAnalyze(env) {
     const [vb, vt] = tip(VALIDITY_TEXT[r.validity]);
     wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto', title: resultTiming(r).tip }, resultTiming(r).text)), vt);
     const vdb = verdictBlock(r); if (vdb) wrap.append(vdb);
+    const imp = improveStrip(r, current()); if (imp) { imp.id = 'an-improve'; wrap.append(imp); } // what to do about it, right under the sentence
     // then each declared check against its limit, in words and a mark (not colour alone), whether or not the check is switched on for the scorecard; none when the result is not valid or the check does not apply to this run
     const d = current(), vs = r.invalid ? [] : ((d && d.item.checks) || []).filter((c) => !(r.na || []).includes(c.id)).map((c) => {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
@@ -249,12 +254,13 @@ export function mountAnalyze(env) {
       return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtValue(c.metric, m.value, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
-    wrap.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
+    const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number of the result, and the assumptions and notes that come with it.' }, 'All numbers and notes'));
+    nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
-    const ws = [...new Set(r.warnings)], assumptions = ws.filter((w) => /^Assumption:/.test(w)), others = ws.filter((w) => !/^Assumption:/.test(w));
-    for (const w of others) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
-    if (assumptions.length) wrap.append(h('details', { class: 'xlog', id: 'an-assumptions' }, h('summary', {}, `What this assumes (${assumptions.length})`), ...assumptions.map((w) => h('div', { class: 'errbox warn', 'data-warning': '' }, w.replace(/^Assumption: /, '')))));
+    for (const w of [...new Set(r.warnings)]) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    wrap.append(nums);
+    if (r.invalid) nums.open = true; // when the numbers must not be read as an answer, the reasons are not folded away
     if (r.fields.length) {
       wrap.append(h('div', { class: 'sub' }, 'Fields'));
       for (const f of r.fields) {
@@ -362,12 +368,16 @@ export function mountAnalyze(env) {
         h('div', { class: 'chips', id: 'an-builtin' }, ...[['thermal', 'Heat'], ['thermal3d', 'Heat 3D'], ['airflow', 'Airflow'], ['structural', 'Strength']].map(([k, t]) => h('button', { class: 'chip', 'data-an': k, onclick: () => env.openAnalysis && env.openAnalysis(k) }, t))));
       return;
     }
-    box.append(analysisSection(), conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
+    const parts = { inner: [] }, main = analysisSection(parts);
+    const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, heat sources, mounts, loads, duty, joints, materials and limits. The defaults are fine for a first look.' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
+    if (st.moreOpen) more.open = true;
+    more.addEventListener('toggle', () => { st.moreOpen = more.open; try { localStorage.setItem(moreKey, more.open ? '1' : '0'); } catch (_) {} });
+    box.append(main, more);
     const cd = current(); if (cd && needsRemote(cd) && client && runnerUrl() && st.jobs === null && !st.jobsError && !st.jobsBusy) setTimeout(refreshJobs, 0);
   }
 
   return {
-    render, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
+    render, openSettings() { st.moreOpen = true; const m = box && box.querySelector('#an-more'); if (m) m.open = true; }, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
     select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).

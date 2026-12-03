@@ -29,6 +29,7 @@ const ra = await R.listen(), runnerUrl = `http://127.0.0.1:${ra.port}`;
 const EXT = 'xyz.mdhv.runner';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const errors = [], foreign = [];
 const newPage = async (ctx, log) => {
   const page = await ctx.newPage();

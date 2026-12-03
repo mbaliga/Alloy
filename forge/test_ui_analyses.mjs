@@ -26,6 +26,7 @@ const srv = http.createServer((q, s) => {
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const errors = [], nets = [], times = {};
 const TE = 'xyz.mdhv.thermal-estimate';
 
@@ -63,7 +64,7 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   assert.match(h.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + h.text); assert.equal(h.failed, 0, T + ': heat has no failed check'); assert.ok(h.reported < 15, T + ': Heat answers in seconds (about 1 to 4 s on a quiet machine), took ' + h.reported);
   // phone width: the sentence wraps inside the sheet, nothing scrolls sideways
   await page.setViewportSize({ width: 390, height: 780 }); await page.waitForTimeout(400);
-  await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true })); await page.waitForSelector('#an-verdict', { state: 'visible', timeout: 60000 }); await page.waitForTimeout(300); // the cached result, in the phone sheet
+  await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true })); await page.click('#n-more'); await page.click('#n-an'); /* a run on a phone answers in the card; the sheet opens when the person asks for the numbers */ await page.waitForSelector('#an-verdict', { state: 'visible', timeout: 60000 }); await page.waitForTimeout(300); // the cached result, in the phone sheet
   const pv = await page.evaluate(() => { const r = document.querySelector('#an-verdict').getBoundingClientRect(); return { right: r.right, w: innerWidth, sw: document.scrollingElement.scrollWidth, text: document.querySelector('#an-verdict-text').getBoundingClientRect().width }; });
   assert.ok(pv.right <= pv.w + 1 && pv.sw <= pv.w + 1 && pv.text > 150, T + ': the verdict fits a 390 px phone ' + JSON.stringify(pv));
   await page.setViewportSize({ width: 1280, height: 860 }); await page.waitForTimeout(300);

@@ -52,6 +52,8 @@ import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
+import { afterRunStrip, afterEditStrip } from './next-steps.js';
+import { mountUx2 } from './ux2.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -89,7 +91,7 @@ const S = {
   cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
 };
 const buildGate = createBuildGate();
-let replyCard, ux;
+let replyCard, ux, ux2;
 let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
@@ -294,8 +296,8 @@ async function openAnalysis(kind, { run = false } = {}) {
       await registry.install(new Uint8Array(await r.arrayBuffer()));
     }
     const m = registry.get(ext).manifest;
-    if (!enabledIn(S.project, ext)) setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] });
-    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
+    if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ }
+    extUi.refreshTabs(); analyzeUi.select(ext, item); if (run && matchMedia('(max-width:899px)').matches) { S.pane = 'analyze'; } else showSheet('analyze'); renderPanes(); /* a run started from a next-step chip on a phone answers in the card: the sheet must not open over the prompt and the model */ const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
     else if (run && kernelNote(S)) say('✕ ' + kernelNote(S));
   } catch (e) { say('✕ ' + (isFetchFailure(e) ? NEEDS_FILE : String(e.message || e))); }
@@ -308,6 +310,12 @@ async function refineInLoop() {
   showSheet('loop'); S.pane = 'loop'; renderPanes();
   loopPane.setGoal('Make it more compact and give it a cleaner look. Keep every check passing, including the hottest part under its limit; add vents if it runs hot.'); blip(740);
 }
+// the actions behind the "next steps" chips after an analysis or an edit (src/next-steps.js); each is a typed op or an existing prompt
+const nextAct = {
+  addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('There is no board assembly to add vents to: use "Point at a part" and "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots in each row now. Run Heat again to see the difference.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
+  refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
+  point: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, analyze: (k) => openAnalysis(k, { run: true }),
+};
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
   return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
@@ -794,7 +802,7 @@ function openSettings() {
   $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key;
   keyLabel();
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
-  $('#s-sound').checked = soundOn; $('#s-labels').checked = store.get('labels') === '1'; $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
+  $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
   $('#settings').showModal();
 }
@@ -829,6 +837,7 @@ async function download(blob, name) {
     } catch (e) { if (e && e.code !== 'declined') say('Download unavailable here: ' + (e.message || e.code)); return; }
   }
   const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+  ux2 && ux2.toast('Saved ' + name); // the browser saves quietly: say it, with the file name
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const slug = () => (S.project.name || 'part').replace(/[^\w-]+/g, '_');
@@ -848,7 +857,7 @@ function doExport(kind, body) {
   if (kind === 'obj') download(toOBJ(bodies), `${slug()}.obj`);
   if (kind === 'step') {
     if (S.result.kernel === 'occt') { // true B-rep STEP from the OCCT kernel (not the faceted writer)
-      S.result.stepBlob(body ? [body] : undefined).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
+      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
       return;
     }
     download(toSTEP(bodies, slug()), `${slug()}.stp`);
@@ -911,13 +920,7 @@ function starterHint() {
   say('Describe the enclosure you want, or tap one', chips);
 }
 /** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
-function addNote(text, tip) {
-  const box = $('#reply'); if (!text || box.hidden) return;
-  const line = h('div', { class: 'txt note', 'data-note': 'compact' }, text);
-  if (tip) { const [ib, it] = tipToggle(tip); line.append(' ', ib, it); }
-  const top = box.querySelector('.rc-top') || box.querySelector('.txt'); // the reply card (src/reply-card.js) keeps its summary in .rc-top: the note goes right under it
-  if (top && top.parentNode === box && top.nextSibling) box.insertBefore(line, top.nextSibling); else box.append(line);
-}
+function addNote(text, tip, rid) { if (replyCard) replyCard.note(text, tip ? tipToggle(tip) : null, rid); } // behind "details", on the reply it was made for (a replaced reply drops it)
 function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
 /**
  * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
@@ -927,6 +930,7 @@ function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src
  * allows. Returns true when the design that stands passes.
  */
 async function designGuard() {
+  const rid = replyCard && replyCard.id();
   try {
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
     const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
@@ -935,10 +939,10 @@ async function designGuard() {
     const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
     const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, wall: +enc.wall, clearance: +enc.clearance, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
     const out = await settle({ check, read, redesign });
-    if (out.steps.length) addNote(out.steps.map(stepText).join(' '));
+    if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
     if (!out.passed) { say('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.'); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
-    if (st && st.meta && env) { const rp = reportParts(st.meta, env, S.project.pcb); addNote(rp.head, rp.limits); }
+    if (st && st.meta && env) { const rp = reportParts(st.meta, env, S.project.pcb); addNote(rp.head, rp.limits, rid); }
     return true;
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }
 }
@@ -1121,6 +1125,7 @@ async function boot() {
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
   analyzeUi = mountAnalyze({ openAnalysis, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+    afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
 
@@ -1131,7 +1136,8 @@ async function boot() {
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
-  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); } });
+  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
+  ux2 = mountUx2({ S, $, h, store, closeSheet: () => showSheet('none') });
   ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none') });
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });

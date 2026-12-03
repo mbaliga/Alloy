@@ -35,11 +35,11 @@ export function splitReply(text, max = 100) {
   return { summary, rest, note, problem };
 }
 
-export function mountReplyCard({ S, h, $, gate, send, pickPart }) {
+export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after }) {
   const box = $('#reply');
   box.classList.add('rc');
   const timing = { compactMs: 7000, openMs: 14000 };
-  let timer = 0, tick = 0;
+  let timer = 0, tick = 0, rid = 0, undoDepth = -1;
   const queue = createActionQueue(gate, { onChange: () => paintChips() });
 
   const chipEls = () => [...box.querySelectorAll('.chip[data-label]')];
@@ -106,6 +106,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart }) {
   }
   function show(text, extra) {
     clearTimeout(timer); // a queued next step is not tied to this card: a newer message must not drop it
+    rid++; box.dataset.rid = String(rid); // a late note (addNote) belongs to the reply it was made for, not to whichever card is showing then
     box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open');
     if (!text) return;
     const { summary, rest, note, problem } = splitReply(text);
@@ -115,12 +116,23 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart }) {
       if (extra.classList && extra.classList.contains('log')) for (const c of [...extra.children]) (c.tagName === 'CODE' ? codes : acts).push(c);
       else acts.push(extra);
     }
+    const hasUndo = acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')));
+    const hasStrip = acts.some((a) => (a.matches && a.matches('.nextstrip')) || (a.querySelector && a.querySelector('.nextstrip')) || (a.matches && a.matches('.chips.starter')));
+    const isUndone = /^Undone\.?$/.test(String(text).trim());
+    // Every reply that follows a change keeps Undo for it (until something else changes the document), so an analysis reply is not a dead end.
+    if (!hasUndo && !isUndone && undo && undoDepth === S.undo.length && S.undo.length && !/^(Thinking|Reading|Switching)/.test(String(text))) {
+      acts.push(h('button', { class: 'lnk', type: 'button', onclick: () => { undo(); show('Undone.'); } }, 'Undo'));
+    }
+    if (hasUndo) undoDepth = S.undo.length;
+    // a reply about an edit with no next steps of its own: honest ones (heat again, point at a part, make smaller)
+    if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
     const row = acts.length ? h('div', { class: 'rc-acts' }, acts) : null;
     const moreSteps = [];
     if (row) {
       row.querySelectorAll('.nextstrip').forEach((st) => { const m = coachify(st); if (m) moreSteps.push(m); });
       row.querySelectorAll('.chips.starter .chip').forEach((c, i) => { const full = c.textContent; c.dataset.prompt = full; c.title = full; c.textContent = promptLabel(full, i); c.setAttribute('aria-label', full); });
     }
+    box.dataset.undo = acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk'))) ? '1' : '';
     const nDetails = codes.length + moreSteps.length + (rest ? 1 : 0) + (note ? 1 : 0);
     const txt = h('div', { class: 'txt', tabindex: '0', role: 'button', 'aria-label': summary, title: 'Tap to expand or shrink' }, h('span', {}, summary));
     const top = h('div', { class: 'rc-top' }, txt);
@@ -145,5 +157,22 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart }) {
     if (!problem) arm(timing.compactMs);
   }
   // while the prompt panel is picking a part, the card must not be in the way; opening the card's notes is the person's choice
-  return { show, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
+  /** A late line for the reply with id `forRid` (default: the one showing); a reply that has since been replaced drops it. It goes behind "details". */
+  function note(text, tipEls, forRid) {
+    if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
+    const line = h('div', { class: 'txt note', 'data-note': 'compact' }, text);
+    if (tipEls) line.append(' ', ...tipEls);
+    let body = box.querySelector('.rc-body'); if (!body) return false;
+    body.prepend(line);
+    let det = box.querySelector('.rc-det');
+    if (!det) { // no details toggle yet: make one
+      const top = box.querySelector('.rc-top'), x = box.querySelector('.rc-x');
+      det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show what was done, the notes and more next steps' }, 'details', h('span', { class: 'rc-n' }, '0'));
+      det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
+      if (top) top.insertBefore(det, x || null);
+    }
+    const n = det.querySelector('.rc-n'); if (n) n.textContent = String((+n.textContent || 0) + 1);
+    return true;
+  }
+  return { show, note, id: () => rid, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
 }

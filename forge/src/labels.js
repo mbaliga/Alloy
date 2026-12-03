@@ -68,21 +68,21 @@ export function resultTiming(r) { return r && r.cached ? { text: 'same as last r
 
 // Layer-row tags and the PCB legend.
 const TAGS = {
-  ref: { text: 'reference', long: 'Reference (not printed)', tip: 'Reference (not printed): drawn as a ghost so you can check the fit. It is not part of the printed body.' },
+  ref: { text: 'not printed', long: 'Not printed', tip: 'Reference (not printed): drawn as a ghost so you can check the fit. It is not part of the printed body.' },
   cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material from the body.' },
   all: { text: 'all bodies', long: 'Applies to every body', tip: 'Applies to every body built before this step.' },
   int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
   board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
   component: { text: 'part', long: 'Part on the board', tip: 'A part on the board that gets room inside the case.' },
-  keepout: { text: 'kept clear', long: 'Kept clear', tip: 'Space the case must keep free (a cable swing, a clearance volume).' },
-  keep: { text: 'keep original', long: 'Keep original', tip: 'This volume stays in the shell, as in the original case.' },
+  keepout: { text: 'room left free', long: 'Room left free', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
+  keep: { text: 'left as it is', long: 'Left as it is', tip: 'This volume stays in the shell, as in the original case (keep original).' },
   case: { text: 'original case', long: 'Original case', tip: 'The case the board came in: drawn as a ghost and compared against, never a keep-out.' },
 };
 /** { text, long, tip } for a layer-row or PCB tag. */
 export function tagLabel(kind) { const k = String(kind || '').toLowerCase(); return TAGS[k] || { text: humanize(k).toLowerCase(), long: humanize(k), tip: humanize(k) }; }
 
 /** The "PCB parts, 6 keep-outs" header. */
-export function pcbPartsTitle(n) { return { title: 'Board parts (kept clear)', count: `${n} part${n === 1 ? '' : 's'}`, tip: 'Each part on the board gets a cut-out in the case, with room around it. These are the keep-out volumes the case is designed around.' }; }
+export function pcbPartsTitle(n) { return { title: 'Board parts (room around each)', count: `${n} part${n === 1 ? '' : 's'}`, tip: 'Each part on the board gets a cut-out in the case, with room around it. These are the keep-out volumes the case is designed around.' }; }
 
 const SIDES = { rear: 'the rear', front: 'the front', top: 'the top', bottom: 'the bottom', left: 'the left', right: 'the right', back: 'the back' };
 /** "IN:REAR" / "in:rear" / "rear" -> "fits in from the rear". */
@@ -91,7 +91,7 @@ export function insertLabel(v) { const s = String(v || '').replace(/^in:/i, '').
 export function flagLabel(flag) {
   const f = String(flag || '').trim(), l = f.toLowerCase();
   if (/^in:/.test(l)) return insertLabel(l);
-  return { board: 'board', component: 'part', keepout: 'kept clear', keep: 'keep original', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
+  return { board: 'board', component: 'part', keepout: 'room left free', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
 }
 
 const KERNELS = {
@@ -139,3 +139,18 @@ export function fmtValue(metric, value, unit) {
   if (/^-?0$/.test(s) && value !== 0) s = String(+value.toPrecision(2));
   return s + u;
 }
+
+// The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
+export const ASM_WORDS = {
+  onlyUntagged: ['no role yet', 'Show only the solids that have no role yet (board, part, room left free, left as it is), in the view and in the list.'],
+  space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
+  wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
+  heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
+  style: ['Style', 'Plain, tapered, or with a cell pattern in the wall.'],
+  turn: ['Turn the board', 'Turns the whole board 90 degrees about its length, height or width, so the long side runs front to back, up is up and the ports face the right way. The case is built in the same orientation.'],
+  noRole: ['no role', 'No role has been given to this solid yet.'],
+  roles: { board: 'Board', component: 'Part', keepout: 'Room left free', keep: 'Left as it is', case: 'Original case' },
+  axes: { x: 'length', y: 'height', z: 'width' },
+};
+/** A role in plain words ("keepout" -> "Room left free"); a role it does not know is humanised. */
+export function roleLabel(role, fallback) { const r = String(role || '').toLowerCase(); return ASM_WORDS.roles[r] || fallback || humanize(r); }

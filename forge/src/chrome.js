@@ -56,7 +56,8 @@ export function mountChrome(env) {
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); $('#hsec').classList.remove('open'); } });
 
   // ── labels
-  const applyLabels = () => document.body.classList.toggle('labels', store.get('labels') === '1');
+  // words beside the icons: on by default on a wide desktop with a mouse (icons alone are guesses); the person's own choice in Settings wins
+  const applyLabels = () => { const v = store.get('labels'); document.body.classList.toggle('labels', v === '1' || (v !== '0' && matchMedia('(min-width:1200px) and (hover:hover) and (pointer:fine)').matches)); };
   applyLabels();
 
   // ── views: split button + popover with every standard view, Fit and a small view cube
@@ -154,7 +155,7 @@ export function mountChrome(env) {
   mi($('#n-an'), 'flask-conical', 'Analyze'); mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels');
   nm.onclick = (e) => { e.stopPropagation(); togglePop(more, nm, 'above'); blip(740); };
   $('#n-kernel').onclick = () => { closePops(); openKernel(); };
-  $('#n-labels').onclick = () => { store.set('labels', store.get('labels') === '1' ? '0' : '1'); applyLabels(); closePops(); };
+  $('#n-labels').onclick = () => { store.set('labels', document.body.classList.contains('labels') ? '0' : '1'); applyLabels(); closePops(); };
   more.addEventListener('click', (e) => { if (e.target.closest('[data-sec]')) closePops(); });
   return { applyLabels, applySec, hydrate };
 }
