@@ -80,6 +80,7 @@ async function golden(label, vp, phone) {
   await noSideways('with a result'); await shot('5-heat');
   // 6. the report and 3MF (desktop menu, phone menu)
   const exportItem = async (lbl) => {
+    if (!(await page.isVisible('#exp'))) await page.click('#hmore'); // on a phone the header's Export lives behind the overflow button
     await page.click('#exp'); const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click(`#expm button:has-text("${lbl}")`)]);
     return { name: dl.suggestedFilename(), bytes: fs.readFileSync(await dl.path()) };
   };
@@ -95,7 +96,7 @@ async function golden(label, vp, phone) {
   assert.deepEqual(nets, [], label + ' nothing left the browser: ' + nets.join(', '));
   await ctx.close();
 }
-await golden('desktop', { width: 1440, height: 900 }, false);
+if (!process.env.GOLDEN_PHONE_ONLY) await golden('desktop', { width: 1440, height: 900 }, false);
 await golden('phone', { width: 390, height: 844 }, true);
 await browser.close(); srv.close();
 console.log('ok test_ui_golden: import, design, keep the old clamp, checks, heat, report, 3MF on desktop and phone');
