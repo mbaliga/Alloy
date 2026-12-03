@@ -18,7 +18,7 @@ export function fitText(text, maxPx, measure) {
   let w = words[0] || ''; while (w.length > 1 && measure(w + '…') > maxPx) w = w.slice(0, -1); return w + '…';
 }
 
-export function mountUx({ S, $, h, noModel, view, closeSheet }) {
+export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLabel }) {
   injectUxStyle();
   const coarse = () => matchMedia('(pointer:coarse)').matches;
 
@@ -62,7 +62,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet }) {
 
   // ── "no AI model": said once in the prompt panel, not on every reply
   const title = document.querySelector('.pfocus .ptitle'); let badge = null;
-  if (title) { badge = h('span', { class: 'tag', id: 'pf-ai', style: 'margin-right:4px', title: 'No AI model is set up, so your words are read by simple rules. Add a key or a local model in Settings for free-form requests.' }, 'rules, no AI'); title.after(badge); }
+  if (title) { badge = h('button', { type: 'button', class: 'tag', id: 'pf-ai', style: 'margin-right:4px', onclick: () => openSettings && openSettings() }, 'No AI'); title.after(badge); }
 
   // ── long-press tip: hold an icon button to read its name (touch has no hover)
   const tip = h('div', { id: 'lptip', hidden: true, role: 'status' }); document.body.append(tip);
@@ -94,7 +94,11 @@ export function mountUx({ S, $, h, noModel, view, closeSheet }) {
   addEventListener('resize', sideInset); setTimeout(sideInset, 0);
 
   function refresh() {
-    if (badge) badge.hidden = !noModel(S.cfg);
+    if (badge) {
+      const off = noModel(S.cfg), name = aiLabel ? aiLabel() : (off ? 'No AI' : S.cfg.provider);
+      badge.textContent = off ? 'No AI · rules' : name; badge.dataset.ai = off ? 'rules' : S.cfg.provider;
+      badge.title = (off ? 'No AI key is set, so your words are read by simple rules on this device. ' : `Requests are read by ${name}. `) + 'Tap to open Settings.'; badge.setAttribute('aria-label', badge.title);
+    }
     if (pn && document.activeElement !== pn) pn.title = pn.value || 'Project name';
     fitPlaceholder(); sideInset();
   }

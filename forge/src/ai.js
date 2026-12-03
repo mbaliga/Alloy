@@ -187,3 +187,23 @@ export async function resolveField(cfg, { field, kind, text, feature, params, va
   out.new_params = Array.isArray(out.new_params) ? out.new_params : [];
   return out;
 }
+
+/**
+ * "Test key": ONE minimal request to the endpoint the person configured, made only when they press the button. Resolves when the endpoint
+ * accepts the key; throws the provider's own error otherwise. Nothing is sent anywhere else.
+ */
+export async function testModel(cfg, signal) {
+  if (cfg.provider === 'rules' || cfg.provider === 'device') throw new Error('This choice needs no key.');
+  const c = { ...cfg, model: cfg.model || (PROVIDERS[cfg.provider] || {}).model || '' };
+  await callModel(c, [{ role: 'user', content: 'Reply with the single word: ok' }], signal, 'Reply with the single word: ok');
+  return true;
+}
+/** Plain words for a failed call: the key was refused, the endpoint cannot be reached, or the provider's own message. */
+export function explainModelError(cfg, e, timedOut = false) {
+  const m = String((e && e.message) || e || '');
+  const who = ({ anthropic: 'Anthropic', alloy: 'Alloy credits', openai: 'the service', local: 'the local server', claude: 'Claude' })[cfg.provider] || 'the provider';
+  if (timedOut || (e && e.name === 'AbortError')) return `No answer from ${who} in 20 seconds. Check the address and your connection.`;
+  if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m)) return `Could not reach ${who}. Check your connection${cfg.base ? ' and the Base URL' : ''}.`;
+  if (/invalid x-api-key|authentication|unauthor|incorrect api key|invalid api key|invalid.*key|access code|\b401\b|\b403\b/i.test(m)) return `${who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}: check it and try again. (${m})`;
+  return `${who} said: ${m || 'an error'}`;
+}

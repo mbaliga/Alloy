@@ -38,7 +38,7 @@ import { partActions, attachPartGizmo } from './parts-panel.js';
 import { previewState } from './part-ops.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
-import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample } from './ai.js';
+import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError } from './ai.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from './ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from './ext/host.js';
 import { ExtApi } from './ext/api.js';
@@ -56,6 +56,7 @@ import { mountPageTabs, pageOf } from './page-tabs.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
 import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
+import { mountNoKeyLine } from './nokey.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -90,10 +91,10 @@ const S = {
   project: null, sel: null, selBody: null, solo: null, result: null, undo: [], redo: [], pick: null, measure: [], mode: 'orbit',
   clip: null, pane: 'layers', undoL: [], redoL: [], gizmo: 'translate', snap: true, theme: store.get('theme') || 'dark',
   card: null, cardTok: 0, kstate: 'idle', asmView: {}, asmSel: null, asmPrev: {}, asmFilter: '',
-  cfg: { provider: 'anthropic', base: '', model: PROVIDERS.anthropic.model, key: '' }, chat: [], busy: false,
+  cfg: { provider: 'rules', base: '', model: '', key: '' }, chat: [], busy: false,
 };
 const buildGate = createBuildGate();
-let replyCard, ux, ux2;
+let replyCard, ux, ux2, noKeyLine;
 let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
@@ -797,20 +798,58 @@ function openWizard() {
   d.showModal();
 }
 
-// The key field doubles as the access-code field for Alloy credits.
+// The key field doubles as the access-code field for Alloy credits. One place decides what each provider shows and says.
+const PROV_NAME = { rules: 'No AI (works offline)', claude: 'Built-in Claude', anthropic: 'Anthropic', alloy: 'Alloy credits', local: 'Local server', openai: 'OpenAI-compatible', device: 'this device\u2019s model' };
+const PROV_HINT = {
+  rules: 'Your words are read by simple rules on this device. Nothing is sent anywhere. Analyses and exports never need an AI.',
+  claude: 'Uses the Claude of the page you are on, with no key. Only works on the hosted page.',
+  anthropic: 'Free-form requests go to Anthropic with your key. Paste it below.',
+  alloy: 'Free-form requests go through Alloy credits with the access code you were given.',
+  local: 'Free-form requests go to a model on your own computer or network. Most need no key.',
+  openai: 'Free-form requests go to the OpenAI-compatible endpoint you set, with your key.',
+  device: 'Uses the model built into this phone or tablet, if it has one.',
+};
+const KEY_PLACEHOLDER = { anthropic: 'sk-ant-…', openai: 'sk-… (or your service\u2019s key)', alloy: 'your access code', local: 'optional: most local servers need none' };
+/** The provider Settings should show: the one the app is actually running. A keyed provider with no key runs as "No AI". */
+const effectiveProvider = (c) => (noModel(c) ? 'rules' : c.provider);
 function keyLabel() {
-  const alloy = $('#s-provider')?.value === 'alloy', l = $('#s-key-l'), tip = $('#s-key-tip');
+  const prov = $('#s-provider')?.value, alloy = prov === 'alloy', l = $('#s-key-l'), tip = $('#s-key-tip'), key = $('#s-key');
   if (!l || !tip) return;
   l.firstChild.nodeValue = alloy ? 'Access code ' : 'API key ';
+  key.setAttribute('aria-label', alloy ? 'Access code' : 'API key'); key.placeholder = KEY_PLACEHOLDER[prov] || '';
   tip.title = alloy ? 'An invite code from Alloy. Your prompts go to Alloy Forge\'s own server function, which forwards them to Anthropic on Alloy\'s credits. Nothing is stored there.' : 'Stays in this browser. Sent only to the endpoint above.';
+  $('#s-aibox').hidden = ['rules', 'claude', 'device'].includes(prov);
+  $('#s-prov-note').textContent = PROV_HINT[prov] || '';
+  $('#s-test').textContent = alloy ? 'Test code' : 'Test key';
+}
+function fillAi() {
+  $('#s-provider').value = effectiveProvider(S.cfg); $('#s-base').value = S.cfg.base || ''; $('#s-model').value = S.cfg.model || ''; $('#s-key').value = S.cfg.key || '';
+  $('#s-key-st').textContent = ''; $('#s-key-st').className = '';
+  const k = $('#s-key'); k.type = 'password'; $('#s-eye').textContent = 'Show'; $('#s-eye').setAttribute('aria-pressed', 'false'); $('#s-eye').setAttribute('aria-label', 'Show key');
+  keyLabel();
 }
 function openSettings() {
-  $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key;
-  keyLabel();
+  fillAi();
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
   $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
+  noKeyLine && noKeyLine.dismiss();
   $('#settings').showModal();
+}
+/** The form's provider settings as a cfg, with the provider defaults filled in for anything left blank. */
+function formCfg() {
+  const provider = $('#s-provider').value, d = PROVIDERS[provider] || {};
+  return { provider, base: $('#s-base').value.trim(), model: $('#s-model').value.trim() || d.model || '', key: $('#s-key').value.trim() };
+}
+/** "Test key": one minimal call to the configured endpoint, only after the press. Says "Key works" or the plain reason. */
+async function testKeyNow() {
+  const st = $('#s-key-st'), btn = $('#s-test'), cfg = formCfg();
+  if (needsKey(cfg) && !cfg.key) { st.className = 'bad'; st.textContent = cfg.provider === 'alloy' ? 'Paste your access code first.' : 'Paste your key first.'; $('#s-key').focus(); return; }
+  btn.disabled = true; st.className = ''; st.textContent = 'Testing…';
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 20000);
+  try { await testModel(cfg, ac.signal); st.className = 'ok'; st.textContent = cfg.provider === 'alloy' ? 'Access code works.' : 'Key works.'; blip(900); }
+  catch (e) { st.className = 'bad'; st.textContent = explainModelError(cfg, e, ac.signal.aborted); }
+  finally { clearTimeout(to); btn.disabled = false; }
 }
 function saveSettings() {
   const prev = S.cfg.provider;
@@ -824,6 +863,9 @@ function saveSettings() {
   np.settings.density = parseFloat($('#s-density').value) || 1.24;
   const pv = $('#s-pv').value.split(',').map(parseFloat); if (pv.length === 3 && pv.every(Number.isFinite)) np.settings.printVolume = pv;
   if (JSON.stringify(np.settings) !== JSON.stringify(S.project.settings)) commit(np);
+  const name = noModel(S.cfg) && S.cfg.provider !== 'rules' ? PROV_NAME.rules : PROV_NAME[S.cfg.provider];
+  ux && ux.refresh(); noKeyLine && noKeyLine.refresh();
+  ux2 && ux2.toast(S.cfg.key && !$('#s-remember').checked ? `Using ${name}. The key is kept for this visit only.` : `Saved on this device. Using ${name}.`, 3500);
 }
 
 // ───────────────────────── export / import ─────────────────────────
@@ -1033,10 +1075,14 @@ async function boot() {
   $('#pname').addEventListener('change', (e) => { const np = clone(S.project); np.name = e.target.value || 'Untitled'; commit(np); });
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = openWizard; $('#wclose').onclick = () => $('#wizard').close();
-  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) { $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key; } } });
+  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) fillAi(); ux && ux.refresh(); noKeyLine && noKeyLine.refresh(); } });
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
-  $('#s-provider').addEventListener('change', () => { keyLabel(); if (!$('#s-model').dataset.touched) $('#s-model').value = PROVIDERS[$('#s-provider').value].model; });
+  $('#s-provider').addEventListener('change', () => { keyLabel(); const d = PROVIDERS[$('#s-provider').value]; if (!$('#s-model').dataset.touched) $('#s-model').value = d.model; if (!$('#s-base').dataset.touched) $('#s-base').value = ''; $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
+  $('#s-base').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
+  $('#s-eye').onclick = () => { const k = $('#s-key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#s-eye').textContent = show ? 'Hide' : 'Show'; $('#s-eye').setAttribute('aria-pressed', String(show)); $('#s-eye').setAttribute('aria-label', show ? 'Hide key' : 'Show key'); };
+  $('#s-test').onclick = testKeyNow;
+  $('#s-key').addEventListener('input', () => { $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
   $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
@@ -1144,7 +1190,8 @@ async function boot() {
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
   ux2 = mountUx2({ S, $, h, store, closeSheet: () => showSheet('none') });
-  ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none') });
+  ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none'), openSettings, aiLabel: () => PROV_NAME[S.cfg.provider] || S.cfg.provider });
+  noKeyLine = mountNoKeyLine({ S, $, h, noModel: () => noModel(S.cfg), openSettings });
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
