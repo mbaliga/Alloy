@@ -3,16 +3,17 @@
 Flow: import a PCB assembly STEP (with the old case) → see it → design the enclosure in a chosen style, keeping the old case's clamp → checks → heat with per-part temperatures → printable report → 3MF for a Bambu A1 mini. The same flow runs headless as `forge/test_ui_golden.mjs` (desktop and phone) on a file built in code; use your own STEP only on your own machine and never commit it.
 
 ## Ten-line script
-1. Open forge.asystemofcells.com. Say: nothing leaves the browser; no AI is needed for any step below.
-2. Import → Assembly STEP: pick the board-plus-case file. Layers lists every solid separately; the old case is tagged as the case and drawn faint.
-3. Click the old case's lid in Layers. Rename, hide, move and delete are on its row; the part highlights in the view.
-4. Open Design enclosure, choose the style (monolith, bullet or cell), press design. The shell and cap appear around the board with connector openings.
-5. Select the old case's lid, press Keep a region…, set the box over the clamp so it overlaps the new wall by about 1 mm, press Keep it. A locked "Kept from …" feature appears; the shell now carries the clamp. Undo removes it.
-6. Open Check: the exact scorecard, kept region included. Say: sampled rows are advisory, the exact rows decide.
-7. Analyze → Heat 3D, quality normal (not draft), Run. Show per-part temperatures (hottest first) and the mount warnings if any. Say: estimate, and board power is labelled assumed unless you set it.
-8. Optional, with a model configured: prompt "make it smaller" or point at a part (Point at a part) and say what to change; the AI only returns typed ops and locks hold.
-9. Export → Report (.html): renders, scorecard, size against the old case, heat result with its label. Print → Save as PDF.
-10. Export → 3MF (print plate): the reply lists each body and its orientation (shell rear face down); open in Bambu Studio for the A1 mini. On a phone, Export is behind the header's overflow button.
+0. Before the audience arrives, set the model (Settings is the gear icon in the header; on a phone it is behind the header overflow button). AI provider, one of: **Claude (built in)**, hosted page only, no key (the default for the demo on forge.asystemofcells.com); **Anthropic**, paste your API key into "API key" and tick "Remember key on this device" if you want it kept (it stays in this browser and goes only to the endpoint shown); **Alloy credits**, type the access code; **No model**, which reads plain words by rules. Check the model name, press Done, and run one throwaway prompt to see a reply. Every step below except 6 (the prompt) works with No model.
+1. Open forge.asystemofcells.com. Say: nothing leaves the browser except the model call you configured; every step except the prompt works with no AI.
+2. Import → Assembly STEP: pick the board-plus-case file. Layers lists every solid separately; the old case is tagged as the case and drawn faint. Click its lid: rename, hide, move and delete are on its row.
+3. Open Design enclosure, choose the style (monolith, bullet or cell), press design. The shell and cap appear around the board with connector openings.
+4. Select the old case's lid, press Keep a region…, set the box over the clamp so it overlaps the new wall by about 1 mm, press Keep it. A locked "Kept from …" feature appears and the shell carries the clamp. Undo removes it.
+5. Open Check: the exact scorecard, kept region included. Say: sampled rows are advisory, the exact rows decide.
+6. With a model set, type "make it smaller" or press Point at a part and say what to change. The AI only returns typed ops; locks hold.
+7. Analyze → Heat 3D, quality normal (not draft), Run. Show per-part temperatures, hottest first, and any mount warnings. Say: estimate; board power is assumed unless you set it.
+8. Export → Report (.html): renders, scorecard, size against the old case, heat result with its label. Print → Save as PDF.
+9. Export → 3MF (print plate): the reply lists each body and its orientation (shell rear face down).
+10. Open the 3MF in Bambu Studio for the A1 mini and check the orientation. On a phone, Export is behind the header's overflow button.
 
 ## Known gaps (say these out loud)
 - Heat numbers are built-in estimates, not validated. Board power is assumed (1 W) unless you set it. Draft quality (3 mm voxels) can lose a thin board's heat source and show a flat 25 °C with a warning: use normal.
