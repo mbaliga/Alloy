@@ -119,7 +119,7 @@ const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, h
 const pp = await newPage(pctx);
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="thermal-3d.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${T3D}"].on`); await pp.click('#extclose');
-await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${T3D}/thermal-3d`);
+await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${T3D}/thermal-3d`);
 const pbody = await pp.evaluate(() => window.__af.S.result.bodies[0].name);
 await pp.selectOption('#p-analyze select[aria-label="Heat source target"]', `body:${pbody}`); await pp.click('#heat-add'); await pp.waitForSelector('[data-heat]');
 await pp.evaluate((id) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu' } }], { actor: 'user' }).project); }, T3D);

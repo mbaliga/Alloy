@@ -117,7 +117,7 @@ await pp.evaluate(({ u, t }) => localStorage.setItem('af.runner', JSON.stringify
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]'); await pp.click('button[data-sample="runner.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${EXT}"].on`);
 await pp.click('#runner-test'); await pp.waitForFunction(() => /token is accepted/.test(document.querySelector('#runner-status').textContent), null, { timeout: 15000 });
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll in Settings with the runner status'); await pp.click('#extclose');
-await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${EXT}/runner-structural`);
+await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${EXT}/runner-structural`);
 const pb = await pp.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
 await pp.evaluate(({ id, bodies }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { adapter: 'fake', mesh_size_mm: 10, poll_ms: 50 } }, ...bodies.map((b, i) => ({ op: 'set_condition', list: 'mounts', item: { id: 'm' + i, kind: 'fixed', body: b, face: '-z' } })), { op: 'set_condition', list: 'loads', item: { id: 'l1', kind: 'acceleration', accel_ms2: 4903.3, direction: '+y' } }], { actor: 'user' }).project); }, { id: EXT, bodies: pb });
 await pp.waitForSelector('#an-run'); await pp.waitForSelector('[data-mount]'); await pp.waitForSelector('#rjobs');

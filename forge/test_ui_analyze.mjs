@@ -110,7 +110,7 @@ await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('#p-layers
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-mass.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok');
 await pp.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await pp.click('#extclose');
-await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run');
+await pp.click('#t-an'); await pp.waitForSelector('#an-run');
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways page scroll');
 assert.equal(await pp.evaluate(() => { const l = document.querySelector('#left'); return l.scrollWidth <= l.clientWidth + 1; }), true, 'no sideways scroll in the sheet');
 const small = await pp.evaluate(() => [...document.querySelectorAll('#p-analyze button:not(.i), #p-analyze select')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 36).map((e) => e.outerHTML.slice(0, 90)));

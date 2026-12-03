@@ -32,7 +32,7 @@ async function open(viewport, mobile) {
   await page.click('button[data-sample="joint-creep.alloyext"]'); await page.waitForSelector('#extconsent[open]');
   assert.match(await page.textContent('#extc-body'), /Plugin/i); await page.click('#extc-ok');
   await page.waitForSelector(`.xpkg[data-ext="${EXT}"].on`); await page.click('#extclose');
-  await page.click(mobile ? '#n-an' : '#t-an'); await page.waitForSelector('#an-run');
+  await page.click('#t-an'); await page.waitForSelector('#an-run');
   return { ctx, page };
 }
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && (() => { const l = document.querySelector('#p-analyze'); return !l || l.scrollWidth <= l.clientWidth + 1; })());
@@ -97,7 +97,7 @@ async function flow(page, { phone }) {
   await page.waitForSelector('#pincard', { state: 'hidden' });
   await page.click('#undo'); await page.waitForFunction(() => window.__af.S.project.joints[0].insert === 'none');
   assert.equal(await page.evaluate(() => window.__af.S.undo.length), undoBefore, 'undo returns to the state before the fix');
-  if (phone) { await page.click('#n-an'); await page.waitForSelector('select[aria-label="Insert type"]'); }
+  if (phone) { await page.click('#t-an'); await page.waitForSelector('select[aria-label="Insert type"]'); }
   // a locked body refuses the fix and says so
   await page.evaluate((b) => { const P = JSON.parse(JSON.stringify(window.__af.S.project)); P.bodies[b] = { ...(P.bodies[b] || {}), locked: true }; window.__af.commit(P); }, body);
   await page.selectOption('select[aria-label="Insert type"]', 'metal_sleeve');

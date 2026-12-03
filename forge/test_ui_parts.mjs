@@ -123,7 +123,7 @@ assert.equal((await proj(page)).a.parts[1].offset, undefined);
 stage('gizmo');
 // the gizmo: dragging the arrows in the view calls back with a new position; the offset is stored when it ends
 await page.evaluate(() => { const v = window.__af.view, orig = v.attachGizmo; window.__gz = null; v.attachGizmo = (...a) => { window.__gz = a; return orig(...a); }; });
-await page.click(row(1)); await page.click(row(1)); await settle(page); // deselect, select again so the gizmo attaches through the patched view
+await page.click(row(1) + " .nm"); await page.click(row(1) + " .nm"); await settle(page); // deselect, select again so the gizmo attaches through the patched view
 const gz = await page.evaluate(() => { const a = window.__gz; if (!a) return null; return { pos: a[0], mode: a[2] }; });
 assert.ok(gz && gz.mode === 'translate', 'the gizmo attaches to the selected part: ' + JSON.stringify(gz));
 const b0 = (await info(page)).partBoxes[1];
