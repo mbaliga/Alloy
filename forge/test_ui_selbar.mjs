@@ -47,8 +47,8 @@ for (const vp of [{ width: 1280, height: 860, name: 'desktop' }, { width: 390, h
   await page.waitForFunction((n) => window.__af.S.result.bodies.length === n + 1, n0);
   assert.equal(await page.isVisible('#selbar'), true, 'bar shows for the new selection');
 
-  // the bar stays in Pick and Measure modes
-  for (const mode of ['pick', 'measure', 'orbit']) {
+  // the bar stays in Measure mode (the old Probe button is gone; the 'pick' mode id is still covered headlessly in test_selbar.mjs)
+  for (const mode of ['measure', 'orbit']) {
     if (vp.touch) await page.evaluate((m) => document.querySelector(`[data-mode="${m}"]`).click(), mode);
     else await page.click(`[data-mode="${mode}"]`);
     assert.equal(await page.isVisible('#selbar'), true, `${vp.name}: bar visible in ${mode}`);

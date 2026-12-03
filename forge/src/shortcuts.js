@@ -16,7 +16,7 @@ export const SHORTCUTS = [
   { id: 'v-front', group: 'View', label: 'Front', keys: '4' }, { id: 'v-back', group: 'View', label: 'Back', keys: '5' }, { id: 'v-left', group: 'View', label: 'Left', keys: '6' },
   { id: 'v-right', group: 'View', label: 'Right', keys: '7' }, { id: 'fit', group: 'View', label: 'Fit all', keys: 'F' },
   { id: 'proj', group: 'View', label: 'Perspective / orthographic', keys: 'P' }, { id: 'section', group: 'View', label: 'Section on / off', keys: 'S' },
-  { id: 'm-orbit', group: 'Modes', label: 'Select mode', keys: 'V' }, { id: 'm-pick', group: 'Modes', label: 'Pick mode', keys: 'K' }, { id: 'm-measure', group: 'Modes', label: 'Measure mode', keys: 'M' },
+  { id: 'm-orbit', group: 'Modes', label: 'Select mode', keys: 'V' }, { id: 'm-measure', group: 'Modes', label: 'Measure mode', keys: 'M' },
   { id: 'overlays', group: 'View', label: 'Overlays sheet', keys: 'O' },
   { id: 'shortcuts', group: 'Help', label: 'This sheet', keys: '?' },
 ];

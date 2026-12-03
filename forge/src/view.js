@@ -66,6 +66,7 @@ export function createView(el, cb) {
   const volGroup = new THREE.Group(); scene.add(volGroup);
   const modelGroup = new THREE.Group(); scene.add(modelGroup);
   const markGroup = new THREE.Group(); scene.add(markGroup);
+  const hoverGroup = new THREE.Group(); scene.add(hoverGroup); // what Measure mode is pointing at: the face and the box of the thing
   const overlayGroup = new THREE.Group(); scene.add(overlayGroup);
   const asmGroup = new THREE.Group(); scene.add(asmGroup); // imported assemblies (reference ghosts, view only: never in a build)
   const keepGroup = new THREE.Group(); scene.add(keepGroup); // wire boxes of the regions kept from the original case (src/keep-region-ui.js)
@@ -372,7 +373,7 @@ export function createView(el, cb) {
   // ── picking (ignored while the gizmo is being used)
   const ray = new THREE.Raycaster();
   let down = null;
-  let press = 0;
+  let press = 0, hoverXY = null, hoverRaf = 0;
   const OPEN_TOL = 0.75; // mm of slack around an opening box when a click is tested against it
   function openingAt(r, hitDist) {
     let best = null; const tmp = new THREE.Vector3();
@@ -406,7 +407,15 @@ export function createView(el, cb) {
     // long-press (touch / pen) opens the same context menu as a right-click
     if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1], false, true), d[0], d[1]); } }, 520);
   });
-  renderer.domElement.addEventListener('pointermove', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press); });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press);
+    // hover (a mouse only: a finger has no hover, it taps): one pick per animation frame, never while a button is held or the gizmo is used
+    if (cb.onHover && e.pointerType === 'mouse' && !e.buttons && !gizmo.dragging) {
+      hoverXY = [e.clientX, e.clientY, e.shiftKey];
+      if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const h = hoverXY; if (h) cb.onHover(hitAt(h[0], h[1], false, true), h[0], h[1], overlayGroup.children.length ? probe(h[0], h[1]) : null); });
+    }
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
   renderer.domElement.addEventListener('contextmenu', (e) => {
     e.preventDefault(); clearTimeout(press); down = null;
     if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY, false, true), e.clientX, e.clientY);
@@ -417,8 +426,8 @@ export function createView(el, cb) {
     if (!down || gizmo.dragging || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || performance.now() - down[2] > 450) { down = null; return; }
     down = null;
     // a tap on an overlay point reads its value (probe) instead of selecting what is behind it
-    if (overlayGroup.children.length && cb.onProbe && !(cb.isPicking && cb.isPicking())) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
-    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true));
+    if (overlayGroup.children.length && cb.onProbe && !(cb.isPicking && cb.isPicking()) && !(cb.tapMeasures && cb.tapMeasures())) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
+    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true), { probe: overlayGroup.children.length ? probe(e.clientX, e.clientY) : null });
   });
 
   function setKeepBoxes(list) {
@@ -428,6 +437,24 @@ export function createView(el, cb) {
       e.position.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2); e.renderOrder = 9; keepGroup.add(e);
       if (kind === 'draft') { const f = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.14, depthWrite: false, depthTest: false })); f.position.copy(e.position); f.renderOrder = 8; keepGroup.add(f); } else g.dispose();
     }
+  }
+  /** Highlight what Measure mode points at: `tris` (Float32Array of triangle corners) as a tinted face, `box` {min,max} as a thin outline. null clears. */
+  function setHighlight(hl) {
+    clear(hoverGroup); if (!hl) return;
+    if (hl.tris && hl.tris.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(hl.tris, 3));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.5, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }));
+      m.renderOrder = 8; hoverGroup.add(m);
+    }
+    if (hl.box) {
+      const b = hl.box, g = new THREE.BoxGeometry(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]), e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.8, depthTest: false }));
+      e.position.set((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2); e.renderOrder = 9; hoverGroup.add(e); g.dispose();
+    }
+  }
+  /** The camera's screen axes in model space (right, up) and the section plane, for "as drawn" sizes. */
+  function camBasis() {
+    cam.updateMatrixWorld(true); const m = cam.matrixWorld.elements;
+    return { right: [m[0], m[1], m[2]], up: [m[4], m[5], m[6]], ortho: cam === ortho, section: secState ? { ...secState } : null };
   }
   function setMarks(points) {
     clear(markGroup);
@@ -545,7 +572,7 @@ export function createView(el, cb) {
         capCaseOnly = o.ghost === 'case';
         for (const [id, a] of asms) { const hasCase = (a.st.tags || []).includes('case'); a.obj.visible = o.ghost === 'case' && hasCase && !!(a.st); paintAll(a, id); }
       }
-      gHelper.visible = false; grid.visible = !!o.grid; volGroup.visible = false; markGroup.visible = false;
+      gHelper.visible = false; grid.visible = !!o.grid; volGroup.visible = false; markGroup.visible = false; hoverGroup.visible = false;
       renderer.setPixelRatio(1); renderer.setSize(w, hh, false);
       cam = persp; persp.aspect = w / hh; persp.clearViewOffset(); persp.updateProjectionMatrix();
       const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3()), r = Math.max(s.length() / 2, 10) * 1.12;
@@ -558,7 +585,7 @@ export function createView(el, cb) {
         secPlane.visible = false; renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
       }
     } finally {
-      capCaseOnly = false; gHelper.visible = prev.gz; grid.visible = prev.grid; volGroup.visible = prev.vol; markGroup.visible = prev.mark;
+      capCaseOnly = false; gHelper.visible = prev.gz; grid.visible = prev.grid; volGroup.visible = prev.vol; markGroup.visible = prev.mark; hoverGroup.visible = true;
       if (prev.sec) setSection(prev.sec.axis, prev.sec.offset); else setSection(null);
       if (o.theme && o.theme !== prev.theme) setTheme(prev.theme);
       for (const [id, a] of asms) { const v = prev.vis.find((x) => x[0] === id); if (v) a.obj.visible = v[1]; paintAll(a, id); }
@@ -569,5 +596,5 @@ export function createView(el, cb) {
   }
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

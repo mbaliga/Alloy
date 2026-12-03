@@ -226,9 +226,13 @@ export function mountExtensions(env) {
   $('#layers-btn').onclick = () => { toggleLayers(); blip(520, 0.03); };
   lyDlg().addEventListener('close', renderLayers);
   let probeT = 0;
-  function showProbe(p) {
-    const el = $('#probe'); el.textContent = `${p.label}  ${+p.value.toFixed(3)}${p.unit ? ' ' + p.unit : ''}${p.vector ? '  ·  vector ' + p.vector.map((v) => +v.toFixed(3)).join(', ') : ''}  ·  ${p.validity}  ·  at ${p.position.map((v) => +v.toFixed(1)).join(', ')} mm`; el.hidden = false;
-    clearTimeout(probeT); probeT = setTimeout(() => { el.hidden = true; }, 5000); blip(820, 0.03);
+  /** The value of an analysis result at a point. `opts.hover`: following the pointer (no sound, no timer, null hides it). */
+  function showProbe(p, opts = {}) {
+    const el = $('#probe');
+    if (!p) { if (opts.hover) { el.hidden = true; } return; }
+    el.textContent = `${p.label}  ${+p.value.toFixed(3)}${p.unit ? ' ' + p.unit : ''}${p.vector ? '  ·  vector ' + p.vector.map((v) => +v.toFixed(3)).join(', ') : ''}  ·  ${p.validity}  ·  at ${p.position.map((v) => +v.toFixed(1)).join(', ')} mm`; el.hidden = false;
+    clearTimeout(probeT); if (opts.hover) return;
+    probeT = setTimeout(() => { el.hidden = true; }, 5000); blip(820, 0.03);
   }
 
   function openDialog() { env.lastError = ''; renderList(); const d = $('#extdlg'); if (!d.open) d.showModal(); }

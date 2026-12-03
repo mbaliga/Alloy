@@ -144,7 +144,13 @@ select option{color:#111}
 .warn{color:var(--warn)}
 
 #pickbar{position:fixed;left:50%;transform:translateX(-50%);top:54px;z-index:5;display:flex;gap:12px;align-items:center;padding:8px 14px;border-radius:999px;font-family:var(--mono);font-size:11px}
-#pickbar[hidden]{display:none}
+#pickbar[hidden],#hovercard[hidden]{display:none}
+#pickbar.measure{flex-direction:column;align-items:stretch;gap:6px;border-radius:16px;width:min(360px,calc(100vw - 20px));max-height:40vh;overflow:auto;padding:10px 14px}
+#hovercard{position:fixed;z-index:12;pointer-events:none;padding:10px 12px;border-radius:14px;font-family:var(--mono);font-size:11px;width:max-content;max-width:min(400px,calc(100vw - 16px))}
+.mht{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--acc);font-weight:600;overflow-wrap:anywhere}
+.mhrows{margin:0;font-size:10.5px;line-height:1.35;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}.mhrows dt{color:var(--dim)}.mhrows dd{margin:0;text-align:right;white-space:nowrap}
+.mhdist dd{color:var(--ink)}.mhsep{height:1px;background:var(--line,rgba(127,127,127,.3))}
+#pickbar .mclear{align-self:flex-end;min-height:44px;padding:0 12px}
 #pickbar button{color:var(--acc)}.dim{color:var(--dim)}
 
 #selbar{display:flex;align-items:center;gap:2px;padding:4px 6px 4px 14px;border-radius:999px;align-self:center;max-width:100%;overflow-x:auto;scrollbar-width:none}
@@ -222,7 +228,7 @@ body.kbusy #kstate{color:var(--acc)}
 /* offline use (src/offline.js): header icon, popover, Settings row, update notice */
 #offl[data-st=ok]{color:var(--acc)}#offl[data-st=busy]{color:var(--warn)}#offl[data-st=warn]{color:var(--warn)}#offl[data-st=off]{color:var(--faint)}
 #offl.upd::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--acc)}#offl{position:relative}
-#offpop{max-width:min(320px,calc(100vw - 16px))}.offline-line{font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink);padding:4px 10px}
+#offpop{max-width:min(400px,calc(100vw - 16px))}.offline-line{font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink);padding:4px 10px}
 .orow .offline-line{padding:4px 0}.offline-detail{font-size:11.5px;color:var(--dim);padding:2px 10px 6px}.orow .offline-detail{padding:2px 0 6px}.offline-detail div{margin-top:4px}
 .offbar{height:4px;border-radius:2px;background:var(--glass2);margin:2px 10px 6px;overflow:hidden}.orow .offbar{margin:2px 0 6px}.offbar i{display:block;height:100%;background:var(--acc);transition:width .2s}
 .offline-acts{display:flex;gap:8px;flex-wrap:wrap}.orow{display:flex;flex-direction:column}.orow .l{display:flex;align-items:center}
@@ -762,7 +768,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 </section>
 <section class="sec glass" id="inspsec"><div class="ptabs phone-only" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-sec="insp" class="on" data-ic="scan-search" data-ic-size="18" data-tip="Inspect" role="tab"></button></div><h3>Inspector</h3><div id="insp"></div></section>
 
-<div id="pickbar" class="glass" hidden></div>
+<div id="pickbar" class="glass" hidden></div><div id="hovercard" class="glass" hidden role="status" aria-live="off"></div>
 <div id="ctxmenu" class="glass" hidden></div>
 
 <div id="stats"></div>
@@ -774,8 +780,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <div id="dock" class="glass" role="toolbar" aria-label="Tools">
     <div class="dg d-modes" role="group" aria-label="Modes">
       <button class="ib on" data-mode="orbit" data-ic="mouse-pointer-2" data-tip="Select" data-key="m-orbit" data-lbl="Select"></button>
-      <button class="ib" data-mode="pick" data-ic="crosshair" data-tip="Probe: read the coordinates of a point on the model" data-key="m-pick" data-lbl="Probe"></button>
-      <button class="ib" data-mode="measure" data-ic="ruler" data-tip="Measure between two points" data-key="m-measure" data-lbl="Measure"></button>
+      <button class="ib" data-mode="measure" data-ic="ruler" data-tip="Hover anything to see its sizes; tap two points for a distance" data-key="m-measure" data-lbl="Measure"></button>
     </div>
     <div class="dg d-tf" role="group" aria-label="Transform">
       <button class="ib" data-gz="translate" data-ic="move" data-tip="Move gizmo" data-key="move" data-lbl="Move"></button>

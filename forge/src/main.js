@@ -19,9 +19,10 @@ import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } fr
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
-import { isUndoText, plainLabel as focusPlainLabel } from './local-focus.js';
+import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
+import { describeHit, distanceRows } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
@@ -715,15 +716,54 @@ function setGizmo(m) {
 function axisOf(n) { const a = n.map(Math.abs), i = a.indexOf(Math.max(...a)); return (n[i] >= 0 ? '+' : '-') + 'xyz'[i]; }
 const flip = (d) => (d[0] === '+' ? '-' : '+') + d[1];
 const r2 = (v) => String(+v.toFixed(2));
+const r1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+function clearMeasure() { S.measure = []; tapInfo = null; tapProbe = null; view.setMarks([]); view.setHighlight(null); renderPick(); }
 
+// ── Measure mode. One card: what is under the pointer (hover, or the last tap), the two points and the distance between them.
+//   On a mouse the details follow the pointer in #hovercard; on a touch screen (no hover) a tap fills the same details into #pickbar.
+const noHover = () => matchMedia('(hover: none)').matches;
+let hoverCam = 'custom', hoverPart = null, tapInfo = null, tapProbe = null;
+function infoFor(e) {
+  if (!e || !S.project) return null;
+  let asm = null;
+  if (e.asm) { const a = S.project.assets[e.asm], p = a && a.parts[e.part], inf = view.asmInfo().find((x) => x.id === e.asm), box = inf && inf.partBoxes[e.part]; asm = p && box ? { name: plainPartName(p.name), box } : null; }
+  try { return describeHit({ project: S.project, result: S.result, hit: e, density: S.project.settings.density, camera: { ...view.camBasis(), view: hoverCam }, asm }); } catch (_) { return null; }
+}
+function cardBody(info, pr) {
+  const rows = info ? info.rows.slice() : [];
+  if (pr) rows.splice(Math.max(0, rows.length - 1), 0, [pr.label, `${+pr.value.toFixed(3)}${pr.unit ? ' ' + pr.unit : ''} (${pr.validity})`]);
+  return [h('div', { class: 'mht' }, info ? info.title : ''), h('dl', { class: 'mhrows' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))];
+}
+function setHover(e, x, y, pr) {
+  const card = $('#hovercard'); if (!card) return;
+  const info = S.mode === 'measure' ? infoFor(e) : null;
+  if (hoverPart) { view.hoverPart(null, null); hoverPart = null; }
+  if (!info) { card.hidden = true; if (S.mode === 'measure') view.setHighlight(null); return; }
+  view.setHighlight(info.hl); if (info.hl.part) { view.hoverPart(info.hl.part.id, info.hl.part.i); hoverPart = info.hl.part; }
+  card.textContent = ''; card.append(...cardBody(info, S.mode === 'measure' ? pr : null)); card.hidden = false;
+  const w = card.offsetWidth, hh = card.offsetHeight, vw = innerWidth, vh = innerHeight;
+  card.style.left = Math.max(8, Math.min(x + 18, vw - w - 8)) + 'px'; card.style.top = Math.max(8, y + 18 + hh > vh ? y - hh - 12 : y + 18) + 'px';
+}
+function onHover(e, x, y, pr) {
+  setHover(e, x, y, pr);
+  if (S.mode === 'orbit' && extUi) extUi.showProbe(pr, { hover: true }); // an analysis result on the model: its value under the pointer
+  else if (S.mode !== 'measure' && extUi) extUi.showProbe(null, { hover: true });
+}
 function renderPick() {
   const box = $('#pickbar'); box.textContent = '';
-  if (S.mode === 'measure' && S.measure.length) {
-    const [a, b] = S.measure;
-    if (b) { const d = b.map((v, i) => v - a[i]); box.append(h('span', {}, `Δ ${Math.hypot(...d).toFixed(2)} mm`), h('span', { class: 'dim' }, `x ${d[0].toFixed(2)}  y ${d[1].toFixed(2)}  z ${d[2].toFixed(2)}`)); }
-    else box.append(h('span', { class: 'dim' }, 'pick second point'));
+  if (S.mode === 'measure') {
+    box.classList.add('measure');
+    const [a, b] = S.measure, pt = (p) => `X ${r1(p[0])}  Y ${r1(p[1])}  Z ${r1(p[2])} mm`;
+    box.append(h('div', { class: 'mht' }, 'Measure'));
+    if (!a) box.append(h('div', { class: 'dim', id: 'mhint' }, 'Hover anything to see its sizes; tap two points for a distance.'));
+    if (a) box.append(h('dl', { class: 'mhrows' }, h('dt', {}, 'Point 1'), h('dd', {}, pt(a)), ...(b ? [h('dt', {}, 'Point 2'), h('dd', {}, pt(b))] : [])));
+    if (b) box.append(h('dl', { class: 'mhrows mhdist' }, ...distanceRows(a, b).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])));
+    else if (a) box.append(h('div', { class: 'dim' }, 'Tap a second point.'));
+    if (tapInfo && noHover()) box.append(h('div', { class: 'mhsep' }), ...cardBody(tapInfo, tapProbe)); // no hover (touch): the tapped thing's details live here; with a mouse they follow the pointer instead
+    if (a) box.append(h('button', { class: 'mclear', onclick: () => clearMeasure() }, 'Clear (Esc)'));
     box.hidden = false; return;
   }
+  box.classList.remove('measure');
   if (S.mode === 'pick' && S.pick) {
     const p = S.pick;
     box.append(h('span', {}, p.point.map(r2).join('  ')), h('span', { class: 'dim' }, `${p.body} ${axisOf(p.normal)}`),
@@ -741,10 +781,10 @@ function addAtPick(type) {
   np.features.push(f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
 }
 
-function onPick(e) {
+function onPick(e, extra) {
   if (askFocus && askFocus.consume(e)) return; // Pick in the prompt panel: this click chooses what the request is about
   if (e && e.opening && !e.body && (S.mode === 'measure' || S.mode === 'pick')) return; // a ray through an opening that hit nothing solid
-  if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; view.setMarks(S.measure); renderPick(); blip(700); return; }
+  if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; tapInfo = infoFor(e); tapProbe = (extra && extra.probe) || null; view.setMarks(S.measure); renderPick(); blip(700); return; }
   if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
   // orbit mode: click selects a body, empty space clears; a part of an imported assembly selects its row in Layers
   if (e && e.asm) { selectAsmPart(e.asm, e.part); return; }
@@ -762,7 +802,7 @@ function selectAsmPart(id, i) {
   if (row) { row.scrollIntoView({ block: 'center' }); row.focus({ preventScroll: true }); }
 }
 function setMode(m) {
-  S.mode = m; S.measure = []; S.pick = null; view.setMarks([]);
+  S.mode = m; S.measure = []; S.pick = null; tapInfo = null; tapProbe = null; view.setMarks([]); view.setHighlight(null); { const hc = $('#hovercard'); if (hc) hc.hidden = true; }
   document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
   renderPick(); updateGizmo(); refreshBar(); blip(560);
 }
@@ -1109,7 +1149,7 @@ function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t ==
 // ───────────────────────── boot ─────────────────────────
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
-  view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onCamera: (c) => chromeEnv.onCamera && chromeEnv.onCamera(c) });
+  view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } });
   buildToggles();
   let proj = null;
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
@@ -1185,9 +1225,9 @@ async function boot() {
     if (mod) return;
     if (e.key === '?') { e.preventDefault(); chromeEnv.openShortcuts(); return; }
     if (/^[1-7]$/.test(e.key)) { chromeEnv.setView(VIEWS[+e.key - 1].id); return; }
-    const km = { v: () => setMode('orbit'), k: () => setMode('pick'), m: () => setMode('measure'), p: () => chromeEnv.toggleProj(), s: () => chromeEnv.toggleSection(), o: () => $('#layers-btn').click() }[e.key.toLowerCase()];
+    const km = { v: () => setMode('orbit'), m: () => setMode('measure'), p: () => chromeEnv.toggleProj(), s: () => chromeEnv.toggleSection(), o: () => $('#layers-btn').click() }[e.key.toLowerCase()];
     if (km && !e.altKey) { e.preventDefault(); km(); return; }
-    if (e.key === 'Escape') { $('#ctxmenu').hidden = true; S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); return; }
+    if (e.key === 'Escape') { $('#ctxmenu').hidden = true; if (S.mode === 'measure') clearMeasure(); S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); return; }
     const map = { g: 'move', w: 'move', r: 'rotate', e: 'rotate', delete: 'del', backspace: 'del', l: 'lock', h: 'hide', i: 'solo', f: 'frame' };
     const id = map[k];
     if (id && runAction(id)) { e.preventDefault(); return; }
@@ -1245,7 +1285,7 @@ async function boot() {
   viewportFx = mountViewport({ $ });
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
-  window.__af = { exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

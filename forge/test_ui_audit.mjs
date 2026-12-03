@@ -145,9 +145,9 @@ const face = (p) => p.textContent('#vf-name');
   assert.ok(await page.isHidden('#secctl')); await page.click('#sec-btn'); assert.ok(await page.isVisible('#secctl')); assert.equal(await page.getAttribute('#sec-btn', 'aria-checked'), 'true');
   await page.click('#secctl [data-axis=x]'); assert.match(await page.textContent('#sec-val'), /^X /);
   await page.fill('#sec-pos', '0').catch(() => {}); await page.click('#sec-btn'); assert.ok(await page.isHidden('#secctl'));
-  // the tool bar (icons only: Select, Pick, Measure, Move, Rotate, Add) and the view rail on the right
+  // the tool bar (icons only: Select, Measure, Move, Rotate, Add) and the view rail on the right
   for (const g of ['Modes', 'Transform', 'Add']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
-  assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 5); assert.ok(await page.isVisible('#addwrap'));
+  assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 4); assert.ok(await page.isVisible('#addwrap'));
   const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, cx: (r.top + r.bottom) / 2, h: innerHeight, w: r.width, hh: r.height }; });
   assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the rail is a vertical strip at the right edge: ' + JSON.stringify(rail)); assert.ok(Math.abs(rail.cx - rail.h / 2) < 6, 'and centred');
   for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
