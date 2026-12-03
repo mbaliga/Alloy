@@ -4,6 +4,7 @@
 // The same actions are offered in the selection bar (partActions), by the Delete key, by dragging the gizmo (attachPartGizmo) and by words.
 import { applyOps } from './model.js';
 import { TAGS, setTag, setTagMany } from './pcb-tags.js';
+import { ASM_WORDS, roleLabel } from './labels.js';
 import { baseName, groupsOf, assemblyFromMeshes, previewCache } from './assembly.js';
 import { live, offOf, partBox, splitCheck } from './part-ops.js';
 import { partSelection } from './part-words.js';
@@ -167,7 +168,7 @@ function fillList(list, host, id, a) {
     const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
     const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'What this part is to the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
-      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, t)));
+      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : ASM_WORDS.noRole[0])));
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
