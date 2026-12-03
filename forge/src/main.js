@@ -48,7 +48,7 @@ import { syncVents } from './vents.js';
 import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
-import { mountExports, renderViews } from './export-ui.js';
+import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -198,6 +198,7 @@ async function runCard(force) {
   try {
     let res = R.kernel === 'occt' ? await R.check({}) : runChecks(S.prep?.project || S.project, R);
     if (resolver) res = resolver.mergeChecks(res, await resolver.checkRows(S.project, { build: R, runAnalyses: !!force, budget: { left: 60 } })); // rows from extensions; analyses only run when the user asks (60 s)
+    if (R.kernel === 'occt') { const sr = sampledForBuild(S.project, R); if (sr.length) res = { ...res, checks: [...res.checks, ...sr] }; } // advisory rows sampled on the real part meshes (src/sampled-checks.js); the exact rows still decide the verdict
     if (tok !== S.cardTok) return;
     S.card = { res };
   } catch (e) { if (tok !== S.cardTok) return; S.card = { error: String(e.message || e) }; }

@@ -82,7 +82,7 @@ assert.doesNotMatch(html, /<script|<link|@import/i); assert.doesNotMatch(html, /
 const imgs = [...html.matchAll(/<img [^>]*src="(data:image\/(?:jpeg|png);base64,[^"]+)"/g)];
 assert.equal(imgs.length, 3, 'iso, top and side renders'); for (const i of imgs) assert.ok(i[1].length > 2000, 'a real image, not a stub (' + i[1].length + ' chars)');
 for (const id of ['r-views', 'r-score', 'r-size', 'r-analyses', 'r-warnings']) assert.ok(html.includes(`id="${id}"`), id);
-assert.match(html, /mark p">PASS/); assert.match(html, /Original case/); assert.match(html, /original case the board came in/);
+assert.match(html, /mark p">PASS/); assert.match(html, /\(sampled on the real part meshes\)[\s\S]*advisory/, 'sampled rows are labelled and advisory'); assert.match(html, /Original case/); assert.match(html, /original case the board came in/);
 assert.match(html, /Heat sources:.*assumed/s, 'the guessed board power is labelled assumed');
 assert.match(html, /data-analysis="xyz\.mdhv\.thermal-estimate\/thermal-estimate"/); assert.match(html, /<span class="tag">estimate<\/span>/); assert.match(html, /Hottest part/);
 assert.match(html, /<span class="tag assumed">assumed<\/span> [^<]*of heat/, 'the heat assumption is labelled in the analysis');

@@ -4,9 +4,30 @@
 import { buildReportHtml } from './report-html.js';
 import { export3MF, ORIENT_LABEL } from './export-3mf.js';
 import { originalCase, ASSUMED_POWER_W } from './assembly-design.js';
+import { previewCache, orientOf, apply3 } from './assembly.js';
+import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from './analysis/setup.js';
 import { verdictFor } from './analysis/verdict.js';
 import { metricLabel, fmtValue } from './labels.js';
+
+/** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
+export function sampledForBuild(P, build) {
+  try {
+    const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed); if (!enc || !build) return [];
+    const names = new Set([enc.body || 'Shell', enc.capBody].filter(Boolean)), shell = (build.bodies || []).filter((b) => names.has(b.name) && b.mesh).map((b) => b.mesh);
+    const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id || !shell.length) return [];
+    const asset = P.assets[id], pv = previewCache.get(id, asset); if (!pv) return [];
+    const M = orientOf(asset), parts = [];
+    asset.parts.forEach((p, i) => {
+      if (p.tag !== 'board' && p.tag !== 'component') return;
+      const pp = pv.parts[i], pos = new Float64Array(pp.vn * 3), idx = new Uint32Array(pp.tn * 3);
+      for (let v = 0; v < pp.vn; v++) pos.set(apply3(M, [pv.pos[(pp.v0 + v) * 3], pv.pos[(pp.v0 + v) * 3 + 1], pv.pos[(pp.v0 + v) * 3 + 2]]), v * 3);
+      for (let t = 0; t < idx.length; t++) idx[t] = pv.idx[pp.t0 * 3 + t] - pp.v0;
+      parts.push({ name: p.name, pos, idx });
+    });
+    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: +enc.clearance }) : [];
+  } catch (_) { return []; /* a sample that cannot run says nothing */ }
+}
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
