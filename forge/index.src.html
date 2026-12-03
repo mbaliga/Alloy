@@ -468,11 +468,11 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .sg input,.sg select{width:100%;min-width:0;box-sizing:border-box}
 .sg .fld{display:flex;flex-direction:column;gap:3px;min-width:0}.sg .fld[hidden],.sg[hidden]{display:none}
 #s-keyrow{display:grid;grid-template-columns:1fr auto;column-gap:6px;row-gap:4px;align-items:center}#s-keyrow .keybox,#s-keyrow .keyacts{grid-column:1 / -1}
-#s-keyrow label.l{display:block}
+#s-keyrow label.l{display:block;text-align:left;justify-self:start}
 .keybox{display:flex;gap:8px;align-items:stretch}.keybox input{flex:1 1 auto}.keybox .chip,.keyacts .chip{min-height:44px;min-width:64px}
 .keyacts{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#s-key-st{font-size:12.5px;color:var(--dim);overflow-wrap:anywhere;flex:1 1 140px}#s-key-st.ok{color:var(--acc)}#s-key-st.bad{color:var(--bad)}
 #s-prov-note{margin:-4px 0 0;font-size:12.5px;color:var(--dim)}
-#settings{overflow-x:hidden;text-align:left}#settings .sg .l{text-align:left}#settings .orow{min-width:0;overflow-wrap:anywhere}
+#settings{overflow-x:hidden;text-align:left}#settings .sg label.fld{align-items:stretch}#settings .sg .fld>.l{display:flex;align-items:center;justify-content:flex-start;gap:6px;text-align:left;width:100%}#settings .orow{min-width:0;overflow-wrap:anywhere}
 .dact.stick{position:sticky;bottom:-18px;margin:14px -22px -18px;padding:10px 22px 14px;background:inherit;border-top:1px solid var(--line,rgba(127,127,127,.2));z-index:2;border-radius:0 0 24px 24px}
 .sg .chk{flex-direction:row;align-items:center;gap:8px}
 .dact{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:18px}
