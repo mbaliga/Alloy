@@ -13,6 +13,7 @@
 import { clone, emptyPcb, defaultFeature } from './model.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
+import { effAsset, live, offOf } from './part-ops.js';
 
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -56,13 +57,15 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   const uniq = (n) => { let k = n, i = 2; while (used.has(k)) k = `${n} ${i++}`; used.add(k); return k; };
   const comps = [], keeps = (pcb.keep || []).filter((k) => k.source !== assetId);
   const M = orientOf(a);
-  for (const p0 of a.parts) {
-    const p = { ...p0, bbox: orientBox(p0.bbox, M) }; // the enclosure frame
+  const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
+  for (const [idx, p0] of a.parts.entries()) {
+    if (!live(p0)) continue;
+    const p = { ...p0, bbox: orientBox(ea.parts[idx].bbox, M) }; // the enclosure frame
     const name = uniq(safe(p.name, p.i));
-    if (p.tag === 'board') comps.push({ name, kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
-    else if (p.tag === 'component') comps.push({ name, kind: 'box', role: 'component', box: boxOf(p.bbox), source: assetId, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
-    else if (p.tag === 'keepout') comps.push({ name, kind: 'box', role: 'keepout', box: boxOf(p.bbox), source: assetId, clearance: 'normal' });
-    else if (p.tag === 'keep') keeps.push({ name, source: assetId, part: { bbox: { min: p0.bbox.min, max: p0.bbox.max } }, boxes: [boxOf(p.bbox)] }); // part.bbox stays in the STEP frame: the kernel finds the solid by it, then turns it
+    if (p.tag === 'board') comps.push({ name, kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
+    else if (p.tag === 'component') comps.push({ name, kind: 'box', role: 'component', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
+    else if (p.tag === 'keepout') comps.push({ name, kind: 'box', role: 'keepout', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal' });
+    else if (p.tag === 'keep') keeps.push({ name, source: assetId, pi: idx, ...(offOf(p0).some((v) => v) ? { offset: offOf(p0).slice() } : {}), part: { bbox: { min: p0.bbox.min, max: p0.bbox.max } }, boxes: [boxOf(p.bbox)] }); // part.bbox stays in the STEP frame: the kernel finds the solid by it, then turns it
   }
   pcb.components = [...keepOld, ...comps];
   pcb.keep = keeps;

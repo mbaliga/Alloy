@@ -8,6 +8,7 @@
 //     one merged buffer; part i owns triangles [t0, t0+tn) of idx and vertices [v0, v0+vn) of pos, in the STEP's own frame
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
 import { bytesToB64 } from './kernel.js';
+import { applySplits } from './part-ops.js';
 
 export const STEP_OPTS = { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 };
 
@@ -115,12 +116,13 @@ export function assemblyFromMeshes(meshes, bytes, name) {
 }
 
 // ── the cache: asset id -> { sig, preview }. The signature ties a preview to the bytes it came from.
-const cache = new Map();
+const cache = new Map(); // id -> { sig, by: Map(layout -> preview) }; a layout is the list of parts (a split changes it, undoing the split brings the old one back)
 const sigOf = (asset) => (asset && asset.stepB64 ? asset.stepB64.length + ':' + asset.stepB64.slice(0, 64) + asset.stepB64.slice(-64) : '');
+const layoutOf = (asset) => (asset.parts.some((p) => p.raw != null) ? asset.parts.map((p) => (p.raw == null ? '' : p.raw + '.' + p.comp)).join('|') : String(asset.parts.length));
 export const previewCache = {
-  put(id, asset, preview) { cache.set(id, { sig: sigOf(asset), preview }); },
-  /** The preview for this asset if one is cached for the same bytes, else null. */
-  get(id, asset) { const c = cache.get(id); return c && (c.sig === sigOf(asset) || !asset.stepB64) && c.preview.parts.length === asset.parts.length ? c.preview : null; },
+  put(id, asset, preview) { let c = cache.get(id); const sig = sigOf(asset); if (!c || c.sig !== sig) { c = { sig, by: new Map() }; cache.set(id, c); } c.by.set(layoutOf(asset), preview); },
+  /** The preview for this asset if one is cached for the same bytes and the same list of parts, else null. */
+  get(id, asset) { const c = cache.get(id); if (!c || !(c.sig === sigOf(asset) || !asset.stepB64)) return null; const pv = c.by.get(layoutOf(asset)); return pv && pv.parts.length === asset.parts.length ? pv : null; },
   has(id) { return cache.has(id); },
   delete(id) { cache.delete(id); },
   clear() { cache.clear(); },
@@ -138,7 +140,7 @@ export async function ensurePreview(id, asset, loadOcct) {
   if (!asset.stepB64) return { state: 'missing' };
   try {
     const occt = await loadOcct();
-    const { preview } = readAssembly(occt, b64ToBytes(asset.stepB64), asset.name);
+    const { preview: raw } = readAssembly(occt, b64ToBytes(asset.stepB64), asset.name), preview = applySplits(raw, asset); // split solids (part-ops.js) are cut from the file's own solids again
     if (preview.parts.length !== asset.parts.length) return { state: 'error', error: `the STEP has ${preview.parts.length} solids, the project lists ${asset.parts.length}` };
     previewCache.put(id, asset, preview);
     return { state: 'ready', preview };

@@ -1,0 +1,240 @@
+// The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
+// visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
+// Split and Lock. Everything is a typed op through applyOps (src/part-ops.js): validated, locks enforced, undoable.
+// The same actions are offered in the selection bar (partActions), by the Delete key, by dragging the gizmo (attachPartGizmo) and by words.
+import { applyOps } from './model.js';
+import { TAGS, setTag, setTagMany } from './pcb-tags.js';
+import { baseName, groupsOf, assemblyFromMeshes, previewCache } from './assembly.js';
+import { live, offOf, partBox, splitCheck } from './part-ops.js';
+import { partSelection } from './part-words.js';
+import { icon } from './icons.js';
+import { tagLabel } from './labels.js';
+
+const TAG_LABEL = Object.fromEntries(TAGS);
+const dims = (p) => [0, 1, 2].map((k) => (p.bbox.max[k] - p.bbox.min[k]).toFixed(1)).join('×');
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const AX = [['x', 'length', 'Along the length of the board (x). The front of the enclosure is at −x.'], ['y', 'up', 'Up, away from the board (y).'], ['z', 'width', 'Across the width of the board (z).']];
+
+let hostRef = null; // the newest host the panel was drawn with: the selection bar and the Delete key use it
+const CSS = `
+.asmrow{flex-wrap:wrap}.asmrow .nm{flex:1 1 90px}.asmrow.hid .nm{opacity:.55;font-style:italic}.asmrow.gone .nm{text-decoration:line-through}
+.asmrow .pact{display:flex;gap:2px;margin-left:auto;flex:none}
+.pbtn{width:32px;height:32px;border-radius:10px;border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
+.pbtn:hover{background:var(--glass2);color:var(--ink)}.pbtn.on{color:var(--acc)}.pbtn:disabled{opacity:.35;cursor:default}.pbtn.danger:hover{color:var(--bad)}
+.ptray{margin:2px 0 8px;padding:10px;border-radius:12px;background:var(--glass2);display:grid;gap:8px}
+.ptray .pacts{display:flex;flex-wrap:wrap;gap:6px}.ptray .chip{min-height:36px}
+.pmove{display:grid;gap:6px}.pmove .ax{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.pmove label{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);width:62px;flex:none}
+.pmove input{width:72px;box-sizing:border-box;font:13px var(--sans)}.pmove .nb{min-width:40px;padding:0 6px;font-variant-numeric:tabular-nums}
+.prename{display:flex;gap:6px}.prename input{flex:1;min-width:0;box-sizing:border-box;font:13px var(--sans)}
+.pstale{margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--glass2);border-left:3px solid var(--warn);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12.5px}
+.pstale b{font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
+.psingle{margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--glass2);font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pdel{font-size:12px;color:var(--dim);margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.asmdet{margin-top:8px}.asmdet>summary{cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 0;min-height:24px}
+@media(max-width:899px),(pointer:coarse){.pbtn{width:44px;height:44px}.ptray .chip,.pmove .nb,.pmove input,.prename input{min-height:44px}.pmove .nb{min-width:44px}.asmdet>summary{min-height:44px;display:flex;align-items:center}}
+`;
+function ensureCss() { if (typeof document === 'undefined' || document.getElementById('parts-css')) return; const s = document.createElement('style'); s.id = 'parts-css'; s.textContent = CSS; document.head.append(s); }
+
+/** Run ops as the user: commit, or say why not. Returns the result or null. */
+function run(host, ops) {
+  try { const r = applyOps(host.S.project, ops, { actor: 'user' }); host.commit(r.project); return r; }
+  catch (e) { host.say('✕ ' + String(e.message || e)); host.blip && host.blip(200, 0.08); return null; }
+}
+const partOf = (S, sel) => { const a = sel && S.project.assets[sel.id], p = a && a.parts[sel.i]; return p && !p.deleted ? { a, p, id: sel.id, i: sel.i } : null; };
+const after = (host) => { host.syncAssemblies && host.syncAssemblies(); host.updateGizmo && host.updateGizmo(); host.renderPanes && host.renderPanes(); };
+
+export function deletePart(host, id, i) {
+  const a = host.S.project.assets[id], nm = a.parts[i].name;
+  if (host.S.asmSel && host.S.asmSel.id === id && host.S.asmSel.i === i) host.S.asmSel = null;
+  const r = run(host, [{ op: 'delete_part', asset: id, part: i }]);
+  if (!r) { return null; }
+  host.blip && host.blip(200, 0.08);
+  const warn = r.log.filter((l) => /^!/.test(l)).map((l) => l.slice(2));
+  host.say(`Deleted "${nm}" from the assembly.${warn.length ? ' ' + warn.join(' ') : ''}${r.project.pcb && r.project.pcb.stale ? ' The enclosure was designed around it: it is out of date until you press redesign.' : ''}`,
+    host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? host.h('button', { class: 'lnk', onclick: () => { host.undo(); host.say('Undone.'); } }, 'Undo') : null));
+  after(host); return r;
+}
+export function toggleHidden(host, id, i) { const p = host.S.project.assets[id].parts[i]; run(host, [{ op: 'set_part_visible', asset: id, part: i, visible: !!p.hidden }]); host.blip && host.blip(620); }
+export function isolate(host, id, i) {
+  const a = host.S.project.assets[id], others = a.parts.map((p, k) => k).filter((k) => k !== i && live(a.parts[k]));
+  const isolated = others.every((k) => a.parts[k].hidden) && !a.parts[i].hidden;
+  const ops = isolated ? [{ op: 'set_part_visible', asset: id, part: i, all: true }] : [...others.filter((k) => !a.parts[k].hidden).map((k) => ({ op: 'set_part_visible', asset: id, part: k, visible: false })), ...(a.parts[i].hidden ? [{ op: 'set_part_visible', asset: id, part: i, visible: true }] : [])];
+  if (ops.length) run(host, ops);
+  host.say(isolated ? 'Every part is shown again.' : `Showing only "${a.parts[i].name}". Press Isolate again to show everything.`); host.blip && host.blip(660);
+}
+export function frame(host, id, i) { const a = host.S.project.assets[id]; host.view.fit(partBox(a, i)); host.blip && host.blip(620); }
+export function splitSolid(host, id, i) {
+  const a = host.S.project.assets[id], why = splitCheck(id, a, i);
+  if (why) { host.say(why); host.blip && host.blip(200, 0.08); return null; }
+  host.S.asmSel = { id, i };
+  const r = run(host, [{ op: 'split_part', asset: id, part: i }]);
+  if (r) { host.say(`Split into ${r.project.assets[id].parts.filter((p) => p.comp != null && p.raw === a.parts[i].raw && p.name.startsWith(a.parts[i].name + ' ')).length || 'separate'} solids. Undo puts them back together.`); host.blip && host.blip(900); after(host); }
+  return r;
+}
+function movePart(host, id, i, axis, value, relative) {
+  const op = { op: 'move_part', asset: id, part: i, [(relative ? 'd' : '') + axis]: value };
+  host.S.partUi = { ...(host.S.partUi || {}), id, i, open: true, mode: 'move', focus: axis };
+  return run(host, [op]);
+}
+
+/** Selection bar actions for the chosen part (empty when something else is selected). */
+export function partActions(ctx) {
+  const host = hostRef || ctx, S = ctx.S;
+  partSelection.cur = S.asmSel ? { ...S.asmSel } : null;
+  if (!S.asmSel || S.sel || S.selBody) return [];
+  const sp = partOf(S, S.asmSel); if (!sp || !hostRef) return [];
+  const { p, id, i } = sp, lk = !!p.locked;
+  const open = (mode) => { S.partUi = { id, i, open: true, mode }; host.renderPanes(); if (host.showSheet) host.showSheet('layers'); setTimeout(() => { const t = document.querySelector('#p-layers .ptray'); if (t) t.scrollIntoView({ block: 'nearest' }); const f = document.querySelector('#p-layers .ptray input'); if (f) f.focus({ preventScroll: true }); }, 30); };
+  return [
+    { id: 'pmove', label: 'Move', title: lk ? 'This part is locked' : 'Move this part: type millimetres, nudge, or drag the arrows in the view', disabled: lk, on: S.partUi && S.partUi.open && S.partUi.mode === 'move' && S.partUi.i === i, run: () => open('move') },
+    { id: 'pdel', label: 'Delete', key: '⌫', danger: true, title: lk ? 'This part is locked' : 'Remove this part from the assembly (undo brings it back)', disabled: lk, run: () => deletePart(host, id, i) },
+    { id: 'phide', label: p.hidden ? 'Show' : 'Hide', title: p.hidden ? 'Draw this part again' : 'Stop drawing this part (nothing else changes)', run: () => toggleHidden(host, id, i) },
+    { id: 'prename', label: 'Rename', title: 'Give this part a plain name', run: () => open('rename') },
+    { id: 'pisolate', label: 'Isolate', title: 'Show only this part; press again to show everything', run: () => isolate(host, id, i) },
+    { id: 'pframe', label: 'Frame', title: 'Zoom the view to this part', run: () => frame(host, id, i) },
+  ];
+}
+
+/** The gizmo for the selected part: drag the arrows to move it; the offset is stored when you let go. Returns false when there is nothing to attach. */
+export function attachPartGizmo(ctx) {
+  const { S, view } = ctx; const sp = partOf(S, S.asmSel);
+  if (!sp || sp.p.hidden || sp.p.locked || S.gizmo === 'rotate') return false;
+  const { a, p, id, i } = sp, b = partBox(a, i), c0 = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), off0 = offOf(p).slice();
+  view.attachGizmo(c0, [0, 0, 0], 'translate', ctx.snapOpts ? ctx.snapOpts() : null, {
+    change: (v) => view.setPartOffset(id, i, off0.map((o, k) => o + v.pos[k] - c0[k])),
+    end: (v) => { const o = off0.map((x, k) => r3(x + v.pos[k] - c0[k])); const h = hostRef || ctx; run(h, [{ op: 'move_part', asset: id, part: i, x: o[0], y: o[1], z: o[2] }]); },
+  });
+  return true;
+}
+
+let keysOn = false;
+function installKeys() {
+  if (keysOn || typeof document === 'undefined') return; keysOn = true;
+  document.addEventListener('keydown', (e) => {
+    if (!hostRef || (e.key !== 'Delete' && e.key !== 'Backspace') || e.defaultPrevented) return;
+    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    const S = hostRef.S; if (!S.asmSel || S.sel || S.selBody) return;
+    const sp = partOf(S, S.asmSel); if (!sp) return;
+    e.preventDefault(); deletePart(hostRef, sp.id, sp.i);
+  });
+}
+
+/** The parts block of one assembly: out-of-date notice, a one-solid notice, legend, filter, rows. Returns nothing; appends to box. */
+export function renderParts(box, host, id, a) {
+  const { h, S } = host; hostRef = host; ensureCss(); installKeys();
+  partSelection.cur = S.asmSel ? { ...S.asmSel } : null;
+  const stale = S.project.pcb && S.project.pcb.stale;
+  if (stale && S.project.features.some((f) => f.type === 'enclosure')) {
+    const enc = S.project.features.find((f) => f.type === 'enclosure');
+    box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'out of date'),
+      h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
+      h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Fit the enclosure to the parts as they are now. Your openings and extra room are kept.',
+        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep', wall: +enc.wall, clearance: +enc.clearance }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
+  }
+  const lv = a.parts.filter(live);
+  if (lv.length === 1) {
+    const k = a.parts.findIndex(live);
+    box.append(h('div', { class: 'psingle', id: 'parts-single' }, h('span', {}, 'This file is one solid, so there is nothing separate to tag or move.'),
+      h('button', { class: 'chip', type: 'button', id: 'parts-split-one', title: 'Cut it into its separate pieces when it is made of pieces that do not touch', onclick: () => splitSolid(host, id, k) }, 'Split into separate solids')));
+  }
+  const nTagged = lv.filter((p) => p.tag).length;
+  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
+    h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${lv.length} tagged`)));
+  const list = h('div', { class: 'asmlist', 'data-asm': id });
+  if (lv.length >= 4) {
+    const inp = h('input', { type: 'search', class: 'asmfilter', placeholder: 'Filter parts', 'aria-label': 'Filter parts by name', value: S.asmFilter || '', spellcheck: 'false',
+      oninput: (e) => { S.asmFilter = e.target.value; fillList(list, host, id, a); } });
+    inp.addEventListener('keydown', (e) => e.stopPropagation()); // typing here never triggers editor shortcuts
+    box.append(inp);
+  }
+  fillList(list, host, id, a);
+  box.append(list);
+}
+
+function fillList(list, host, id, a) {
+  const { h, S, commit, blip, view, syncAssemblies } = host;
+  list.textContent = '';
+  const v = S.asmView[id] || {}, q = (S.asmFilter || '').trim().toLowerCase();
+  const groups = groupsOf(a.parts);
+  let shown = 0;
+  const ui = S.partUi && S.partUi.id === id ? S.partUi : null;
+  a.parts.forEach((p, i) => {
+    if (p.deleted) return;
+    if (q && !p.name.toLowerCase().includes(q)) return;
+    if (v.onlyUntagged && p.tag) return;
+    shown++;
+    const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
+    const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'What this part is to the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
+      onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
+      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, t)));
+    const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
+    const moved = offOf(p).some((x) => x);
+    const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
+    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} mm · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
+      onmouseenter: () => view.hoverPart(id, i), onmouseleave: () => view.hoverPart(null, null),
+      onfocusin: () => view.hoverPart(id, i), onfocusout: () => view.hoverPart(null, null),
+      onclick: (e) => {
+        if (e.target.closest('select,button,input')) return;
+        S.asmSel = isSel ? null : { id, i }; S.partUi = null; S.sel = null; S.selBody = null; syncAssemblies(); host.updateGizmo && host.updateGizmo(); blip(740);
+        host.renderPanes();
+      } },
+      h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
+      h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from where the file has it' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
+      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, dims(p)), sel);
+    if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
+      onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
+    row.append(h('span', { class: 'pact' },
+      pb('', p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Show' : 'Hide', () => toggleHidden(host, id, i), { on: !!p.hidden, attrs: { 'data-pact': 'vis', 'aria-pressed': String(!!p.hidden) } }),
+      pb('danger', 'trash-2', p.locked ? 'Locked: cannot delete' : 'Delete', () => deletePart(host, id, i), { disabled: !!p.locked, attrs: { 'data-pact': 'del' } }),
+      pb('', 'ellipsis', 'More: move, rename, isolate, split', () => { const open = ui && ui.i === i && ui.open; S.asmSel = { id, i }; S.partUi = { id, i, open: !open, mode: null }; syncAssemblies(); host.updateGizmo && host.updateGizmo(); host.renderPanes(); }, { on: !!(ui && ui.i === i && ui.open), attrs: { 'data-pact': 'more', 'aria-expanded': String(!!(ui && ui.i === i && ui.open)) } })));
+    list.append(row);
+    if (ui && ui.i === i && ui.open && isSel) list.append(tray(host, id, a, i));
+  });
+  if (!shown) list.append(h('div', { class: 'empty' }, q ? 'No part matches the filter' : 'Every solid is tagged'));
+  const gone = a.parts.map((p, k) => k).filter((k) => a.parts[k].deleted);
+  if (gone.length) list.append(h('details', { class: 'pdel', id: 'parts-deleted' }, h('summary', {}, `${gone.length} deleted part${gone.length === 1 ? '' : 's'}`),
+    gone.map((k) => h('div', { class: 'row asmgone' }, h('span', { class: 'nm' }, a.parts[k].name), h('button', { class: 'chip', type: 'button', 'data-restore': k, title: 'Put this part back', onclick: () => { run(host, [{ op: 'restore_part', asset: id, part: k }]); blip(700); } }, 'restore')))));
+  if (ui && ui.focus) { const f = ui.focus; ui.focus = null; requestAnimationFrame(() => { const el = list.querySelector(`.pmove input[data-axis="${f}"]`); if (el) { el.focus({ preventScroll: true }); el.select(); } }); }
+}
+
+// The tray under the chosen row: actions, and the move or rename form.
+function tray(host, id, a, i) {
+  const { h, S } = host, p = a.parts[i], lk = !!p.locked, ui = S.partUi, off = offOf(p), moved = off.some((x) => x);
+  const act = (label, title, fn, o = {}) => h('button', { class: 'chip' + (o.on ? ' on' : ''), type: 'button', title, 'data-tact': o.id || label.toLowerCase(), disabled: !!o.disabled, onclick: fn }, label);
+  const T = h('div', { class: 'ptray', 'data-tray': i });
+  T.append(h('div', { class: 'pacts' },
+    act('Move', lk ? 'This part is locked' : 'Type millimetres or nudge it', () => { S.partUi = { ...ui, mode: ui.mode === 'move' ? null : 'move' }; host.renderPanes(); }, { id: 'move', disabled: lk, on: ui.mode === 'move' }),
+    act('Rename', 'Give this part a plain name', () => { S.partUi = { ...ui, mode: ui.mode === 'rename' ? null : 'rename' }; host.renderPanes(); }, { id: 'rename', on: ui.mode === 'rename' }),
+    act('Isolate', 'Show only this part; press again to show everything', () => isolate(host, id, i), { id: 'isolate' }),
+    act('Frame', 'Zoom the view to this part', () => frame(host, id, i), { id: 'frame' }),
+    act('Split', 'Cut a solid made of pieces that do not touch into separate solids', () => splitSolid(host, id, i), { id: 'split' }),
+    act(p.locked ? 'Unlock' : 'Lock', p.locked ? 'Let this part be moved and deleted again' : 'Stop this part being moved or deleted by you or by the assistant', () => run(host, [{ op: 'set_part_locked', asset: id, part: i, locked: !p.locked }]), { id: 'lock', on: lk })));
+  if (ui.mode === 'move') {
+    const form = h('div', { class: 'pmove', 'data-move': i });
+    for (const [k, [ax, word, tipTxt]] of AX.entries()) {
+      const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: String(r3(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name} in millimetres`, title: tipTxt, disabled: lk,
+        onchange: (e) => { const val = e.target.value.trim(); if (val === '' || !Number.isFinite(+val)) { host.say('✕ type a number of millimetres'); e.target.value = String(r3(off[k])); return; } movePart(host, id, i, ax, +val, false); } });
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const st = (e.shiftKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1); movePart(host, id, i, ax, st, true); }
+        else if (e.key === 'Enter') inp.dispatchEvent(new Event('change'));
+      });
+      form.append(h('div', { class: 'ax' }, h('label', { title: tipTxt }, word), inp,
+        [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
+    }
+    form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Put this part back where the file has it', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
+      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the enclosure frame (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
+    T.append(form);
+  } else if (ui.mode === 'rename') {
+    const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });
+    const save = () => { const nn = inp.value.trim(); if (nn && nn !== p.name) run(host, [{ op: 'rename_part', asset: id, part: i, name: nn }]); S.partUi = { ...S.partUi, mode: null }; host.renderPanes(); };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') save(); else if (e.key === 'Escape') { S.partUi = { ...S.partUi, mode: null }; host.renderPanes(); } });
+    T.append(h('div', { class: 'prename' }, inp, h('button', { class: 'chip on', type: 'button', 'data-tact': 'save-name', onclick: save }, 'save')));
+    setTimeout(() => { inp.focus(); inp.select(); }, 20);
+  }
+  return T;
+}
+
+// A hook for the browser test: it builds a one-solid-with-two-lumps assembly in the page (a STEP cannot be made to read that way here).
+if (typeof window !== 'undefined') window.__afParts = { previewCache, assemblyFromMeshes };

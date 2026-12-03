@@ -161,7 +161,7 @@ export function createSession(k, { log = () => {} } = {}) {
           const enc = encParams(project, f, num);
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
-          for (const kp of pcb.keep || []) if (src[kp.source]) sourcesById[kp.source] = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]);
+          for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
           const gen = generateEnclosure(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
           if (gen.cap && f.capBody) bodies.set(f.capBody, gen.cap);

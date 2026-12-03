@@ -1,0 +1,264 @@
+// Parts management for an imported assembly: pure functions over the document (Node-testable, no DOM).
+//
+//   asset.parts[i] = { i, name, bbox (STEP frame), tris, vol, tag, hidden?, deleted?, offset?: [x,y,z], locked?, raw?, comp?, ncomp? }
+//     hidden   drawn or not (view only: nothing else changes)
+//     deleted  the solid is gone: not drawn, not tagged, not fitted, not analysed. It stays in the list as a flag so every index
+//              (rows, selection, the preview buffer, the B-rep match) stays valid and undo is a plain restore
+//     offset   mm, x/y/z in the assembly's oriented frame (x = length, y = up, z = width); the part is moved by it in the preview,
+//              the keep-outs made from the tags, the build's kept regions and so the analyses. [0,0,0] / absent = where the file put it
+//     raw/comp/ncomp  set on the pieces of "split into separate solids": the piece is connected component `comp` of the file's own
+//              solid number `raw` (found again by the same rule when the project is opened from its STEP bytes)
+//   pcb.components[] and pcb.keep[] made from tags carry part (the index) so a move or a delete finds them without a name match.
+//   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
+import { orientOf, orientBox, apply3, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
+
+export const live = (p) => !p.deleted;
+export const offOf = (p) => (Array.isArray(p && p.offset) && p.offset.length === 3 ? p.offset : [0, 0, 0]);
+const isZero = (o) => o.every((v) => v === 0);
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const T = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+/** An offset in the oriented frame as an offset in the STEP's own frame (the orientation is a rotation: its inverse is its transpose). */
+export const stepOffset = (asset, off) => apply3(T(orientOf(asset)), off).map((v) => v + 0);
+const assemblyIds = (P) => Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly');
+
+/**
+ * The asset as the design sees it: deleted solids have no tag, moved solids have their boxes moved (in the STEP frame, so the
+ * orientation applies on top as everywhere else), and the overall box covers the solids that are left. Index-for-index with asset.parts.
+ */
+export function effAsset(a) {
+  if (a._eff) return a;
+  const parts = a.parts.map((p) => {
+    const o = stepOffset(a, offOf(p));
+    const bbox = isZero(o) ? p.bbox : { min: p.bbox.min.map((v, k) => v + o[k]), max: p.bbox.max.map((v, k) => v + o[k]) };
+    return { ...p, bbox, tag: p.deleted ? '' : p.tag };
+  });
+  const lv = parts.filter(live);
+  const bbox = lv.length ? { min: [0, 1, 2].map((k) => Math.min(...lv.map((p) => p.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...lv.map((p) => p.bbox.max[k]))) } : a.bbox;
+  return { ...a, parts, bbox, _eff: true };
+}
+/** What the viewport needs per part. */
+export function previewState(a) {
+  return { tags: a.parts.map((p) => (p.deleted ? '' : p.tag || '')), hid: a.parts.map((p) => !!(p.hidden || p.deleted)), offsets: a.parts.map((p) => (isZero(offOf(p)) ? null : offOf(p))) };
+}
+/** The part's box in the oriented frame, with its offset: for framing, the gizmo and the keep-outs. */
+export function partBox(a, i) { const e = effAsset(a); return orientBox(e.parts[i].bbox, orientOf(a)); }
+
+// ── connected pieces of a triangle mesh
+/** Triangles grouped by connected piece. Vertices that sit at the same place are one vertex (a STEP mesh repeats them per face). Ordered by each piece's first triangle. */
+export function componentsOf(pos, idx) {
+  const nv = pos.length / 3, canon = new Int32Array(nv), keys = new Map();
+  for (let v = 0; v < nv; v++) {
+    const k = Math.round(pos[v * 3] * 1000) + ',' + Math.round(pos[v * 3 + 1] * 1000) + ',' + Math.round(pos[v * 3 + 2] * 1000);
+    let c = keys.get(k); if (c === undefined) { c = keys.size; keys.set(k, c); } canon[v] = c;
+  }
+  const par = new Int32Array(keys.size); for (let i = 0; i < par.length; i++) par[i] = i;
+  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  const nt = idx.length / 3;
+  for (let t = 0; t < nt; t++) { const a = find(canon[idx[t * 3]]), b = find(canon[idx[t * 3 + 1]]), c = find(canon[idx[t * 3 + 2]]); par[b] = a; par[find(c)] = find(a); }
+  const byRoot = new Map(), out = [];
+  for (let t = 0; t < nt; t++) { const r = find(canon[idx[t * 3]]); let g = byRoot.get(r); if (!g) { g = []; byRoot.set(r, g); out.push(g); } g.push(t); }
+  return out;
+}
+/** One mesh-like ({ attributes.position.array, index.array }) per piece, vertices compacted. */
+export function meshesOfPieces(pos, idx, pieces) {
+  return pieces.map((tris) => {
+    const map = new Map(), vs = [], ix = new Uint32Array(tris.length * 3);
+    tris.forEach((t, n) => { for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; let m = map.get(v); if (m === undefined) { m = vs.length; map.set(v, m); vs.push(v); } ix[n * 3 + c] = m; } });
+    const p = new Float32Array(vs.length * 3); vs.forEach((v, n) => { p[n * 3] = pos[v * 3]; p[n * 3 + 1] = pos[v * 3 + 1]; p[n * 3 + 2] = pos[v * 3 + 2]; });
+    return { attributes: { position: { array: p } }, index: { array: ix } };
+  });
+}
+const sliceOfPreview = (pv, j) => {
+  const p = pv.parts[j], pos = pv.pos.subarray(p.v0 * 3, (p.v0 + p.vn) * 3), idx = new Uint32Array(p.tn * 3);
+  for (let k = 0; k < idx.length; k++) idx[k] = pv.idx[p.t0 * 3 + k] - p.v0;
+  return { pos, idx };
+};
+const asMesh = ({ pos, idx }) => ({ attributes: { position: { array: pos } }, index: { array: idx } });
+
+/**
+ * The preview of an asset whose parts include split pieces, from the preview of the file as read (one part per solid of the file).
+ * Part k of the asset is solid raw (or k when it has none) of the file, or connected piece comp of it.
+ */
+export function applySplits(rawPreview, asset) {
+  if (!asset.parts.some((p) => p.raw != null)) return rawPreview;
+  const pieces = new Map(), meshes = [];
+  asset.parts.forEach((p, k) => {
+    const r = p.raw != null ? p.raw : k, s = sliceOfPreview(rawPreview, r);
+    if (p.comp == null) return meshes.push(asMesh(s));
+    if (!pieces.has(r)) pieces.set(r, meshesOfPieces(s.pos, s.idx, componentsOf(s.pos, s.idx)));
+    const m = pieces.get(r)[p.comp]; if (!m) throw new Error(`part "${p.name}" is piece ${p.comp + 1} of solid ${r + 1}, which the file does not have`);
+    meshes.push(m);
+  });
+  return mergeMeshes(meshes);
+}
+
+// ── ops
+const num = (v, what) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || Math.abs(n) > 1000) throw new Error(`${what} must be a number of millimetres between -1000 and 1000`); return n; };
+
+/** The assembly, its id and the part an op names (an index, or a name: exact first, then a part whose name contains it). */
+export function resolvePart(P, op, { allowDeleted = false } = {}) {
+  const ids = assemblyIds(P), id = op.asset || ids[ids.length - 1], a = id && P.assets[id];
+  if (!a || a.kind !== 'assembly') throw new Error('there is no imported assembly (Import > PCB assembly first)');
+  let i = op.part;
+  if (typeof i === 'string' && /^\d+$/.test(i)) i = +i;
+  if (typeof i !== 'number') {
+    const q = String(i == null ? '' : i).trim().toLowerCase();
+    if (!q) throw new Error('say which part (its number or its name)');
+    const cands = a.parts.map((p, k) => k).filter((k) => allowDeleted || live(a.parts[k]));
+    let m = cands.filter((k) => a.parts[k].name.toLowerCase() === q);
+    if (!m.length) m = cands.filter((k) => a.parts[k].name.toLowerCase().includes(q));
+    if (!m.length) throw new Error(`no part named "${op.part}"`);
+    if (m.length > 1) throw new Error(`"${op.part}" matches ${m.length} parts (${m.slice(0, 4).map((k) => `${k}: ${a.parts[k].name}`).join(', ')}${m.length > 4 ? ', …' : ''}); name one of them or use its number`);
+    i = m[0];
+  }
+  if (!Number.isInteger(i) || !a.parts[i]) throw new Error(`no part number ${op.part}`);
+  if (!allowDeleted && a.parts[i].deleted) throw new Error(`part "${a.parts[i].name}" was deleted`);
+  return { id, a, i, p: a.parts[i] };
+}
+
+const compOf = (P, id, i) => ((P.pcb && P.pcb.components) || []).find((c) => c.source === id && c.part === i);
+const keepOf = (P, id, i) => ((P.pcb && P.pcb.keep) || []).find((k) => k.source === id && k.pi === i);
+const hasEnclosure = (P) => P.features.some((f) => f.type === 'enclosure');
+const markStale = (P, name, why, board) => {
+  if (!hasEnclosure(P)) return;
+  const s = P.pcb.stale || { parts: [], why, board: false };
+  if (!s.parts.includes(name)) s.parts.push(name);
+  s.why = why; s.board = s.board || !!board; P.pcb.stale = s;
+};
+const shiftBox = (box, d) => box.map((v, n) => r3(v + d[n >> 1]));
+
+/** A part that feeds the design cannot be moved or deleted by a locked thing. Throws the plain-words reason. */
+function checkLocks(P, id, i, p, verb) {
+  if (p.locked) throw new Error(`part "${p.name}" is locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`);
+  const c = compOf(P, id, i);
+  if (c && c.locked) throw new Error(`the keep-out made from "${p.name}" is locked by the user — cannot ${verb} the part. Tell the user it needs unlocking.`);
+  const enc = P.features.find((f) => f.type === 'enclosure');
+  if (enc && (c || keepOf(P, id, i)) && (enc.locked || (enc.body && P.bodies && P.bodies[enc.body] && P.bodies[enc.body].locked))) throw new Error(`the enclosure is locked by the user — cannot ${verb} "${p.name}", which it was designed around`);
+}
+
+/** After a part moved by delta (oriented frame): its keep-out, its connector opening and its kept region move with it. */
+function followMove(P, id, i, p, delta, log) {
+  const c = compOf(P, id, i), k = keepOf(P, id, i);
+  if (c && Array.isArray(c.box)) {
+    c.box = shiftBox(c.box, delta);
+    for (const cu of (P.pcb.cutouts || [])) if (cu.name === 'port: ' + c.name && Array.isArray(cu.box)) cu.box = shiftBox(cu.box, delta);
+    log.push(`~ keep-out "${c.name}" moved with the part`);
+  }
+  if (k) { k.boxes = (k.boxes || []).map((b) => shiftBox(b, delta)); k.offset = offOf(p).slice(); log.push(`~ kept region "${k.name}" moved with the part`); }
+  if (c || k) markStale(P, p.name, 'moved', c && c.role === 'board');
+}
+/** After a part was deleted: its keep-out, opening, kept region and the heat it gave off go; the design is flagged. */
+function followDelete(P, id, i, p, log) {
+  const c = compOf(P, id, i), k = keepOf(P, id, i);
+  if (c) {
+    P.pcb.components = P.pcb.components.filter((x) => x !== c);
+    P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
+    const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
+    if (heat) { const keep = heat.filter((x) => !(x.target && x.target.pcb === c.name)); if (keep.length !== heat.length) { P.analysis.conditions.heat = keep; log.push(`− heat source on "${c.name}" (the part is gone)`); } }
+    log.push(`− keep-out "${c.name}"`);
+  }
+  if (k) { P.pcb.keep = P.pcb.keep.filter((x) => x !== k); log.push(`− kept region "${k.name}"`); }
+  if (c || k) { markStale(P, p.name, 'deleted', c && c.role === 'board'); if (c && c.role === 'board') log.push('! the board was deleted: the enclosure has nothing to fit; undo, or tag another solid as the board and redesign'); }
+}
+
+/** Run one part op on the project P (already a copy) and return log lines. actor: 'ai' | 'user' | 'ext'. */
+export function partOp(P, op, actor = 'ai') {
+  const log = [];
+  switch (op.op) {
+    case 'set_part_visible': {
+      if (op.all) { const a = resolvePart(P, { ...op, part: 0 }).a; a.parts.forEach((p) => { p.hidden = false; }); log.push('~ every part shown'); break; }
+      const { p } = resolvePart(P, op); const vis = op.visible !== false;
+      if (vis) delete p.hidden; else p.hidden = true;
+      log.push(`~ ${vis ? 'show' : 'hide'} part "${p.name}"`); break;
+    }
+    case 'delete_part': {
+      const { id, a, i, p } = resolvePart(P, op);
+      checkLocks(P, id, i, p, 'delete');
+      if (a.parts.filter(live).length <= 1) throw new Error('that is the last part of the assembly; remove the assembly instead');
+      p.deleted = true; delete p.hidden;
+      log.push(`− part "${p.name}"`); followDelete(P, id, i, p, log); break;
+    }
+    case 'restore_part': {
+      const { id, a, i, p } = resolvePart(P, op, { allowDeleted: true });
+      if (!p.deleted) throw new Error(`part "${p.name}" is not deleted`);
+      delete p.deleted; log.push(`+ part "${p.name}" back`);
+      if (p.tag && hasEnclosure(P)) { markStale(P, p.name, 'restored', false); log.push('! it is tagged: press generate keep-outs or redesign to use it again'); }
+      break;
+    }
+    case 'move_part': {
+      const { id, i, p } = resolvePart(P, op);
+      checkLocks(P, id, i, p, 'move');
+      const old = offOf(p).slice(), next = old.slice();
+      if (op.reset) next.fill(0);
+      for (const [k, ax] of ['x', 'y', 'z'].entries()) {
+        if (op[ax] != null) next[k] = num(op[ax], ax);
+        if (op['d' + ax] != null) next[k] = num(old[k] + num(op['d' + ax], 'd' + ax), 'the new ' + ax + ' offset');
+      }
+      const o = next.map((v) => r3(v) + 0);
+      if (o.every((v, k) => v === old[k])) { log.push(`~ part "${p.name}" already there`); break; }
+      if (isZero(o)) delete p.offset; else p.offset = o;
+      log.push(`~ move part "${p.name}" to ${o.map((v) => v.toFixed(2)).join(', ')} mm from where the file has it`);
+      followMove(P, id, i, p, o.map((v, k) => v - old[k]), log); break;
+    }
+    case 'rename_part': {
+      const { id, i, p } = resolvePart(P, op);
+      const name = String(op.name == null ? '' : op.name).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60);
+      if (!name) throw new Error('a part needs a name');
+      const old = p.name; p.name = name;
+      const c = compOf(P, id, i);
+      if (c && c.name !== name) { // the keep-out keeps the same identity: heat sources, openings and extra room follow the new name
+        const taken = new Set(P.pcb.components.filter((x) => x !== c).map((x) => x.name)), safe = name.replace(/[^\w -]+/g, '').trim().slice(0, 28) || `part ${i}`;
+        let nn = safe, n = 2; while (taken.has(nn)) nn = `${safe} ${n++}`;
+        const was = c.name; c.name = nn;
+        for (const cu of P.pcb.cutouts || []) if (cu.name === 'port: ' + was) cu.name = 'port: ' + nn;
+        const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat; for (const h of heat || []) if (h.target && h.target.pcb === was) h.target.pcb = nn;
+        for (const key of ['portOverrides', 'partClearance']) { const o = P.pcb[key]; if (o && typeof o === 'object' && !Array.isArray(o) && was in o) { o[nn] = o[was]; delete o[was]; } }
+      }
+      log.push(`~ rename part "${old}" to "${name}"`); break;
+    }
+    case 'set_part_locked': {
+      if (actor !== 'user') throw new Error('only the user can lock or unlock a part');
+      const { p } = resolvePart(P, op);
+      if (op.locked === false) delete p.locked; else p.locked = true;
+      log.push(`~ part "${p.name}" ${p.locked ? 'locked' : 'unlocked'}`); break;
+    }
+    case 'split_part': log.push(...splitPart(P, op)); break;
+    default: throw new Error(`unknown part op "${op.op}"`);
+  }
+  return log;
+}
+export const PART_OPS = ['set_part_visible', 'delete_part', 'restore_part', 'move_part', 'rename_part', 'set_part_locked', 'split_part'];
+
+/** The reason a part cannot be split, or null when it can (needs the preview in memory). */
+export function splitCheck(id, asset, i) {
+  const p = asset.parts[i];
+  if (p.comp != null) return 'This is already one of the pieces of a split solid.';
+  const pv = previewCache.get(id, asset);
+  if (!pv) return 'The preview is not loaded yet, so the solid cannot be looked at. Wait for it to appear.';
+  const s = sliceOfPreview(pv, i), n = componentsOf(s.pos, s.idx).length;
+  if (n < 2) return `"${p.name}" is one connected solid: every face of it touches the others, so there is no seam to split along without cutting it. Splitting works on a file whose parts are only fused into one body but are not touching each other.`;
+  if (n > 400) return `"${p.name}" would become ${n} pieces, which is too many to list. Delete the small ones in the source first.`;
+  return null;
+}
+function splitPart(P, op) {
+  const { id, a, i, p } = resolvePart(P, op);
+  const why = splitCheck(id, a, i); if (why) throw new Error(why);
+  checkLocks(P, id, i, p, 'split');
+  const pv = previewCache.get(id, a), s = sliceOfPreview(pv, i), comps = componentsOf(s.pos, s.idx), pm = meshesOfPieces(s.pos, s.idx, comps);
+  // the file's own solid numbers are stamped once, before the first split, so a saved project can find its pieces again
+  if (!a.parts.some((q) => q.raw != null)) a.parts.forEach((q, k) => { q.raw = k; });
+  const meshes = a.parts.map((q, k) => (k === i ? null : asMesh(sliceOfPreview(pv, k))));
+  const pieces = pm.map((m, k) => ({ i: 0, name: `${p.name} ${k + 1}`, tris: m.index.array.length / 3, bbox: boxOf(m.attributes.position.array), vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: p.tag || '', raw: p.raw, comp: k, ncomp: pm.length, ...(p.hidden ? { hidden: true } : {}), ...(p.offset ? { offset: p.offset.slice() } : {}), ...(p.locked ? { locked: true } : {}) }));
+  const newMeshes = [...meshes.slice(0, i), ...pm, ...meshes.slice(i + 1)];
+  a.parts.splice(i, 1, ...pieces); a.parts.forEach((q, k) => { q.i = k; });
+  const preview = mergeMeshes(newMeshes);
+  previewCache.put(id, a, preview);
+  // keep-outs made from this solid are gone (the solid is now n solids); later parts moved up the list
+  const log = [`~ split "${p.name}" into ${pm.length} separate solids`], n = pm.length;
+  const c = compOf(P, id, i), k = keepOf(P, id, i);
+  if (P.pcb) {
+    for (const x of [...(P.pcb.components || []), ...(P.pcb.keep || [])]) { if (x.source !== id) continue; const key = 'part' in x && typeof x.part === 'number' ? 'part' : 'pi'; if (typeof x[key] === 'number' && x[key] > i) x[key] += n - 1; }
+    if (c || k) { if (c) { P.pcb.components = P.pcb.components.filter((x) => x !== c); P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name); } if (k) P.pcb.keep = P.pcb.keep.filter((x) => x !== k); markStale(P, p.name, 'split', c && c.role === 'board'); log.push('! it was part of the design: press generate keep-outs or redesign to use the pieces'); }
+  }
+  return log;
+}

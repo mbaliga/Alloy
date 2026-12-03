@@ -167,7 +167,8 @@ export function createView(el, cb) {
   const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62, case: 0.06 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1, case: 0.6 };
   function asmBuild(id, pv) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pv.pos, 3));
+    const pos = new Float32Array(pv.pos); // a copy: moving a part (part-ops.js offsets) writes into it, never into the cached preview
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setIndex(new THREE.BufferAttribute(pv.idx, 1));
     g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(pv.verts * 4), 4, true));
     const cl = clipOn ? [clip] : [];
@@ -187,17 +188,18 @@ export function createView(el, cb) {
     lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
     lg.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(nl * 4), 4, true));
     const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, clippingPlanes: cl }));
-    fill.renderOrder = 2; lines.renderOrder = 3;
+    fill.renderOrder = 2; lines.renderOrder = 3; fill.frustumCulled = false; lines.frustumCulled = false; // parts move: the first bounding sphere is not theirs
     const obj = new THREE.Group(); obj.matrixAutoUpdate = false; obj.add(fill, lines); obj.userData.asm = id;
     asmGroup.add(obj);
     const box = new THREE.Box3(); for (const p of pv.parts) box.union(new THREE.Box3(new THREE.Vector3(...p.box.min), new THREE.Vector3(...p.box.max)));
-    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3() };
+    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3(), pos, lineBase: lp.slice(), boxes: pv.parts.map((p) => ({ min: [...p.box.min], max: [...p.box.max] })), off: pv.parts.map(() => null) };
   }
   function asmDispose(a) { asmGroup.remove(a.obj); a.fill.geometry.dispose(); a.fill.material.dispose(); a.lines.geometry.dispose(); a.lines.material.dispose(); }
   const rgb = (hex) => { const c = new THREE.Color(hex); return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]; };
   function partLook(a, id, i) {
     const st = a.st, tag = st.tags[i] || '';
     if (st.onlyUntagged && tag) return null;
+    if (st.hid && st.hid[i]) return null; // hidden or deleted (part-ops.js)
     const hot = (asmHover && asmHover.id === id && asmHover.i === i) || (st.sel === i);
     const k = hot ? 'hot' : tag === 'case' ? 'case' : tag ? 'tagged' : 'base'; // an original case stays a faint shell so the board shows through
     return { c: rgb(hot ? tintFor('hover', theme === THEMES.light ? 'light' : 'dark') : tintFor(tag, theme === THEMES.light ? 'light' : 'dark')), fa: FILL_A[k], la: LINE_A[k] };
@@ -215,7 +217,25 @@ export function createView(el, cb) {
     for (let i = 0; i < a.pv.parts.length; i++) paintPart(a, id, i);
     fc.clearUpdateRanges(); lc.clearUpdateRanges(); fc.needsUpdate = true; lc.needsUpdate = true; // one full upload
   }
-  /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hidden, onlyUntagged, sel (part index or null) }] */
+  // A part moved by an offset in the oriented frame (mm): the same shift in the file's frame is written into the part's own vertices
+  // and edge lines (from the unmoved copies), its pick box and the assembly's box. `off` = [x,y,z] or null.
+  function asmMove(a, i, off, o9) {
+    const m = o9 || a.orient9, d = off ? [m[0] * off[0] + m[3] * off[1] + m[6] * off[2], m[1] * off[0] + m[4] * off[1] + m[7] * off[2], m[2] * off[0] + m[5] * off[1] + m[8] * off[2]] : [0, 0, 0]; // transpose: oriented -> file frame
+    const p = a.pv.parts[i], [l0, ln] = a.lineRanges[i], B = a.pv.pos, P = a.pos, LB = a.lineBase, LP = a.lines.geometry.getAttribute('position').array;
+    for (let v = p.v0 * 3; v < (p.v0 + p.vn) * 3; v += 3) { P[v] = B[v] + d[0]; P[v + 1] = B[v + 1] + d[1]; P[v + 2] = B[v + 2] + d[2]; }
+    for (let v = l0 * 3; v < (l0 + ln) * 3; v += 3) { LP[v] = LB[v] + d[0]; LP[v + 1] = LB[v + 1] + d[1]; LP[v + 2] = LB[v + 2] + d[2]; }
+    a.boxes[i] = { min: p.box.min.map((v, k) => v + d[k]), max: p.box.max.map((v, k) => v + d[k]) };
+    a.off[i] = off ? [...off] : null;
+    a.fill.geometry.getAttribute('position').needsUpdate = true; a.lines.geometry.getAttribute('position').needsUpdate = true;
+  }
+  function asmRebox(a) {
+    a.box.makeEmpty(); for (let i = 0; i < a.boxes.length; i++) if (!(a.st && a.st.hid && a.st.hid[i])) a.box.union(new THREE.Box3(new THREE.Vector3(...a.boxes[i].min), new THREE.Vector3(...a.boxes[i].max)));
+    if (a.box.isEmpty()) a.box.union(new THREE.Box3(new THREE.Vector3(...a.pv.parts[0].box.min), new THREE.Vector3(...a.pv.parts[0].box.max)));
+    const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, a.orient9); a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
+  }
+  /** Live preview while a part is dragged: the part's offset (oriented frame, mm) without a new list. */
+  function setPartOffset(id, i, off) { const a = asms.get(id); if (!a || !a.pv.parts[i]) return; asmMove(a, i, off); asmRebox(a); }
+  /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hid: [bool per part], offsets: [[x,y,z] | null per part], hidden, onlyUntagged, sel (part index or null) }] */
   function setAssemblies(list) {
     const keep = new Set(list.map((x) => x.id));
     for (const [id, a] of asms) if (!keep.has(id)) { asmDispose(a); asms.delete(id); }
@@ -225,10 +245,11 @@ export function createView(el, cb) {
       if (!a) { a = asmBuild(it.id, it.preview); asms.set(it.id, a); }
       const m = it.orient || [1, 0, 0, 0, 1, 0, 0, 0, 1];
       a.obj.matrix.set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1); a.obj.matrixWorldNeedsUpdate = true;
-      const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, m);
-      a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
+      a.orient9 = m; const offs = it.offsets || [];
+      for (let i = 0; i < a.pv.parts.length; i++) { const o = offs[i] || null, c = a.off[i]; if ((o || c) && JSON.stringify(o) !== JSON.stringify(c)) asmMove(a, i, o, m); }
+      a.st = { tags: it.tags || [], hid: it.hid || null, onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
+      asmRebox(a);
       a.obj.visible = !it.hidden;
-      a.st = { tags: it.tags || [], onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
       paintAll(a, it.id);
     }
     if (last) setResult(last, meta);
@@ -246,9 +267,9 @@ export function createView(el, cb) {
       if (!a.obj.visible) continue;
       a.obj.updateMatrixWorld(true); _inv.copy(a.obj.matrixWorld).invert(); _r.copy(wray).applyMatrix4(_inv);
       const cand = [];
-      a.pv.parts.forEach((p, i) => { if (!partLook(a, id, i)) return; _b.min.fromArray(p.box.min).subScalar(1e-3); _b.max.fromArray(p.box.max).addScalar(1e-3); const q = _r.intersectBox(_b, _t); if (q) cand.push([_r.origin.distanceTo(q), i]); });
+      a.pv.parts.forEach((p, i) => { if (!partLook(a, id, i)) return; _b.min.fromArray(a.boxes[i].min).subScalar(1e-3); _b.max.fromArray(a.boxes[i].max).addScalar(1e-3); const q = _r.intersectBox(_b, _t); if (q) cand.push([_r.origin.distanceTo(q), i]); });
       cand.sort((x, y) => x[0] - y[0]);
-      const P = a.pv.pos, I = a.pv.idx;
+      const P = a.pos, I = a.pv.idx;
       let hit = null;
       for (const [d0, i] of cand) {
         if (hit && d0 > hit.d) break;
@@ -268,7 +289,7 @@ export function createView(el, cb) {
     return [...asms].map(([id, a]) => {
       const fc = a.fill.geometry.getAttribute('color').array;
       return { id, visible: a.obj.visible, parts: a.pv.parts.length, tris: a.pv.tris, drawCalls: 2, lineVerts: a.lines.geometry.getAttribute('position').count,
-        box: { min: a.wbox.min.toArray(), max: a.wbox.max.toArray() }, matrix: a.obj.matrix.toArray(),
+        box: { min: a.wbox.min.toArray(), max: a.wbox.max.toArray() }, matrix: a.obj.matrix.toArray(), partBoxes: a.boxes.map((b) => orientBox(b, a.orient9 || [1, 0, 0, 0, 1, 0, 0, 0, 1])),
         colors: a.pv.parts.map((p) => [...fc.subarray(p.v0 * 4, p.v0 * 4 + 4)]), hover: asmHover };
     });
   }
@@ -481,5 +502,5 @@ export function createView(el, cb) {
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

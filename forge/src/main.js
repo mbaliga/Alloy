@@ -32,6 +32,8 @@ import { localPlan } from './local-prompt.js';
 import { settle, stepText, compactState, reportParts } from './compact.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
+import { partActions, attachPartGizmo } from './parts-panel.js';
+import { previewState } from './part-ops.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
 import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample } from './ai.js';
@@ -173,7 +175,7 @@ function syncAssemblies(redraw = true) {
   for (const [id, a] of assemblies()) {
     ensureStarterPreview(id, a);
     const pv = previewCache.get(id, a);
-    if (pv) { S.asmPrev[id] = 'ready'; const v = S.asmView[id] || {}; list.push({ id, preview: pv, orient: a.orient, tags: a.parts.map((p) => p.tag || ''), hidden: !!v.hidden, onlyUntagged: !!v.onlyUntagged, sel: S.asmSel && S.asmSel.id === id ? S.asmSel.i : null }); continue; }
+    if (pv) { S.asmPrev[id] = 'ready'; const v = S.asmView[id] || {}; list.push({ id, preview: pv, orient: a.orient, ...previewState(a), hidden: !!v.hidden, onlyUntagged: !!v.onlyUntagged, sel: S.asmSel && S.asmSel.id === id ? S.asmSel.i : null }); continue; }
     if (S.asmPrev[id] === 'loading') continue;
     S.asmPrev[id] = a.stepB64 ? 'loading' : 'missing';
     if (a.stepB64) ensurePreview(id, a, () => loadOcct('')).then((r) => {
@@ -575,7 +577,7 @@ function selLabel() {
 }
 function refreshBar() {
   const box = $('#selbar'); if (!box || !S.project) return;
-  renderSelBar(box, withImprove(selectionActions(selCtx())), selLabel(), h, () => { S.sel = null; S.selBody = null; if (S.asmSel) { S.asmSel = null; syncAssemblies(false); } refreshSel(); blip(480); });
+  renderSelBar(box, withImprove([...partActions(selCtx()), ...selectionActions(selCtx())]), selLabel(), h, () => { S.sel = null; S.selBody = null; if (S.asmSel) { S.asmSel = null; syncAssemblies(false); } refreshSel(); blip(480); });
 }
 function runAction(id) {
   const a = selectionActions(selCtx()).find((x) => x.id === id);
@@ -602,6 +604,7 @@ function updateGizmo() {
     return featureGizmo(f);
   }
   if (S.selBody) return bodyGizmo(S.selBody);
+  if (S.asmSel && attachPartGizmo({ S, view, snapOpts })) return; // drag the chosen part of an imported assembly (src/parts-panel.js)
   view.detachGizmo();
 }
 const snapOpts = () => (S.snap ? { t: 0.5, r: 15 } : null);
@@ -1109,7 +1112,7 @@ async function boot() {
   setTheme(S.theme);
   loopPane = mountLoopPane({ library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
-    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip,
+    extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });

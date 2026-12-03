@@ -3,11 +3,13 @@
 // small, honest vocabulary and says what it understood; anything else it says it could not read. It never invents geometry.
 import { readCompact, COMPACT_ANY } from './compact-words.js';
 import { compactState, floorText } from './compact.js';
+import { planParts } from './part-words.js';
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
+  const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const t = String(text || '').toLowerCase();
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
   const ops = [], said = [];
