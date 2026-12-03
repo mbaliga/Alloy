@@ -425,7 +425,8 @@ export function createView(el, cb) {
     clear(keepGroup);
     for (const { box: b, kind } of list) {
       const g = new THREE.BoxGeometry(b[1] - b[0], b[3] - b[2], b[5] - b[4]), e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: kind === 'draft' ? 0x35e0ff : 0x8ff0c4, depthTest: false }));
-      g.dispose(); e.position.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2); e.renderOrder = 9; keepGroup.add(e);
+      e.position.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2); e.renderOrder = 9; keepGroup.add(e);
+      if (kind === 'draft') { const f = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.14, depthWrite: false, depthTest: false })); f.position.copy(e.position); f.renderOrder = 8; keepGroup.add(f); } else g.dispose();
     }
   }
   function setMarks(points) {
