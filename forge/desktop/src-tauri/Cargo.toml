@@ -1,0 +1,28 @@
+[package]
+name = "alloy-forge-desktop"
+version = "0.2.0"
+description = "Alloy Forge desktop shell: the Forge web build in the operating system's web view"
+authors = ["Alloy"]
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+edition = "2021"
+rust-version = "1.77"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+percent-encoding = "2"
+
+# "Ultra light": the web build (about 34 MB) is the bulk of the app, so the Rust side is built for size.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

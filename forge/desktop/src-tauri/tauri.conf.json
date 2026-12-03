@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Alloy Forge",
+  "version": "0.2.0",
+  "identifier": "com.asoc.alloyforge",
+  "build": {
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Alloy Forge",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 720,
+        "minHeight": 520,
+        "resizable": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob: data: ipc: http://ipc.localhost https: http://localhost:* http://127.0.0.1:* http://[::1]:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["script-src", "style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Parametric CAD for enclosures and small products",
+    "longDescription": "Alloy Forge: parametric 3D CAD with an AI copilot (bring your own key). The whole app is inside this package and works offline; the only network call is the model endpoint you configure.",
+    "copyright": "Copyright 2026 Madhav Baliga, PolyForm Noncommercial 1.0.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      { "ext": ["step", "stp"], "name": "STEP model", "description": "STEP model", "mimeType": "model/step", "role": "Editor" },
+      { "ext": ["stl"], "name": "STL mesh", "description": "STL mesh", "mimeType": "model/stl", "role": "Editor" },
+      { "ext": ["obj"], "name": "OBJ mesh", "description": "OBJ mesh", "mimeType": "model/obj", "role": "Editor" }
+    ],
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"] }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  }
+}
