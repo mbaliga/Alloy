@@ -487,7 +487,7 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 @media(max-width:899px){#pincard{bottom:132px}#pincard .g,#pincard .chip,#p-analyze .rflag,#p-analyze .row{min-height:40px}#pincard .g{min-width:40px}}
 /* imported PCB assembly (Layers): the name truncates, the count never collides; swatch = tag tint, hollow when untagged (shape, not hue alone) */
 .asmhd{gap:8px}.asmhd .asmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.asmhd .asmcount{flex:none}
-.asmctl{align-items:center;margin:4px 0}.asmctl .tag{margin-right:2px}.chip.tg.on{color:var(--acc)}.chip.turn{min-width:40px}.chip:disabled{opacity:.4;cursor:default}
+.asmctl{align-items:center;margin:4px 0;flex-wrap:wrap}.asmctl .i{margin-right:0}.asmctl .tag{margin-right:2px}.chip.tg.on{color:var(--acc)}.chip.turn{min-width:40px}.chip:disabled{opacity:.4;cursor:default}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none;box-sizing:border-box}
 .sw.t-board{background:var(--c-all)}.sw.t-component{background:var(--c-xf)}.sw.t-keepout{background:var(--c-cut)}.sw.t-keep{background:var(--c-ref)}.sw.t-case{background:transparent;border:2px dashed var(--c-case)}.sw.t-none{border:1.5px solid var(--dim)}
 .asmlegend{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:6px 0}
