@@ -103,7 +103,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
       body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: 4096, system, messages }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(j?.error?.message || `Alloy credits error ${r.status}`), { status: r.status, alloy: true });
     if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
     return (j.content || []).map((c) => c.text || '').join('');
   }

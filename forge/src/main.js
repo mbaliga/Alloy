@@ -6,7 +6,7 @@ import { TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_D
 import { build } from './kernel.js';
 import { createView } from './view.js';
 import { icon } from './icons.js';
-import { mountChrome, buildToggles, setTip, setIcon, closePops } from './chrome.js';
+import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop } from './chrome.js';
 import { createLayersPanel } from './layers-panel.js';
 import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
@@ -30,6 +30,8 @@ import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
 import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample } from './ai.js';
+import { aiState, checkAccess, WORKS_WITHOUT_AI, NEEDS_AI } from './ai-status.js';
+import { deviceModel } from './device-model.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from './ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from './ext/host.js';
 import { ExtApi } from './ext/api.js';
@@ -743,7 +745,7 @@ function keyLabel() {
 }
 function openSettings() {
   $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key;
-  keyLabel();
+  keyLabel(); keyCheckSoon(0);
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
   $('#s-sound').checked = soundOn; $('#s-labels').checked = store.get('labels') === '1'; $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
@@ -761,6 +763,72 @@ function saveSettings() {
   np.settings.density = parseFloat($('#s-density').value) || 1.24;
   const pv = $('#s-pv').value.split(',').map(parseFloat); if (pv.length === 3 && pv.every(Number.isFinite)) np.settings.printVolume = pv;
   if (JSON.stringify(np.settings) !== JSON.stringify(S.project.settings)) commit(np);
+  if (S.cfg.provider === 'alloy' && S.cfg.key) {
+    const k = S.keyCheck;
+    if (k && k.code === S.cfg.key && k.state !== 'wait') {
+      const fresh = !(S.access && S.access.code === k.code && S.access.state === k.state);
+      S.access = k; if (fresh) say((k.state === 'ok' ? '✓ ' : '✕ ') + k.message);
+    } else verifyAccess(S.cfg.key, { announce: true });
+  } else S.access = null;
+  refreshAI();
+}
+
+// ───────────────────────── AI availability ─────────────────────────
+// The prompt bar shows a "No AI" chip when no model can be reached (no provider, no key, a refused access code); it opens a note
+// saying why and what still works. With Alloy credits, Settings checks the access code with the server (free: no model call) and
+// says whether it was accepted.
+const aiEnv = () => ({ hosted: !!window.claude, device: !!deviceModel() });
+function refreshAI() {
+  const st = aiState(S.cfg, S.access, aiEnv()), chip = $('#aichip');
+  if (!chip) return st;
+  chip.hidden = st.on;
+  if (st.on && !$('#aipop').hidden) closePops();
+  return st;
+}
+function openAIPop() {
+  const st = aiState(S.cfg, S.access, aiEnv()), pop = $('#aipop');
+  pop.textContent = '';
+  pop.append(
+    h('div', { class: 'ah' }, 'AI is off'),
+    h('div', { class: 'ar' }, st.reason || ''),
+    h('div', { class: 'al' }, 'Still works'), h('ul', { class: 'ok' }, WORKS_WITHOUT_AI.map((t) => h('li', {}, t))),
+    h('div', { class: 'al' }, 'Needs AI'), h('ul', { class: 'no' }, NEEDS_AI.map((t) => h('li', {}, t))),
+    h('button', { class: 'btn', type: 'button', onclick: () => { closePops(); openSettings(); } }, S.cfg.provider === 'alloy' ? 'Enter access code…' : 'Set up AI…'));
+  togglePop(pop, $('#aichip'), 'above');
+}
+let accessSeq = 0, keyTimer = 0;
+/** Check the saved code with the server; the result goes to S.access (and the Settings line). `announce` says the outcome in the prompt bar. */
+async function verifyAccess(code, { announce = false } = {}) {
+  const seq = ++accessSeq;
+  const r = { ...(await checkAccess(code, { base: S.cfg.base || PROVIDERS.alloy.base })), code };
+  if (seq !== accessSeq || S.cfg.key !== code) return;
+  S.access = r; S.keyCheck = r; renderKeyStatus(); refreshAI();
+  if (announce) say((r.state === 'ok' ? '✓ ' : '✕ ') + r.message);
+}
+function renderKeyStatus() {
+  const el = $('#s-key-st'); if (!el) return;
+  const k = S.keyCheck;
+  el.hidden = $('#s-provider').value !== 'alloy' || !k;
+  if (el.hidden) return;
+  el.className = 'kst ' + (k.state === 'ok' ? 'ok' : k.state === 'wait' ? 'wait' : ['short', 'bad', 'off'].includes(k.state) ? 'bad' : '');
+  el.textContent = k.message;
+}
+/** Settings: check the code in the field shortly after typing stops. */
+function keyCheckSoon(ms = 500) {
+  clearTimeout(keyTimer);
+  const code = $('#s-key').value.trim();
+  if ($('#s-provider').value !== 'alloy') { renderKeyStatus(); return; }
+  if (S.keyCheck && S.keyCheck.code === code && S.keyCheck.state !== 'wait') { renderKeyStatus(); return; }
+  S.keyCheck = code ? { state: 'wait', code, message: 'Checking the code…' } : { state: 'empty', code, message: 'Enter the access code you were given.' };
+  renderKeyStatus();
+  if (!code) return;
+  keyTimer = setTimeout(async () => {
+    const seq = ++accessSeq;
+    const r = { ...(await checkAccess(code, { base: $('#s-base').value.trim() || PROVIDERS.alloy.base })), code };
+    if (seq !== accessSeq || $('#s-key').value.trim() !== code) return;
+    S.keyCheck = r; renderKeyStatus();
+    if (r.state === 'ok') blip(980);
+  }, ms);
 }
 
 // ───────────────────────── export / import ─────────────────────────
@@ -928,7 +996,10 @@ async function sendPrompt() {
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     if (out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly')) await designGuard();
     if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
-  } catch (e) { say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15); }
+  } catch (e) {
+    if (e.alloy && (e.status === 401 || e.status === 503)) { S.access = { state: e.status === 401 ? 'bad' : 'off', message: e.message, code: S.cfg.key }; refreshAI(); }
+    say('✕ ' + (e.name === 'AbortError' ? 'cancelled' : e.message)); blip(150, 0.15);
+  }
   S.busy = false; document.body.classList.remove('thinking');
 }
 
@@ -945,14 +1016,19 @@ async function boot() {
   S.project.bodies = S.project.bodies || {};
   let saw = false;
   try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = { ...S.cfg, ...c }; saw = true; } } catch (_) {}
-  if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; });
+  if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; refreshAI(); });
+  if (S.cfg.provider === 'alloy' && S.cfg.key) verifyAccess(S.cfg.key);
 
   $('#pname').addEventListener('change', (e) => { const np = clone(S.project); np.name = e.target.value || 'Untitled'; commit(np); });
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = openWizard; $('#wclose').onclick = () => $('#wizard').close();
-  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) { $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key; } } });
+  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; S.access = null; setTimeout(refreshAI); store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) { $('#s-provider').value = S.cfg.provider; $('#s-base').value = S.cfg.base; $('#s-model').value = S.cfg.model; $('#s-key').value = S.cfg.key; } } });
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
+  $('#aichip').onclick = (e) => { e.stopPropagation(); openAIPop(); blip(620); };
+  $('#s-key').addEventListener('input', () => keyCheckSoon());
+  $('#s-base').addEventListener('change', () => { S.keyCheck = null; keyCheckSoon(0); });
+  $('#s-provider').addEventListener('change', () => keyCheckSoon(0));
   $('#s-provider').addEventListener('change', () => { keyLabel(); if (!$('#s-model').dataset.touched) $('#s-model').value = PROVIDERS[$('#s-provider').value].model; });
   $('#theme').onclick = () => { setTheme(S.theme === 'light' ? 'dark' : 'light'); blip(620); };
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
@@ -1063,6 +1139,7 @@ async function boot() {
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
   starterHint();
   window.__af = { get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  refreshAI();
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

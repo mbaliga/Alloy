@@ -59,6 +59,8 @@ export default async function handler(req, res, env = process.env, fetchImpl = f
   let body;
   try { body = await readJson(req); } catch (e) { return err(res, e.status || 400, e.status === 413 ? 'Request too large.' : 'Request was not valid JSON.'); }
   const models = (env.ALLOY_MODELS || DEFAULT_MODELS.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
+  // { check: true }: confirm the code without calling Anthropic (costs nothing; Settings uses it to say "code accepted")
+  if (body.check === true) { console.log(JSON.stringify({ alloy_credits: who.name, check: true })); return send(res, 200, { ok: true, name: who.name, models }); }
   const model = body.model || models[0];
   if (!models.includes(model)) return err(res, 400, `Model not offered with Alloy credits. Use one of: ${models.join(', ')}.`);
   if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > MAX_MESSAGES) return err(res, 400, 'Messages missing or too many.');
