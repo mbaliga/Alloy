@@ -25,7 +25,7 @@ Browser-based parametric CAD for electronics enclosures and small product design
 
 The editor works on phones (iPhone first, then Android), iPad and in landscape: safe areas (notch, home indicator), the on-screen keyboard, a compact view rail, and a side tab strip when the screen is short (`src/viewport.js`, `test_ui_phone.mjs` runs 7 device sizes). Add it to the home screen (iOS: Share > Add to Home Screen) and it runs full screen.
 
-Native apps for **Android and iOS / iPadOS** are Capacitor shells around the same build (`forge/android`, `forge/ios`, `npm run native:sync`). They have not been built or run on a device by this repository's tests yet: see [docs/FORGE_NATIVE.md](../docs/FORGE_NATIVE.md) for what is verified, what is not, and what the owner has to decide before a store release.
+Native apps for **Android and iOS / iPadOS** are Capacitor shells around the same build (`forge/android`, `forge/ios`, `npm run native:sync`). **Desktop apps for Windows, macOS and Linux** are a Tauri 2 shell around the same build (`forge/desktop`; native Save as dialogs, file associations, single instance), see the Desktop section of the same document. None of the native shells has been built or run on a device by this repository's tests yet: see [docs/FORGE_NATIVE.md](../docs/FORGE_NATIVE.md) for what is verified, what is not, and what the owner has to decide before a store release.
 
 ## Works offline (no AI, no download)
 

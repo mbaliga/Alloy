@@ -1,0 +1,17 @@
+{
+  "name": "alloy-forge-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Alloy Forge desktop shell (Tauri 2) around ../dist. Build tooling only: nothing from here is bundled into the web build.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "icons": "tauri icon ../brand/icon-512.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

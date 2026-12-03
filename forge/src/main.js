@@ -23,7 +23,7 @@ import { isUndoText, plainLabel as focusPlainLabel } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { mountViewport } from './viewport.js';
-import { nativePlatform, saveNative, statusBarFor, readyNative, mountBack } from './native.js';
+import { nativePlatform, saveNative, statusBarFor, readyNative, mountBack, takeLaunchFiles, onLaunchFiles } from './native.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -888,7 +888,7 @@ function saveSettings() {
 // ───────────────────────── export / import ─────────────────────────
 async function download(blob, name) {
   if (nativePlatform()) { // inside the iOS / iPadOS / Android app: no <a download> in a web view, so the share sheet (Save to Files, Drive, AirDrop…)
-    try { await saveNative(blob, name); return say('Shared ' + name); }
+    try { const r = await saveNative(blob, name); return say((r === 'saved' ? 'Saved ' : 'Shared ') + name); } // desktop app: a real Save dialog
     catch (e) { return say(e && e.cancelled ? 'Cancelled.' : '✕ Could not save ' + name + ': ' + (e && e.message || e)); }
   }
   let dl = null;
@@ -1257,5 +1257,6 @@ async function boot() {
     },
     page: () => { if (document.body.dataset.page && document.body.dataset.page !== 'design') { $('#pt-design').click(); return true; } return false; },
   });
+  { const openLaunched = async () => { for (const f of await takeLaunchFiles()) await doImport(new File([f.bytes], f.name)); }; openLaunched(); onLaunchFiles(openLaunched); } // desktop: files the OS opened with the app (no-op on the web)
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

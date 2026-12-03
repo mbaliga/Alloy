@@ -1,0 +1,117 @@
+name: Forge desktop
+
+# Alloy Forge as a desktop app: a Tauri 2 shell (forge/desktop) around the same forge/dist web build, for Linux, Windows and macOS.
+# These lanes BUILD UNSIGNED installers and upload them as workflow artifacts. NOTHING IS SIGNED OR NOTARIZED:
+#   - Windows: SmartScreen shows "Windows protected your PC" until the app is signed with a code-signing certificate.
+#   - macOS: Gatekeeper blocks an unsigned, un-notarized app on first open (right-click > Open, or `xattr -dr com.apple.quarantine`).
+#   - Linux: nothing is signed; the AppImage needs `chmod +x`.
+# The owner adds signing later with the OPTIONAL secrets named in the steps below (guarded: without them the steps are skipped and the
+# build stays unsigned). A green lane means the shell compiles and packages with the current web build, not that the app is qualified
+# on that operating system (see docs/FORGE_NATIVE.md).
+on:
+  pull_request:
+    paths:
+      - 'forge/desktop/**'
+      - 'forge/src/native.js'
+      - '.github/workflows/forge-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (deb, AppImage)
+            os: ubuntu-24.04
+            args: --bundles deb,appimage
+            rust_targets: ''
+            artifact: forge-desktop-linux
+            glob: forge/desktop/src-tauri/target/release/bundle/{deb,appimage}/*
+          - name: Windows (msi, nsis)
+            os: windows-latest
+            args: --bundles msi,nsis
+            rust_targets: ''
+            artifact: forge-desktop-windows
+            glob: forge/desktop/src-tauri/target/release/bundle/{msi,nsis}/*
+          - name: macOS (universal dmg, app)
+            os: macos-latest
+            args: --target universal-apple-darwin --bundles dmg,app
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            artifact: forge-desktop-macos
+            glob: forge/desktop/src-tauri/target/universal-apple-darwin/release/bundle/{dmg,macos}/*
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            forge/package-lock.json
+            forge/desktop/package-lock.json
+
+      - name: Linux system libraries (WebKitGTK 4.1)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config file
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: forge/desktop/src-tauri
+
+      # the shell embeds forge/dist: build the web app first
+      - name: Build the web app
+        working-directory: forge
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the Tauri CLI
+        working-directory: forge/desktop
+        run: npm ci
+
+      # OPTIONAL, macOS only: Developer ID signing and notarization. Skipped (unsigned build) unless the owner adds these repository
+      # secrets: APPLE_CERTIFICATE (base64 .p12 of a Developer ID Application certificate), APPLE_CERTIFICATE_PASSWORD,
+      # APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (an app-specific password), APPLE_TEAM_ID. Tauri reads them from the environment.
+      # OPTIONAL, Windows: a code-signing certificate must be configured in tauri.conf.json (bundle.windows.signCommand or certificateThumbprint)
+      # and imported on the runner; not wired here because it depends on the certificate vendor (Azure Trusted Signing, an EV token, a .pfx).
+      - name: Build (unsigned unless signing secrets exist)
+        working-directory: forge/desktop
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ] && [ -z "$APPLE_CERTIFICATE" ]; then
+            # an unset secret arrives as an empty string; an empty APPLE_* variable can make the bundler try to sign
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            echo "No Apple signing secrets: building UNSIGNED, not notarized."
+          fi
+          npx tauri build ${{ matrix.args }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-unsigned
+          path: ${{ matrix.glob }}
+          if-no-files-found: error
+          retention-days: 14
