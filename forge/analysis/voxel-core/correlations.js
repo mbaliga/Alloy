@@ -46,3 +46,10 @@ export function orientOf(face, gravity) {
   const n = FACE_N[face], g = FACE_N[gravity] || FACE_N['-z'], d = -(n[0] * g[0] + n[1] * g[1] + n[2] * g[2]);
   return d > 0.5 ? 'up' : d < -0.5 ? 'down' : 'side';
 }
+
+/** Stack (buoyancy) flow through a low and a high opening of areas Aa, Ab (m2), H metres apart, indoor air Ti and outdoor To (K): m3/s. Copy of A1's. */
+export const stackFlow = (Aa, Ab, H, Ti, To, Cd = 0.6) => {
+  if (!(Aa > 0 && Ab > 0 && H > 0) || !(Ti > To)) return 0;
+  const Ae = Aa * Ab / Math.hypot(Aa, Ab);
+  return Cd * Ae * Math.sqrt(2 * GRAV * H * (Ti - To) / Ti);
+};

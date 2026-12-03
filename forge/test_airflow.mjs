@@ -308,7 +308,7 @@ test('auto resolution: the narrowest vent sets the voxel (half of it); when the 
   assert.equal(pl.refuse, true); assert.ok(Math.abs(pl.hNeed - 1.2) < 1e-9 && pl.hTime > 1.9 && pl.secsNeed > 100, JSON.stringify(pl));
   const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu' }), ctxOf());
   assert.ok(Date.now() - t0 < 3000, 'it does not spend the time limit to show nothing');
-  assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Try Fine/); assert.match(r.warnings[0], /too coarse/);
+  assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Allow \d+ min to run it properly/); assert.equal(r.fix.settings.max_seconds, pl.capNeed); assert.ok(r.fix.settings.max_seconds > pl.secsNeed && r.fix.settings.max_seconds < 1.3 * pl.secsNeed, 'the one tap gives the grid the vents need, with a little to spare'); assert.match(r.warnings[0], /too coarse/);
   assert.deepEqual(r.fields, []); assert.ok(!r.summary.some((x) => ['max_speed', 'through_flow', 'dead_zone_fraction'].includes(x.metric)), 'no normal-looking zero rows');
   assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']); assert.equal(r.validity, 'experimental');
   // enough time (a GPU, or a long limit) and the voxel is the half-width one, over the enclosure plus a small margin
@@ -331,6 +331,6 @@ test('vents the grid can see: the run goes ahead at the resolution the vents ask
   const P = enclosure({ vents: true, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, flow_throughs: 3, backend: 'cpu' } });
   const input = inputOf(P); input.project.ext['xyz.mdhv.thermal-estimate'] = { vents: [{ area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }, { area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }] }; // as the commit hook stores them
   const r = await core.runAirflow(input, ctxOf());
-  assert.equal(r.invalid, undefined, r.invalid); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(Math.abs(r.summary.find((x) => x.metric === 'voxel_size').value - 4) < 1e-6, 'half of the 8 mm vent');
+  assert.ok(!r.invalid || /had not settled when the run ended/.test(r.invalid), 'not flagged as a grid that cannot see the vents (a run cut short by the 30 s limit is flagged as unsettled, which is another reason): ' + r.invalid); assert.ok(!/too coarse/.test(r.invalid || '')); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(Math.abs(r.summary.find((x) => x.metric === 'voxel_size').value - 4) < 1e-6, 'half of the 8 mm vent');
   assert.ok(r.warnings.some((w) => /Resolution: automatic\. The narrowest vent is 8\.0 mm, so the voxel is 4\.00 mm/.test(w)), r.warnings.slice(0, 4).join('|')); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
 });

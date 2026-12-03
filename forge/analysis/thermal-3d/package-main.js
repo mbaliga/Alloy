@@ -51,6 +51,44 @@ function bboxOfBodies(bodies) {
   return { lo, hi };
 }
 
+// ───────────────────────── vents: the inside air of a vented case is its own air, not the room ─────────────────────────
+// The voxelizer calls every empty voxel that touches the grid boundary "outside air" at ambient. Through open vent slots that reaches
+// the whole inside of the case, so every inner surface would be washed by room-temperature air: the case runs cooler inside and warmer
+// outside than a case whose air only changes through its vents. A1 models that exchange (stack flow through the vent areas); here the
+// inside air of a box-shaped case (empty voxels deeper than one wall from every face of the model's box) is turned back into enclosed
+// air, and the heat the vents carry out is a sink on it: the same stack-flow formula and the same vent list as A1.
+const wallThicknessMm = (bodies) => {
+  let V = 0, A = 0;
+  for (const b of bodies) {
+    V += b.volume_mm3; const p = b.positions, t = b.indices;
+    for (let i = 0; i < t.length; i += 3) { const o = t[i] * 3, q = t[i + 1] * 3, r = t[i + 2] * 3, ux = p[q] - p[o], uy = p[q + 1] - p[o + 1], uz = p[q + 2] - p[o + 2], vx = p[r] - p[o], vy = p[r + 1] - p[o + 1], vz = p[r + 2] - p[o + 2]; A += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx); }
+  }
+  return A > 0 ? 2 * V / A : 0;
+};
+/** The vents A1 measured from the design's features (project.ext[A1].vents): [{ area_mm2, z_mm }]. */
+function ventListOf(input) {
+  const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
+  return d && Array.isArray(d.vents) ? d.vents.filter((v) => v && v.area_mm2 > 0 && Number.isFinite(v.z_mm)) : [];
+}
+/** Turn the empty voxels deeper than `depth` mm from every face of the box into enclosed air (CAVITY). Returns how many. Mutates mat. */
+function sealInside(grid, mat, box, depth) {
+  const [nx, ny, nz] = grid.dims, h = grid.h; let n = 0;
+  const d = depth + 0.5 * h;
+  for (let k = 0; k < nz; k++) { const z = grid.origin[2] + (k + 0.5) * h; if (z - box.lo[2] < d || box.hi[2] - z < d) continue;
+    for (let j = 0; j < ny; j++) { const y = grid.origin[1] + (j + 0.5) * h; if (y - box.lo[1] < d || box.hi[1] - y < d) continue;
+      for (let i = 0; i < nx; i++) { const x = grid.origin[0] + (i + 0.5) * h; if (x - box.lo[0] < d || box.hi[0] - x < d) continue; const c = i + nx * (j + ny * k); if (mat[c] === 0) { mat[c] = CAVITY; n++; } } } }
+  return n;
+}
+/** Stack-flow geometry of the vents (as A1): the low and high openings and the height between them, along gravity. */
+function ventGeometry(vents, bb, gravity) {
+  const ax = 'xyz'.indexOf(gravity[1]), sgn = gravity[0] === '-' ? 1 : -1, size = bb.hi[ax] - bb.lo[ax], mm = 1e-3;
+  const hgt = (z) => Math.min(Math.max(sgn > 0 ? z - bb.lo[ax] : bb.hi[ax] - z, 0), size);
+  const lo = vents.filter((v) => hgt(v.z_mm) < size / 2), hi = vents.filter((v) => hgt(v.z_mm) >= size / 2), sum = (l) => l.reduce((a, v) => a + v.area_mm2, 0);
+  const mean = (l) => l.reduce((a, v) => a + hgt(v.z_mm) * v.area_mm2, 0) / Math.max(sum(l), 1e-12) * mm;
+  const Alow = sum(lo) * 1e-6, Ahigh = sum(hi) * 1e-6;
+  return { Alow, Ahigh, H: Alow > 0 && Ahigh > 0 ? Math.max(mean(hi) - mean(lo), 0) : 0 };
+}
+
 /**
  * Voxelize the design and set up every per-cell and per-face array a solve needs.
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
@@ -85,6 +123,13 @@ function buildModel(input, settings, ctx) {
   const painted = {};
   const paint = (grid, mat) => { for (const id of partOwners) { const o = owners[id]; painted[id] = o.cylKind && o.cyl ? paintCylinder(grid, mat, o.cyl, id) : paintBox(grid, mat, o.box, id); } };
   const vm = buildVoxelModel({ meshes, bbox: bb, paint, conservative: settings.voxelizer !== 'centre', h: settings.h_mm > 0 ? settings.h_mm : null, budget, maxActive: ctx.backendKind === 'gpu' ? GRID_HARD_LIMIT.active : Math.max(GRID_HARD_LIMIT.active, 2500000) });
+  // vented case: the air inside is enclosed air with the vents as a heat sink (see ventListOf), not the room
+  const ventList = ventListOf(input), gravity0 = (cond.ambient.gravity || '-z');
+  let ventModel = null;
+  if (ventList.length) {
+    const tw = wallThicknessMm(bodies), sealed = tw > 0 && tw < 0.25 * Math.min(...size) ? sealInside(vm.grid, vm.mat, bb, tw + 0.5 * vm.grid.h) : 0, vg = ventGeometry(ventList, bb, gravity0);
+    if (sealed > 0) { vm.struct = buildStructure(vm.grid, vm.mat); ventModel = { ...vg, count: ventList.length, area_mm2: ventList.reduce((a, v) => a + v.area_mm2, 0), sealed }; }
+  }
   const { grid, mat, struct } = vm, n = struct.n, hM = grid.h * 1e-3;
   for (const id of partOwners) { const o = owners[id]; let cnt = 0; for (let v = 0; v < grid.total; v++) if (mat[v] === id) cnt++; o.cells = cnt; }
 
@@ -218,7 +263,12 @@ function buildModel(input, settings, ctx) {
   }
   let volVox = 0; for (let a = 0; a < n; a++) if (own[a] && own[a] <= bodies.length) volVox++;
   volVox *= grid.h ** 3; const volMesh = bodies.reduce((x, b) => x + b.volume_mm3, 0);
-  return { owners, bodyOwner, partOwners, grid, mat, struct, n, hM, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, stats: vm.stats, bodies };
+  const cavCells = Int32Array.from({ length: nCav }, (_, i) => 0); { let q = 0; for (let a = 0; a < n; a++) if (own[a] === CAVITY) cavCells[q++] = a; }
+  if (ventModel) {
+    if (ventModel.H > 0) warnings.push(`Vents: ${ventModel.count} opening${ventModel.count === 1 ? '' : 's'} (${ventModel.area_mm2.toFixed(0)} mm2 in all) let the air inside change by stack flow, as in Heat. The air inside the case is modelled as enclosed air (${ventModel.sealed.toLocaleString('en')} voxels) and the vents carry heat out of it; the voxels in the slots themselves stay open to the room.`);
+    else warnings.push('Vents: the vents are all at one height, so there is no stack flow; the case is treated as closed air (the same as Heat).');
+  }
+  return { owners, bodyOwner, partOwners, grid, mat, struct, n, hM, vent: ventModel, cavCells, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, stats: vm.stats, bodies };
 }
 
 // ───────────────────────── physics assembly ─────────────────────────
@@ -260,6 +310,14 @@ function assembleBoundary(model, settings, T, Tref, tabs, bd) {
     }
     bd.G[q] = G; bd.hc[q] = hc; bd.hr[q] = hr; bd.Tb[q] = Tb;
     bd.diag[a] += G; bd.rhs[a] += G * (Tb - Tref);
+  }
+  // the vents: stack flow of the case's air, a conductance to the room spread over the enclosed air (same formula as Heat)
+  bd.ventG = 0;
+  if (model.vent && model.vent.H > 0 && model.cavCells.length) {
+    const cc = model.cavCells; let Ta = 0; for (let i = 0; i < cc.length; i++) Ta += T[cc[i]]; Ta /= cc.length;
+    const Vd = stackFlow(model.vent.Alow, model.vent.Ahigh, model.vent.H, Ta, Tamb), Gv = 101325 / (287.05 * Math.max(Ta, Tamb)) * 1007 * Vd;
+    bd.ventG = Gv; bd.ventVdot = Vd; bd.ventTa = Ta;
+    const per = Gv / cc.length; for (let i = 0; i < cc.length; i++) bd.diag[cc[i]] += per;
   }
 }
 
@@ -315,7 +373,8 @@ function* simulateGen(model, settings, op, tol) {
   };
   const accounting = (dtInv) => {
     // heat leaving through every exposed face with the coefficients in `bd`, and the heat stored per second
-    const q = { conv: 0, rad: 0, contact: 0, fixed: 0 };
+    const q = { conv: 0, rad: 0, contact: 0, fixed: 0, vent: 0 };
+    if (bd.ventG > 0) { const cc = model.cavCells, per = bd.ventG / cc.length; for (let i = 0; i < cc.length; i++) q.vent += per * (T[cc[i]] - Tamb); }
     for (let e = 0; e < m; e++) {
       const a = model.exCell[e], Q = bd.G[e] * (T[a] - bd.Tb[e]);
       if (model.exKind[e] === 2) q.fixed += Q; else if (model.exKind[e] === 1) q.contact += Q;
@@ -342,7 +401,7 @@ function* simulateGen(model, settings, op, tol) {
     toT(); setConductance(); gsum(); assembleBoundary(model, settings, T, Tref, tabs, bd);
     track(0);
     const q = accounting(0);
-    return { T, th, q, iters, solves, outer: outerUsed, converged: converged && maxStep < floor * 5, lastChange_K: maxStep, cav, steps: 0, dt: 0, hist, bd, stored: 0, balance: Math.abs(model.Qin - (q.conv + q.rad + q.contact + q.fixed)), tabs };
+    return { T, th, q, iters, solves, outer: outerUsed, converged: converged && maxStep < floor * 5, lastChange_K: maxStep, cav, steps: 0, dt: 0, hist, bd, stored: 0, balance: Math.abs(model.Qin - (q.conv + q.rad + q.contact + q.fixed + q.vent)), tabs };
   }
   // transient: implicit Euler with coefficients lagged one step
   const dt = settings.dt_s > 0 ? settings.dt_s : settings.t_end_s / 150, steps = Math.min(20000, Math.max(1, Math.ceil(settings.t_end_s / dt - 1e-9))), dtU = settings.t_end_s / steps;
@@ -361,7 +420,7 @@ function* simulateGen(model, settings, op, tol) {
     for (let a = 0; a < n; a++) th[a] = sol.x[a];
     toT(); t += dtU; stepsDone = s;
     // accounting with the coefficients this step used, at the new cell temperatures (implicit Euler: exact balance)
-    const q = accounting(0), Qout = q.conv + q.rad + q.contact + q.fixed;
+    const q = accounting(0), Qout = q.conv + q.rad + q.contact + q.fixed + q.vent;
     let stored = 0; for (let a = 0; a < n; a++) stored += cap[a] * (T[a] - Told[a]) / dtU;
     energyIn += model.Qin * dtU; energyOut += Qout * dtU; lastBalance = Math.abs(model.Qin - Qout - stored);
     const mxNew = track(t), mxOld = (() => { let mx = -Infinity; for (let a = 0; a < n; a++) if (own[a] !== CAVITY && Told[a] > mx) mx = Told[a]; return mx; })();
@@ -421,7 +480,7 @@ function partTemperatureRows(model, sim, input) {
 /** Surface and per-face summary quantities from a finished simulation. */
 function summarise(model, sim, settings) {
   const { n, own, owners, m, exCell, exKind, exParam, hM, k, areaF, Tamb, struct, grid } = model, T = sim.T;
-  let maxT = -Infinity, maxA = -1, maxC = -Infinity, maxCa = -1, minT = Infinity, maxS = -Infinity, maxSa = -1;
+  let maxT = -Infinity, maxA = -1, maxC = -Infinity, maxCa = -1, minT = Infinity, maxS = -Infinity, maxSa = -1, maxPart = -Infinity, maxPartA = -1;
   const compCells = model.partOwners.some((id) => owners[id].kind === 'component');
   for (let a = 0; a < n; a++) {
     if (own[a] === CAVITY) continue;
@@ -432,10 +491,12 @@ function summarise(model, sim, settings) {
   for (let e = 0; e < m; e++) {
     const a = exCell[e], Rs = 1 / (2 * (model.kAxis ? model.kAxis[3 * a + (model.exFace[e] >> 1)] : k[a]) * hM); let Ts;
     if (exKind[e] === 2) Ts = exParam[e]; else Ts = T[a] - sim.bd.G[e] * (T[a] - sim.bd.Tb[e]) * Rs;
-    if (Ts > maxS) { maxS = Ts; maxSa = a; }
+    // the outside of the case is what a hand touches: faces of the case bodies. A connector or part seen through a port opening is reported on its own.
+    if (owners[own[a]].kind === 'body') { if (Ts > maxS) { maxS = Ts; maxSa = a; } } else if (Ts > maxPart) { maxPart = Ts; maxPartA = a; }
   }
+  if (maxSa < 0 && maxPartA >= 0) { maxS = maxPart; maxSa = maxPartA; }
   const where = (a) => cellCentre(grid, struct.cells[a]);
-  return { maxT, maxA, maxC, maxCa, minT, maxS, maxSa, where, areaF, compCells };
+  return { maxT, maxA, maxC, maxCa, minT, maxS, maxSa, maxPart, maxPartA, where, areaF, compCells };
 }
 
 /** Trilinear sample (over active cells) of the cell temperatures at a point (mm); falls back to the nearest active cell, then to `fallback`. */
@@ -536,12 +597,13 @@ async function runThermal3D(input, ctx) {
   try { sim = await driveAsync(simulateGen(model, settings, op, backend.kind === 'gpu' ? 1e-5 : 1e-8), op, { signal: ctx.signal, progress: ctx.progress }); } finally { op.destroy(); }
   const tSolve = (Date.now() - t1) / 1000;
   const sm = summarise(model, sim, settings), { grid, owners } = model, C = (x) => x - KELVIN;
-  const q = sim.q, Qout = q.conv + q.rad + q.contact + q.fixed;
+  const q = sim.q, Qout = q.conv + q.rad + q.contact + q.fixed + q.vent;
   const rows = [
     { metric: 'max_temp', value: C(settings.mode === 'transient' ? sim.hist.peakK : sm.maxT), unit: '°C', where: sm.where(sm.maxA) },
     { metric: 'max_component_temp', value: C(sm.maxC), unit: '°C', where: sm.where(sm.maxCa) },
     { metric: 'max_outer_surface_temp', value: C(sm.maxS), unit: '°C', where: sm.maxSa >= 0 ? sm.where(sm.maxSa) : undefined },
   ];
+  if (sm.maxPartA >= 0 && sm.maxPart > -Infinity && sm.maxSa >= 0 && model.owners[model.own[sm.maxSa]].kind === 'body') rows.push({ metric: 'max_exposed_part_temp', value: C(sm.maxPart), unit: '°C', where: sm.where(sm.maxPartA) });
   if (settings.mode === 'transient') {
     rows.push({ metric: 'end_max_temp', value: C(sm.maxT), unit: '°C', where: sm.where(sm.maxA) });
     rows.push({ metric: 'limit_reached', value: sim.hist.timeToLimit === null ? 0 : 1, unit: '' });
@@ -552,6 +614,7 @@ async function runThermal3D(input, ctx) {
     { metric: 'total_heat', value: model.Qin, unit: 'W' },
     { metric: 'heat_out_convection', value: q.conv, unit: 'W' }, { metric: 'heat_out_radiation', value: q.rad, unit: 'W' },
     { metric: 'heat_out_contact', value: q.contact, unit: 'W' }, { metric: 'heat_out_fixed_temp', value: q.fixed, unit: 'W' },
+    ...(model.vent && model.vent.H > 0 ? [{ metric: 'heat_through_vents', value: q.vent, unit: 'W' }] : []),
     { metric: 'energy_balance_error', value: sim.balance, unit: 'W' },
     { metric: 'voxel_size', value: grid.h, unit: 'mm' }, { metric: 'active_voxels', value: model.n, unit: '' }, { metric: 'voxel_budget', value: model.budget, unit: '' },
     { metric: 'solver_iterations', value: sim.iters, unit: '' }, { metric: 'solve_seconds', value: +(tSolve).toFixed(3), unit: 's' });

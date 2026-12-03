@@ -11,8 +11,9 @@ import { gridText, vectorFieldSamples } from '../ext/overlay.js';
 import { writeZip } from '../ext/zip.js';
 import { mountDurability } from './durability-ui.js';
 import { verdictFor } from './verdict.js';
-import { etaSeconds, etaText, loadHistory, remember } from './eta.js';
+import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
+import { airflowPreflight } from './airflow-plan.js';
 import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
@@ -21,7 +22,7 @@ const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 export function mountAnalyze(env) {
   const { h, S, tip, say, blip, runner, extUi, client } = env;
   const st = { sel: '', running: false, userRun: false, jobs: null, jobsError: '', jobsBusy: false, progress: 0, result: null, rows: [], error: '', ac: null, shown: new Set(), slice: { axis: 'z', frac: 0.5 }, setup: null, recent: {} };
-  let box = null, bar = null;
+  let box = null, bar = null, remEl = null;
   const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render() });
 
   const list = () => runner.declared(S.project);
@@ -54,10 +55,15 @@ export function mountAnalyze(env) {
     const limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, conds().limits[key + c.id] ?? c.limit]));
     const sib = d.item.id === 'thermal-estimate' ? 'thermal-3d' : d.item.id === 'thermal-3d' ? 'thermal-estimate' : null, rec = sib && st.recent[sib];
     const other = rec && rec.key === inputKey() ? { kind: sib === 'thermal-3d' ? 'heat3d' : 'heat', result: rec.result } : null;
-    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other }); if (!v) return null;
+    const bs = S.result ? S.result.bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
+    const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, bbox }); if (!v) return null;
     const wrap = h('div', { class: `averdict ${v.level}`, id: 'an-verdict', 'data-level': v.level, role: v.level === 'invalid' ? 'alert' : 'status' }, h('span', { class: 'ico' }, ICON[v.level] || 'ℹ'), h('span', { class: 'txt', id: 'an-verdict-text' }, v.text));
     if (v.assumed) wrap.append(assumeControl(v.assumed));
-    return wrap;
+    if (!v.tip && !r.fix) return wrap;
+    const out = h('div', { class: 'averdict-wrap' }, wrap);
+    if (v.tip) { const [tb, tt] = tip(v.tip); wrap.append(tb); out.append(tt); } // the technical caveats sit behind an i tip, the sentence stays plain
+    if (r.fix) out.append(h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-fix', onclick: () => applyFix(d, r.fix) }, r.fix.label)));
+    return out;
   }
 
   const inputKey = () => {
@@ -65,12 +71,18 @@ export function mountAnalyze(env) {
     return JSON.stringify([(S.result ? S.result.bodies : []).map((b) => [b.name, +(b.volume || 0).toFixed(6)]), c, P.analysis && P.analysis.materials, Object.entries(P.bodies || {}).map(([n, b]) => [n, b.material]), P.ext, P.joints]);
   };
   // ───────── running
+  /** One tap from a result or a warning that says what to change: set the analysis settings it names, then run again. */
+  async function applyFix(d, fix) {
+    const stored = (S.project.ext && S.project.ext[d.ext] && S.project.ext[d.ext].settings) || {};
+    if (!ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: { ...stored, ...fix.settings } }])) return;
+    await new Promise((r) => setTimeout(r, 120)); run();
+  }
   async function run() {
     const d = current(); if (!d || st.running) return;
-    st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.error = ''; st.ac = new AbortController(); render(); blip(660);
+    st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
     try {
-      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; } });
+      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
@@ -192,7 +204,11 @@ export function mountAnalyze(env) {
     sec.append(h('div', { class: 'chips' },
       st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: !S.result || !S.result.bodies.length, title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
     if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, 'Takes ' + etaText(e.seconds, e.measured) + '.')); }
-    if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); }
+    if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
+      const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
+      if (pf) sec.append(h('div', { class: 'errbox warn', id: 'an-preflight' }, pf.text, pf.capNeed ? h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-preflight-fix', onclick: () => applyFix(d, { label: 'Allow more time and run', settings: { max_seconds: pf.capNeed } }) }, `Allow ${pf.capNeed >= 90 ? Math.round(pf.capNeed / 60) + ' min' : pf.capNeed + ' s'} and run`)) : null));
+    }
+    if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: d ? etaOf(d).seconds : null })); sec.append(remEl); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
     if (st.result) sec.append(resultBlock());
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
@@ -236,7 +252,9 @@ export function mountAnalyze(env) {
     wrap.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
-    for (const w of [...new Set(r.warnings)]) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    const ws = [...new Set(r.warnings)], assumptions = ws.filter((w) => /^Assumption:/.test(w)), others = ws.filter((w) => !/^Assumption:/.test(w));
+    for (const w of others) wrap.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    if (assumptions.length) wrap.append(h('details', { class: 'xlog', id: 'an-assumptions' }, h('summary', {}, `What this assumes (${assumptions.length})`), ...assumptions.map((w) => h('div', { class: 'errbox warn', 'data-warning': '' }, w.replace(/^Assumption: /, '')))));
     if (r.fields.length) {
       wrap.append(h('div', { class: 'sub' }, 'Fields'));
       for (const f of r.fields) {
@@ -338,7 +356,7 @@ export function mountAnalyze(env) {
   function render(target) {
     if (target) box = target;
     if (!box) return;
-    bar = null; box.textContent = '';
+    bar = null; remEl = null; box.textContent = '';
     if (!list().length) {
       box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in: nothing is sent anywhere. Pick one to switch it on for this project.'),
         h('div', { class: 'chips', id: 'an-builtin' }, ...[['thermal', 'Heat'], ['thermal3d', 'Heat 3D'], ['airflow', 'Airflow'], ['structural', 'Strength']].map(([k, t]) => h('button', { class: 'chip', 'data-an': k, onclick: () => env.openAnalysis && env.openAnalysis(k) }, t))));
