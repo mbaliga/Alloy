@@ -182,7 +182,7 @@ function fillList(list, host, id, a) {
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
       h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from where the file has it' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
-      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, dims(p)), sel);
+      h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, `${dims(p)} mm`), sel);
     if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
     row.append(h('span', { class: 'pact' },
@@ -225,7 +225,7 @@ function tray(host, id, a, i) {
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
     form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Put this part back where the file has it', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
-      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the enclosure frame (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
+      h('span', { class: 'tag', title: 'Millimetres from where the file has the part, in the case axes (x length, y up, z width). Arrow keys in a field: 1 mm, with Shift 0.1 mm.' }, 'mm from the file position')));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });

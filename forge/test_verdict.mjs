@@ -55,7 +55,9 @@ test('heat and heat 3D on one design: ONE verdict from the higher reading on eit
   // the case that used to give opposite touch verdicts: 39 against 49 degrees on the outside, 48 limit
   const lo = heat({ board_temp: 62, max_component_temp: 62, max_outer_surface_temp: 39.2 }), hi = heat({ max_temp: 50, max_component_temp: 50, max_outer_surface_temp: 49 });
   const x = verdictFor({ id: 'thermal-estimate', result: lo, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: hi } }), y = verdictFor({ id: 'thermal-3d', result: hi, setup: setup(), limits: LIM, other: { kind: 'heat', result: lo } });
-  assert.equal(x.level, 'bad'); assert.equal(y.level, 'bad'); assert.equal(x.text, y.text); assert.match(x.text, /too hot to hold/);
+  assert.equal(x.level, 'warn'); assert.equal(y.level, 'warn'); assert.equal(x.text, y.text); assert.match(x.text, /close to the limit \(the outside 49 of 48 °C\)/, 'one K over a 48 limit is inside the model margin: close, never too hot to hold');
+  const clear = heat({ max_temp: 53, max_component_temp: 53, max_outer_surface_temp: 52 });
+  const z = verdictFor({ id: 'thermal-estimate', result: lo, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: clear } }); assert.equal(z.level, 'bad'); assert.match(z.text, /too hot to hold/);
   const near = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: heat({ max_temp: 56, max_component_temp: 56, max_outer_surface_temp: 38.5 }) } });
   assert.equal(near.notes.length, 1); assert.match(near.text, /agree within 4 K/);
   const alone = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM }); assert.equal(alone.notes.length, 0);
@@ -122,4 +124,15 @@ test('result flags: invalid and na pass through the runner, validate, and decide
     else { assert.deepEqual(r.map((x) => x.id), ['e:a:c2'], 'the check that does not apply has no row'); }
     void want;
   }
+});
+
+test('heat: a value within the model margin of a limit is "close to the limit (X of Y)", never fine and never too hot; same inputs, same words, in either order', () => {
+  const est = heat({ board_temp: 60, max_component_temp: 60, max_outer_surface_temp: 47.98 });
+  const v = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM });
+  assert.equal(v.level, 'warn'); assert.match(v.text, /close to the limit \(the outside 47\.98 of 48 °C\)/); assert.ok(!/looks fine|too hot/.test(v.text));
+  assert.equal(verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM }).text, v.text, 'deterministic');
+  const d3 = heat({ max_temp: 62, max_component_temp: 62, max_outer_surface_temp: 49.5 });
+  const a = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: d3 } }), b = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } });
+  assert.equal(a.text, b.text); assert.equal(a.level, 'warn'); assert.match(a.text, /Heat 3D is more detailed; Heat is a quick estimate/);
+  const lowOnly = verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 40, max_component_temp: 40, max_outer_surface_temp: 30 }), setup: setup(), limits: LIM }); assert.equal(lowOnly.level, 'ok');
 });

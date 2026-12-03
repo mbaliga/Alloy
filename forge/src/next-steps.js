@@ -37,7 +37,7 @@ export function afterRunStrip({ h, project, result, kind, act }) {
     }
     if (kind === 'thermal') chips.push(chip('See it in 3D', 'Heat is a quick estimate; Heat 3D is slower and more detailed', () => act.analyze('thermal3d'), { 'data-an': 'thermal3d' }));
     chips.push(chip('Airflow', 'Air flow through the vents and around the board', () => act.analyze('airflow'), { 'data-an': 'airflow' }));
-  } else chips.push(chip('Heat', 'Thermal estimate of the enclosure with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
+  } else chips.push(chip('Heat', 'Heat: a quick estimate of the enclosure temperature with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
   chips.push(chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
   chips.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => act.point(), { 'data-act': 'point' }));
   if (act.more) chips.push(chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => act.more(), { 'data-act': 'more' }));

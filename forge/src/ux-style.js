@@ -8,8 +8,11 @@ export const UX_CSS = `
 #reply.rc[hidden]{display:none}
 #reply .rc-top{display:flex;align-items:flex-start;gap:4px}
 #reply .txt{flex:1;min-width:0;display:flex;align-items:center;min-height:36px;cursor:pointer;font-size:13px;line-height:1.35}
-#reply .txt>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#reply .txt>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #reply.mini .txt>span{-webkit-line-clamp:1}
+#reply.full .txt>span{-webkit-line-clamp:unset;display:block}
+#reply.rc.full{overflow:auto}
+#reply .rc-more-btn{flex:none;min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--acc);background:none;border:0}
 #reply .rc-det{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
 #reply .rc-det:hover,#reply .rc-det[aria-expanded=true]{color:var(--acc)}
 #reply .rc-n{background:var(--glass2);border-radius:999px;padding:1px 6px;font-size:10px}
@@ -117,7 +120,8 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 #p-layers .row.grp .tag.ref{white-space:normal;max-width:84px;text-align:right;line-height:1.15;font-size:10px}
 #p-layers .row:not(.grp):not(.feat) .tag.ref{white-space:normal;text-align:right;line-height:1.2;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #p-layers .row:not(.grp):not(.feat) .nm{flex:0 0 auto;max-width:88px;overflow:hidden;text-overflow:ellipsis}
-@media(min-width:900px){#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
+#legend .lgbtn{min-height:44px;min-width:44px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:0 8px}
+@media(min-width:900px){#legend,#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
 @media(min-width:900px){#stats:not(#_){top:auto}} /* on desktop the readout is bottom-anchored (above the reply card); a top offset would stretch it under the Inspector */
 @media(pointer:coarse) and (min-width:900px){#left{width:372px}}
 /* a phone sheet's close button */

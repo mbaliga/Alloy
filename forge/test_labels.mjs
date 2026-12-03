@@ -39,9 +39,9 @@ test('field and overlay names', () => {
 });
 
 test('one title, not the same words twice', () => {
-  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D · Thermal 3D package');
+  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Heat', 'one name everywhere: Heat, Heat 3D, Airflow, Strength');
+  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Heat'); assert.equal(analysisTitle('Thermal 3D', ''), 'Heat 3D'); assert.equal(analysisTitle('Structural', ''), 'Strength');
+  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D package');
   assert.equal(analysisTitle('Strength', ''), 'Strength');
 });
 
@@ -152,4 +152,10 @@ test('assembly controls: plain words, no jargon on the surface, the long words b
   assert.doesNotMatch(surface, /untagged|kept clear|keep original|orient|keep-?out|reference/i, surface);
   assert.equal(roleLabel('keepout'), 'Room left free'); assert.equal(roleLabel('keep'), 'Left as it is'); assert.equal(roleLabel('weird_role'), 'Weird role');
   assert.deepEqual(ASM_WORDS.axes, { x: 'length', y: 'height', z: 'width' });
+});
+
+test('checkLabel: the double negative reads as a positive row, red only when something failed', async () => {
+  const { checkLabel } = await import('./src/labels.js');
+  assert.equal(checkLabel('No failing features', true), 'All features built');
+  assert.equal(checkLabel('No failing features', false), 'Some features did not build');
 });

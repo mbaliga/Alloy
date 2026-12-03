@@ -52,6 +52,21 @@ const M = await page.evaluate(() => Object.values(window.__af.S.project.assets)[
 const o = orientBox({ min: [KEEP_BOX_STEP[0], KEEP_BOX_STEP[2], KEEP_BOX_STEP[4]], max: [KEEP_BOX_STEP[1], KEEP_BOX_STEP[3], KEEP_BOX_STEP[5]] }, M);
 const want = [o.min[0], o.max[0], o.min[1], o.max[1], o.min[2], o.max[2]];
 const names = ['x0', 'x1', 'y0', 'y1', 'z0', 'z1'];
+// a first-time person needs no typing: a default box is already drawn, six sliders move its sides live, two presets are one tap
+assert.equal(await page.locator('[data-keep-slider]').count(), 6, 'a slider per side');
+assert.ok(await page.isVisible('[data-act=keep-whole]') && await page.isVisible('[data-act=keep-end]'), 'both presets');
+const d0 = await page.evaluate(() => window.__af.S.keepDraft.box.slice());
+assert.ok(d0.every(Number.isFinite) && d0[1] > d0[0] && d0[3] > d0[2] && d0[5] > d0[4], 'the default box is real: ' + d0);
+await page.locator('[data-keep-slider=x1]').evaluate((el) => { el.value = String(+el.value - 2); el.dispatchEvent(new Event('input', { bubbles: true })); });
+const d1 = await page.evaluate(() => window.__af.S.keepDraft.box.slice());
+assert.ok(Math.abs(d1[1] - (d0[1] - 2)) < 0.01 || d1[1] === d1[0], 'the slider moves the box side live: ' + d0 + ' -> ' + d1);
+assert.equal(await page.inputValue('[data-keep=x1]'), String(Math.round(d1[1] * 10) / 10), 'the number field follows the slider');
+for (const sel of ['[data-act=keep-whole]', '[data-act=keep-end]', '[data-keep-slider=x0]']) { const bb = await page.locator(sel).boundingBox(); assert.ok(bb.height >= 43.5, sel + ' is a 44 px target: ' + bb.height); }
+await page.click('[data-act=keep-end]');
+const dEnd = await page.evaluate(() => window.__af.S.keepDraft.box.slice()); await page.click('[data-act=keep-whole]');
+const dWhole = await page.evaluate(() => window.__af.S.keepDraft.box.slice());
+assert.ok(dWhole.every((v, k) => k % 2 ? v >= dEnd[k] - 0.01 : v <= dEnd[k] + 0.01), 'the end preset sits inside the whole part: ' + dEnd + ' in ' + dWhole);
+if (shots) await page.screenshot({ path: path.join(shots, 'keep-sliders.png') });
 for (let i = 0; i < 6; i++) { await page.fill(`[data-keep=${names[i]}]`, String(want[i])); await page.dispatchEvent(`[data-keep=${names[i]}]`, 'change'); }
 if (shots) await page.screenshot({ path: path.join(shots, 'keep-draft.png') });
 await page.click('[data-act=keep-apply]');

@@ -56,6 +56,12 @@ export function mountAnalyze(env) {
     };
     wrap.append(btn); return wrap;
   }
+  // what the run is doing, in words: the stage by how far along it is (the packages report a fraction only)
+  function stageText(d, v) {
+    const k = d && d.item ? d.item.id : '';
+    const [a, b, c] = k === 'structural' ? ['Setting up the grid', 'Solving the stress', 'Reading the results'] : k === 'airflow' ? ['Building the air grid', 'Solving the airflow', 'Reading the results'] : k === 'thermal-3d' ? ['Building the 3D grid', 'Solving the heat', 'Reading the results'] : ['Setting up', 'Solving', 'Reading the results'];
+    return `${v < 0.1 ? a : v < 0.9 ? `${b} (${Math.round(v * 100)} %)` : c} · `;
+  }
   function verdictBlock(r) {
     const d = current(); if (!d) return null;
     const P = S.project, setup = st.setup || resolveSetup(P, S.result), key = `${d.ext}:${d.item.id}:`;
@@ -95,7 +101,7 @@ export function mountAnalyze(env) {
     st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
     try {
-      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
+      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
@@ -235,7 +241,7 @@ export function mountAnalyze(env) {
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
       if (pf) sec.append(h('div', { class: 'errbox warn', id: 'an-preflight' }, pf.text, pf.capNeed ? h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-preflight-fix', onclick: () => applyFix(d, { label: 'Allow more time and run', settings: { max_seconds: pf.capNeed } }) }, `Allow ${pf.capNeed >= 90 ? Math.round(pf.capNeed / 60) + ' min' : pf.capNeed + ' s'} and run`)) : null));
     }
-    if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: d ? etaOf(d).seconds : null })); sec.append(remEl); }
+    if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, stageText(d, st.progress) + remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: d ? etaOf(d).seconds : null })); sec.append(remEl); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
     if (st.result) sec.append(resultBlock());
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
@@ -254,7 +260,8 @@ export function mountAnalyze(env) {
     for (const s of d.item.settings) {
       if (s.when) { const [wk, wv] = Object.entries(s.when)[0]; if (cur(wk, (d.item.settings.find((x) => x.key === wk) || {}).def) !== wv) continue; }
       const v = cur(s.key, s.def), [sb, st2] = s.tip ? tip(s.tip) : [null, null];
-      const ctl = s.kind === 'enum' ? sel(s.opts, v, (x) => set(s.key, x), s.label)
+      const QL = { auto: 'Automatic', draft: 'Coarse (fastest)', normal: 'Normal (slower)', fine: 'More detail (slowest)' }, opts = s.key === 'quality' ? s.opts.map((o) => ({ value: o.value ?? o, label: QL[o.value ?? o] || (o.label ?? o) })) : s.opts;
+      const ctl = s.kind === 'enum' ? sel(opts, v, (x) => set(s.key, x), s.label)
         : s.kind === 'bool' ? h('input', { type: 'checkbox', checked: !!v, 'aria-label': s.label, onchange: (e) => set(s.key, e.target.checked) })
         : h('input', { type: 'number', step: 'any', value: v, min: s.min, max: s.max, 'aria-label': s.label, style: 'width:90px', onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) set(s.key, Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, x))); } });
       ctl.setAttribute('data-setting', s.key);

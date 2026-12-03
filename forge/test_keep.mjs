@@ -112,3 +112,15 @@ test('a kept region that does not touch the shell is built but reported as a sep
   const r = await S.build(P1);
   try { assert.ok(r.warnings.some((w) => /separate piece/.test(w)), JSON.stringify(r.warnings)); assert.equal(shellOf(r).solids, 2); } finally { S.dispose(r.id); }
 });
+
+test('keep region: default box is the whole part when small, the wall band of the new shell when big; presets', async () => {
+  const { defaultKeepBox, presetKeepBox } = await import('./src/keep-region-ui.js');
+  const mk = (min, max) => ({ orient: [1, 0, 0, 0, 1, 0, 0, 0, 1], parts: [{ name: 'P', bbox: { min, max } }] });
+  assert.deepEqual(defaultKeepBox(mk([0, 0, 0], [10, 8, 6]), 0, null), [0, 10, 0, 8, 0, 6], 'small part: all of it');
+  const big = mk([-5, 0, 0], [80, 10, 40]), ctx = { shell: { min: [0, 0, 0], max: [70, 30, 40] }, wall: 2 };
+  const d = defaultKeepBox(big, 0, ctx);
+  assert.ok(d[0] >= -1 && d[1] <= 71 && d[1] > d[0], 'clipped to the shell plus 1 mm overlap: ' + d);
+  assert.ok(d[1] - d[0] <= 3 + 1e-9 || d[3] - d[2] <= 3 + 1e-9 || d[5] - d[4] <= 3 + 1e-9, 'thin along the wall axis (wall 2 + 1 mm): ' + d);
+  const whole = presetKeepBox(big, 0, 'whole', ctx), end = presetKeepBox(big, 0, 'end', ctx);
+  assert.deepEqual(whole, [-5, 80, 0, 10, 0, 40]); assert.ok(end[1] - end[0] <= 20 && end[0] >= whole[0] && end[1] <= whole[1], 'the end is a short piece of the longest direction: ' + end);
+});

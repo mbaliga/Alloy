@@ -16,7 +16,7 @@ const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;
 
 /** Split a reply into a one-line summary, the rest, and the "no AI used" note. Pure, tested headless. */
-export function splitReply(text, max = 100) {
+export function splitReply(text, max = 260) {
   let t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   let note = '';
   const m = t.match(NOTE_RE); if (m) { note = 'Read by rules: no AI model was used.'; t = t.slice(0, m.index).trim(); }
@@ -108,7 +108,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   function show(text, extra) {
     clearTimeout(timer); // a queued next step is not tied to this card: a newer message must not drop it
     rid++; box.dataset.rid = String(rid); // a late note (addNote) belongs to the reply it was made for, not to whichever card is showing then
-    box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open');
+    box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open', 'full');
     if (!text) return;
     const { summary, rest, note, problem } = splitReply(text);
     box.dataset.problem = problem ? '1' : '';
@@ -127,6 +127,11 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (hasUndo) undoDepth = S.undo.length;
     // a reply about an edit with no next steps of its own: honest ones (heat again, point at a part, make smaller)
     if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
+    // a reply that says something failed must not be a dead end: it keeps a next step even though the NEXT row was dropped
+    if (problem && !isUndone && !hasStrip) {
+      acts.push(chip('Say it differently', 'Put the change in other words in the prompt', () => { const a = $('#ask'); if (a) { const pb = $('#promptbar'); if (pb) pb.classList.add('open'); a.focus(); } }, { 'data-act': 'retry' }));
+      if (pickPart) acts.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => pickPart(), { 'data-act': 'point' }));
+    }
     const row = acts.length ? h('div', { class: 'rc-acts' }, acts) : null;
     const moreSteps = [];
     if (row) {
@@ -135,7 +140,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     }
     for (const c of codes) { const full = expandNames(c.textContent); if (full !== c.textContent) c.title = full; } // a long part name is shortened on the surface; the full text stays in a title
     box.dataset.undo = acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk'))) ? '1' : '';
-    const nDetails = codes.length + moreSteps.length + (rest ? 1 : 0) + (note ? 1 : 0);
+    const nDetails = codes.length + moreSteps.length + (rest ? 1 : 0) + (note ? 1 : 0) + (problem && !rest && !note ? 1 : 0);
     const txt = h('div', { class: 'txt', tabindex: '0', role: 'button', 'aria-label': summary, title: 'Tap to expand or shrink' }, h('span', {}, summary));
     const top = h('div', { class: 'rc-top' }, txt);
     const body = h('div', { class: 'rc-body', hidden: true });
@@ -143,6 +148,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (moreSteps.length) body.append(h('div', { class: 'rc-more' }, h('span', { class: 'tag' }, 'more next steps'), ...moreSteps));
     if (codes.length) body.append(h('div', { class: 'rc-codes' }, codes));
     if (note) body.append(h('p', { class: 'rc-note' }, note));
+    if (problem && !rest && !note) body.append(h('p', { class: 'rc-rest' }, 'Nothing was changed. Try the same thing in other words, or point at the part you mean.'));
     if (nDetails) {
       const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show what was done, the notes and more next steps' }, 'details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
       det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
@@ -150,6 +156,11 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     }
     const x = h('button', { class: 'rc-x', type: 'button', 'aria-label': 'Dismiss', title: 'Dismiss' }, '×');
     x.addEventListener('click', () => { box.hidden = true; clearTimeout(timer); });
+    if (summary.length > 80) { // a long sentence is wrapped to three lines; past that a clear "more" shows all of it, never a cut-off word
+      const more = h('button', { class: 'rc-more-btn', type: 'button', 'aria-expanded': 'false', title: 'Show the whole sentence' }, 'more');
+      more.addEventListener('click', () => { const on = !box.classList.contains('full'); box.classList.toggle('full', on); more.textContent = on ? 'less' : 'more'; more.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); });
+      top.append(more);
+    }
     top.append(x);
     const toggleMini = () => { box.classList.toggle('mini'); if (!box.classList.contains('mini')) arm(timing.compactMs); };
     txt.addEventListener('click', toggleMini);

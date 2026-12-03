@@ -46,7 +46,7 @@ function renderAssembly(box, host, id, a) {
   const { h, S, commit, blip, view, tip, syncAssemblies } = host;
   const v = S.asmView[id] || (S.asmView[id] = { hidden: false, onlyUntagged: false });
   box.append(h('div', { class: 'sub asmhd' }, h('span', { class: 'asmname', title: a.name }, `Assembly: ${a.name}`), h('span', { class: 'tag asmcount' }, `${a.parts.filter(live).length} solids`)));
-  const [ib, it] = tip ? tip('Tag each solid. Orient the assembly first: x = length (front at −x), y = up, z = width. Each turn button rotates it 90° about that axis; the keep-outs use the same orientation. Hover a row to light its solid; click a solid in the view to find its row. ×N tags every solid with the same name the same way.') : [null, null];
+  const [ib, it] = tip ? tip('Tag each solid. Orient the assembly first: x = length (front at −x), y = up, z = width. Each turn button rotates it 90° about that axis; the clear space around each part uses the same orientation. Hover a row to light its solid; click a solid in the view to find its row. ×N tags every solid with the same name the same way.') : [null, null];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
   const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn the assembly 90 degrees about ${axis}`,
@@ -75,7 +75,7 @@ function renderAssembly(box, host, id, a) {
     h('button', { class: 'chip', disabled: !nTagged, id: 'gen-keepouts', onclick: () => {
       try { const r = pcbFromTags(S.project, id); commit(r.project); blip(980); host.say(`Generated ${r.components} keep-out${r.components === 1 ? '' : 's'}${r.keeps ? ` and ${r.keeps} kept region${r.keeps === 1 ? '' : 's'}` : ''} from the tagged solids${r.addedFeature ? '; added a PCB enclosure feature on the OCCT kernel' : ''}.`); }
       catch (e) { host.say('✕ ' + e.message); }
-    } }, 'generate keep-outs from boxes')));
+    } , title: 'Generates the keep-out volumes (the clear space around each part) from the tagged solids and adds the enclosure.' }, 'Make the case fit the tagged parts')));
   box.append(det);
 }
 
@@ -107,21 +107,26 @@ function designPanel(host, id, a) {
       onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
+const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');
+const verdictText = (res) => { const bad = res.checks.filter((k) => !k.pass && !isNotRun(k)).length, nr = res.checks.filter(isNotRun).length; return bad ? `${bad} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'; };
+
 export function renderCheckPane(box, host) {
   const { h, S } = host;
   box.textContent = '';
   const c = S.card;
-  const kern = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
-  box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', style: 'margin-left:auto' }, kern)));
+  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
+  box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', title: kernTip, style: 'margin-left:auto' }, kern)));
   box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'run-checks', onclick: () => host.runCheck(true) }, c && c.busy ? 'checking…' : 'run checks')));
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
   if (c.error) { box.append(h('div', { class: 'errbox' }, c.error)); return; }
   const res = c.res;
-  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed ? 'okv' : 'warn' }, res.passed ? 'all checks pass' : `${res.failed.length} failing`))));
+  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, verdictText(res)))));
   for (const k of res.checks) {
-    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : '✕'),
-      h('span', { class: 'nm' }, checkLabel(k.label || k.check)), h('span', { class: 'tag' }, detailLabel(k.detail))));
+    const nr = isNotRun(k);
+    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
+      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : nr ? 'var(--faint)' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+      h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
+      nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }
   const m = res.metrics || {};
   const rows = Object.entries(METRIC_LABEL).filter(([key]) => m[key] != null);

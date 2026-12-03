@@ -41,7 +41,7 @@ export function detailLabel(detail) {
   return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
-export function checkLabel(label) { return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
 
 /** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
 export function fieldLabel(name) {
@@ -56,8 +56,9 @@ export function fieldLabel(name) {
 }
 
 /** The analysis picker / panel title: "Thermal estimate · Thermal estimate" is one name, not two. */
+export const canonAnalysis = (t) => String(t || '').trim().replace(/^thermal estimate\b/i, 'Heat').replace(/^thermal 3d\b/i, 'Heat 3D').replace(/^structural\b/i, 'Strength').replace(/^air ?flow\b/i, 'Airflow');
 export function analysisTitle(item, pkg) {
-  const a = String(item || '').trim(), b = String(pkg || '').trim();
+  const a = canonAnalysis(item), b = canonAnalysis(pkg);
   if (!b || a.toLowerCase() === b.toLowerCase() || a.toLowerCase().includes(b.toLowerCase())) return a || b;
   if (b.toLowerCase().includes(a.toLowerCase())) return b;
   return `${a} · ${b}`;
@@ -74,7 +75,7 @@ const TAGS = {
   int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
   board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
   component: { text: 'part', long: 'Part on the board', tip: 'A part on the board that gets room inside the case.' },
-  keepout: { text: 'room left free', long: 'Room left free', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
+  keepout: { text: 'clear space', long: 'Clear space', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
   keep: { text: 'left as it is', long: 'Left as it is', tip: 'This volume stays in the shell, as in the original case (keep original).' },
   case: { text: 'original case', long: 'Original case', tip: 'The case the board came in: drawn as a ghost and compared against, never a keep-out.' },
 };
@@ -91,7 +92,7 @@ export function insertLabel(v) { const s = String(v || '').replace(/^in:/i, '').
 export function flagLabel(flag) {
   const f = String(flag || '').trim(), l = f.toLowerCase();
   if (/^in:/.test(l)) return insertLabel(l);
-  return { board: 'board', component: 'part', keepout: 'room left free', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
+  return { board: 'board', component: 'part', keepout: 'clear space', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
 }
 
 const KERNELS = {
@@ -142,7 +143,7 @@ export function fmtValue(metric, value, unit) {
 
 // The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
 export const ASM_WORDS = {
-  onlyUntagged: ['no role yet', 'Show only the solids that have no role yet (board, part, room left free, left as it is), in the view and in the list.'],
+  onlyUntagged: ['not labelled yet', 'Show only the solids that are not labelled yet (board, part, clear space, left as it is), in the view and in the list. Technical name: untagged.'],
   space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
   wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
   heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
