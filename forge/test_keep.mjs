@@ -105,3 +105,10 @@ test('the system prompt teaches keep_from (clamp, bosses, rail interface) and th
   assert.match(s, /"op":"keep_from"/); assert.match(s, /mounting clamp, bosses/); assert.match(s, /rail/); assert.match(s, /set_enclosure_stations/);
   assert.match(s, /keep_from: Keeps a region/, 'the feature type is listed with its fields');
 });
+
+test('a kept region that does not touch the shell is built but reported as a separate piece', async () => {
+  const P0 = designed();
+  const P1 = applyOps(P0, [{ op: 'keep_from', part: 'CASE_TOP', box: boxInFrame(P0, [-6.5, 6.5, 7.5, 13, 9, 13.5]) }]).project; // only the top of the hook, floating above the shell
+  const r = await S.build(P1);
+  try { assert.ok(r.warnings.some((w) => /separate piece/.test(w)), JSON.stringify(r.warnings)); assert.equal(shellOf(r).solids, 2); } finally { S.dispose(r.id); }
+});

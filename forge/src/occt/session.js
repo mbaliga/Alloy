@@ -44,7 +44,7 @@ export function createSession(k, { log = () => {} } = {}) {
   }
 
   /** Pick the solid of an imported compound that matches a part's bounding box (names do not survive the B-rep reader). */
-  function pickPart(compound, part) {
+  function pickPart(compound, part, tolMax = 0.5) {
     const sol = compound.solids || [compound];
     if (!part || !part.bbox) return compound;
     const c0 = [0, 1, 2].map((i) => (part.bbox.min[i] + part.bbox.max[i]) / 2), s0 = [0, 1, 2].map((i) => part.bbox.max[i] - part.bbox.min[i]);
@@ -54,7 +54,7 @@ export function createSession(k, { log = () => {} } = {}) {
       const d = [0, 1, 2].reduce((a, i) => a + Math.abs((b.min[i] + b.max[i]) / 2 - c0[i]) + Math.abs(b.max[i] - b.min[i] - s0[i]), 0);
       if (d < bd) { bd = d; best = s; }
     }
-    return bd < 0.5 ? best : null;
+    return bd < tolMax ? best : null;
   }
 
   // ── primitive features (a practical subset of the Manifold feature set, on exact B-rep)
@@ -149,7 +149,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const idx = resolveParts(a, f.part), b = featureBox(f, num);
     let region = null;
     for (const i of idx) {
-      const solid = pickPart(src[f.asset], a.parts[i]);
+      const solid = pickPart(src[f.asset], a.parts[i]) || pickPart(src[f.asset], a.parts[i], 3); // a curved solid's B-rep box can be a little looser than the preview mesh box
       if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
       let piece;
       try { piece = orientShape(solid, a).intersect(k.box(b[0], b[1], b[2], b[3], b[4], b[5])); } catch (_) { continue; } // disjoint
@@ -165,6 +165,7 @@ export function createSession(k, { log = () => {} } = {}) {
     if (!region.solids.length) throw new Error('nothing is left of the region after the parts\' keep-outs are subtracted');
     const tn = f.body || KEEP_DEFAULT_BODY, cur = bodies.get(tn);
     const merged = cur ? cur.fuse(region) : region;
+    if (cur && merged.solids.length > cur.solids.length) warnings.push(`${f.name}: the kept region does not touch the ${tn} body, so it is a separate piece; grow the box until it overlaps the wall by about 1 mm`);
     bodies.set(tn, merged);
     if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
     status[f.id].kept_mm3 = r2(k.volume(region));

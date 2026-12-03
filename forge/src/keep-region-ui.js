@@ -28,7 +28,8 @@ export function renderKeepRegions(box, host) {
   show();
   if (!a && !keeps.length) return;
   const [ib, it] = tip ? tip('Keep a region of the old case in the new shell: a mounting clamp, bosses or a rail interface. Pick the solid in the list above, press Keep a region, set the box (enclosure frame: x length, y up, z width) and press Keep it. Only the old case inside the box is kept; the parts still get their room. The result is locked so the AI cannot change it; unlock it to edit.') : [null, null];
-  box.append(h('div', { class: 'sub keephd' }, 'Keep a region of the original case', h('span', { style: 'margin-left:auto' }), ib)); if (it) box.append(it);
+  box.append(h('div', { class: 'sub keephd' }, 'Keep a region of the original case')); if (it) box.append(it);
+  let tipRow = false; const withTip = (row) => { if (ib && !tipRow) { row.append(ib); tipRow = true; } return row; };
 
   const boxFields = (b, onChange, disabled) => h('div', { class: 'chips keepbox' }, AXES.map((nm, k) => h('label', { class: 'tag', style: 'display:inline-flex;gap:3px;align-items:center' }, nm,
     h('input', { type: 'number', step: '0.5', value: String(r1(b[k])), disabled: !!disabled, 'aria-label': `Keep box ${nm} (mm)`, 'data-keep': nm, style: 'width:62px', onchange: (e) => { const v = Number(e.target.value); if (Number.isFinite(v)) { b[k] = v; onChange(b); } } }))));
@@ -46,9 +47,9 @@ export function renderKeepRegions(box, host) {
   if (!draft) {
     const caseIdx = a.parts.map((p, i) => (p.tag === 'case' ? i : -1)).filter((i) => i >= 0);
     const pick = () => (S.asmSel && S.asmSel.id === aid ? S.asmSel.i : caseIdx[0]); // read when pressed: a click on a row does not redraw this section
-    box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'keep-region', disabled: !a.parts.length,
+    box.append(withTip(h('div', { class: 'chips asmctl' }, h('button', { class: 'chip', type: 'button', 'data-act': 'keep-region', disabled: !a.parts.length,
       title: 'Keep a region of the solid selected in the list above (or of the part tagged original case)',
-      onclick: () => { const i = pick(); if (i == null) { say('Select the solid of the old case in the list above first.'); return; } S.keepDraft = { asset: aid, part: i, box: defaultKeepBox(a, i), gizmo: false }; blip(700); host.renderPanes(); } }, 'Keep a region…')));
+      onclick: () => { const i = pick(); if (i == null) { say('Select the solid of the old case in the list above first.'); return; } S.keepDraft = { asset: aid, part: i, box: defaultKeepBox(a, i), gizmo: false }; blip(700); host.renderPanes(); } }, 'Keep a region…'))));
     return;
   }
 
@@ -62,7 +63,7 @@ export function renderKeepRegions(box, host) {
   };
   const partSel = h('select', { 'aria-label': 'Solid of the original case to keep a region of', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part); host.renderPanes(); } },
     a2.parts.map((p, i) => h('option', { value: i, selected: draft.part === i }, `${p.name}${p.tag === 'case' ? ' (original case)' : ''}`)));
-  box.append(h('div', { class: 'chips' }, h('span', { class: 'tag' }, 'solid'), partSel));
+  box.append(withTip(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'solid'), partSel)));
   box.append(boxFields(draft.box, () => { show(); }));
   const keepIt = () => {
     try {
