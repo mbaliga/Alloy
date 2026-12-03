@@ -19,7 +19,7 @@ export const PAGE_CSS = `
 .pt-b[data-s=run]{background:none;color:var(--acc);animation:ptpulse 1.1s ease-in-out infinite}
 @keyframes ptpulse{50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.pt-b[data-s=run]{animation:none}}
-@media(pointer:coarse){.pgtabs button{min-height:44px}.pgtabs{padding:2px}}
+@media(pointer:coarse){.pgtabs button{min-height:44px}.pgtabs{padding:2px}#p-analyze summary,#p-analyze button.g,#p-analyze .chip{min-height:44px}}
 /* everything that sat 64 px from the top now starts below the strip */
 @media(min-width:900px){
  #left{top:calc(64px + var(--pth) + var(--sat));max-height:calc(100vh - 290px - var(--pth))}
