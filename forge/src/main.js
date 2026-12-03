@@ -51,6 +51,7 @@ import { syncVents } from './vents.js';
 import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
+import { mountPageTabs, pageOf } from './page-tabs.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
 import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
@@ -257,6 +258,7 @@ function renderTop() {
   if (ux) ux.refresh();
 }
 
+let pageTabs = null;
 function renderPanes() {
   document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
   document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane; });
@@ -264,6 +266,7 @@ function renderPanes() {
   if (loopPane) loopPane.refresh();
   if (extUi) { extUi.refreshTabs(); if (S.pane === 'ext') extUi.renderExtPane($('#p-ext')); refreshAddMenu(); }
   if (analyzeUi) { analyzeUi.refreshTabs(); if (S.pane === 'analyze') analyzeUi.render($('#p-analyze')); }
+  if (pageTabs) pageTabs.sync();
 }
 // "Add feature" menu: built-ins plus the feature types of the packages switched on in this project
 function refreshAddMenu() {
@@ -297,7 +300,7 @@ async function openAnalysis(kind, { run = false } = {}) {
     }
     const m = registry.get(ext).manifest;
     if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ }
-    extUi.refreshTabs(); analyzeUi.select(ext, item); if (run && matchMedia('(max-width:899px)').matches) { S.pane = 'analyze'; } else showSheet('analyze'); renderPanes(); /* a run started from a next-step chip on a phone answers in the card: the sheet must not open over the prompt and the model */ const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
+    extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); /* opening an analysis, from a chip or anywhere, switches to the ANALYSIS tab */ renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
     else if (run && kernelNote(S)) say('✕ ' + kernelNote(S));
   } catch (e) { say('✕ ' + (isFetchFailure(e) ? NEEDS_FILE : String(e.message || e))); }
@@ -750,12 +753,13 @@ function showSheet(name) {
   if (name === 'objects' || name === 'tree') name = 'layers';
   const mobile = matchMedia('(max-width:899px)').matches;
   if (PANES.includes(name)) { S.pane = name; renderPanes(); }
+  else if (name === 'insp' && pageOf(S.pane) !== 'design') { S.pane = S.lastDesign || 'layers'; renderPanes(); } // the Inspector belongs to the Design tab
   const showLeft = PANES.includes(name);
   if (mobile) {
     $('#left').classList.toggle('show', showLeft);
     $('#inspsec').classList.toggle('show', name === 'insp');
   }
-  const lf = $('#left'); view.setInset(mobile && showLeft && lf ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
+  const lf = $('#left'); view.setInset(mobile && showLeft && lf && pageOf(S.pane) === 'design' ? innerHeight * 0.5 : 0); // the sheet is at most half the screen
   document.querySelectorAll('#tabs button[data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
 }
 
@@ -1066,7 +1070,7 @@ async function boot() {
   document.addEventListener('click', () => { exp.hidden = true; if (performance.now() - (S.ctxAt || 0) > 600) $('#ctxmenu').hidden = true; });
   addEventListener('wheel', () => { $('#ctxmenu').hidden = true; }, { passive: true });
   $('#send').onclick = sendPrompt;
-  document.querySelectorAll('[data-pane]').forEach((b) => b.onclick = () => { S.pane = b.dataset.pane; renderPanes(); blip(700); });
+  document.querySelectorAll('[data-pane]').forEach((b) => b.onclick = () => { if (pageOf(b.dataset.pane) !== 'design') showSheet(b.dataset.pane); else { S.pane = b.dataset.pane; renderPanes(); } blip(700); });
   document.querySelectorAll('[data-gz]').forEach((b) => b.onclick = () => setGizmo(b.dataset.gz));
   $('#edges').onclick = (e) => { view.setEdges(e.currentTarget.checked); blip(620); };
   document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => setMode(b.dataset.mode));
@@ -1124,6 +1128,7 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
+  pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi });
   analyzeUi = mountAnalyze({ openAnalysis, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
@@ -1142,7 +1147,7 @@ async function boot() {
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
-  renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers');
+  renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
