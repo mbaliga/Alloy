@@ -10,7 +10,7 @@ Flow: import a PCB assembly STEP (with the old case) → see it → design the e
 4. Select the old case's lid, press Keep a region…, set the box over the clamp so it overlaps the new wall by about 1 mm, press Keep it. A locked "Kept from …" feature appears and the shell carries the clamp. Undo removes it.
 5. Open Check: the exact scorecard, kept region included. Say: sampled rows are advisory, the exact rows decide.
 6. With a model set, type "make it smaller" or press Point at a part and say what to change. The AI only returns typed ops; locks hold.
-7. Analyze → Heat 3D, quality normal (not draft), Run. Show per-part temperatures, hottest first, and any mount warnings. Say: estimate; board power is assumed unless you set it.
+7. Heat 3D is not offered by the reply card (it offers Heat and Airflow), and the Analysis picker only lists Heat until it is switched on: Settings (gear) → Extensions… → the thermal-3d sample → accept → Done. Then Analysis tab → pick Heat 3D, quality normal (not draft), Run. Do this once before the audience arrives. Show per-part temperatures, hottest first, and any mount warnings. Say: estimate; board power is assumed unless you set it.
 8. Export → Report (.html): renders, scorecard, size against the old case, heat result with its label. Print → Save as PDF.
 9. Export → 3MF (print plate): the reply lists each body and its orientation (shell rear face down).
 10. Open the 3MF in Bambu Studio for the A1 mini and check the orientation. On a phone, Export is behind the header's overflow button.
@@ -24,5 +24,7 @@ Flow: import a PCB assembly STEP (with the old case) → see it → design the e
 - The loop sees pictures only with Anthropic, Alloy credits or OpenAI-compatible providers; other providers get text. The first loop round has no picture.
 - Per-part temperatures treat each part as one lumped block; limits are shown only if the part has one set, and there is no UI to set it yet.
 - Split of a single-solid part is refused; a STEP that fuses the board and parts into one solid cannot be separated.
-- Tabs (Design / Analysis / Loops) are not built; the page keeps the current layout.
+- Airflow does not give a usable answer within 30 s (several minutes on the starter, and an invalid dead-air result on an imported enclosure); do not demo it live. Heat is 1-5 s, Heat 3D about 10 s, Strength about 40 s.
+- The simple Heat and Heat 3D can disagree on the same design (Heat may say 'looks fine' where Heat 3D says too hot); say which one you are showing.
+- With no key set, free-form requests are read by simple rules and may do nothing; Settings opens on provider 'Anthropic' with an empty key even though the app is running with no AI.
 - The golden-path test and screenshots use a generated file, not a real board. Run the real file once before the demo.
