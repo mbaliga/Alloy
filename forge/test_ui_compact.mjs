@@ -48,6 +48,7 @@ async function visit(vp, touch) {
   assert.match(s.notes[0], /^Envelope \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm \(\d+\.\d cm3\); the smallest this board allows is about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface
   const tipHidden = await page.evaluate(() => { const t = document.querySelector('#reply [data-note=compact] .tip'); return t ? t.hidden : null; }); assert.equal(tipHidden, true, T + ': the limits are behind an i tip');
+  if (!(await page.isVisible('#reply [data-note=compact]'))) await page.click('#reply .rc-det'); // the note sits behind the card's details
   await page.click('#reply [data-note=compact] button.i'); assert.match(await page.innerText('#reply [data-note=compact] .tip'), /length is the parts .*walls are 1\.2 mm/);
   assert.ok(await page.isVisible('#reply .nextstrip'), T + ': Undo and the next steps are still there'); assert.ok(await page.isVisible('#reply button.lnk'));
   // no horizontal scroll, the reply stays in the view
