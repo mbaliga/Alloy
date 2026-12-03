@@ -2,7 +2,7 @@
 // resolution planner in analysis/airflow/package-main.js (autoPlan); test_airflow_plan.mjs fails if the two drift apart. Pure.
 //
 //   airflowPreflight({ bodies:[{bbox:{min,max}}], project, settings, gpu }) -> null | { cap, needSeconds, capNeed, hNeed, minWidth, text }
-// null: nothing to say (the vents are seen within the time limit, or the vents or the mode are not known). Otherwise the settings to
+// null: nothing to say (always so in the default fast mode, which sizes the grid to the time limit and never refuses; only 'More detail (slower)' can need more time) (the vents are seen within the time limit, or the vents or the mode are not known). Otherwise the settings to
 // apply with one tap are { max_seconds: capNeed }.
 
 const LBM_RATE = { cpuNatural: 3.9e6, cpuForced: 8e6, gpu: 2e8 };
@@ -22,8 +22,8 @@ export function secondsAt(h, { size, natural, free, gpu, margin_mm = 0, flow_thr
 }
 
 export function airflowPreflight({ bodies, project, settings = {}, gpu = false }) {
-  const s = { quality: 'auto', mode: 'forced', max_seconds: 90, flow_throughs: 6, margin_mm: 0, speed_ms: 0, ...settings };
-  if (s.quality !== 'auto' || !bodies || !bodies.length) return null;
+  const s = { quality: 'auto', detail: 'fast', mode: 'forced', max_seconds: 90, flow_throughs: 6, margin_mm: 0, speed_ms: 0, ...settings };
+  if (s.quality !== 'auto' || s.detail !== 'more' || !bodies || !bodies.length) return null;
   const natural = s.mode === 'natural', useGpu = gpu && !natural, vi = ventWidths(project);
   if (!vi.minWidth) return null;
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
