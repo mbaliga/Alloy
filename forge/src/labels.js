@@ -41,7 +41,7 @@ export function detailLabel(detail) {
   return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
-export function checkLabel(label) { return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
 
 /** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
 export function fieldLabel(name) {

@@ -107,21 +107,26 @@ function designPanel(host, id, a) {
       onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
+const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');
+const verdictText = (res) => { const bad = res.checks.filter((k) => !k.pass && !isNotRun(k)).length, nr = res.checks.filter(isNotRun).length; return bad ? `${bad} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'; };
+
 export function renderCheckPane(box, host) {
   const { h, S } = host;
   box.textContent = '';
   const c = S.card;
-  const kern = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
-  box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', style: 'margin-left:auto' }, kern)));
+  const kern = S.project.settings.kernel === 'occt' ? 'Exact checks' : 'Quick checks (estimates)', kernTip = S.project.settings.kernel === 'occt' ? 'OCCT B-rep checks (exact)' : 'Manifold mesh checks (estimates)';
+  box.append(h('div', { class: 'sub' }, 'Checks', h('span', { class: 'tag', title: kernTip, style: 'margin-left:auto' }, kern)));
   box.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'run-checks', onclick: () => host.runCheck(true) }, c && c.busy ? 'checking…' : 'run checks')));
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
   if (c.error) { box.append(h('div', { class: 'errbox' }, c.error)); return; }
   const res = c.res;
-  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed ? 'okv' : 'warn' }, res.passed ? 'all checks pass' : `${res.failed.length} failing`))));
+  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, verdictText(res)))));
   for (const k of res.checks) {
-    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : '✕'),
-      h('span', { class: 'nm' }, checkLabel(k.label || k.check)), h('span', { class: 'tag' }, detailLabel(k.detail))));
+    const nr = isNotRun(k);
+    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
+      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : nr ? 'var(--faint)' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+      h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
+      nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }
   const m = res.metrics || {};
   const rows = Object.entries(METRIC_LABEL).filter(([key]) => m[key] != null);

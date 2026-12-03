@@ -153,3 +153,9 @@ test('assembly controls: plain words, no jargon on the surface, the long words b
   assert.equal(roleLabel('keepout'), 'Room left free'); assert.equal(roleLabel('keep'), 'Left as it is'); assert.equal(roleLabel('weird_role'), 'Weird role');
   assert.deepEqual(ASM_WORDS.axes, { x: 'length', y: 'height', z: 'width' });
 });
+
+test('checkLabel: the double negative reads as a positive row, red only when something failed', async () => {
+  const { checkLabel } = await import('./src/labels.js');
+  assert.equal(checkLabel('No failing features', true), 'All features built');
+  assert.equal(checkLabel('No failing features', false), 'Some features did not build');
+});
