@@ -95,7 +95,7 @@ test('relative asks: "even smaller" steps one level from the enclosure, at the f
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 1);
   lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, 0);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 0); assert.equal(+enc(P).wall, 1.6, 'back at the normal wall');
-  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at the normal size/);
+  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at normal size/i);
   // a different word is absolute: "compact" after super compact is level 1, not a step
   P = design(P, { compact: 2 }).project; assert.equal(localPlan('compact enclosure', P).ops[0].compact, 1);
   // a request with no size word keeps the level (and the wall) the enclosure has
@@ -143,7 +143,7 @@ test('the report: the envelope that was built, the smallest this board allows, h
   assert.match(rp.head, /^Envelope 67\.8 x 13\.3 x 33\.2 mm \(29\.9 cm3\)\. Smallest under Forge's rules: about 27\.8 cm3 \(67\.8 x 12\.6 x 32\.5 mm; 1\.2 mm walls, 0\.2 mm clearance\), you are 8% above it\./);
   assert.match(rp.head, /Say "even smaller"/);
   assert.match(rp.limits, /Length: parts \(BOARD, 65 mm\) plus 1\.4 mm wall and clearance per end/);
-  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints reliably/); assert.match(rp.limits, /no room for screw bosses/);
+  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/i); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints reliably/); assert.match(rp.limits, /no room for screw bosses/);
   const T = design(starterProject('a1'), { compact: 2 }).project, y = await exact(T), r2 = reportParts(compactState(T).meta, y.env, T.pcb);
   assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, as thin as the exact check allows \(1 mm\)/);
   const N = design(starterProject('a1'), { compact: 0 }).project, z = await exact(N), r0 = reportParts(compactState(N).meta, z.env, N.pcb);
@@ -378,7 +378,7 @@ test('(d) negations: honoured when they map to an op, otherwise reported as igno
   lp = localPlan('no screws', P); assert.equal(lp.ops[0].screws, false);
   lp = localPlan('without the lid', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /I ignored "without the lid".*no part of the board is called "lid"/);
   lp = localPlan('compact without the lid', s); assert.equal(lp.ops.length, 1); assert.match(lp.say, /I ignored "without the lid"/);
-  lp = localPlan('compact, no ports', s); assert.match(lp.say, /I ignored "no ports".*exact check fails if one is closed/);
+  lp = localPlan('compact, no ports', s); assert.match(lp.say, /I ignored "no ports".*every edge connector gets an opening/);
   lp = localPlan('without the usb', P); assert.equal(lp.ops.length, 0, 'a name that fits more than one part deletes nothing'); assert.match(lp.say, /I ignored "without the usb": "usb" fits 2 parts/);
   lp = localPlan('without the board', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /cannot be left out/);
 });

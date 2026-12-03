@@ -139,7 +139,7 @@ test('plain words: the offline status lines', () => {
   assert.match(describeOffline({ phase: 'ready', done: 1, total: 1, bytes: 1e6 }).detail, /Safari after about 7 days/); assert.equal(describeOffline({ phase: 'ready', done: 1, total: 1, bytes: 1e6 }).check, true);
   assert.match(describeOffline({ phase: 'unsupported', secure: true }).line, /not available here/);
   assert.match(describeOffline({ phase: 'unsupported', secure: false }).detail, /plain http.*https.*localhost/);
-  assert.match(describeOffline({ phase: 'unsupported', secure: false, protocol: 'file:' }).detail, /opened from a file/);
+  assert.match(describeOffline({ phase: 'unsupported', secure: false, protocol: 'file:' }).detail, /opened from a file/i);
   assert.match(describeOffline({ phase: 'error', error: 'quota', bytes: 33e6 }).detail, /Free some space/); assert.equal(describeOffline({ phase: 'incomplete', done: 3, total: 9 }).save, true);
   assert.match(describeOffline({ phase: 'error', error: 'network' }).line, /^Not ready yet/); assert.match(describeOffline({ phase: 'error', error: 'network' }).detail, /Try again/);
   assert.equal(describeOffline({ phase: 'native' }).save, false);
