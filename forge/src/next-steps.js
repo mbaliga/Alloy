@@ -41,9 +41,8 @@ export function afterRunStrip({ h, project, result, kind, act }) {
   chips.push(chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
   chips.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => act.point(), { 'data-act': 'point' }));
   if (act.more) chips.push(chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => act.more(), { 'data-act': 'more' }));
-  const strip = h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': kind || '' }, h('span', { class: 'tag' }, 'next'), ...chips);
-  if (kind === 'thermal') strip.append(h('span', { class: 'ns-note', 'data-note': 'heat-vs-3d' }, 'Heat is a quick estimate; Heat 3D is slower and more detailed.'));
-  return strip;
+  const note = kind === 'thermal' ? [h('span', { class: 'ns-note', 'data-note': 'heat-vs-3d' }, 'Heat is a quick estimate; Heat 3D is slower and more detailed.')] : [];
+  return h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': kind || '' }, h('span', { class: 'tag' }, 'next'), ...chips, ...note);
 }
 
 /** After an edit (a reply with Undo and no steps of its own): look again, point at something else, make it smaller. */

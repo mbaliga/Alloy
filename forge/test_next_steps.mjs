@@ -23,7 +23,7 @@ test('vent target: more slots, at most 12, never fewer than one more', () => {
 });
 test('heat with short vents: Add vents and Make cooler first, then the fixed ones', () => {
   const log = [], s = afterRunStrip({ h, project: proj(5), result: R(460, 700), kind: 'thermal', act: act(log) });
-  assert.deepEqual(labels(s), ['Add vents', 'Make cooler', 'Airflow', 'Make smaller', 'Point at a part']);
+  assert.deepEqual(labels(s), ['Add vents', 'Make cooler', 'See it in 3D', 'Airflow', 'Make smaller', 'Point at a part']);
   assert.equal(s.attrs['data-coach'], '1', 'the reply card leaves a ready-made strip alone');
   const by = (l) => s.kids.find((k) => k.attrs && k.attrs['data-label'] === l);
   by('Add vents').attrs.onclick(); by('Make cooler').attrs.onclick(); by('Make smaller').attrs.onclick(); by('Point at a part').attrs.onclick();
@@ -32,7 +32,7 @@ test('heat with short vents: Add vents and Make cooler first, then the fixed one
 });
 test('heat with enough vents, or another analysis: no vent chips, still not a dead end', () => {
   const ok = afterRunStrip({ h, project: proj(5), result: R(800, 700), kind: 'thermal', act: act([]) });
-  assert.deepEqual(labels(ok), ['Airflow', 'Make smaller', 'Point at a part']);
+  assert.deepEqual(labels(ok), ['See it in 3D', 'Airflow', 'Make smaller', 'Point at a part']);
   const air = afterRunStrip({ h, project: proj(5), result: R(0, 0), kind: 'airflow', act: act([]) });
   assert.deepEqual(labels(air), ['Heat', 'Make smaller', 'Point at a part']);
 });

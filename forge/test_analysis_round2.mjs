@@ -18,7 +18,7 @@ let fixture = null;
 const starter = async () => (fixture ||= await inputOf(starterEnclosure()));
 
 test('airflow preflight (the UI) and the planner (the package) agree: the starter at the default 30 s limit is refused before it starts, with the same one-tap time', async () => {
-  const { input, build } = await starter(), set = { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu' };
+  const { input, build } = await starter(), set = { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', detail: 'more' }; // the slow, fully resolved plan refuses a 30 s limit; the fast default does not (test_airflow.mjs)
   const bodies = build.bodies.map((b) => ({ name: b.name, bbox: b.bbox }));
   assert.deepEqual(ventWidths(input.project), AF.ventInfo(input));
   const pf = airflowPreflight({ bodies, project: input.project, settings: set }), t0 = Date.now(), r = await AF.runAirflow(withExt(input, 'xyz.mdhv.airflow', set), ctx());
