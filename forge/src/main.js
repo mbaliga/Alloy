@@ -289,7 +289,22 @@ async function prewarmHeat() {
     heatTries = 9; // installed (not switched on: that is the person's tap); the worker starts on the first run
   } catch (_) { /* offline or not served: the tap fetches it as before */ }
 }
+// No enclosure yet (the board alone, or an empty project): an analysis has nothing to look at. Say so with a one-tap way forward, never silence.
+const noEnclosure = () => !S.project.features.some((f) => f.type === 'enclosure') && (!S.project.features.length || !(S.result && S.result.bodies && S.result.bodies.length));
+function needEnclosure() {
+  if (!noEnclosure()) return false;
+  const hasBoard = Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
+  if (matchMedia('(max-width:899px)').matches) showSheet('none'); // on a phone the sheet would hide the answer
+  say('Design an enclosure first', h('div', { class: 'chips' }, h('button', { class: 'chip on', type: 'button', 'data-act': 'design-one', title: 'Design a fitted enclosure around the board, then run the analysis', onclick: () => nextAct.send(hasBoard ? STARTER.prompts[0] : 'Design an enclosure') }, 'Design one')));
+  return true;
+}
+// "More analyses": the Analysis tab with the picker open (Heat, Heat 3D, Airflow, Strength; one pick installs and switches it on)
+function openPicker() {
+  showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0;
+  const sl = document.querySelector('#p-analyze select[aria-label="Analysis"]'); if (sl) { sl.focus(); try { sl.showPicker && sl.showPicker(); } catch (_) { /* needs a tap on some browsers: it is focused */ } }
+}
 async function openAnalysis(kind, { run = false } = {}) {
+  if (run && needEnclosure()) return;
   const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
   let switching = false; // only the transient "Switching on…" note is cleared afterwards: a reply (with its Undo and next steps) that started this analysis must stay
   try {
@@ -319,12 +334,12 @@ async function refineInLoop() {
 const nextAct = {
   addVents: (n) => { const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly'); if (!asm) return say('There is no board assembly to add vents to: use "Point at a part" and "add vents here".'); try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, vents: n }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say(`Vents: ${n} slots in each row now. Run Heat again to see the difference.`, h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); } catch (e) { say('✕ ' + String(e.message || e)); } },
   refine: () => refineInLoop(), send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); },
-  point: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, analyze: (k) => openAnalysis(k, { run: true }),
+  point: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, analyze: (k) => openAnalysis(k, { run: true }), more: () => openPicker(),
 };
 function nextStrip() {
   const b = (k, t, tip) => h('button', { class: 'chip', type: 'button', 'data-an': k, title: tip, onclick: () => openAnalysis(k, { run: true }) }, t);
-  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
-    b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower, more detailed than heat)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
+  return h('div', { class: 'nextstrip' }, h('span', { class: 'tag' }, 'next'), b('thermal', 'heat', 'Thermal estimate of the enclosure with the board heat (quick)'), b('airflow', 'airflow', 'Air flow through the vents and around the board'),
+    b('thermal3d', 'heat 3D', 'Temperatures through the walls and parts (slower and more detailed than heat, which is the quick estimate)'), b('structural', 'strength', 'Drop and load check (screening estimate)'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Let the model iterate on it against the checks, then approve', onclick: refineInLoop }, 'refine in a loop'));
 }
 function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
@@ -1130,7 +1145,7 @@ async function boot() {
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
   pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi });
-  analyzeUi = mountAnalyze({ openAnalysis, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+  analyzeUi = mountAnalyze({ openAnalysis, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
@@ -1142,7 +1157,7 @@ async function boot() {
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Enclosure designed: ' + r.log.map((l) => l.replace(/^~ /, '')).join('; ') + '. The first build loads the B-rep kernel (once).', nextStrip()); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
-  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
+  replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
   ux2 = mountUx2({ S, $, h, store, closeSheet: () => showSheet('none') });
   ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none') });
   mountChromeNow();
