@@ -11,6 +11,7 @@ import { TYPES } from '../model.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { orientOf, isIdentity, axisAngle } from '../assembly.js';
+import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -141,6 +142,34 @@ export function createSession(k, { log = () => {} } = {}) {
     };
   }
 
+  /** keep_from: the named solids of the original case, cut to the box, minus the parts' keep-outs and the connector openings, unioned into the body. */
+  function applyKeep(f, project, src, bodies, extra, num, warnings, status) {
+    const a = project.assets && project.assets[f.asset];
+    if (!a || !src[f.asset]) throw new Error(`asset "${f.asset}" is missing or could not be read as B-rep (re-import the file)`);
+    const idx = resolveParts(a, f.part), b = featureBox(f, num);
+    let region = null;
+    for (const i of idx) {
+      const solid = pickPart(src[f.asset], a.parts[i]);
+      if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
+      let piece;
+      try { piece = orientShape(solid, a).intersect(k.box(b[0], b[1], b[2], b[3], b[4], b[5])); } catch (_) { continue; } // disjoint
+      if (!piece.solids.length) continue;
+      region = region ? region.fuse(piece) : piece;
+    }
+    if (!region || !region.solids.length) throw new Error(`the box holds no material of ${idx.map((i) => '"' + a.parts[i].name + '"').join(', ')}: move or grow it over the part you want to keep`);
+    const enc = extra.enclosure;
+    if (enc) { // cavities still subtract inside the region, only where a part sits (and a connector opening stays open)
+      for (const ko of Object.values(enc.gen.keepouts || {})) { if (!ko) continue; try { region = region.cut(ko.clone()); } catch (_) { /* disjoint */ } }
+      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { try { region = region.cut(k.box(...c.box)); } catch (_) { /* disjoint */ } }
+    }
+    if (!region.solids.length) throw new Error('nothing is left of the region after the parts\' keep-outs are subtracted');
+    const tn = f.body || KEEP_DEFAULT_BODY, cur = bodies.get(tn);
+    const merged = cur ? cur.fuse(region) : region;
+    bodies.set(tn, merged);
+    if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
+    status[f.id].kept_mm3 = r2(k.volume(region));
+  }
+
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
@@ -152,9 +181,11 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64) {
       try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${e.message || e}`); }
     }
+    const keeps = []; // keep_from features run after everything else so no cut (vents, ports, later edits) removes a kept region
     for (const f of project.features) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
+      if (f.type === 'keep_from') { keeps.push(f); continue; }
       try {
         if (f.type === 'enclosure') {
           const pcb = project.pcb || {};
@@ -199,6 +230,9 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
       } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
+    }
+    for (const f of keeps) {
+      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
     }
     const out = { id, kernel: 'occt', bodies: [], refs: [], status, params: sc.values(), warnings, fatal };
     const rec = { project, status, bodies: new Map(), refs: new Map(), extra };

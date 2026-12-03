@@ -1074,7 +1074,7 @@ async function boot() {
     else if (k === 'r' || k === 'e') setGizmo('rotate');
     else if (k === 'f') view.fit();
   });
-  const addSel = $('#addf'); Object.entries(TYPES).forEach(([k, T]) => addSel.append(h('option', { value: k }, `${T.icon} ${T.label}`)));
+  const addSel = $('#addf'); Object.entries(TYPES).filter(([, T]) => !T.noAdd).forEach(([k, T]) => addSel.append(h('option', { value: k }, `${T.icon} ${T.label}`)));
 
   // ───── extension host
   registry = new ExtRegistry({ store: typeof indexedDB !== 'undefined' ? idbStore() : memoryStore() });

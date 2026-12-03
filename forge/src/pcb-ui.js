@@ -4,6 +4,7 @@ import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js'
 import { baseName, groupsOf } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { clone } from './model.js';
+import { renderKeepRegions } from './keep-region-ui.js';
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel } from './labels.js';
 
 export const KSTATE = {
@@ -32,6 +33,7 @@ export function renderPcbSection(box, host) {
     for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag' }, 'keep original')));
   }
   for (const [id, a] of Object.entries(P.assets || {})) if (a && a.kind === 'assembly') renderAssembly(box, host, id, a);
+  renderKeepRegions(box, host);
 }
 
 const TAG_LABEL = Object.fromEntries(TAGS);
