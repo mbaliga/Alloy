@@ -951,11 +951,11 @@ async function designGuard({ before } = {}) {
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
       if (replyCard) replyCard.headline(`Designed a fitted enclosure: ${env.map((v) => Math.round(v * 10) / 10).join(' x ')} mm${(S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')) ? ', ports open' : ''}.`, rid); // the card says what was made, in the past tense, once it is measured
-      addNote(rp.head, rp.limits, rid);
       if (before != null && before > now + 0.05) addNote(`That is ${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured on the built case).`, null, rid);
       S.lastCm3 = now;
       const w = withoutTallest(S.project);
       if (w) { addNote(assumedTallText(w), null, rid); if (replyCard) replyCard.addChip(chipLabel(w), `Delete the assumed ${nice(w.name)} (undoable) and design the same enclosure again: about ${w.saving_cm3.toFixed(1)} cm3 smaller`, () => dropAssumed(w), { 'data-act': 'no-header' }, rid); }
+      addNote(rp.head, rp.limits, rid);
     }
     return true;
   } catch (e) { return true; /* the guard never blocks the design: a check that cannot run says nothing */ }

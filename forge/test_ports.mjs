@@ -69,7 +69,7 @@ test('planner: "ports open" is satisfied by default and the reply names the open
 test('"even smaller" at the floor names the levers by number: clearance 0.2 and wall 1.2, how to go past, and that it is Forge\'s rules', () => {
   let P = design(starterProject('a1'), { compact: 2 }).project;
   const t = floorText(P);
-  assert.match(t, /^Already at the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\): 67\.8 x 12\.6 x 32\.5 mm/);
+  assert.match(t, /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
   assert.match(t, /0\.2 mm of clearance/); assert.match(t, /1\.2 mm walls/); assert.match(t, /not of physics/);
   assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /no room for print tolerance/); assert.doesNotMatch(t, /"0\.1 mm clearance" gives/, 'only the one measured lower figure is offered'); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
   assert.match(t, /below 1\.2 mm is raised to 1\.2 mm/);

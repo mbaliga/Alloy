@@ -113,7 +113,7 @@ export function floorText(P) {
   if (!m) return '';
   const env = m.predicted_mm || m.floor_mm;
   const why = st.limit ? ` Super compact did not pass the exact check on this board (${st.limit.why}).` : '';
-  return `Already at the smallest under Forge's rules (${Math.min(st.wall || m.wall, 1.2)} mm walls, ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance): ${env.join(' x ')} mm (${cm3Of(env).toFixed(1)} cm3) at level ${st.level} (${levelLabel(st.level)}).${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
+  return `Already at the smallest under Forge's rules: ${cm3Of(env).toFixed(1)} cm3, ${env.join(' x ')} mm. Level ${st.level} (${levelLabel(st.level)}) with ${Math.min(st.wall || m.wall, 1.2)} mm walls and ${Number.isFinite(st.clearance) ? st.clearance : m.clearance} mm clearance.${why} ${limitsText(m, P.pcb || {})} ${leversText(P)}`.trim();
 }
 
 /** What the model is told about how tight the enclosure is: the level, the envelope it should give, the smallest this board allows, and any limit found. */

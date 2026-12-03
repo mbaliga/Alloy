@@ -88,7 +88,7 @@ test('relative asks: "even smaller" steps one level from the enclosure, at the f
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 2);
   lp = localPlan('even smaller please', P);
   assert.equal(lp.understood, true); assert.equal(lp.ops.length, 0, 'nothing to design: already at the floor');
-  assert.match(lp.say, /Already at the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\): 67\.8 x 12\.6 x 32\.5 mm \(27\.8 cm3\)/);
+  assert.match(lp.say, /Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm\. Level 2 \(super compact \(tightest\)\) with 1\.2 mm walls and 0\.2 mm clearance/);
   assert.match(lp.say, /length is the parts/);
   lp = localPlan('make it more compact', P); assert.equal(lp.ops.length, 0);
   lp = localPlan('less compact', P); assert.equal(lp.ops[0].compact, 1); assert.match(lp.say, /one step looser/);
@@ -148,7 +148,7 @@ test('the report: the envelope that was built, the smallest this board allows, h
   assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, as thin as the exact check allows \(1 mm\)/);
   const N = design(starterProject('a1'), { compact: 0 }).project, z = await exact(N), r0 = reportParts(compactState(N).meta, z.env, N.pcb);
   assert.match(r0.head, /% above it\. Say "compact" or "super compact"/);
-  assert.match(floorText(T), /^Already at the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\): 67\.8 x 12\.6 x 32\.5 mm/);
+  assert.match(floorText(T), /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
 });
 
 test('the tightest level is the exact check\'s own limit: a hair smaller fails, so "the smallest this board allows" is true', async () => {
@@ -385,7 +385,7 @@ test('(d) negations: honoured when they map to an op, otherwise reported as igno
 
 test('(e) "smallest" reads as the minimum under Forge\'s rules, with the one lower figure (0 mm clearance) and its warning', () => {
   const P = superP(), t = floorText(P);
-  assert.match(t, /^Already at the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\)/); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
+  assert.match(t, /^Already at the smallest under Forge's rules: /); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
   assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /parts may not slide in/); assert.doesNotMatch(t, /this board allows/);
   assert.doesNotMatch(reportParts(compactState(P).meta, [67.8, 12.6, 32.5], P.pcb).head, /this board allows/);
 });

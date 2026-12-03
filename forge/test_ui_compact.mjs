@@ -57,19 +57,20 @@ async function visit(vp, touch) {
   // 2. "even smaller" at the floor: no new design, the numbers
   const undo0 = s.undo;
   await ask(page, 'even smaller', () => /Already at the smallest under Forge's rules/.test(document.querySelector('#reply')?.textContent || ''));
-  s = await state(page); assert.equal(s.undo, undo0, T + ': nothing was designed'); assert.equal(s.level, 2); assert.match(s.reply, /Already at the smallest under Forge's rules \(1\.2 mm walls, 0\.2 mm clearance\): [\d.]+ x [\d.]+ x [\d.]+ mm \(\d+\.\d cm3\)/);
+  s = await state(page); assert.equal(s.undo, undo0, T + ': nothing was designed'); assert.equal(s.level, 2); assert.match(s.reply, /Already at the smallest under Forge's rules: \d+\.\d cm3, [\d.]+ x [\d.]+ x [\d.]+ mm\./);
   assert.match(s.reply, /GPIO header/); assert.match(s.reply, /about \d+\.\d cm3 smaller/, T + ': the saving is a number'); assert.match(s.reply, /"0 mm clearance"/);
   // 2b. the stale-headline fix: "even smaller with 0.1 mm clearance" designs again and the headline says so
   await ask(page, 'even smaller with 0.1 mm clearance', () => window.__af.S.project.features.find((x) => x.type === 'enclosure')?.clearance === '0.1' && document.querySelector('#reply [data-note=compact]'));
   s = await state(page); assert.equal(s.clearance, 0.1); assert.equal(s.passed, true, T + ': ' + JSON.stringify(s.ctrl)); assert.doesNotMatch(await page.innerText('#reply .txt'), /Already at the smallest/, T + ': the headline follows what happened');
   // 2c. "Without the header": one tap, undoable, the case gets smaller by a measured number
   const before = cm3(s.env), undoN = s.undo;
-  if (!(await page.isVisible('#reply .nextstrip [data-act=no-header]'))) await page.click('#reply .rc-det');
-  assert.match(await page.innerText('#reply'), /GPIO header[\s\S]*assumption/); await page.click('#reply [data-act=no-header]');
+  assert.ok(await page.isVisible('#reply .nextstrip [data-act=no-header]'), T + ': the chip sits on the next-step row');
+  assert.match(await page.textContent('#reply'), /GPIO header[\s\S]*assumption/); await page.click('#reply [data-act=no-header]');
   await page.waitForFunction((u) => window.__af.S.undo.length === u + 1 && window.__af.S.result?.bodies?.length >= 2 && /smaller than before/.test(document.querySelector('#reply')?.textContent || ''), undoN, { timeout: 90000 });
   s = await state(page); assert.equal(s.passed, true, T + ': ' + JSON.stringify(s.ctrl)); assert.equal(s.level, 2); assert.ok(cm3(s.env) < before - 8, `${T}: ${cm3(s.env).toFixed(1)} vs ${before.toFixed(1)} cm3`);
-  assert.match(s.reply, /Removed the assumed GPIO header/); assert.equal(await page.isVisible('#reply [data-act=no-header]'), false, T + ': nothing assumed is left to drop');
-  await page.click('#reply button.lnk'); s = await state(page); assert.equal(s.undo, undoN, T + ': one Undo brings the header back'); assert.ok(cm3(s.env) > before - 1);
+  assert.match(s.reply, /Designed a fitted enclosure: [\d.]+ x [\d.]+ x [\d.]+ mm/); assert.match(s.reply, /cm3 smaller than before/); assert.equal(await page.isVisible('#reply [data-act=no-header]'), false, T + ': nothing assumed is left to drop');
+  await page.click('#reply button.lnk'); await page.waitForFunction(() => { const A = window.__af, b = (A.S.result?.bodies || []).find((x) => x.name === 'Shell'); return !Object.values(A.S.project.assets).some((a) => a.parts.some((p) => p.deleted)) && b && b.bbox.max[1] - b.bbox.min[1] > 11; }, null, { timeout: 90000 });
+  s = await state(page); assert.equal(s.undo, undoN, T + ': one Undo brings the header back'); assert.ok(cm3(s.env) > before - 1);
   // 2d. bare levers and negations through the box
   await ask(page, '0 mm clearance', () => window.__af.S.project.features.find((x) => x.type === 'enclosure')?.clearance === '0' && document.querySelector('#reply [data-note=compact]'));
   assert.doesNotMatch(await page.innerText('#reply .txt'), /found nothing/);
