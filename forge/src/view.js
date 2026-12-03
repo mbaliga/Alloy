@@ -68,6 +68,7 @@ export function createView(el, cb) {
   const markGroup = new THREE.Group(); scene.add(markGroup);
   const overlayGroup = new THREE.Group(); scene.add(overlayGroup);
   const asmGroup = new THREE.Group(); scene.add(asmGroup); // imported assemblies (reference ghosts, view only: never in a build)
+  const keepGroup = new THREE.Group(); scene.add(keepGroup); // wire boxes of the regions kept from the original case (src/keep-region-ui.js)
   let overlayList = [];
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   let clipOn = false, edgesOn = true, bounds = new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 20));
@@ -380,6 +381,13 @@ export function createView(el, cb) {
     if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true));
   });
 
+  function setKeepBoxes(list) {
+    clear(keepGroup);
+    for (const { box: b, kind } of list) {
+      const g = new THREE.BoxGeometry(b[1] - b[0], b[3] - b[2], b[5] - b[4]), e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: kind === 'draft' ? 0x35e0ff : 0x8ff0c4, depthTest: false }));
+      g.dispose(); e.position.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2); e.renderOrder = 9; keepGroup.add(e);
+    }
+  }
   function setMarks(points) {
     clear(markGroup);
     const s = Math.max(bounds.getSize(new THREE.Vector3()).length() / 120, 0.4);
@@ -481,5 +489,5 @@ export function createView(el, cb) {
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

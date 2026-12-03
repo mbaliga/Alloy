@@ -5,6 +5,8 @@ import { defaultConditions, validateConditions } from './analysis/conditions.js'
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { designEnclosure } from './assembly-design.js';
 import { fitForAI } from './compact.js';
+import { keepFeatureFields } from './keep-region.js';
+import { stationsForAI, setStations } from './enclosure-stations.js';
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
@@ -119,6 +121,18 @@ export const TYPES = {
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
       { k: 'textureSeed', kind: 'num', def: '11', show: (f) => f.style === 'cell', tip: 'Random seed of the cell layout' },
       { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet}, cap, texture, print' },
+    ],
+  },
+  keep_from: {
+    label: 'Keep from original case', icon: '▣', place: false, noCommon: true, occt: true, noAdd: true, defOp: 'add',
+    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default. Add it with the keep_from op.',
+    fields: [
+      { k: 'name', kind: 'text', def: '' },
+      { k: 'asset', kind: 'text', def: '', tip: 'Id of the imported assembly' },
+      { k: 'part', kind: 'text', def: '', tip: 'Name(s) of the original case solid(s) to keep a region of, separated by |  (a bare number is a part index)' },
+      { k: 'min', kind: 'vec3', def: V3(0, 0, 0), tip: 'Box corner x0, y0, z0 (mm, enclosure frame)' },
+      { k: 'max', kind: 'vec3', def: V3(10, 10, 10), tip: 'Box corner x1, y1, z1 (mm, enclosure frame)' },
+      { k: 'body', kind: 'text', def: 'Shell', tip: 'Body the kept region is unioned into' },
     ],
   },
   import: {
@@ -443,6 +457,11 @@ export function applyOps(project, ops, opts = {}) {
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
       }
+      case 'keep_from': { // keep a region of the original case (src/keep-region.js); locked by default
+        const f = defaultFeature('keep_from', keepFeatureFields(P, op));
+        guardBody(P, f.body, 'add'); P.features.push(f); log.push(`+ keep_from "${f.name}"`); break;
+      }
+      case 'set_enclosure_stations': { log.push(...setStations(P, op)); break; } // the cross-section table (src/enclosure-stations.js)
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
@@ -581,5 +600,5 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
 }
