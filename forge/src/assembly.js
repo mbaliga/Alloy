@@ -56,7 +56,7 @@ export function axisAngle(m) {
 // ── tags: one tint per tag, for both themes, from the STYLE.md category tokens. Always paired with the tag word in the row.
 export const TAG_TINT = {
   dark: { '': '#9db0ba', board: '#cfe46a', component: '#a593ff', keepout: '#f08ac0', keep: '#35e0ff', case: '#e3eaee', hover: '#8ff0c4' },
-  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#0b7a58' },
+  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#09694b' },
 };
 export const tintFor = (tag, theme = 'dark') => { const T = TAG_TINT[theme] || TAG_TINT.dark; return T[tag || ''] || T['']; };
 
