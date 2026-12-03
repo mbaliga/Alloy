@@ -22,7 +22,7 @@
     "test:ask-ui": "node test_ui_ask.mjs",
     "test:phone-ui": "node test_ui_phone.mjs",
     "test:ux-ui": "node test_ui_ux.mjs",
-    "test:exports-ui": "node test_ui_exports.mjs",
+    "test:exports-ui": "node test_ui_exports.mjs && node test_ui_golden.mjs",
     "test:parts": "node --test test_parts.mjs",
     "test:parts-ui": "node test_ui_parts.mjs",
     "test:labels": "node --test test_labels.mjs",

@@ -155,7 +155,7 @@ await page.waitForFunction(() => window.__af.S.asmSel, null, { timeout: 5000 });
 assert.equal(await page.evaluate(() => { const S = window.__af.S, a = S.project.assets[S.asmSel.id]; return a.parts[S.asmSel.i].name; }), 'USB_DATA', 'the click selected the connector');
 assert.match(await page.innerText('#selbar'), /USB_DATA/);
 // the Point-at-a-part route: Pick, click the opening, the focus is the connector
-await page.evaluate(() => { window.__af.S.asmSel = null; });
+await page.evaluate(() => { window.__af.S.asmSel = null; window.__af.view.detachGizmo(); }); // the part gizmo of the earlier selection must not sit over the connector
 await page.evaluate(() => { const S = window.__af.S; S.focus = null; S.focusPick = true; S.mode = 'orbit'; });
 await page.mouse.click(usbAt[0], usbAt[1]);
 await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'part', null, { timeout: 5000 });
