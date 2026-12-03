@@ -30,7 +30,10 @@ export async function runFocusPrompt(env, prompt) {
   const { S, commit, say, undo, blip, h } = env;
   const plan = planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
   if (!plan.handled) return false;
-  if (!plan.ops.length) { say(plan.say); blip(200, 0.08); return 'said'; }
+  if (!plan.ops.length) { // words only; a question with a few answers (which way?) gets one chip per answer
+    const chips = plan.choices && h('div', { class: 'chips' }, plan.choices.map((c) => h('button', { class: 'chip', type: 'button', onclick: () => { S.focusChip = true; const a = document.querySelector('#ask'); a.value = c.text; document.querySelector('#send').click(); } }, c.label)));
+    say(plan.say, chips || undefined); blip(200, 0.08); return 'said';
+  }
   S.busy = true;
   try {
     const before = await failingRows(env);

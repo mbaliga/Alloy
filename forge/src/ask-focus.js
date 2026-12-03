@@ -6,7 +6,8 @@
 //   S.focus = null | { kind: 'body', name } | { kind: 'feature', id, name, body } | { kind: 'part', asset, i, name, tag, label }
 //                  | { kind: 'point', body, point: [x,y,z], normal: [nx,ny,nz], face: '+y', label }   a spot on a body (document coordinates)
 // Without a model the focus is read by src/local-focus.js (one-tap chips under the focus chip run its actions); with a model it is sent along.
-import { plainLabel, focusActions, faceWord } from './local-focus.js';
+import { plainLabel, focusActions, faceWord, componentFor, partFocusOfComp } from './local-focus.js';
+import { openingsOf, nearestOpening, openingFacts } from './focus-open.js';
 
 /** Describe a focus for a chip and for the model. */
 export function focusLabel(f) {
@@ -17,13 +18,28 @@ export function focusLabel(f) {
   if (f.kind === 'part') return `part ${f.name}`;
   return '';
 }
-/** What the model sees. Names and ids only, never geometry. */
-export function focusForAI(f) {
+/**
+ * What the model sees: names, ids and numbers, never a mesh. With the project, a part also carries its opening (direction, box, pad, shift,
+ * closed or not, extra room) and a spot on the case carries the nearest opening and how far it is, so the model need not find them itself.
+ */
+export function focusForAI(f, project) {
   if (!f) return null;
   if (f.kind === 'body') return { body: f.name };
   if (f.kind === 'feature') return { feature: f.id, name: f.name, body: f.body };
-  if (f.kind === 'part') return { assembly_part: f.name, index: f.i, tag: f.tag || undefined };
-  if (f.kind === 'point') return { body: f.body, point: f.point, normal_axis: f.face, face: faceWord(f.face) };
+  if (f.kind === 'part') {
+    const out = { assembly_part: f.name, index: f.i, tag: f.tag || undefined }, c = project && componentFor(project, f);
+    if (c) {
+      const o = openingsOf(project).find((x) => x.name === c.name);
+      if (o) out.opening = openingFacts(o);
+      const extra = Number((project.pcb.partClearance || {})[c.name]) || 0; if (extra) out.extra_clearance_mm = extra;
+    }
+    return out;
+  }
+  if (f.kind === 'point') {
+    const out = { body: f.body, point: f.point, normal_axis: f.face, face: faceWord(f.face) }, o = project && nearestOpening(project, f.point, f.face, 15);
+    if (o) out.nearest_opening = { ...openingFacts(o), distance_mm: o.dist };
+    return out;
+  }
   return null;
 }
 /** The focus implied by the current selection, or null. */
@@ -37,6 +53,10 @@ export function focusFromSelection(S) {
 /** The focus of a click in the view (a hit from view.pickAt / onPick). */
 export function focusFromHit(S, hit) {
   if (!hit) return null;
+  if (hit.opening) { // a click on (or through) a connector opening of the case: the connector behind it
+    const comp = ((S.project.pcb && S.project.pcb.components) || []).find((c) => c.name === hit.opening), pf = comp && partFocusOfComp(S.project, comp);
+    if (pf) return pf;
+  }
   if (hit.asm) { const a = S.project.assets[hit.asm], p = a && a.parts[hit.part]; return p ? partFocus(S.project, hit.asm, hit.part, p) : null; }
   if (!hit.body) return null;
   if (!Array.isArray(hit.point) || !Array.isArray(hit.normal)) return { kind: 'body', name: hit.body };

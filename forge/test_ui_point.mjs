@@ -83,7 +83,7 @@ assert.deepEqual((await proj()).pcb.portOverrides.USB_DATA, { pad: 0.8, shift: [
 // "less room" when there is none to take away says so, and nothing changes
 await page.click('#pf-acts .pact:has-text("less room")'); await waitReply(/Nothing changed/);
 // what rules cannot do names the focus and lists what can be done
-await send('round this corner'); await waitReply(/Pointing at USB data connector:/);
+await send('make it purple'); await waitReply(/Pointing at USB data connector:/);
 assert.match(await reply(), /Without a model I can do "bigger opening"/);
 assert.equal((await proj()).pcb.portOverrides.USB_DATA.pad, 0.8, 'nothing was redesigned');
 // "make" and "vents" no longer misfire: no redesign, no analysis
@@ -128,11 +128,56 @@ const hole = (await proj()).feats.find((f) => /^Hole here/.test(f.name)); assert
 await send('thicker here'); await waitReply(/Thickened the top of Shell/); await settled();
 assert.ok((await proj()).feats.some((f) => /^Thicker here/.test(f.name)));
 // something rules cannot do, with a focus: specific, never "found nothing"
-await send('add text here'); await waitReply(/Pointing at Shell, top face:/);
+await send('make it purple'); await waitReply(/Pointing at Shell, top face:/);
 assert.match(await reply(), /add vents here/);
+// repeating does not stack: the same ask says it is already there; a different size replaces the earlier patch
+const nThick = async () => (await proj()).feats.filter((f) => /^Thicker here/.test(f.name)).length;
+await send('thicker here'); await waitReply(/already there/); assert.equal(await nThick(), 1, 'no second patch');
+await send('make this face thicker by 3 mm'); await waitReply(/replaces the earlier "Thicker here"/); await settled(); assert.equal(await nThick(), 1, 'the patch was updated, not stacked');
+// "add a screw boss here" is a boss, not a hole
+await send('add a screw boss here'); await waitReply(/boss/i); await settled();
+assert.ok((await proj()).feats.some((f) => /^Boss here/.test(f.name) && f.type === 'standoff'), 'a boss feature: ' + JSON.stringify((await proj()).feats.map((f) => f.name)));
+// specific answers, never a bare "can't read that"
+await send('round this corner'); await waitReply(/no typed "round one corner" op/);
+await send('add text here'); await waitReply(/label recess/); await settled();
+
+// ───── connectors are pickable in the 3D view: a click on (or through) the opening is the connector; a spot beside it resolves "this opening"
+const OP = await page.evaluate(() => { const sh = window.__af.S.result.bodies.find((b) => b.name === 'Shell').bbox, out = {};
+  for (const c of window.__af.S.project.pcb.cutouts.filter((x) => /^port:/.test(x.name))) { const b = c.box; out[c.name.slice(6)] = { box: b, top: b[5] > sh.max[2] + 0.5, zmax: sh.max[2] }; } return out; });
+await page.click('#pf-clear'); await page.evaluate(() => window.__af.view.setView('top')); await page.waitForTimeout(400);
+const usbBox = OP.USB_DATA.box, onTop = (x, y) => [x, y, OP.USB_DATA.zmax];
+const usbAt = await page.evaluate((p) => window.__af.view.toScreen(p), onTop((usbBox[0] + usbBox[1]) / 2, (usbBox[2] + usbBox[3]) / 2));
+const uh = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), usbAt);
+assert.equal(uh && uh.opening, 'USB_DATA', 'a click on the opening reports the opening: ' + JSON.stringify(uh));
+await page.click('#pclose', { timeout: 2000 }).catch(() => {}); await page.evaluate(() => { window.__af.S.focus = null; window.__af.S.mode = 'orbit'; });
+await page.mouse.click(usbAt[0], usbAt[1]);
+await page.waitForFunction(() => window.__af.S.asmSel, null, { timeout: 5000 });
+assert.equal(await page.evaluate(() => { const S = window.__af.S, a = S.project.assets[S.asmSel.id]; return a.parts[S.asmSel.i].name; }), 'USB_DATA', 'the click selected the connector');
+assert.match(await page.innerText('#selbar'), /USB_DATA/);
+// the Point-at-a-part route: Pick, click the opening, the focus is the connector
+await page.evaluate(() => { window.__af.S.asmSel = null; });
+await page.evaluate(() => { const S = window.__af.S; S.focus = null; S.focusPick = true; S.mode = 'orbit'; });
+await page.mouse.click(usbAt[0], usbAt[1]);
+await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'part', null, { timeout: 5000 });
+assert.equal(await page.evaluate(() => window.__af.S.focus.label), 'USB data connector', 'Pick landed on the connector');
+// a spot on the shell 4 mm beside the Mini HDMI opening: "make this opening bigger" resolves to it and says its size before and after
+const hb = OP.MINI_HDMI.box, spot = onTop(hb[1] + 4, (hb[2] + hb[3]) / 2), spotAt = await page.evaluate((p) => window.__af.view.toScreen(p), spot);
+await page.evaluate(() => { const S = window.__af.S; S.focus = null; S.focusPick = true; });
+await page.mouse.click(spotAt[0], spotAt[1]);
+await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point', null, { timeout: 5000 });
+const padBefore = (await proj()).pcb.portOverrides?.MINI_HDMI?.pad;
+await send('make this opening bigger'); await waitReply(/Nearest opening to where you pointed: Mini HDMI connector/); await settled();
+assert.match(await reply(), /Opening size: [\d.]+ x [\d.]+ -> [\d.]+ x [\d.]+ mm/);
+assert.ok((await proj()).pcb.portOverrides.MINI_HDMI.pad > (padBefore ?? 0.3), 'the Mini HDMI opening grew');
+// the whole Shell as the focus: never a global redesign
+const wallNow = (await proj()).wall, undo0 = await page.evaluate(() => window.__af.S.undo.length);
+await page.evaluate(() => { window.__af.S.focus = { kind: 'body', name: 'Shell' }; window.__af.askFocus && 0; });
+await send('make this opening bigger'); await waitReply(/3 openings/);
+assert.equal((await proj()).wall, wallNow, 'the walls are untouched'); assert.equal(await page.evaluate(() => window.__af.S.undo.length), undo0, 'nothing was applied');
+assert.match(await reply(), /whole case was not touched/);
 
 // ───── long-press / right-click on the model: "Improve this…" sets the focus and opens the panel
-await page.click('#pclose'); await page.click('#pf-clear').catch(() => {});
+await page.click('#pclose', { timeout: 2000 }).catch(() => {}); await page.click('#pf-clear', { timeout: 2000 }).catch(() => {});
 await page.evaluate(() => { window.__af.S.focus = null; });
 await page.mouse.click(5, 450); // empty space, nothing selected
 const at2 = await page.evaluate((p) => window.__af.view.toScreen(p), [top[0] + 12, 1, top[2]]);
@@ -149,7 +194,7 @@ const btns = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => { const r =
 assert.ok(btns.length >= 5 && btns.every((r) => r.l >= 0 && r.r <= 390 && r.t >= 0 && r.b <= 800), 'every action is on screen on a phone: ' + JSON.stringify(btns));
 if (shots) await page.screenshot({ path: path.join(shots, 'point-phone.png') });
 // long-press on the model (touch) opens the same menu with "Improve this…"
-await page.click('#pclose'); await page.evaluate(() => { window.__af.S.focus = null; window.__af.S.asmSel = null; });
+await page.click('#pclose', { timeout: 2000 }).catch(() => {}); await page.evaluate(() => { window.__af.S.focus = null; window.__af.S.asmSel = null; });
 await page.evaluate(() => window.__af.view.setView('top')); await page.waitForTimeout(300);
 const lp = await page.evaluate((p) => window.__af.view.toScreen(p), [top[0] + 12, 1, top[2]]);
 await page.dispatchEvent('#vp canvas', 'pointerdown', { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: lp[0], clientY: lp[1], button: 0, buttons: 1 });
