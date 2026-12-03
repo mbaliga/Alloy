@@ -17,6 +17,13 @@ import { airflowPreflight } from './airflow-plan.js';
 import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
+// The four analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
+export const BUILT_IN = [
+  { kind: 'thermal', ext: 'xyz.mdhv.thermal-estimate', item: 'thermal-estimate', name: 'Heat (estimate)', what: 'Quick estimate of how hot it gets. Takes a few seconds.' },
+  { kind: 'thermal3d', ext: 'xyz.mdhv.thermal-3d', item: 'thermal-3d', name: 'Heat 3D', what: 'Slower and more detailed than Heat: temperatures through the walls and parts.' },
+  { kind: 'airflow', ext: 'xyz.mdhv.airflow', item: 'airflow', name: 'Airflow', what: 'How air moves through the vents. A coarse estimate, slower than Heat.' },
+  { kind: 'structural', ext: 'xyz.mdhv.structural', item: 'structural', name: 'Strength', what: 'Screening check of a 1 m drop. About a minute at draft quality.' },
+];
 const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 
 export function mountAnalyze(env) {
@@ -83,6 +90,7 @@ export function mountAnalyze(env) {
     await new Promise((r) => setTimeout(r, 120)); run();
   }
   async function run() {
+    if (env.needEnclosure && env.needEnclosure()) return;
     const d = current(); if (!d || st.running) return;
     st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
@@ -198,15 +206,30 @@ export function mountAnalyze(env) {
   const num = (v, fn, o = {}) => h('input', { type: 'number', step: 'any', value: v, 'aria-label': o.label || '', style: o.style || '', onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) fn(x); } });
   const sel = (opts, value, fn, label) => h('select', { 'aria-label': label || '', onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
 
+  const builtOf = (x) => BUILT_IN.find((b) => b.ext === x.ext && b.item === x.item.id);
+  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Heat is quick; Heat 3D is slower and more detailed; Airflow looks at the vents; Strength checks a drop.'; };
+  // One list for everything: the four built-in analyses always (by plain name), then any other package that is switched on.
+  function pickerSelect(l, d) {
+    const have = new Set(l.map((x) => `${x.ext}/${x.item.id}`));
+    const opts = BUILT_IN.map((b) => ({ value: `${b.ext}/${b.item}`, label: b.name }));
+    for (const x of l) if (!builtOf(x)) opts.push({ value: `${x.ext}/${x.item.id}`, label: analysisTitle(x.item.label, x.pkg.manifest.name) });
+    const cur = d ? `${d.ext}/${d.item.id}` : '';
+    if (!cur) opts.unshift({ value: '', label: 'Pick an analysis' });
+    return sel(opts, cur, (v) => {
+      const b = BUILT_IN.find((x) => `${x.ext}/${x.item}` === v);
+      if (b && !have.has(v) && env.openAnalysis) { env.openAnalysis(b.kind); return; } // not installed or not on yet: install from our own files, switch on, select
+      st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render();
+    }, 'Analysis');
+  }
   function analysisSection(parts) {
     const l = list(), d = current();
     const sec = h('div', { class: 'asec' });
     const [ib, it] = tip((d && d.item.description ? d.item.description + ' ' : '') + 'An analysis runs in its package\'s own Worker, so the viewport stays interactive. Results are cached in this browser and are not saved in the project; only the setup is. Every result carries its validity, and an experimental result never decides a pass or fail.'); // one tip: what this does and how it runs
     sec.append(h('div', { class: 'sub' }, 'Analysis', ib), it);
-    sec.append(sel(l.map((x) => ({ value: `${x.ext}/${x.item.id}`, label: analysisTitle(x.item.label, x.pkg.manifest.name) })), d ? `${d.ext}/${d.item.id}` : '', (v) => { st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render(); }, 'Analysis'));
+    sec.append(pickerSelect(l, d), h('div', { class: 'hint', id: 'an-what' }, whatText(d)));
     if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
-      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: !S.result || !S.result.bodies.length, title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
+      st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet: the model has no solid (it is still building, or the build failed).' : 'Run this analysis', onclick: run }, 'run')));
     if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, 'Takes ' + etaText(e.seconds, e.measured) + '.')); }
     if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
@@ -364,8 +387,8 @@ export function mountAnalyze(env) {
     if (!box) return;
     bar = null; remEl = null; box.textContent = '';
     if (!list().length) {
-      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in: nothing is sent anywhere. Pick one to switch it on for this project.'),
-        h('div', { class: 'chips', id: 'an-builtin' }, ...[['thermal', 'Heat'], ['thermal3d', 'Heat 3D'], ['airflow', 'Airflow'], ['structural', 'Strength']].map(([k, t]) => h('button', { class: 'chip', 'data-an': k, onclick: () => env.openAnalysis && env.openAnalysis(k) }, t))));
+      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in: nothing is sent anywhere. Pick one and it switches on for this project.'), pickerSelect([], null), h('div', { class: 'hint', id: 'an-what' }, whatText(null)),
+        h('div', { class: 'chips', id: 'an-builtin' }, ...BUILT_IN.map((b) => h('button', { class: 'chip', 'data-an': b.kind, title: b.what, onclick: () => env.openAnalysis && env.openAnalysis(b.kind) }, b.name))));
       return;
     }
     const parts = { inner: [] }, main = analysisSection(parts);

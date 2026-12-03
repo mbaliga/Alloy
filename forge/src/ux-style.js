@@ -23,6 +23,7 @@ export const UX_CSS = `
 #reply .rc-acts .nextstrip{margin-top:0;flex:1 1 auto;min-width:0;flex-wrap:wrap;row-gap:4px;align-items:center}
 #reply .rc-acts .nextstrip .tag{white-space:nowrap}
 #reply .rc-more,#reply .nsmore{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+#reply .ns-note{flex-basis:100%;font-size:11px;opacity:.75;line-height:1.3}
 #reply .rc-acts .lnk{margin-left:0;min-height:32px}
 #reply .rc-acts .chip{white-space:nowrap}
 #reply .rc-body{overflow:auto;min-height:0;flex:0 1 auto;border-top:1px solid var(--glass2);padding-top:6px}

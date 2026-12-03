@@ -35,11 +35,14 @@ export function afterRunStrip({ h, project, result, kind, act }) {
       if (!t.atLimit && t.cur) chips.push(chip('Add vents', `Vent area is ${Math.round(t.installed)} mm² and about ${Math.round(t.needed)} mm² is needed: go from ${t.cur} to ${t.want} slots in each row (one Undo takes it back)`, () => act.addVents(t.want), { 'data-act': 'add-vents' }));
       chips.push(chip('Make cooler', 'Let the model iterate against the checks until the hottest part is under its limit, then approve', () => act.refine(), { 'data-act': 'refine' }));
     }
+    if (kind === 'thermal') chips.push(chip('See it in 3D', 'Heat is a quick estimate; Heat 3D is slower and more detailed', () => act.analyze('thermal3d'), { 'data-an': 'thermal3d' }));
     chips.push(chip('Airflow', 'Air flow through the vents and around the board', () => act.analyze('airflow'), { 'data-an': 'airflow' }));
   } else chips.push(chip('Heat', 'Thermal estimate of the enclosure with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
   chips.push(chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
   chips.push(chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => act.point(), { 'data-act': 'point' }));
+  if (act.more) chips.push(chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => act.more(), { 'data-act': 'more' }));
   const strip = h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': kind || '' }, h('span', { class: 'tag' }, 'next'), ...chips);
+  if (kind === 'thermal') strip.append(h('span', { class: 'ns-note', 'data-note': 'heat-vs-3d' }, 'Heat is a quick estimate; Heat 3D is slower and more detailed.'));
   return strip;
 }
 
@@ -50,5 +53,6 @@ export function afterEditStrip({ h, act, hasEnclosure }) {
   return h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': 'edit' }, h('span', { class: 'tag' }, 'next'),
     chip('Heat again', 'Run the heat estimate again on the edited design', () => act.analyze('thermal'), { 'data-an': 'thermal' }),
     chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => act.point(), { 'data-act': 'point' }),
-    chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
+    chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }),
+    act.more ? chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => act.more(), { 'data-act': 'more' }) : null);
 }

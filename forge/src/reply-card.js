@@ -35,7 +35,7 @@ export function splitReply(text, max = 100) {
   return { summary, rest, note, problem };
 }
 
-export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after }) {
+export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, more }) {
   const box = $('#reply');
   box.classList.add('rc');
   const timing = { compactMs: 7000, openMs: 14000 };
@@ -89,7 +89,8 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after }) {
     if (heat) { heat.dataset.label = 'Heat'; heat.textContent = 'Heat'; }
     const smaller = chip('Make smaller', 'Re-design it as small as it can be, with thin walls', () => send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' });
     const point = chip('Point at a part', 'Pick a part in the view, then say what to change about it', () => pickPart(), { 'data-act': 'point' });
-    const kids = [tag, heat, smaller, point].filter(Boolean);
+    const moreA = chip('More analyses', 'Heat, Heat 3D, Airflow and Strength: pick one and it switches on', () => (more ? more() : null), { 'data-act': 'more' });
+    const kids = [tag, heat, smaller, point, moreA].filter(Boolean);
     for (const c of others) c.dataset.label = c.textContent;
     strip.replaceChildren(...kids);
     return others.length ? h('div', { class: 'nsmore' }, others) : null;
