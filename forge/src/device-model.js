@@ -14,7 +14,7 @@ const plugin = (win) => { const C = win.Capacitor; return C && C.registerPlugin 
 
 /** The plugin, or null on the web. (A shell without the native part throws "not implemented" on first use; callers show that.) */
 export function deviceModel(win = globalThis.window) {
-  if (!nativePlatform(win)) return null;
+  if (!['ios', 'android'].includes(nativePlatform(win))) return null; // the on-device model is a phone feature; the desktop shell uses a local server (Ollama) instead
   const P = plugin(win); if (!P) return null;
   const wrap = async (fn) => { try { return await fn(); } catch (e) { const m = String((e && (e.message || e.errorMessage)) || e); throw new Error(/not implemented|unimplemented/i.test(m) ? 'This build of the app does not include the on-device model yet.' : m); } };
   return {

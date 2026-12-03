@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the Forge page may ask the shell for. File save and open go through the app's own commands (save_file, take_launch_files); there is no generic file-system access, no shell, no http client.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-theme",
+    "window-state:default"
+  ]
+}
