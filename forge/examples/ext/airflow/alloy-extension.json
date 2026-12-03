@@ -1,7 +1,7 @@
 {
  "id": "xyz.mdhv.airflow",
  "name": "Airflow",
- "version": "0.1.0",
+ "version": "0.2.0",
  "forgeApi": "^1.0",
  "author": "Madhav Baliga",
  "licence": "PolyForm-Noncommercial-1.0.0",
@@ -42,6 +42,17 @@
       ],
       "def": "auto",
       "tip": "Auto reads the narrowest vent from the design, crops the grid to the enclosure plus a small margin and picks a voxel at most half that wide if the time limit allows; if it cannot see the vents it says so instead of showing zero flow. Draft, normal and fine set about 16 000, 40 000 and 100 000 cells without WebGPU (more with it: 262 144, 1 000 000, 2 097 152). Vents narrower than about three voxels are poorly resolved."
+     },
+     {
+      "key": "detail",
+      "label": "Detail",
+      "kind": "enum",
+      "opts": [
+       "fast",
+       "more"
+      ],
+      "def": "fast",
+      "tip": "Fast (the default) picks a coarse voxel so the run finishes in about half the time limit (30 s or less here) and says it is COARSE, with its voxel size; vents narrower than two voxels are opened in the grid by area from the design, and the result is lower confidence. More detail (slower) uses a voxel at most half the narrowest vent and the time limit you set; if that does not fit it says what time it needs."
      },
      {
       "key": "backend",

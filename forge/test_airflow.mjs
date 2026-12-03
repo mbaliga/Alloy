@@ -50,7 +50,7 @@ test('manifest: an extension (compute.gpu and scene.overlay), valid, with settin
   assert.ok(await registry.install(pkg)); const m = registry.get(EXT).manifest;
   assert.equal(tierOf(m), 'extension'); assert.ok(m.permissions.includes('compute.gpu') && m.permissions.includes('scene.overlay'));
   const a = m.contributes.analyses[0]; assert.equal(a.validity, 'estimate', 'never validated: the enclosure against OpenFOAM does not exist');
-  assert.deepEqual(a.settings.map((s) => s.key), ['quality', 'backend', 'mode', 'flow_dir', 'speed_ms', 'flow_throughs', 'max_seconds', 'dead_frac']);
+  assert.deepEqual(a.settings.map((s) => s.key), ['quality', 'detail', 'backend', 'mode', 'flow_dir', 'speed_ms', 'flow_throughs', 'max_seconds', 'dead_frac']);
   assert.deepEqual(a.checks.map((c) => [c.metric, c.op]), [['dead_zone_fraction', '<='], ['through_flow', '>=']]);
   assert.deepEqual(m.contributes.overlays.map((o) => o.id), ['streamlines']); assert.deepEqual(m.contributes.agentTools.map((t) => t.id), ['set-airflow']);
   assert.throws(() => validateManifest({ ...m, contributes: { analyses: [{ ...a, settings: [{ key: 'x', label: 'x', kind: 'enum' }] }] } }), /enum settings need opts/);
@@ -303,10 +303,10 @@ const withSettings = (input, s) => { const i = { ...input, project: JSON.parse(J
 test('auto resolution: the narrowest vent sets the voxel (half of it); when the time limit cannot afford that the run is refused with a plain reason, in a moment, and shows no flow numbers', async () => {
   const P = starterEnclosure(), { input } = await occtInput(P);
   assert.deepEqual(core.ventInfo(input), { count: 12, minWidth: 2.4 });
-  const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30 }).settings, freeSpeed: 0 };
+  const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30, detail: 'more' }).settings, freeSpeed: 0 };
   const pl = core.autoPlan(input, set, { natural: true, gpu: false, device: 'laptop' });
   assert.equal(pl.refuse, true); assert.ok(Math.abs(pl.hNeed - 1.2) < 1e-9 && pl.hTime > 1.9 && pl.secsNeed > 100, JSON.stringify(pl));
-  const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu' }), ctxOf());
+  const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', detail: 'more', max_seconds: 30, backend: 'cpu' }), ctxOf());
   assert.ok(Date.now() - t0 < 3000, 'it does not spend the time limit to show nothing');
   assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Allow \d+ min to run it properly/); assert.equal(r.fix.settings.max_seconds, pl.capNeed); assert.ok(r.fix.settings.max_seconds > pl.secsNeed && r.fix.settings.max_seconds < 1.3 * pl.secsNeed, 'the one tap gives the grid the vents need, with a little to spare'); assert.match(r.warnings[0], /too coarse/);
   assert.deepEqual(r.fields, []); assert.ok(!r.summary.some((x) => ['max_speed', 'through_flow', 'dead_zone_fraction'].includes(x.metric)), 'no normal-looking zero rows');
@@ -328,9 +328,41 @@ test('a grid that closed the vents is marked invalid whatever the way it was cho
 });
 
 test('vents the grid can see: the run goes ahead at the resolution the vents ask for, finds them, and carries no invalid flag', async () => {
-  const P = enclosure({ vents: true, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, flow_throughs: 3, backend: 'cpu' } });
+  const P = enclosure({ vents: true, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', detail: 'more', max_seconds: 30, flow_throughs: 3, backend: 'cpu' } });
   const input = inputOf(P); input.project.ext['xyz.mdhv.thermal-estimate'] = { vents: [{ area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }, { area_mm2: 280, z_mm: 8, width_mm: 8, n: 1 }] }; // as the commit hook stores them
   const r = await core.runAirflow(input, ctxOf());
   assert.ok(!r.invalid || /had not settled when the run ended/.test(r.invalid), 'not flagged as a grid that cannot see the vents (a run cut short by the 30 s limit is flagged as unsettled, which is another reason): ' + r.invalid); assert.ok(!/too coarse/.test(r.invalid || '')); assert.ok(r.summary.find((x) => x.metric === 'vents').value >= 1); assert.ok(Math.abs(r.summary.find((x) => x.metric === 'voxel_size').value - 4) < 1e-6, 'half of the 8 mm vent');
   assert.ok(r.warnings.some((w) => /Resolution: automatic\. The narrowest vent is 8\.0 mm, so the voxel is 4\.00 mm/.test(w)), r.warnings.slice(0, 4).join('|')); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
+});
+
+// ───────── the fast default (coarse, labelled) and the sealed enclosure
+import { stepEnclosure } from './tools/analysis-fixture.mjs';
+const rowOf = (r, m) => { const x = r.summary.find((y) => y.metric === m); return x ? x.value : undefined; };
+for (const [label, make] of [['the starter board enclosure', () => starterEnclosure()], ['the enclosure around a synthetic STEP assembly', () => stepEnclosure()]]) {
+  test(`fast default: ${label} (2.4 mm vents, 30 s limit) returns a VALID result inside the time budget, says it is COARSE with its voxel size, and the vents were opened by area`, async () => {
+    const P = await make(), { input } = await occtInput(P);
+    assert.equal(core.ventInfo(input).minWidth, 2.4);
+    const i = withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), t0 = Date.now();
+    const r = await core.runAirflow(i, ctxOf()), secs = (Date.now() - t0) / 1000;
+    assert.ok(secs < 40, `about 30 s or less on this CPU (the machine may be loaded): ${secs.toFixed(1)} s`);
+    assert.equal(r.invalid, undefined, 'valid: ' + r.invalid);
+    assert.equal(rowOf(r, 'coarse'), 1); assert.ok(rowOf(r, 'voxel_size') > 1.2, 'coarser than the half-vent voxel'); assert.equal(rowOf(r, 'converged'), 1, 'never presented as settled unless it is');
+    assert.ok(rowOf(r, 'vents') >= 1 && rowOf(r, 'through_flow') > 0, 'the vents reached the grid and air moves through them');
+    assert.ok(rowOf(r, 'vent_area_grid') > 0.5 * rowOf(r, 'vent_area_design') && rowOf(r, 'vent_area_grid') < 2 * rowOf(r, 'vent_area_design'), 'the opened area stays near the design area');
+    assert.match(r.warnings[0], /^COARSE RESULT, lower confidence: \d\.\d\d mm voxels/);
+    assert.ok(r.warnings.some((w) => /Resolution: COARSE/.test(w)));
+  });
+}
+
+test('sealed enclosure (a closed box, no vents, no ports): the result says in plain words that there are no openings and what to do, not a bare invalid', async () => {
+  const P = enclosure({ vents: false, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', streamlines: 0 } }), input = inputOf(P);
+  assert.equal(core.ventInfo(input).count, 0, 'no vents in the design');
+  const t0 = Date.now(), r = await core.runAirflow(input, ctxOf());
+  assert.match(r.invalid, /^This enclosure has no openings/); assert.match(r.invalid, /add vents/i); assert.match(r.warnings[0], /no openings/); assert.ok(Date.now() - t0 < 40000);
+});
+
+test('More detail (slower) is still there: the same enclosure with detail "more" and a short limit is refused with the time it needs and a one-tap fix', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', detail: 'more', max_seconds: 30, backend: 'cpu' }), ctxOf());
+  assert.match(r.invalid, /too coarse to see the vents/); assert.ok(r.fix && r.fix.settings.max_seconds > 100);
 });
