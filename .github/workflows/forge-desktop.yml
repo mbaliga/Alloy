@@ -37,19 +37,25 @@ jobs:
             args: --bundles deb,appimage
             rust_targets: ''
             artifact: forge-desktop-linux
-            glob: forge/desktop/src-tauri/target/release/bundle/{deb,appimage}/*
+            glob: |
+              forge/desktop/src-tauri/target/release/bundle/deb/*
+              forge/desktop/src-tauri/target/release/bundle/appimage/*
           - name: Windows (msi, nsis)
             os: windows-latest
             args: --bundles msi,nsis
             rust_targets: ''
             artifact: forge-desktop-windows
-            glob: forge/desktop/src-tauri/target/release/bundle/{msi,nsis}/*
+            glob: |
+              forge/desktop/src-tauri/target/release/bundle/msi/*
+              forge/desktop/src-tauri/target/release/bundle/nsis/*
           - name: macOS (universal dmg, app)
             os: macos-latest
             args: --target universal-apple-darwin --bundles dmg,app
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: forge-desktop-macos
-            glob: forge/desktop/src-tauri/target/universal-apple-darwin/release/bundle/{dmg,macos}/*
+            glob: |
+              forge/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*
+              forge/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/*
     steps:
       - uses: actions/checkout@v4
 
