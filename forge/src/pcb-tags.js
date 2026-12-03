@@ -17,7 +17,7 @@ import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const boxOf = (bb) => [r3(bb.min[0]), r3(bb.max[0]), r3(bb.min[1]), r3(bb.max[1]), r3(bb.min[2]), r3(bb.max[2])];
-const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 28) || `part ${i}`);
+const safe = (s, i) => (String(s || '').replace(/[^\w -]+/g, '').trim().slice(0, 64) || `part ${i}`);
 
 export function setTag(project, assetId, partIndex, tag) {
   const P = clone(project);

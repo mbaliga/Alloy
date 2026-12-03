@@ -26,6 +26,7 @@ const url = `http://localhost:${srv.address().port}/`;
 const STR = 'xyz.mdhv.structural';
 const FLAGS = ['--no-sandbox', '--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-features=Vulkan', '--ignore-gpu-blocklist'];
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: FLAGS });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const errors = [], nets = [];
 const newPage = async (ctx) => {
   const page = await ctx.newPage();

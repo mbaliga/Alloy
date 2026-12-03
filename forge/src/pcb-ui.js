@@ -4,7 +4,7 @@ import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js'
 import { baseName, groupsOf } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { clone } from './model.js';
-import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel } from './labels.js';
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
@@ -29,7 +29,7 @@ export function renderPcbSection(box, host) {
         h('button', { class: 'g' + (c.locked ? ' on lk' : ''), title: c.locked ? 'Unlock' : 'Lock', onclick: () => { const np = clone(S.project); np.pcb.components[i].locked = !c.locked; commit(np); blip(400); } }, c.locked ? '⊠' : '□'),
         h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { const np = clone(S.project); np.pcb.components.splice(i, 1); commit(np); blip(200, 0.08); } }, '×')));
     });
-    for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag' }, 'keep original')));
+    for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag ref', title: tagLabel('keep').tip }, tagLabel('keep').text)));
   }
   for (const [id, a] of Object.entries(P.assets || {})) if (a && a.kind === 'assembly') renderAssembly(box, host, id, a);
 }
@@ -47,24 +47,26 @@ function renderAssembly(box, host, id, a) {
   const [ib, it] = tip ? tip('Tag each solid. Orient the assembly first: x = length (front at −x), y = up, z = width. Each turn button rotates it 90° about that axis; the keep-outs use the same orientation. Hover a row to light its solid; click a solid in the view to find its row. ×N tags every solid with the same name the same way.') : [null, null];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
-  const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about ${axis}`, 'aria-label': `Turn the assembly 90 degrees about ${axis}`,
-    onclick: () => { commit(setOrient(S.project, id, axis)); blip(760); } }, '↻' + axis.toUpperCase());
+  const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn the assembly 90 degrees about ${axis}`,
+    onclick: () => { commit(setOrient(S.project, id, axis)); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
+  const turnTip = tip ? tip(ASM_WORDS.turn[1]) : [null, null];
   const turned = Array.isArray(a.orient) && a.orient.some((x, i) => x !== [1, 0, 0, 0, 1, 0, 0, 0, 1][i]);
   box.append(h('div', { class: 'chips asmctl' },
     h('button', { class: 'chip tg' + (v.hidden ? '' : ' on'), type: 'button', 'aria-pressed': String(!v.hidden), 'data-act': 'show', title: v.hidden ? 'Show the assembly' : 'Hide the assembly',
       onclick: () => { v.hidden = !v.hidden; syncAssemblies(); host.renderPanes(); blip(620); } }, v.hidden ? 'hidden' : 'shown'),
-    tog('onlyUntagged', 'untagged only', 'Show only the solids not tagged yet, in the view and the list'), ib));
+    tog('onlyUntagged', ASM_WORDS.onlyUntagged[0], ASM_WORDS.onlyUntagged[1]), ib));
   if (it) box.append(it);
   box.append(designPanel(host, id, a));
-  box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'orient'), turnB('x'), turnB('y'), turnB('z'),
+  box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
     h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the orientation in the file', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
+  if (turnTip[1]) box.append(turnTip[1]);
   const st = S.asmPrev[id];
   if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the STEP data was dropped to fit browser storage.'),
     h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 're-import to preview')));
   else if (st === 'loading') box.append(h('div', { class: 'hint' }, 'Loading preview…'));
   else if (st && st.startsWith('error')) box.append(h('div', { class: 'errbox' }, 'Preview: ' + st.slice(7)));
-  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
-    h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${a.parts.length} tagged`)));
+  box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : ASM_WORDS.noRole[0])),
+    h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${a.parts.length} have a role`)));
   const list = h('div', { class: 'asmlist', 'data-asm': id });
   if (a.parts.length >= 4) {
     const inp = h('input', { type: 'search', class: 'asmfilter', placeholder: 'Filter parts', 'aria-label': 'Filter parts by name', value: S.asmFilter || '', spellcheck: 'false',
@@ -87,6 +89,7 @@ function designPanel(host, id, a) {
   const { h, S } = host;
   const d = S.asmDesign || (S.asmDesign = { style: 'monolith', clearance: '1', wall: '1.6', power: '' });
   const field = (label, el) => h('label', {}, label, el);
+  const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
   const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
   const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
@@ -101,9 +104,10 @@ function designPanel(host, id, a) {
       oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
   }
   return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
-    h('div', { class: 'dgrid' }, field('style', style), field('space around parts, mm', num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
-      field('wall, mm', num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field('board heat, W', num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
-    h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orients the board, tags the parts that matter, and generates a fitted enclosure. Undoable. Or ask in the prompt.',
+    h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(ASM_WORDS.space[0], num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
+      field(ASM_WORDS.wall[0], num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
+    dtip ? dtip[1] : null,
+    h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orients the board, tags the parts that matter, and generates a fitted enclosure. Undoable. Or ask in the prompt.',
       onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
@@ -120,7 +124,7 @@ function fillList(list, host, id, a) {
     const base = baseName(p.name), grp = groups.get(base) || [i];
     const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'Role of this solid', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
-      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, t)));
+      TAGS.map(([val, t]) => h('option', { value: val, selected: (p.tag || '') === val }, val ? roleLabel(val, t) : ASM_WORDS.noRole[0])));
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} mm · ${p.tris} triangles`,
       onmouseenter: () => view.hoverPart(id, i), onmouseleave: () => view.hoverPart(null, null),
@@ -133,11 +137,11 @@ function fillList(list, host, id, a) {
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
       h('span', { class: 'nm', title: p.name }, p.name),
       h('span', { class: 'tag dims', title: 'Size in mm (x × y × z, in the file frame)' }, dims(p)), sel);
-    if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
-      onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
+    if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? roleLabel(p.tag, TAG_LABEL[p.tag]) : 'no role'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
+      onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? roleLabel(p.tag, TAG_LABEL[p.tag]) : 'no role'}.`); } }, '×' + grp.length));
     list.append(row);
   });
-  if (!shown) list.append(h('div', { class: 'empty' }, q ? 'No part matches the filter' : 'Every solid is tagged'));
+  if (!shown) list.append(h('div', { class: 'empty' }, q ? 'No part matches the filter' : 'Every solid has a role'));
 }
 
 export function renderCheckPane(box, host) {
