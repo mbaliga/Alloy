@@ -817,7 +817,7 @@ async function download(blob, name) {
   if (dl) {
     const ext = name.split('.').pop();
     try {
-      if (['json', 'txt', 'zip', 'html'].includes(ext)) await dl.save({ filename: name, data: blob });
+      if (['json', 'txt', 'zip', 'html', '3mf'].includes(ext)) await dl.save({ filename: name, data: blob });
       else await dl.save({ filename: name.replace(/\.[^.]+$/, '') + '.zip', data: zipOne(name, new Uint8Array(await blob.arrayBuffer())) });
       return say('Saved ' + name + (ext === 'json' ? '' : ' (inside a .zip)'));
     } catch (e) { if (e && e.code !== 'declined') say('Download unavailable here: ' + (e.message || e.code)); return; }
