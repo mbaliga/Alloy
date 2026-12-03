@@ -1111,6 +1111,7 @@ async function boot() {
     item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
     S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
     item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
+    if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
   // the click that ends a long-press must not close the menu it just opened

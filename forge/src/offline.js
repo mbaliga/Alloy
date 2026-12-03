@@ -123,6 +123,7 @@ export function mountOffline(env) {
   let seen = false; try { seen = localStorage.getItem('alloy.offline.seen') === '1'; } catch (_) {}
   let frTimer = 0;
   const frDone = () => { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} toast.hidden = true; toast.dataset.mode = ''; };
+  addEventListener('pointerdown', (e) => { if (toast.dataset.mode === 'first' && !toast.hidden && !toast.contains(e.target)) frDone(); }, true); // the note is said once; the first tap elsewhere is the person getting on with it
   function firstRun(s, d) {
     if (seen || s.update || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
     const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
