@@ -57,7 +57,7 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');
-  const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#ptabs'), bottom: await rect(page, '#bottom') };
+  const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#botstrip'), bottom: await rect(page, '#bottom') };
   for (const [k, r] of Object.entries(R)) if (r) assert.ok(r.l >= -0.5 && r.r <= W + 0.5 && r.t >= -0.5 && r.b <= H + 0.5, `${T}: ${k} is on screen ${JSON.stringify(r)}`);
   for (const [a, b] of [['header', 'rail'], ['header', 'dock'], ['rail', 'dock'], ['rail', 'prompt'], ['dock', 'prompt'], ['dock', 'tabs'], ['prompt', 'tabs'], ['rail', 'tabs'], ['header', 'tabs']]) assert.ok(!overlap(R[a], R[b]), `${T}: ${a} and ${b} overlap ${JSON.stringify([R[a], R[b]])}`);
   // safe areas: below the notch, above the home indicator, inside the side insets
@@ -66,29 +66,27 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   assert.ok(R.rail.r <= W - inset[1] - 2, `${T}: the rail stays inside the right inset`);
   const lowest = Math.max(...[R.dock, R.prompt, R.tabs].filter(Boolean).map((r) => r.b));
   assert.ok(lowest <= H - inset[2] + 0.5 || R.tabs, `${T}: nothing under the home indicator (${lowest} <= ${H - inset[2]})`);
-  if (R.tabs && R.tabs.t > H / 2) assert.ok(R.tabs.h >= 50 + inset[2] - 4, `${T}: the tab bar grows by the home-indicator inset (${R.tabs.h})`);
-  // phone widths use the compact rail; wide landscape phones too (short)
-  const compact = W < 900 || H <= 520;
+  if (R.tabs && R.tabs.t > H / 2) assert.ok(R.tabs.h >= 44 + inset[2] - 4, `${T}: the tab bar grows by the home-indicator inset (${R.tabs.h})`);
+  // design moved on purpose (AutoCAD chrome): on a phone the status bar is one "..." item at the right of the tab row and opens as a sheet
+  const compact = W < 900;
   if (compact) {
-    assert.ok(await page.isVisible('#rail-more'), T + ': the rail has a "more" button');
-    assert.equal(await page.isVisible('#fit-btn'), false, T + ': fit and the rest wait behind it'); assert.ok(await page.isVisible('#theme'), T + ': theme sits beside settings');
-    assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the rail ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
-    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#fit-btn', { state: 'visible' });
-    const x = await rect(page, '#railx'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the more panel is on screen ${JSON.stringify(x)}`);
-    for (const id of ['view-chev', 'fit-btn', 'kchip']) {
+    assert.ok(await page.isVisible('#sb-more'), T + ': the status bar has a "..." item');
+    assert.equal(await page.isVisible('#ortho'), false, T + ': the controls wait behind it');
+    assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the navigation bar ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
+    await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open');
+    const x = await rect(page, '#sbitems'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the sheet is on screen ${JSON.stringify(x)}`);
+    for (const id of ['ortho', 'kchip', 'theme', 'gear', 'sb-units']) {
       assert.ok(await page.isVisible('#' + id), T + ': ' + id);
       // really tappable: the topmost element at its centre is the button (not the canvas, not something over it)
       const top = await page.evaluate((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, id);
       assert.ok(top, T + ': ' + id + ' is the topmost element at its centre');
     }
-    await page.tap('body', { position: { x: Math.max(12, inset[3] + 90), y: Math.min(H - 12, 120) } }); await page.waitForFunction(() => !document.querySelector('#rail.more'), null, { timeout: 3000 }).catch(() => {});
-    // the section flyout stays beside its button and on screen
-    await page.evaluate(() => document.querySelector('#sec-btn').scrollIntoView({ block: 'center' }));
+    // the section flyout stays above its button and on screen
     await page.tap('#sec-btn'); await page.waitForSelector('#secctl:not([hidden])'); await page.waitForTimeout(150);
     const sc = await rect(page, '#secctl'), sb = await rect(page, '#sec-btn');
-    assert.ok(sc && sc.l >= 0 && sc.r <= sb.l + 1 && sc.t >= 0 && sc.b <= H, `${T}: the section controls fly out to the left of the button, on screen ${JSON.stringify(sc)}`);
+    assert.ok(sc && sc.l >= 0 && sc.r <= W && sc.b <= sb.t + 1 && sc.t >= 0, `${T}: the section controls fly out above the button, on screen ${JSON.stringify(sc)}`);
     for (const sel of ['#secctl [data-axis=x]', '#secctl [data-axis=z]', '#sec-pos']) { const ok = await page.evaluate((sel) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, sel); assert.ok(ok, `${T}: ${sel} is tappable`); }
-    await page.tap('#sec-btn');
+    await page.tap('#sec-btn'); await page.tap('#sb-more'); await page.waitForFunction(() => !document.querySelector('#sbitems.open'));
   }
   // touch targets: the tab bar, the tool bar, the rail's own buttons
   const small = await page.evaluate(() => [...document.querySelectorAll('#dock .ib, #dock .btn-add, #ptabs button, #rail .itog, #rail .rbtn:not(.rsm), #undo, #redo, #gear, #hmore, #spark, #send')].filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.className, w: r.width, h: r.height }; }).filter((x) => x.w && x.h && (x.w < 36 || x.h < 36)));

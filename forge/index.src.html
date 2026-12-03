@@ -528,14 +528,6 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 .btn-add .lb{display:none}body.labels .btn-add{width:auto;padding:0 14px 0 10px;border-radius:999px;gap:6px}body.labels .btn-add .lb{display:inline}
 /* the view rail: view, projection, display toggles and states; vertical, on the right, centred */
 #rail{position:fixed;right:12px;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 4px;border-radius:24px;width:54px}
-#rail .rbtn{width:46px;min-width:46px;height:40px;border-radius:14px;flex-direction:column;gap:1px;padding:0}
-#rail .rbtn .rname,#rail #kname{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;line-height:1;color:var(--dim)}
-#rail .rbtn.rsm{height:22px}
-#rail .rsep{width:26px;height:1px;background:var(--faint);opacity:.35;margin:4px 0}
-#rail .rwrap{position:relative;width:100%;display:flex;justify-content:center}
-#rail .kchip{height:40px;padding:0;background:none;border-radius:14px;flex-direction:column;gap:3px;justify-content:center}
-#rail .kchip:hover{background:var(--glass2)}
-#rail .rbtn .lb{display:none!important}#rail #layers-btn .cnt{font-family:var(--mono);font-size:10px;line-height:1;min-height:9px}
 /* the section controls fly out to the left of the section toggle */
 #secctl{position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:18px;white-space:nowrap;z-index:6}
 #secctl[hidden]{display:none}
@@ -552,14 +544,11 @@ body.light .itog{background:linear-gradient(180deg,#fff,#e3e8eb);box-shadow:0 2p
 body.light .itog.on,body.light .itog[aria-checked=true]{background:linear-gradient(180deg,#cfd6da,#dfe5e8);box-shadow:inset 0 3px 6px rgba(0,0,0,.3),0 0 0 1px rgba(11,122,88,.35)}
 .itog:active{transform:translateY(1px)}
 .itog:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-@media(pointer:coarse){.itog{width:48px;height:44px}#rail .rbtn{height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
+@media(pointer:coarse){.itog{width:48px;height:44px}#dock .ib{min-width:44px;height:44px}.btn-add{width:44px;height:44px}}
 /* other floating panels step left of the rail */
 @media(min-width:900px){#inspsec{right:84px}#legend{right:84px}#stats{right:84px}}
-@media(max-height:760px) and (min-height:521px) and (min-width:900px){#rail{padding:4px;gap:2px}#rail .rbtn{height:auto}#rail .rsep{margin:2px 0}#rail #fit-btn{display:none}}
 /* phone: the rail is a slim strip at the right edge, centred; sheets cover it, the dock sits above the tab bar */
 @media(max-width:899px){
- #rail{right:6px;top:50%;width:48px;padding:4px 2px;border-radius:20px}
- #rail .rbtn,.itog{width:44px}
  #dock{justify-content:space-around;flex-wrap:nowrap;padding:4px 6px}
  #dock .dg+.dg{margin-left:4px;padding-left:4px}
  #secctl{right:calc(100% + 8px)}
@@ -640,27 +629,7 @@ html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%}
 button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #vp canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px + var(--sar))}
-#rail{right:calc(12px + var(--sar))}
-/* rail order is set here so the compact "more" panel can take its items out of the column */
-#view-face{order:1}#view-chev{order:2}#fit-btn{order:3}#rsep1{order:4}#ortho{order:5}[data-gz=snap]{order:6}#edges{order:7}#rail .rwrap{order:8}#layers-btn{order:9}#kchip{order:12}#rail-more{order:99;display:none}
-.railx{display:contents}
-#rail .rsep#rsep1{margin:4px 0}
-#rail>*,#rail .railx>*{flex-shrink:0} /* in a height-limited rail the buttons keep their size and the rail scrolls */
 #kstate{position:fixed;bottom:auto;right:calc(74px + var(--sar));top:50%;z-index:6}
-/* small or short screens: the essentials stay in the column, the rest sit behind "more"; the column never runs under the bottom bar */
-@media(max-width:899px),(max-height:520px){
- #rail{top:calc(var(--sat) + 64px);transform:none;right:calc(6px + var(--sar));width:50px;max-height:max(120px,calc(var(--bot-top) - var(--sat) - 72px));overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
- #rail::-webkit-scrollbar{display:none}
- #rail-more{display:inline-flex}
- @media(orientation:portrait){body:has(#left.show) #rail{max-height:max(96px,calc(var(--vh,100vh) * .46 - var(--tabs-h,58px) - var(--sat,0px) - 72px))}}
- .railx{display:none}
- .railx.flyout{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:7;position:fixed;width:56px}
- .railx.flyout .rbtn{width:46px;min-width:46px;height:40px;border-radius:14px;flex-direction:column;gap:1px;padding:0}
- .railx.flyout .rbtn.rsm{height:30px}
- .railx.flyout .kchip{background:none;justify-content:center}
- .railx.flyout #kname{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;line-height:1;color:var(--dim)}
- .railx.flyout .rbtn .lb{display:none!important}
-}
 @media(max-width:899px){
  header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
  input,select,textarea{font-size:16px!important} /* below 16 px iOS Safari zooms the page when a field takes focus */
@@ -725,34 +694,49 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="imp" data-ic="import" data-tip="Import STEP, STL, OBJ or a project…" data-lbl="Import" aria-haspopup="dialog"></button>
       <button class="ib" id="offl" data-ic="hard-drive" data-tip="Works offline" data-lbl="Offline" aria-haspopup="true"></button>
     </span>
-    <span class="gapx"></span>
-    <button class="ib" id="theme" data-ic="sun" data-tip="Switch light / dark" data-lbl="Theme"></button>
-    <button class="ib" id="gear" data-ic="settings" data-tip="Settings and API key" data-lbl="Settings"></button>
   </div>
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
 </header>
 
-<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span data-ic="box" data-ic-size="16"></span><span class="pt-l">Design</span><span class="pt-chev" data-ic="chevron-up" data-ic-size="14"></span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span data-ic="flask-conical" data-ic-size="16"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: let the model iterate against the checks" aria-selected="false" aria-controls="left"><span data-ic="repeat" data-ic-size="16"></span><span class="pt-l">Loops</span></button></nav>
-<!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
-<aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
-  <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
-  <div class="railx" id="railx">
-    <button class="ib rbtn rsm" id="view-chev" data-ic="chevron-left" data-ic-size="14" data-tip="All views, fit and view cube" aria-haspopup="dialog"></button>
-    <button class="ib rbtn" id="fit-btn" data-ic="maximize" data-tip="Fit all" data-key="fit"></button>
-    <button class="kchip rbtn" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+<!-- layout tabs (bottom left) and status bar (bottom right) share one recessed strip, as in AutoCAD -->
+<div id="botstrip">
+<nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span class="pt-l">Design</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-selected="false" aria-controls="left"><span class="pt-l">Loops</span></button></nav>
+<div id="statusbar" role="toolbar" aria-label="Status bar">
+  <button class="sbi" id="sb-more" type="button" data-ic="ellipsis" data-ic-size="18" data-tip="Status bar" aria-haspopup="true" aria-expanded="false" aria-controls="sbitems"></button>
+  <button class="sbi" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-ic-size="16" data-tip="Overlays" data-key="overlays" data-sb="OVLY"><span class="cnt"></span></button>
+  <div id="sbitems">
+    <span data-itoggle id="ortho" data-ic="cuboid" data-ic-size="16" data-tip="Orthographic projection" data-key="proj" data-sb="PERSP"></span>
+    <span data-itoggle id="gridtog" data-ic="grid" data-ic-size="16" data-tip="Grid" data-sb="GRID" data-on="1"></span>
+    <span data-itoggle data-gz="snap" data-ic="magnet" data-ic-size="16" data-tip="Snap to grid" data-sb="SNAP" data-on="1"></span>
+    <span class="rwrap"><span data-itoggle id="sec-btn" data-ic="slice" data-ic-size="16" data-tip="Section plane" data-key="section" data-sb="SECT"></span>
+    <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span></span>
+    <span data-itoggle id="edges" data-ic="hexagon" data-ic-size="16" data-tip="Show edges" data-sb="EDGE" data-on="1"></span>
+    <span class="sbsep"></span>
+    <button class="sbi" id="sb-units" type="button" data-ic="ruler" data-ic-size="16" data-tip="Units" data-sb="UNIT" aria-haspopup="dialog" aria-expanded="false"></button>
+    <span id="sb-read" class="sbread" aria-live="polite">mm</span>
+    <button class="kchip sbi" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+    <span class="sbsep"></span>
+    <button class="sbi" id="theme" type="button" data-ic="sun" data-ic-size="16" data-tip="Light or dark"></button>
+    <button class="sbi" id="sb-sound" type="button" data-ic="volume" data-ic-size="16" data-tip="Sound" aria-pressed="true"></button>
+    <button class="sbi" id="gear" type="button" data-ic="settings" data-ic-size="16" data-tip="Settings"></button>
   </div>
-  <span class="rsep" id="rsep1"></span>
-  <span data-itoggle id="ortho" data-ic="cuboid" data-tip="Orthographic view (off = perspective)" data-key="proj" data-lbl="Orthographic"></span>
-  <span data-itoggle data-gz="snap" data-ic="magnet" data-tip="Snap to 0.5 mm / 15°" data-lbl="Snap" data-on="1"></span>
-  <span data-itoggle id="edges" data-ic="hexagon" data-tip="Show edges" data-lbl="Edges" data-on="1"></span>
-  <div class="rwrap">
-    <span data-itoggle id="sec-btn" data-ic="slice" data-tip="Section view" data-key="section" data-lbl="Section"></span>
-    <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span>
-  </div>
-  <button class="ib rbtn" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-tip="Overlays: what analyses draw in the viewport" data-key="overlays"><span class="lb">Overlays</span><span class="cnt"></span></button>
-  <button class="ib rbtn" id="rail-more" type="button" data-ic="ellipsis" data-tip="More view options" aria-expanded="false" aria-controls="railx"></button>
+</div>
+<div id="unitpop" class="pop glass" role="dialog" aria-label="Units" hidden></div>
+</div>
+<!-- the view toolkit stands where AutoCAD keeps the UCS icon: a live axes triad that is also a view cube -->
+<div id="viewkit" aria-label="View toolkit">
+  <canvas id="vk-cv" width="176" height="176" role="img" aria-label="Axes: click a tip to look along it"></canvas>
+  <div class="vk-row"><button class="sbi" id="vk-home" type="button" data-ic="home" data-ic-size="16" data-tip="Home view"></button><button class="sbi" id="vk-proj" type="button" data-ic="box" data-ic-size="16" data-tip="Projection" aria-pressed="false" data-sb="PERSP"></button></div>
+</div>
+<!-- the navigation bar: navigation tools only -->
+<aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="Navigation bar">
+  <button class="ib rbtn" id="nav-orbit" type="button" data-nav="orbit" aria-pressed="true" data-ic="orbit" data-ic-size="20" data-tip="Orbit"></button>
+  <button class="ib rbtn" id="nav-pan" type="button" data-nav="pan" aria-pressed="false" data-ic="move" data-ic-size="20" data-tip="Pan"></button>
+  <button class="ib rbtn" id="nav-zoom" type="button" data-nav="zoom" aria-pressed="false" data-ic="zoom" data-ic-size="20" data-tip="Zoom"></button>
+  <button class="ib rbtn" id="fit-btn" type="button" data-ic="maximize" data-ic-size="20" data-tip="Zoom extents" data-key="fit"></button>
+  <button class="ib rbtn" id="view-face" type="button" data-ic="box" data-ic-size="20" data-tip="Look at" aria-haspopup="dialog"><span id="vf-ic" hidden></span><span id="vf-name" hidden>Iso</span></button>
   <span id="kstate" aria-live="polite"></span>
-  <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Views"></div>
+  <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Look at"></div>
 </aside>
 
 <div id="vig"></div>

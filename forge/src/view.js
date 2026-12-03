@@ -331,6 +331,13 @@ export function createView(el, cb) {
   }
   controls.addEventListener('change', () => { if (cb.onCamera) emitCamera(); });
 
+  // Navigation tool: what a one-pointer drag does (orbit, pan or zoom). Wheel and two fingers always work.
+  let navMode = 'orbit';
+  function setNav(mode) {
+    navMode = ['orbit', 'pan', 'zoom'].includes(mode) ? mode : 'orbit';
+    controls.mouseButtons.LEFT = { orbit: THREE.MOUSE.ROTATE, pan: THREE.MOUSE.PAN, zoom: THREE.MOUSE.DOLLY }[navMode];
+    controls.touches.ONE = navMode === 'pan' ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+  }
   function setOrtho(on) {
     const next = on ? ortho : persp;
     if (next === cam) return;
@@ -569,5 +576,5 @@ export function createView(el, cb) {
   }
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

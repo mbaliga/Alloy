@@ -23,6 +23,9 @@ import { isUndoText, plainLabel as focusPlainLabel } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { mountViewport } from './viewport.js';
+import { loadUnits, getUnits, setUnits, fmtLen, fmtLens, parseLen, toUnit, fromUnit } from './units.js';
+import { mountStatusBar } from './statusbar.js';
+import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
@@ -77,7 +80,14 @@ const store = {
 };
 
 // ── tiny menu blips
-let actx = null, soundOn = store.get('sound') !== '0';
+let statusBar = null, actx = null, soundOn = store.get('sound') !== '0';
+loadUnits();
+const setSound = (on) => { soundOn = !!on; store.set('sound', soundOn ? '1' : '0'); const c = $('#s-sound'); if (c) c.checked = soundOn; };
+// lengths: stored in mm; a field in a non-mm unit shows and takes the unit chosen in the status bar. An explicit suffix ('1.5in') always wins.
+const isLenField = (fd) => /\bmm\b/.test((fd && fd.tip) || '');
+const fieldShow = (fd, v) => (isLenField(fd) && getUnits().len !== 'mm' && isPlain(v) ? String(+toUnit(+v).toFixed(5)) : v ?? '');
+const SUFFIX = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*(?:mm|cm|m|in|ft|"|')\s*$/i;
+function lenText(text, isLen) { if (SUFFIX.test(text)) return String(+parseLen(text).toFixed(6)); if (isLen && getUnits().len !== 'mm' && isPlain(text)) return String(+fromUnit(+text).toFixed(6)); return text; }
 function blip(f = 660, d = 0.04) {
   if (!soundOn) return;
   try {
@@ -414,7 +424,7 @@ function renderParams() {
       onchange: (e) => fieldInput(e.target, { kind: 'param', name: p.name, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }) });
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
       h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
-      h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + +v.toFixed(3) : '= ?'),
+      h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + (pl.unit === 'mm' ? fmtLen(v) : +v.toFixed(3)) : '= ?'),
       ibtn('ra g' + (p.locked ? ' on lk' : ''), p.locked ? 'lock' : 'lock-open', p.locked ? 'Unlock parameter' : 'Lock parameter', null, () => { const np = clone(S.project); np.params[i].locked = !np.params[i].locked; commit(np); blip(400); }),
       ibtn('ra g', 'trash-2', 'Remove parameter', null, () => { const np = clone(S.project); np.params.splice(i, 1); commit(np); }, { disabled: !!p.locked })));
   });
@@ -432,7 +442,7 @@ function renderParams() {
 
 // Every numeric input accepts a number, an expression — or plain words, which the model turns into an expression.
 async function fieldInput(input, o) {
-  const text = input.value;
+  const text = lenText(input.value, !!o.len);
   const vec = o.kind === 'vec3';
   if (isExpr(text)) {
     const np = clone(S.project);
@@ -500,13 +510,13 @@ function renderInspector() {
     let ctl;
     if (fd.kind === 'enum') ctl = h('select', { disabled: lk, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
     else if (fd.kind === 'vec3') {
-      ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: f[fd.k][i], spellcheck: 'false', title: resolved(f[fd.k][i]), disabled: lk, 'data-f': fd.k + i,
-        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, prev: f[fd.k][i],
+      ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: fieldShow(fd, f[fd.k][i]), spellcheck: 'false', title: resolved(f[fd.k][i]), disabled: lk, 'data-f': fd.k + i,
+        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, len: isLenField(fd), prev: f[fd.k][i],
           apply: (_, np, text) => { np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
           applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
     } else if (fd.kind === 'num') {
-      ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk, 'data-f': fd.k,
-        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
+      ctl = h('input', { value: fieldShow(fd, f[fd.k]), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
+        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, len: isLenField(fd), prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) });
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k])) : null;
     box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
@@ -541,8 +551,8 @@ function renderBodyInspector(box) {
   if (!b.ghost) box.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'colour')), h('input', { type: 'color', value: b.color, onchange: (e) => setBodyMeta(name, { color: e.target.value }) })));
   if (!b.ghost) box.append(exportsFor().printField(name, b));
   box.append(h('div', { class: 'facts' },
-    h('div', {}, h('span', {}, 'size'), `${sz.map((v) => v.toFixed(2)).join(' × ')} mm`),
-    h('div', {}, h('span', {}, 'centre'), ctr.join(', ')),
+    h('div', {}, h('span', {}, 'size'), fmtLens(sz, { dec: Math.max(2, getUnits().dec) })),
+    h('div', {}, h('span', {}, 'centre'), fmtLens(ctr, { sep: ', ', dec: Math.max(2, getUnits().dec) })),
     b.ghost ? null : h('div', {}, h('span', {}, 'volume'), `${(b.volume / 1000).toFixed(2)} cm³ · ${(b.volume / 1000 * dens).toFixed(1)} g`),
     h('div', {}, h('span', {}, 'triangles'), String(b.tris))));
   if (!b.ghost) {
@@ -579,7 +589,7 @@ function renderStats() {
     const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
     const fits = (bb) => b.noPlate || fits0(bb);
     box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
-      h('span', { title: 'Size in mm: width × depth × height' }, `${sz.map((v) => v.toFixed(1)).join(' × ')} mm`),
+      h('span', { title: 'Size: width × depth × height' }, fmtLens(sz)),
       h('span', {}, `${(b.volume / 1000 * dens).toFixed(1)} g`),
       fits(b.bbox) ? null : h('span', { class: 'warn', title: `Does not fit the print bed: the build volume is ${pv.join(' × ')} mm (width × depth × height). Shrink it, rotate it, or change the print volume in Settings.` }, 'too big for the print bed')));
   }
@@ -873,7 +883,7 @@ function saveSettings() {
   S.cfg = { provider: $('#s-provider').value, base: $('#s-base').value.trim(), model: $('#s-model').value.trim(), key: $('#s-key').value.trim() };
   if (prev !== S.cfg.provider && !$('#s-model').dataset.touched) S.cfg.model = PROVIDERS[S.cfg.provider].model;
   store.set('cfg', JSON.stringify({ ...S.cfg, key: $('#s-remember').checked ? S.cfg.key : '' }));
-  soundOn = $('#s-sound').checked; store.set('sound', soundOn ? '1' : '0');
+  setSound($('#s-sound').checked); statusBar && statusBar.paintSound(soundOn);
   store.set('labels', $('#s-labels').checked ? '1' : '0'); chrome && chrome.applyLabels();
   const np = clone(S.project);
   np.settings.detail = Math.max(8, Math.min(160, parseInt($('#s-detail').value) || 48));
@@ -1009,7 +1019,7 @@ async function designGuard({ before } = {}) {
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
     if (st && st.meta && env) {
       const rp = reportParts(st.meta, env, S.project.pcb), now = env[0] * env[1] * env[2] / 1000;
-      if (replyCard) replyCard.headline(`Designed a fitted enclosure: ${env.map((v) => Math.round(v * 10) / 10).join(' x ')} mm${(S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')) ? ', ports open' : ''}.`, rid); // the card says what was made, in the past tense, once it is measured
+      if (replyCard) replyCard.headline(`Designed a fitted enclosure: ${fmtLens(env, { sep: ' x ' })}${(S.project.pcb.cutouts || []).some((c) => /^port:/.test(c.name || '')) ? ', ports open' : ''}.`, rid); // the card says what was made, in the past tense, once it is measured
       if (before != null && before > now + 0.05) addNote(`That is ${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured on the built case).`, null, rid);
       S.lastCm3 = now;
       const w = withoutTallest(S.project);
@@ -1115,6 +1125,7 @@ async function boot() {
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
   S.project = proj && proj.features ? migrate(proj) : new URLSearchParams(location.search).get('start') === 'box' ? wizardProject({ name: 'Enclosure' }) : starterProject(); // ?start=box opens the old box and lid (tests)
   S.project.bodies = S.project.bodies || {};
+  if (S.project.settings && S.project.settings.units) setUnits(S.project.settings.units); // a project saved with units opens in them
   let saw = false;
   try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = { ...S.cfg, ...c }; saw = true; } } catch (_) {}
   if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; });
@@ -1173,7 +1184,10 @@ async function boot() {
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
     chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
-    chrome = mountChrome(chromeEnv); view.emitCamera();
+    chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, toggleProj: () => chromeEnv.toggleProj(), home: () => { view.setView('iso'); blip(620); } });
+    chrome = mountChrome(chromeEnv);
+    statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
+    view.emitCamera();
   };
   addEventListener('keydown', (e) => {
     if (e.target.matches('input,select,textarea')) return;
