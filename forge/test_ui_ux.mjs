@@ -74,7 +74,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   assert.deepEqual(small, [], T + ': every visible control is at least 44 px: ' + small.join(' | '));
   // each panel tab, then the prompt panel with its focus row
   for (const pane of ['layers', 'params', 'check', 'loop', 'analyze']) {
-    if (vp.width >= 900) await page.tap(`.ptabs [data-pane=${pane}]`);
+    if (vp.width >= 900) await page.tap(`[data-pane=${pane}]`);
     else if (pane === 'analyze') { await page.tap('#n-more'); await page.tap('#n-an'); } else await page.tap(`#tabs [data-sec=${pane}]`);
     await page.waitForTimeout(150);
     small = await smallTargets(page); assert.deepEqual(small, [], `${T}, ${pane} pane: ${small.join(' | ')}`);
@@ -88,7 +88,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
 { // wide touch: the panel tabs carry a visible word, and a long press names an icon (a title tooltip never shows on touch)
   const { ctx, page } = await visit({ width: 1024, height: 768 }, true);
   const labels = await page.$$eval('.ptabs button[data-pane]', (bs) => bs.filter((b) => b.offsetParent && getComputedStyle(b, '::after').display !== 'none').map((b) => getComputedStyle(b, '::after').content.replace(/"/g, '')));
-  assert.deepEqual(labels, ['Layers', 'Params', 'Check', 'Loop', 'Analyze'], 'iPad: the five panel tabs show their names');
+  assert.deepEqual(labels, ['Layers', 'Params', 'Check'], 'iPad: the three panel tabs show their names (Analysis and Loops are the page tabs, which are words already)');
   await page.evaluate(() => { const e = document.querySelector('#exp'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 5, clientY: r.top + 5 })); });
   await page.waitForSelector('#lptip:not([hidden])', { timeout: 3000 });
   assert.match(await page.textContent('#lptip'), /Export/, 'iPad: a long press on the Export icon says what it is');
@@ -128,7 +128,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.waitForFunction(() => window.__af.analyze.state.running || document.querySelector('#p-analyze #an-result'), null, { timeout: 30000 });
   await page.waitForSelector('#p-analyze #an-result', { state: 'attached', timeout: 150000 });
   assert.equal(await page.evaluate(() => window.__af.replyCard.queue.key), null, T + ': the queue is empty again');
-  assert.equal(await page.isVisible('#left.show'), false, T + ': the Analyze sheet does not open by itself over the prompt and the model');
+  assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis', T + ': a run from a next-step chip opens the ANALYSIS tab (owner decision: Analysis has its own page; the viewport is one tap away on the DESIGN tab)');
   await page.tap('#n-more'); await page.tap('#n-an'); await page.waitForSelector('#left.show #an-result'); // the person opens it when they want the numbers
   await shot(page, 'ux-3b-result');
   // plain words on the result
@@ -225,8 +225,9 @@ for (const [name, vp, touch] of R2) {
   await page.evaluate(() => { const A = window.__af; A.replyCard.show('Heat done.', null); }); // (a reply with nothing of its own keeps Undo for the last edit)
   assert.equal(await page.evaluate(() => !!document.querySelector('#reply .lnk')), true, T + ': Undo stays until something else changes the document');
   // (2) panels: the sheet did not open by itself; one panel at a time; nothing on top of the model's middle
+  await page.evaluate(() => document.querySelector('#pt-design').click()); // a chip run opens the ANALYSIS tab (its own page); DESIGN brings the viewport back
   const sheetOpen = await page.evaluate(() => { const l = document.querySelector('#left'); return innerWidth < 900 && l.classList.contains('show'); });
-  assert.equal(sheetOpen, false, T + ': the Analyze sheet did not open on its own');
+  assert.equal(sheetOpen, false, T + ': on the DESIGN tab no Analyze sheet covers the model');
   await click('#spark'); await page.waitForSelector('#promptbar.open');
   const boxes = await page.evaluate(() => Object.fromEntries(['#reply', '#promptbar', '#legend', '#left', '#stats'].map((s) => { const e = document.querySelector(s); const r = e && e.getBoundingClientRect(); const vis = e && !e.hidden && getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0; return [s, vis ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null]; })));
   const vis = Object.entries(boxes).filter(([, v]) => v);
@@ -255,7 +256,7 @@ for (const [name, vp, touch] of R2) {
   assert.match(L.text, /Space around parts \(mm\)/i); assert.match(L.text, /Board heat \(W\)/i); assert.match(L.text, /Turn the board/i);
   if (vp.width < 900) await page.tap('#left .sheet-close');
   // (5) Analyze: the sentence and the improving action first, the settings behind a disclosure
-  if (vp.width >= 900) await click('.ptabs [data-pane=analyze]'); else { await click('#n-more'); await click('#n-an'); }
+  if (vp.width >= 900) await click('#ptabs [data-pane=analyze]'); else { await click('#n-more'); await click('#n-an'); }
   await page.waitForSelector('#p-analyze #an-result');
   const A = await page.evaluate(() => { const p = document.querySelector('#p-analyze'), pos = (s) => { const e = p.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return { verdict: pos('#an-verdict'), improve: pos('#an-improve'), more: pos('#an-more'), open: p.querySelector('#an-more').open, scroll: p.scrollHeight, view: p.clientHeight, summary: p.querySelector('#an-more > summary').textContent, tips: p.querySelector('.asec > .sub').querySelectorAll('.i').length }; });
   assert.ok(A.verdict !== null && A.improve !== null && A.verdict < A.improve && A.improve < A.more, T + ': sentence, then what to do, then Settings ' + JSON.stringify(A));

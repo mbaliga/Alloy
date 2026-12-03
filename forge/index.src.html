@@ -719,6 +719,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <input type="file" id="file" accept=".stp,.step,.stl,.obj,.json" hidden>
 </header>
 
+<nav id="ptabs" class="pgtabs glass" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left">Design</button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: let the model iterate against the checks" aria-selected="false" aria-controls="left"><span class="pt-l">Loops</span></button></nav>
 <!-- the view rail: view, projection, display toggles and states, on the right, vertical -->
 <aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="View">
   <button class="ib rbtn" id="view-face" data-tip="Current view: click to cycle Iso, Top, Front, Right"><span id="vf-ic"></span><span class="rname" id="vf-name">Iso</span></button>
@@ -743,7 +744,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
-  <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-pane="loop" data-ic="repeat" data-ic-size="18" data-tip="Loop: let the model iterate against the checks" role="tab"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button><button data-pane="analyze" id="t-an" data-ic="flask-conical" data-ic-size="18" data-tip="Analyze: heat, airflow, strength" role="tab"></button></div>
+  <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button></div>
   <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div>
 </section>
 <section class="sec glass" id="inspsec"><h3>Inspector</h3><div id="insp"></div></section>

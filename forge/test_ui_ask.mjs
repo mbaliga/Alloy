@@ -37,7 +37,7 @@ const rect = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClie
 let page = await open({ viewport: { width: 1440, height: 900 } });
 // panel tabs: icons only, one row, with names for assistive tech
 const tabs = await page.$$eval('#left .ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => ({ pane: x.dataset.pane, label: x.getAttribute('aria-label'), text: x.textContent.trim(), top: Math.round(x.getBoundingClientRect().top) })));
-assert.deepEqual(tabs.map((t) => t.pane), ['layers', 'params', 'check', 'loop', 'analyze']);
+assert.deepEqual(tabs.map((t) => t.pane), ['layers', 'params', 'check']);
 assert.ok(tabs.every((t) => t.text === '' && t.label), 'icons only, each with an accessible name: ' + JSON.stringify(tabs));
 assert.equal(new Set(tabs.map((t) => t.top)).size, 1, 'one row');
 // the prompt is beside the tool bar, in the bottom middle
