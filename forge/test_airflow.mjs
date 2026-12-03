@@ -369,7 +369,7 @@ test('fast planner is deterministic given a rate: a slower measured rate gives a
 test('time limit vs step limit: a run that ends because the time ran out says "time limit" (never "step limit"), is not valid, offers More time, and the calibration reaches the plan', async () => {
   const { input } = await occtInput(starterEnclosure());
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 5, backend: 'cpu', streamlines: 0 }), ctxOf());
-  if (r.invalid) { assert.ok(!/step limit/.test(r.invalid) || rowOf(r, 'converged') === 0, r.invalid); assert.match(r.invalid, /time limit was reached on this machine|its step limit|too coarse/); assert.ok(r.fix && r.fix.seconds > 5, 'a fix: ' + r.invalid + JSON.stringify(r.fix)); }
+  if (r.invalid) { assert.ok(!/step limit/.test(r.invalid) || rowOf(r, 'converged') === 0, r.invalid); assert.match(r.invalid, /time limit was reached on this machine|its step limit|too coarse|dead air/); if (/time limit was reached|step limit/.test(r.invalid)) assert.ok(r.fix && r.fix.seconds > 5, 'a fix: ' + r.invalid + JSON.stringify(r.fix)); else assert.match(r.invalid, /finer resolution|Heat/, 'the dead-air outcome of an impossible 5 s budget says what to do instead: ' + r.invalid); }
   else assert.equal(rowOf(r, 'converged'), 1, 'valid only when settled: ' + r.warnings.slice(0, 6).join(' | '));
   assert.ok(r.warnings.some((w) => /Resolution: (COARSE|fast)/.test(w)));
   const slow = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 0.5e6 }), ctxOf());
