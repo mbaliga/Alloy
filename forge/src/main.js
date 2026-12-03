@@ -23,7 +23,7 @@ import { isUndoText, plainLabel as focusPlainLabel } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { mountViewport } from './viewport.js';
-import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
+import { nativePlatform, saveNative, statusBarFor, readyNative, mountBack } from './native.js';
 import { runChecks } from './checks.js';
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
@@ -1247,5 +1247,15 @@ async function boot() {
   starterHint();
   window.__af = { exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
+  mountBack({ // Android back: dialog, then sheet / prompt panel, then the Design tab; otherwise the app is minimised (src/native.js)
+    dialog: () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (!d) return false; d.close(); return true; },
+    sheet: () => {
+      const open = $('#left').classList.contains('show') || $('#inspsec').classList.contains('show');
+      if (open) { showSheet('none'); return true; }
+      const pc = $('#pclose'); if (pc && $('#promptbar') && $('#promptbar').classList.contains('open')) { pc.click(); return true; }
+      return false;
+    },
+    page: () => { if (document.body.dataset.page && document.body.dataset.page !== 'design') { $('#pt-design').click(); return true; } return false; },
+  });
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

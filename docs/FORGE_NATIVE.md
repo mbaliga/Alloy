@@ -32,8 +32,13 @@ npm run native:ios        # sync, then open Xcode (macOS)
 `npm run native:icons` regenerates every icon and splash image from `brand/icon-512.png` (a 512 px master, so the 1024 px App Store icon
 is an upscale: supply a larger master before a release).
 
-CI: `.github/workflows/forge-native.yml` builds an unsigned Android debug APK and an unsigned iOS simulator build on every change to the
-native folders. It builds; it does not run the app.
+CI: `.github/workflows/forge-native.yml` runs `test_native.mjs`, builds an unsigned Android **debug APK** (artifact `alloy-forge-android-debug`)
+and an unsigned **iOS simulator** build (artifact `alloy-forge-ios-simulator-unsigned`, a zipped `App.app` for the Simulator only; it does not
+install on a phone). It builds; it does not run the app.
+
+Version: one place, `forge/package.json`. Android `versionName` is its version and `versionCode` = major*10000 + minor*100 + patch (0.2.0 -> 200),
+read in `android/app/build.gradle` (written here, not yet evaluated: no Android Gradle Plugin offline). The iOS lane passes `MARKETING_VERSION`
+from it; `CURRENT_PROJECT_VERSION` (build number) stays in the Xcode project and must be raised for each TestFlight upload.
 
 ## What the shell adds to the web app
 
@@ -44,6 +49,14 @@ native folders. It builds; it does not run the app.
 - **Safe areas, keyboard, landscape.** The phone layout (`src/viewport.js`, STYLE.md "Phones") reads the notch, the home indicator and the
   keyboard; the iOS shell sets `contentInset: never` so the page owns the whole screen and applies the insets itself.
 - **Offline.** The shell serves the bundled files, so the kernel, the STEP reader and the analysis packages are on the device by construction (after `cap sync`, which copies them: `android/app/src/main/assets/public` is build output and is not committed). The web build's service worker (`src/sw.js`, see `forge/README.md` "Works offline") is deliberately not registered inside a shell: `src/offline.js` checks `nativePlatform()` and the Settings row reads "Works offline: built into this app". Not run on a device here.
+- **Android back** (gesture or button): closes an open dialog, then a sheet or the prompt panel, then returns from Analysis / Loops to Design,
+  then minimises the app (never exits). Uses the `@capacitor/app` plugin (added); `src/native.js` `mountBack`, tested in `test_native.mjs` and
+  in `test_ui_native.mjs` with a fake plugin.
+- **Safe areas on Android.** Capacitor 8 injects `--safe-area-inset-*` CSS variables (on WebViews where `env()` is unreliable); the page now reads
+  `max(env(safe-area-inset-*), var(--safe-area-inset-*))`, so the bottom page-tab bar clears the gesture bar on both. `test_ui_native.mjs`
+  checks an iPhone 15 Pro and a Pixel 7 with gesture navigation (Chromium; `env()` itself cannot be emulated, so the variables stand in).
+- **Share names** keep their extension when long; `MIME` / `mimeFor` list the types (STL, STEP, 3MF, HTML report, JSON, ZIP). The Report .html and the
+  3MF print plate use the same `download()` path as every export, so they go through cache + share sheet (tested).
 - Nothing else: the same `index.html`, workers and WebAssembly as the browser.
 
 ## Verified and not verified
@@ -83,6 +96,26 @@ as they always do, by arithmetic). The analyses never call a model.
   AICore / Gemini Nano, or an on-device llama.cpp engine. Until it does, choosing "This device" says so plainly and the app falls back to
   rules. Writing and verifying that plugin needs Xcode, an Apple Intelligence device, an Android device with AICore and a GGUF engine;
   none of them is available in the cloud sandbox.
+
+## Making a signed release (steps for the owner; nothing here is signed)
+
+Android (Play):
+1. `keytool -genkeypair -v -keystore alloy-forge.jks -alias alloy -keyalg RSA -keysize 2048 -validity 10000` (keep it and its passwords out of the repo; back it up, or enrol in Play App Signing).
+2. Add a `signingConfigs.release` block in `android/app/build.gradle` reading the keystore path and passwords from `~/.gradle/gradle.properties` or CI secrets, never from files in the repo.
+3. `cd forge && npm run native:sync && cd android && ./gradlew bundleRelease` (the `.aab` Play wants). Upload in Play Console (internal testing first).
+
+iOS (TestFlight):
+1. Apple Developer Program membership; create the App ID `com.asoc.alloyforge` and an App Store Connect record.
+2. Open `forge/ios/App/App.xcodeproj` in Xcode, set the Team under Signing and Capabilities (automatic signing), raise `CURRENT_PROJECT_VERSION`.
+3. Product > Archive, then Distribute App > App Store Connect; test through TestFlight.
+4. Supply a 1024 px icon master and screenshots; decide `ITSAppUsesNonExemptEncryption`.
+
+## Not done in the shell (gaps)
+
+- **Opening files into Forge** (STEP, STL, 3MF, project files from Files or "Open in"): no `CFBundleDocumentTypes` or Android intent filters are declared and no handler exists, so the app does not offer itself. Declaring types without a handler would be misleading. Import works through the in-app file picker.
+- `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` are not set: exports go to the cache and the share sheet, not the Documents folder, so they would show nothing in Files.
+- Android manifest: only `INTERNET` (no location, camera or network-state). Info.plist has no usage-description strings.
+- The Android keyboard and the prompt bar rely on WebView resize / `visualViewport` (`src/viewport.js`); not checked on a device.
 
 ## Before a store release (owner decisions, none made here)
 

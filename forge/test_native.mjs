@@ -1,7 +1,7 @@
 // The native shell bridge (src/native.js), headless: a fake window.Capacitor stands in for the iOS / Android runtime.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nativePlatform, saveNative, blobToBase64, statusBarFor, readyNative } from './src/native.js';
+import { nativePlatform, saveNative, blobToBase64, statusBarFor, readyNative, safeName, mimeFor, backAction, mountBack } from './src/native.js';
 
 const fake = (platform = 'ios', over = {}) => {
   const calls = [];
@@ -52,4 +52,37 @@ test('the status bar follows the theme; ready marks the page and hides the splas
   statusBarFor('light', win); statusBarFor('dark', win);
   assert.deepEqual(calls.filter((c) => c[0] === 'setStyle').map((c) => c[1].style), ['LIGHT', 'DARK']);
   assert.equal(readyNative(win), 'ios'); assert.ok(cls.has('native') && cls.has('native-ios')); assert.ok(calls.some((c) => c[0] === 'hide'));
+});
+
+test('every file Forge writes has a type, including the report and the print plate', () => {
+  assert.equal(mimeFor('Report.html'), 'text/html'); assert.equal(mimeFor('plate.3mf'), 'model/3mf'); assert.equal(mimeFor('a.STEP'), 'model/step');
+  assert.equal(mimeFor('a.stl'), 'model/stl'); assert.equal(mimeFor('p.json'), 'application/json'); assert.equal(mimeFor('x.unknown'), 'application/octet-stream');
+});
+
+test('a long name is cut without losing its extension', () => {
+  const n = safeName('a'.repeat(300) + '.3mf'); assert.equal(n.length, 120); assert.ok(n.endsWith('.3mf'));
+  assert.equal(safeName('Report.html'), 'Report.html');
+});
+
+test('the report and the 3MF go through the same cache + share path as the STL', async () => {
+  for (const name of ['enclosure-report.html', 'enclosure-plate.3mf']) {
+    const { win, calls } = fake('android'); await saveNative(new Blob(['x']), name, win);
+    assert.equal(calls[0][1].path, name); assert.equal(calls[1][1].url, 'file:///cache/' + name);
+  }
+});
+
+test('back button order: dialog, sheet, tab, then minimise', () => {
+  const log = []; const mk = (k, open) => () => { if (open.v) { open.v = false; log.push(k); return true; } return false; };
+  const o = { d: { v: true }, s: { v: true }, p: { v: true } };
+  const ops = { dialog: mk('dialog', o.d), sheet: mk('sheet', o.s), page: mk('page', o.p) };
+  assert.deepEqual([1, 2, 3, 4].map(() => backAction(ops)), ['dialog', 'sheet', 'page', 'minimise']);
+  assert.equal(backAction({ dialog: () => { throw new Error('x'); }, sheet: () => true }), 'sheet', 'a failing step does not trap the button');
+});
+
+test('mountBack is android-only and minimises when nothing is left to close', () => {
+  assert.equal(mountBack({}, fake('ios').win), null); assert.equal(mountBack({}, {}), null);
+  let cb, min = 0; const f = fake('android'); const reg = f.win.Capacitor.registerPlugin;
+  f.win.Capacitor.registerPlugin = (n) => n === 'App' ? { addListener: (e, fn) => { assert.equal(e, 'backButton'); cb = fn; return 1; }, minimizeApp: () => { min++; } } : reg(n);
+  mountBack({ dialog: () => false, sheet: () => false, page: () => false }, f.win); cb(); assert.equal(min, 1);
+  let closed = 0; mountBack({ sheet: () => { closed++; return true; } }, f.win); cb(); assert.equal(closed, 1); assert.equal(min, 1, 'closing a sheet does not minimise');
 });

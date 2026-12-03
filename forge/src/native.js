@@ -21,7 +21,20 @@ export async function blobToBase64(blob) {
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   return btoa(s);
 }
-const safeName = (n) => String(n || 'file').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+// Keeps the extension when a long name is cut: the share sheet and the Files app pick the app and the icon from it.
+export function safeName(n) {
+  const s = String(n || 'file').replace(/[\\/:*?"<>|]+/g, '_'); if (s.length <= 120) return s;
+  const m = /\.[A-Za-z0-9]{1,8}$/.exec(s), ext = m ? m[0] : '';
+  return s.slice(0, 120 - ext.length) + ext;
+}
+
+/** What each file Forge writes is, by extension (for the share sheet title and for tests; the OS reads the extension itself). */
+export const MIME = {
+  stl: 'model/stl', step: 'model/step', stp: 'model/step', '3mf': 'model/3mf', obj: 'model/obj', glb: 'model/gltf-binary',
+  json: 'application/json', zip: 'application/zip', html: 'text/html', txt: 'text/plain', csv: 'text/csv', svg: 'image/svg+xml',
+  png: 'image/png', alloy: 'application/json',
+};
+export const mimeFor = (name) => MIME[String(name || '').split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 /**
  * Write the file to the app cache and open the system share sheet. Resolves 'shared'; rejects with { cancelled: true } when the person
@@ -48,3 +61,23 @@ export function readyNative(win = globalThis.window) {
   try { plugin(win, 'SplashScreen').hide(); } catch (_) { /* optional */ }
   return p;
 }
+
+/**
+ * Android hardware / gesture back. Order: an open dialog, then an open sheet, then back to the Design tab, then minimise the app (never
+ * exit: the project lives in memory and the app is not closed by a stray swipe). `ops` = { dialog(), sheet(), page() } each returns true
+ * when it closed something. Needs the @capacitor/app plugin; without it the system default (finish) would apply.
+ */
+export function backAction(ops) {
+  for (const k of ['dialog', 'sheet', 'page']) { try { if (ops[k] && ops[k]()) return k; } catch (_) { /* try the next */ } }
+  return 'minimise';
+}
+export function mountBack(ops, win = globalThis.window) {
+  if (nativePlatform(win) !== 'android') return null;
+  try {
+    const App = plugin(win, 'App');
+    return App.addListener('backButton', () => { if (backAction(ops) === 'minimise') { try { App.minimizeApp(); } catch (_) { /* optional */ } } });
+  } catch (_) { return null; }
+}
+
+/** The page may rotate freely on a tablet; on a phone nothing is forced. Kept as a function so a future lock is one place. */
+export const orientationPolicy = () => 'any';

@@ -420,7 +420,7 @@ dialog.confirm ul{margin:0 0 10px;padding-left:18px}dialog.confirm li{margin:3px
 .lyop{display:flex;align-items:center;gap:8px;margin-top:4px}.lyop input[type=range]{flex:1;accent-color:#8ff0c4;padding:0;min-height:28px}.lyop .tag{min-width:38px;text-align:right}
 .lysw1{width:34px;height:8px;border-radius:4px;flex:none}.lyread{margin-top:2px;text-transform:none;letter-spacing:.02em;white-space:normal}
 .lyempty{color:var(--dim);font-size:12px;padding:6px 0}
-@media(max-width:899px){#layersdlg{inset:auto 0 58px 0;width:100%;max-height:56vh;border-radius:24px 24px 0 0;border-bottom:0;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}#layersdlg .chip,#layersdlg .lysw,#layersdlg .g{min-height:40px}#layersdlg .lyop input[type=range]{min-height:40px}#layersdlg .g{min-width:40px}}
+@media(max-width:899px){#layersdlg{inset:auto 0 58px 0;width:100%;max-height:56vh;border-radius:24px 24px 0 0;border-bottom:0;padding-bottom:calc(14px + var(--sab,0px))}#layersdlg .chip,#layersdlg .lysw,#layersdlg .g{min-height:40px}#layersdlg .lyop input[type=range]{min-height:40px}#layersdlg .g{min-width:40px}}
 @media(min-width:900px){#legend{left:auto;right:16px}}
 @media(max-width:899px){dialog.sheet{margin:auto 0 0;width:100%;max-width:none;border-radius:24px 24px 0 0;max-height:88vh}#legend{bottom:300px;left:10px}#probe{top:100px}.extframe{height:260px}.xpkg .chip,#extdlg .chip,#p-analyze .chip,#p-analyze button.g,#p-analyze select,#p-analyze input,#p-analyze summary{min-height:40px}#p-analyze button.g{min-width:40px}}
 .kdlg{width:min(680px,94vw)}.kcards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}
@@ -634,7 +634,7 @@ body.focuspick #vp canvas{cursor:crosshair}
 @media(min-width:900px){#layersdlg{inset:auto 84px 120px auto;max-height:calc(100vh - 200px)}} /* beside the view rail, never over its Overlays button */
 
 /* ───── phone pass: iPhone first, then Android; safe areas, dynamic viewport, keyboard, compact rail, landscape (docs/STYLE.md "Phones") ───── */
-:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--kb:0px;--vh:100vh;--bot-top:70vh;--tabs-h:0px}
+:root{--sat:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--sab:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));--sal:max(env(safe-area-inset-left,0px),var(--safe-area-inset-left,0px));--sar:max(env(safe-area-inset-right,0px),var(--safe-area-inset-right,0px));--kb:0px;--vh:100vh;--bot-top:70vh;--tabs-h:0px}
 @supports (height:100dvh){:root{--vh:100dvh}}
 html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%}
 button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
