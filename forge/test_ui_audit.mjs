@@ -147,7 +147,11 @@ const face = (p) => p.textContent('#vf-name');
   await page.fill('#sec-pos', '0').catch(() => {}); await page.click('#sec-btn'); assert.ok(await page.isHidden('#secctl'));
   // the tool bar (icons only: Select, Pick, Measure, Move, Rotate, Add) and the view rail on the right
   for (const g of ['Modes', 'Transform', 'Add']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
-  assert.equal((await page.$$('#dock [data-mode], #dock [data-gz]')).length, 5); assert.ok(await page.isVisible('#addwrap'));
+  // the toolbar is being reworked (the Probe button may come or go), so check what matters: Select, Measure, Move, Rotate and Add are all there and each is named; Probe is optional.
+  { const tb = await page.$$eval('#dock [data-mode], #dock [data-gz]:not([data-gz=snap])', (b) => b.map((x) => (x.dataset.lbl || x.getAttribute('aria-label') || x.title || '').trim()));
+    for (const n of ['Select', 'Measure', 'Move', 'Rotate']) assert.ok(tb.some((t) => t.startsWith(n)), n + ' is a named tool: ' + JSON.stringify(tb));
+    assert.ok(tb.length === 4 || tb.length === 5, 'Select, Measure, Move, Rotate and an optional Probe: ' + JSON.stringify(tb)); }
+  assert.ok(await page.isVisible('#addwrap'));
   const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, cx: (r.top + r.bottom) / 2, h: innerHeight, w: r.width, hh: r.height }; });
   assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the rail is a vertical strip at the right edge: ' + JSON.stringify(rail)); assert.ok(Math.abs(rail.cx - rail.h / 2) < 6, 'and centred');
   for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
@@ -204,7 +208,7 @@ const face = (p) => p.textContent('#vf-name');
   await page.click('#ask'); await page.keyboard.type('make it taller'); assert.equal(await page.isDisabled('#send'), false);
   await page.keyboard.press('Shift+Enter'); await page.keyboard.type('x'); assert.equal(await page.inputValue('#ask'), 'make it taller\nx');
   await page.fill('#ask', ''); assert.equal(await page.isDisabled('#send'), true);
-  await page.fill('#ask', 'hello'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /simple rules/.test(document.querySelector('#reply').innerText), null, { timeout: 10000 }); // no key: Enter sends, and the words are read by rules
+  await page.fill('#ask', 'hello'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /(simple|read by) rules/.test(document.querySelector('#reply').innerText), null, { timeout: 10000 }); // no key: Enter sends, and the words are read by rules. (Design changed: with a body pointed at, the local reader answers in local-focus.js, "...not one of the requests I can read by rules"; the generic "simple rules" line only shows with nothing pointed at. Either wording proves the offline rules reader answered.)
   // shortcut sheet
   await page.click('#vp canvas', { position: { x: 600, y: 300 } }); await page.keyboard.press('?'); await page.waitForSelector('#kbdlg[open]');
   const kb = await page.textContent('#kbbody'); for (const w of ['Undo', 'Iso', 'Perspective / orthographic', 'Section on / off', 'Rename']) assert.ok(kb.includes(w), w);
@@ -226,7 +230,7 @@ const face = (p) => p.textContent('#vf-name');
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '[data-mode=orbit]', '[data-gz=rotate]', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#addwrap button', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
   const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Design', 'Analysis', 'Loops']);
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
@@ -245,7 +249,8 @@ const face = (p) => p.textContent('#vf-name');
   // header overflow and More
   await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'analyze', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
-  await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');
+  // Design changed: More no longer lives in a bottom bar; it is in the Design tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Design sheet first.
+  await page.tap('#pt-design'); await page.waitForSelector('#left.show'); await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose'); await page.tap('#pt-design'); await page.waitForSelector('#left.show', { state: 'hidden' });
   // views: the split button works by touch
   await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#view-chev', { state: 'visible' }); for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id + ' is in the more panel'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
   const pr = await page.$eval('#viewpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }); assert.ok(pr[0] >= 0 && pr[1] <= W, 'the view popover fits the screen'); await shot(page, 'phone_viewpop');
