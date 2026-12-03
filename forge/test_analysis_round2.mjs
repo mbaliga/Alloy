@@ -65,7 +65,7 @@ test('heat and heat 3D on the starter agree within 6 K on the hottest part and o
 test('strength: the automatic CPU run is a quick screening: the stress and the safety factor of the same grid at the loose tolerance agree with a tight one to 0.5 %', async () => {
   const { input } = await starter();
   const t0 = Date.now(), r = await ST.runStructural(withExt(input, 'xyz.mdhv.structural', { preset: 'drop', preset_dir: '-y', backend: 'cpu' }), ctx()), secs = (Date.now() - t0) / 1000;
-  assert.ok(r.warnings.some((w) => /screening grid is used to answer in about 15 seconds/.test(w))); assert.ok(secs < 40, `${secs.toFixed(0)} s`);
+  assert.ok(r.warnings.some((w) => /coarse grid is used to answer in about 30 seconds/.test(w))); assert.ok(secs < 32, `${secs.toFixed(0)} s`);
   const h = row(r, 'voxel_size'), tight = await ST.runStructural(withExt(input, 'xyz.mdhv.structural', { preset: 'drop', preset_dir: '-y', backend: 'cpu', quality: 'draft', h_mm: h, tol: 1e-8 }), ctx());
   for (const m of ['max_von_mises', 'min_safety_factor', 'max_displacement']) assert.ok(Math.abs(row(r, m) - row(tight, m)) / row(tight, m) < 5e-3, `${m}: ${row(r, m)} against ${row(tight, m)}`);
   assert.ok(row(r, 'solver_iterations') < 0.6 * row(tight, 'solver_iterations'), 'fewer iterations');
