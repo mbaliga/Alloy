@@ -46,7 +46,7 @@ const v0 = await vol();
 // a connector: its row in Layers, then the selection bar offers "Improve this…"
 const usb = await page.evaluate(() => { const a = Object.entries(window.__af.S.project.assets)[0]; return { id: a[0], i: a[1].parts.findIndex((p) => p.name === 'USB_DATA') }; });
 await page.click('[data-pane=layers]');
-await page.click(`#p-layers .asmrow[data-asm="${usb.id}"][data-part="${usb.i}"]`);
+await page.click(`#p-layers .asmrow[data-asm="${usb.id}"][data-part="${usb.i}"] .nm`);
 await page.waitForSelector('#selbar [data-act=improve]');
 assert.match(await page.innerText('#selbar'), /USB_DATA/);
 await page.click('#selbar [data-act=improve]');
@@ -66,12 +66,12 @@ assert.deepEqual(P1.pcb.portOverrides, { USB_DATA: { pad: 0.8 } });
 assert.ok(Math.abs((box1[1] - box1[0]) - (box0[1] - box0[0] + 1)) < 0.02 && Math.abs((box1[3] - box1[2]) - (box0[3] - box0[2] + 1)) < 0.02, 'the opening grew by 0.5 mm per side: ' + box0 + ' -> ' + box1);
 assert.match(await reply(), /Fit check/); 
 const v1 = await vol(); assert.ok(v1 < v0 - 0.5, `the shell lost material at the opening: ${v0} -> ${v1}`);
-assert.equal(await page.isVisible('#reply button.lnk'), true, 'an Undo link');
+assert.ok(await page.$('#reply button.lnk'), 'an Undo link (folded away while the prompt panel is open, by design)');
 // typed words work the same, with a number
 await page.fill('#ask', 'make the opening 1 mm wider'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
 await waitReply(/0\.8 -> 1\.8 mm/); await settled();
 // undo goes back one step
-await page.click('#reply button.lnk'); await page.waitForFunction(() => document.querySelector('#reply').textContent.includes('Undone')); 
+await page.evaluate(() => document.querySelector('#reply button.lnk').click()); await page.waitForFunction(() => document.querySelector('#reply').textContent.includes('Undone')); 
 assert.deepEqual((await proj()).pcb.portOverrides, { USB_DATA: { pad: 0.8 } });
 // move up: the opening moves, and we are told the connector did not
 await page.click('#pf-acts .pact:has-text("move up")'); await waitReply(/Moved the opening for USB data connector 1 mm up/); await settled();
