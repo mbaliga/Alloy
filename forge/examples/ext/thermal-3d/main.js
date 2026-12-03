@@ -770,7 +770,7 @@ function buildModel(input, settings, ctx) {
   const bodyBox = new Map(bodies.map((b) => [bodyOwner.get(b.name), b.bbox]));
   const mounts = (cond.mounts || []).filter((m) => m.kind === 'contact');
   for (const m of cond.mounts || []) if (m.kind === 'fixed') warnings.push(`Mount "${m.id}" is a fixed (structural) mount; it has no thermal effect here. Use the fixed-temperature setting for a thermal Dirichlet face.`);
-  const exCell = [], exFace = [], exKind = [], exParam = [];
+  const exCell = [], exFace = [], exKind = [], exParam = [], mtHit = new Set(), fxHit = new Set();
   const nearBox = (box, c, tol) => !box || [0, 1, 2].every((q) => c[q] >= Math.min(box[2 * q], box[2 * q + 1]) - tol && c[q] <= Math.max(box[2 * q], box[2 * q + 1]) + tol);
   for (let a = 0; a < n; a++) {
     if (own[a] === CAVITY) continue;
@@ -782,16 +782,18 @@ function buildModel(input, settings, ctx) {
       const facePos = lo[ax] + (idx3[ax] + (plus ? 1 : 0)) * hMm, fc = centre.slice(); fc[ax] = facePos;
       const owner = owners[own[a]], bx = bodyBox.get(own[a]);
       let kind = 0, param = 0;
-      const onBodyFace = (name) => owner.name === name && owner.kind === 'body' && (plus ? facePos >= bx.max[ax] - 0.51 * hMm : facePos <= bx.min[ax] + 0.51 * hMm);
-      const fx = settings.fixed.find((q) => q.face === FACE_LIST[f] && (!q.body || q.body === owner.name) && nearBox(q.box, fc, 0.51 * hMm));
-      if (fx) { kind = 2; param = fx.T; }
-      else {
-        const mt = mounts.find((q) => q.face === FACE_LIST[f] && onBodyFace(q.body) && nearBox(q.box, fc, 0.51 * hMm));
-        if (mt) { kind = 1; param = mt.conductance_W_m2K; }
-      }
+      // a mount with a box attaches to ANY exposed face of that body with the mount's normal inside the box (a rail channel between clamp jaws is not at the bounding-box extreme); without a box only the extreme face counts
+      const onBodyFace = (name, box) => owner.name === name && owner.kind === 'body' && (box || (plus ? facePos >= bx.max[ax] - 0.51 * hMm : facePos <= bx.min[ax] + 0.51 * hMm));
+      const fxs = settings.fixed.filter((q) => q.face === FACE_LIST[f] && (!q.body || q.body === owner.name) && nearBox(q.box, fc, 0.51 * hMm));
+      const mts = mounts.filter((q) => q.face === FACE_LIST[f] && onBodyFace(q.body, q.box) && nearBox(q.box, fc, 0.51 * hMm));
+      for (const q of fxs) fxHit.add(q); for (const q of mts) mtHit.add(q);
+      if (fxs.length) { kind = 2; param = fxs[0].T; }
+      else if (mts.length) { kind = 1; param = mts[0].conductance_W_m2K; }
       exCell.push(a); exFace.push(f); exKind.push(kind); exParam.push(param);
     }
   }
+  for (const q of mounts) if (!mtHit.has(q)) warnings.push(`Mount "${q.id}" (contact, ${q.body} ${q.face}${q.box ? ' inside its box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it carries no heat. ${q.box ? 'Check the box encloses a face of that body with this normal, or use a finer resolution.' : 'Without a box a mount attaches only to the body\'s outermost face in that direction; give it a box to attach it to an inner face.'}`);
+  for (const q of settings.fixed) if (!fxHit.has(q)) warnings.push(`Fixed-temperature face (${q.face}${q.body ? ', ' + q.body : ''}, ${(q.T - KELVIN).toFixed(0)} °C${q.box ? ', box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it holds nothing.`);
   const m = exCell.length;
   // area correction: the voxel surface of a curved or tilted body is larger (staircase) than the mesh surface. The film conductance
   // of each body's exposed faces is scaled, per axis, so the voxel faces normal to an axis carry exactly the share of the true mesh
@@ -1011,6 +1013,27 @@ function cellAt(model, x, y, z) {
   return struct.cellOf[i + grid.dims[0] * (j + grid.dims[1] * kk)];
 }
 
+/**
+ * Mean and peak temperature of every PCB part (board and components) from the cell temperatures inside its keep-out box, as summary rows
+ * part_mean.<slug> and part_peak.<slug> (°C). The mean row also carries `part`: { name, kind, power_W, assumed, limit_C? } so the Analyze pane can
+ * show a table. power_W is the sum of the heat sources aimed at the part; `assumed` is true when any of them was a guess. limit_C is the
+ * component's own limit_C when the document gives one (the document has no default junction limits, so none is invented).
+ */
+function partTemperatureRows(model, sim, input) {
+  const { owners, partOwners, own, n, grid, struct } = model, C = (x) => x - KELVIN, rows = [], used = new Set();
+  const heat = (input.setup.conditions && input.setup.conditions.heat) || [], comps = (input.setup.pcb && input.setup.pcb.components) || [];
+  for (const id of partOwners.slice(0, 60)) {
+    let sum = 0, cnt = 0, peak = -Infinity, pa = -1;
+    for (let a = 0; a < n; a++) if (own[a] === id) { sum += sim.T[a]; cnt++; if (sim.T[a] > peak) { peak = sim.T[a]; pa = a; } }
+    if (!cnt) continue;
+    const o = owners[id], hs = heat.filter((x) => x.target && x.target.pcb === o.name), comp = comps.find((c) => c.name === o.name);
+    let slug = String(o.name).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36) || 'part'; for (let i = 2; used.has(slug); i++) slug = slug.slice(0, 32) + '_' + i; used.add(slug);
+    const part = { name: o.name, kind: o.kind, power_W: hs.reduce((q, x) => q + x.power_W, 0), assumed: hs.some((x) => x.assumed), voxels: cnt, ...(comp && Number.isFinite(comp.limit_C) ? { limit_C: comp.limit_C } : {}) };
+    rows.push({ metric: `part_mean.${slug}`, value: C(sum / cnt), unit: '°C', part }, { metric: `part_peak.${slug}`, value: C(peak), unit: '°C', where: cellCentre(grid, struct.cells[pa]) });
+  }
+  return rows;
+}
+
 /** Surface and per-face summary quantities from a finished simulation. */
 function summarise(model, sim, settings) {
   const { n, own, owners, m, exCell, exKind, exParam, hM, k, areaF, Tamb, struct, grid } = model, T = sim.T;
@@ -1069,7 +1092,7 @@ function simulateSync(input, override) {
   const op = cpuOperatorSync(model);
   const sim = driveSync(simulateGen(model, settings, op, 1e-10), op);
   const sm = summarise(model, sim, settings);
-  const out = { model, sim, settings, warnings, q: sim.q, qIn: model.Qin, maxTK: sm.maxT, minTK: sm.minT, maxCK: sm.maxC, maxSK: sm.maxS, iters: sim.iters, outer: sim.outer, converged: sim.converged, balance: sim.balance, h: model.grid.h, active: model.n,
+  const out = { parts: partTemperatureRows(model, sim, input), model, sim, settings, warnings, q: sim.q, qIn: model.Qin, maxTK: sm.maxT, minTK: sm.minT, maxCK: sm.maxC, maxSK: sm.maxS, iters: sim.iters, outer: sim.outer, converged: sim.converged, balance: sim.balance, h: model.grid.h, active: model.n,
     timeToLimit: sim.hist.timeToLimit, peakTK: sim.hist.peakK,
     tAt: (x, y, z) => { const a = cellAt(model, x, y, z); return a < 0 ? NaN : sim.T[a]; },
     meanTK: (() => { let s = 0, c = 0; for (let a = 0; a < model.n; a++) if (model.own[a] !== CAVITY) { s += sim.T[a]; c++; } return s / c; })() };
@@ -1093,6 +1116,8 @@ const ASSUMPTIONS = [
   'Air enclosed by the walls is one conducting medium with an effective conductivity: conduction times a Nusselt number of 0.2 Ra^(1/4) (not below 1) plus a linearised radiation conductivity for the gap length 2V/A (the true gap of a slab-shaped cavity), with the Rayleigh temperature difference taken between the cavity-facing surfaces of the internal parts and of the walls. This is a coarse stand-in for internal convection and radiation, not a flow solution.',
   'PCB parts are painted into the grid: the board is anisotropic (FR-4, 0.29 W/(m K), through its thickness; in the plane the setting board_k_inplane, default 20 W/(m K), as for a multilayer board with copper planes; no individual traces or vias), components are a lumped block with k = 5 W/(m K). Use the heat-source power as the junction power; junction-to-case resistances are not modelled. The hottest component temperature depends strongly on the board model (an FR-4-only board runs far hotter).',
   'Heat sources are volumetric and uniform over the part or body they target.',
+  'A contact mount with a box attaches to every exposed voxel face of its body with the mount\'s normal inside the box (including a channel between clamp jaws); with no box it attaches to the body\'s outermost face in that direction. Every mount, fixed-temperature face or heat source that matches nothing is listed as a warning.',
+  'Part temperatures (mean and peak per PCB part) are read from the cells inside the part\'s keep-out box. A part is one lumped block, so its peak is a block temperature, not a junction temperature. Heat powers marked assumed are guesses, not data sheet values.',
 ];
 
 /** The analysis run (in the Worker). */
@@ -1147,6 +1172,7 @@ async function runThermal3D(input, ctx) {
     { metric: 'voxel_size', value: grid.h, unit: 'mm' }, { metric: 'active_voxels', value: model.n, unit: '' }, { metric: 'voxel_budget', value: model.budget, unit: '' },
     { metric: 'solver_iterations', value: sim.iters, unit: '' }, { metric: 'solve_seconds', value: +(tSolve).toFixed(3), unit: 's' });
   void Qout;
+  rows.push(...partTemperatureRows(model, sim, input));
   // fields: voxel temperature (outside air has no value) and a per-vertex surface temperature on each body
   const total = grid.total, vox = new Float32Array(total).fill(NaN);
   for (let a = 0; a < model.n; a++) vox[model.struct.cells[a]] = C(sim.T[a]);
