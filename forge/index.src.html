@@ -642,7 +642,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  #rail{top:calc(var(--sat) + 64px);transform:none;right:calc(6px + var(--sar));width:50px;max-height:max(120px,calc(var(--bot-top) - var(--sat) - 72px));overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
  #rail::-webkit-scrollbar{display:none}
  #rail-more{display:inline-flex}
- body:has(#left.show) #rail{max-height:max(96px,calc(var(--vh,100vh) * .46 - var(--tabs-h,58px) - var(--sat,0px) - 72px))}
+ @media(orientation:portrait){body:has(#left.show) #rail{max-height:max(96px,calc(var(--vh,100vh) * .46 - var(--tabs-h,58px) - var(--sat,0px) - 72px))}}
  .railx{display:none}
  .railx.flyout{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:20px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:7;position:fixed;width:56px}
  .railx.flyout .rbtn{width:46px;min-width:46px;height:40px;border-radius:14px;flex-direction:column;gap:1px;padding:0}

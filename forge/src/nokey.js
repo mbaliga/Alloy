@@ -16,7 +16,9 @@ body.light #nokey{--pop-bg:rgba(250,252,253,.97)}
 #nokey[hidden]{display:none}#nokey .nk-t{flex:1;min-width:0}
 #nokey button{min-height:44px;min-width:44px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--acc);border-radius:999px;padding:0 12px}
 #nokey .nk-x{color:var(--faint);font-size:18px;padding:0}
-@media(pointer:fine){#nokey button{min-height:32px}}`; document.head.append(st);
+@media(pointer:fine){#nokey button{min-height:32px}}
+/* a short landscape screen has no room in the bottom stack: the line sits at the top of the view instead */
+@media(max-height:520px){#bottom>#nokey{position:fixed;top:calc(var(--sat,0px) + 58px);left:calc(8px + var(--sal,0px));width:min(440px,calc(100vw - 96px));z-index:6}}`; document.head.append(st);
   function refresh() { el.hidden = dismissed || !noModel(); }
   refresh();
   return { refresh, dismiss() { dismissed = true; refresh(); }, el };
