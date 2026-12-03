@@ -119,8 +119,8 @@ test('a request that is not about the focus goes to the global planner when it u
 
 test('unsupported requests name the focus and list what can be done for that kind of focus, in one line', () => {
   const P = mk();
-  const cases = [[partFocus(P, 'USB_DATA'), 'round this corner', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
-    [pointFocus(), 'add text here', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'add vents here', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
+  const cases = [[partFocus(P, 'USB_DATA'), 'make it purple', /bigger opening/], [partFocus(P, 'RP3A0 SoC (assumed size and place)'), 'make it blue', /more room around this/],
+    [pointFocus(), 'make it purple', /add vents here.*add a hole here/], [{ kind: 'body', name: 'Shell' }, 'add vents here', /thicker walls/], [{ kind: 'feature', id: 'x', name: 'Vents', body: 'Shell' }, 'make this wider', /inspector/]];
   for (const [f, t, re] of cases) { const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled && r.ops.length === 0, t); assert.match(r.say, re, t); assert.ok(!/\n/.test(r.say), 'one line'); assert.match(r.say, /^Pointing at /); }
 });
 
@@ -294,7 +294,7 @@ test('runFocusPrompt: applies a typed op once, says what changed with before and
 test('runFocusPrompt: nothing changed is said as such; unsupported gets the help; global goes back to the caller; a locked part is refused', async () => {
   const e = env(mk()); e.S.focus = partFocus(e.S.project, 'USB_DATA');
   assert.equal(await runFocusPrompt(e, 'less room'), 'said'); assert.match(e.said.at(-1), /^Nothing changed: /); assert.equal(e.S.undo.length, 0);
-  assert.equal(await runFocusPrompt(e, 'round this corner'), 'said'); assert.match(e.said.at(-1), /^Pointing at USB data connector: /);
+  assert.equal(await runFocusPrompt(e, 'make it purple'), 'said'); assert.match(e.said.at(-1), /^Pointing at USB data connector: /);
   assert.equal(await runFocusPrompt(e, 'compact enclosure'), false);
   e.S.project.pcb.components.find((c) => c.name === 'USB_DATA').locked = true;
   assert.equal(await runFocusPrompt(e, 'bigger opening'), 'said'); assert.match(e.said.at(-1), /locked by the user/); assert.equal(e.S.undo.length, 0, 'nothing applied');

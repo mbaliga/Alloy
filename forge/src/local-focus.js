@@ -11,6 +11,7 @@
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
 import { localPlan } from './local-prompt.js';
 import { portCutouts } from './assembly-design.js';
+import { openingsOf, nearestOpening, sizeNote, boxSize } from './focus-open.js';
 import { PORT_PAD, PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride } from './part-overrides.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
@@ -86,6 +87,11 @@ const OPENING = /\b(opening|openings|port|cut-?outs?|aperture|hole|gap|slot)\b/;
 const ROOM = /\b(room|clearance|space|spacing|breathing|gap|fit)\b/;
 const DEIXIS = /\b(this|here|it|that|these|those|the (?:opening|connector|port|plug|socket|part|vent|vents|hole|boss|rib|face|wall|spot))\b/;
 const FOCUS_NOUN = /\b(opening|port|connector|plug|socket|cut-?out|vents?|slots?|holes?|boss|standoff|post|pillar|rib|ribs|clearance|room|thicker|thicken|thick|reinforce\w*|stiffer|stronger)\b/;
+const OPEN_NOUN = /\b(openings?|ports?|cut-?outs?|apertures?|connectors?|sockets?|plugs?)\b|\bhole in the wall\b/;
+const VENTY = /\bvent|\bgrille|\bventilat|\bair ?holes?\b/;
+const ROUND = /\b(round\w*|fillet\w*|chamfer\w*|bevel\w*|smooth\w*)\b/;
+const CORNER = /\b(corners?|edges?)\b/;
+const TEXTY = /\b(text|label|lettering|engrav\w*|emboss\w*|logo|write|name ?plate)\b/;
 const GLOBAL_SUBJECT = /\b(enclosure|case|housing|everything|whole|overall|entire|all (?:the )?(?:parts|walls|openings))\b/;
 const DIRS = [['up', /\b(up|upward|upwards|higher|raise)\b/], ['down', /\b(down|downward|downwards|lower|drop)\b/], ['left', /\bleft\b/], ['right', /\bright\b/]];
 
@@ -98,8 +104,8 @@ export function helpFor(project, f, label) {
     if (o) return `${lead} Without a model I can do "bigger opening", "smaller opening", "move the opening up 1 mm" (down, left, right), "remove the opening", "more room around this", "less room" and "add vents over it".`;
     return `${lead} This part has no opening in the case. Without a model I can do "more room around this", "less room" and "add vents over it".`;
   }
-  if (f.kind === 'point') return `${lead} Without a model I can do "add vents here" (or "add 7 vents here"), "add a hole here" (or "add a 4 mm hole here"), "add a boss here", "add a rib here", "thicker here" and "remove this vent".`;
-  if (f.kind === 'body') return `${lead} Without a model I can do "thicker walls", "thinner walls" (add "by 0.5 mm"), "more room inside" and "less room inside". For vents, holes or a boss, tap a spot on it first (Pick), then say "add vents here".`;
+  if (f.kind === 'point') return `${lead} Without a model I can do "add vents here" (or "add 7 vents here"), "add a hole here" (or "add a 4 mm hole here"), "add a boss here", "add a rib here", "add a label recess here", "thicker here" and "remove this vent". For a connector opening near the spot: "make this opening bigger" (smaller, move, close).`;
+  if (f.kind === 'body') return `${lead} Without a model I can do "thicker walls", "thinner walls" (add "by 0.5 mm"), "more room inside" and "less room inside". For vents, holes or a boss, tap a spot on it first (Pick), then say "add vents here". To change one connector opening, tap the opening itself (or a spot next to it) and say "make this opening bigger"; I never redesign the whole case from a request about one spot. For the whole case, say so: "make the enclosure looser".`;
   return `${lead} Editing a single step needs a model: use the inspector for its fields.`;
 }
 
@@ -126,8 +132,8 @@ export function focusActions(f, project, ctx = {}) {
 }
 
 // ───────────────────────── features this planner adds, and finding them again
-const NAMES = { vents: 'Vents here', hole: 'Hole here', boss: 'Boss here', pad: 'Thicker here', rib: 'Rib here' };
-const NAME_RE = /^(Vents|Hole|Boss|Thicker|Rib) here/;
+const NAMES = { vents: 'Vents here', hole: 'Hole here', boss: 'Boss here', pad: 'Thicker here', rib: 'Rib here', label: 'Label here' };
+const NAME_RE = /^(Vents|Hole|Boss|Thicker|Rib|Label) here/;
 const num = (s) => { const n = Number(s); return Number.isFinite(n) ? n : null; };
 /** Where a feature of this planner (or an auto vent row) sits: the points it covers, as [x,y,z] lists, and a reach in mm. */
 function footprint(f) {
@@ -163,6 +169,57 @@ const bodyBox = (ctx, name) => { const b = ((ctx && ctx.bodies) || []).find((x) 
 function plan(ops, say, extra = {}) { return { handled: true, ops, say, ...extra }; }
 const nothing = (why) => ({ handled: true, ops: [], say: `Nothing changed: ${why}`, nochange: true });
 
+/** The part focus of a pcb component (the reverse of componentFor), or null. */
+export function partFocusOfComp(project, comp) {
+  for (const [asset, a] of Object.entries(project.assets || {})) {
+    if (!a || a.kind !== 'assembly') continue;
+    for (let i = 0; i < a.parts.length; i++) {
+      const f = { kind: 'part', asset, i, name: a.parts[i].name, tag: a.parts[i].tag }, c = componentFor(project, f);
+      if (c && c.name === comp.name) { f.label = plainLabel(project, f); return f; }
+    }
+  }
+  return null;
+}
+const compNamed = (P, name) => ((P.pcb && P.pcb.components) || []).find((c) => c.name === name) || null;
+
+/**
+ * "Make this opening bigger" with a spot or the whole case as the focus: resolve it to the opening nearest the spot (or the only
+ * opening there is), run the part planner on it, and say which one was chosen and its size before and after.
+ */
+function viaOpening(t, f, project, ctx, near = 8) {
+  const os = openingsOf(project), label = plainLabel(project, f);
+  if (!os.length) return nothing('this case has no connector openings (none of the parts reaches an edge of the board).');
+  let o = null;
+  if (f.kind === 'point') {
+    o = nearestOpening(project, f.point, f.face, near);
+    if (!o) return plan([], `No connector opening within ${near} mm of where you pointed on ${label}, so nothing changed. Tap the opening itself, or a spot right next to it (Pick), or the connector's row in Layers, then ask again. The openings are: ${os.map((x) => plainPartName(x.name)).join(', ')}.`, { nochange: true });
+  } else if (os.length === 1) o = os[0];
+  else return plan([], `${label} has ${os.length} openings (${os.map((x) => plainPartName(x.name)).join(', ')}) and I cannot tell which one "this" is, so nothing changed and the whole case was not touched. Tap the opening you mean (Pick), or a spot right next to it, or its row in Layers; then say "make this opening bigger".`, { nochange: true });
+  const comp = compNamed(project, o.name), pf = comp && partFocusOfComp(project, comp);
+  if (!pf) return nothing(`I could not find the part behind that opening (${o.name}).`);
+  const r = planPart(t, pf, project, ctx), pn = plainPartName(o.name);
+  const lead = f.kind === 'point' ? `Nearest opening to where you pointed: ${pn} connector, ${sz(o)} mm, ${o.dist} mm away${o.dist === 0 ? ' (you pointed right at it)' : ''}. ` : `The only opening in ${label}: ${pn} connector, ${sz(o)} mm. `;
+  return { ...r, say: lead + r.say, opening: o.name };
+}
+const sz = (o) => `${o.size[0]} x ${o.size[1]}`;
+
+/** Requests the rules cannot do, answered specifically (never the generic "can't read that"). null when the words are not one of these. */
+function topicReply(t, f, project) {
+  const lead = `Pointing at ${plainLabel(project, f)}: `;
+  if (ROUND.test(t) && CORNER.test(t)) return plan([], `${lead}I did not change anything: Forge has no typed "round one corner" op yet, and I will not fake one. What exists: a Box feature has a corner radius (inspector, field "radius"), and the case's outer radius is part of its style. For a rounded corner on a part you modelled, select that step and raise its radius.`, { nochange: true });
+  if (/\bheat ?sinks?\b|\bfins?\b/.test(t)) return plan([], `${lead}I did not change anything: a heatsink is a part you import or model, not something I add by rules. What I can do here: "add vents here" over the hot spot, or "more room around this" for a part.`, { nochange: true });
+  return null;
+}
+
+/** Replace the earlier feature of this planner at the same spot (same kind), instead of stacking a copy; nothing when it already is that. */
+function onceHere(project, f, feat, say) {
+  const old = removable(project, f).filter((x) => x.type === feat.type && NAME_RE.test(x.name || '') && String(x.name).split(' (')[0] === feat.name.split(' (')[0]);
+  const same = (x) => Object.entries(feat).every(([k, v]) => (Array.isArray(v) ? v.map(String).join() === (x[k] || []).map(String).join() : String(v) === String(x[k])));
+  if (old.some(same)) return nothing(`${feat.name.split(' (')[0].toLowerCase()} is already there, exactly like that, where you pointed. Ask for a different size (for example "by 3 mm") to change it.`);
+  const ops = [...old.map((x) => ({ op: 'remove_feature', id: x.id })), { op: 'add_feature', feature: feat }];
+  return plan(ops, old.length ? `${say} (It replaces the earlier "${old[0].name}" at this spot, so nothing is stacked.)` : say);
+}
+
 /**
  * Fit a patch of `long` x `row` mm (the long side along the face's first tangent, see TANGENTS) around a point of a face, `margin` mm clear of
  * every edge of the body. The patch shrinks to the face and its centre is nudged inward by at most `slide` mm; null when it cannot fit.
@@ -179,6 +236,7 @@ function fitOnFace(bb, pt, face, long, row, { margin = 4, slide = 4, minLong = 6
   return { c, L, W, moved, li, ri };
 }
 const tooClose = (what, label) => nothing(`there is no room for ${what} there: ${label} is too close to an edge of the face. Pick a spot further in.`);
+const dedupe = (project, f, r) => (r.ops && r.ops.length === 1 && r.ops[0].op === 'add_feature' ? { ...onceHere(project, f, r.ops[0].feature, r.say), ...(r.warn ? { warn: r.warn } : {}) } : r);
 const nearWhere = (moved) => (moved > 0.05 ? 'near' : 'on');
 
 /** Vents centred on a point of a face. `pt` = [x,y,z], `face` = '+y' etc. `slide` = how far (mm) the row may be nudged inward to keep clear of an edge. */
@@ -200,6 +258,12 @@ function ventsAt(project, ctx, body, pt, face, count, label, slide = 4) {
 
 // ───────────────────────── planners per kind of focus
 function planPart(t, f, project, ctx) {
+  const r = planPartOwn(t, f, project, ctx), comp = r.ops && r.ops.some((o) => o.op === 'set_port') && componentFor(project, f);
+  const sn = comp ? sizeNote(project, r.ops, comp.name) : '';
+  return sn ? { ...r, say: r.say + ' ' + sn } : r;
+}
+function planPartOwn(t, f, project, ctx) {
+  const tr = topicReply(t, f, project); if (tr) return tr;
   const label = plainLabel(project, f), comp = componentFor(project, f);
   if (!comp) return plan([], helpFor(project, f, label), { help: true });
   const open = openingOf(project, comp), now = open && openingNow(project, comp), ov = portOverride(project.pcb, comp.name) || {};
@@ -225,6 +289,13 @@ function planPart(t, f, project, ctx) {
     if (!open) return noOpening('close');
     if (now.removed) return nothing(`the opening for ${label} is already closed.`);
     return plan([{ op: 'set_port', part: comp.name, remove: true }], `Closed the opening for ${label}. The wall is solid there now; the connector cannot be reached from outside. Say "restore the opening" to bring it back.`);
+  }
+  // move the opening: no direction given, so ask which way (chips)
+  if (/\b(move|shift|nudge|slide|push|offset)\b/.test(t) && !DIRS.some(([, re]) => re.test(t)) && (OPENING.test(t) || OPEN_NOUN.test(t) || /\b(it|this)\b/.test(t)) && !ROOM.test(t)) {
+    if (!open) return noOpening('move');
+    if (now.removed) return nothing(`the opening for ${label} is closed. Say "restore the opening" first.`);
+    const st = amt != null ? amt : 1, ch = ['up', 'down', 'left', 'right'].map((d) => ({ label: d, text: `move the opening ${d} ${S2(st)} mm` }));
+    return plan([], `Which way should the opening for ${label} move? Tap a direction (as you see that side in the ${faceWord(open.dir)[0].toUpperCase() + faceWord(open.dir).slice(1)} view).`, { nochange: true, choices: ch });
   }
   // move the opening
   const dir = /\b(move|shift|nudge|slide|push|raise|lower|drop|offset)\b/.test(t) ? DIRS.find(([, re]) => re.test(t)) : null;
@@ -265,6 +336,11 @@ function planPart(t, f, project, ctx) {
 }
 
 function planPoint(t, f, project, ctx) {
+  const tr = topicReply(t, f, project); if (tr) return tr;
+  if (OPEN_NOUN.test(t) && !VENTY.test(t)) return viaOpening(t, f, project, ctx); // "make this opening bigger": the opening nearest the spot, not a shell edit
+  return dedupe(project, f, planPointOwn(t, f, project, ctx));
+}
+function planPointOwn(t, f, project, ctx) {
   const label = plainLabel(project, f), body = f.body, face = f.face, near = removable(project, f);
   const amt = mmIn(t), cnt = (t.match(/\b(\d+)\s*(?:vents?|slots?)\b/) || [])[1];
   const remove = /\b(remove|delete|get rid of|undo|take (?:it|this|them) (?:out|away|off))\b/.test(t);
@@ -277,6 +353,7 @@ function planPoint(t, f, project, ctx) {
   // make my own hole / boss bigger or smaller
   if ((GROW.test(t) || SHRINK.test(t)) && /\b(hole|boss|standoff|post)\b/.test(t)) {
     const x = near.find((y) => (/\bhole\b/.test(t) ? y.type === 'hole' : y.type === 'standoff'));
+    if (!x && /\bhole\b/.test(t) && nearestOpening(project, f.point, f.face, 4)) return viaOpening(t, f, project, ctx, 4); // a hole in the wall that is a connector opening
     if (!x) return nothing(`there is no ${/\bhole\b/.test(t) ? 'hole' : 'boss'} of mine near where you pointed.`);
     const step = amt != null ? amt : 0.5, d0 = num(x.d) ?? 3, d1 = r2(Math.max(1, d0 + (GROW.test(t) ? step : -step)));
     if (d1 === d0) return nothing(`the ${x.type} is already ${d0} mm.`);
@@ -285,12 +362,20 @@ function planPoint(t, f, project, ctx) {
   if (/\bvent|\bgrille|\bventilat|\bslots?\b|\bair ?holes?\b/.test(t)) return ventsAt(project, ctx, body, f.point, face, cnt ? +cnt : 5, label);
   const ai = AXI[face[1]], s = face[0] === '+' ? 1 : -1, wall = wallOf(project), bb = bodyBox(ctx, body);
   const at = (outward) => { const p = [...f.point]; p[ai] = f.point[ai] + s * outward; return p.map(S2); };
-  if (/\bhole\b|\bdrill|\bscrew\b/.test(t)) {
+  const bossy = /\b(boss|bosses|standoffs?|posts?|pillars?)\b/.test(t) || (/\bmount\b/.test(t) && !/\bhole\b/.test(t));
+  if (TEXTY.test(t) && !bossy) {
+    const fit = fitOnFace(bb, f.point, face, 20, 8, { margin: 3, slide: 4, minLong: 8, minRow: 4 }), dep = Math.min(0.6, wall / 2);
+    if (!fit) return tooClose('a label recess', label);
+    const size = [0, 0, 0]; size[ai] = dep + 0.4; size[fit.li] = fit.L; size[fit.ri] = fit.W;
+    const c = [...fit.c]; c[ai] = f.point[ai] - s * (dep / 2 - 0.2);
+    return plan([{ op: 'add_feature', feature: { type: 'box', name: NAMES.label, body, op: 'cut', size: size.map(S2), anchor: 'center', pos: c.map(S2) } }], `Cut a blank ${S2(fit.L)} x ${S2(fit.W)} mm label recess, ${S2(dep)} mm deep, in the ${faceWord(face)} of ${body} where you pointed (a wall is ${S2(wall)} mm). Forge cannot engrave letters by rules, so this is the flat pocket for a sticker or for text you add as a feature.`);
+  }
+  if (/\bhole\b|\bdrill|\bscrew\b/.test(t) && !bossy) {
     const d = amt != null ? amt : /\bm(\d)\b/.test(t) ? { 2: 2.4, 3: 3.4, 4: 4.5, 5: 5.5 }[+t.match(/\bm(\d)\b/)[1]] || 3.4 : 3.4;
     if (d < 0.8 || d > 30) return nothing(`a ${d} mm hole is outside what I place (0.8 to 30 mm).`);
     return plan([{ op: 'add_feature', feature: { type: 'hole', name: `${NAMES.hole} (${S2(d)} mm)`, body, op: 'cut', d: String(d), depth: S2(wall + 0.8), dir: flip(face), pos: at(0.2) } }], `Added a ${S2(d)} mm hole through the ${faceWord(face)} wall of ${body}, where you pointed (the wall there is ${S2(wall)} mm).`);
   }
-  if (/\b(boss|standoff|post|pillar|mount)\b/.test(t)) {
+  if (bossy) {
     const d = amt != null ? amt : 6, h = 4;
     return plan([{ op: 'add_feature', feature: { type: 'standoff', name: NAMES.boss, body, op: 'add', d: String(d), h: S2(h + 0.4), holeD: '2.5', holeDepth: '4', dir: face, pos: at(-0.4) } }], `Added a ${S2(d)} mm boss, ${h} mm tall, with a 2.5 mm pilot hole, standing out of the ${faceWord(face)} of ${body} where you pointed. It is on the outside.`);
   }
@@ -305,6 +390,7 @@ function planPoint(t, f, project, ctx) {
       pad ? `Thickened the ${faceWord(face)} of ${body} by ${S2(t0)} mm over a ${S2(fit.L)} x ${S2(fit.W)} mm patch ${where}. It is added to the outside, so nothing inside is touched.${under}`
         : `Added a rib, ${S2(fit.W)} mm wide and ${S2(t0)} mm tall, ${S2(fit.L)} mm long along the ${faceWord(face)} of ${body} ${where}. It is on the outside.${under}`);
   }
+  if ((GROW.test(t) || SHRINK.test(t) || /\b(close|seal|restore|reopen|move|shift|nudge)\b/.test(t)) && nearestOpening(project, f.point, f.face, 4)) return viaOpening(t, f, project, ctx, 4);
   return plan([], helpFor(project, f, label), { help: true });
 }
 
@@ -312,6 +398,8 @@ function planBody(t, f, project, ctx) {
   const label = plainLabel(project, f), e = enc(project), asm = asmOf(project);
   const isCase = e && (f.name === (e.body || 'Shell') || f.name === (e.capBody || 'Cap'));
   if (!isCase || !asm) return plan([], helpFor(project, f, label), { help: true });
+  const tr = topicReply(t, f, project); if (tr) return tr;
+  if (OPEN_NOUN.test(t) && !VENTY.test(t) && !/\b(walls?|room|clearance)\b/.test(t)) return viaOpening(t, f, project, ctx); // one opening, never the whole case
   const amt = mmIn(t), wall0 = wallOf(project), clr0 = clrOf(project);
   if (/\b(wall|walls|thick\w*|thin\w*|sturdier|stronger)\b/.test(t) && !/\b(room|clearance|space)\b/.test(t)) {
     const abs = (t.match(/(\d+(?:\.\d+)?)\s*mm\s*(?:thick\s*)?walls?/) || t.match(/walls?\s*(?:of|at|to|=)?\s*(\d+(?:\.\d+)?)\s*mm/) || [])[1];
@@ -355,7 +443,12 @@ export function planFocus(text, focus, project, ctx = {}) {
     if (focus.kind === 'point') return planPoint(t, focus, project, ctx);
     if (focus.kind === 'body') { // the body is the case: what the body words cannot do, a whole-case request (rugged, smaller, a pattern) can, so the global planner gets it, but never just an analysis run
       const r = planBody(t, focus, project, ctx);
-      return r.help && localPlan(t, project).ops.length ? { handled: false } : r;
+      if (!(r.help && localPlan(t, project).ops.length)) return r;
+      // a request about this (an opening, a spot, "make this bigger") must never become a whole-case redesign; only an explicit whole-case request may
+      const style = /\b(rugged|compact|tight\w*|roomy|slim|tough|sturdy|loose\w*|smallest|minimal)\b/.test(t);
+      if (!GLOBAL_SUBJECT.test(t) && (OPEN_NOUN.test(t) || (/\b(this|here|that|it)\b/.test(t) && (GROW.test(t) || SHRINK.test(t)) && !style)))
+        return plan([], `I did not change anything: "${text}" is about one thing, and the only way I could read it without a model is as a whole-case redesign (it can grow or shrink the whole enclosure). Tell me which thing: tap a spot or a connector (Pick), or say it about the whole case, for example "make the enclosure looser" or "thicker walls".`, { nochange: true });
+      return { handled: false };
     }
   } catch (e) { return plan([], 'Could not read that against the focus: ' + (e.message || e), { help: true }); }
   return plan([], helpFor(project, focus), { help: true });

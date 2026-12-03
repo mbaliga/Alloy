@@ -18,6 +18,7 @@ import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection } from './ask-focus.js';
 import { runFocusPrompt } from './focus-run.js';
+import { openingPickBoxes } from './focus-open.js';
 import { mountViewport } from './viewport.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
@@ -704,10 +705,12 @@ function addAtPick(type) {
 
 function onPick(e) {
   if (askFocus && askFocus.consume(e)) return; // Pick in the prompt panel: this click chooses what the request is about
+  if (e && e.opening && !e.body && (S.mode === 'measure' || S.mode === 'pick')) return; // a ray through an opening that hit nothing solid
   if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; view.setMarks(S.measure); renderPick(); blip(700); return; }
   if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
   // orbit mode: click selects a body, empty space clears; a part of an imported assembly selects its row in Layers
   if (e && e.asm) { selectAsmPart(e.asm, e.part); return; }
+  if (e && e.opening) { const cf = focusFromHit(S, e); if (cf && cf.kind === 'part') { selectAsmPart(cf.asset, cf.i); return; } } // a click on a connector opening selects the connector
   if (S.asmSel) { S.asmSel = null; syncAssemblies(false); }
   S.selBody = e ? e.body : null; S.sel = null; S.pick = e;
   refreshSel(); if (e) { blip(740); showSheet('insp'); }
@@ -958,7 +961,7 @@ async function sendPrompt() {
   try {
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
-      selection: { focus: focusForAI(S.focus), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
+      selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
       tryApply: (ops) => {
         const r = applyOps(S.project, ops);
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
@@ -991,7 +994,7 @@ function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t ==
 // ───────────────────────── boot ─────────────────────────
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
-  view = createView($('#vp'), { onPick, isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onCamera: (c) => chromeEnv.onCamera && chromeEnv.onCamera(c) });
+  view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onCamera: (c) => chromeEnv.onCamera && chromeEnv.onCamera(c) });
   buildToggles();
   let proj = null;
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}

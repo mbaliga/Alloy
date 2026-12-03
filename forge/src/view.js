@@ -348,16 +348,32 @@ export function createView(el, cb) {
   const ray = new THREE.Raycaster();
   let down = null;
   let press = 0;
+  const OPEN_TOL = 0.75; // mm of slack around an opening box when a click is tested against it
+  function openingAt(r, hitDist) {
+    let best = null; const tmp = new THREE.Vector3();
+    for (const o of cb.getOpenings() || []) {
+      const bx = o.box, q = r.intersectBox(new THREE.Box3(new THREE.Vector3(bx[0] - OPEN_TOL, bx[2] - OPEN_TOL, bx[4] - OPEN_TOL), new THREE.Vector3(bx[1] + OPEN_TOL, bx[3] + OPEN_TOL, bx[5] + OPEN_TOL)), tmp);
+      if (!q) continue;
+      const d = q.distanceTo(r.origin); if (d > hitDist + 0.3 || (best && d >= best.d)) continue;
+      best = { name: o.name, d, point: q.toArray() };
+    }
+    return best;
+  }
   function hitAt(x, y, shift, withAsm = false) {
     const r = renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, cam);
     const hits = ray.intersectObjects(pickables, false).filter((h) => !clipOn || clip.distanceToPoint(h.point) <= 0);
-    const body = hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    let body = hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    let dist = hits.length ? hits[0].distance : Infinity;
+    // a connector opening of the case (cb.getOpenings: [{ name, box }]): a ray that enters its box before it reaches the shell goes through the hole,
+    // so the click is on that opening (and the connector behind it), not on the wall or the far side of the case
+    const op = withAsm && cb.getOpenings ? openingAt(ray.ray, dist) : null;
+    if (op) { body = { ...(body || { point: op.point, normal: null, body: null, shift: !!shift }), opening: op.name }; dist = op.d; }
     if (!withAsm || !asms.size) return body;
     const a = asmRay(ray.ray);
     if (a && clipOn && clip.distanceToPoint(new THREE.Vector3(...a.point)) > 0) return body;
-    return a && (!body || a.distance < hits[0].distance) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
+    return a && (!body || a.distance < dist) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
     down = gizmo.axis ? null : [e.clientX, e.clientY, performance.now()];

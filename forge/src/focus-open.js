@@ -1,0 +1,90 @@
+// Openings through the wall as a pointing target: which connector opening is nearest to a spot, how big it is, where a click can land on it
+// in the 3D view, and the numbers (never geometry) the model is given about it. Pure functions over the project; Node-testable.
+//
+//   openingsOf(project)                 -> [{ name, dir, box, bare, removed, size:[w,h], pad, shift }]   every connector opening, current and default box
+//   nearestOpening(project, pt, face)   -> { ...opening, dist } | null                                   the opening nearest to a point (document mm)
+//   openingPickBoxes(project)           -> [{ name, box }]                                               what a click in the 3D view is tested against
+//   sizeNote(project, ops, name)        -> 'Opening size: 8.4 x 5.2 -> 8.9 x 5.7 mm.' | ''              before and after a set_port op
+//   openingFacts(project, name)         -> numbers for the model
+import { portCutouts } from './assembly-design.js';
+import { PORT_PAD, portOverride } from './part-overrides.js';
+import { applyOps } from './model.js';
+
+const AXI = { x: 0, y: 1, z: 2 };
+const r2 = (v) => Math.round(v * 100) / 100;
+export const NEAR_OPENING_MM = 8; // a spot on the shell this close to an opening box is "about that opening"
+
+const enc = (P) => (P.features || []).find((f) => f.type === 'enclosure');
+const wallOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.wall) ? +f.wall : 1.6; };
+const clrOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.clearance) ? +f.clearance : 0.3; };
+
+/** The two sizes of an opening box across its direction: [w, h] in mm. */
+export function boxSize(box, dir) {
+  const a = AXI[dir[1]], out = [];
+  for (let k = 0; k < 3; k++) if (k !== a) out.push(r2(box[k * 2 + 1] - box[k * 2]));
+  return out;
+}
+const sizeText = (s) => `${s[0]} x ${s[1]}`;
+
+export function openingsOf(project) {
+  if (!project || !enc(project) || !project.pcb) return [];
+  const w = wallOf(project), c = clrOf(project), bare = JSON.parse(JSON.stringify(project.pcb)); delete bare.portOverrides;
+  let b, n;
+  try { b = portCutouts(bare, w, c); n = portCutouts(project.pcb, w, c); } catch (_) { return []; }
+  return b.names.map((name, i) => {
+    const removed = n.removed.includes(name), j = n.names.indexOf(name), box = j >= 0 ? n.cutouts[j].box : b.cutouts[i].box, ov = portOverride(project.pcb, name) || {};
+    return { name, dir: b.dirs[name], box, bare: b.cutouts[i].box, removed, size: boxSize(box, b.dirs[name]), pad: Number.isFinite(+ov.pad) ? +ov.pad : PORT_PAD, shift: Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0] };
+  });
+}
+
+/** Distance (mm) from a point to an axis-aligned box [x0,x1,y0,y1,z0,z1]; 0 inside. */
+export function distToBox(p, box) {
+  let s = 0;
+  for (let k = 0; k < 3; k++) { const d = Math.max(box[k * 2] - p[k], 0, p[k] - box[k * 2 + 1]); s += d * d; }
+  return Math.sqrt(s);
+}
+
+/** The opening nearest to a point on a face, within NEAR_OPENING_MM; an opening on the face the point is on wins a near tie. */
+export function nearestOpening(project, pt, face, within = NEAR_OPENING_MM) {
+  if (!Array.isArray(pt)) return null;
+  let best = null;
+  for (const o of openingsOf(project)) {
+    const d = distToBox(pt, o.box), score = d - (face && o.dir === face ? 1.5 : 0);
+    if (d <= within && (!best || score < best.score)) best = { ...o, dist: r2(d), score };
+  }
+  if (best) delete best.score;
+  return best;
+}
+
+/** The boxes a click is tested against: the opening, trimmed so it reaches only 0.5 mm beyond the outside of the wall (not the 3 mm the cutter uses). */
+export function openingPickBoxes(project) {
+  const P = project, out = [], os = openingsOf(P);
+  if (!os.length) return out;
+  const comps = (P.pcb && P.pcb.components) || [], board = comps.find((x) => x.role === 'board' && x.box);
+  if (!board) return out;
+  const reach = clrOf(P) + wallOf(P) + 1 + Math.max(0, ...Object.values((P.pcb && P.pcb.partClearance) || {}).map(Number).filter(Number.isFinite));
+  for (const o of os) {
+    const box = [...o.box], a = AXI[o.dir[1]], plus = o.dir[0] === '+';
+    box[a * 2 + (plus ? 1 : 0)] = plus ? board.box[a * 2 + 1] + reach : board.box[a * 2] - reach;
+    out.push({ name: o.name, box });
+  }
+  return out;
+}
+
+/** "Opening size: A -> B mm." for the ops of a plan (set_port only), simulated on a copy. '' when nothing about the size is known. */
+export function sizeNote(project, ops, name) {
+  try {
+    const before = openingsOf(project).find((o) => o.name === name); if (!before) return '';
+    const r = applyOps(project, ops.filter((o) => o.op === 'set_port'), { actor: 'user' }), after = openingsOf(r.project).find((o) => o.name === name);
+    if (!after) return '';
+    if (after.removed) return `Opening size: ${sizeText(before.size)} mm -> closed.`;
+    if (before.removed) return `Opening size: closed -> ${sizeText(after.size)} mm.`;
+    const moved = after.shift.some((v, i) => v !== before.shift[i]);
+    return `Opening size: ${sizeText(before.size)} -> ${sizeText(after.size)} mm${moved ? ` (shift now ${after.shift.map(r2).join(', ')} mm)` : ''}.`;
+  } catch (_) { return ''; }
+}
+
+/** Numbers about an opening for the model: where it is and how big, never a mesh. */
+export function openingFacts(o) {
+  return { part: o.name, dir: o.dir, box: o.box.map(r2), size_mm: o.size, pad_mm: r2(o.pad), shift_mm: o.shift.map(r2), removed: o.removed };
+}
