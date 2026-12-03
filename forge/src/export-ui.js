@@ -1,0 +1,119 @@
+// Export menu items that need the live app: Report (.html) and 3MF (print plate), plus the per-body print orientation field.
+// The pure parts are src/report-html.js and src/export-3mf.js; this file gathers what they need from the project, the build, the
+// checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
+import { buildReportHtml } from './report-html.js';
+import { export3MF, ORIENT_LABEL } from './export-3mf.js';
+import { originalCase, ASSUMED_POWER_W } from './assembly-design.js';
+import { previewCache, orientOf, apply3 } from './assembly.js';
+import { sampleParts, sampledRows } from './sampled-checks.js';
+import { resolveSetup } from './analysis/setup.js';
+import { verdictFor } from './analysis/verdict.js';
+import { metricLabel, fmtValue } from './labels.js';
+
+/** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
+export function sampledForBuild(P, build) {
+  try {
+    const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed); if (!enc || !build) return [];
+    const names = new Set([enc.body || 'Shell', enc.capBody].filter(Boolean)), shell = (build.bodies || []).filter((b) => names.has(b.name) && b.mesh).map((b) => b.mesh);
+    const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id || !shell.length) return [];
+    const asset = P.assets[id], pv = previewCache.get(id, asset); if (!pv) return [];
+    const M = orientOf(asset), parts = [];
+    asset.parts.forEach((p, i) => {
+      if (p.tag !== 'board' && p.tag !== 'component') return;
+      const pp = pv.parts[i], pos = new Float64Array(pp.vn * 3), idx = new Uint32Array(pp.tn * 3);
+      for (let v = 0; v < pp.vn; v++) pos.set(apply3(M, [pv.pos[(pp.v0 + v) * 3], pv.pos[(pp.v0 + v) * 3 + 1], pv.pos[(pp.v0 + v) * 3 + 2]]), v * 3);
+      for (let t = 0; t < idx.length; t++) idx[t] = pv.idx[pp.t0 * 3 + t] - pp.v0;
+      parts.push({ name: p.name, pos, idx });
+    });
+    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: +enc.clearance }) : [];
+  } catch (_) { return []; /* a sample that cannot run says nothing */ }
+}
+
+const r1 = (v) => Math.round(v * 10) / 10;
+
+/** Small off-screen images of the current build for a report or for the design loop's model calls: [{ id, label, src }] (data URLs). */
+export function renderViews(view, S, { width = 640, height = 480, type = 'image/jpeg', quality = 0.85, theme = 'light', views = [['iso', 'Iso'], ['top', 'Top'], ['front', 'Side']], section = null } = {}) {
+  const hasCase = Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly' && (a.parts || []).some((p) => p.tag === 'case'));
+  const specs = views.map(([v]) => ({ view: v }));
+  if (section) specs.push({ view: section.view || 'back', section: { axis: section.axis || 'y', frac: section.frac ?? 0.5 } });
+  const srcs = view.capture(specs, { width, height, type, quality, theme, ghost: hasCase ? 'case' : 'none' });
+  const labels = views.map(([, l]) => l); if (section) labels.push(section.label || 'Section');
+  return { images: srcs.map((src, i) => ({ id: specs[i].view + (specs[i].section ? '-section' : ''), label: labels[i], src })), ghost: hasCase };
+}
+
+/** The material and plate facts of a build, against the original case when the board came in one. */
+export function sizeFacts(S, card) {
+  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || 1.24;
+  const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
+  let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
+  if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
+  const plastic = bs.reduce((a, b) => a + (b.volume || 0), 0);
+  return { envelope_mm: env, plastic_mm3: plastic, density: dens, mass_g: plastic / 1000 * dens, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
+    bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: (b.volume || 0) / 1000 * dens })) };
+}
+
+/** Analyses that have a result: label, validity, the sentence, the numbers, the assumptions. Results older than the design are marked. */
+export async function analysisSections(S, runner) {
+  const out = [], P = S.project;
+  if (!runner || !S.result) return out;
+  let setup; try { setup = resolveSetup(P, S.result); } catch (_) { return out; }
+  let fresh = new Set(); try { fresh = new Set((await runner.summaries(P, S.result)).map((s) => s.id)); } catch (_) { /* no build */ }
+  const conds = (P.analysis && P.analysis.conditions) || { limits: {} };
+  for (const d of runner.declared(P)) {
+    const r = runner.lastResult(d.ext, d.item.id); if (!r) continue;
+    const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
+    let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits }); } catch (_) { /* a result with no sentence */ }
+    const c = setup.conditions, assumptions = [];
+    for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (the imported file has no power information, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
+    if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}` });
+    for (const m of c.mounts || []) assumptions.push({ text: `${m.kind === 'contact' ? 'Contact' : m.kind === 'slider' ? 'Slider' : 'Fixed'} mount: ${m.body} ${m.face}${m.box ? ' within ' + m.box.join(', ') + ' mm' : ''}` });
+    for (const b of setup.bodies) if (b.assumed) assumptions.push({ text: `${b.name}: no material chosen, ${b.material.name} assumed`, assumed: true });
+    out.push({ id: `${d.ext}/${d.item.id}`, label: d.item.label || d.item.id, validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
+      summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: metricLabel(s.metric), value: fmtValue(s.metric, s.value, s.unit || '') })), assumptions, warnings: r.warnings || [] });
+  }
+  return out;
+}
+
+export function mountExports(env) {
+  const { S, view, h, say, download, slug, setBodyMeta, runCard } = env;
+
+  async function report() {
+    if (!S.result || !S.result.bodies.length) return say('Nothing to report yet.');
+    say('Preparing the report…');
+    try {
+      if (!(S.card && S.card.res)) await runCard(true); // no scorecard yet: run the checks first, the report is empty of them otherwise
+      const card = S.card && S.card.res ? S.card.res : null;
+      let shots = { images: [], ghost: false };
+      try { shots = renderViews(view, S); } catch (e) { /* the 3D view could not draw (no GL): the report says so */ }
+      const warnings = [];
+      for (const [k, v] of Object.entries(S.result.status || {})) if (v && v.ok === false) warnings.push(`${(S.project.features.find((f) => f.id === k) || {}).name || k}: ${v.error}`);
+      for (const w of S.result.warnings || []) warnings.push(String(w));
+      const bodies = (S.result.bodies || []).filter((b) => !b.ghost);
+      for (const b of bodies) if (b.valid === false) warnings.push(`${b.name} is not a valid solid`);
+      const sz = sizeFacts(S, S.card);
+      const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed }));
+      const html = buildReportHtml({ name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses: await analysisSections(S, env.runner), warnings });
+      await download(new Blob([html], { type: 'text/html' }), `${slug()}_report.html`);
+      say(`Report saved as ${slug()}_report.html: one page, printable (Print > Save as PDF).${card ? '' : ' The checks could not be run, so the scorecard section says so.'}`);
+    } catch (e) { say('✕ Report: ' + String(e.message || e)); }
+  }
+
+  async function threeMF() {
+    const bodies = (S.result ? S.result.bodies : []).filter((b) => !b.ghost);
+    if (!bodies.length) return say('Nothing to export yet.');
+    const { plan, bytes } = export3MF(bodies, S.project);
+    await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`);
+    const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
+    say(`3MF print plate saved: ${plan.objects.length} object${plan.objects.length === 1 ? '' : 's'} on a ${plan.plate[0]} × ${plan.plate[1]} mm plate (${lines}).${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Slicer settings, supports and filament are chosen in your slicer.`);
+  }
+
+  /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */
+  function printField(name, body) {
+    const cur = ((S.project.bodies || {})[name] || {}).print, val = cur && typeof cur.orient === 'string' ? cur.orient : '';
+    const isShell = (S.project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed && (f.body || 'Shell') === name), dflt = { label: isShell ? ORIENT_LABEL.rear : ORIENT_LABEL.auto };
+    const sel = h('select', { id: 'print-orient', 'aria-label': 'Print orientation of ' + name, title: 'How this body is turned on the plate in the 3MF export', onchange: (e) => setBodyMeta(name, { print: e.target.value ? { orient: e.target.value } : undefined }) },
+      h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...['auto', 'asbuilt', 'rear', 'front', 'top', 'bottom', 'left', 'right'].map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
+    return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
+  }
+  return { report, threeMF, printField };
+}
