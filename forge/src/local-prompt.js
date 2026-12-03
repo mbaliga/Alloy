@@ -71,7 +71,8 @@ export function localPlan(text, project) {
       if (/^(?:patterns?|textures?|honeycomb|cells?)$/.test(w)) { o.style = 'monolith'; said.push('plain body, no pattern'); continue; }
       if (/^(?:ports?|connectors?|openings?|cutouts?)$/.test(w)) { notes.push(`I ignored "${m[0].trim()}": every connector at the board edge gets an opening and the exact check fails if one is closed. To close one, point at it and say so, or delete the part it belongs to.`); continue; }
       const f = findPartIn(project, w);
-      if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); } }
+      if (f.i != null && project.assets[f.id].parts[f.i].tag === 'board') notes.push(`I ignored "${m[0].trim()}": the board is what the enclosure is fitted around, so it cannot be left out.`);
+      else if (f.i != null) { if (!pre.some((x) => x.part === f.i)) { pre.push({ op: 'delete_part', asset: f.id, part: f.i }); said.push(`without ${nice(f.name)}`); } }
       else if (f.many) notes.push(`I ignored "${m[0].trim()}": "${w}" fits ${f.many.length} parts (${f.many.slice(0, 4).join(', ')}${f.many.length > 4 ? ', ...' : ''}). Name one of them.`);
       else notes.push(`I ignored "${m[0].trim()}": no part of the board is called "${w}", and the rules do not read that as a feature to leave out.`);
     }

@@ -106,7 +106,7 @@ test('relative asks: a level the exact check refused is the floor for this board
   let P = design(starterProject('a1'), { compact: 1, limit: { level: 2, why: 'wall around BOARD >= 1.2 mm: min 1.1 mm' } }).project;
   const st = compactState(P); assert.equal(st.level, 1); assert.equal(maxLevel(st), 1);
   const lp = localPlan('even smaller', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /Super compact did not pass the exact check on this board \(wall around BOARD/);
-  const viaOp = design(P, { step: 1 }); assert.equal(compactState(viaOp.project).level, 1, 'step is clamped to what the board allows'); assert.match(viaOp.log.join(' '), /already at the smallest this board allows/);
+  const viaOp = design(P, { step: 1 }); assert.equal(compactState(viaOp.project).level, 1, 'step is clamped to what the board allows'); assert.match(viaOp.log.join(' '), /already at the smallest under Forge's rules/);
   assert.equal(compactState(design(P, { step: -1 }).project).level, 0);
   assert.equal(fitForAI(P).max_level_for_this_board, 1); assert.deepEqual(fitForAI(P).limit.level, 2);
   // asking for the level outright tries it again (the limit is only a memory of one attempt)
@@ -379,7 +379,8 @@ test('(d) negations: honoured when they map to an op, otherwise reported as igno
   lp = localPlan('without the lid', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /I ignored "without the lid".*no part of the board is called "lid"/);
   lp = localPlan('compact without the lid', s); assert.equal(lp.ops.length, 1); assert.match(lp.say, /I ignored "without the lid"/);
   lp = localPlan('compact, no ports', s); assert.match(lp.say, /I ignored "no ports".*exact check fails if one is closed/);
-  lp = localPlan('without the board', P); assert.equal(lp.ops.length, 0, 'a name that fits more than one part deletes nothing'); assert.match(lp.say, /I ignored/);
+  lp = localPlan('without the usb', P); assert.equal(lp.ops.length, 0, 'a name that fits more than one part deletes nothing'); assert.match(lp.say, /I ignored "without the usb": "usb" fits 2 parts/);
+  lp = localPlan('without the board', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /cannot be left out/);
 });
 
 test('(e) "smallest" reads as the minimum under Forge\'s rules, with the one lower figure (0 mm clearance) and its warning', () => {
