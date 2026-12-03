@@ -1059,7 +1059,6 @@ async function boot() {
     item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
     S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
     item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
-    exp.append(h('button', { class: 'mi', onclick: () => { exp.hidden = true; pickFile('project'); } }, 'Open project…'));
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
   // the click that ends a long-press must not close the menu it just opened
