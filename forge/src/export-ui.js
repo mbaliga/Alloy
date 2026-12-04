@@ -110,7 +110,8 @@ export function mountExports(env) {
     const { plan, bytes } = export3MF(bodies, S.project);
     await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`);
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
-    say(`3MF print plate saved: ${plan.objects.length} object${plan.objects.length === 1 ? '' : 's'} on a ${plan.plate[0]} × ${plan.plate[1]} mm plate (${lines}).${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
+    const n = plan.objects.length;
+    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
   }
 
   /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */

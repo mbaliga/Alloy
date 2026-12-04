@@ -124,3 +124,31 @@ test('keep region: default box is the whole part when small, the wall band of th
   const whole = presetKeepBox(big, 0, 'whole', ctx), end = presetKeepBox(big, 0, 'end', ctx);
   assert.deepEqual(whole, [-5, 80, 0, 10, 0, 40]); assert.ok(end[1] - end[0] <= 20 && end[0] >= whole[0] && end[1] <= whole[1], 'the end is a short piece of the longest direction: ' + end);
 });
+
+test('"Keep just the clamp end" picks the end of the part that holds the clamp, not the end nearer the shell wall', async () => {
+  const { presetKeepBox, clampEnd } = await import('./src/keep-region-ui.js');
+  const { assemblyFromMeshes } = await import('./src/assembly.js');
+  const occt = await occtimportjs();
+  const box = (b) => R.makeBaseBox(b[1] - b[0], b[3] - b[2], b[5] - b[4]).translate((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[4]);
+  const stepOf = async (shapes) => { const w = process.stdout.write; process.stdout.write = () => true; try { return new Uint8Array(await R.exportSTEP(shapes).arrayBuffer()); } finally { process.stdout.write = w; } };
+  // a lid 80 x 30 x 4 (z up) with a hook-like block standing 10 mm up at ONE end; mirrored for the other end
+  const lid = R.makeBaseBox(80, 30, 4).cut(R.makeBaseBox(76, 26, 3).translate(0, 0, -0.5));
+  for (const sign of [1, -1]) {
+    const hook = box([sign > 0 ? 28 : -36, sign > 0 ? 36 : -28, -6, 6, 4, 14]);
+    const bytes = await stepOf([{ shape: lid.fuse(hook), name: 'LID' }]);
+    const r = occt.ReadStepFile(bytes, null); const { asset: a, preview: pv } = assemblyFromMeshes(r.meshes, null, 'lid');
+    const ce = clampEnd(a, 0, pv); assert.ok(ce && ce.side === (sign > 0 ? 1 : 0), 'clamp end found: ' + JSON.stringify(ce));
+    const pb = [a.parts[0].bbox.min[0], a.parts[0].bbox.max[0]];
+    // a shell whose wall on the clamp-free side is the nearer one: the old rule would keep the wrong end
+    const ctx = sign > 0 ? { shell: { min: [pb[0] - 1, -20, -20], max: [pb[1] + 20, 20, 20] }, wall: 2 } : { shell: { min: [pb[0] - 20, -20, -20], max: [pb[1] + 1, 20, 20] }, wall: 2 };
+    const wrong = presetKeepBox(a, 0, 'end', ctx, null), right = presetKeepBox(a, 0, 'end', ctx, pv);
+    assert.ok(sign > 0 ? wrong[1] < 0 : wrong[0] > 0, 'without the mesh the wall rule picks the other end: ' + wrong);
+    assert.ok(sign > 0 ? right[0] > 10 : right[1] < -10, 'with the mesh the clamp end: ' + right);
+    // the kept end box really contains the clamp block
+    const hb = sign > 0 ? [28, 36] : [-36, -28]; assert.ok(right[0] <= hb[0] + 1e-6 && right[1] >= hb[1] - 1e-6, `box ${right} holds the clamp ${hb}`);
+    assert.ok(right[3] >= 13.9, 'and reaches the top of the clamp: ' + right);
+  }
+  // a feature in the middle gives no clear end: the wall rule decides as before
+  const mid = await stepOf([{ shape: lid.fuse(box([-6, 6, -6, 6, 4, 14])), name: 'LID' }]);
+  const r2 = occt.ReadStepFile(mid, null); const m2 = assemblyFromMeshes(r2.meshes, null, 'm'); assert.equal(clampEnd(m2.asset, 0, m2.preview), null);
+});
