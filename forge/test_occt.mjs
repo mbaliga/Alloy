@@ -249,3 +249,20 @@ test('pi zero 2 w sample builds valid solids and passes the scorecard', async ()
     assert.equal(S.check(r.id).passed, true);
   } finally { S.dispose(r.id); }
 });
+
+// ---------------------------------------------------------------- the starter board: every style passes the exact scorecard
+import { starterProject } from './src/starter.js';
+for (const style of ['monolith', 'bullet', 'cell']) for (const [wall, clearance] of [[1.6, 0.3], [1.2, 0.2], [3, 1]]) {
+  test(`starter board, ${style}, wall ${wall} clearance ${clearance}: passes the exact scorecard (no interference, wall around every part), with three port openings`, async () => {
+    const r = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', style, wall, clearance }], { actor: 'user' });
+    const b = await client.build(r.project), sc = await b.check({});
+    assert.equal(sc.passed, true, (sc.checks || []).filter((c) => !c.pass).map((c) => c.label + ': ' + c.detail).join(' | '));
+    assert.equal(r.project.pcb.cutouts.length, 3);
+  });
+}
+test('starter board: the tapered nose is in front of the parts, so the body is as wide as the straight one where the board is', async () => {
+  const mono = await client.build(applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', style: 'monolith' }], { actor: 'user' }).project);
+  const bull = await client.build(applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', style: 'bullet' }], { actor: 'user' }).project);
+  const sh = (b) => b.bodies.find((x) => x.name === 'Shell').bbox; const m = sh(mono), u = sh(bull);
+  assert.ok(u.min[0] < m.min[0] - 8, 'the snout adds length in front'); assert.ok(Math.abs(u.max[2] - m.max[2]) < 0.1 && Math.abs(u.min[2] - m.min[2]) < 0.1, 'same width');
+});

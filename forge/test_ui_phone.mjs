@@ -39,12 +39,22 @@ const overlap = (a, b) => a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < 
 for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: dpr, hasTouch: true, isMobile: true, userAgent: ua });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(name + ': ' + e.message));
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   // the device's safe areas (Chromium has no notch): the app reads them from custom properties, so set those
   await page.evaluate(([t, r, b, l]) => { const s = document.documentElement.style; s.setProperty('--sat', t + 'px'); s.setProperty('--sar', r + 'px'); s.setProperty('--sab', b + 'px'); s.setProperty('--sal', l + 'px'); window.dispatchEvent(new Event('resize')); }, inset);
   await page.waitForTimeout(400);
   const T = `${name} (${W}x${H})`;
   const wide = W >= 900;
+  // the product name and the project name are both shown, and are two different things
+  {
+    const L = await rect(page, '.logo'), B = await rect(page, '.brand'), N = await rect(page, '#pname');
+    assert.ok(B && N && L, T + ': the logo, FORGE and the project name are all visible');
+    assert.equal((await page.textContent('.brand')).trim(), 'FORGE', T + ': the product name');
+    assert.ok(N.w >= 56, T + ': the project name field has room (' + N.w + ' px)');
+    assert.ok(L.r <= N.l + 1 && L.r <= B.l + 1, T + ': the logo does not run into the text');
+    if (W < 900) assert.ok(B.b <= N.t + 3 && Math.abs(B.l - N.l) < 3, T + ': FORGE sits above the project name, aligned with it');
+    else assert.ok(B.r <= N.l, T + ': FORGE comes before the project name');
+  }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollHeight <= innerHeight + 1), true, T + ': no scrolling of the page itself');
   const R = { header: await rect(page, 'header'), rail: await rect(page, '#rail'), dock: await rect(page, '#dock'), prompt: await rect(page, '#promptbar'), tabs: await rect(page, '#tabs'), bottom: await rect(page, '#bottom') };
   for (const [k, r] of Object.entries(R)) if (r) assert.ok(r.l >= -0.5 && r.r <= W + 0.5 && r.t >= -0.5 && r.b <= H + 0.5, `${T}: ${k} is on screen ${JSON.stringify(r)}`);
@@ -60,11 +70,11 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   const compact = W < 900 || H <= 520;
   if (compact) {
     assert.ok(await page.isVisible('#rail-more'), T + ': the rail has a "more" button');
-    assert.equal(await page.isVisible('#theme'), false, T + ': theme and the rest wait behind it');
+    assert.equal(await page.isVisible('#fit-btn'), false, T + ': fit and the rest wait behind it'); assert.ok(await page.isVisible('#theme'), T + ': theme sits beside settings');
     assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the rail ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
-    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#theme', { state: 'visible' });
+    await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#fit-btn', { state: 'visible' });
     const x = await rect(page, '#railx'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the more panel is on screen ${JSON.stringify(x)}`);
-    for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) {
+    for (const id of ['view-chev', 'fit-btn', 'kchip']) {
       assert.ok(await page.isVisible('#' + id), T + ': ' + id);
       // really tappable: the topmost element at its centre is the button (not the canvas, not something over it)
       const top = await page.evaluate((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === e || e.contains(hit)); }, id);

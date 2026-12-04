@@ -29,10 +29,14 @@ scale (4.3 px per mm). Re-check against the PDF before manufacturing anything.
 - Header row position along the 30 mm width (3.5 mm from the long edge) is read from the picture.
 - The microSD socket and the camera connector are not modelled (positions are not dimensioned in the drawing).
   Add keep-outs and cutouts for them in the pcb block before printing.
-- The bullet style fails the "wall around pcb" check on this board; monolith and cell pass.
+- The tapered (bullet) style used to cut across the board corners and fail the exact check; its snout is now an addition in front of the straight body (12 mm longer), and all three styles pass on this board (`test_occt.mjs`, "starter board").
 
 ## Flipper Zero Wi-Fi Developer Board (ESP32-S2)
 
 Not included. The public documentation (docs.flipper.net) gives no mechanical dimensions, the Flipper
 Devices repository has only a blank external-module model (GPL-3.0), and the forum states there is no
 official CAD. Rather than invent numbers, it was left out until a dimensioned drawing is published.
+
+## Starter board (src/starter.js)
+
+Forge opens on this same board as six boxes built in code (board, a 12 x 12 mm chip, mini HDMI, two micro-USB, the header footprint). The Flipper Zero Wi-Fi developer board was looked at again for the starter and is still not used: Flipper's documentation has schematics but no mechanical dimensions, and retailer listings give conflicting sizes. The chip size and place (assumed), the part heights and the 1.5 W (assumed typical load) are not from the drawing.

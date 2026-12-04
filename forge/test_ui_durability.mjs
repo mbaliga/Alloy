@@ -26,7 +26,7 @@ async function open(viewport, mobile) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
+  await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
   await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
   await page.click('button[data-sample="joint-creep.alloyext"]'); await page.waitForSelector('#extconsent[open]');
   assert.match(await page.textContent('#extc-body'), /Plugin/i); await page.click('#extc-ok');

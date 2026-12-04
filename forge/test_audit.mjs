@@ -125,13 +125,13 @@ test('every category colour is a distinct token and none equals another category
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['Colour coding', '--c-cut', '--c-ref', '--c-xf', '--c-all', '--v-ok', 'never by hue alone']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 
-test('Hyle toggles: the disc under its icon (rail) and the disc beside a label (settings); the old # and * cap switch is gone', () => {
+test('toggles: raised and pressed keys on the rail, the Hyle disc beside a label (settings); the old # and * cap switch is gone', () => {
   const src = fs.readFileSync('src/toggles.js', 'utf8'), html = fs.readFileSync('index.src.html', 'utf8');
   assert.match(src, /export function iconToggle/); assert.match(src, /export function discToggle/); assert.doesNotMatch(src, /capToggle|CAP_SHAPES|capSvg/);
   assert.doesNotMatch(html, /data-captoggle|\.cap-svg|\.ctog/, 'no cap switch markup or styles');
-  // state is shape as well as colour: the pill is long when on and a dot when off
-  assert.match(html, /\.itog\.on \.pill\{[^}]*width:16px/); assert.match(html, /\.itog \.pill\{[^}]*width:7px;height:7px/);
-  assert.match(html, /\.itog\.on \.disc\{background:var\(--on-green\)/);
+  // state is shape as well as colour: off stands raised, on sits pressed in (lower, inset shadow)
+  assert.match(html, /\.itog\.on,\.itog\[aria-checked=true\]\{[^}]*translateY\(1px\)[^}]*inset/); assert.match(html, /\.itog\{[^}]*translateY\(-1px\)/);
+  assert.doesNotMatch(src.slice(src.indexOf('export function iconToggle')), /DISC/, 'the rail keys carry no disc');
   const doc = fs.readFileSync('../docs/STYLE.md', 'utf8'); for (const w of ['icon toggle', 'view rail', 'disc']) assert.ok(doc.includes(w), 'STYLE.md documents ' + w);
 });
 test('no window.confirm, alert or prompt anywhere in the app source', () => {

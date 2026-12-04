@@ -24,7 +24,7 @@ const page = await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());
 const nets = []; page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-await page.goto(url);
+await page.goto(url + 'index.html?start=box');
 await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 
 // the Analyze tab is always there; with nothing installed the pane offers the built-in analyses
@@ -104,7 +104,7 @@ await page.click('#mat-add'); await page.waitForSelector('[data-material="my-res
 // phone viewport: bottom sheet, no sideways scroll, big targets
 const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const pp = await pctx.newPage(); pp.on('pageerror', (e) => errors.push(e.message)); pp.on('dialog', (d) => d.accept());
-await pp.goto(url); await pp.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
+await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-mass.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok');
 await pp.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await pp.click('#extclose');

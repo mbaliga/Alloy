@@ -103,10 +103,14 @@ export function boxOf(pos) {
 export function readAssembly(occt, bytes, name) {
   const r = occt.ReadStepFile(bytes, STEP_OPTS);
   if (!r.success || !r.meshes.length) throw new Error('STEP file could not be read');
-  const preview = mergeMeshes(r.meshes);
-  const parts = r.meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: '' }));
+  return assemblyFromMeshes(r.meshes, bytes, name);
+}
+/** The asset and the preview from meshes ({ name, attributes.position.array, index.array } each). `bytes` are the STEP bytes kept in the project, or null for geometry made in code. */
+export function assemblyFromMeshes(meshes, bytes, name) {
+  const preview = mergeMeshes(meshes);
+  const parts = meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: '' }));
   const mn = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.bbox.min[k]))), mx = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.bbox.max[k])));
-  const asset = { kind: 'assembly', name, tris: preview.tris, bbox: { min: mn, max: mx }, parts, stepB64: bytesToB64(bytes) };
+  const asset = { kind: 'assembly', name, tris: preview.tris, bbox: { min: mn, max: mx }, parts, stepB64: bytes ? bytesToB64(bytes) : '' };
   return { asset, preview };
 }
 

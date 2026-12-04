@@ -35,6 +35,7 @@ New UI work in any Alloy product is checked against this file. The current Forge
 ## Phones (iPhone first, then Android)
 
 - Safe areas are respected: nothing under the notch, the home indicator or the landscape side insets. The layout reads them from custom properties (`--sat --sab --sal --sar`) so they can be tested.
+- The header names the product and the project separately: `FORGE` (the product) sits above the project name, both beside the Alloy mark, so a project called "Enclosure" is never read as the product's name.
 - Fields are 16 px on a phone (iOS Safari zooms the page below that); tap targets are 44 px on touch.
 - The view rail is compact on small or short screens: the essentials stay in the column (view, Orthographic, Snap, Edges, Section, Overlays), the rest sit behind "more". The column never runs under the tool bar and scrolls instead of squeezing its buttons.
 - The on-screen keyboard lifts the prompt above it and the tab bar gives way while typing.
@@ -74,7 +75,7 @@ Every category has one token, defined for both themes in `forge/index.src.html` 
 | Analysis validity: estimate | `--v-est` = `--warn` | dashed outline and an approx mark |
 | Analysis validity: experimental | `--v-exp` (grey) | dotted outline and a question mark; never decides a pass or fail |
 
-Toggles are Hyle **disc** toggles, in two forms (`forge/src/toggles.js`). The **icon toggle** sits on the view rail: the feature's own icon with the disc under it (Orthographic, Snap, Edges, Section); the icon is the label, the name and shortcut are in the tooltip and the aria-label. The **disc toggle** sits beside a text label or field (settings). On is a green disc with a long white pill, off is grey with a dot, red when off is a negative outcome: shape and colour together. The slanted `#`/`*` cap switch is retired.
+Toggles come in two forms (`forge/src/toggles.js`). The **icon toggle** sits on the view rail and is a physical key: the feature's own icon on a raised key that stands up when off and sits pressed in (lower, inset shadow, green icon) when on, with no disc or button chrome (Orthographic, Snap, Edges, Section); the icon is the label, the name and shortcut are in the tooltip and the aria-label. The **disc toggle** (Hyle) sits beside a text label or field (settings): on is a green disc with a long white pill, off is grey with a dot, red when off is a negative outcome. State is always shape and colour together. The slanted `#`/`*` cap switch is retired. The **kernel chip** on the rail opens a panel of two side-by-side illustrated cards, Mesh and B-rep; the card in use is outlined. The **theme** button sits in the header beside Settings.
 
 ## Confirmations
 
