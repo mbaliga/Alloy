@@ -30,7 +30,7 @@ await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ p
 await page.goto(url + 'index.html?start=box');
 await page.waitForSelector('#p-layers .row', { timeout: 20000 });
 await page.click('[data-pane=loop]');
-await page.waitForSelector('#p-loop .lgraph');
+await page.waitForSelector('#p-loop .lgraph', { state: 'attached' }); await page.waitForSelector('#loopsurf .ls-g', { state: 'visible' }); // the graph is drawn large on the Loops page; the card keeps a hidden copy
 await page.fill('#p-loop textarea', 'sturdy enclosure');
 await page.click('#p-loop .btn:has-text("Run loop")');
 await page.waitForSelector('#p-loop .approval:not([hidden])', { timeout: 30000 });

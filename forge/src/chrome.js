@@ -1,5 +1,6 @@
 // Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
+import { bloomOn } from './loop-activity.js';
 import { iconSvg } from './icons.js';
 import { keymap, keyLabel, tipText } from './shortcuts.js';
 import { mountShortcuts } from './shortcuts-ui.js';
@@ -69,6 +70,8 @@ export function mountChrome(env) {
   applyEdge();
   const applyTriad = () => document.body.classList.toggle('notriad', store.get('triad') === '0'); // the axes triad can be switched off in Settings
   applyTriad();
+  const applyBloom = () => document.body.classList.toggle('bloom', bloomOn(store.get('bloom'))); // the soft glow on the Loops page: on by default, Settings can switch it off
+  applyBloom();
 
   // ── views: the axes triad (viewkit.js) looks along an axis, its ISO corner is the default view; Centre (navigation bar) frames the selection or everything
   S.viewName = 'iso';
@@ -155,5 +158,5 @@ export function mountChrome(env) {
   $('#n-keys').onclick = () => { closePops(); env.openShortcuts(); };
   $('#n-labels').onclick = () => { store.set('labels', document.body.classList.contains('labels') ? '0' : '1'); applyLabels(); closePops(); };
   more.addEventListener('click', (e) => { if (e.target.closest('[data-sec]')) closePops(); });
-  return { applyLabels, applyEdge, applyTriad, applySec, hydrate };
+  return { applyLabels, applyEdge, applyTriad, applyBloom, applySec, hydrate };
 }

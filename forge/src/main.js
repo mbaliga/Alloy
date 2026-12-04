@@ -64,6 +64,8 @@ import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
 import { mountVignette } from './vignette.js';
+import { mountLoopsPage } from './loops-page.js';
+import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
@@ -275,7 +277,7 @@ function renderTop() {
   if (ux) ux.refresh();
 }
 
-let pageTabs = null;
+let pageTabs = null, loopsPage = null;
 function renderPanes() {
   document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
   document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane; });
@@ -900,7 +902,7 @@ function fillAi() {
 function openSettings() {
   fillAi();
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
-  $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-edge').checked = document.body.classList.contains('vignette'); $('#s-triad').checked = !document.body.classList.contains('notriad'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
+  $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-edge').checked = document.body.classList.contains('vignette'); $('#s-triad').checked = !document.body.classList.contains('notriad'); $('#s-bloom').checked = document.body.classList.contains('bloom'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
   noKeyLine && noKeyLine.dismiss();
   $('#settings').showModal();
@@ -926,7 +928,7 @@ function saveSettings() {
   if (prev !== S.cfg.provider && !$('#s-model').dataset.touched) S.cfg.model = PROVIDERS[S.cfg.provider].model;
   store.set('cfg', JSON.stringify({ ...S.cfg, key: $('#s-remember').checked ? S.cfg.key : '' }));
   setSound($('#s-sound').checked); statusBar && statusBar.paintSound(soundOn);
-  store.set('labels', $('#s-labels').checked ? '1' : '0'); store.set('edge', $('#s-edge').checked ? 'vignette' : 'boxes'); store.set('triad', $('#s-triad').checked ? '1' : '0'); chrome && (chrome.applyLabels(), chrome.applyEdge(), chrome.applyTriad());
+  store.set('labels', $('#s-labels').checked ? '1' : '0'); store.set('edge', $('#s-edge').checked ? 'vignette' : 'boxes'); store.set('triad', $('#s-triad').checked ? '1' : '0'); store.set('bloom', $('#s-bloom').checked ? '1' : '0'); chrome && (chrome.applyLabels(), chrome.applyEdge(), chrome.applyTriad(), chrome.applyBloom());
   const np = clone(S.project);
   np.settings.detail = Math.max(8, Math.min(160, parseInt($('#s-detail').value) || 48));
   np.settings.density = parseFloat($('#s-density').value) || 1.24;
@@ -1283,14 +1285,40 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi });
+  pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi, onPage: () => loopsPage && loopsPage.sync() });
   analyzeUi = mountAnalyze({ openAnalysis, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
 
   setTheme(S.theme);
-  loopPane = mountLoopPane({ library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, getImages: loopImages, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
+  const loopAct = createActivity(store);
+  loopPane = mountLoopPane({ act: loopAct, library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, getImages: loopImages, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
+  // Loops page: the model window shows one outcome at a time. A preview is built from the outcome's project WITHOUT touching the document (S.project, undo stack,
+  // S.result stay as they are); restore() puts the current model back. The B-rep kernel and extension features build in a worker, so those outcomes show a summary only.
+  const loopPreview = (() => {
+    let prev = null;
+    const mesh = (p) => !usesOcct(p) && !hasExtFeatures(p);
+    const summarize = (p, r) => {
+      const own = !r; if (own) r = runBuild(p);
+      try {
+        const c = runChecks(p, r), bs = c.metrics.bodies || [], d = [0, 1, 2].map((i) => Math.max(...r.bodies.map((b) => b.bbox.max[i])) - Math.min(...r.bodies.map((b) => b.bbox.min[i])));
+        const vol = bs.reduce((a, b) => a + b.volume_mm3, 0), dens = p.settings.density || 1.24, ok = c.checks.filter((x) => x.pass).length;
+        return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: '~' + Math.round(vol / 1000 * dens * 10) / 10 + ' g at an assumed ' + dens + ' g/cm³', checks: `${ok}/${c.checks.length} pass` };
+      } catch (e) { return { size: 'n/a', mass: 'n/a', checks: 'n/a' }; } finally { if (own && r.dispose) r.dispose(); }
+    };
+    return {
+      summarize: (p) => (mesh(p) ? summarize(p) : { size: 'n/a', mass: 'n/a', checks: 'n/a' }),
+      show(p) {
+        if (!mesh(p)) { this.restore(); return { unsupported: 'B-rep and extension outcomes build in a worker. Summary only.', summary: null }; }
+        const r = runBuild(p); view.setResult(r, meta()); if (prev) prev.dispose && prev.dispose(); prev = r;
+        return { summary: summarize(p, r) };
+      },
+      restore() { if (!prev) return; if (S.result) view.setResult(S.result, meta()); prev.dispose && prev.dispose(); prev = null; },
+    };
+  })();
+  loopsPage = mountLoopsPage({ S, $, h, store, view, pane: loopPane, act: loopAct, preview: loopPreview, hist: () => (loopPane.library ? loopPane.library.history() : []), say, blip });
+  loopsPage.sync();
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },

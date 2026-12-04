@@ -155,6 +155,10 @@ Every action is one undoable step. Locked items keep Hide, Lock and Frame, nothi
 
 ## Design loop
 
+### Loops page
+
+The Loops tab (bottom bar) makes the loop the page: the loop graph on a dot grid, the controls (goal, run, variants, library, history, designer) in a compact card, and the model in a draggable, resizable window (`src/loops-page.js`). The window re-seats the one WebGL viewport and restores it on leaving the page; its selector previews the current model, a run's result or a variant by building that outcome's project **without touching the document** (Apply is a separate, undoable button; rounds keep their checks and score, not a model, and B-rep or extension outcomes show a summary only). Canvas | List switches to the chronological loop activity (`src/loop-activity.js`: each run and each saved loop with time, status, rounds, outcomes, estimated cost and a one-line result; stored as `af.loopact`, last 100; runs from before the log read as "earlier" and keep their stored order). Bloom (Settings, `af.bloom`, default on) is a soft glow on live elements. Tests: `test_loops_list.mjs` (`npm run test:loops`), `test_ui_loops_page.mjs` (`npm run test:loops-page-ui`).
+
 The Loop pane (next to Objects / Features / Params) runs `loops/enclosure-design.loop.json`, a Loop Definition v2 graph executed by the vendored loop engine:
 
 ```

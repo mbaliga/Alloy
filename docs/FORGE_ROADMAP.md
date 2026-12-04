@@ -67,6 +67,7 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 **Status: built on a vendored loop engine, with gaps.**
 - [x] Loop runner (loop engine pinned at `7a6ea4b`): designer proposes typed ops, the kernel builds, checks run, an optional critic scores, a gateway routes; locks enforced; rounds, token, cost and wall-clock budgets; a human approval gate (approve or rework with a note); N variants in parallel, ranked, one applied as a single undo step. Tests use a mocked model and the real kernel.
 - [~] Variant list with scorecards and scores in the Loop pane (not a gallery of renders).
+- [~] Loops page: the loop graph central on a dot grid, the model in a window with an outcome selector (previews results and variants without changing the project; rounds are summaries), a Canvas | List switch with a chronological activity list, and a Bloom glow (Settings). Headless tests plus a Playwright test; not yet run on a real phone.
 - [ ] A shared tool registry (read, apply ops, build, check, render, export) used by the in-app agent, MCP and CLI. The AI returns op JSON; there is no registry yet.
 - [ ] A critic that judges renders against a style pack (there are no renders and no style packs).
 - [ ] Per-role model selection (one model setting serves designer and critic).

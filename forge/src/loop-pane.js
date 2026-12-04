@@ -21,13 +21,13 @@ const STATE_LABEL = {
 };
 
 /** Read-only SVG of the loop graph; returns {el, setActive(nodeId|null)}. */
-export function loopGraph(def = LOOP_DEFINITION) {
+export function loopGraph(def = LOOP_DEFINITION, { sfx = '' } = {}) {
   const P = (n) => n.presentation || { x: 0, y: 0 };
   const W = 78, H = 30;
   const xs = def.nodes.map((n) => P(n).x), ys = def.nodes.map((n) => P(n).y);
   const x0 = Math.min(...xs) - 10, y0 = Math.min(...ys) - 18, x1 = Math.max(...xs) + W + 10, y1 = Math.max(...ys) + H + 18;
   const root = svg('svg', { viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}`, class: 'lgraph', role: 'img', 'aria-label': 'Design loop graph' });
-  root.append(svg('defs', {}, svg('marker', { id: 'lg-arr', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto' }, svg('path', { d: 'M0 0L8 4L0 8z', fill: 'currentColor' }))));
+  root.append(svg('defs', {}, svg('marker', { id: 'lg-arr' + sfx, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto' }, svg('path', { d: 'M0 0L8 4L0 8z', fill: 'currentColor' }))));
   const byId = Object.fromEntries(def.nodes.map((n) => [n.nodeId, n]));
   const gate = Object.fromEntries((def.gateways || []).map((g) => [g.gatewayId, g]));
   for (const e of def.edges) {
@@ -36,7 +36,7 @@ export function loopGraph(def = LOOP_DEFINITION) {
     const back = bx < ax;
     const sx = back ? P(a).x : P(a).x + W, ex = back ? P(b).x + W : P(b).x;
     const d = back ? `M${P(a).x + W / 2} ${P(a).y} C ${ax} ${ay - 46}, ${bx} ${by - 46}, ${P(b).x + W / 2} ${P(b).y}` : `M${sx} ${ay} L${ex - 2} ${by}`;
-    root.append(svg('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'marker-end': 'url(#lg-arr)', class: 'le' + (back ? ' back' : '') }));
+    root.append(svg('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'marker-end': `url(#lg-arr${sfx})`, class: 'le' + (back ? ' back' : ''), 'data-from': e.fromNodeId, 'data-to': e.toNodeId }));
     if (e.gatewayId) {
       const g = gate[e.gatewayId];
       const label = g?.outcomes.find((o) => o.targetNodeId === e.toNodeId)?.label || (g?.defaultOrTerminalFailurePath?.targetNodeId === e.toNodeId ? g.defaultOrTerminalFailurePath.label : '');
@@ -50,7 +50,7 @@ export function loopGraph(def = LOOP_DEFINITION) {
     g.append(svg('rect', { x: p.x, y: p.y, width: W, height: H, rx: pass ? 15 : 8 }), svg('text', { x: p.x + W / 2, y: p.y + H / 2 + 3.5, 'text-anchor': 'middle' }, n.config?.name || n.nodeId));
     root.append(g); boxes[n.nodeId] = g;
   }
-  return { el: root, setActive: (id) => Object.entries(boxes).forEach(([k, g]) => g.classList.toggle('active', k === id)) };
+  return { el: root, setActive: (id) => { Object.entries(boxes).forEach(([k, g]) => g.classList.toggle('active', k === id)); root.querySelectorAll('.le').forEach((p) => p.classList.toggle('live', !!id && (p.dataset.from === id || p.dataset.to === id))); } };
 }
 
 /**
@@ -60,6 +60,9 @@ export function mountLoopPane(host) {
   const { h, root } = host;
   const st = { running: false, run: null, ac: null, rounds: [], progress: null, state: null, approval: null, variants: null, vprog: [], result: null, applied: false, form: { goal: '', styleBrief: '', maxRounds: 4, threshold: DEFAULT_THRESHOLD, maxTokens: 120000, maxCost: 1, inPerM: '', outPerM: '', minWall: '', n: 1 } };
   let graph = loopGraph();
+  const act = host.act || null, outcomes = new Map(), listeners = new Set(); let runId = null, activeNode = null;
+  const emit = () => { for (const f of listeners) f(); };
+  const setActive = (id) => { activeNode = id; graph.setActive(id); emit(); };
   const lib = host.library;
   let selId = 'forge.enclosure-design';
   const selDef = () => (lib && lib.get(selId)) || LOOP_DEFINITION;
@@ -171,14 +174,16 @@ export function mountLoopPane(host) {
     if (host.noModel(host.getCfg())) { host.say('The loop needs a model. Pick one in Settings, then run it.'); host.openSettings(); return; }
     let def; try { def = runnable(); } catch (e) { host.say('✕ ' + e.message); return; }
     Object.assign(st, { running: true, rounds: [], progress: null, state: 'RUNNING', reason: '', variants: null, result: null, applied: false, ac: new AbortController() });
-    vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660);
+    runId = act ? act.start({ loopId: selId, name: nameOf(def), goal: st.form.goal.trim() || '(default goal)' }) : null; st.runId = runId;
+    vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660); emit();
     const base = host.getProject();
     const o = { ...common(def), signal: st.ac.signal };
     try {
       if ((st.form.n || 1) > 1) await runMany(o, base);
       else await runOne(o, base);
     } catch (e) { st.state = 'FAILED_SAFE'; st.reason = e.message || String(e); host.blip(150, 0.15); }
-    graph.setActive(null); st.running = false; st.ac = null; refresh(); renderStatus(); renderMeters();
+    if (act && runId && act.list().find((a) => a.id === runId)?.status === 'running') act.finish(runId, { state: st.state, status: st.state === 'FAILED_SAFE' ? 'failed' : 'done', summary: st.reason || '', rounds: st.rounds.filter((r) => !r.overBudget).length });
+    setActive(null); st.running = false; st.ac = null; refresh(); renderStatus(); renderMeters(); emit();
   }
 
   async function runOne(o, base) {
@@ -186,7 +191,7 @@ export function mountLoopPane(host) {
       ...o,
       onRound: (rounds) => { st.rounds = rounds.slice(); renderTrace(); renderMeters(); },
       onProgress: (p) => { st.progress = p; renderMeters(); },
-      onEvent: (e) => { if (e.type === 'node:started') graph.setActive(e.nodeId); },
+      onEvent: (e) => { if (e.type === 'node:started') setActive(e.nodeId); },
       approve: askApproval, renderImages: host.getImages || undefined,
       // the one write to the user's project: a single commit, so one Undo reverts the whole loop result
       onExport: (project) => applyResult(project, base),
@@ -196,6 +201,10 @@ export function mountLoopPane(host) {
     st.rounds = r.rounds; st.state = r.state; st.reason = r.reason; st.result = r;
     record({ state: r.state, ok: r.ok, rounds: r.rounds.length, score: r.score, tokens: r.usage && r.usage.tokens, cost: r.usage && r.usage.cost, reason: r.reason });
     renderTrace(); host.blip(r.ok ? 990 : 200, 0.12);
+    const prj = r.project || r.bestEffort;
+    if (runId) { outcomes.set(runId, [...(prj ? [{ key: 'result', label: r.project ? 'Result' : 'Best attempt', project: prj, ok: !!r.ok, score: r.score, rounds: r.rounds.length }] : []), ...r.rounds.filter((x) => !x.overBudget).map((x) => ({ key: 'round' + x.n, label: 'Round ' + x.n, project: null, ok: !!x.passed, score: x.score, rounds: 1, checks: x.checks }))]);
+      act.finish(runId, { state: r.state, rounds: r.rounds.filter((x) => !x.overBudget).length, outcomes: prj ? 1 : 0, score: r.score ?? null, tokens: r.usage && r.usage.tokens, cost: st.form.inPerM !== '' || st.form.outPerM !== '' ? (r.usage && r.usage.cost) ?? null : null, summary: r.ok ? 'All checks passed' + (r.score != null ? ', score ' + r.score : '') : (r.reason || STATE_LABEL[r.state] || '') }); }
+    emit();
     if (!r.ok && r.bestEffort) {
       after.hidden = false; after.textContent = '';
       after.append(h('span', {}, 'The loop did not finish. '), h('button', { class: 'lnk', onclick: () => applyResult(r.bestEffort, base, 'best attempt') }, 'Use the best attempt so far'));
@@ -217,6 +226,9 @@ export function mountLoopPane(host) {
     record({ state: list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET', ok: list.some((v) => v.ok), rounds: list.reduce((a, v) => a + v.rounds.length, 0), score: list.find((v) => v.ok)?.score ?? null, reason: `${n} variants` });
     st.variants = list; st.state = list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET'; st.reason = list.some((v) => v.ok) ? '' : 'no variant passed every check';
     renderVariants(base); host.blip(list.some((v) => v.ok) ? 990 : 200, 0.12);
+    if (runId) { outcomes.set(runId, list.map((v) => ({ key: 'v' + (v.index + 1), label: 'Variant ' + (v.index + 1), project: v.project || null, ok: !!v.ok, score: v.score, rounds: v.rounds.length, checks: v.checks }))); const best = list.find((v) => v.ok);
+      act.finish(runId, { state: st.state, rounds: list.reduce((a, v) => a + v.rounds.length, 0), outcomes: list.length, score: best?.score ?? null, tokens: list.reduce((a, v) => a + ((v.usage && v.usage.tokens) || 0), 0), summary: best ? `Variant #${best.index + 1} passed every check` : 'No variant passed every check' }); }
+    emit();
   }
 
   function renderVariants(base) {
@@ -237,7 +249,7 @@ export function mountLoopPane(host) {
 
   function applyResult(project, base, what = 'result') {
     if (!lockedIntact(base, project)) { host.say('The result would change something you locked, so it was not applied.'); host.blip(150, 0.15); return false; }
-    host.commit(project); st.applied = true; host.blip(900);
+    host.commit(project); st.applied = true; host.blip(900); if (act && runId) act.patch(runId, { applied: true, status: 'applied', summary: 'Applied ' + what });
     after.hidden = false; after.textContent = '';
     after.append(h('span', {}, `Applied ${what}. `), h('button', { class: 'lnk', onclick: () => { host.undo(); after.hidden = true; } }, 'Undo'));
     return true;
@@ -251,8 +263,8 @@ export function mountLoopPane(host) {
   const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'Loops you can run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Canvas', canvasView, 'Design a loop']];
   const tabBtns = {}; let view = 'run';
   const tabs = h('div', { class: 'seg lv-tabs', role: 'tablist', 'aria-label': 'Loop views' }, VIEWS.map(([k, label, , tip]) => (tabBtns[k] = h('button', { class: 'ib', type: 'button', role: 'tab', title: tip, 'data-view': k, 'aria-selected': k === view ? 'true' : 'false', 'aria-pressed': k === view ? 'true' : 'false', onclick: () => show(k) }, h('span', { class: 'lb' }, label)))));
-  function show(k) { view = k; for (const [key, , el] of VIEWS) { el.hidden = key !== k; tabBtns[key].setAttribute('aria-pressed', String(key === k)); tabBtns[key].setAttribute('aria-selected', String(key === k)); } if (k === 'lib') renderLibrary(); if (k === 'hist') renderHistory(); }
-  root.append(tabs, runView, libView, histView, canvasView);
+  function show(k) { view = k; root.dataset.view = k; emit(); for (const [key, , el] of VIEWS) { el.hidden = key !== k; tabBtns[key].setAttribute('aria-pressed', String(key === k)); tabBtns[key].setAttribute('aria-selected', String(key === k)); } if (k === 'lib') renderLibrary(); if (k === 'hist') renderHistory(); }
+  root.dataset.view = view; root.append(tabs, runView, libView, histView, canvasView);
   const small = (t, fn, o = {}) => h('button', { class: 'chip', type: 'button', disabled: !!o.disabled, title: o.tip || t, onclick: fn }, t);
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
 
@@ -264,7 +276,7 @@ export function mountLoopPane(host) {
     Object.assign(st.form, { ...(d.goal !== undefined ? { goal: d.goal } : {}), ...(d.styleBrief !== undefined ? { styleBrief: d.styleBrief } : {}), ...(d.threshold !== undefined ? { threshold: d.threshold } : {}), ...(d.maxRounds !== undefined ? { maxRounds: d.maxRounds } : {}) });
     goal.value = st.form.goal; brief.value = st.form.styleBrief || '';
     runView.querySelectorAll('.lgrid input').forEach((i) => { const lab = i.parentNode.firstChild && i.parentNode.firstChild.textContent; if (lab === 'Rounds') i.value = st.form.maxRounds; if (lab === 'Score ≥') i.value = st.form.threshold; });
-    const g = loopGraph(def); graph.el.replaceWith(g.el); graph = g;
+    const g = loopGraph(def); graph.el.replaceWith(g.el); graph = g; emit();
     runHead.textContent = ''; runHead.append(h('span', { class: 'mono' }, 'Loop'), h('b', { class: 'lcur-name' }, nameOf(def)), small('Change…', () => show('lib'), { tip: 'Pick another loop from the library' }));
     if (go) show('run'); renderLibrary();
   }
@@ -302,7 +314,7 @@ export function mountLoopPane(host) {
         h('td', { class: 'acts' }, def ? small('Run again', () => { choose(e.loopId); st.form.goal = e.goal === '(default goal)' ? st.form.goal : e.goal; goal.value = st.form.goal; }) : null));
     }))));
   }
-  const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: () => { renderLibrary(); }, onRun: (id) => choose(id) }) : null;
+  const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: (d) => { renderLibrary(); if (act && d) act.saved(d); }, onRun: (id) => choose(id) }) : null;
   function openCanvas(def) { if (!canvas) return; canvas.open(def); show('canvas'); }
   if (lib) choose(selId, { go: false });
   renderLibrary(); renderHistory();
@@ -310,5 +322,6 @@ export function mountLoopPane(host) {
   refresh();
   /** Prefill the goal (the Refine shortcut) and focus it. */
   function setGoal(text) { show('run'); st.form.goal = text; goal.value = text; goal.focus(); }
-  return { refresh, stop, state: st, setGoal, show, choose, openCanvas, library: lib, canvas };
+  return { refresh, stop, state: st, setGoal, show, choose, openCanvas, library: lib, canvas, outcomes: (id) => outcomes.get(id) || [], subscribe: (f) => { listeners.add(f); return () => listeners.delete(f); },
+    def: () => selDef(), activeNode: () => activeNode, view: () => view, applyOutcome: (project, label) => applyResult(project, host.getProject(), label) };
 }
