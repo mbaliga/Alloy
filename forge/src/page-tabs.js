@@ -126,7 +126,7 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
 @media(max-height:520px){:root{--rcol-reserve:calc(var(--gap) + 2 * (var(--rcol-w) - 2 * var(--bar-pad)) + 2px + 2 * var(--bar-pad) + 4px)}#rcol #rail{display:grid;grid-template-columns:repeat(2,auto);width:auto}#vk-cv{width:48px;height:48px}#rcol{bottom:calc(var(--tabs-h) + 2 * var(--gap))}} /* a short screen: the navigation bar is 2 x 2 so the column stays low */
 `;
 
-export function mountPageTabs({ S, $, blip, showSheet, getAnalyze }) {
+export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage }) {
   if (!document.getElementById('page-style')) { const st = document.createElement('style'); st.id = 'page-style'; st.textContent = PAGE_CSS; document.head.append(st); }
   const strip = $('#ptabs'); if (!strip) return { sync() {}, restore() {} };
   const tabs = [...strip.querySelectorAll('[role=tab]')];
@@ -148,6 +148,7 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze }) {
     for (const t of tabs) { const on = t.dataset.page === p; t.setAttribute('aria-selected', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; }
     const ds = $('#pt-design'); if (ds) { const open = mobile() && p === 'design' && !!document.querySelector('#left.show,#inspsec.show'); ds.setAttribute('aria-expanded', String(open)); ds.title = mobile() && p === 'design' ? (open ? 'Design: close the panels' : 'Design: open Layers, Params, Check') : ''; }
     badge();
+    if (onPage) onPage(p);
     if (ready) save(p);
   }
   function go(p) {

@@ -87,7 +87,7 @@ for (const light of [false, true]) {
   // ── 3 loop library cards, phone
   {
     const page = await open({ width: 390, height: 844 }, light);
-    await page.click('#pt-loops'); await page.click('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]'); await page.waitForTimeout(300);
+    await page.click('#pt-loops'); await page.tap('#ls-ctl'); /* the controls card starts closed on a phone */ await page.click('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]'); await page.waitForTimeout(300);
     const m = await page.$$eval('#lv-lib tr[data-loop]', (rs) => rs.map((r) => {
       const d = r.querySelector('.ldesc'), cs = getComputedStyle(d), tds = [...r.querySelectorAll('td[data-l]')], btns = [...r.querySelectorAll('td.acts button')].map((b) => b.getBoundingClientRect());
       const lh = parseFloat(cs.lineHeight) || 16; return { lines: Math.round(d.getBoundingClientRect().height / lh), ta: cs.textAlign, desc: d.textContent, title: d.title, clamp: cs.webkitLineClamp, ovf: cs.overflow, tds: tds.map((t) => { const b = t.querySelector(':scope > *') ? t.querySelector(':scope > *').getBoundingClientRect() : null; const k = getComputedStyle(t, '::before'); return { l: t.dataset.l, h: t.getBoundingClientRect().height, gap: parseFloat(getComputedStyle(t).columnGap), pw: parseFloat(k.minWidth) || 0 }; }),

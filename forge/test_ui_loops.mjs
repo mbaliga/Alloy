@@ -47,7 +47,7 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
   // ── pick it for the Run tab: brand defaults and its graph
   await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("Run")'); await page.waitForSelector('#lv-run:not([hidden])');
   assert.equal(await page.textContent('#lv-run .lcur-name'), 'Cell-structure external enclosure');
-  assert.match(await page.inputValue('#lv-run textarea'), /cell-structure external enclosure/i); assert.match(await page.inputValue('#lv-run input[placeholder^="Style brief"]'), /System of Cells/);
+  assert.match(await page.inputValue('#lv-run textarea'), /cell-structure external enclosure/i); assert.match(await page.inputValue('#lv-run input[placeholder^="Style"]'), /System of Cells/);
   assert.ok(await page.$('#lv-run .lgraph [data-node=review]'), 'the graph shows the cell reviewer');
   // ── Canvas: a shipped loop is read-only until duplicated
   await view(page, 'lib'); await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("View")'); await page.waitForSelector('#lv-canvas:not([hidden]) .lc-svg');
@@ -95,7 +95,7 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
 }
 { // phone: the tables stack, nothing runs off the screen
   const { ctx, page } = await open({ width: 390, height: 844 }, true);
-  await page.evaluate(() => document.querySelector('#pt-loops')?.click()); await page.waitForSelector('#p-loop:not([hidden])');
+  await page.evaluate(() => document.querySelector('#pt-loops')?.click()); await page.waitForSelector('#ls-ctl'); await page.tap('#ls-ctl'); /* on a phone the controls card starts closed */ await page.waitForSelector('#p-loop:not([hidden])', { state: 'visible' });
   await page.tap('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]');
   const over = await page.evaluate(() => { const r = document.querySelector('#lv-lib').getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, sw: document.documentElement.scrollWidth }; });
   assert.ok(over.l >= 0 && over.r <= over.w + 1 && over.sw <= over.w + 1, 'the library fits the phone ' + JSON.stringify(over));
