@@ -40,7 +40,7 @@ export function afterRunStrip({ h, project, result, kind, act }) {
   } else chips.push(chip('Heat', 'Heat: a quick estimate of the enclosure temperature with the board heat', () => act.analyze('thermal'), { 'data-an': 'thermal' }));
   chips.push(chip('Make smaller', 'Redesign smaller, thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }));
   chips.push(chip('Point', 'Tap a part, then say what', () => act.point(), { 'data-act': 'point' }));
-  if (act.more) chips.push(chip('More analyses', 'Pick an analysis', () => act.more(), { 'data-act': 'more' }));
+  if (act.more) chips.push(chip('More analyses', 'Open the Analysis tab', () => act.more(), { 'data-act': 'more' }));
   const note = kind === 'thermal' ? [h('span', { class: 'ns-note', 'data-note': 'heat-vs-3d' }, 'Heat is a quick estimate; Heat 3D is slower and more detailed.')] : [];
   return h('div', { class: 'nextstrip', 'data-coach': '1', 'data-after': kind || '' }, h('span', { class: 'tag' }, 'next'), ...chips, ...note);
 }
@@ -53,5 +53,5 @@ export function afterEditStrip({ h, act, hasEnclosure }) {
     chip('Heat again', 'Run the heat estimate again on the edited design', () => act.analyze('thermal'), { 'data-an': 'thermal' }),
     chip('Point', 'Tap a part, then say what', () => act.point(), { 'data-act': 'point' }),
     chip('Make smaller', 'Redesign smaller, thin walls', () => act.send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' }),
-    act.more ? chip('More analyses', 'Pick an analysis', () => act.more(), { 'data-act': 'more' }) : null);
+    act.more ? chip('More analyses', 'Open the Analysis tab', () => act.more(), { 'data-act': 'more' }) : null);
 }

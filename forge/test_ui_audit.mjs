@@ -254,6 +254,8 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'still no sideways scroll');
   await ctx.close();
 }
+// the copy audit's static scan is clean (label, tooltip, i-tip and prose limits hold; tighten the wording, never the limits)
+assert.doesNotThrow(() => execSync('node tools/copy-audit.mjs', { stdio: 'pipe' }), 'tools/copy-audit.mjs reports copy over its limits');
 assert.deepEqual(errors, []);
 console.log('ui audit smoke ok');
 await browser.close(); srv.close();

@@ -89,7 +89,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (heat) { heat.dataset.label = 'Heat'; heat.textContent = 'Heat'; }
     const smaller = chip('Make smaller', 'Redesign smaller, thin walls', () => send('Make it as small as it can be: compact, thin walls.'), { 'data-act': 'smaller' });
     const point = chip('Point', 'Tap a part, then say what', () => pickPart(), { 'data-act': 'point' });
-    const moreA = chip('More analyses', 'Pick an analysis', () => (more ? more() : null), { 'data-act': 'more' });
+    const moreA = chip('More analyses', 'Open the Analysis tab', () => (more ? more() : null), { 'data-act': 'more' });
     const kids = [tag, heat, smaller, point, moreA].filter(Boolean);
     for (const c of others) c.dataset.label = c.textContent;
     strip.replaceChildren(...kids);

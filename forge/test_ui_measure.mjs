@@ -51,7 +51,7 @@ const hoverAt = async (page, p) => { await page.mouse.move(p.x - 6, p.y - 6); aw
   assert.equal(await page.$('[data-mode="pick"]'), null, 'no Probe button');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('#dock button, #dock .lb')].filter((b) => /probe/i.test((b.dataset.lbl || '') + b.textContent + (b.dataset.tip || ''))).length), 0, 'nothing in the toolbar says Probe');
   assert.deepEqual(await page.$$eval('#dock [data-mode], #dock [data-gz]', (b) => b.map((x) => x.dataset.lbl)), ['Select', 'Measure', 'Move', 'Rotate']);
-  assert.match(await page.getAttribute('[data-mode=measure]', 'data-tip'), /Hover anything to see its sizes; tap two points for a distance/);
+  assert.match(await page.getAttribute('[data-mode=measure]', 'data-tip'), /Hover for sizes; tap two points/); // tip tightened to the 6-word tooltip limit; the panel line below keeps the full sentence
   assert.ok(!(await page.evaluate(() => (document.querySelector('#shortcuts, dialog') || document.body).innerHTML.includes('Pick mode'))), 'no Pick mode in the page');
   await page.click('[data-mode=measure]');
   assert.match(await page.textContent('#pickbar'), /Hover anything to see its sizes; tap two points for a distance/, 'the Measure panel says what to do');

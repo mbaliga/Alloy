@@ -114,6 +114,7 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  #expm{bottom:calc(var(--tabs-h) + var(--gap) + 6px)}
  #rcol{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))}
  body:has(#left.show) #rcol,body:has(#inspsec.show) #rcol{display:none}
+ body[data-page=analysis] #bottom{display:none} /* the Analysis sheet owns the screen: no prompt or dock behind it (as Loops) */
  body[data-page=analysis] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:20px 20px 0 0;z-index:10}
  body[data-page=analysis] #left.show::before,body[data-page=loops] #left.show::before{display:none}
  body.kbd[data-page=analysis] #left.show,body.kbd[data-page=loops] #left.show{bottom:var(--kb)}

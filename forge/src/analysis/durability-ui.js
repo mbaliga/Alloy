@@ -57,7 +57,7 @@ export function mountDurability(env, api) {
     const sec = h('div', { class: 'asec', id: 'joints-sec' }), js = S.project.joints || [];
     const [ib, it] = tip('A joint is a bolt clamping parts. The joint analysis uses it for preload, creep and loosening.');
     sec.append(h('div', { class: 'sub' }, 'Joints', ib), it);
-    if (!js.length) sec.append(h('div', { class: 'hint', id: 'joints-none' }, 'No joints yet. Add one below.'));
+    if (!js.length) sec.append(h('div', { class: 'hint', id: 'joints-none' }, 'No joints yet; add one below.'));
     for (const j of js) {
       const open = st.open === j.id;
       sec.append(h('div', { class: 'row' + (open ? ' sel' : ''), 'data-joint': j.id, onclick: () => { st.open = open ? null : j.id; api.rerender(); } },

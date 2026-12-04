@@ -1,7 +1,6 @@
 // Reachability (Playwright): a client with no setup can run Heat 3D, Strength and Airflow. Fresh load, no enclosure: every way of asking for
 // an analysis (typed prompt, the code path behind the chips, the Analysis run button) says "Design an enclosure first" with a "Design one"
-// chip. Then design one, tap "More analyses" in the reply card: the picker lists Heat, Heat 3D, Airflow and Strength by plain names with a
-// one-line description, picking Heat 3D installs and switches it on from the app's own files (no Settings, no network) and it runs at draft quality.
+// chip. Then design one, tap "More analyses" in the reply card: the Analysis tab lists Heat, Heat 3D, Airflow and Strength by plain names (chips under one short line when nothing is on yet), picking Heat 3D installs and switches it on from the app's own files (no Settings, no network) and it runs at draft quality.
 //   PLAYWRIGHT=/opt/node-tools/node_modules/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_reach.mjs   (REACH_NO_BUILD=1 skips the build)
 import http from 'node:http';
 import fs from 'node:fs';
@@ -31,6 +30,17 @@ async function scenario(label, viewport) {
   const reply = () => page.evaluate(() => document.querySelector('#reply')?.textContent || '');
   const noEnc = async (how) => { await page.waitForFunction(() => /Design an enclosure first/.test(document.querySelector('#reply')?.textContent || ''), null, { timeout: 15000 }); assert.ok(await page.isVisible('#reply [data-act=design-one]'), `${label}: ${how}: a Design one chip`); };
 
+  // 0. the Analysis tab's empty state: one short line and the chips, no select, no second ANALYZE heading, no sentence repeating the names
+  await page.click('#t-an'); await page.waitForSelector('#an-builtin', { state: 'visible', timeout: 15000 });
+  const chipsN = await page.evaluate(() => [...document.querySelectorAll('#an-builtin .chip')].map((o) => o.textContent));
+  for (const n of ['Heat (estimate)', 'Heat 3D', 'Airflow', 'Strength']) assert.ok(chipsN.includes(n), `${label}: chip ${n} in ${JSON.stringify(chipsN)}`);
+  assert.equal(await page.locator('#p-analyze select').count(), 0, label + ': no picker in the empty state');
+  assert.equal(await page.locator('#p-analyze .sub').count(), 0, label + ': no second ANALYZE heading');
+  const lines = await page.evaluate(() => [...document.querySelectorAll('#p-analyze .hint')].map((o) => o.textContent));
+  assert.equal(lines.length, 1, label + ': one short line: ' + lines); assert.ok(lines[0].split(/\s+/).length <= 12 && !/Heat 3D|Airflow|Strength/.test(lines[0]), label + ': terse, names not repeated: ' + lines[0]);
+  if (label.includes('phone')) assert.equal(await page.isVisible('#ask'), false, label + ': no prompt behind the Analysis sheet');
+  await page.click('#pt-design');
+
   // 1. no enclosure yet: never a silent nothing
   assert.equal(await page.evaluate(() => window.__af.S.project.features.some((f) => f.type === 'enclosure')), false);
   await page.evaluate(() => window.__af.openAnalysis('thermal3d', { run: true })); await noEnc('chip path');
@@ -53,12 +63,14 @@ async function scenario(label, viewport) {
   const det = await page.evaluate(() => [...document.querySelectorAll('#reply .nsmore .chip')].map((c) => c.dataset.an).filter(Boolean));
   for (const k of ['airflow', 'thermal3d', 'structural']) assert.ok(det.includes(k), `${label}: details list ${k}: ${det}`);
 
-  // 4. More analyses: the Analysis tab with the picker
+  // 4. More analyses: only switches to the Analysis tab (no popover or sheet of its own); the tab lists the analyses by plain names
   await page.click('#reply [data-act=more]');
   await page.waitForSelector('#p-analyze select[aria-label="Analysis"]', { state: 'visible', timeout: 15000 });
+  assert.equal(await page.getAttribute('#t-an', 'aria-selected'), 'true', label + ': More analyses ends on the Analysis tab');
+  assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis');
   const opts = await page.evaluate(() => [...document.querySelectorAll('#p-analyze select[aria-label="Analysis"] option')].map((o) => o.textContent));
   for (const n of ['Heat (estimate)', 'Heat 3D', 'Airflow', 'Strength']) assert.ok(opts.includes(n), `${label}: option ${n} in ${JSON.stringify(opts)}`);
-  assert.ok((await page.textContent('#an-what')).length > 30, 'a one-line description under the picker');
+  assert.ok((await page.textContent('#an-what')).length > 10, 'a one-line description under the picker'); // terse since the copy pass (BUILT_IN.what)
 
   // 5. Heat 3D with no Settings step
   const reqs = []; page.on('request', (r) => reqs.push(r.url()));
@@ -66,7 +78,7 @@ async function scenario(label, viewport) {
   await page.waitForFunction((e) => (window.__af.S.project.extensions || []).some((x) => x.id === e && x.enabled), T3D, { timeout: 60000 });
   assert.ok(reqs.some((u) => /ext-samples\/thermal-3d\.alloyext/.test(u)), 'installed from the app\'s own bundled sample');
   await page.waitForSelector('#an-run', { timeout: 30000 });
-  assert.match(await page.textContent('#an-what'), /temperatures through the walls/i);
+  assert.match(await page.textContent('#an-what'), /Heat through walls and parts/i);
   await page.evaluate((id) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu' } }], { actor: 'user' }).project); }, T3D);
   await page.waitForSelector('#an-run:not([disabled])'); await page.click('#an-run');
   await page.waitForFunction(() => !!document.querySelector('#an-result #an-verdict') || !!document.querySelector('#an-error'), null, { timeout: 420000, polling: 500 });
@@ -78,6 +90,7 @@ async function scenario(label, viewport) {
   // 6. a Heat run offers "See it in 3D" and says which is which
   await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
   await page.waitForFunction(() => /thermal-estimate/.test(window.__af.analyze.state.sel) && window.__af.analyze.state.result, null, { timeout: 120000 });
+  await page.click('#pt-design'); // the reply card lives on the Model page; the prompt and dock stay hidden behind the Analysis page on a phone
   await page.waitForSelector('#reply [data-an=thermal3d]', { timeout: 15000 });
   assert.match(await reply(), /Heat is a quick estimate; Heat 3D is slower and more detailed/);
   assert.equal(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1), true, label + ': no sideways scroll');

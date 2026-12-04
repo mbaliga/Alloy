@@ -315,14 +315,14 @@ const noEnclosure = () => !S.project.features.some((f) => f.type === 'enclosure'
 function needEnclosure() {
   if (!noEnclosure()) return false;
   const hasBoard = Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
+  if (pageOf(S.pane) !== 'design') { S.pane = S.lastDesign || 'layers'; renderPanes(); } // the answer shows on the Model page: the prompt is hidden behind Analysis
   if (matchMedia('(max-width:899px)').matches) showSheet('none'); // on a phone the sheet would hide the answer
   say('Design an enclosure first', h('div', { class: 'chips' }, h('button', { class: 'chip on', type: 'button', 'data-act': 'design-one', title: 'Fitted enclosure around the board', onclick: () => nextAct.send(hasBoard ? STARTER.prompts[0] : 'Design an enclosure') }, 'Design one')));
   return true;
 }
-// "More analyses": the Analysis tab with the picker open (Heat, Heat 3D, Airflow, Strength; one pick installs and switches it on)
+// "More analyses": switches to the Analysis tab (Heat, Heat 3D, Airflow, Strength; one tap installs and switches it on)
 function openPicker() {
-  showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0;
-  const sl = document.querySelector('#p-analyze select[aria-label="Analysis"]'); if (sl) { sl.focus(); try { sl.showPicker && sl.showPicker(); } catch (_) { /* needs a tap on some browsers: it is focused */ } }
+  showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; // just the Analysis tab: its chips are the picker
 }
 /** Install (from our own files) and switch on a built-in analysis without selecting it. Returns true when it was not there before. */
 async function ensureBuiltin(kind) {
@@ -887,6 +887,7 @@ function showSheet(name) {
   if (name === 'objects' || name === 'tree') name = 'layers';
   const mobile = matchMedia('(max-width:899px)').matches;
   if (PANES.includes(name)) { S.pane = name; renderPanes(); }
+  else if (name === 'none' && mobile && pageOf(S.pane) === 'analysis') { S.pane = S.lastDesign || 'layers'; renderPanes(); } // closing the Analysis sheet on a phone returns to the Model page (the sheet is the page)
   else if (name === 'insp' && pageOf(S.pane) !== 'design') { S.pane = S.lastDesign || 'layers'; renderPanes(); } // the Inspector belongs to the Design tab
   const showLeft = PANES.includes(name);
   if (mobile) {
@@ -1249,7 +1250,6 @@ async function boot() {
   $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
-  if ($('#analyze')) $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
