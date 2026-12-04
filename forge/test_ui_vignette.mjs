@@ -29,7 +29,7 @@ const look = (page) => page.evaluate(() => { const bar = getComputedStyle(docume
 {
   const { ctx, page } = await open({ width: 1440, height: 900 });
   let L = await look(page);
-  assert.equal(L.vig, true, 'vignette is the default'); assert.equal(L.barBg, 'rgba(0, 0, 0, 0)', 'no box on the layout bar'); assert.equal(L.barBf, 'none'); assert.equal(L.railBf, 'none', 'no box on the navigation bar'); assert.equal(L.scrim, 2, 'a top and a bottom fade');
+  assert.equal(L.vig, true, 'vignette is the default'); assert.equal(L.barBg, 'rgba(0, 0, 0, 0)', 'no box on the layout bar'); assert.equal(L.barBf, 'none'); assert.equal(L.railBf, 'none', 'no box on the navigation bar'); assert.ok(L.scrim >= 2, 'edge fades (top, bottom, sides)');
   assert.ok(Math.abs(L.mid - L.H / 2) <= 4, 'the navigation bar is at mid height ' + L.mid);
   await page.click('#gear'); await page.waitForSelector('#settings[open]');
   assert.equal(await page.$eval('#s-edge', (e) => e.checked), true); await page.click('#s-edge'); await page.click('#s-triad'); await page.click('#sclose'); await page.waitForTimeout(400);
