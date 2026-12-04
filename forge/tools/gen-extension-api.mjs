@@ -2,7 +2,9 @@
 // are also built from), so the doc cannot drift from the code. test_ext.mjs fails if the committed file is stale.
 //   node tools/gen-extension-api.mjs          write ../docs/EXTENSION_API.md
 import fs from 'node:fs';
-import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API } from '../src/ext/api-spec.js';
+import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API, ORGANIC_OP_DOCS } from '../src/ext/api-spec.js';
+import { RECIPES, ORGANIC_PHRASES } from '../src/organic-ai.js';
+import { LIMITS } from '../src/organic.js';
 
 const code = (s) => '`' + s + '`';
 
@@ -111,6 +113,23 @@ forge.ui.pane.onCall(async (paneId, method, data) => { /* return a value */ });
 ## API reference
 
 ${calls}
+## Organic form ops
+
+Typed ops for flowing, curved forms (towers, canopies, pavilions, bridges). They go through \`doc.applyOps\` and the AI like every other op: validated, lock-checked, one undoable step. They never produce geometry: they write \`skin\`, \`ribbon\`, \`blend\` and \`warp\` features that the Mesh (Manifold) kernel builds. On the B-rep kernel these features report that they need the Mesh kernel.
+
+Limits: ${LIMITS.rings} rings per skin, ${LIMITS.pathPts} path points, ${LIMITS.prims} blend primitives, ${LIMITS.floors} floors, sizes up to ${LIMITS.height} mm, blend resolution up to ${LIMITS.blendRes} cells, ${LIMITS.tris} triangles per form.
+
+${ORGANIC_OP_DOCS.map((o) => '### \`' + o.op + '\`\n\n\`\`\`\n' + o.op + ' ' + o.args + '\n\`\`\`\n\n' + o.doc + '\n').join('\n')}
+### Recipes
+
+| Recipe | Kind | Default size (mm) | What it is |
+|---|---|---|---|
+${Object.entries(RECIPES).map(([id, r]) => '| \`' + id + '\` | ' + r.kind + ' | ' + r.size.join('×') + ' | ' + r.label + ': ' + r.desc + ' |').join('\n')}
+
+### Phrases the no-model prompt reads
+
+${ORGANIC_PHRASES.map((p) => '- "' + p + '"').join('\n')}
+
 ## Errors
 
 Rejections carry \`error.code\`:

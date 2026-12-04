@@ -380,6 +380,86 @@ forge.net.fetch(url: string, init?: { method, headers, body }) → { status, hea
 
 Request to a host the package declared as `network:<host>` (exact host name, https, or http on localhost). Anything else is refused.
 
+## Organic form ops
+
+Typed ops for flowing, curved forms (towers, canopies, pavilions, bridges). They go through `doc.applyOps` and the AI like every other op: validated, lock-checked, one undoable step. They never produce geometry: they write `skin`, `ribbon`, `blend` and `warp` features that the Mesh (Manifold) kernel builds. On the B-rep kernel these features report that they need the Mesh kernel.
+
+Limits: 24 rings per skin, 32 path points, 24 blend primitives, 80 floors, sizes up to 5000 mm, blend resolution up to 72 cells, 160000 triangles per form.
+
+### `design_organic`
+
+```
+design_organic { recipe?, kind?, size?, floors?, twist?, taper?, undulation?, openness?, seed?, ripple?, name?, body?, pos? }
+```
+
+Expand a named recipe into skin, ribbon, blend and warp features. `recipe` is one of the library ids; `kind` (tower, canopy, pavilion, wave_wall, bridge, vessel) picks the default recipe of that kind. `size` is [x, y, z] mm or one number (the height of a tower, the length of the others), each from 5 to 5000. `floors` 0-80 (hollow towers), `twist` -720..720 degrees, `taper` 0.1..3 (size at the top as a factor), `undulation` and `openness` 0..1, `seed` an integer, `ripple` 0..20 mm adds a wave warp. The same arguments always give the same features. When `size` is left out the recipe default is used and the log says it was assumed.
+
+### `set_section`
+
+```
+set_section { feature?, index, set?: { t, rx, ry, exp, poly, sides, round, cx, cy, scale, rot, k, amp, ph }, action?: "set" | "insert" | "remove" }
+```
+
+Edit one ring of a skin (default: the last skin). `insert` adds a ring after `index` (halfway unless `set.t`), `remove` deletes one (not the first or last). 2 to 24 rings; t strictly increasing from 0 to 1.
+
+### `set_path_point`
+
+```
+set_path_point { feature?, index, point?: [x, y, z], action?: "set" | "insert" | "remove" }
+```
+
+Move, insert after or remove one control point of a ribbon path (default: the last ribbon). 2 to 32 points.
+
+### `set_blend_primitive`
+
+```
+set_blend_primitive { feature?, index?, primitive?, action?: "set" | "insert" | "remove", smooth? }
+```
+
+Edit one primitive of a blend: { t: "sphere", c, r } | { t: "capsule", a, b, r } | { t: "rbox", c, size, r, rotZ }, each with mode "add" or "sub". `insert` appends a full primitive. 1 to 24 primitives, at least one that adds.
+
+### `set_warp`
+
+```
+set_warp { body? | feature?, mode?, axis?, amount?, wavelength?, lobes?, phase?, scale?, seed?, bendAxis?, refine?, remove? }
+```
+
+Add a warp feature to a body, or edit or remove an existing one with `feature`. Modes: twist, taper, bend, wave, noise. A deformation that folds the body over is refused when it is built.
+
+### Recipes
+
+| Recipe | Kind | Default size (mm) | What it is |
+|---|---|---|---|
+| `twisting_tower` | tower | 46×46×160 | Twisting tower: Hollow tower. A rounded-square foot turns as it narrows to an ellipse. Floor plates inside. |
+| `spiral_tower` | tower | 44×44×170 | Spiral tower: Ribbed tower. Five ribs spiral up an elliptical body. |
+| `cantilever_tower` | tower | 40×34×150 | Cantilever tower: Slim foot, leaning out to a heavy cantilevered top. |
+| `lobed_vessel` | vessel | 72×72×110 | Lobed vessel: Vase with a swelling belly, narrow neck and soft lobes. |
+| `wave_canopy` | canopy | 170×90×38 | Wave canopy: Wide thin canopy rising and falling along a snaking path. |
+| `ribbon_bridge` | bridge | 220×22×34 | Ribbon bridge: Deck arching over a span in one sweeping curve. |
+| `wave_wall` | wave_wall | 180×40×60 | Wave wall: Thin standing wall on an S-curve, its height rising and falling. |
+| `fluid_pavilion` | pavilion | 150×90×56 | Fluid pavilion: Fused spheres and capsules in one mass, with arched openings. |
+
+### Phrases the no-model prompt reads
+
+- "design a twisting tower 120 mm tall"
+- "make a spiral tower"
+- "add a cantilever tower"
+- "make a wave canopy"
+- "add a fluid pavilion"
+- "build a ribbon bridge 200 mm long"
+- "make a wave wall"
+- "make a lobed vase"
+- "design an organic building like Zaha Hadid"
+- "with 8 floors"
+- "twisted 120 degrees"
+- "twist it 40 degrees more"
+- "twist it 90 degrees"
+- "make it more undulating"
+- "make it less wavy"
+- "taper it more"
+- "make it taller"
+- "make it shorter"
+
 ## Errors
 
 Rejections carry `error.code`:

@@ -11,6 +11,8 @@ import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
 import { partOp, effAsset } from './part-ops.js';
+import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
+import { organicOp } from './organic-ai.js'; // ORGANIC
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -174,6 +176,10 @@ export const TYPES = {
     ],
   },
 };
+
+// ORGANIC BEGIN: feature types of the organic toolkit (src/organic-types.js); the ops are in applyOps below
+Object.assign(TYPES, ORGANIC_TYPES);
+// ORGANIC END
 
 // Feature types contributed by extension packages. Key: "<packageId>/<typeId>". They are recipes: the package's `expand`
 // returns built-in feature specs and the kernel builds those (see src/ext/resolve.js); a package never produces geometry.
@@ -350,6 +356,7 @@ export function normalizeFeatureFields(f) {
     } else if (fd.kind === 'text') v = String(v ?? '');
     out[fd.k] = v;
   }
+  if (ORGANIC_TYPES[f.type]) validateOrganic(f.type, out); // ORGANIC
   return out;
 }
 
@@ -575,6 +582,9 @@ export function applyOps(project, ops, opts = {}) {
         log.push(`~ extension ${op.id}${'enabled' in op ? (op.enabled ? ' on' : ' off') : ''}`); break;
       }
       case 'set_part_visible': case 'delete_part': case 'restore_part': case 'move_part': case 'rotate_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
+      // ORGANIC BEGIN: design_organic, set_section, set_path_point, set_blend_primitive, set_warp (src/organic-ai.js)
+      case 'design_organic': case 'set_section': case 'set_path_point': case 'set_blend_primitive': case 'set_warp': { log.push(...organicOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, findFeature, actor })); break; }
+      // ORGANIC END
       default: throw new Error(`unknown op "${op.op}"`);
     }
   }

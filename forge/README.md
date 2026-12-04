@@ -227,3 +227,7 @@ Serve `dist/` over http(s); opening `index.html` from `file://` blocks the STEP 
 ## Licence
 
 Covered by the repository licence, [PolyForm Noncommercial 1.0.0](../LICENSE). Third-party components keep their own licences; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Organic forms
+
+Flowing, curved shapes (towers, canopies, pavilions, bridges): feature types `skin` (lofted rings), `ribbon` (swept profile), `blend` (smooth union of spheres, capsules and boxes) and `warp` (twist, taper, bend, ripple, noise), added from Add > Organic or Recipes. The AI and the no-model prompt use the typed ops `design_organic`, `set_section`, `set_path_point`, `set_blend_primitive` and `set_warp` (see `docs/EXTENSION_API.md`). They build on the Mesh kernel only; the B-rep kernel reports that it needs the Mesh kernel. Code: `src/organic*.js`, `src/kernel-organic.js`. Gallery: `npm run organic:gallery -- <dir>`.
