@@ -29,6 +29,7 @@ import { mountStatusBar } from './statusbar.js';
 import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
+import { fillAddMenu, addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
@@ -514,7 +515,7 @@ function renderInspector() {
     const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
     const label = h('label', {}, h('span', { class: 'lb' }, fd.k), tb);
     let ctl;
-    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
+    if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
     else if (fd.kind === 'vec3') {
       ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: fieldShow(fd, f[fd.k][i]), spellcheck: 'false', title: resolved(f[fd.k][i]), disabled: lk, 'data-f': fd.k + i,
         onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, len: isLenField(fd), prev: f[fd.k][i],
@@ -523,7 +524,9 @@ function renderInspector() {
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: fieldShow(fd, f[fd.k]), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
         onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, len: isLenField(fd), prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
-    } else ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) });
+    } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n));
+    else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
+    else ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) });
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k])) : null;
     box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
   }
@@ -666,6 +669,7 @@ function gizmoPlan(f) {
     if (featureLocked(S.project, f)) return lockWhy(f);
     if (f.suppressed) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setFeat(f, { suppressed: false }) } };
     if (f.body !== '*' && S.project.bodies?.[f.body]?.hidden) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setBodyMeta(f.body, { hidden: false }) } };
+    if (f.type === 'sketch') return { why: 'Sketch: set its plane, offset and centre in the Inspector' }; // a profile has no body to drag
     const tf = f.type === 'transform' && (f.mode === 'move' || f.mode === 'rotate');
     if (tf && ((f.mode === 'move') === (S.gizmo !== 'rotate'))) return transformGizmo(f);
     if (!tf && Array.isArray(f.pos) && (S.gizmo !== 'rotate' || Array.isArray(f.rot))) return featureGizmo(f);
@@ -1239,7 +1243,8 @@ async function boot() {
     const bodies = S.result?.bodies.map((b) => b.name) || [];
     const target = S.selBody && !bodyLocked(S.project, S.selBody) ? S.selBody : bodies.find((b) => !bodyLocked(S.project, b)) || 'Body';
     const np = clone(S.project);
-    const f = defaultFeature(t, { body: target }); if (S.pick && 'pos' in f) f.pos = S.pick.point.map(r2);
+    const f = defaultFeature(t, { ...(t === 'sketch' ? {} : { body: target }), ...addDefaults(t, S.project, bodies, target) }); if (S.pick && 'pos' in f) f.pos = S.pick.point.map(r2);
+    if (S.pick && t === 'fillet') { f.edges = 'point'; f.at = S.pick.point.map((v) => String(r2(v))); } // a point picked on the model chooses the edge
     np.features.push(f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
   });
   const exp = $('#expm');
@@ -1292,7 +1297,7 @@ async function boot() {
     const id = keymap.match(e); if (!id) return;
     if (keymap.run(id, e)) e.preventDefault();
   });
-  const addSel = $('#addf'); Object.entries(TYPES).filter(([, T]) => !T.noAdd).forEach(([k, T]) => addSel.append(h('option', { value: k }, `${T.icon} ${T.label}`)));
+  const addSel = $('#addf'); fillAddMenu(addSel, TYPES, h);
 
   // ───── extension host
   registry = new ExtRegistry({ store: typeof indexedDB !== 'undefined' ? idbStore() : memoryStore() });

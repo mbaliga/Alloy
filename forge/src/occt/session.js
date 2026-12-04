@@ -8,6 +8,8 @@
 //   S.dispose(r.id)
 import { makeScope } from '../expr.js';
 import { TYPES } from '../model.js';
+import { makeModify } from './modify.js'; // F8 modelling tools
+import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { orientOf, isIdentity, axisAngle } from '../assembly.js';
@@ -30,6 +32,7 @@ export function orientShape(shape, asset) {
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
   const builds = new Map();
+  const mod = makeModify(k);
   const sources = new Map(); // asset id -> { sig, shape }
   let nextId = 1;
 
@@ -106,8 +109,8 @@ export function createSession(k, { log = () => {} } = {}) {
     throw new Error(`${f.type} is not available on the OCCT kernel yet (use the Manifold kernel for it)`);
   }
   const rotXYZ = (s, a) => { let q = s; if (a[0]) q = q.rotate(a[0], [0, 0, 0], [1, 0, 0]); if (a[1]) q = q.rotate(a[1], [0, 0, 0], [0, 1, 0]); if (a[2]) q = q.rotate(a[2], [0, 0, 0], [0, 0, 1]); return q; };
-  function placed(f, num, vec) {
-    let s = localSolid(f, num, vec);
+  function placed(f, num, vec, pre) {
+    let s = pre || localSolid(f, num, vec);
     const T = TYPES[f.type];
     if (T.dirBased) s = rotXYZ(s, DIR_ROT[f.dir || '+z']);
     else if (f.rot) { const r = vec(f.rot); if (r.some((v) => v)) s = rotXYZ(s, r); }
@@ -119,6 +122,11 @@ export function createSession(k, { log = () => {} } = {}) {
     if (f.pat === 'linear') {
       const n = Math.max(1, Math.round(num(f.patN))), d = vec(f.patD), out = [];
       for (const q of set) for (let i = 0; i < n; i++) out.push(i ? q.clone().translate(d[0] * i, d[1] * i, d[2] * i) : q);
+      set = out;
+    } else if (f.pat === 'grid') {
+      const n = Math.max(1, Math.round(num(f.patN))), n2 = Math.max(1, Math.round(num(f.patN2 || '1'))), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']), out = [];
+      if (n * n2 > 400) throw new Error('a grid holds 400 instances at most');
+      for (const q of set) for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) out.push(i || j ? q.clone().translate(d[0] * i + d2[0] * j, d[1] * i + d2[1] * j, d[2] * i + d2[2] * j) : q);
       set = out;
     } else if (f.pat === 'polar') {
       const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter), out = [];
@@ -182,6 +190,7 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64) {
       try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${e.message || e}`); }
     }
+    const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
     const keeps = []; // keep_from features run after everything else so no cut (vents, ports, later edits) removes a kept region
     for (const f of project.features) {
       status[f.id] = { ok: true };
@@ -221,7 +230,8 @@ export function createSession(k, { log = () => {} } = {}) {
           if (f.other) bodies.set(f.other, keepA ? below : above);
           continue;
         }
-        const m = placed(f, num, vec);
+        if (isModelling(f.type) && mod.step(f, mctx)) continue;
+        const m = placed(f, num, vec, PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); continue; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
         for (const t of targets) {
