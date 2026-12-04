@@ -29,7 +29,7 @@ async function open(vp, light, q = '?start=box') {
   const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 2, hasTouch: touch, isMobile: touch });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url + q); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
-  if (light) await page.click('#theme'); await page.waitForTimeout(400);
+  if (light) { if (!(await page.isVisible('#theme'))) await page.click('#sb-more'); await page.click('#theme'); } await page.waitForTimeout(400);
   page.__light = light; return page;
 }
 const shot = (page, n) => shots && page.screenshot({ path: path.join(shots, n + '.png') });
@@ -111,12 +111,12 @@ for (const light of [false, true]) for (const vp of [{ width: 390, height: 844 }
   const T = `${light ? 'light' : 'dark'} ${vp.width}x${vp.height}`, phone = vp.width < 900;
   const page = await open(vp, light);
   // shrink the print volume through Settings so the body is too big for the bed
-  await page.click('#gear'); await page.fill('#s-pv', '30,30,30'); await page.click('#sclose');
+  if (!(await page.isVisible('#gear'))) await page.click('#sb-more'); await page.click('#gear'); await page.fill('#s-pv', '30,30,30'); await page.click('#sclose');
   await page.waitForTimeout(1500);
   const txt = await page.$eval('#stats', (e) => e.innerText);
   assert.match(txt, /too big for the print bed/, T + ': plain words for an oversize body');
   assert.ok(!/off plate/.test(txt), T + ': the old wording is gone');
-  assert.match(await page.$eval('#stats .warn', (e) => e.title), /build volume is 30 × 30 × 30 mm/, T + ': build volume in the title');
+  assert.match(await page.$eval('#stats .warn', (e) => e.title), /30 × 30 × 30 mm print volume/, T + ': build volume in the title');
   const check = async (what) => {
     const bad = await page.evaluate(() => {
       const vis = (e) => { if (!e) return null; const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden') return null; const r = e.getBoundingClientRect(); return r.width && r.height ? r : null; };

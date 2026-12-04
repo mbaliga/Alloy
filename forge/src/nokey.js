@@ -13,7 +13,7 @@ export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   const st = document.createElement('style'); st.textContent = `
 #nokey{background:var(--pop-bg,rgba(13,18,21,.94))!important;display:flex;align-items:center;gap:6px;padding:4px 4px 4px 14px;border-radius:18px;font-size:12px;line-height:1.35;color:var(--dim)}
 body.light #nokey{--pop-bg:rgba(250,252,253,.97)}
-#nokey[hidden]{display:none}#nokey .nk-t{flex:1;min-width:0}
+#nokey[hidden]{display:none}body.focuspick #nokey,body.focuspick #selbar{display:none}@media(max-width:899px){body.pbopen #nokey{display:none}}#nokey .nk-t{flex:1;min-width:0}
 #nokey button{min-height:44px;min-width:44px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--acc);border-radius:999px;padding:0 12px}
 #nokey .nk-x{color:var(--faint);font-size:18px;padding:0}
 @media(pointer:fine){#nokey button{min-height:32px}}

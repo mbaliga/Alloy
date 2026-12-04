@@ -115,7 +115,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await shot(page, 'ux-3a-building');
   // exactly three next steps, in plain words; the others wait behind the details
   const strip = await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent));
-  assert.deepEqual(strip, ['Heat', 'Make smaller', 'Point'], T + ': three plain next steps');
+  assert.deepEqual(strip, ['Heat', 'Make smaller', 'Point', 'More analyses'], T + ': three plain next steps and the more-analyses chip');
   const card = await page.evaluate(() => { const r = document.querySelector('#reply').getBoundingClientRect(); return { h: r.height, top: r.top }; });
   assert.ok(card.h <= H * 0.22 + 1, `${T}: the reply card is ${Math.round(card.h)} px of ${H} (at most 22%)`);
   assert.equal(await page.isVisible('#reply [data-an=airflow]'), false, T + ': the other steps are not on the surface');
@@ -142,6 +142,8 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   assert.ok(!/SURFACE_TEMPERATURE/.test(lg) && /Surface temperature \(/i.test(lg), T + ': the legend names the field in words: ' + lg.slice(0, 120));
   // the analysis sheet covers the card and the prompt on a phone: its close button gives them back
   await page.tap('#left .sheet-close'); assert.equal(await page.isVisible('#left.show'), false, T + ': the sheet closes');
+  // the prompt stack belongs to DESIGN: go back there (its sheet opens, close it) before the card checks
+  await page.tap('#pt-design'); await page.waitForFunction(() => document.body.dataset.page === 'design'); await page.waitForTimeout(400); if (await page.isVisible('#left.show')) await page.tap('#left .sheet-close');
   // the card collapsed by itself (nothing wrong), tapping brings it back
   await page.evaluate(() => window.__af.replyCard.show('Heat result is ready.', null));
   await page.waitForFunction(() => document.querySelector('#reply').classList.contains('mini'), null, { timeout: 5000 });
@@ -160,6 +162,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   // pick for real: the sparkle, Pick, then a tap on the model itself sets the focus
   await page.tap('#spark'); await page.tap('#pf-pick');
   assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), true);
+  await page.waitForTimeout(1500); // the camera may still be settling after the sheet closed
   const pt = await page.evaluate(() => { const A = window.__af, b = A.S.result.bodies.find((x) => x.name === 'Shell') || A.S.result.bodies[0]; return A.view.toScreen(b.bbox.min.map((v, i) => (v + b.bbox.max[i]) / 2)); });
   const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return { vp: !!e?.closest('#vp'), what: e ? `${e.tagName}#${e.id}.${e.className}` : null }; }, pt);
   assert.equal(under.vp, true, T + ': the model is what is under the finger, not ' + under.what);
@@ -175,7 +178,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   const H = 844;
   // a stand-in strip with the real chip wiring: ask for the same strip the app builds after a design
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed.', l); });
-  assert.deepEqual(await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent)), ['Heat', 'Make smaller', 'Point']);
+  assert.deepEqual(await page.$$eval('#reply .nextstrip .chip', (cs) => cs.map((c) => c.textContent)), ['Heat', 'Make smaller', 'Point', 'More analyses']);
   // the details: the notes and the other next steps are one tap away, Undo is on the surface
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; l.innerHTML = '<code>~ one</code><code>~ two</code><button class="lnk">Undo</button>'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed (cell pattern, wall 1.2 mm, 0.2 mm around the parts). (Read by rules: no AI model was used.)', l); });
   assert.equal(await page.isVisible('#reply .lnk'), true, 'Undo is on the surface'); assert.equal(await page.isVisible('#reply .rc-body'), false);
@@ -278,11 +281,15 @@ for (const [name, vp, touch] of R2) {
   const d = await dl; assert.match(d.suggestedFilename(), /^Pi_Zero_enclosure.*\.alloy\.json$/, T + ': the file keeps its name');
   await page.waitForFunction(() => document.querySelector('#toast') && !document.querySelector('#toast').hidden && /^Saved /.test(document.querySelector('#toast').textContent), null, { timeout: 5000 });
   assert.match(await page.textContent('#toast'), /^Saved Pi_Zero_enclosure.*\.alloy\.json$/, T + ': a toast says what was saved');
-  // (7) desktop: words beside the icons by default, and every icon button has a name
+  // (7) desktop: icons only by default (owner decision), words appear with Show labels, and every icon button has a name
   if (!touch) {
-    const words = await page.$$eval('header .ib .lb, #dock .ib .lb', (e) => e.filter((x) => x.offsetParent && getComputedStyle(x).display !== 'none').map((x) => x.textContent));
-    for (const w of ['New', 'Template', 'Analyze', 'Export', 'Import']) assert.ok(words.includes(w), `${T}: "${w}" is written beside its icon: ${words}`);
-    assert.ok(words.some((w) => /select/i.test(w)) && words.some((w) => /pick/i.test(w)), T + ': the dock says what its tools are: ' + words);
+    const wordsNow = () => page.$$eval('header .ib .lb, #dock .ib .lb', (e) => e.filter((x) => x.offsetParent && getComputedStyle(x).display !== 'none' && getComputedStyle(x).visibility !== 'hidden' && x.getBoundingClientRect().width > 0).map((x) => x.textContent));
+    assert.deepEqual(await wordsNow(), [], T + ': icons only by default');
+    await page.evaluate(() => document.body.classList.add('labels'));
+    const words = await wordsNow();
+    for (const w of ['New', 'Template', 'Analyze', 'Export', 'Import']) assert.ok(words.includes(w), `${T}: "${w}" is written beside its icon with labels on: ${words}`);
+    assert.ok(words.some((w) => /select/i.test(w)) && words.some((w) => /measure/i.test(w)), T + ': the dock says what its tools are: ' + words);
+    await page.evaluate(() => document.body.classList.remove('labels'));
   }
   const unnamed = await page.evaluate(() => [...document.querySelectorAll('button,[role=button]')].filter((b) => b.offsetParent && !(b.getAttribute('aria-label') || '').trim() && !(b.textContent || '').trim() && !(b.title || '').trim()).map((b) => `${b.id || b.className}`));
   assert.deepEqual(unnamed, [], T + ': every visible icon button has a name');

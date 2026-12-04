@@ -33,7 +33,7 @@ const reply = () => page.evaluate(() => document.querySelector('#reply').textCon
 const waitReply = (re, t = 120000) => page.waitForFunction((src) => new RegExp(src, 'i').test(document.querySelector('#reply').textContent), re.source, { timeout: t });
 const proj = () => page.evaluate(() => { const P = window.__af.S.project; return { pcb: P.pcb, feats: P.features.map((f) => ({ id: f.id, name: f.name, type: f.type, pos: f.pos, patN: f.patN, body: f.body })), wall: P.features.find((f) => f.type === 'enclosure')?.wall }; });
 const vol = () => page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').volume);
-const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForTimeout(400); };
+const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForFunction(() => !window.__af.S.busy, null, { timeout: 120000 }); await page.waitForTimeout(400); };
 
 // ───── (e) first use: the prompt says how to point, the two controls have their own visible names, no hover needed
 const phFull = async () => page.evaluate(() => { const a = document.querySelector('#ask'); return a.dataset.full || a.placeholder; });
@@ -193,7 +193,7 @@ await send('make this face thicker by 3 mm'); await waitReply(/replaces the earl
 await send('add a screw boss here'); await waitReply(/boss/i); await settled();
 assert.ok((await proj()).feats.some((f) => /^Boss here/.test(f.name) && f.type === 'standoff'), 'a boss feature: ' + JSON.stringify((await proj()).feats.map((f) => f.name)));
 // specific answers, never a bare "can't read that"
-await send('round this corner'); await waitReply(/no typed "round one corner" op/);
+await send('round this corner'); await waitReply(/no "round one corner" op/);
 await send('add text here'); await waitReply(/label recess/); await settled();
 
 // ───── connectors are pickable in the 3D view: a click on (or through) the opening is the connector; a spot beside it resolves "this opening"

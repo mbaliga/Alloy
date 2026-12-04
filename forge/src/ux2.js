@@ -7,7 +7,7 @@
 // Styles live here so index.src.html and ux-style.js stay small; main.js calls mountUx2() once at boot.
 export const UX2_CSS = `
 /* ───── one panel at a time: the legend and the card give way while the prompt panel is open or a part is being picked ───── */
-body.pbopen #legend,body.focuspick #legend{display:none!important}
+body.pbopen #legend,body.focuspick #legend,body.pbopen #stats{display:none!important}
 body.pbopen #reply.rc .rc-acts,body.pbopen #reply.rc .rc-det,body.pbopen #reply.rc .rc-body{display:none}
 body.pbopen #reply.rc{max-height:56px}
 body.pbopen #reply.rc .txt>span{-webkit-line-clamp:1}

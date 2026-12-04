@@ -6,6 +6,7 @@ const NOT_WIDE = ':not([data-page=analysis]):not([data-page=loops])';
 export const PANEL_CSS = `
 :root{--lp-w:340px;--lp-pad:12px;--row-h:76px;--lp-hit:32px}
 @media(pointer:coarse){:root{--row-h:84px;--lp-hit:44px}}
+@media(pointer:coarse){#offtoast .chip{min-width:44px}}
 @media(max-width:899px){:root{--row-h:84px;--lp-hit:44px}}
 
 /* ── one card: fixed width, fixed top and bottom, the tab strip first, the pane scrolls ── */

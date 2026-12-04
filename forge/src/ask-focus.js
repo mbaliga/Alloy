@@ -94,6 +94,9 @@ export function mountAskFocus({ S, $, say, blip, run, mark }) {
       b.onclick = () => run && run(a.text); acts.append(b);
     }
   }
+  // a tap that picks reveals the focus chip under the finger; the click that follows the tap must not press it (it would clear what was just picked)
+  let pickedAt = -1e9;
+  document.addEventListener('click', (e) => { if (performance.now() - pickedAt < 450 && !e.target.closest('#vp')) { e.stopPropagation(); e.preventDefault(); } }, true);
   const setFocus = (f) => { S.focus = f; S.focusSelKey = selectionKey(S); S.focusPick = false; render(); if (mark) mark(f && f.point ? [f.point] : []); };
   $('#pf-sel').onclick = () => { const f = focusFromSelection(S); if (!f) { say('Nothing is selected. Select a part, a body or a step (a row in Layers, or a tap in the view), or use "Point at a part" and tap one.'); blip(200, 0.08); return; } setFocus(f); blip(740); };
   pick.onclick = () => { S.focusPick = !S.focusPick; if (S.focusPick) S.mode = 'orbit'; render(); blip(700); };
@@ -109,7 +112,7 @@ export function mountAskFocus({ S, $, say, blip, run, mark }) {
     consume(hit) {
       if (!S.focusPick) return false;
       const f = focusFromHit(S, hit);
-      if (f) { setFocus(f); blip(740); } else { S.focusPick = false; render(); } // a click on empty space cancels the pick
+      if (f) { setFocus(f); pickedAt = performance.now(); blip(740); } else { S.focusPick = false; render(); } // a click on empty space cancels the pick
       return true;
     },
     /** A focus that no longer exists (body renamed or removed, step deleted) is dropped. */

@@ -162,7 +162,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   const look = () => page.$eval('#edges', (e) => { const cs = getComputedStyle(e); return cs.backgroundColor + '|' + cs.color; });
   const w1 = await look(); await page.click('#edges'); await page.waitForTimeout(260);
   assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.notEqual(await look(), w1, 'on and off look different without a label'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
-  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await look(), w1, 'pressed again');
+  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); await page.$eval('#edges', (e) => e.blur()); await page.mouse.move(5, 5); await page.waitForTimeout(260); assert.equal(await look(), w1, 'pressed again'); await page.focus('#edges');
   await page.keyboard.press('Enter'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); await page.keyboard.press('Enter'); await page.waitForTimeout(260);
   assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a Hyle toggle that starts on');
   await page.click('[data-gz=snap]'); assert.equal(await page.evaluate(() => window.__af.S.snap), false); await page.click('[data-gz=snap]');
@@ -247,7 +247,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'analyze', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
   // Design changed: More no longer lives in a bottom bar; it is in the Design tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Design sheet first.
-  await page.tap('#pt-design'); await page.waitForSelector('#left.show'); await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose'); await page.tap('#pt-design'); await page.waitForSelector('#left.show', { state: 'hidden' });
+  await page.tap('#sb-more'); await page.waitForSelector('#sbitems', { state: 'visible' }); assert.ok(await page.isVisible('#kchip')); await page.tap('#kchip'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');
   // views: the split button works by touch
   await page.tap('#vk-iso'); assert.equal(await face(page), 'iso'); for (const id of ['fit-btn', 'vk-iso']) assert.ok(await page.isVisible('#' + id), id + ' is visible on the phone'); await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open'); for (const id of ['theme', 'kchip', 'ortho']) assert.ok(await page.isVisible('#' + id), id + ' is in the status sheet'); await page.tap('#sb-more'); await shot(page, 'phone_chrome');
   await page.tap('#vp canvas', { position: { x: 30, y: 600 } });
