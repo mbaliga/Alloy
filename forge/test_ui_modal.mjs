@@ -91,13 +91,13 @@ async function flow(page, { phone }) {
     const fixed = await page.evaluate(() => { const r = window.__af.S.project.ext; return null; }); void fixed;
     const h = await page.evaluate(() => { const g = [...document.querySelectorAll('#an-result .facts > div')].find((d) => /voxel size/.test(d.textContent)); return g ? parseFloat(g.querySelector('b').textContent) : 0; });
     assert.ok(h > 0, 'the voxel size is reported');
-    const cpu = modes.map((m) => m.f); await setSettings(page, { quality: 'draft', backend: 'cpu', modes: 4, h_mm: h });
+    await setSettings(page, { quality: 'draft', backend: 'cpu', modes: 4, h_mm: h });
     const cpuAgain = (await runModal(page)).map((m) => m.f); await setSettings(page, { quality: 'draft', backend: 'gpu', modes: 4, h_mm: h });
     const gpu = (await runModal(page)).map((m) => m.f);
     assert.match(await page.textContent('#an-result'), /WebGPU|GPU/, 'the result says it ran on the GPU');
     const worst = Math.max(...gpu.slice(0, 3).map((f, i) => Math.abs(f - cpuAgain[i]) / cpuAgain[i]));
     console.log(`GPU vs CPU (software WebGPU), h ${h} mm, first three modes: cpu ${cpuAgain.slice(0, 3).map((x) => x.toFixed(1)).join(' ')} gpu ${gpu.slice(0, 3).map((x) => x.toFixed(1)).join(' ')} Hz, worst difference ${(worst * 100).toFixed(3)} %`);
-    assert.ok(worst < 5e-3, `GPU and CPU frequencies agree to 0.5 %: ${worst}`); void cpu;
+    assert.ok(worst < 5e-3, `GPU and CPU frequencies agree to 0.5 %: ${worst}`);
     await setSettings(page, { quality: 'draft', backend: 'cpu', modes: 4, h_mm: h });
   }
   // a stated excitation 3 % above the first mode: a located resonance flag in the Risk list

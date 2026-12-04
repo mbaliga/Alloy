@@ -257,3 +257,23 @@ test('worked example: the demo board (invented parts, PETG, placeholder duty) on
   const lockedP = clone(P); lockedP.bodies = { ...(lockedP.bodies || {}), Shell: { locked: true } }; assert.throws(() => applyOps(lockedP, f1.fix.proposals.find((p) => p.id === 'rib').ops, { actor: 'user' }), /locked/);
   assert.ok(r.warnings.some((w) => /Voxelised solid volume is \d+ % of the mesh volume/.test(w)), 'the thin-wall inflation of the coarse grid is stated');
 }, { timeout: 600000 });
+
+// ───────── review fixes: missing data is a data_gap flag, never a thrown error ─────────
+test('a body with no density is a data_gap flag (no solve, no throw); an unsorted PSD and a long list of unmassed parts are data_gap flags that pass validateFlag', async () => {
+  const input = inputOf(bar({ duty: dutyWith({ psd: NARROW, hours: 1 }), settings: { modes: 2 } }));
+  const noRho = { ...input, setup: clone(input.setup) }; noRho.setup.bodies[0].material.props.rho = null;
+  const r0 = await core.runModal(noRho, ctx());
+  const g = r0.flags.find((f) => f.id === 'gap:density'); assert.ok(g && g.mechanism === 'data_gap' && g.severity === 'high'); validateFlag(g); assert.equal(r0.modes.length, 0); assert.ok(r0.warnings.some((w) => /no density/.test(w)));
+  const unsorted = inputOf(bar({ settings: { modes: 1 } })); unsorted.setup = { ...unsorted.setup, conditions: { ...unsorted.setup.conditions, duty: dutyWith({ psd: [[1000, 0.01], [10, 0.01]], hours: 1 }) } };
+  const r1 = await core.runModal(unsorted, ctx()); const g1 = r1.flags.find((f) => f.id === 'gap:psd-order'); assert.ok(g1); validateFlag(g1); assert.ok(row(r1, 'lowest_frequency') > 100, 'the frequencies are still reported');
+  assert.throws(() => applyOps(migrate(emptyProject()), [{ op: 'set_duty', duty: dutyWith({ psd: [[1000, 0.01], [10, 0.01]], hours: 1 }) }], { actor: 'user' }), /ascending/, 'set_duty refuses an unsorted spectrum');
+  const many = Array.from({ length: 45 }, (_, i) => ({ name: `a-long-part-name-${i}`, kind: 'box', role: 'component', box: [10 + 3 * i, 12 + 3 * i, 3, 7, 6, 8] }));
+  const r2 = await core.runModal(inputOf(bar({ settings: { modes: 1 }, pcb: many })), ctx());
+  const g2 = r2.flags.find((f) => f.id === 'gap:component-mass'); assert.ok(g2 && /and \d+ more/.test(g2.why)); r2.flags.forEach(validateFlag);
+});
+
+test('the rib proposal sits at the point of largest modal stress, which for a cantilever is near the clamp, not at the free tip', async () => {
+  const { r } = await getFlagRun(); const exc = flagOf(r, 'resonance:mode1:exc230'), rib = exc.fix.proposals.find((p) => p.id === 'rib');
+  assert.ok(rib && /largest modal stress/.test(rib.label)); const x = rib.ops[0].feature.pos[0]; assert.ok(x < 75, `rib x ${x} mm is in the clamped half of the 150 mm bar`);
+  assert.ok(/Q = 10 \(assumed\)/.test(exc.fix.text) && /vibration spectrum/.test(exc.fix.text), 'the excitation flag states the Q and spectrum assumptions');
+});

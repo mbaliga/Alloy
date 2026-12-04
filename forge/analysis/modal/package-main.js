@@ -73,6 +73,7 @@ const clampN = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const MARGIN_CAP = 1000;
 const capMarginM = (m) => (Number.isFinite(m) ? clampN(m, -MARGIN_CAP, MARGIN_CAP) : MARGIN_CAP);
 function severityOf(margin, sf = 3) { if (!(margin >= 1)) return 'high'; if (margin < sf) return 'medium'; if (margin < 10) return 'low'; return 'info'; }
+const STRESS_RESIDUAL_LIMIT = 0.1; // mass-weighted residual above which the shape of a stress-driving mode is too poor to trust its stress
 const LOW_QUALITIES_M = ['typical', 'estimate'];
 function confidenceFor(validity, qualities) {
   let c = validity === 'validated' ? 'high' : validity === 'estimate' ? 'medium' : 'low';
@@ -82,6 +83,7 @@ function confidenceFor(validity, qualities) {
   else if (c === 'high' && qs.some((q) => q === 'handbook' || q === 'datasheet')) c = 'medium';
   return c;
 }
+const namesList = (arr, n = 5) => (arr.length <= n ? arr.join(', ') : `${arr.slice(0, n).join(', ')} and ${arr.length - n} more`);
 const stepDownConf = (c) => (c === 'high' ? 'medium' : 'low');
 const cleanId = (s) => String(s).replace(/[^\w.:-]/g, '_').slice(0, 80);
 
@@ -245,7 +247,7 @@ const MODAL_ASSUMPTIONS = [
   `Cradles: a part of class compliant or flexible is a mass of its own tied to those faces by springs of stiffness (class value x bearing area); the class values (compliant ${CRADLE_KA.compliant}, flexible ${CRADLE_KA.flexible} N/mm per mm^2) are placeholders, not measurements.`,
   'Random response: Miles\' equation per mode for a base acceleration PSD that is flat near the mode (the single-degree-of-freedom result, the spec formula), modal participation from the mass-normalised shape, modes combined by the root of the sum of squares (modes far apart, light damping); a base-driven excitation in one axis at a time. Q is an assumption (default 10) unless you state a measured value; the PSD presets are placeholders.',
   'Steinberg three bands: 1 sigma for 68.3 % of the time, 2 sigma for 27.1 %, 3 sigma for 4.33 %, at the Rice zero-crossing rate of the worst point; the stress is the von Mises stress of the rms stress state (unsigned: every mean is zero).',
-  'Stress recovery as in Structural: element-centre tensors fitted over 2 voxels at the nodes; voxel stair-steps inflate stress at edges and corners, so peak stress is an edge artefact likely and the Alloy Runner (A4) is for final numbers.',
+  'Stress recovery as in Structural: element-centre tensors fitted over 2 voxels at the nodes; voxel stair-steps inflate stress at edges and corners, so peak stress is an edge artefact likely; at a clamped root the recovered stress can also read lower than the closed form (about 6 to 8 % low on a steel cantilever at 2 mm voxels, an independent check, not a validation case), so the Alloy Runner (A4) is for final numbers.',
 ];
 
 function nodePosOf(model, q) { return [0, 1, 2].map((c) => model.grid.origin[c] + model.st.nodeIJK[3 * q + c] * model.h); }
@@ -263,6 +265,13 @@ async function runModal(input, ctx) {
   if (gpuNote) warnings.push(gpuNote);
   if (ctx.signal.aborted) throw new Error('cancelled');
   ctx.progress(0.08);
+  const noRho = model.owners.slice(1).filter((o) => !(o.rho > 0));
+  if (noRho.length) {
+    // no density: no mass, so no modes. A data gap, not a failure; the solve is skipped.
+    const ctr = [0, 1, 2].map((c) => model.bb.lo[c] / 2 + model.bb.hi[c] / 2);
+    const gapF = { id: 'gap:density', mechanism: 'data_gap', severity: 'high', body: noRho[0].name, where: ctr, metric: 'data', value: null, limit: null, margin: null, why: `${namesList(noRho.map((o) => o.name))} ${noRho.length === 1 ? 'has' : 'have'} no material density (rho), so there is no mass and no mode can be computed; nothing was solved.`.slice(0, 400), fix: { text: 'Set the material (with its density) on every body, then run this again.', proposals: [] }, confidence: 'low' };
+    return { summary: [{ metric: 'voxel_size', value: model.h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }], fields: [], warnings: [...warnings, `Body without density: ${noRho.map((o) => o.name).join(', ')}. The eigen solve was skipped (a body with no density has no mass).`], flags: [gapF], modes: [], blocks: [], validity: 'estimate' };
+  }
   let asm = assembleModal(model, input, settings), applyK = null, gop = null, backendLabel = 'CPU (JS typed arrays)';
   if (gpu) {
     try { gop = await gpu.createOperator(specOf(model)); backendLabel = gpu.label; const nd = model.nd; applyK = async (x) => applyWithSprings(asm, nd, x, await gop.apply(x.subarray(0, nd))); }
@@ -284,16 +293,19 @@ async function runModal(input, ctx) {
   const owner = freqs.map((_, k) => cradleOf(k));
   const bodyOf = (q) => owners[model.nodeOwner[q]].name;
   // ── the duty profile and the random response
-  const psd = duty && duty.vibration && Array.isArray(duty.vibration.psd) && duty.vibration.psd.length ? duty.vibration.psd : null, hours = duty && duty.vibration && duty.vibration.hours > 0 ? duty.vibration.hours : 0;
+  const psdRaw = duty && duty.vibration && Array.isArray(duty.vibration.psd) && duty.vibration.psd.length ? duty.vibration.psd : null, psdOrdered = !psdRaw || psdRaw.every((p, i) => i === 0 || p[0] > psdRaw[i - 1][0]), psd = psdOrdered ? psdRaw : null, hours = duty && duty.vibration && duty.vibration.hours > 0 ? duty.vibration.hours : 0;
   const exc = duty && duty.vibration && Array.isArray(duty.vibration.excitation_hz) ? duty.vibration.excitation_hz.filter((v) => v > 0) : [];
   const sf = duty && duty.safety_factor > 0 ? duty.safety_factor : 3, Q = settings.q_factor, dutyPlaceholder = !duty || duty.placeholder !== false;
   const centre = [0, 1, 2].map((c) => model.bb.lo[c] / 2 + model.bb.hi[c] / 2);
   const gapFlag = (id, why, fix, level = 'medium', where = centre) => flags.push({ id: cleanId(`gap:${id}`), mechanism: 'data_gap', severity: level, body: '', where, metric: 'data', value: null, limit: null, margin: null, why, fix: { text: fix, proposals: [] }, confidence: 'low' });
   if (!duty) gapFlag('duty', 'There is no duty profile, so the vibration spectrum, the exposure time and the safety factor are unknown and no random response is computed.', 'Set the duty profile (Analyze > Duty profile) with a vibration spectrum and exposure hours; presets are labelled placeholders.');
+  else if (!psdOrdered) gapFlag('psd-order', 'The vibration spectrum (PSD) is not in strictly ascending frequency order, so it cannot be read and no random response or resonance band is evaluated; the natural frequencies are still reported.', 'Sort the vibration spectrum points by frequency (Analyze > Duty profile) and run this again.');
   else if (!psd) gapFlag('psd', 'The duty profile has no vibration spectrum (PSD), so no random response and no resonance band are evaluated; the natural frequencies are still reported.', 'Choose a vibration preset or enter a measured PSD in the duty profile.');
   else if (!hours) gapFlag('vibration-hours', 'The duty profile has no vibration exposure time, so no cycles can be counted for the fatigue damage.', 'Enter the vibration exposure hours in the duty profile.', 'low');
-  if (asm.noMass.length) gapFlag('component-mass', `PCB parts without a mass (mass_g): ${asm.noMass.join(', ')}; their mass is missing from the modes, which are then too high.`, 'Set the mass in grams on the PCB parts (Objects > PCB parts), then run this again.', 'medium');
-  if (asm.noClass.length) gapFlag('stiffness-class', `PCB parts without a stiffness class: ${asm.noClass.join(', ')}; they are lumped rigidly on the faces they bear on, so no cradle mode (and no loose-part flag) exists for them.`, 'Set the stiffness class (rigid, compliant or flexible) on the PCB parts; the class values are placeholders until you measure the cradle.', 'low');
+  if (psd && !(psdArea(psd, psd[0][0], psd[psd.length - 1][0]) > 0)) gapFlag('psd-empty', 'The vibration spectrum has no energy (its integral is zero), so no random response or resonance band is evaluated.', 'Enter a vibration spectrum with a positive level, or choose a preset.');
+  if (asm.noMass.length) gapFlag('component-mass', `PCB parts without a mass (mass_g): ${namesList(asm.noMass)}; their mass is missing from the modes, which are then too high.`, 'Set the mass in grams on the PCB parts (Objects > PCB parts), then run this again.', 'medium');
+  if (asm.noClass.length) gapFlag('stiffness-class', `PCB parts without a stiffness class: ${namesList(asm.noClass)}; they are lumped rigidly on the faces they bear on, so no cradle mode (and no loose-part flag) exists for them.`, 'Set the stiffness class (rigid, compliant or flexible) on the PCB parts; the class values are placeholders until you measure the cradle.', 'low');
+  { const asmd = owners.slice(1).filter((o) => o.assumed); if (asmd.length) gapFlag('material', `${namesList(asmd.map((o) => o.name))} ${asmd.length === 1 ? 'has' : 'have'} no material, so a stand-in stiffness and density are assumed and the frequencies are only as good as that guess.`, 'Assign a material (Objects > Material) to each body, then run this again.', 'medium'); }
   if (settings.q_source === 'assumed' && psd) warnings.push(`Q = ${Q} is an assumption (the default is ${DEFAULT_Q}); measure the amplification of your own part and state it (Q source: measured) to move the confidence off low.`);
   if (psd && dutyPlaceholder) warnings.push('The vibration spectrum is a placeholder preset (invented round numbers) or not marked as measured: replace it with measured data before reading anything here as more than a ranking.');
   const totalM = asm.totalMass, qualE = [], qualR = [];
@@ -305,10 +317,18 @@ async function runModal(input, ctx) {
   const conf = (extra = []) => confidenceFor('estimate', [...qualBase, ...extra]);
   // ── random response, stress, flags
   const wallFeature = (body) => (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === body || (f.capBody || 'Cap') === body : f.body === body) && Number.isFinite(parseFloat(f.wall)));
+  const strainMemo = new Map();
+  /** The position of the node with the largest von Mises stress of mode k (the point of largest modal strain, not of largest displacement). */
+  const strainPos = (k) => {
+    if (strainMemo.has(k)) return strainMemo.get(k);
+    const sg = modeSig.get(k) || recoverNodal(model, elementStresses(model, eig.vectors[k].subarray(0, nd)), settings.smooth_voxels), s6 = new Float64Array(6); let b = -1, bq = peakNode[k].q;
+    for (let q = 0; q < model.nn; q++) { for (let t = 0; t < 6; t++) s6[t] = sg[6 * q + t]; const v = vonMises(s6); if (v > b) { b = v; bq = q; } }
+    const out = nodePosOf(model, bq); strainMemo.set(k, out); return out;
+  };
   const stiffen = (body, at) => {
     const out = [], enc = wallFeature(body);
     if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); out.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
-    out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at the highest-strain point (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
+    out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at the point of largest modal stress (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
     return out;
   };
   const axes = ['x', 'y', 'z'], area = psd ? psdArea(psd, psd[0][0], psd[psd.length - 1][0]) : 0, gIn = Math.sqrt(area);
@@ -321,6 +341,7 @@ async function runModal(input, ctx) {
   const needStress = [...Array(nm).keys()].filter((k) => resp[k].some((r) => r.q > 0));
   const acc = axes.map(() => (needStress.length ? new Float64Array(6 * model.nn) : null)), modeSig = new Map();
   let sIdx = 0;
+  const resStress = needStress.length ? Math.max(...needStress.map((k) => eig.residuals[k])) : 0, poorShapes = resStress > STRESS_RESIDUAL_LIMIT;
   for (const k of needStress) {
     const sig = elementStresses(model, eig.vectors[k].subarray(0, nd)), sigN = recoverNodal(model, sig, settings.smooth_voxels); modeSig.set(k, sigN);
     for (let d = 0; d < 3; d++) { const q = resp[k][d].q; if (!(q > 0)) continue; const a = acc[d]; for (let i = 0; i < a.length; i++) { const v = q * sigN[i]; a[i] += v * v; } }
@@ -352,13 +373,13 @@ async function runModal(input, ctx) {
       const share = psdArea(psd, f * (1 - 1 / (2 * Q)), f * (1 + 1 / (2 * Q))) / area, limit = settings.psd_share_limit, margin = capMarginM(share > 0 ? limit / share : MARGIN_CAP), sev = severityOf(margin, sf);
       if (margin < 10) flags.push({ id: cleanId(`resonance:mode${k + 1}:psd`), mechanism: 'resonance', severity: sev, body, where: at, metric: 'psd_band_share', value: +share.toPrecision(4), limit, margin: +margin.toPrecision(4),
         why: `Mode ${k + 1} at ${f.toFixed(0)} Hz moves ${(100 * eff(k)).toFixed(0)} % of the mass along ${effAxis(k)} and sits where ${(100 * share).toFixed(1)} % of the input vibration energy lies in its half-power band (limit ${(100 * limit).toFixed(0)} %).`,
-        fix: { text: `Move the mode out of the band with energy: stiffen the structure to raise it (a thicker wall, a rib at the highest-strain point) or add mass to lower it, then run again. Q = ${Q} (${settings.q_source}) and the spectrum are the assumptions behind the number.`, proposals: stiffen(body, nodePosOf(model, pk.q >= 0 ? pk.q : bq)) }, confidence: conf() });
+        fix: { text: `Move the mode out of the band with energy: stiffen the structure to raise it (a thicker wall, a rib at the point of largest modal stress) or add mass to lower it, then run again. Q = ${Q} (${settings.q_source}) and the spectrum are the assumptions behind the number.`, proposals: stiffen(body, pk.q >= 0 ? nodePosOf(model, pk.q) : strainPos(k)) }, confidence: conf() });
     }
     for (const fe of exc) {
       const sep = Math.abs(f - fe) / fe, limit = settings.band, margin = capMarginM(sep / limit), sev = severityOf(margin, sf);
       if (margin < sf) flags.push({ id: cleanId(`resonance:mode${k + 1}:exc${fe}`), mechanism: 'resonance', severity: sev, body, where: at, metric: 'frequency_separation', value: +sep.toPrecision(4), limit, margin: +margin.toPrecision(4),
         why: `Mode ${k + 1} at ${f.toFixed(0)} Hz is ${(100 * sep).toFixed(0)} % from the stated excitation at ${fe} Hz (band of plus or minus ${(100 * limit).toFixed(0)} %).`,
-        fix: { text: 'Separate the mode from the excitation by stiffening (raise it) or adding mass (lower it); aim for more than the band either side.', proposals: stiffen(body, at) }, confidence: conf() });
+        fix: { text: `Separate the mode from the excitation by stiffening (raise it) or adding mass (lower it); aim for more than the band either side. Q = ${Q} (${settings.q_source}) and the vibration spectrum${dutyPlaceholder ? ' (a placeholder preset or not marked as measured)' : ''} are assumptions behind the ranking.`, proposals: stiffen(body, strainPos(k)) }, confidence: conf() });
     }
   }
   // loose parts: a spring-mounted part whose cradle mode comes before the first mode of the structure
@@ -366,7 +387,7 @@ async function runModal(input, ctx) {
     const firstShell = (() => { for (let k = 0; k < nm; k++) if (owner[k] < 0) return freqs[k]; return freqs[nm - 1]; })(), boundOnly = !owner.some((o) => o < 0);
     asm.springs.forEach((s, i) => {
       let kk = -1, best = 0; for (let k = 0; k < nm; k++) if (part[k].share[i] > best && owner[k] === i) { best = part[k].share[i]; kk = k; }
-      if (kk < 0) return;
+      if (kk < 0) { flags.push({ id: cleanId(`gap:cradle-mode:${s.name}`), mechanism: 'data_gap', severity: 'low', body: s.body, where: centre, metric: 'data', value: null, limit: null, margin: null, why: `${s.name}'s cradle mode is not among the ${nm} modes computed, or is shared between parts, so its loose-part check was not made.`, fix: { text: `Raise the number of modes (Analyze > Modal) and run this again; ${s.name} was not checked.`, proposals: [] }, confidence: 'low' }); warnings.push(`Loose-part check skipped for ${s.name}: no computed mode is owned by its cradle (over ${100 * LOOSE_SHARE} % of the strain energy); raise the mode count.`); return; }
       const fc = freqs[kk], margin = capMarginM(fc / firstShell), sev = severityOf(margin, sf);
       if (margin >= sf) return;
       const at = [0, 1, 2].map((c) => { const bx = s.comp.box || null; return bx ? (bx[2 * c] + bx[2 * c + 1]) / 2 : centre[c]; });
@@ -381,7 +402,7 @@ async function runModal(input, ctx) {
     const bq = pk.q, body = bodyOf(bq), o = owners[model.nodeOwner[bq]], s3 = 3 * pk.v, strength = o.strength * (setup.bodies.find((x) => x.name === o.name).material.props.interlayer_factor > 0 ? Math.min(1, setup.bodies.find((x) => x.name === o.name).material.props.interlayer_factor) : 1);
     if (o.strength > 0) {
       const margin = capMarginM(strength / s3), sev = severityOf(margin, sf), edge = model.onSurface[bq] === 1, at = nodePosOf(model, bq), bm = setup.bodies.find((x) => x.name === o.name).material;
-      let c = conf([bm.quality.yield_strength || bm.quality.tensile_strength]); if (edge) c = stepDownConf(c);
+      let c = conf([bm.quality.yield_strength || bm.quality.tensile_strength]); if (edge) c = stepDownConf(c); if (poorShapes) c = 'low';
       if (margin < 10) flags.push({ id: cleanId(`resonance:sigma3:${body}`), mechanism: 'resonance', severity: sev, body, where: at, metric: 'sigma3_stress_margin', value: +s3.toPrecision(4), limit: +strength.toPrecision(4), margin: +margin.toPrecision(4),
         why: `The 3-sigma random-vibration stress of ${s3.toFixed(1)} MPa on ${body} (${'xyz'[axis]} axis, Q ${Q}) is ${margin < 1 ? 'above' : (1 / margin * 100).toFixed(0) + ' % of'} the ${o.strengthKind} of ${strength.toFixed(0)} MPa (across the layers)${edge ? '; edge artefact likely: confirm with the Alloy Runner (A4)' : ''}.`,
         fix: { text: `Q = ${Q} (${settings.q_source}) and the spectrum are the assumptions behind this stress. Lower the response at the worst point: stiffen the part so its modes leave the band with energy, a larger radius there (no fillet operation exists, model it by hand), a thicker wall or a rib, or less vibration at the mount.`, proposals: stiffen(body, at) }, confidence: c });
@@ -414,12 +435,13 @@ async function runModal(input, ctx) {
   rows.push({ metric: 'modes_found', value: nm, unit: '' }, { metric: 'total_mass', value: +(asm.totalMass * 1e6).toPrecision(6), unit: 'g' }, { metric: 'lumped_part_mass', value: +([...asm.rigid, ...asm.springs].reduce((a, p) => a + p.mass_g, 0)).toPrecision(6), unit: 'g' });
   if (psd) rows.push({ metric: 'input_grms', value: +gIn.toPrecision(5), unit: 'g' }, { metric: 'q_factor', value: Q, unit: '' });
   if (hasResp) rows.push({ metric: 'sigma_vm_1_peak', value: +pk.v.toPrecision(5), unit: 'MPa', where: nodePosOf(model, pk.q) }, { metric: 'sigma_vm_3_peak', value: +(3 * pk.v).toPrecision(5), unit: 'MPa', where: nodePosOf(model, pk.q) }, { metric: 'rice_frequency', value: +f0.toPrecision(5), unit: 'Hz' }, { metric: 'vibration_hours', value: hours, unit: 'h' }, { metric: 'response_axis', value: axis, unit: '' });
-  rows.push({ metric: 'voxel_size', value: h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }, { metric: 'dofs', value: asm.n, unit: '' }, { metric: 'solver_iterations', value: eig.iters, unit: '' }, { metric: 'solver_residual', value: Math.max(...eig.residuals), unit: '' }, { metric: 'solve_seconds', value: +tSolve.toFixed(3), unit: 's' });
+  rows.push({ metric: 'voxel_size', value: h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }, { metric: 'dofs', value: asm.n, unit: '' }, { metric: 'solver_iterations', value: eig.iters, unit: '' }, { metric: 'solver_residual', value: Math.max(...eig.residuals), unit: '' }, { metric: 'solver_stalled', value: Math.max(...eig.residuals) > opts.tol ? 1 : 0, unit: '' }, { metric: 'solve_seconds', value: +tSolve.toFixed(3), unit: 's' });
   const resBlocks = hasResp && seconds > 0 ? blocks.map((b) => ({ id: `vibration-${b.k}sigma`, label: `random vibration ${b.k} sigma (${'xyz'[axis]} axis, ${(100 * b.fraction).toFixed(2)} % of the time)`, cycles: Math.round(b.cycles), scale: b.k, field: 'vibration_stress_1sigma' })) : [];
   // honest statements
   warnings.push(`Grid: ${grid.dims.join('×')} voxels of ${h.toFixed(3)} mm, ${model.ne.toLocaleString('en')} solid (budget ${model.budget.toLocaleString('en')} for ${settings.quality}), ${model.nn.toLocaleString('en')} nodes, ${asm.n.toLocaleString('en')} dofs (${asm.nw} spring-mounted part${asm.nw === 1 ? '' : 's'}).`);
-  const resMax = Math.max(...eig.residuals);
-  warnings.push(`Eigen solver: LOBPCG with a Jacobi preconditioner on ${backendLabel}, ${eig.iters} iterations; it stops when the Ritz values change by less than ${(opts.stall || 0).toExponential(0)} (relative) over 5 iterations${eig.converged ? '' : ' (not reached)'}. The residual of the shapes in the mass-weighted norm is ${resMax.toExponential(1)} (target ${opts.tol.toExponential(0)}): the frequencies are second order in it, the shapes and stresses less so; voxelising ${tVox.toFixed(1)} s, solving ${tSolve.toFixed(1)} s.${gpu ? ' Single precision on the GPU: frequencies agree with the CPU to about 1e-3.' : ''}`);
+  const resMax = Math.max(...eig.residuals), stalled = resMax > opts.tol;
+  if (poorShapes) warnings.push(`The solver stalled with a mass-weighted residual of ${resStress.toExponential(1)} on a mode that drives the stress (limit ${STRESS_RESIDUAL_LIMIT}): the stress, the Rice rate and the fatigue blocks rest on a poor shape, and the stress flags are set to low confidence. Use a smaller voxel size or the fine quality.`);
+  warnings.push(`Eigen solver: LOBPCG with a Jacobi preconditioner on ${backendLabel}, ${eig.iters} iterations; it stops when the Ritz values change by less than ${(opts.stall || 0).toExponential(0)} (relative) over 5 iterations${eig.converged ? '' : ' (not reached)'}${stalled ? '; it stalled above the residual target, so it is reported as stalled and not as converged' : ''}. The residual of the shapes in the mass-weighted norm is ${resMax.toExponential(1)} (target ${opts.tol.toExponential(0)}): the frequencies are second order in it, the shapes and stresses less so; voxelising ${tVox.toFixed(1)} s, solving ${tSolve.toFixed(1)} s.${gpu ? ' Single precision on the GPU: frequencies agree with the CPU to about 1e-3.' : ''}`);
   if (!eig.converged) warnings.push(`The eigen solve did not reach its tolerance in ${opts.maxIter} iterations (largest residual ${Math.max(...eig.residuals).toExponential(1)}); treat the frequencies as approximate.`);
   const ratio = model.volVox / Math.max(model.volMesh, 1e-9);
   warnings.push(`Voxelised solid volume is ${(100 * ratio).toFixed(0)} % of the mesh volume${ratio > 1.15 ? ' (thin walls are thickened by the conservative voxelizer: stiffness and mass are both overstated, frequencies less so; use fine or a smaller voxel size)' : ratio < 0.85 ? ' (the mesh is not closed or parts are thinner than a voxel)' : ''}.`);
@@ -434,6 +456,7 @@ async function runModal(input, ctx) {
   warnings.push('Validity "estimate": the frequencies of a cantilever and a free-free bar and the Miles result agree with their closed forms (analysis-validation/cases/durability-a6c.json), but no frequency was compared with a measurement or with another solver, so nothing here is validated.');
   warnings.push(...MODAL_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   const cap = (arr, n) => arr.slice(0, n);
+  for (const f of flags) f.why = String(f.why).slice(0, 400);
   return { summary: rows, fields: cap(fields, MAX_MODAL_FIELDS), warnings, flags, modes, blocks: resBlocks, validity: 'estimate' };
 }
 
