@@ -7,12 +7,14 @@ import { pcbFromTags } from './pcb-tags.js';
 import { portCutouts } from './assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
+import { organicPlan } from './organic-ai.js'; // ORGANIC
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
+  const og = organicPlan(text, project); if (og) return og; // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js)
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const tl = planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + ' (Read by rules: no AI model was used.)', understood: tl.understood };
   const t = String(text || '').toLowerCase();

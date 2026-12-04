@@ -30,6 +30,7 @@ import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
 import { fillAddMenu, addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
+import { mountOrganicMenu, organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
@@ -512,6 +513,7 @@ function renderInspector() {
   if (lk) box.append(h('div', { class: 'lockline' }, f.locked ? 'Locked. The AI and the gizmo can’t change it.' : `Body ${f.body} is locked.`));
   for (const fd of fieldsFor(f.type)) {
     if (fd.show && !fd.show(f)) continue;
+    if (fd.kind === 'json' && T.organic) continue; // ORGANIC: edited by the tables below
     const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
     const label = h('label', {}, h('span', { class: 'lb' }, fd.k), tb);
     let ctl;
@@ -530,6 +532,7 @@ function renderInspector() {
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k])) : null;
     box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
   }
+  if (T.organic) organicInspector(box, f, { h, tipToggle, locked: lk, set, ops: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); } catch (e) { say(String(e.message || e)); renderInspector(); } } }); // ORGANIC
   box.append(h('div', { class: 'hint' }, 'Fields take numbers, expressions or plain words.'));
   const st = S.result?.status?.[f.id];
   if (st && st.ok === false) box.append(h('div', { class: 'errbox' }, st.error));
@@ -1240,6 +1243,7 @@ async function boot() {
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { c.onclick = () => { const sel = $('#kernel'); if (sel.value !== c.dataset.k) { sel.value = c.dataset.k; sel.dispatchEvent(new Event('change')); } }; });
   $('#addf').addEventListener('change', (e) => {
     const t = e.target.value; e.target.value = ''; if (!t) return;
+    if (organicAdd(t, { S, clone, commit, defaultFeature, applyOps, say, blip, showSheet, bodies: S.result?.bodies.map((b) => b.name) || [], bodyLocked, h })) return; // ORGANIC
     const bodies = S.result?.bodies.map((b) => b.name) || [];
     const target = S.selBody && !bodyLocked(S.project, S.selBody) ? S.selBody : bodies.find((b) => !bodyLocked(S.project, b)) || 'Body';
     const np = clone(S.project);
@@ -1298,6 +1302,7 @@ async function boot() {
     if (keymap.run(id, e)) e.preventDefault();
   });
   const addSel = $('#addf'); fillAddMenu(addSel, TYPES, h);
+  mountOrganicMenu(addSel, h); { const st = document.createElement('style'); st.textContent = organicStyle(); document.head.append(st); } // ORGANIC
 
   // ───── extension host
   registry = new ExtRegistry({ store: typeof indexedDB !== 'undefined' ? idbStore() : memoryStore() });

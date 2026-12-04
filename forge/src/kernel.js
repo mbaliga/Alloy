@@ -3,6 +3,7 @@ import { makeScope } from './expr.js';
 import { TYPES, fieldsFor } from './model.js';
 import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
+import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
@@ -129,6 +130,7 @@ export function build(project, wasm) {
       }
     }
     if (PROFILE_SOLIDS.has(f.type)) return profileSolid(f, mctx);
+    if (isOrganic(f.type)) return organicSolid(f, { wasm, A, num, params: project.params, detail: seg }); // ORGANIC
     if (TYPES[f.type]?.occt) throw new Error(`${f.type} needs the OCCT kernel — switch the kernel to OCCT (B-rep) in the header`);
     throw new Error('cannot build ' + f.type);
   }
@@ -237,6 +239,11 @@ export function build(project, wasm) {
           if (!src) throw new Error(`no body "${nm}" to transform`);
           bodies.set(nm, transformBody(src, f));
         }
+        continue;
+      }
+      if (f.type === 'warp') { // ORGANIC: deform a body (src/kernel-organic.js)
+        const names = f.body === '*' ? [...bodies.keys()] : [f.body];
+        for (const nm of names) { const src = bodies.get(nm); if (!src) throw new Error(`no body "${nm}" to warp`); bodies.set(nm, organicWarp(src, f, { A, num })); }
         continue;
       }
       if (f.type === 'split') {
