@@ -237,7 +237,8 @@ export const DOC_VERSION = 3;
  * (x = length with the front at -x, y = up, z = width).
  *   components[]  { name, kind:'box'|'cylinder', box:[x0,x1,y0,y1,z0,z1] | cyl:{axis,a0,a1,c:[u,v],r}, role, clearance:'tight'|'normal'|'loose',
  *                   sensitive, emitter:{direction:[x,y,z], beamR, reach}, insert:'rear'|'bottom'|null, cradle:{t,rear,downTo,upTo,zExtra},
- *                   edgeSlot:{y:[y0,y1],depth}, wall:{extra,minY}|null, exposed:{dir,label}, paddle:{shrink,label}, locked }
+ *                   edgeSlot:{y:[y0,y1],depth}, wall:{extra,minY}|null, exposed:{dir,label}, paddle:{shrink,label}, locked,
+ *                   mass_g (grams, optional: A6 lumped mass), stiffness:'rigid'|'compliant'|'flexible' (optional) }
  *   cutouts[]     { name, shape:'box', box } | { name, shape:'cylinder', axis, center:[x,y,z], r, length }
  *   supports[]    { name, box }   solid ribs/blocks added to the cradles
  *   keep[]        { name, source:<asset id>, part:{bbox}, boxes:[[x0,x1,y0,y1,z0,z1]] }  regions kept from an imported original solid
@@ -383,7 +384,12 @@ export function validateComponent(c) {
     if (c.kind && c.kind !== 'box') throw new Error(`pcb component "${c.name}": kind must be box or cylinder`);
     if (!Array.isArray(c.box) || c.box.length !== 6 || !c.box.every(num)) throw new Error(`pcb component "${c.name}": box must be [x0,x1,y0,y1,z0,z1] numbers`);
   }
+  // A6 shared pieces: the mass of the part (grams; Structural applies it as a lumped mass on the faces the part bears on) and an optional stiffness class
+  if (c.mass_g != null && !(num(c.mass_g) && c.mass_g >= 0 && c.mass_g <= 1e5)) throw new Error(`pcb component "${c.name}": mass_g must be a number of grams from 0 to 100000`);
+  if (c.stiffness != null && !COMPONENT_STIFFNESS.includes(c.stiffness)) throw new Error(`pcb component "${c.name}": stiffness must be one of ${COMPONENT_STIFFNESS.join(', ')}`);
 }
+/** Stiffness class of a part on the board: used by the modal analysis (A6c); Structural treats every part as a lumped mass with no stiffness. */
+export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];
 
 export const bodyLocked = (P, b) => !!(P.bodies && P.bodies[b] && P.bodies[b].locked);
 export const featureLocked = (P, f) => !!f.locked || (f.body !== '*' && bodyLocked(P, f.body));

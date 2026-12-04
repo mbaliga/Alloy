@@ -4,7 +4,7 @@ import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js'
 import { renderParts } from './parts-panel.js';
 import { live } from './part-ops.js';
 import { originalCase } from './assembly-design.js';
-import { clone } from './model.js';
+import { clone, applyOps, COMPONENT_STIFFNESS } from './model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
 
@@ -24,13 +24,26 @@ export function renderPcbSection(box, host) {
   for (const [id, a] of Object.entries(P.assets || {})) if (a && a.kind === 'assembly') renderAssembly(box, host, id, a); // the parts of an imported assembly come first
   if (comps.length || (P.pcb && P.pcb.keep && P.pcb.keep.length)) {
     const PT = pcbPartsTitle(comps.length);
-    box.append(h('div', { class: 'sub' }, PT.title, h('span', { class: 'tag', style: 'margin-left:auto', title: PT.tip }, PT.count)));
+    const [mb, mt] = host.tip ? host.tip('Mass (g) is the weight of the part. Strength applies it as a lumped mass: the part\'s inertia under a recoil or drop load is spread over the faces it bears on, which also fixes "parts on the board have no mass". The fatigue analysis uses the same stress. Stiffness class is optional (rigid, compliant, flexible): it is for the vibration analysis later. Changes are typed ops: validated, lock-checked, undoable.') : [];
+    box.append(h('div', { class: 'sub' }, PT.title, mb, h('span', { class: 'tag', style: 'margin-left:auto', title: PT.tip }, PT.count)));
+    if (mt) box.append(mt);
+    const setPart = (name, patch) => {
+      try { const c0 = clone(S.project.pcb.components.find((x) => x.name === name)); const nc = { ...c0, ...patch }; for (const k of Object.keys(patch)) if (patch[k] == null) delete nc[k]; commit(applyOps(S.project, [{ op: 'set_pcb_component', component: nc }], { actor: 'user' }).project); blip(520); }
+      catch (e) { say('✕ ' + e.message); blip(200, 0.08); host.renderPanes && host.renderPanes(); }
+    };
     comps.forEach((c, i) => {
       const flags = [c.role ? flagLabel(c.role) : null, c.emitter ? flagLabel('emitter') : null, c.insert ? insertLabel(c.insert) : null, c.exposed ? flagLabel('exposed') : null].filter(Boolean).join(' · ');
       box.append(h('div', { class: 'row' + (c.locked ? ' locked' : '') },
         h('span', { class: 'ico' }, c.kind === 'cylinder' ? '◯' : '▭'), h('span', { class: 'nm' }, c.name), h('span', { class: 'tag ref' }, flags),
         h('button', { class: 'g' + (c.locked ? ' on lk' : ''), title: c.locked ? 'Unlock' : 'Lock', onclick: () => { const np = clone(S.project); np.pcb.components[i].locked = !c.locked; commit(np); blip(400); } }, c.locked ? '⊠' : '□'),
         h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { const np = clone(S.project); np.pcb.components.splice(i, 1); commit(np); blip(200, 0.08); } }, '×')));
+      if ((c.role || 'component') === 'component' || c.role === 'board') box.append(h('div', { class: 'xrow partmass', 'data-part-mass': c.name, style: 'margin:0 0 4px 26px' },
+        h('span', { class: 'tag' }, 'mass'),
+        h('input', { type: 'number', step: 'any', min: '0', value: c.mass_g == null ? '' : c.mass_g, placeholder: 'g', 'aria-label': `Mass of ${c.name} in grams`, style: 'width:72px;min-width:72px;flex:0 0 72px;min-height:36px', disabled: !!c.locked,
+          onchange: (e) => { const v = e.target.value.trim(); if (v === '') setPart(c.name, { mass_g: null }); else { const x = parseFloat(v); if (Number.isFinite(x)) setPart(c.name, { mass_g: x }); else host.renderPanes && host.renderPanes(); } } }),
+        h('span', { class: 'tag' }, 'g'),
+        h('select', { 'aria-label': `Stiffness class of ${c.name}`, style: 'min-height:36px', disabled: !!c.locked, onchange: (e) => setPart(c.name, { stiffness: e.target.value || null }) },
+          [['', 'stiffness: not set'], ...COMPONENT_STIFFNESS.map((k) => [k, k])].map(([v, t]) => h('option', { value: v, selected: (c.stiffness || '') === v }, t)))));
     });
     for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag ref', title: tagLabel('keep').tip }, tagLabel('keep').text)));
   }

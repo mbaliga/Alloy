@@ -293,7 +293,8 @@ function jointModel(j, ctx) {
   const shift = (T) => (alphaOk ? mism * (T - T0) : 0);
   const Cof = (T) => comp(T).total;
   const Dnom = (F) => F * C0 - fZ * 1e-6;
-  const force = (F, T, delta = 0) => Math.max(0, (Dnom(F) + shift(T) - delta) / Cof(T)); // a joint cannot pull: below zero it has opened
+  const forceRaw = (F, T, delta = 0) => (Dnom(F) + shift(T) - delta) / Cof(T); // negative: the clamp has opened (used by the fatigue package for the gap margin)
+  const force = (F, T, delta = 0) => Math.max(0, forceRaw(F, T, delta)); // a joint cannot pull: below zero it has opened
 
   // creep sources: the clamped plastic layers (compression) and the anchorage in plastic (shear)
   const noCreep = [];
@@ -347,7 +348,7 @@ function jointModel(j, ctx) {
 
   // series: preload at the rest temperature against time, nominal scatter
   return { ok: true, j, bk, g, layers, lK, L, dW, dh, w, tp, T0, Tmin, Tmax, Tuse, Trest, source, c0, C0, FM, FMmin, FMmax, alphaA, fZ, FZ, mism, alphaOk, anchorMat, threadInPlastic,
-    F_inst_min, F_eol_min, F_max_hot, FQ, nIf, FslipReq, FkeepReq, Freq, bearing, linearLimit, gaps, qual: [...qual], plasticPath, creepKnown, nSrc, cMin, cNom, cMax, force, comp, creepKnownCount: nSrc,
+    F_inst_min, F_eol_min, F_max_hot, FQ, nIf, FslipReq, FkeepReq, Freq, bearing, linearLimit, gaps, qual: [...qual], plasticPath, creepKnown, nSrc, cMin, cNom, cMax, force, forceRaw, comp, creepKnownCount: nSrc,
     stiffness: { deltaS: c0.ds, deltaP: c0.dp, deltaAnchor: c0.anc, phi: c0.ds / C0 }, sleeve, hum, assumptions, sf: duty ? duty.safety_factor : 3, duty };
 }
 
@@ -500,6 +501,7 @@ const ASSUMPTIONS = [
   'Not modelled: fatigue of the bolt, vibration, long-term moisture uptake, orthotropy of printed parts (the isotropic E is used), and the plastic loaded beyond its linear range (flagged).',
 ];
 
+// @@A6A-END-OF-LIBRARY (tools/bundle-ext.mjs bundles everything above this line into the fatigue package; what follows registers this package only)
 if (typeof forge !== 'undefined') {
   forge.analysis.register('joint-creep', {
     async run(input, ctx) {

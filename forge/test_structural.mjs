@@ -215,7 +215,7 @@ test('package: runs in a Worker with progress, returns an estimate with the grid
     for (const k of ['max_displacement', 'max_von_mises', 'max_von_mises_unsmoothed', 'min_safety_factor', 'peak_on_boundary', 'stiffness', 'strain_energy', 'applied_force', 'reaction_force', 'equilibrium_error', 'voxel_size', 'active_voxels', 'voxel_budget', 'dofs', 'solver_iterations', 'solver_residual', 'solve_seconds']) assert.ok(k in m, `summary has ${k}`);
     assert.equal(m.max_displacement.unit, 'mm'); assert.equal(m.max_von_mises.unit, 'MPa'); assert.equal(m.max_displacement.where.length, 3); assert.equal(m.voxel_size.unit, 'mm'); assert.ok(m.active_voxels.value <= m.voxel_budget.value * 1.2 && m.active_voxels.value > 0.5 * m.voxel_budget.value);
     assert.ok(m.max_von_mises_unsmoothed.value > 0 && m.equilibrium_error.value < 1e-3 && Math.abs(m.applied_force.value - 50) < 1e-6 && Math.abs(m.reaction_force.value - 50) < 1e-3);
-    assert.deepEqual(r.fields.map((f) => f.name), ['von_mises:Block', 'displacement:Block', 'safety_factor:Block'], 'stress first: it is the one drawn by default');
+    assert.deepEqual(r.fields.map((f) => f.name), ['von_mises:Block', 'displacement:Block', 'safety_factor:Block', 'sigma_print:Block'], 'stress first: it is the one drawn by default (sigma_print, the signed stress along the print axis, was added for the fatigue analysis)');
     for (const f of r.fields) { assert.equal(f.kind, 'surface'); assert.equal(f.body, 'Block'); assert.ok(f.data.every(Number.isFinite)); assert.ok(f.data.length > 0); assert.equal(f.grid.h, m.voxel_size.value, 'the voxel size travels with the field, for the legend'); assert.equal(f.grid.active, m.active_voxels.value); assert.equal(f.grid.budget, m.voxel_budget.value); }
     const units = Object.fromEntries(r.fields.map((f) => [f.name, f.unit])); assert.equal(units['von_mises:Block'], 'MPa'); assert.equal(units['displacement:Block'], 'mm');
     const sf = r.fields[2].data; assert.ok(Math.max(...sf) <= 10 + 1e-6 && Math.min(...sf) > 0, 'the safety factor field is capped at 10');
@@ -307,4 +307,20 @@ test('strength: the resolution is automatic: the small grid without WebGPU, said
   assert.match(r.warnings.join(' '), /budget 26,000 for draft on the CPU/);
   const P2 = block({ size: [20, 10, 10], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] }], ext: { quality: 'normal' } });
   assert.ok(!(await core.runStructural(inputOf(P2), { progress() {}, signal: { aborted: false } })).warnings.some((w) => /Resolution is automatic/.test(w)));
+});
+
+test('strength: a board with mass_g is applied once, as a lumped mass (not also as an estimated board weight); a board without it keeps its estimated weight', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P);
+  const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu' });
+  const comps = input.setup.pcb.components, board = comps.find((c) => c.role === 'board');
+  const run = (cs) => core.buildModel({ ...input, setup: { ...input.setup, pcb: { ...input.setup.pcb, components: cs } } }, settings, { backendKind: 'cpu', device: 'laptop' });
+  const m0 = run(comps.map((c) => { const { mass_g, ...r } = c; return r; })); // no mass_g anywhere: the estimate carries everything
+  assert.ok(m0.boardLoad && m0.boardLoad.boardEstimated && m0.lumpedParts.length === 0);
+  const m1 = run(comps.map((c) => (c === board ? { ...c, mass_g: 5 } : (({ mass_g, ...r }) => r)(c)))); // the board carries its own mass
+  assert.equal(m1.boardLoad.boardEstimated, false, 'the board is not estimated again');
+  assert.ok(m1.lumpedParts.some((p) => p.name === board.name && p.mass_g === 5));
+  const boardKg = m0.boardLoad.kg - m1.boardLoad.kg; assert.ok(boardKg > 0, 'the board volume left the estimate');
+  const all = comps.map((c) => ({ ...c, mass_g: 1 })); const m2 = run(all); // every part carries mass_g: nothing is estimated
+  assert.equal(m2.boardLoad, null); assert.ok(!m2.loads.some((l) => /board weight/.test(l.label)));
+  assert.ok(m2.lumpedParts.length > 0);
 });
