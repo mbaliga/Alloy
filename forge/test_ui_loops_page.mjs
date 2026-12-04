@@ -180,6 +180,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
 for (const [label, vp, touch, theme] of [['desktop dark', { width: 1440, height: 900 }, false, 'dark'], ['desktop light', { width: 1440, height: 900 }, false, 'light'], ['tablet', { width: 1024, height: 768 }, false, 'dark'], ['phone', { width: 390, height: 844 }, true, 'dark'], ['phone light', { width: 390, height: 844 }, true, 'light'], ['landscape', { width: 852, height: 393 }, true, 'dark']]) {
   const T = 'designer ' + label, { ctx, page } = await open(vp, touch);
   await setTheme(page, theme); await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'OK' && x.offsetParent); b && b.click(); });
+  await page.waitForTimeout(700); // the theme ripple must have finished
   await page.evaluate(() => document.querySelector('#pt-loops').click()); await page.waitForSelector('#loopsurf', { state: 'visible' }); await page.waitForTimeout(300);
   if (touch && !(await page.evaluate(() => document.querySelector('#loopsurf').classList.contains('ctl-open')))) await page.tap('#ls-ctl');
   await page.evaluate(() => document.querySelector('#p-loop [data-view=lib]').click());
