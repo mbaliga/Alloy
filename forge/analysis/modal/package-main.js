@@ -111,7 +111,7 @@ function assembleModal(model, input, settings) {
     const nodes = new Set(); for (const e of bg.pick) for (const q of model.faceNodes(e, bg.fb)) nodes.add(q);
     const cls = c.stiffness; if (!cls) noClass.push(c.name);
     const mT = c.mass_g * 1e-6; // gram -> tonne
-    if (!cls || cls === 'rigid') { for (const q of nodes) nodeMass[q] += mT / nodes.size; rigid.push({ name: c.name, mass_g: c.mass_g, nodes: nodes.size, cls: cls || 'none (treated as rigid)' }); }
+    if (!cls || cls === 'rigid') { for (const q of nodes) nodeMass[q] += mT / nodes.size; rigid.push({ name: c.name, mass_g: c.mass_g, nodes: nodes.size, cls: cls || 'none (treated as rigid)', nodeIdx: Int32Array.from(nodes), comp: c }); }
     else {
       const area = bg.pick.length * h * h, kTot = CRADLE_KA[cls] * area;
       springs.push({ name: c.name, mass_t: mT, mass_g: c.mass_g, cls, nodes: Int32Array.from(nodes), ks: kTot / nodes.size, kTot, area, base: 0, body: owners[model.nodeOwner[nodes.values().next().value]].name, comp: c });
@@ -252,8 +252,13 @@ const MODAL_ASSUMPTIONS = [
 
 function nodePosOf(model, q) { return [0, 1, 2].map((c) => model.grid.origin[c] + model.st.nodeIJK[3 * q + c] * model.h); }
 
-async function runModal(input, ctx) {
-  const t0 = Date.now(), { settings, warnings: sw } = modalSettingsOf(input), warnings = [...sw], flags = [], setup = input.setup, duty = (setup.conditions && setup.conditions.duty) || null;
+/**
+ * The mode solve of the design as one async function: GPU or CPU model, mass and cradles, the multilevel LOBPCG, with progress (0.02 to 0.82) and cancel. Used by the
+ * modal run below and by Shock (A6d), which runs this solver itself in its own Worker (the modal result carries mode shapes as colour maps only, not the stress tensors
+ * of each mode that the shock stress needs). Returns { noRho } (a body without a density: no mass, no solve) or the model, assembly and eigen pairs.
+ */
+async function solveModes(input, ctx, settings, warnings) {
+  const t0 = Date.now();
   ctx.progress(0.02);
   let gpu = null, gpuNote = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
@@ -266,12 +271,7 @@ async function runModal(input, ctx) {
   if (ctx.signal.aborted) throw new Error('cancelled');
   ctx.progress(0.08);
   const noRho = model.owners.slice(1).filter((o) => !(o.rho > 0));
-  if (noRho.length) {
-    // no density: no mass, so no modes. A data gap, not a failure; the solve is skipped.
-    const ctr = [0, 1, 2].map((c) => model.bb.lo[c] / 2 + model.bb.hi[c] / 2);
-    const gapF = { id: 'gap:density', mechanism: 'data_gap', severity: 'high', body: noRho[0].name, where: ctr, metric: 'data', value: null, limit: null, margin: null, why: `${namesList(noRho.map((o) => o.name))} ${noRho.length === 1 ? 'has' : 'have'} no material density (rho), so there is no mass and no mode can be computed; nothing was solved.`.slice(0, 400), fix: { text: 'Set the material (with its density) on every body, then run this again.', proposals: [] }, confidence: 'low' };
-    return { summary: [{ metric: 'voxel_size', value: model.h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }], fields: [], warnings: [...warnings, `Body without density: ${noRho.map((o) => o.name).join(', ')}. The eigen solve was skipped (a body with no density has no mass).`], flags: [gapF], modes: [], blocks: [], validity: 'estimate' };
-  }
+  if (noRho.length) return { noRho, model };
   let asm = assembleModal(model, input, settings), applyK = null, gop = null, backendLabel = 'CPU (JS typed arrays)';
   if (gpu) {
     try { gop = await gpu.createOperator(specOf(model)); backendLabel = gpu.label; const nd = model.nd; applyK = async (x) => applyWithSprings(asm, nd, x, await gop.apply(x.subarray(0, nd))); }
@@ -285,7 +285,31 @@ async function runModal(input, ctx) {
     eig = await runLobpcgAsync(modalEigenSteps({ input, settings, model, asm, nev, opts, device, freeFree }), applyK, { signal: ctx.signal, onStep: (s) => { const v = Math.min(0.8, 0.08 + 0.72 * Math.max(0, Math.log10(1 / Math.max(s.residual, 1e-30))) / lt); if (v - lastP >= 0.01) { lastP = v; ctx.progress(v); } } });
   } finally { if (gop && gop.destroy) gop.destroy(); }
   const tSolve = (Date.now() - t1) / 1000; ctx.progress(0.82);
-  const freqs = Array.from(eig.values, toHz), part = modalParticipation(model, asm, eig.vectors, eig.values), nm = freqs.length;
+  const freqs = Array.from(eig.values, toHz), part = modalParticipation(model, asm, eig.vectors, eig.values);
+  return { model, asm, eig, opts, gpu, backendLabel, tVox, tSolve, freqs, part, nm: freqs.length, device, freeFree };
+}
+
+/** The wall feature of a body (an enclosure or shell box) the proposals can thicken, or undefined. */
+function wallFeatureOf(input, body) { return (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === body || (f.capBody || 'Cap') === body : f.body === body) && Number.isFinite(parseFloat(f.wall))); }
+/** Typed-op proposals that stiffen a body: a thicker wall (the enclosure feature, +0.8 mm) and a rib block at a point `at` (mm). */
+function stiffenProposals(input, body, at, where = 'the point of largest modal stress') {
+  const out = [], enc = wallFeatureOf(input, body);
+  if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); out.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
+  out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at ${where} (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
+  return out;
+}
+// @@A6C-END-OF-LIBRARY
+
+async function runModal(input, ctx) {
+  const { settings, warnings: sw } = modalSettingsOf(input), warnings = [...sw], flags = [], setup = input.setup, duty = (setup.conditions && setup.conditions.duty) || null;
+  const sol = await solveModes(input, ctx, settings, warnings);
+  if (sol.noRho) {
+    // no density: no mass, so no modes. A data gap, not a failure; the solve is skipped.
+    const { noRho, model } = sol, ctr = [0, 1, 2].map((c) => model.bb.lo[c] / 2 + model.bb.hi[c] / 2);
+    const gapF = { id: 'gap:density', mechanism: 'data_gap', severity: 'high', body: noRho[0].name, where: ctr, metric: 'data', value: null, limit: null, margin: null, why: `${namesList(noRho.map((o) => o.name))} ${noRho.length === 1 ? 'has' : 'have'} no material density (rho), so there is no mass and no mode can be computed; nothing was solved.`.slice(0, 400), fix: { text: 'Set the material (with its density) on every body, then run this again.', proposals: [] }, confidence: 'low' };
+    return { summary: [{ metric: 'voxel_size', value: model.h, unit: 'mm' }, { metric: 'active_voxels', value: model.ne, unit: '' }], fields: [], warnings: [...warnings, `Body without density: ${noRho.map((o) => o.name).join(', ')}. The eigen solve was skipped (a body with no density has no mass).`], flags: [gapF], modes: [], blocks: [], validity: 'estimate' };
+  }
+  const { model, asm, eig, opts, gpu, backendLabel, tVox, tSolve, freqs, part, nm, freeFree } = sol;
   const { grid, owners, h } = model, nd = model.nd;
   // location of the largest displacement of each mode
   const peakNode = eig.vectors.map((phi) => { let best = -1, bq = 0; for (let q = 0; q < model.nn; q++) { const m = Math.hypot(phi[3 * q], phi[3 * q + 1], phi[3 * q + 2]); if (m > best) { best = m; bq = q; } } return { q: bq, m: best }; });
@@ -316,7 +340,6 @@ async function runModal(input, ctx) {
   if (asm.springs.length) qualBase.push('estimate'); // placeholder cradle stiffness
   const conf = (extra = []) => confidenceFor('estimate', [...qualBase, ...extra]);
   // ── random response, stress, flags
-  const wallFeature = (body) => (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === body || (f.capBody || 'Cap') === body : f.body === body) && Number.isFinite(parseFloat(f.wall)));
   const strainMemo = new Map();
   /** The position of the node with the largest von Mises stress of mode k (the point of largest modal strain, not of largest displacement). */
   const strainPos = (k) => {
@@ -325,12 +348,7 @@ async function runModal(input, ctx) {
     for (let q = 0; q < model.nn; q++) { for (let t = 0; t < 6; t++) s6[t] = sg[6 * q + t]; const v = vonMises(s6); if (v > b) { b = v; bq = q; } }
     const out = nodePosOf(model, bq); strainMemo.set(k, out); return out;
   };
-  const stiffen = (body, at) => {
-    const out = [], enc = wallFeature(body);
-    if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); out.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
-    out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at the point of largest modal stress (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
-    return out;
-  };
+  const stiffen = (body, at) => stiffenProposals(input, body, at);
   const axes = ['x', 'y', 'z'], area = psd ? psdArea(psd, psd[0][0], psd[psd.length - 1][0]) : 0, gIn = Math.sqrt(area);
   const resp = []; // per mode and axis: { Grms, z, q }
   for (let k = 0; k < nm; k++) {
@@ -472,4 +490,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { parseModalSettings, psdAt, psdArea, milesGrms, threeBand, riceRate, severityOf, confidenceFor, assembleModal, modalSolveSync, modalProbe, runModal, modalParticipation, cpuModalOperator, lobpcgSteps, runLobpcgSync, runLobpcgAsync, denseSymEig, makeElasticOp, hexMatrices, buildModel, mulberry32, sampleNodal, CRADLE_KA, CPU_MODAL_BUDGET, STEINBERG, DEFAULT_Q, toHz });
+if (typeof __core !== 'undefined') Object.assign(__core, { parseModalSettings, psdAt, psdArea, milesGrms, threeBand, riceRate, severityOf, confidenceFor, assembleModal, modalSolveSync, modalProbe, runModal, modalParticipation, cpuModalOperator, lobpcgSteps, runLobpcgSync, runLobpcgAsync, denseSymEig, makeElasticOp, hexMatrices, buildModel, mulberry32, sampleNodal, solveModes, stiffenProposals, wallFeatureOf, CRADLE_KA, CPU_MODAL_BUDGET, STEINBERG, DEFAULT_Q, toHz });

@@ -238,7 +238,7 @@ export const DOC_VERSION = 3;
  *   components[]  { name, kind:'box'|'cylinder', box:[x0,x1,y0,y1,z0,z1] | cyl:{axis,a0,a1,c:[u,v],r}, role, clearance:'tight'|'normal'|'loose',
  *                   sensitive, emitter:{direction:[x,y,z], beamR, reach}, insert:'rear'|'bottom'|null, cradle:{t,rear,downTo,upTo,zExtra},
  *                   edgeSlot:{y:[y0,y1],depth}, wall:{extra,minY}|null, exposed:{dir,label}, paddle:{shrink,label}, locked,
- *                   mass_g (grams, optional: A6 lumped mass), stiffness:'rigid'|'compliant'|'flexible' (optional) }
+ *                   mass_g (grams, optional: A6 lumped mass), stiffness:'rigid'|'compliant'|'flexible' (optional), shock_limit_g (optional: the part's rated shock, g; A6d) }
  *   cutouts[]     { name, shape:'box', box } | { name, shape:'cylinder', axis, center:[x,y,z], r, length }
  *   supports[]    { name, box }   solid ribs/blocks added to the cradles
  *   keep[]        { name, source:<asset id>, part:{bbox}, boxes:[[x0,x1,y0,y1,z0,z1]] }  regions kept from an imported original solid
@@ -387,6 +387,8 @@ export function validateComponent(c) {
   // A6 shared pieces: the mass of the part (grams; Structural applies it as a lumped mass on the faces the part bears on) and an optional stiffness class
   if (c.mass_g != null && !(num(c.mass_g) && c.mass_g >= 0 && c.mass_g <= 1e5)) throw new Error(`pcb component "${c.name}": mass_g must be a number of grams from 0 to 100000`);
   if (c.stiffness != null && !COMPONENT_STIFFNESS.includes(c.stiffness)) throw new Error(`pcb component "${c.name}": stiffness must be one of ${COMPONENT_STIFFNESS.join(', ')}`);
+  // A6d: the part's own rated shock (g, from its datasheet): the Shock analysis compares the peak acceleration at the part with it; no value is a data-gap flag, never a default
+  if (c.shock_limit_g != null && !(num(c.shock_limit_g) && c.shock_limit_g > 0 && c.shock_limit_g <= 1e6)) throw new Error(`pcb component "${c.name}": shock_limit_g must be a number of g from above 0 to 1000000`);
 }
 /** Stiffness class of a part on the board: used by the modal analysis (A6c); Structural treats every part as a lumped mass with no stiffness. */
 export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];

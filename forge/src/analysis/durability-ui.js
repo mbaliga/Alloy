@@ -3,7 +3,7 @@
 // "Apply fix" commits a flag's proposal as one op list, i.e. one undo step. Same style as the rest of the editor (docs/STYLE.md): glass,
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
 import { allMaterials, materialOf } from './materials.js';
-import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey } from './durability.js';
+import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from './durability.js';
 import { SEVERITIES, sortFlags, flagsToCsv, flagsToMarkdown } from './risk.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };
@@ -37,7 +37,9 @@ export function mountDurability(env, api) {
     sec.append(fld('life years', num(d.life.years, (v) => set('life.years', v), 'Service life in years', { min: 0.01 })), fld('hours/day', num(d.life.hours_per_day, (v) => set('life.hours_per_day', v), 'Hours of use per day', { min: 0, max: 24 })),
       fld('target years', num(d.life.target_years, (v) => set('life.target_years', v), 'Target life in years', { min: 0.01 })),
       fld('shots/day', num(d.shots.per_day, (v) => set('shots.per_day', v), 'Shots per day', { min: 0 })), fld('shots total', num(d.shots.total, (v) => set('shots.total', v), 'Total shots', { min: 0, style: 'width:100px' })),
-      fld('recoil peak g', num(d.shots.peak_g, (v) => set('shots.peak_g', v), 'Recoil peak in g', { min: 0 })), fld('pulse ms', num(d.shots.pulse_ms, (v) => set('shots.pulse_ms', v), 'Recoil pulse in milliseconds, half sine', { min: 0.01 })),
+      fld('recoil peak g', num(d.shots.peak_g, (v) => set('shots.peak_g', v), 'Recoil peak in g', { min: 0 })), fld('pulse ms', num(d.shots.pulse_ms, (v) => set('shots.pulse_ms', v), 'Recoil pulse in milliseconds', { min: 0.01 })),
+      fld('pulse shape', sel(PULSE_SHAPES.map((x) => ({ value: x, label: PULSE_LABEL[x] })), d.shots.shape || 'half_sine', (v) => set('shots.shape', v), 'Recoil pulse shape', { id: 'duty-shape' })),
+      ...dropFields(d, set),
       fld('temp min °C', num(d.temperature.min_C, (v) => set('temperature.min_C', v), 'Minimum temperature °C')), fld('temp max °C', num(d.temperature.max_C, (v) => set('temperature.max_C', v), 'Maximum temperature °C')),
       fld('cycles/day', num(d.temperature.cycles_per_day, (v) => set('temperature.cycles_per_day', v), 'Temperature cycles per day', { min: 0 })),
       fld('humidity', sel(HUMIDITY.map((x) => ({ value: x, label: { dry: 'dry as moulded', conditioned: 'conditioned 50 % RH', wet: 'wet' }[x] })), d.humidity, (v) => set('humidity', v), 'Humidity')),
@@ -45,6 +47,19 @@ export function mountDurability(env, api) {
       fld('excitation Hz', num((d.vibration.excitation_hz || [])[0], (v) => set('vibration.excitation_hz', v == null ? null : [v]), 'Excitation frequency in hertz, optional', { optional: true, min: 0.1, attrs: { id: 'duty-excitation', placeholder: 'none' } }), h('span', { class: 'tag' }, 'Hz · a mode within 15 % is flagged')),
       fld('life safety factor', num(d.safety_factor, (v) => set('safety_factor', v), 'Safety factor on life', { min: 1 })));
     return sec;
+  }
+
+  // the drop (A6d): a height and a surface give a pulse (invented surface table: placeholders); the pulse length can be overridden
+  function dropFields(d, set) {
+    if (!d.drop) return [h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-add', title: 'Add a drop onto a surface: Shock evaluates its pulse too (placeholder surface table)', onclick: () => set('drop', { height_m: 1.2, surface: 'concrete' }) }, '+ add a drop'), h('span', { class: 'tag' }, 'no drop: Shock reports a data gap for it'))];
+    const p = dropPulse(d.drop), dr = d.drop;
+    return [
+      fld('drop height m', num(dr.height_m, (v) => set('drop.height_m', v), 'Drop height in metres', { min: 0.01, attrs: { id: 'duty-drop-h' } })),
+      fld('drop surface', sel(Object.keys(DROP_SURFACES).map((k) => ({ value: k, label: DROP_SURFACES[k].label })), dr.surface, (v) => set('drop.surface', v), 'Drop surface', { id: 'duty-drop-surface' })),
+      fld('drop pulse ms', num(dr.pulse_ms, (v) => set('drop.pulse_ms', v), 'Drop pulse in milliseconds, optional (overrides the surface)', { optional: true, min: 0.05, attrs: { id: 'duty-drop-ms', placeholder: DROP_SURFACES[dr.surface] && DROP_SURFACES[dr.surface].pulse_ms ? String(DROP_SURFACES[dr.surface].pulse_ms) : 'ms' } })),
+      h('div', { class: 'hint', id: 'duty-drop-note' }, p ? `${dr.height_m} m onto ${DROP_SURFACES[dr.surface].label}: ${p.v_ms.toFixed(2)} m/s, rebound ${p.restitution}, a ${p.pulse_ms} ms ${PULSE_LABEL[p.shape]} of ${p.peak_g.toFixed(0)} g peak${p.placeholder ? '. The pulse length and rebound come from an invented surface table: a placeholder' : ''}.` : 'Give the pulse length (ms): a custom surface has none.'),
+      h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-remove', onclick: () => set('drop', null) }, 'remove the drop')),
+    ];
   }
 
   // ───────── joints
@@ -155,7 +170,7 @@ export function mountDurability(env, api) {
         h('span', { class: 'tag' }, `margin ${r4(f.margin)} · ${confWord(f.confidence)}`)));
       if (open) wrap.append(flagDetail(f));
     }
-    for (const c of (result.series || [])) wrap.append(seriesBlock(c));
+    for (const c of (result.series || [])) if (!c.scale) wrap.append(seriesBlock(c)); // curves with a drawing scale (the shock spectra) are drawn by the pulse block
     void item;
     return wrap;
   }

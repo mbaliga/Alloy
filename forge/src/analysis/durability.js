@@ -33,16 +33,40 @@ const PSD = {
   vehicle: [[10, 0.04], [40, 0.04], [500, 0.007], [2000, 0.007]],
 };
 const duty = (name, o) => ({ preset: name, placeholder: true, ...o });
+// ───────── pulses (A6d): the recoil pulse of the duty profile (`shots`: peak_g, pulse_ms, optional shape) and an optional drop (`drop`)
+export const PULSE_SHAPES = ['half_sine', 'sawtooth'];
+export const PULSE_LABEL = { half_sine: 'half sine', sawtooth: 'terminal-peak sawtooth' };
+export const G_STD = 9.80665;
+/** PLACEHOLDERS, invented round numbers (not measurements): how long the impact pulse lasts and how much velocity comes back, by what the product lands on. */
+export const DROP_SURFACES = {
+  concrete: { label: 'concrete (hard)', pulse_ms: 1, restitution: 0.3 },
+  hardwood: { label: 'hardwood floor', pulse_ms: 2, restitution: 0.3 },
+  carpet: { label: 'carpet over concrete', pulse_ms: 5, restitution: 0.1 },
+  padded: { label: 'padded case or foam', pulse_ms: 10, restitution: 0.05 },
+  custom: { label: 'custom (you give the pulse length)', pulse_ms: null, restitution: 0.3 },
+};
+/**
+ * The pulse a drop makes, from the height: impact speed v = sqrt(2 g H), velocity change (1 + e) v (e is the rebound), spread over the pulse time T with the area of the
+ * pulse shape (half sine: peak = pi dV / (2 T); terminal-peak sawtooth: peak = 2 dV / T). Placeholders by design: T comes from a surface table of invented values or from you.
+ * Returns { peak_g, pulse_ms, shape, v_ms, dv_ms, placeholder } or null when T is unknown (a custom surface without a pulse length).
+ */
+export function dropPulse(drop) {
+  if (!drop) return null;
+  const sf = DROP_SURFACES[drop.surface] || null, T = drop.pulse_ms > 0 ? drop.pulse_ms : sf && sf.pulse_ms ? sf.pulse_ms : 0, e = drop.restitution != null ? drop.restitution : sf ? sf.restitution : 0.3, shape = drop.shape || 'half_sine';
+  if (!(T > 0) || !(drop.height_m > 0)) return null;
+  const v = Math.sqrt(2 * G_STD * drop.height_m), dv = (1 + e) * v, a = (shape === 'sawtooth' ? 2 : Math.PI / 2) * dv / (T * 1e-3);
+  return { peak_g: a / G_STD, pulse_ms: T, shape, v_ms: v, dv_ms: dv, restitution: e, placeholder: !(drop.pulse_ms > 0) };
+}
 /** Presets are placeholders, not measurements: every one carries placeholder: true and the UI says so next to it. */
 export const DUTY_PRESETS = {
   'handheld-light': () => duty('handheld-light', {
-    label: 'Handheld, light use', life: { years: 5, hours_per_day: 1, target_years: 5 }, shots: { per_day: 100, total: 182500, peak_g: 500, pulse_ms: 2 },
+    label: 'Handheld, light use', life: { years: 5, hours_per_day: 1, target_years: 5 }, shots: { per_day: 100, total: 182500, peak_g: 500, pulse_ms: 2 }, drop: { height_m: 1.2, surface: 'concrete' },
     vibration: { preset: 'handheld', psd: PSD.handheld.map((p) => p.slice()), hours: 50 }, temperature: { min_C: -20, max_C: 55, cycles_per_day: 1 }, humidity: 'conditioned', safety_factor: 3 }),
   'handheld-heavy': () => duty('handheld-heavy', {
-    label: 'Handheld, heavy use', life: { years: 5, hours_per_day: 3, target_years: 5 }, shots: { per_day: 500, total: 912500, peak_g: 800, pulse_ms: 1.5 },
+    label: 'Handheld, heavy use', life: { years: 5, hours_per_day: 3, target_years: 5 }, shots: { per_day: 500, total: 912500, peak_g: 800, pulse_ms: 1.5 }, drop: { height_m: 1.5, surface: 'concrete' },
     vibration: { preset: 'handheld', psd: PSD.handheld.map((p) => p.slice()), hours: 300 }, temperature: { min_C: -30, max_C: 60, cycles_per_day: 1 }, humidity: 'conditioned', safety_factor: 3 }),
   vehicle: () => duty('vehicle', {
-    label: 'Vehicle mounted', life: { years: 10, hours_per_day: 4, target_years: 10 }, shots: { per_day: 20, total: 73000, peak_g: 300, pulse_ms: 2 },
+    label: 'Vehicle mounted', life: { years: 10, hours_per_day: 4, target_years: 10 }, shots: { per_day: 20, total: 73000, peak_g: 300, pulse_ms: 2 }, drop: { height_m: 0.9, surface: 'hardwood' },
     vibration: { preset: 'vehicle', psd: PSD.vehicle.map((p) => p.slice()), hours: 2000 }, temperature: { min_C: -30, max_C: 70, cycles_per_day: 2 }, humidity: 'wet', safety_factor: 3 }),
 };
 export const DUTY_NOTE = 'Placeholder: invented round numbers so the tools can run. Replace with your own measured duty (shots, recoil pulse, vibration, temperatures) before you read any result as more than a ranking.';
@@ -55,6 +79,13 @@ export function validateDuty(d) {
   num(l.years, 'duty life (years)', 0.01, 100); num(l.hours_per_day, 'duty hours per day', 0, 24);
   if (l.target_years != null) num(l.target_years, 'duty target life (years)', 0.01, 100);
   num(s.per_day, 'duty shots per day', 0, 1e6); num(s.total, 'duty total shots', 0, 1e9); num(s.peak_g, 'duty recoil peak (g)', 0, 1e5); num(s.pulse_ms, 'duty recoil pulse (ms)', 0.01, 1000);
+  if (s.shape != null && !PULSE_SHAPES.includes(s.shape)) throw new Error(`duty recoil pulse shape must be one of ${PULSE_SHAPES.join(', ')}`);
+  if (d.drop != null) {
+    const dr = d.drop; if (typeof dr !== 'object' || Array.isArray(dr)) throw new Error('duty drop must be an object { height_m, surface, pulse_ms?, restitution?, shape? }');
+    num(dr.height_m, 'duty drop height (m)', 0.01, 20); if (!DROP_SURFACES[dr.surface]) throw new Error(`duty drop surface must be one of ${Object.keys(DROP_SURFACES).join(', ')}`);
+    if (dr.pulse_ms != null) num(dr.pulse_ms, 'duty drop pulse (ms)', 0.05, 500); if (dr.surface === 'custom' && !(dr.pulse_ms > 0)) throw new Error('a custom drop surface needs the pulse length (ms)');
+    if (dr.restitution != null) num(dr.restitution, 'duty drop rebound (restitution)', 0, 1); if (dr.shape != null && !PULSE_SHAPES.includes(dr.shape)) throw new Error(`duty drop pulse shape must be one of ${PULSE_SHAPES.join(', ')}`);
+  }
   if (v.psd != null && !(Array.isArray(v.psd) && v.psd.length <= 64 && v.psd.every((p) => Array.isArray(p) && p.length === 2 && p[0] > 0 && p[1] >= 0 && p.every(Number.isFinite)))) throw new Error('duty vibration PSD must be [[Hz, g²/Hz], ...] with at most 64 points');
   if (v.psd != null && !v.psd.every((p, i) => i === 0 || p[0] > v.psd[i - 1][0])) throw new Error('duty vibration PSD frequencies must be strictly ascending');
   num(v.hours ?? 0, 'duty vibration hours', 0, 1e6);

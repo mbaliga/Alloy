@@ -1,0 +1,1232 @@
+{
+ "analysis": "xyz.mdhv.shock/shock",
+ "package": "examples/ext/shock",
+ "cases": [
+  {
+   "id": "srs-half-sine-damped",
+   "kind": "function",
+   "title": "Half-sine SRS of a single-degree-of-freedom oscillator at Q = 10 against the closed form: maximax and residual pseudo-acceleration, maximax absolute acceleration",
+   "reference": "The shock response spectrum (SRS) of a single-degree-of-freedom oscillator z'' + 2 zeta w z' + w^2 z = -a(t) to a half-sine base acceleration a = sin(pi t / T), T = 2 ms (unit amplitude): the maximax pseudo-acceleration w^2 max|z| over the pulse and the free decay after it (the quantity the stress follows), the residual part alone (after the pulse), and the maximax absolute acceleration -(2 zeta w z' + w^2 z). Reference: the CLOSED-FORM solution written out in analysis-validation/gen-durability-a6d-cases.mjs (particular solution P sin + R cos with P = -(w^2 - Om^2) / D, R = 2 zeta w Om / D, D = (w^2 - Om^2)^2 + (2 zeta w Om)^2, plus the homogeneous solution fitted to rest initial conditions, then the free decay from the state at T), evaluated as a function of time on 400 000 points per phase with the maximum found by a parabola through the extremum: a self-consistency reference (the same equation solved by a different route), NOT a published table and NOT a measurement. The generator does not import the package. Grid f x T = 0.15, 0.3, 0.6, 0.9, 1.2, 1.8, 2.2, 3.3, 5.1, 8.7 (75 Hz to 4.35 kHz), Q = 10 and undamped; fT = 0.5 and the odd multiples of 1.5 are excluded (a 0/0 limit and a vanishing residual). The package steps the pulse exactly for its linear interpolation (at most 0.05 rad of the oscillator per step and 1/256 of the pulse; the sampling error of the interpolated sine is about (pi dt / T)^2 / 8 = 2e-5 at the coarsest) and takes the residual in closed form, so no finer grid than the default was needed.",
+   "calls": [
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      75,
+      0.05
+     ],
+     "value": 0.5444104195165562,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      75,
+      0.05
+     ],
+     "value": 0.5444104195165562,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      75,
+      0.05
+     ],
+     "value": 0.5471438567521725,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      150,
+      0.05
+     ],
+     "value": 1.0213152618629333,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      150,
+      0.05
+     ],
+     "value": 1.0213152618629333,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      150,
+      0.05
+     ],
+     "value": 1.0264431967186953,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      300,
+      0.05
+     ],
+     "value": 1.5678223212879716,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      300,
+      0.05
+     ],
+     "value": 1.4813547569839913,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      300,
+      0.05
+     ],
+     "value": 1.5739554201934844,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      450,
+      0.05
+     ],
+     "value": 1.6414287201096591,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      450,
+      0.05
+     ],
+     "value": 1.2123890815369245,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      450,
+      0.05
+     ],
+     "value": 1.6456522871576853,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      600,
+      0.05
+     ],
+     "value": 1.5496314251512149,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      600,
+      0.05
+     ],
+     "value": 0.6563876962286499,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      600,
+      0.05
+     ],
+     "value": 1.5525710389074932,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      900,
+      0.05
+     ],
+     "value": 1.2901938165547167,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      900,
+      0.05
+     ],
+     "value": 0.3494238837787522,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      900,
+      0.05
+     ],
+     "value": 1.2917415097512712,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1100,
+      0.05
+     ],
+     "value": 1.1385467814553092,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1100,
+      0.05
+     ],
+     "value": 0.2827691059078198,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1100,
+      0.05
+     ],
+     "value": 1.1396062109719625,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1649.9999999999998,
+      0.05
+     ],
+     "value": 1.109295869205734,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1649.9999999999998,
+      0.05
+     ],
+     "value": 0.13993636191732128,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1649.9999999999998,
+      0.05
+     ],
+     "value": 1.1098593570480255,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      2549.9999999999995,
+      0.05
+     ],
+     "value": 1.0452909664293533,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      2549.9999999999995,
+      0.05
+     ],
+     "value": 0.1075621258858453,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      2549.9999999999995,
+      0.05
+     ],
+     "value": 1.0455440283436375,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0.05, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      4350,
+      0.05
+     ],
+     "value": 1.007976577477209,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0.05, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      4350,
+      0.05
+     ],
+     "value": 0.05181438650583564,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.abs",
+     "metric": "maximax absolute acceleration, half sine, zeta 0.05, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      4350,
+      0.05
+     ],
+     "value": 1.0080503509602277,
+     "tol": {
+      "rel": 0.02
+     }
+    }
+   ]
+  },
+  {
+   "id": "srs-half-sine-undamped",
+   "kind": "function",
+   "title": "Half-sine SRS of an undamped oscillator against the closed form (maximax and residual pseudo-acceleration)",
+   "reference": "The shock response spectrum (SRS) of a single-degree-of-freedom oscillator z'' + 2 zeta w z' + w^2 z = -a(t) to a half-sine base acceleration a = sin(pi t / T), T = 2 ms (unit amplitude): the maximax pseudo-acceleration w^2 max|z| over the pulse and the free decay after it (the quantity the stress follows), the residual part alone (after the pulse), and the maximax absolute acceleration -(2 zeta w z' + w^2 z). Reference: the CLOSED-FORM solution written out in analysis-validation/gen-durability-a6d-cases.mjs (particular solution P sin + R cos with P = -(w^2 - Om^2) / D, R = 2 zeta w Om / D, D = (w^2 - Om^2)^2 + (2 zeta w Om)^2, plus the homogeneous solution fitted to rest initial conditions, then the free decay from the state at T), evaluated as a function of time on 400 000 points per phase with the maximum found by a parabola through the extremum: a self-consistency reference (the same equation solved by a different route), NOT a published table and NOT a measurement. The generator does not import the package. Grid f x T = 0.15, 0.3, 0.6, 0.9, 1.2, 1.8, 2.2, 3.3, 5.1, 8.7 (75 Hz to 4.35 kHz), Q = 10 and undamped; fT = 0.5 and the odd multiples of 1.5 are excluded (a 0/0 limit and a vanishing residual). The package steps the pulse exactly for its linear interpolation (at most 0.05 rad of the oscillator per step and 1/256 of the pulse; the sampling error of the interpolated sine is about (pi dt / T)^2 / 8 = 2e-5 at the coarsest) and takes the residual in closed form, so no finer grid than the default was needed. Undamped: the residual is also the classical |2 r cos(pi / (2 r)) / (1 - r^2)| with r = Om / w (cross-checked inside the generator, printed on the console).",
+   "calls": [
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      75,
+      0
+     ],
+     "value": 0.5874768291351875,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      75,
+      0
+     ],
+     "value": 0.5874768291351875,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      150,
+      0
+     ],
+     "value": 1.1020973480483873,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      150,
+      0
+     ],
+     "value": 1.1020973480483873,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      300,
+      0
+     ],
+     "value": 1.6903953410485786,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      300,
+      0
+     ],
+     "value": 1.685547242045168,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      450,
+      0
+     ],
+     "value": 1.759120835553067,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      450,
+      0
+     ],
+     "value": 1.528483686902926,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      600,
+      0
+     ],
+     "value": 1.648843959724833,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      600,
+      0
+     ],
+     "value": 0.8158154565125522,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      900,
+      0
+     ],
+     "value": 1.3556548906370622,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      900,
+      0
+     ],
+     "value": 0.4870336420986306,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1100,
+      0
+     ],
+     "value": 1.1882796677274134,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1100,
+      0
+     ],
+     "value": 0.3877641367374477,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1649.9999999999998,
+      0
+     ],
+     "value": 1.174546009615004,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      1649.9999999999998,
+      0
+     ],
+     "value": 0.18230181697040995,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      2549.9999999999995,
+      0
+     ],
+     "value": 1.1017244066207694,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      2549.9999999999995,
+      0
+     ],
+     "value": 0.1882914686764475,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, half sine, zeta 0, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      4350,
+      0
+     ],
+     "value": 1.0510936256726915,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, half sine, zeta 0, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "half_sine",
+      0.002,
+      4350,
+      0
+     ],
+     "value": 0.06778541483224455,
+     "tol": {
+      "rel": 0.02
+     }
+    }
+   ]
+  },
+  {
+   "id": "srs-sawtooth-damped",
+   "kind": "function",
+   "title": "Terminal-peak sawtooth SRS at Q = 10 against the closed form (maximax and residual pseudo-acceleration)",
+   "reference": "The same oscillator with the terminal-peak sawtooth base acceleration a = t / T for 0 <= t <= T and zero after (a jump at T, which does not change z or z'). Closed form: the particular solution z_p = -(t - 2 zeta / w) / (w^2 T) plus the homogeneous solution fitted to rest initial conditions, evaluated on 400 000 points per phase (a self-consistency reference, not a published table, not a measurement); generator independent of the package; same grid and tolerance as the half sine.",
+   "calls": [
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      75,
+      0.05
+     ],
+     "value": 0.4260695177041197,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.15 (75 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      75,
+      0.05
+     ],
+     "value": 0.4260695177041197,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      150,
+      0.05
+     ],
+     "value": 0.7912579238652461,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.3 (150 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      150,
+      0.05
+     ],
+     "value": 0.7912579238652461,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      300,
+      0.05
+     ],
+     "value": 1.1709421618778502,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.6 (300 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      300,
+      0.05
+     ],
+     "value": 1.1709421618778502,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      450,
+      0.05
+     ],
+     "value": 1.0743580541352893,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 0.9 (450 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      450,
+      0.05
+     ],
+     "value": 1.0743580541352893,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      600,
+      0.05
+     ],
+     "value": 0.9091108529741668,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 1.2 (600 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      600,
+      0.05
+     ],
+     "value": 0.9091108529741668,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      900,
+      0.05
+     ],
+     "value": 1.0432053572101168,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 1.8 (900 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      900,
+      0.05
+     ],
+     "value": 1.0432053572101168,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      1100,
+      0.05
+     ],
+     "value": 0.9615967180290447,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 2.2 (1100 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      1100,
+      0.05
+     ],
+     "value": 0.9615967180290447,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      1649.9999999999998,
+      0.05
+     ],
+     "value": 0.9797457458475755,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 3.3 (1649.9999999999998 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      1649.9999999999998,
+      0.05
+     ],
+     "value": 0.9797457458475755,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      2549.9999999999995,
+      0.05
+     ],
+     "value": 0.9942612565392992,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 5.1 (2549.9999999999995 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      2549.9999999999995,
+      0.05
+     ],
+     "value": 0.9942612565392992,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.pseudo",
+     "metric": "maximax pseudo-acceleration, sawtooth, zeta 0.05, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      4350,
+      0.05
+     ],
+     "value": 0.9994019288635221,
+     "tol": {
+      "rel": 0.02
+     }
+    },
+    {
+     "fn": "srsOf.residual",
+     "metric": "residual pseudo-acceleration, sawtooth, zeta 0.05, f x T = 8.7 (4350 Hz)",
+     "unit": "g/g",
+     "args": [
+      "sawtooth",
+      0.002,
+      4350,
+      0.05
+     ],
+     "value": 0.9994019288635221,
+     "tol": {
+      "rel": 0.02
+     }
+    }
+   ]
+  },
+  {
+   "id": "two-mode-vs-newmark",
+   "kind": "function",
+   "title": "Two-mode chain under a 2 ms half sine (Q 10): SRSS, NRL and the time-history modal sum against direct Newmark-beta integration",
+   "reference": "A two-degree-of-freedom chain written out in the generator: base - k1 - m1 - k2 - m2 with m1 = 0.5 kg, m2 = 0.1 kg, k1 = k2 = 1000000 N/m: natural frequencies 202.25 and 560.11 Hz (ratio 2.77: the modes are separated, as SRSS assumes; f x T = 0.40 and 1.12, both in the range where a half sine amplifies), modal damping at Q = 10 in both modes (C = sum 2 zeta w_i (M phi_i)(M phi_i)^T), a 2 ms half-sine base acceleration of unit amplitude. The \"measurement\" is DIRECT NEWMARK-BETA integration (average acceleration, beta 1/4, gamma 1/2) of the coupled physical equations M u'' + C u' + K u = -M r a(t) in relative coordinates, time step 2.0 microseconds (1/1000 of the pulse; 890 steps per period of the 560 Hz mode, period error about 1e-6), 20000 steps (40 ms), peaks sampled and refined by a parabola: peak relative displacement of m1 = 7.63870e-7 m, of m2 = 9.21669e-7 m (per unit input acceleration, so in s^2 x m/s^2), peak absolute acceleration of m2 = 1.58409 g/g. The package side is handed the modal data only (frequencies and the modal factors c_i = Gamma_i phi_ij, sums to 1.000000, 1.000000 over modes for the two dofs: completeness), and combines the modal SRS values by SRSS and NRL and also sums the modal time histories exactly. SELF-CONSISTENCY REFERENCE: it checks the mode superposition and the combination rules, not the eigen solver (that is A6c) and not a real structure. The generator does not import the package. The time-history sum is the same linear system as Newmark's, so it carries a 1 % tolerance; SRSS and NRL are approximations (they ignore the phase between the modes), so they carry the spec's 5 %: this is the case where a miss would show.",
+   "calls": [
+    {
+     "fn": "modalPeak.srss",
+     "metric": "peak relative displacement of m2, SRSS of the modal maximax values",
+     "unit": "s^2",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 1.1499336836196818
+       },
+       {
+        "f": 560.1070339373301,
+        "c": -0.14993368361968135
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 9.216688927879328e-7,
+     "tol": {
+      "rel": 0.05
+     }
+    },
+    {
+     "fn": "modalPeak.nrl",
+     "metric": "peak relative displacement of m2, NRL (largest mode plus SRSS of the rest)",
+     "unit": "s^2",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 1.1499336836196818
+       },
+       {
+        "f": 560.1070339373301,
+        "c": -0.14993368361968135
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 9.216688927879328e-7,
+     "tol": {
+      "rel": 0.05
+     }
+    },
+    {
+     "fn": "modalPeak.history",
+     "metric": "peak relative displacement of m2, exact modal time-history sum",
+     "unit": "s^2",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 1.1499336836196818
+       },
+       {
+        "f": 560.1070339373301,
+        "c": -0.14993368361968135
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 9.216688927879328e-7,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "modalPeak.srss",
+     "metric": "peak relative displacement of m1, SRSS of the modal maximax values",
+     "unit": "s^2",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 0.9642383454426295
+       },
+       {
+        "f": 560.1070339373301,
+        "c": 0.03576165455737029
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 7.638700866790548e-7,
+     "tol": {
+      "rel": 0.05
+     }
+    },
+    {
+     "fn": "modalPeak.history",
+     "metric": "peak relative displacement of m1, exact modal time-history sum",
+     "unit": "s^2",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 0.9642383454426295
+       },
+       {
+        "f": 560.1070339373301,
+        "c": 0.03576165455737029
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 7.638700866790548e-7,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "modalAbsPeak.history",
+     "metric": "peak absolute acceleration of m2, exact modal time-history sum",
+     "unit": "g/g",
+     "args": [
+      [
+       {
+        "f": 202.2479994514376,
+        "c": 1.1499336836196818
+       },
+       {
+        "f": 560.1070339373301,
+        "c": -0.14993368361968135
+       }
+      ],
+      "half_sine",
+      0.002,
+      10
+     ],
+     "value": 1.5840851012291317,
+     "tol": {
+      "rel": 0.01
+     }
+    }
+   ]
+  }
+ ]
+}
