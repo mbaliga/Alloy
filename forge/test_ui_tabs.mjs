@@ -71,8 +71,8 @@ for (const [size, opts, touch] of SIZES) {
     await page.keyboard.press('ArrowRight'); assert.equal(await page_(page), 'design', T + ': arrows wrap');
     await page.keyboard.press('ArrowLeft'); assert.equal(await page_(page), 'loops');
     assert.equal(await page.getAttribute('#pt-loops', 'aria-selected'), 'true'); assert.equal(await page.getAttribute('#t-an', 'tabindex'), '-1');
-    await page.waitForSelector('#loopsurf', { state: 'visible' }); // the Loops page is its own surface now (was: the loop pane inside #left) await noSideScroll(page, T + ' loops');
-    if (touch) { const r = await page.evaluate(() => { const b = document.querySelector('#loopsurf').getBoundingClientRect(); return { t: b.top, b: b.bottom, w: b.width }; }); assert.ok(r.w >= 388 && r.b > 600, T + ': the Loops surface is full width and tall'); }
+    await page.waitForSelector('#loopsurf', { state: 'visible' }); await noSideScroll(page, T + ' loops'); // the Loops page is its own surface now (was: the loop pane inside #left)
+    if (touch) { const r = await page.evaluate(() => { const b = document.querySelector('#loopsurf').getBoundingClientRect(); return { t: b.top, b: b.bottom, w: b.width }; }); assert.ok(r.w >= 390 - 2 * 10 - 1 && r.b > 600, T + ': the Loops surface is full width (inset by --edge) and tall'); }
     await shot(page, `${size}-${theme}-loops`);
 
     // a tab is remembered across a reload

@@ -92,7 +92,9 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   const hc = await rect(page, '#topbar'); assert.ok(Math.abs(hc.r - nav.r) <= 1, T + ': header cluster and navigation bar share a right edge ' + hc.r + ' vs ' + nav.r);
   const vkb = await rect(page, '#viewkit'); assert.ok(Math.abs(vkb.r - nav.r) <= 1, T + ': view toolkit shares the right edge ' + vkb.r + ' vs ' + nav.r);
   assert.ok(vkb.t >= nav.b - 1 && vkb.b <= strip.t, T + ': the orientation toolkit sits at the bottom, below the navigation bar ' + JSON.stringify([vkb, nav]));
-  if (!phone && H > 520) assert.ok(Math.abs((nav.t + nav.b) / 2 - H / 2) <= 4, T + ': the navigation bar is centred on the right edge ' + JSON.stringify(nav));
+  // centred on the right edge, unless the bottom stack (note, prompt row, bar) is tall enough that the triad and readout need the room: then the bar rests one --gap above them (no overlaps: test_ui_align)
+  const stt = await rect(page, '#stats'), colTop = stt ? stt.t : vkb.t;
+  if (!phone && H > 520) assert.ok(Math.abs((nav.t + nav.b) / 2 - H / 2) <= 4 || Math.abs(nav.b + 8 - colTop) <= 2, T + ': the navigation bar is centred on the right edge, or rests above the triad ' + JSON.stringify([nav, stt, vkb]));
   assert.ok(nav.b <= strip.t - 1, T + ': navigation bar clears the bar');
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail > button')].map((b) => b.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], T + ': Orbit, Pan, Zoom and one Centre');
   assert.equal(await page.evaluate(() => document.querySelectorAll('#view-face,#viewpop,#vk-home,#vk-proj,#v-fit').length), 0, T + ': the duplicate controls are gone');

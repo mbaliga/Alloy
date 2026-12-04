@@ -7,14 +7,16 @@ export const PAGE_OF = { analyze: 'analysis', loop: 'loops' };
 export const pageOf = (pane) => PAGE_OF[pane] || 'design';
 
 export const PAGE_CSS = `
-/* LAYOUT TOKENS. One grid for the whole periphery: --edge is the margin from the window edge (header, Inspector, right column, bottom bar all use it),
-   --gap the space between neighbours, --top the first row under the header (measured, so nothing can overlap the header cluster),
+/* LAYOUT TOKENS. One grid for the whole periphery (docs/STYLE.md "Chrome"): --edge is the margin from the window edge on ALL four sides (header, panels, Inspector, right column,
+   bottom stack and bar all use it), --gap the space between neighbours, --top the first row under the header (measured, so nothing can overlap the header cluster),
+   --ctl the control size (40 mouse / 44 touch), --bar-pad the padding of every bar, --bar-h = --ctl + 2 * --bar-pad the height of every bar row, --bar-r the one corner radius,
+   --pad-x the inset of text in cards (it puts text under the glyph of the first icon above it), --rw the width of the header cluster and the Inspector card (one width), --lp-w (panel-style.js) the width of the logo group and the left panel,
    --rcol-w the right column. The right column (#rcol: readout, view toolkit, navigation bar) is bottom-anchored above the bar and right-aligned to --edge,
    exactly where the header cluster and the Inspector card end. */
-:root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--rcol-w:56px;--rcol-h:0px;--bar-pad:6px;--bar-bottom:8px;--bar-r:20px;--tab-r:14px;--item-r:12px;--tab-h:32px;--sbh:calc(var(--tab-h) + 2 * var(--bar-pad));--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
+:root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--ctl:40px;--bar-pad:4px;--bar-h:calc(var(--ctl) + 2 * var(--bar-pad));--pad-x:calc(var(--bar-pad) + 8px);--bar-r:20px;--rw:364px;--rcol-w:var(--bar-h);--rcol-h:0px;--bar-bottom:var(--edge);--tab-r:14px;--item-r:12px;--tab-h:var(--ctl);--sbh:var(--bar-h);--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
 body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shadow:0 2px 8px rgba(30,50,60,.18)}
-@media(pointer:coarse){:root{--tab-h:44px;--rcol-w:60px;--bar-pad:4px}} /* 44 px targets: the group padding gives 2 px so the model keeps its height */
-@media(max-width:899px){:root{--edge:10px;--vk:72px}}
+@media(pointer:coarse){:root{--ctl:44px;--rw:400px}} /* 44 px targets on touch, 40 px with a mouse: every bar is --ctl + 2 * --bar-pad high */
+@media(max-width:899px){:root{--edge:10px;--gap:6px;--vk:72px}}
 .phone-only{display:none!important}
 /* ONE continuous rounded glass bar along the bottom: layout tabs at the left, status items at the right, inset from the window by --edge */
 #botstrip{position:fixed;z-index:11;left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));display:flex;align-items:center;gap:var(--gap);height:var(--sbh);padding:var(--bar-pad);border-radius:var(--bar-r);box-shadow:0 6px 24px rgba(0,0,0,.22)}
@@ -125,6 +127,96 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
 }
 @media(max-height:520px){:root{--rcol-reserve:calc(var(--gap) + 2 * (var(--rcol-w) - 2 * var(--bar-pad)) + 2px + 2 * var(--bar-pad) + 4px)}#rcol #rail{display:grid;grid-template-columns:repeat(2,auto);width:auto}#vk-cv{width:48px;height:48px}#rcol{bottom:calc(var(--tabs-h) + 2 * var(--gap))}} /* a short screen: the navigation bar is 2 x 2 so the column stays low */
 `;
+
+
+// The alignment pass: every periphery element obeys the tokens above. Written with id-doubled selectors so it settles the older per-feature rules scattered through the page CSS.
+// Columns: the bottom stack (note, reply, selection bar, prompt + tools row, page bar) is ONE column from --edge to --edge; the logo group and the left panel share a width (--lp-w), the header cluster and the
+// Inspector card share a width (--rw); the right column (readout, triad, navigation bar) ends at the right margin; the navigation bar sits at mid height unless the triad needs the room.
+export const ALIGN_CSS = `
+:root{--lp-pad:var(--pad-x);--rail-h:calc(4 * var(--ctl) + 6px + 2 * var(--bar-pad));--rail-top:max(var(--top),min(calc(var(--vh) / 2 - var(--rail-h) / 2),calc(var(--bot-top) - var(--rcol-h) - 2 * var(--gap) - var(--rail-h))))}
+@media(max-width:899px){:root{--rail-top:var(--top)}}
+@media(max-height:520px){:root{--rail-top:var(--top)}}
+@media(max-height:760px){:root{--vk:72px}} /* a short window gives the triad less room so the Inspector, the navigation bar and the triad all fit in the right column */
+/* header: two groups on one row, both --bar-h high */
+html body header{top:calc(var(--sat) + var(--edge));left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));gap:var(--gap)}
+html body header .hgrp,html body header .hgrp.hl{height:var(--bar-h);box-sizing:border-box;padding:0 var(--bar-pad);border-radius:var(--bar-r);gap:2px}
+html body header .hgrp .ib{min-width:var(--ctl);height:var(--ctl);padding:0}
+html body header .logo{height:var(--ctl);width:calc(var(--ctl) * 76 / 44);margin:0}
+html body header .hgrp.hl{gap:var(--gap)}
+html body header #pname{flex:1 1 0;width:auto;min-width:0}
+@media(min-width:900px){
+ html body header .hgrp.hl{flex:none;width:var(--lp-w)}
+ html body header #topbar{flex:none;width:var(--rw);justify-content:space-between}
+ html body header #topbar .gapx{display:none}
+ html body header #hsec{display:contents}
+ html body #left.sec{left:calc(var(--edge) + var(--sal))}
+ html body:not([data-page=analysis]):not([data-page=loops]) #left.sec{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));top:var(--top)}
+ html body #left.sec,html body #inspsec.sec{border-radius:var(--bar-r)}
+ html body #inspsec.sec{right:calc(var(--edge) + var(--sar));top:var(--top);width:var(--rw);box-sizing:border-box;padding-left:var(--pad-x);padding-right:var(--pad-x);max-height:max(96px,calc(var(--rail-top) - var(--gap) - var(--top)))}
+ html body #left.sec{padding-left:var(--pad-x);padding-right:var(--pad-x)}
+}
+@media(max-width:899px){
+ html body header .hgrp.hl{flex:1 1 0}
+ html body header #topbar{flex:none}
+ html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
+}
+/* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
+html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
+html body #bottom>*{width:auto;box-sizing:border-box}
+html body #bottom>#barrow{width:auto;flex-wrap:nowrap;flex-direction:row;align-items:stretch;justify-content:flex-start;gap:var(--gap)}
+html body.kbd #bottom:not(#_){bottom:calc(var(--kb) + var(--gap))}
+html body #barrow #promptbar{order:0;flex:1 1 0;min-width:0;max-width:none;box-sizing:border-box;padding:var(--bar-pad);border-radius:var(--bar-r);min-height:var(--bar-h);justify-content:center}
+html body #barrow #promptbar.open{flex:1 1 100%;order:-2;max-width:none;border-radius:var(--bar-r)}
+html body #barrow #dock{order:1;flex:none;width:auto;max-width:none;box-sizing:border-box;height:var(--bar-h);padding:0 var(--bar-pad);border-radius:var(--bar-r);gap:2px;justify-content:flex-start;flex-wrap:nowrap}
+html body #dock .ib{min-width:var(--ctl);height:var(--ctl);padding:0}
+html body #dock .btn-add{width:var(--ctl);height:var(--ctl);min-height:var(--ctl)}
+html body #barrow.askopen,html body #barrow:has(#promptbar.open){flex-wrap:wrap}
+html body #barrow .ask-row{gap:var(--gap)}
+html body #barrow .ask-row .ib,html body #barrow .ask-row #send,html body #barrow .ask-row #spark{flex:none;min-width:var(--ctl);width:var(--ctl);height:var(--ctl)}
+html body #barrow .ask-row #ask{padding:0;min-height:var(--ctl);line-height:var(--ctl)}
+html body #barrow #promptbar.open .ask-row #ask{padding:10px 12px;line-height:1.4}
+html body #bottom>#reply{padding:var(--bar-pad);border-radius:var(--bar-r);min-height:var(--bar-h)}
+html body #bottom>#reply .rc-top{gap:var(--gap);align-items:center}
+html body #bottom>#reply .rc-top::before{content:"\\2726";flex:none;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);color:var(--acc);font-size:14px}
+html body #bottom>#reply .rc-acts{padding-left:calc(var(--ctl) + var(--gap))}
+html body #bottom>#reply .txt{min-height:var(--ctl)}
+html body #bottom>#reply .rc-x,html body #bottom>#reply .rc-more-btn{min-width:var(--ctl);min-height:var(--ctl);width:var(--ctl);height:var(--ctl);padding:0;display:inline-flex;align-items:center;justify-content:center}
+html body #bottom>#reply .rc-more-btn{width:auto;padding:0 10px}
+html body #bottom>#selbar{align-self:stretch;max-width:none;width:auto;padding:var(--bar-pad);min-height:var(--bar-h);border-radius:var(--bar-r);gap:2px;justify-content:flex-start}
+html body #bottom>#selbar .sb{min-height:var(--ctl);padding:0 var(--bar-pad) 0 var(--bar-pad);min-width:var(--ctl)}
+html body #bottom>#selbar .sb.x{margin-left:auto}
+html body #bottom>#selbar .slabel{margin:0 var(--gap) 0 calc(var(--pad-x) - var(--bar-pad))}
+@media(max-width:599px){
+ html body #bottom>#barrow{flex-direction:column;align-items:stretch}
+ html body #barrow #dock{order:0;justify-content:space-between}
+ html body #dock .dg+.dg{margin-left:0;padding-left:0}
+ html body #barrow #dock .dg{flex:none}
+ html body #barrow #promptbar{flex:none}
+}
+@media(max-width:899px){
+ html body #bottom>#selbar{flex-wrap:wrap;overflow:visible;justify-content:flex-start}
+}
+/* the page bar: tabs and status items share one centre line, evenly spaced; the separators are one height */
+html body #botstrip{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));height:var(--bar-h);padding:var(--bar-pad);border-radius:var(--bar-r);box-sizing:border-box}
+html body .pgtabs{gap:8px}
+html body #sbitems{gap:2px}
+html body .sbsep{height:16px;margin:0 var(--gap)}
+html body #statusbar .sbread{padding:0 var(--gap)}
+/* the right column ends at the right margin; the navigation bar is --ctl buttons in a --bar-h wide bar */
+html body #rcol{right:calc(var(--edge) + var(--sar));bottom:calc(var(--vh) - var(--bot-top) + var(--gap))}
+html body #rcol #rail{top:var(--rail-top);right:calc(var(--edge) + var(--sar));transform:none;width:var(--rcol-w);border-radius:var(--bar-r);box-sizing:border-box;padding:var(--bar-pad)}
+html body #rcol #rail .rbtn{width:var(--ctl);height:var(--ctl);min-width:var(--ctl);min-height:var(--ctl)}
+/* the first-run note sits in the free band between the two columns (left panel .. Inspector), on the --top row; on a phone between the left margin and the navigation bar */
+/* a short landscape window has no height for the triad and the readout next to a vertical bar: the navigation bar lies flat under the header, the readout lives in the Layers panel and the Inspector */
+@media(max-height:520px){
+ html body #viewkit,html body #stats{display:none!important}
+ html body #rcol #rail{flex-direction:row;width:auto;height:var(--bar-h)}
+}
+html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:none;top:var(--top);left:var(--edge);right:calc(var(--edge) + var(--rcol-w) + var(--gap));max-width:none;padding:var(--bar-pad) var(--pad-x)}
+@media(min-width:900px){html body #offtoast{left:calc(var(--edge) + var(--lp-w) + var(--gap));right:calc(var(--edge) + var(--rw) + var(--gap))}}
+@media(max-height:520px){html body #offtoast:not(#_){right:calc(var(--edge) + 4 * var(--ctl) + 6px + 2 * var(--bar-pad) + var(--gap))}}
+`;
+export function mountAlign() { if (typeof document === 'undefined' || document.getElementById('align-style')) return; const s = document.createElement('style'); s.id = 'align-style'; s.textContent = ALIGN_CSS; document.head.append(s); }
 
 export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage }) {
   if (!document.getElementById('page-style')) { const st = document.createElement('style'); st.id = 'page-style'; st.textContent = PAGE_CSS; document.head.append(st); }
