@@ -153,7 +153,7 @@ assert.deepEqual(box1.min.map((v) => +v.toFixed(2)), [box0.min[0], -box0.max[2],
 assert.deepEqual(await page.evaluate((id) => window.__af.S.project.assets[id].orient, id), [1, 0, 0, 0, 0, -1, 0, 1, 0]);
 await page.click('#p-layers [data-turn=reset]'); await settle(page);
 assert.deepEqual((await info(page)).box, box0);
-await page.click('#p-layers [data-turn=x]');
+await page.click('#p-layers [data-turn=x]'); await settle(page); // the turn is committed before the reload below
 if (shots) { await page.click('#p-layers .asmrow[data-part="3"]'); await page.evaluate(() => window.__af.view.fit()); await settle(page); await page.screenshot({ path: path.join(shots, 'assembly-desktop.png') }); }
 
 // reload: the preview is rebuilt from the saved STEP bytes, tags and orientation intact
