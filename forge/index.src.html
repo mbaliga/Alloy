@@ -321,10 +321,28 @@ body.light .row.sel{background:rgba(11,122,88,.12)}
 /* prompt bar */
 #ask{font-size:14px;resize:none;max-height:110px;line-height:1.4;overflow-y:auto}
 /* shortcut sheet */
-#kbdlg{width:min(640px,calc(100vw - 20px))}
-.kgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 28px}
-.kgrid h3{margin:12px 0 4px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:10px;font-weight:500;color:var(--dim)}
-.krow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:12.5px}.krow kbd{font-family:var(--mono);font-size:11px;color:var(--acc);white-space:nowrap}
+#kbdlg{width:min(640px,calc(100vw - 20px));max-height:min(86vh,720px);display:none;flex-direction:column;overflow:hidden;box-sizing:border-box}
+#kbdlg[open]{display:flex}
+.kb-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.kb-head h2{margin:0;flex:none}
+#kb-q{flex:1;min-width:0;min-height:36px;box-sizing:border-box;border-radius:999px;padding:0 14px}
+.kb-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;outline:0;margin:0 -6px;padding:0 6px}
+.ktable{width:100%;border-collapse:collapse;table-layout:fixed}
+.ktable thead th{position:sticky;top:0;z-index:1;background:#10161a;text-align:left;font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:10px;font-weight:500;color:var(--dim);padding:4px 6px 6px}
+body.light .ktable thead th{background:#fafbfc}
+.ktable th:nth-child(1){width:42%}.ktable th:nth-child(3){width:34%}
+.ktable .kgrp th{font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:10px;font-weight:500;color:var(--dim);text-align:left;padding:14px 6px 4px}
+.ktable .krow>*{padding:5px 6px;font-size:12.5px;font-weight:400;text-align:left;vertical-align:middle;border-radius:0}
+.ktable .krow th{overflow-wrap:anywhere}.ktable .krow.cap{background:var(--glass2)}
+.ktable .kc{display:table-cell}.kcaps{display:inline-flex;gap:3px;align-items:center;margin-right:2px}
+.kcaps kbd{font-family:var(--mono);font-size:11px;color:var(--ink);background:var(--glass2);border-radius:7px;padding:2px 7px;min-width:20px;text-align:center;box-sizing:border-box;box-shadow:inset 0 -1px 0 rgba(128,128,128,.25)}
+.kor{font-size:10.5px;color:var(--dim);margin:0 5px}.knone,.kfixed{font-family:var(--mono);font-size:11px;color:var(--dim)}.kfixed{color:var(--ink)}.kempty{padding:18px 6px;text-align:center}
+.kpress{font-family:var(--mono);font-size:11px;color:var(--acc);outline:0}
+.ktable .ka{text-align:right;white-space:nowrap}.ktable .ka .chip{margin-left:4px;min-height:28px;box-sizing:border-box}
+.kmrow td{padding:2px 6px 8px;font-size:12px}.kmsg{color:var(--ink);margin-right:8px}.kmsg.bad,.kb-note.bad{color:var(--bad)}.kmrow .chip{margin-right:6px;min-height:28px}
+.kb-note{min-height:16px;margin:8px 0 0;font-size:11.5px}
+.kb-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.kb-act .btn{margin-left:auto}.kb-act .chip:disabled{opacity:.4}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media(max-width:899px){#kbdlg{max-height:88vh;width:100%;max-width:none}#kbdlg .chip,#kbdlg .btn{min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}#kb-q{min-height:44px}.ktable th:nth-child(1){width:46%}.ktable th:nth-child(3){width:72px}.ktable .ka{white-space:normal}.ktable .ka .chip{margin:2px 0}.ktable .krow>*{padding:9px 6px}}
 #impdlg .opt,#kerneldlg .opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:14px;background:var(--glass2);margin-bottom:8px;text-align:left;min-height:48px}
 #impdlg .opt:hover{color:var(--acc)}#impdlg .opt small{display:block;color:var(--dim);font-size:11.5px}
 #impdlg .opt .ic{color:var(--acc)}
@@ -795,7 +813,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <span class="brk" aria-hidden="true"></span>
   </div>
 </div>
-<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button></div>
+<div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button><button class="mi" id="n-keys"></button></div>
 
 <dialog id="wizard"><h2>New enclosure</h2><div id="wbody"></div><div class="dact"><button class="btn ghost" id="wclose">Cancel</button><button class="btn" id="wgo">Generate</button></div></dialog>
 
@@ -821,6 +839,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <div class="orow" id="s-offline"></div>
     <button class="chip" id="s-models" type="button">Models…</button>
     <button class="chip" id="s-ext" type="button">Extensions…</button>
+    <button class="chip" id="s-keys" type="button">Keyboard shortcuts…</button>
   </div>
   <div class="dact stick"><button class="btn" id="sclose">Done</button></div>
 </dialog>
@@ -831,7 +850,13 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <button class="opt" id="impasm" data-ic="circuit-board" data-ic-size="20"><span>PCB assembly<small>STEP assembly: tag board and parts</small></span></button>
   <button class="opt" id="imp-proj" data-ic="file-box" data-ic-size="20"><span>Project<small>Alloy Forge .json project</small></span></button>
   <div class="dact"><button class="btn ghost" id="impclose">Cancel</button></div></dialog>
-<dialog id="kbdlg" class="sheet"><h2>Keyboard shortcuts</h2><div id="kbbody" class="kgrid"></div><div class="dact"><button class="btn" id="kbclose">Done</button></div></dialog>
+<dialog id="kbdlg" class="sheet" aria-labelledby="kb-title">
+  <div class="kb-head"><h2 id="kb-title">Shortcuts</h2><input id="kb-q" type="search" placeholder="Search" aria-label="Search shortcuts" autocomplete="off" spellcheck="false"></div>
+  <p class="note" id="kb-hw" hidden>Changing keys needs a hardware keyboard.</p>
+  <div id="kbbody" class="kb-scroll" tabindex="-1"></div>
+  <p class="note kb-note" id="kb-note" role="status" aria-live="polite"></p>
+  <div class="dact kb-act"><button class="chip" id="kb-export" type="button">Export keys</button><button class="chip" id="kb-import" type="button">Import keys</button><button class="chip" id="kb-reset-all" type="button">Reset all</button><input type="file" id="kb-file" accept=".json,application/json" hidden><button class="btn" id="kbclose" type="button">Done</button></div>
+</dialog>
 <dialog id="layersdlg" aria-label="Overlays"><h2>Overlays</h2><div id="layersbody"></div></dialog>
 <dialog id="extdlg" class="sheet"><h2>Settings / Extensions</h2><div id="extbody"></div><div class="dact"><button class="btn" id="extclose">Done</button></div></dialog>
 <dialog id="extconsent" class="sheet"><h2>Install package</h2><div id="extc-body"></div><div class="dact"><button class="btn ghost" id="extc-no">Cancel</button><button class="btn" id="extc-ok">Install</button></div></dialog>
