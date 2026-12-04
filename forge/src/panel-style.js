@@ -2,7 +2,7 @@
 // Injected last, with id-weighted selectors, so it settles the older per-feature rules scattered through the page CSS.
 // Sizes: the card is one width per breakpoint and one top/bottom (it never grows or shrinks with its content; the pane scrolls inside),
 // parts rows are 76 px (84 on touch) with the same columns on every row, and #unitpop is an opaque card that fits its controls.
-const NOT_WIDE = ':not([data-page=analysis]):not([data-page=loops])';
+const NOT_WIDE = ':not([data-page=loops])'; // Design and Analysis share the one fixed card; the Loops page has its own surface
 export const PANEL_CSS = `
 :root{--lp-w:340px;--lp-pad:12px;--row-h:76px;--lp-hit:32px}
 @media(pointer:coarse){:root{--row-h:84px;--lp-hit:44px}}
@@ -15,6 +15,7 @@ export const PANEL_CSS = `
 }
 @media(min-width:900px) and (pointer:coarse){:root{--lp-w:372px}}
 html body${NOT_WIDE} #left.sec>.ptabs{flex:none;margin:0 0 10px}
+html body[data-page=analysis] #left.sec>.ptabs{display:none} /* the Analysis page is one pane; the Layers / Params / Check strip belongs to Design */
 html body #left.sec::before,html body #inspsec.sec::before{flex:none}
 html body #left.sec>.pane{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;margin:0 calc(var(--lp-pad) * -1);padding:0 var(--lp-pad);scrollbar-gutter:stable;overscroll-behavior:contain}
 html body #left.sec>.pane[hidden]{display:none}

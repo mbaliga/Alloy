@@ -5,9 +5,13 @@ export const VIGNETTE_CSS = `
 body{--vg:4,8,10;--vg-sh:0,0,0}
 body.light{--vg:238,243,246;--vg-sh:255,255,255}
 body.vignette #vig{background:
- linear-gradient(to bottom,rgba(var(--vg),.66) 0,rgba(var(--vg),.3) 70px,transparent 150px),
- linear-gradient(to top,rgba(var(--vg),.7) 0,rgba(var(--vg),.34) 90px,transparent 200px),
- radial-gradient(ellipse at 50% 46%,transparent 50%,rgba(var(--vg),.5) 100%)}
+ linear-gradient(to bottom,rgba(var(--vg),.88) 0,rgba(var(--vg),.62) 64px,rgba(var(--vg),.24) 140px,transparent 220px),
+ linear-gradient(to top,rgba(var(--vg),.92) 0,rgba(var(--vg),.7) 90px,rgba(var(--vg),.3) 190px,transparent 290px),
+ linear-gradient(to left,rgba(var(--vg),.9) 0,rgba(var(--vg),.66) 70px,rgba(var(--vg),.28) 160px,transparent 250px),
+ linear-gradient(to right,rgba(var(--vg),.7) 0,rgba(var(--vg),.4) 50px,transparent 150px),
+ radial-gradient(ellipse at 50% 46%,transparent 40%,rgba(var(--vg),.62) 100%)}
+body.vignette #rail .rbtn,body.vignette #botstrip .sbi,body.vignette header .ib{color:var(--ink)}
+body.vignette #stats,body.vignette #viewkit{color:var(--ink)}
 body.vignette #botstrip,body.vignette #rcol #rail,body.vignette #offtoast,body.vignette header .hgrp{background:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:none!important;border-color:transparent!important}
 body.vignette #offtoast{text-shadow:0 1px 6px rgba(var(--vg-sh),.7)}
 body.vignette #botstrip .sbi,body.vignette #rail .rbtn,body.vignette header .ib,body.vignette #viewkit,body.vignette #stats{filter:drop-shadow(0 1px 3px rgba(var(--vg-sh),.55))}
@@ -23,9 +27,11 @@ html body #offtoast{top:calc(var(--top,64px) + var(--sat,0px));right:auto;left:5
 @media(max-width:899px){html body #offtoast{top:calc(var(--hdr-b,60px) + 8px);left:var(--edge,10px);right:calc(var(--edge,10px) + var(--rcol-w,60px) + 8px);transform:none;max-width:none}html body #rcol #rail{top:calc(var(--hdr-b,60px) + 16px);transform:none}} /* a phone's free band is short: the bar starts under the header, the triad stays above the prompt */
 @media(max-height:520px){html body #rcol #rail{top:50%;transform:translateY(-50%)}}
 @media(max-width:899px){body.vignette #vig{background:
- linear-gradient(to bottom,rgba(var(--vg),.66) 0,rgba(var(--vg),.3) 64px,transparent 130px),
- linear-gradient(to top,rgba(var(--vg),.72) 0,rgba(var(--vg),.34) 80px,transparent 170px),
- radial-gradient(ellipse at 50% 46%,transparent 55%,rgba(var(--vg),.42) 100%)}}
+ linear-gradient(to bottom,rgba(var(--vg),.88) 0,rgba(var(--vg),.6) 56px,rgba(var(--vg),.22) 120px,transparent 190px),
+ linear-gradient(to top,rgba(var(--vg),.92) 0,rgba(var(--vg),.68) 80px,rgba(var(--vg),.28) 170px,transparent 250px),
+ linear-gradient(to left,rgba(var(--vg),.9) 0,rgba(var(--vg),.62) 64px,rgba(var(--vg),.24) 130px,transparent 200px),
+ linear-gradient(to right,rgba(var(--vg),.55) 0,rgba(var(--vg),.28) 40px,transparent 110px),
+ radial-gradient(ellipse at 50% 46%,transparent 45%,rgba(var(--vg),.55) 100%)}}
 `;
 export function mountVignette() {
   if (typeof document === 'undefined' || document.getElementById('vignette-style')) return;
