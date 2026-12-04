@@ -23,13 +23,15 @@ export function mountStatusBar({ $, h, blip, S, store, onUnitsChange, setSound, 
   const sync = (u) => {
     read.textContent = `${u.len} .${'0'.repeat(u.dec) || '-'}`.replace(' .-', '');
     read.title = `Units: ${u.len}, ${u.dec} decimals, ${u.ang}`;
-    if (!pop.hidden) render();
+    if (!pop.hidden) { render(); alignPop(); }
     if (S.project && S.project.settings) S.project.settings.units = u; // exports and reports follow the project's units
     onUnitsChange && onUnitsChange(u);
   };
   pop.addEventListener('click', (e) => e.stopPropagation()); // the popover re-renders on every change; a click inside must not count as outside
   onUnits(sync); sync(getUnits());
-  btn.onclick = (e) => { e.stopPropagation(); render(); const on = togglePop(pop, btn, 'above'); if (on) render(); blip(520, 0.03); };
+  // aligned to the right edge of the status bar item, above it, and kept inside the window (a sheet on a phone: see panel-style.js)
+  const alignPop = () => { if (pop.hidden) return; const a = btn.getBoundingClientRect(), r = pop.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(a.right - r.width, innerWidth - r.width - 8)) + 'px'; pop.style.top = Math.max(8, a.top - r.height - 8) + 'px'; pop.style.right = 'auto'; pop.style.bottom = 'auto'; };
+  btn.onclick = (e) => { e.stopPropagation(); render(); const on = togglePop(pop, btn, 'above'); if (on) { render(); alignPop(); } blip(520, 0.03); };
 
   // sound
   const sbtn = $('#sb-sound');
