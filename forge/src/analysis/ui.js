@@ -213,7 +213,7 @@ export function mountAnalyze(env) {
   const sel = (opts, value, fn, label) => h('select', { 'aria-label': label || '', onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
 
   const builtOf = (x) => BUILT_IN.find((b) => b.ext === x.ext && b.item === x.item.id);
-  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Pick Heat, Heat 3D, Airflow or Strength.'; };
+  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : ''; };
   // One list for everything: the four built-in analyses always (by plain name), then any other package that is switched on.
   function pickerSelect(l, d) {
     const have = new Set(l.map((x) => `${x.ext}/${x.item.id}`));
@@ -394,7 +394,7 @@ export function mountAnalyze(env) {
     if (!box) return;
     bar = null; remEl = null; box.textContent = '';
     if (!list().length) {
-      box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in; nothing is sent. Pick one to switch it on.'), pickerSelect([], null), h('div', { class: 'hint', id: 'an-what' }, whatText(null)),
+      box.append(h('div', { class: 'hint' }, 'Built in; nothing is sent; tap one to switch it on.'),
         h('div', { class: 'chips', id: 'an-builtin' }, ...BUILT_IN.map((b) => h('button', { class: 'chip', 'data-an': b.kind, title: b.what, onclick: () => env.openAnalysis && env.openAnalysis(b.kind) }, b.name))));
       return;
     }

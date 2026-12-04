@@ -116,6 +116,35 @@ for (const [size, opts, touch, theme] of [['desktop', SIZES[0][1], false, 'dark'
   await page.click('#pt-loops'); await noSideScroll(page, T + ' loops'); await shot(page, `${size}-${theme}-loops-after`);
   await ctx.close();
 }
+// one door to Analysis: no standalone opener, the empty state is terse, chips only switch tabs, a phone sheet has nothing behind it, no wordy label
+for (const [size, opts, touch] of [['desktop', SIZES[0][1], false], ['phone', SIZES[1][1], true]]) {
+  const T = `${size}/door`, [ctx, page] = await open(opts);
+  for (const sel of ['#analyze', '#dock [data-mode=analyze]', '#an-open', '#an-pop']) assert.equal(await page.$(sel), null, `${T}: no standalone analysis opener ${sel}`);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => /pick an analysis/i.test(b.textContent))), false, T + ': no "Pick an analysis" button');
+  const wordy = () => page.evaluate(() => {
+    const out = [], roots = ['#ptabs', '#dock', 'header', '#p-analyze'].map((q) => document.querySelector(q)).filter(Boolean);
+    for (const r of roots) { const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const el = n.parentElement, t = n.textContent.trim(); if (!t || /^(SCRIPT|STYLE)$/.test(el.tagName) || !el.offsetParent && getComputedStyle(el).position !== 'fixed') continue; const k = t.split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x)).length; if (k > 12) out.push(k + ': ' + t.slice(0, 60)); } }
+    return out;
+  });
+  assert.deepEqual(await wordy(), [], T + ': no visible label over 12 words (tab bar, dock, header)');
+  await page.click('#t-an'); await page.waitForSelector('#an-builtin');
+  assert.equal(await page_(page), 'analysis');
+  assert.deepEqual(await wordy(), [], T + ': the Analysis empty state has no text over 12 words');
+  assert.equal(await page.locator('#p-analyze select').count(), 0, T + ': no picker in the empty state');
+  assert.equal(await page.locator('#p-analyze .sub').count(), 0, T + ': no second ANALYZE heading');
+  const hints = await page.$$eval('#p-analyze .hint', (e) => e.map((x) => x.textContent)); assert.equal(hints.length, 1, T + ': one short line: ' + hints);
+  assert.ok(!/Heat|Airflow|Strength/.test(hints[0]), T + ': the line does not repeat the chip names: ' + hints[0]);
+  assert.deepEqual(await page.$$eval('#an-builtin .chip', (c) => c.map((x) => x.textContent)), ['Heat (estimate)', 'Heat 3D', 'Airflow', 'Strength']);
+  if (touch) { assert.equal(await page.isVisible('#ask'), false, T + ': no prompt behind the Analysis sheet'); assert.equal(await page.isVisible('#dock'), false, T + ': no dock behind the Analysis sheet'); }
+  // the reply chips only switch to the Analysis tab (no second panel)
+  await page.click('#pt-design');
+  assert.equal(await page_(page), 'design');
+  assert.equal(await page.isVisible('#ask'), true, T + ': the prompt is back on the Model tab');
+  await page.evaluate(() => window.__af.openAnalysis('airflow')); await page.waitForSelector('#p-analyze:not([hidden])');
+  assert.equal(await page_(page), 'analysis', T + ': a chip opens the Analysis tab');
+  assert.equal(await page.$$eval('dialog[open], .popover, [popover]:popover-open', (e) => e.length), 0, T + ': no popover or dialog of its own');
+  await ctx.close();
+}
 await browser.close(); srv.close();
 assert.deepEqual(nets, [], 'no requests leave the origin'); assert.deepEqual(errors, [], 'no page errors');
 console.log('test_ui_tabs: ok');

@@ -204,7 +204,7 @@ function fillList(list, host, id, a) {
       h('span', { class: 'tag dims', title: 'Size (x, y, z)' }, dims(p)));
     // line 2 is the same on every row: the role select, then the optional "x N" chip, then the action cluster at the right edge
     const l2 = h('div', { class: 'arl2' }, sel);
-    if (grp.length > 1) l2.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
+    if (grp.length > 1) l2.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} alike`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
     l2.append(h('span', { class: 'rcl' },
       pb('', p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Show' : 'Hide', () => toggleHidden(host, id, i), { on: !!p.hidden, attrs: { 'data-pact': 'vis', 'aria-pressed': String(!!p.hidden) } }),
