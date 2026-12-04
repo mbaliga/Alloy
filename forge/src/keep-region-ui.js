@@ -2,7 +2,7 @@
 // Mounted by one line in pcb-ui.js (renderKeepRegions). Select a solid of the old case in the assembly list, press "Keep a region...", set
 // the box (numbers, or drag it with the move gizmo), see it in the viewport, press "Keep it". Everything goes through applyOps, so it is undoable.
 import { applyOps, clone } from './model.js';
-import { orientOf, orientBox } from './assembly.js';
+import { orientOf, orientBox, apply3, previewCache } from './assembly.js';
 import { resolveParts } from './keep-region.js';
 
 const AXES = ['x0', 'x1', 'y0', 'y1', 'z0', 'z1'];
@@ -41,14 +41,44 @@ export function defaultKeepBox(asset, i, ctx) {
   return out.map(r1);
 }
 
-/** The two one-tap presets: 'whole' keeps the part's whole box; 'end' keeps a quarter (at most 20 mm) of its longest direction at the end nearer a wall of the new shell. */
-export function presetKeepBox(asset, i, kind, ctx) {
+/**
+ * Which end of the part's longest direction holds the clamp-like feature, from the preview mesh: the surface that stands off the part's main
+ * level along its thinnest direction (hooks, lips, posts) is summed by area on each half of the longest direction. The end with clearly more
+ * of it (over 10 % of the total) is the clamp end: { k, side } (side 0 = low end, 1 = high end). Null when there is no mesh or no clear end
+ * (a feature in the middle, or the same on both ends), and the caller falls back to the end nearer the new shell.
+ */
+export function clampEnd(asset, i, preview) {
+  const pt = preview && preview.parts && preview.parts[i];
+  if (!pt || !pt.tn) return null;
+  const m = orientOf(asset), pb = partBox(asset, i), size = [pb[1] - pb[0], pb[3] - pb[2], pb[5] - pb[4]];
+  const k = size.indexOf(Math.max(...size)), th = size.indexOf(Math.min(...size));
+  if (k === th) return null;
+  const tris = [], v = (n) => apply3(m, [preview.pos[3 * n], preview.pos[3 * n + 1], preview.pos[3 * n + 2]]);
+  for (let t = pt.t0; t < pt.t0 + pt.tn; t++) {
+    const a = v(preview.idx[3 * t]), b = v(preview.idx[3 * t + 1]), c = v(preview.idx[3 * t + 2]);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const area = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+    if (area > 0) tris.push({ area, th: (a[th] + b[th] + c[th]) / 3, k: (a[k] + b[k] + c[k]) / 3 });
+  }
+  if (!tris.length) return null;
+  const total = tris.reduce((s, x) => s + x.area, 0), byTh = tris.slice().sort((x, y) => x.th - y.th);
+  let acc = 0, med = byTh[0].th; for (const x of byTh) { acc += x.area; if (acc >= total / 2) { med = x.th; break; } }
+  const mid = (pb[2 * k] + pb[2 * k + 1]) / 2, off = 0.3 * size[th], sum = [0, 0];
+  for (const x of tris) if (Math.abs(x.th - med) > off) sum[x.k < mid ? 0 : 1] += x.area;
+  const tot = sum[0] + sum[1];
+  if (!(tot > 0) || Math.abs(sum[0] - sum[1]) < 0.1 * tot) return null;
+  return { k, side: sum[1] > sum[0] ? 1 : 0 };
+}
+
+/** The two one-tap presets: 'whole' keeps the part's whole box; 'end' keeps a quarter (at most 20 mm) of its longest direction at the clamp end (see clampEnd; without a mesh, the end nearer a wall of the new shell). */
+export function presetKeepBox(asset, i, kind, ctx, preview) {
   const pb = partBox(asset, i);
   if (kind === 'whole') return pb.map(r1);
   const size = [pb[1] - pb[0], pb[3] - pb[2], pb[5] - pb[4]], k = size.indexOf(Math.max(...size)), len = Math.min(20, Math.max(size[k] / 4, Math.min(size[k], 5)));
-  const sh = ctx && ctx.shell && ctx.shell.min && ctx.shell.max ? ctx.shell : null;
+  const sh = ctx && ctx.shell && ctx.shell.min && ctx.shell.max ? ctx.shell : null, ce = clampEnd(asset, i, preview);
   const dMin = sh ? Math.abs(pb[2 * k] - sh.min[k]) : 1, dMax = sh ? Math.abs(pb[2 * k + 1] - sh.max[k]) : 0, out = pb.slice();
-  if (dMin < dMax) out[2 * k + 1] = pb[2 * k] + len; else out[2 * k] = pb[2 * k + 1] - len;
+  const low = ce ? ce.side === 0 : dMin < dMax;
+  if (low) out[2 * k + 1] = pb[2 * k] + len; else out[2 * k] = pb[2 * k + 1] - len;
   return out.map(r1);
 }
 
@@ -106,12 +136,12 @@ export function renderKeepRegions(box, host) {
   const partSel = h('select', { 'aria-label': 'Solid to keep from', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part, shellContext(S)); host.renderPanes(); } },
     a2.parts.map((p, i) => h('option', { value: i, selected: draft.part === i }, `${p.name}${p.tag === 'case' ? ' (original case)' : ''}`)));
   box.append(withTip(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'solid'), partSel)));
-  const ctx = shellContext(S), pbx = partBox(a2, draft.part), SIDE = ['left', 'right', 'bottom', 'top', 'back', 'front'];
+  const ctx = shellContext(S), pv = previewCache.get(draft.asset, a2), pbx = partBox(a2, draft.part), SIDE = ['left', 'right', 'bottom', 'top', 'back', 'front'];
   const setBox = (nb) => { draft.box = nb; host.renderPanes(); show(); };
   const [pi, pt] = tip ? tip('The box is the part of the old case that is kept. Drag a slider to move a side; the cyan box follows.') : [null, null];
   box.append(h('div', { class: 'chips keeppresets' },
-    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-whole', onclick: () => setBox(presetKeepBox(a2, draft.part, 'whole', ctx)) }, 'Keep the whole part'),
-    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(presetKeepBox(a2, draft.part, 'end', ctx)) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
+    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-whole', onclick: () => setBox(presetKeepBox(a2, draft.part, 'whole', ctx, pv)) }, 'Keep the whole part'),
+    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(presetKeepBox(a2, draft.part, 'end', ctx, pv)) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
   const sliders = h('div', { class: 'keepsliders' }, AXES.map((nm, k) => {
     const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10), readout = h('span', { class: 'tag' }, String(r1(draft.box[k])));
     const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move ${SIDE[k]} side (${nm})`,

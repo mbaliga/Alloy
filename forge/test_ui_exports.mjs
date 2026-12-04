@@ -48,16 +48,18 @@ const m = await exportItem('3MF (print plate)');
 assert.match(m.name, /\.3mf$/);
 const z = unzipStore(new Uint8Array(m.bytes)), xml = new TextDecoder().decode(z['3D/3dmodel.model']);
 assert.ok(z['[Content_Types].xml'] && z['_rels/.rels']); assert.match(xml, /unit="millimeter"/);
-const objs = [...xml.matchAll(/<object id="\d+" name="([^"]*)"[^>]*><mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((o) => {
-  const pos = [...o[2].matchAll(/x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].flatMap((v) => [+v[1], +v[2], +v[3]]), idx = [...o[3].matchAll(/v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].flatMap((t) => [+t[1], +t[2], +t[3]]);
+const objs = [...xml.matchAll(/<object id="\d+" name="([^"]*)"[^>]*>(?:<metadatagroup><metadata name="PrintOrientation">([^<]*)<\/metadata><\/metadatagroup>)?<mesh><vertices>(.*?)<\/vertices><triangles>(.*?)<\/triangles>/g)].map((o) => {
+  const pos = [...o[3].matchAll(/x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].flatMap((v) => [+v[1], +v[2], +v[3]]), idx = [...o[4].matchAll(/v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].flatMap((t) => [+t[1], +t[2], +t[3]]);
   const mx = [-1e9, -1e9, -1e9], mn = [1e9, 1e9, 1e9]; for (let i = 0; i < pos.length; i++) { mx[i % 3] = Math.max(mx[i % 3], pos[i]); mn[i % 3] = Math.min(mn[i % 3], pos[i]); }
-  return { name: o[1], vol: signedVolume(pos, idx), mn, mx };
+  return { name: o[1], orient: o[2], vol: signedVolume(pos, idx), mn, mx };
 });
 assert.deepEqual(objs.map((o) => o.name).sort(), ['Cap', 'Shell']);
+assert.ok(objs.every((o) => o.orient && /face down|as modelled/.test(o.orient)), 'each object carries its print orientation: ' + objs.map((o) => o.orient));
+assert.equal(objs.find((o) => o.name === 'Shell').orient, 'rear face down');
 for (const o of objs) { assert.ok(o.vol > 0, o.name + ' outward'); assert.ok(o.mn[0] >= 0 && o.mn[1] >= 0 && o.mx[0] <= 180 && o.mx[1] <= 180 && Math.abs(o.mn[2]) < 1e-3, o.name + ' on the plate'); }
 const sv = await page.evaluate(() => window.__af.S.result.bodies.filter((b) => !b.ghost).map((b) => [b.name, b.volume]));
 for (const [n, v] of sv) assert.ok(Math.abs(objs.find((o) => o.name === n).vol - v) < v * 0.03, `${n} volume ${v} vs 3MF`);
-const reply = await page.textContent('#reply'); assert.match(reply, /3MF print plate saved: 2 objects/); assert.match(reply, /Shell: rear face down/); assert.match(reply, /plain 3MF \(no slicer settings\); orientation as listed/i);
+const reply = await page.textContent('#reply'); assert.match(reply, /3MF print plate saved: 2 objects, orientation under DETAILS\./); assert.match(await page.textContent('#reply .rc-top'), /2 objects, orientation under DETAILS/); assert.ok(!(await page.isVisible('#reply .rc-rest')), 'the orientation list is behind details'); assert.match(reply, /Shell: rear face down/); assert.match(reply, /plain 3MF \(no slicer settings\); orientation as listed/i);
 
 // the per-body print orientation field is in the body inspector
 await page.evaluate(() => { const A = window.__af; A.S.selBody = 'Cap'; A.S.sel = null; });

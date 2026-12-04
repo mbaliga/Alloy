@@ -142,7 +142,7 @@ export function build3MF(plan, { title = 'Alloy Forge plate' } = {}) {
     const id = i + 1; let v = '', t = '';
     for (let k = 0; k < o.pos.length; k += 3) v += `<vertex x="${num(o.pos[k])}" y="${num(o.pos[k + 1])}" z="${num(o.pos[k + 2])}"/>`;
     for (let k = 0; k < o.idx.length; k += 3) t += `<triangle v1="${o.idx[k]}" v2="${o.idx[k + 1]}" v3="${o.idx[k + 2]}"/>`;
-    res += `<object id="${id}" name="${esc(o.name)}" type="model"><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`;
+    res += `<object id="${id}" name="${esc(o.name)}" type="model"><metadatagroup><metadata name="PrintOrientation">${esc(o.label)}</metadata></metadatagroup><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`;
     items += `<item objectid="${id}"/>`;
   });
   const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${esc(title)}</metadata><metadata name="Application">Alloy Forge</metadata><resources>${res}</resources><build>${items}</build></model>`;
