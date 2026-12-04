@@ -72,7 +72,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   assert.ok(await page.$('#loopsurf .ls-g [data-node=designer]'), T + ': nodes drawn');
   // pan: dragging the grid moves the dots and the graph together
   const px0 = await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf .ls-stage')).backgroundPosition);
-  await page.mouse.move(900, 330); await page.mouse.down(); await page.mouse.move(960, 360, { steps: 4 }); await page.mouse.up();
+  { const vw = await page.evaluate(() => innerWidth), vh = await page.evaluate(() => innerHeight), sx = Math.round(vw * 0.36), sy = Math.round(vh * 0.72); await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx + 60, sy + 30, { steps: 4 }); await page.mouse.up(); } // an empty spot of the grid: right of the controls card, left of the model window, below the graph
   assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf .ls-stage')).backgroundPosition), px0, T + ': the grid pans');
   const g2 = await box(page, '#loopsurf .ls-g'); assert.ok(Math.abs(g2.x - g.x - 60) < 3, T + ': the graph pans with it'); await page.click('#ls-centre');
   // the window: framed, the viewport seated inside it

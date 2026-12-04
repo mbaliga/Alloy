@@ -151,7 +151,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   assert.deepEqual(await page.$$eval('#rail > button', (b) => b.map((x) => x.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], 'the navigation bar: Orbit, Pan, Zoom, Centre');
   for (const id of ['ortho', 'edges', 'sec-btn', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#statusbar')), true, id + ' is in the status bar');
   assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#statusbar')), true, 'Snap is in the status bar');
-  for (const id of ['analyze', 'exp', 'imp']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
+  for (const id of ['exp', 'imp']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
   assert.equal(await page.$eval('#gear', (e) => !!e.closest('#statusbar')), true, 'Settings moved to the status bar with the chrome pass');
   const order = await page.$$eval('#analyze, #exp, #imp', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['exp', 'imp'], 'Export, Import; Analysis is reached from its page tab only');
 
@@ -244,7 +244,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   await shot(page, 'phone_layers');
   await page.tap('#pt-design');
   // header overflow and More
-  await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'analyze', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
+  await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
   // Design changed: More no longer lives in a bottom bar; it is in the Design tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Design sheet first.
   await page.tap('#sb-more'); await page.waitForSelector('#sbitems', { state: 'visible' }); assert.ok(await page.isVisible('#kchip')); await page.tap('#kchip'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');

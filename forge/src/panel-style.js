@@ -115,6 +115,10 @@ html body .ltable tr.cur{background:rgba(143,240,196,.09)}html body .ltable tr.c
 html body .ltable td.acts{margin:0;width:100%;display:flex;flex-wrap:wrap;gap:var(--gap);justify-content:flex-start;padding:10px 0 0}
 html body .ltable td.acts .chip,html body .ltable td.acts button{width:auto;height:var(--ctl);min-height:var(--ctl);min-width:var(--ctl);max-height:none;padding:0 14px;margin:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;line-height:1}
 html body .ltable td.acts .chip:disabled{opacity:.45}
+/* loop graph: edge labels on a pill so no wire runs through the letters */
+.lgraph .llbg{fill:var(--ls-bg,#0e1215);stroke:var(--faint);stroke-width:.4}
+body.light .lgraph .llbg{fill:var(--ls-bg,#eef1f3)}
+.lgraph .ll{fill:var(--dim);font-size:7.5px}
 `;
 export function mountPanelStyle() {
   if (typeof document === 'undefined' || document.getElementById('panel-style')) return;

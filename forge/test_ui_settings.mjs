@@ -121,7 +121,7 @@ assert.equal(await page.evaluate(() => document.querySelector('#hsec').classList
 const box = await page.evaluate(() => { const e = document.querySelector('#expm').getBoundingClientRect(); return { l: e.left, r: e.right, t: e.top, b: e.bottom, hs: getComputedStyle(document.querySelector('#hsec')).backgroundColor }; });
 assert.ok(box.l >= 0 && box.r <= 390 && box.t >= 0 && box.b <= 844, 'the export list is on screen');
 assert.match(box.hs, /^rgb\(/, 'the "..." menu itself is opaque: no labels show through ' + box.hs);
-await page.click('#hmore'); await page.click('#offl'); vis = await page.$$eval('.pop', (p) => p.filter((x) => !x.hidden).map((x) => x.id));
+await page.keyboard.press('Escape'); await page.click('#hmore'); await page.click('#offl'); vis = await page.$$eval('.pop', (p) => p.filter((x) => !x.hidden).map((x) => x.id));
 assert.deepEqual(vis, ['offpop'], 'opening the offline note closes the others: ' + vis);
 assert.equal(await page.evaluate(() => document.querySelector('#hsec').classList.contains('open')), false);
 await page.click('#pt-design'); await page.waitForSelector('#left.show');

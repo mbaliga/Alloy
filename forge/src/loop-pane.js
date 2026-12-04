@@ -24,24 +24,43 @@ const STATE_LABEL = {
 export function loopGraph(def = LOOP_DEFINITION, { sfx = '' } = {}) {
   const P = (n) => n.presentation || { x: 0, y: 0 };
   const W = 78, H = 30;
-  const xs = def.nodes.map((n) => P(n).x), ys = def.nodes.map((n) => P(n).y);
-  const x0 = Math.min(...xs) - 10, y0 = Math.min(...ys) - 18, x1 = Math.max(...xs) + W + 10, y1 = Math.max(...ys) + H + 18;
-  const root = svg('svg', { viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}`, class: 'lgraph', role: 'img', 'aria-label': 'Design loop graph' });
-  root.append(svg('defs', {}, svg('marker', { id: 'lg-arr' + sfx, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto' }, svg('path', { d: 'M0 0L8 4L0 8z', fill: 'currentColor' }))));
   const byId = Object.fromEntries(def.nodes.map((n) => [n.nodeId, n]));
   const gate = Object.fromEntries((def.gateways || []).map((g) => [g.gatewayId, g]));
+  const xs = def.nodes.map((n) => P(n).x), ys = def.nodes.map((n) => P(n).y);
+  const midY = (Math.min(...ys) + Math.max(...ys)) / 2, isBack = (e) => { const a = byId[e.fromNodeId], b = byId[e.toNodeId]; return !!(a && b && P(b).x < P(a).x - 1); };
+  const above = (e) => P(byId[e.fromNodeId]).y <= midY; // a back edge loops over the top of the graph from an upper-row node, under the bottom from a lower-row node
+  const nUp = def.edges.filter((e) => isBack(e) && above(e)).length, nDown = def.edges.filter((e) => isBack(e) && !above(e)).length;
+  const x0 = Math.min(...xs) - 10, y0 = Math.min(...ys) - 18 - 12 * nUp, x1 = Math.max(...xs) + W + 10, y1 = Math.max(...ys) + H + 18 + 12 * nDown;
+  const root = svg('svg', { viewBox: `${x0} ${y0} ${x1 - x0} ${y1 - y0}`, class: 'lgraph', role: 'img', 'aria-label': 'Design loop graph' });
+  root.append(svg('defs', {}, svg('marker', { id: 'lg-arr' + sfx, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto' }, svg('path', { d: 'M0 0L8 4L0 8z', fill: 'currentColor' }))));
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const labels = []; let laneUp = 0, laneDown = 0;
   for (const e of def.edges) {
     const a = byId[e.fromNodeId], b = byId[e.toNodeId]; if (!a || !b) continue;
-    const ax = P(a).x + W / 2, ay = P(a).y + H / 2, bx = P(b).x + W / 2, by = P(b).y + H / 2;
-    const back = bx < ax;
-    const sx = back ? P(a).x : P(a).x + W, ex = back ? P(b).x + W : P(b).x;
-    const d = back ? `M${P(a).x + W / 2} ${P(a).y} C ${ax} ${ay - 46}, ${bx} ${by - 46}, ${P(b).x + W / 2} ${P(b).y}` : `M${sx} ${ay} L${ex - 2} ${by}`;
-    root.append(svg('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'marker-end': `url(#lg-arr${sfx})`, class: 'le' + (back ? ' back' : ''), 'data-from': e.fromNodeId, 'data-to': e.toNodeId }));
+    const pa = P(a), pb = P(b), ay = pa.y + H / 2, by = pb.y + H / 2, back = isBack(e), cxa = pa.x + W / 2, cxb = pb.x + W / 2;
+    let d, lx, ly;
+    if (Math.abs(pb.x - pa.x) <= 1 && Math.abs(pb.y - pa.y) > 1) { // same column: a straight vertical
+      const dn = pb.y > pa.y; d = `M${cxa} ${dn ? pa.y + H : pa.y} V${dn ? pb.y - 2 : pb.y + H + 2}`; lx = cxa; ly = (pa.y + pb.y + H) / 2;
+    } else if (back) { // along its own lane outside the graph, into the same side of the target
+      const up = above(e), yl = up ? minY - 6 - 12 * (++laneUp) : maxY + H + 6 + 12 * (++laneDown), y1s = up ? pa.y : pa.y + H, y1t = up ? pb.y - 2 : pb.y + H + 2;
+      d = `M${cxa} ${y1s} V${yl} H${cxb} V${y1t}`; lx = (cxa + cxb) / 2; ly = yl;
+    } else if (Math.abs(ay - by) < 1) { // same row: straight
+      const sx = pa.x + W, ex = pb.x; d = `M${sx} ${ay} H${ex - 2}`; lx = (sx + ex) / 2; ly = ay;
+    } else { // another row: leave the right side, turn in the gap between the rows (or the column gap), enter the left side
+      const sx = pa.x + W, ex = pb.x, skip = ex - sx > W + 30;
+      if (skip) { const lo = Math.min(pa.y, pb.y), hi = Math.max(pa.y, pb.y), chY = lo + H + (hi - lo - H) / 2; d = `M${sx} ${ay} H${sx + 10} V${chY} H${ex - 10} V${by} H${ex - 2}`; lx = (sx + ex) / 2; ly = chY; }
+      else { const mx = (sx + ex) / 2; d = `M${sx} ${ay} H${mx} V${by} H${ex - 2}`; lx = mx; ly = (ay + by) / 2; }
+    }
+    root.append(svg('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round', 'marker-end': `url(#lg-arr${sfx})`, class: 'le' + (back ? ' back' : ''), 'data-from': e.fromNodeId, 'data-to': e.toNodeId }));
     if (e.gatewayId) {
       const g = gate[e.gatewayId];
       const label = g?.outcomes.find((o) => o.targetNodeId === e.toNodeId)?.label || (g?.defaultOrTerminalFailurePath?.targetNodeId === e.toNodeId ? g.defaultOrTerminalFailurePath.label : '');
-      if (label) root.append(svg('text', { x: back ? (ax + bx) / 2 : (sx + ex) / 2, y: back ? Math.min(ay, by) - 38 : (ay + by) / 2 - 4, class: 'll', 'text-anchor': 'middle' }, label));
+      if (label) labels.push({ label, x: lx, y: ly });
     }
+  }
+  for (const L of labels) { // labels sit on a small pill over the wire so no line runs through the letters
+    const w = Math.max(18, L.label.length * 5 + 8);
+    root.append(svg('rect', { x: L.x - w / 2, y: L.y - 6, width: w, height: 12, rx: 6, class: 'llbg' }), svg('text', { x: L.x, y: L.y + 3, class: 'll', 'text-anchor': 'middle' }, L.label));
   }
   const boxes = {};
   for (const n of def.nodes) {
@@ -260,7 +279,7 @@ export function mountLoopPane(host) {
   // ===== views: Run (the form above), Library (a table of loops), History (a table of runs), Canvas (design a loop)
   const runView = h('div', { class: 'lview', id: 'lv-run' }); while (root.firstChild) runView.append(root.firstChild);
   const libView = h('div', { class: 'lview', id: 'lv-lib', hidden: true }), histView = h('div', { class: 'lview', id: 'lv-hist', hidden: true }), canvasView = h('div', { class: 'lview', id: 'lv-canvas', hidden: true });
-  const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'Loops you can run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Canvas', canvasView, 'Design a loop']];
+  const VIEWS = [['run', 'Run', runView, 'Run the loop you picked'], ['lib', 'Library', libView, 'Loops you can run'], ['hist', 'History', histView, 'Every run, newest first'], ['canvas', 'Editor', canvasView, 'Design a loop']];
   const tabBtns = {}; let view = 'run';
   const tabs = h('div', { class: 'seg lv-tabs', role: 'tablist', 'aria-label': 'Loop views' }, VIEWS.map(([k, label, , tip]) => (tabBtns[k] = h('button', { class: 'ib', type: 'button', role: 'tab', title: tip, 'data-view': k, 'aria-selected': k === view ? 'true' : 'false', 'aria-pressed': k === view ? 'true' : 'false', onclick: () => show(k) }, h('span', { class: 'lb' }, label)))));
   function show(k) { view = k; root.dataset.view = k; emit(); for (const [key, , el] of VIEWS) { el.hidden = key !== k; tabBtns[key].setAttribute('aria-pressed', String(key === k)); tabBtns[key].setAttribute('aria-selected', String(key === k)); } if (k === 'lib') renderLibrary(); if (k === 'hist') renderHistory(); }

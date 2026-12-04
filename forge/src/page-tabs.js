@@ -226,6 +226,7 @@ html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
 html body .pgtabs .pt-i{display:inline-flex;flex:none}
 html body .pgtabs .pt-i svg{width:18px;height:18px}
 @media(max-width:599px){html body .pgtabs .pt-l{display:none}html body .pgtabs>button{padding-left:14px;padding-right:14px;min-width:var(--ctl);justify-content:center}}
+@media(min-width:600px) and (max-width:1100px){html body .pgtabs>button{padding-left:12px;padding-right:12px;gap:6px}}
 `;
 export function mountAlign() { if (typeof document === 'undefined' || document.getElementById('align-style')) return; const s = document.createElement('style'); s.id = 'align-style'; s.textContent = ALIGN_CSS; document.head.append(s); }
 
