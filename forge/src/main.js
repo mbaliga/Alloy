@@ -58,7 +58,7 @@ import { syncVents } from './vents.js';
 import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
-import { mountPageTabs, pageOf } from './page-tabs.js';
+import { mountPageTabs, mountAlign, pageOf } from './page-tabs.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
 import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
@@ -1303,7 +1303,7 @@ async function boot() {
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
-  mountVignette(); mountPanelStyle(); // last, so its id-weighted rules settle the panel and popover
+  mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };

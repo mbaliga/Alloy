@@ -42,7 +42,7 @@ for (const [vn, w, h, touch] of VP) {
   const sizes = async (label) => {
     const got = {};
     for (const pane of ['layers', 'params', 'check']) { await tab(pane); got[pane] = await box(page, '#left'); got[pane].tabY = (await box(page, '#left .ptabs')).y; if (shots) await page.screenshot({ path: path.join(shots, `panel-${vn}-${label}-${pane}.png`) }); }
-    const a = got.layers;
+    const a = got.layers; a.gap = await page.evaluate((y) => document.querySelector('#bottom').getBoundingClientRect().top - y, a.y + a.h); // the card ends one --gap above the bottom stack (one column, test_ui_align)
     for (const pane of ['params', 'check']) {
       const b = got[pane];
       assert.ok(near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h), `${vn} ${label}: the card is the same box on layers and ${pane}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
@@ -59,7 +59,7 @@ for (const [vn, w, h, touch] of VP) {
   await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); const a = Object.values(P.assets).find((x) => x.kind === 'assembly'); a.parts[0].name = 'A_VERY_LONG_PART_NAME_THAT_MUST_BE_CUT_WITH_AN_ELLIPSIS_NOT_WRAPPED'; A.commit(P); });
   await settle(page);
   const asm = await sizes('asm');
-  assert.ok(near(asm.w, noAsm.w) && near(asm.h, noAsm.h), `${vn}: the card does not change size when an assembly is loaded (${JSON.stringify(noAsm)} vs ${JSON.stringify(asm)})`);
+  assert.ok(near(asm.w, noAsm.w) && (vn === 'phone' ? near(asm.h, noAsm.h) : near(asm.gap, noAsm.gap)), `${vn}: the card does not change size when an assembly is loaded (on a wide screen it ends one gap above the bottom stack, which can grow with a reply) (${JSON.stringify(noAsm)} vs ${JSON.stringify(asm)})`);
   if (vn !== 'phone') assert.ok(asm.y + asm.h <= h && asm.y >= 50, `${vn}: the card sits between the header and the bottom bar`);
 
   // parts rows: identical box and the same columns on every row

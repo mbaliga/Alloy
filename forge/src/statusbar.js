@@ -21,8 +21,8 @@ export function mountStatusBar({ $, h, blip, S, store, onUnitsChange, setSound, 
       h('button', { type: 'button', class: 'lnk', id: 'u-reset', onclick: () => resetUnits() }, 'Reset'));
   }
   const sync = (u) => {
-    read.textContent = `${u.len} .${'0'.repeat(u.dec) || '-'}`.replace(' .-', '');
-    read.title = `Units: ${u.len}, ${u.dec} decimals, ${u.ang}`;
+    read.textContent = `${u.len} · ${u.dec ? '0.' + '0'.repeat(u.dec - 1) + '1' : '1'}`; // the unit and the smallest step it shows: mm · 0.01
+    read.title = `Units: ${u.len}, step ${u.dec ? '0.' + '0'.repeat(u.dec - 1) + '1' : '1'}, ${u.ang}`;
     if (!pop.hidden) { render(); alignPop(); }
     if (S.project && S.project.settings) S.project.settings.units = u; // exports and reports follow the project's units
     onUnitsChange && onUnitsChange(u);
