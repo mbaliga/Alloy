@@ -3,7 +3,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
-import { orientBox, tintFor } from './assembly.js';
+import { orientBox, tintFor, rotInFile } from './assembly.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
 
 const THEMES = {
@@ -66,8 +66,11 @@ export function createView(el, cb) {
   const volGroup = new THREE.Group(); scene.add(volGroup);
   const modelGroup = new THREE.Group(); scene.add(modelGroup);
   const markGroup = new THREE.Group(); scene.add(markGroup);
+  const hoverGroup = new THREE.Group(); scene.add(hoverGroup); // what Measure mode is pointing at: the face and the box of the thing
   const overlayGroup = new THREE.Group(); scene.add(overlayGroup);
+  const ghostGroup = new THREE.Group(); scene.add(ghostGroup); // the preview of a feature or primitive about to be placed (tools.js): never part of the project
   const asmGroup = new THREE.Group(); scene.add(asmGroup); // imported assemblies (reference ghosts, view only: never in a build)
+  const keepGroup = new THREE.Group(); scene.add(keepGroup); // wire boxes of the regions kept from the original case (src/keep-region-ui.js)
   let overlayList = [];
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   let clipOn = false, edgesOn = true, bounds = new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 20));
@@ -163,11 +166,12 @@ export function createView(el, cb) {
   // fill mesh and ONE line set (two draw calls whatever the part count), with an RGBA colour per vertex: a part's tag tint,
   // hover highlight and visibility are writes into its vertex range, not new objects. The orientation is the group matrix.
   const asms = new Map(); // id -> { pv, obj, fill, lines, lineRanges, st, wbox }
-  let asmHover = null;
+  let asmHover = null, capCaseOnly = false;
   const FILL_A = { base: 0.14, tagged: 0.3, hot: 0.62, case: 0.06 }, LINE_A = { base: 0.5, tagged: 0.8, hot: 1, case: 0.6 };
   function asmBuild(id, pv) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pv.pos, 3));
+    const pos = new Float32Array(pv.pos); // a copy: moving a part (part-ops.js offsets) writes into it, never into the cached preview
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setIndex(new THREE.BufferAttribute(pv.idx, 1));
     g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(pv.verts * 4), 4, true));
     const cl = clipOn ? [clip] : [];
@@ -187,17 +191,19 @@ export function createView(el, cb) {
     lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
     lg.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(nl * 4), 4, true));
     const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, clippingPlanes: cl }));
-    fill.renderOrder = 2; lines.renderOrder = 3;
+    fill.renderOrder = 2; lines.renderOrder = 3; fill.frustumCulled = false; lines.frustumCulled = false; // parts move: the first bounding sphere is not theirs
     const obj = new THREE.Group(); obj.matrixAutoUpdate = false; obj.add(fill, lines); obj.userData.asm = id;
     asmGroup.add(obj);
     const box = new THREE.Box3(); for (const p of pv.parts) box.union(new THREE.Box3(new THREE.Vector3(...p.box.min), new THREE.Vector3(...p.box.max)));
-    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3() };
+    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3(), pos, lineBase: lp.slice(), boxes: pv.parts.map((p) => ({ min: [...p.box.min], max: [...p.box.max] })), off: pv.parts.map(() => null), rot: pv.parts.map(() => null) };
   }
   function asmDispose(a) { asmGroup.remove(a.obj); a.fill.geometry.dispose(); a.fill.material.dispose(); a.lines.geometry.dispose(); a.lines.material.dispose(); }
   const rgb = (hex) => { const c = new THREE.Color(hex); return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]; };
   function partLook(a, id, i) {
     const st = a.st, tag = st.tags[i] || '';
     if (st.onlyUntagged && tag) return null;
+    if (capCaseOnly && tag !== 'case') return null; // an off-screen render (capture) draws only the original case as the ghost
+    if (st.hid && st.hid[i]) return null; // hidden or deleted (part-ops.js)
     const hot = (asmHover && asmHover.id === id && asmHover.i === i) || (st.sel === i);
     const k = hot ? 'hot' : tag === 'case' ? 'case' : tag ? 'tagged' : 'base'; // an original case stays a faint shell so the board shows through
     return { c: rgb(hot ? tintFor('hover', theme === THEMES.light ? 'light' : 'dark') : tintFor(tag, theme === THEMES.light ? 'light' : 'dark')), fa: FILL_A[k], la: LINE_A[k] };
@@ -215,7 +221,36 @@ export function createView(el, cb) {
     for (let i = 0; i < a.pv.parts.length; i++) paintPart(a, id, i);
     fc.clearUpdateRanges(); lc.clearUpdateRanges(); fc.needsUpdate = true; lc.needsUpdate = true; // one full upload
   }
-  /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hidden, onlyUntagged, sel (part index or null) }] */
+  // A part moved by an offset in the oriented frame (mm): the same shift in the file's frame is written into the part's own vertices
+  // and edge lines (from the unmoved copies), its pick box and the assembly's box. `off` = [x,y,z] or null.
+  function asmMove(a, i, off, o9, rot) {
+    const m = o9 || a.orient9, d = off ? [m[0] * off[0] + m[3] * off[1] + m[6] * off[2], m[1] * off[0] + m[4] * off[1] + m[7] * off[2], m[2] * off[0] + m[5] * off[1] + m[8] * off[2]] : [0, 0, 0]; // transpose: oriented -> file frame
+    const p = a.pv.parts[i], [l0, ln] = a.lineRanges[i], B = a.pv.pos, P = a.pos, LB = a.lineBase, LP = a.lines.geometry.getAttribute('position').array;
+    // a turned part: rot (degrees, oriented frame, the gizmo's order) about the middle of its own box, written into the file-frame vertices
+    const turned = rot && rot.some((x) => x), R = turned ? rotInFile(m, rot) : null, c = [0, 1, 2].map((k) => (p.box.min[k] + p.box.max[k]) / 2);
+    const put = (dst, src, v) => {
+      if (!R) { dst[v] = src[v] + d[0]; dst[v + 1] = src[v + 1] + d[1]; dst[v + 2] = src[v + 2] + d[2]; return; }
+      const x = src[v] - c[0], y = src[v + 1] - c[1], z = src[v + 2] - c[2];
+      dst[v] = c[0] + R[0] * x + R[1] * y + R[2] * z + d[0]; dst[v + 1] = c[1] + R[3] * x + R[4] * y + R[5] * z + d[1]; dst[v + 2] = c[2] + R[6] * x + R[7] * y + R[8] * z + d[2];
+    };
+    for (let v = p.v0 * 3; v < (p.v0 + p.vn) * 3; v += 3) put(P, B, v);
+    for (let v = l0 * 3; v < (l0 + ln) * 3; v += 3) put(LP, LB, v);
+    if (R) {
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (let q = 0; q < 8; q++) { const t = [q & 1 ? p.box.max[0] : p.box.min[0], q & 2 ? p.box.max[1] : p.box.min[1], q & 4 ? p.box.max[2] : p.box.min[2]], o = [0, 1, 2].map((k) => t[k] - c[k]); for (let k = 0; k < 3; k++) { const w = c[k] + R[k * 3] * o[0] + R[k * 3 + 1] * o[1] + R[k * 3 + 2] * o[2] + d[k]; if (w < mn[k]) mn[k] = w; if (w > mx[k]) mx[k] = w; } }
+      a.boxes[i] = { min: mn, max: mx };
+    } else a.boxes[i] = { min: p.box.min.map((v, k) => v + d[k]), max: p.box.max.map((v, k) => v + d[k]) };
+    a.off[i] = off ? [...off] : null; a.rot[i] = turned ? [...rot] : null;
+    a.fill.geometry.getAttribute('position').needsUpdate = true; a.lines.geometry.getAttribute('position').needsUpdate = true;
+  }
+  function asmRebox(a) {
+    a.box.makeEmpty(); for (let i = 0; i < a.boxes.length; i++) if (!(a.st && a.st.hid && a.st.hid[i])) a.box.union(new THREE.Box3(new THREE.Vector3(...a.boxes[i].min), new THREE.Vector3(...a.boxes[i].max)));
+    if (a.box.isEmpty()) a.box.union(new THREE.Box3(new THREE.Vector3(...a.pv.parts[0].box.min), new THREE.Vector3(...a.pv.parts[0].box.max)));
+    const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, a.orient9); a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
+  }
+  /** Live preview while a part is dragged: the part's offset (oriented frame, mm) without a new list. */
+  function setPartOffset(id, i, off, rot) { const a = asms.get(id); if (!a || !a.pv.parts[i]) return; asmMove(a, i, off, null, rot || a.rot[i]); asmRebox(a); }
+  /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hid: [bool per part], offsets: [[x,y,z] | null per part], hidden, onlyUntagged, sel (part index or null) }] */
   function setAssemblies(list) {
     const keep = new Set(list.map((x) => x.id));
     for (const [id, a] of asms) if (!keep.has(id)) { asmDispose(a); asms.delete(id); }
@@ -225,10 +260,11 @@ export function createView(el, cb) {
       if (!a) { a = asmBuild(it.id, it.preview); asms.set(it.id, a); }
       const m = it.orient || [1, 0, 0, 0, 1, 0, 0, 0, 1];
       a.obj.matrix.set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1); a.obj.matrixWorldNeedsUpdate = true;
-      const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, m);
-      a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
+      a.orient9 = m; const offs = it.offsets || [], rots = it.rots || [];
+      for (let i = 0; i < a.pv.parts.length; i++) { const o = offs[i] || null, c = a.off[i], r = rots[i] || null, cr = a.rot[i]; if ((o || c || r || cr) && (JSON.stringify(o) !== JSON.stringify(c) || JSON.stringify(r) !== JSON.stringify(cr))) asmMove(a, i, o, m, r); }
+      a.st = { tags: it.tags || [], hid: it.hid || null, onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
+      asmRebox(a);
       a.obj.visible = !it.hidden;
-      a.st = { tags: it.tags || [], onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
       paintAll(a, it.id);
     }
     if (last) setResult(last, meta);
@@ -246,9 +282,9 @@ export function createView(el, cb) {
       if (!a.obj.visible) continue;
       a.obj.updateMatrixWorld(true); _inv.copy(a.obj.matrixWorld).invert(); _r.copy(wray).applyMatrix4(_inv);
       const cand = [];
-      a.pv.parts.forEach((p, i) => { if (!partLook(a, id, i)) return; _b.min.fromArray(p.box.min).subScalar(1e-3); _b.max.fromArray(p.box.max).addScalar(1e-3); const q = _r.intersectBox(_b, _t); if (q) cand.push([_r.origin.distanceTo(q), i]); });
+      a.pv.parts.forEach((p, i) => { if (!partLook(a, id, i)) return; _b.min.fromArray(a.boxes[i].min).subScalar(1e-3); _b.max.fromArray(a.boxes[i].max).addScalar(1e-3); const q = _r.intersectBox(_b, _t); if (q) cand.push([_r.origin.distanceTo(q), i]); });
       cand.sort((x, y) => x[0] - y[0]);
-      const P = a.pv.pos, I = a.pv.idx;
+      const P = a.pos, I = a.pv.idx;
       let hit = null;
       for (const [d0, i] of cand) {
         if (hit && d0 > hit.d) break;
@@ -268,7 +304,7 @@ export function createView(el, cb) {
     return [...asms].map(([id, a]) => {
       const fc = a.fill.geometry.getAttribute('color').array;
       return { id, visible: a.obj.visible, parts: a.pv.parts.length, tris: a.pv.tris, drawCalls: 2, lineVerts: a.lines.geometry.getAttribute('position').count,
-        box: { min: a.wbox.min.toArray(), max: a.wbox.max.toArray() }, matrix: a.obj.matrix.toArray(),
+        box: { min: a.wbox.min.toArray(), max: a.wbox.max.toArray() }, matrix: a.obj.matrix.toArray(), partBoxes: a.boxes.map((b) => orientBox(b, a.orient9 || [1, 0, 0, 0, 1, 0, 0, 0, 1])),
         colors: a.pv.parts.map((p) => [...fc.subarray(p.v0 * 4, p.v0 * 4 + 4)]), hover: asmHover };
     });
   }
@@ -308,6 +344,13 @@ export function createView(el, cb) {
   }
   controls.addEventListener('change', () => { if (cb.onCamera) emitCamera(); });
 
+  // Navigation tool: what a one-pointer drag does (orbit, pan or zoom). Wheel and two fingers always work.
+  let navMode = 'orbit';
+  function setNav(mode) {
+    navMode = ['orbit', 'pan', 'zoom'].includes(mode) ? mode : 'orbit';
+    controls.mouseButtons.LEFT = { orbit: THREE.MOUSE.ROTATE, pan: THREE.MOUSE.PAN, zoom: THREE.MOUSE.DOLLY }[navMode];
+    controls.touches.ONE = navMode === 'pan' ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+  }
   function setOrtho(on) {
     const next = on ? ortho : persp;
     if (next === cam) return;
@@ -327,7 +370,9 @@ export function createView(el, cb) {
     else if (axis === 'y') { secPlane.rotation.set(Math.PI / 2, 0, 0); secPlane.position.set(c.x, offset, c.z); secPlane.scale.set(s.x * pad, s.z * pad, 1); }
     else { secPlane.position.set(c.x, c.y, offset); secPlane.scale.set(s.x * pad, s.y * pad, 1); }
   }
+  let secState = null;
   function setSection(axis, offset) {
+    secState = axis != null ? { axis, offset } : null;
     clipOn = axis != null;
     secPlane.visible = clipOn;
     if (clipOn) { placeSecPlane(axis, offset); }
@@ -347,28 +392,52 @@ export function createView(el, cb) {
   // ── picking (ignored while the gizmo is being used)
   const ray = new THREE.Raycaster();
   let down = null;
-  let press = 0;
+  let press = 0, hoverXY = null, hoverRaf = 0;
+  const OPEN_TOL = 0.75; // mm of slack around an opening box when a click is tested against it
+  function openingAt(r, hitDist) {
+    let best = null; const tmp = new THREE.Vector3();
+    for (const o of cb.getOpenings() || []) {
+      const bx = o.box, q = r.intersectBox(new THREE.Box3(new THREE.Vector3(bx[0] - OPEN_TOL, bx[2] - OPEN_TOL, bx[4] - OPEN_TOL), new THREE.Vector3(bx[1] + OPEN_TOL, bx[3] + OPEN_TOL, bx[5] + OPEN_TOL)), tmp);
+      if (!q) continue;
+      const d = q.distanceTo(r.origin); if (d > hitDist + 0.3 || (best && d >= best.d)) continue;
+      best = { name: o.name, d, point: q.toArray() };
+    }
+    return best;
+  }
   function hitAt(x, y, shift, withAsm = false) {
     const r = renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, cam);
     const hits = ray.intersectObjects(pickables, false).filter((h) => !clipOn || clip.distanceToPoint(h.point) <= 0);
-    const body = hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    let body = hits.length ? { point: hits[0].point.toArray(), normal: hits[0].face.normal.toArray(), body: hits[0].object.userData.body, shift: !!shift } : null;
+    let dist = hits.length ? hits[0].distance : Infinity;
+    // a connector opening of the case (cb.getOpenings: [{ name, box }]): a ray that enters its box before it reaches the shell goes through the hole,
+    // so the click is on that opening (and the connector behind it), not on the wall or the far side of the case
+    const op = withAsm && cb.getOpenings ? openingAt(ray.ray, dist) : null;
+    if (op) { body = { ...(body || { point: op.point, normal: null, body: null, shift: !!shift }), opening: op.name }; dist = op.d; }
     if (!withAsm || !asms.size) return body;
     const a = asmRay(ray.ray);
     if (a && clipOn && clip.distanceToPoint(new THREE.Vector3(...a.point)) > 0) return body;
-    return a && (!body || a.distance < hits[0].distance) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
+    return a && (!body || a.distance < dist) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
     down = gizmo.axis ? null : [e.clientX, e.clientY, performance.now()];
     clearTimeout(press);
     // long-press (touch / pen) opens the same context menu as a right-click
-    if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1]), d[0], d[1]); } }, 520);
+    if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1], false, true), d[0], d[1]); } }, 520);
   });
-  renderer.domElement.addEventListener('pointermove', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press); });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press);
+    // hover (a mouse only: a finger has no hover, it taps): one pick per animation frame, never while a button is held or the gizmo is used
+    if (cb.onHover && e.pointerType === 'mouse' && !e.buttons && !gizmo.dragging) {
+      hoverXY = [e.clientX, e.clientY, e.shiftKey];
+      if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const h = hoverXY; if (h) cb.onHover(hitAt(h[0], h[1], false, true), h[0], h[1], overlayGroup.children.length ? probe(h[0], h[1]) : null); });
+    }
+  });
+  renderer.domElement.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
   renderer.domElement.addEventListener('contextmenu', (e) => {
     e.preventDefault(); clearTimeout(press); down = null;
-    if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY), e.clientX, e.clientY);
+    if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY, false, true), e.clientX, e.clientY);
   });
   renderer.domElement.addEventListener('pointerup', (e) => {
     clearTimeout(press);
@@ -376,10 +445,81 @@ export function createView(el, cb) {
     if (!down || gizmo.dragging || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || performance.now() - down[2] > 450) { down = null; return; }
     down = null;
     // a tap on an overlay point reads its value (probe) instead of selecting what is behind it
-    if (overlayGroup.children.length && cb.onProbe) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
-    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true));
+    if (overlayGroup.children.length && cb.onProbe && !(cb.isPicking && cb.isPicking()) && !(cb.tapMeasures && cb.tapMeasures())) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
+    if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true), { probe: overlayGroup.children.length ? probe(e.clientX, e.clientY) : null, x: e.clientX, y: e.clientY, shift: e.shiftKey });
   });
 
+  function setKeepBoxes(list) {
+    clear(keepGroup);
+    for (const { box: b, kind } of list) {
+      const g = new THREE.BoxGeometry(b[1] - b[0], b[3] - b[2], b[5] - b[4]), e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: kind === 'draft' ? 0x35e0ff : 0x8ff0c4, depthTest: false }));
+      e.position.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2); e.renderOrder = 9; keepGroup.add(e);
+      if (kind === 'draft') { const f = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x35e0ff, transparent: true, opacity: 0.14, depthWrite: false, depthTest: false })); f.position.copy(e.position); f.renderOrder = 8; keepGroup.add(f); } else g.dispose();
+    }
+  }
+
+  // ── placement ghost (src/tools.js): translucent solids in the feature's own frame. g = { at, euler, spin, tone: 'cut'|'add'|'bad', parts: [...] }.
+  //   euler is the kernel's X, Y, Z rotation in degrees (the DIR_ROT of a hole), spin turns about the local Z first.
+  //   part = { shape: 'cyl', d, d2?, z0, z1 } | { shape: 'box', w, h, z0, z1, rr? } | { shape: 'obround', L, W, z0, z1 } | { shape: 'sphere', d }
+  const GHOST = { cut: 0xff7a59, add: 0x8ff0c4, bad: 0xff4d4d };
+  function ghostGeom(p) {
+    const D = Math.PI / 180;
+    if (p.shape === 'sphere') return new THREE.SphereGeometry(Math.max(p.d, 0.01) / 2, 24, 16);
+    const z0 = p.z0 ?? 0, z1 = p.z1 ?? 1, hz = Math.max(z1 - z0, 0.01);
+    let g;
+    if (p.shape === 'cyl') { g = new THREE.CylinderGeometry(Math.max(p.d2 ?? p.d, 0.01) / 2, Math.max(p.d, 0.01) / 2, hz, 40, 1); g.rotateX(D * 90); g.scale(1, 1, 1); g.translate(0, 0, z0 + hz / 2); }
+    else if (p.shape === 'box' && !(p.rr > 0.01)) g = new THREE.BoxGeometry(Math.max(p.w, 0.01), Math.max(p.h, 0.01), hz).translate(0, 0, z0 + hz / 2);
+    else {
+      const sh = new THREE.Shape();
+      if (p.shape === 'box') { const w = p.w / 2, h = p.h / 2, r = Math.min(p.rr, w, h); sh.moveTo(-w + r, -h); sh.lineTo(w - r, -h); sh.absarc(w - r, -h + r, r, -Math.PI / 2, 0); sh.lineTo(w, h - r); sh.absarc(w - r, h - r, r, 0, Math.PI / 2); sh.lineTo(-w + r, h); sh.absarc(-w + r, h - r, r, Math.PI / 2, Math.PI); sh.lineTo(-w, -h + r); sh.absarc(-w + r, -h + r, r, Math.PI, 1.5 * Math.PI); }
+      else { const r = Math.max(p.W, 0.01) / 2, k = Math.max(p.L / 2 - r, 0); sh.absarc(k, 0, r, -Math.PI / 2, Math.PI / 2, false); sh.absarc(-k, 0, r, Math.PI / 2, 1.5 * Math.PI, false); }
+      g = new THREE.ExtrudeGeometry(sh, { depth: hz, bevelEnabled: false, curveSegments: 20 }); g.translate(0, 0, z0);
+    }
+    return g;
+  }
+  function setGhost(g) {
+    clear(ghostGroup); if (!g) return;
+    const col = GHOST[g.tone] || GHOST.add, root = new THREE.Group();
+    root.position.fromArray(g.at);
+    const e = g.euler || [0, 0, 0], D = Math.PI / 180;
+    root.quaternion.setFromEuler(new THREE.Euler(e[0] * D, e[1] * D, e[2] * D, 'ZYX')).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (g.spin || 0) * D));
+    for (const p of g.parts) {
+      const geo = ghostGeom(p);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.4, depthWrite: false, depthTest: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: THREE.DoubleSide }));
+      m.renderOrder = 11; m.position.fromArray(p.off || [0, 0, 0]);
+      const ed = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.95, depthTest: false }));
+      ed.renderOrder = 12; ed.position.copy(m.position);
+      root.add(m, ed);
+    }
+    ghostGroup.add(root);
+    ghostGroup.userData.parts = g.parts.length;
+  }
+  /** The point where the pointer's ray meets the ground plane (z = 0), or null (parallel or behind the camera). */
+  function groundAt(x, y) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), cam);
+    const o = ray.ray.origin, d = ray.ray.direction; if (Math.abs(d.z) < 1e-6) return null;
+    const t = -o.z / d.z; return t > 0 ? [o.x + d.x * t, o.y + d.y * t, 0] : null;
+  }
+  const setCursor = (c) => { renderer.domElement.style.cursor = c || ''; };
+  /** Highlight what Measure mode points at: `tris` (Float32Array of triangle corners) as a tinted face, `box` {min,max} as a thin outline. null clears. */
+  function setHighlight(hl) {
+    clear(hoverGroup); if (!hl) return;
+    if (hl.tris && hl.tris.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(hl.tris, 3));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: hl.color || 0xffe066, transparent: true, opacity: hl.opacity ?? 0.5, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }));
+      m.renderOrder = 8; hoverGroup.add(m);
+    }
+    if (hl.box) {
+      const b = hl.box, g = new THREE.BoxGeometry(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]), e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.8, depthTest: false }));
+      e.position.set((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2); e.renderOrder = 9; hoverGroup.add(e); g.dispose();
+    }
+  }
+  /** The camera's screen axes in model space (right, up) and the section plane, for "as drawn" sizes. */
+  function camBasis() {
+    cam.updateMatrixWorld(true); const m = cam.matrixWorld.elements;
+    return { right: [m[0], m[1], m[2]], up: [m[4], m[5], m[6]], ortho: cam === ortho, section: secState ? { ...secState } : null };
+  }
   function setMarks(points) {
     clear(markGroup);
     const s = Math.max(bounds.getSize(new THREE.Vector3()).length() / 120, 0.4);
@@ -457,11 +597,13 @@ export function createView(el, cb) {
 
   let inset = 0; // px of the canvas covered at the bottom (the open sheet on a phone)
   function setInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== inset) { inset = px; resize(); } }
+  let insetL = 0; // px of the canvas covered at the left (the panel on a tablet): centre the model in the free part
+  function setSideInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== insetL) { insetL = px; resize(); } }
   function resize() {
     const w = el.clientWidth || 1, h = el.clientHeight || 1;
     renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
     persp.aspect = w / h;
-    if (inset > 0) persp.setViewOffset(w, h, 0, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
+    if (inset > 0 || insetL > 0) persp.setViewOffset(w, h, -insetL / 2, inset / 2, w, h); else persp.clearViewOffset(); // a phone sheet covers the bottom: centre the model in what is left
     persp.updateProjectionMatrix();
     const rad = (ortho.userData?.r || 60) * 1.6;
     ortho.left = -rad * (w / h); ortho.right = rad * (w / h); ortho.top = rad; ortho.bottom = -rad; ortho.updateProjectionMatrix();
@@ -478,6 +620,45 @@ export function createView(el, cb) {
   const onFrame = (fn) => { frameCbs.add(fn); return () => frameCbs.delete(fn); };
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
 
+
+  /**
+   * Off-screen renders from the same scene, lights and materials as the live view (reports, the design loop's pictures). specs: [{ view: 'iso'|'top'|..., section?: { axis, frac } }].
+   * opts: { width, height, type, quality, theme: 'light'|'dark', ghost: 'case' (only the original case of an imported board, faint) | 'none', grid }. Returns data URLs.
+   * The live camera, theme, section and ghost state are put back afterwards.
+   */
+  function capture(specs, o = {}) {
+    const w = o.width || 640, hh = o.height || 480, out = [];
+    const prev = { p: persp.position.clone(), q: persp.quaternion.clone(), t: controls.target.clone(), cam, sec: secState, theme: theme === THEMES.light ? 'light' : 'dark', ratio: renderer.getPixelRatio(), vis: [...asms].map(([id, a]) => [id, a.obj.visible]), gz: gHelper.visible, grid: grid.visible, vol: volGroup.visible, mark: markGroup.visible };
+    const dist0 = persp.position.distanceTo(controls.target);
+    try {
+      if (o.theme && o.theme !== prev.theme) setTheme(o.theme);
+      if (o.ghost) {
+        capCaseOnly = o.ghost === 'case';
+        for (const [id, a] of asms) { const hasCase = (a.st.tags || []).includes('case'); a.obj.visible = o.ghost === 'case' && hasCase && !!(a.st); paintAll(a, id); }
+      }
+      gHelper.visible = false; grid.visible = !!o.grid; volGroup.visible = false; markGroup.visible = false; hoverGroup.visible = false;
+      renderer.setPixelRatio(1); renderer.setSize(w, hh, false);
+      cam = persp; persp.aspect = w / hh; persp.clearViewOffset(); persp.updateProjectionMatrix();
+      const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3()), r = Math.max(s.length() / 2, 10) * 1.12;
+      const vf = (persp.fov * Math.PI) / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * persp.aspect), dist = r / Math.sin(Math.min(vf, hf) / 2);
+      for (const sp of specs) {
+        const sec = sp.section;
+        if (sec) { const k = { x: 0, y: 1, z: 2 }[sec.axis]; setSection(sec.axis, bounds.min.getComponent(k) + (sec.frac ?? 0.5) * s.getComponent(k)); } else setSection(null);
+        const d = new THREE.Vector3(...(VIEW_DIRS[sp.view] || VIEW_DIRS.iso)).normalize();
+        persp.up.set(0, 0, 1); persp.position.copy(c).addScaledVector(d, dist); persp.lookAt(c); persp.updateMatrixWorld(); fogFor(dist);
+        secPlane.visible = false; renderer.render(scene, persp); out.push(renderer.domElement.toDataURL(o.type || 'image/png', o.quality ?? 0.8));
+      }
+    } finally {
+      capCaseOnly = false; gHelper.visible = prev.gz; grid.visible = prev.grid; volGroup.visible = prev.vol; markGroup.visible = prev.mark; hoverGroup.visible = true;
+      if (prev.sec) setSection(prev.sec.axis, prev.sec.offset); else setSection(null);
+      if (o.theme && o.theme !== prev.theme) setTheme(prev.theme);
+      for (const [id, a] of asms) { const v = prev.vis.find((x) => x[0] === id); if (v) a.obj.visible = v[1]; paintAll(a, id); }
+      renderer.setPixelRatio(prev.ratio); cam = prev.cam; persp.position.copy(prev.p); persp.quaternion.copy(prev.q); controls.target.copy(prev.t);
+      resize(); fogFor(dist0); controls.update();
+    }
+    return out;
+  }
+
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setAssemblies, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setOrtho, setSection, setEdges, setMarks, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

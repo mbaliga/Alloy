@@ -7,6 +7,8 @@
 //
 // createLocalClient(session) gives the same interface in-process (Node tests, headless runs).
 
+import { NEEDS_FILE, isFetchFailure } from '../offline-msg.js';
+
 const TRAP = /memory access|unreachable|out of memory|abort|table index/i;
 
 function wrap(raw, api) {
@@ -35,7 +37,8 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
       pending.delete(id);
       ok ? p.res(result) : p.rej(new Error(error));
     };
-    worker.onerror = (ev) => { set('error', ev.message); fail(new Error('OCCT worker failed: ' + (ev.message || 'load error'))); worker = null; ready = null; };
+    // a worker script that cannot be fetched fires an error with no message: say that a file is missing, not "load error"
+    worker.onerror = (ev) => { const gone = !ev.message || isFetchFailure(ev.message); set('error', gone ? NEEDS_FILE : ev.message); fail(new Error(gone ? NEEDS_FILE : 'OCCT worker failed: ' + ev.message)); worker = null; ready = null; };
   }
   function call(type, payload, transfer = []) {
     spawn();
@@ -44,7 +47,7 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
   const api = {
     get state() { return state; },
     /** Start loading the kernel without building anything. */
-    ready() { if (!ready) { ready = call('init', {}).then(() => { set('ready'); }, (e) => { ready = null; set('error', e.message); throw e; }); } return ready; },
+    ready() { if (!ready) { ready = call('init', {}).then(() => { set('ready'); }, (e) => { ready = null; const m = isFetchFailure(e) ? NEEDS_FILE : e.message; set('error', m); throw m === e.message ? e : new Error(m); }); } return ready; },
     async build(project, opts) {
       await api.ready();
       set('building');

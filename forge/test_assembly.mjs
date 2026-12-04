@@ -259,3 +259,15 @@ test('case: a board inside a two-part case is recognised, not mistaken for the b
   const block = { ...a, orient: guessOrient(a), parts: [a.parts[0], { ...a.parts[5], vol: 70 * 46 * 13 }] };
   assert.deepEqual(guessTags(block).tags, ['board', 'component']);
 });
+
+test('design: a file with no power information gets an ASSUMED 1 W on the board (never 0 W, which would show a clean 25 °C pass); it is logged, flagged, gets vents, and a stated power replaces it', () => {
+  const P0 = projectWith(JSON.parse(JSON.stringify(read.asset)), 'asm1');
+  const r = applyOps(P0, [{ op: 'design_enclosure' }]), c = r.project.analysis.conditions;
+  assert.deepEqual(c.heat.map((h) => [h.id, h.power_W, h.assumed === true]), [['board', 1, true]]);
+  assert.ok(r.log.some((l) => /heat: 1\.0 W on the board, ASSUMED/.test(l)), r.log.join('|'));
+  assert.equal(r.project.features.filter((f) => f.type === 'slot').length, 2, 'the assumed watts size the vents too');
+  assert.equal(r.project.ext['xyz.mdhv.thermal-estimate'].vents_source, 'auto');
+  const again = applyOps(r.project, [{ op: 'design_enclosure' }]).project; assert.equal(again.analysis.conditions.heat.length, 1, 'asking again does not stack the assumption');
+  const told = applyOps(r.project, [{ op: 'design_enclosure', power_W: 2.5 }]).project.analysis.conditions.heat; assert.deepEqual(told.map((h) => [h.power_W, h.assumed]), [[2.5, undefined]]);
+  const none = applyOps(P0, [{ op: 'design_enclosure', power_W: 0 }]).project.analysis.conditions.heat; assert.deepEqual(none, [], 'a person who says 0 W is not second-guessed');
+});

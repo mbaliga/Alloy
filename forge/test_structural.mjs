@@ -74,9 +74,9 @@ test('conditions: a slider is a mount kind (validated, reported); an unknown kin
 });
 
 test('settings: defaults, validation with a plain message, bolt preloads, and unknown values fall back', () => {
-  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'normal'); assert.equal(d.settings.print_axis, 'z'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.deepEqual(d.warnings, []);
+  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.print_axis, 'z'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.deepEqual(d.warnings, []);
   const r = core.parseSettings({ quality: 'ultra', print_axis: 'w', drop_m: -1, preset: 'recoil', preloads: [{ axis: 'z', center: [1, 2, 3], radius_mm: 4, force_N: 100 }, { axis: 'q', center: [0, 0, 0], radius_mm: 1, force_N: 1 }] });
-  assert.equal(r.settings.quality, 'normal'); assert.equal(r.settings.print_axis, 'z'); assert.equal(r.settings.drop_m, 1); assert.equal(r.settings.preset, 'recoil'); assert.equal(r.settings.preloads.length, 1);
+  assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.print_axis, 'z'); assert.equal(r.settings.drop_m, 1); assert.equal(r.settings.preset, 'recoil'); assert.equal(r.settings.preloads.length, 1);
   assert.ok(r.warnings.some((w) => /quality/.test(w)) && r.warnings.some((w) => /print_axis/.test(w)) && r.warnings.some((w) => /drop_m/.test(w)) && r.warnings.some((w) => /bolt preload was ignored/.test(w)));
   assert.equal(core.presetAccel({ preset: 'none' }), null); assert.ok(Math.abs(core.presetAccel({ preset: 'drop', drop_m: 1, drop_stop_mm: 2 }).a / G - 500) < 1e-9); assert.equal(core.presetAccel({ preset: 'recoil', preset_g: 300 }).a, 300 * G);
 });
@@ -282,4 +282,45 @@ test('harness: a declared divergence on a non-compare case is DIVERGES, not a pa
   const undeclared = JSON.parse(JSON.stringify(small)); delete undeclared.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer').expectedDivergence;
   assert.equal((await runValidation({ caseFiles: [{ name: 'structural.json', data: undeclared }], wasm })).pass, false, 'without the declaration the same miss fails the run');
   const bad = JSON.parse(JSON.stringify(small)); bad.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer').expectedDivergence = 'x'; assert.ok(lintCaseFile(bad).some((p) => /expectedDivergence is a sentence/.test(p)));
+});
+
+// ───────── the board as a weight, and the resolution that fits a CPU (the starter enclosure, real OCCT build)
+import { starterEnclosure, inputOf as occtInput } from './tools/analysis-fixture.mjs';
+test('strength: the board and its parts press on the case as a weight under the drop (9 g at 500 g), spread on the floor under them; without a board there is no such load', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P);
+  const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu' });
+  const m = core.buildModel(input, settings, { backendKind: 'cpu', device: 'laptop' });
+  assert.ok(m.boardLoad.kg > 0.005 && m.boardLoad.kg < 0.02, `${m.boardLoad.kg} kg`);
+  const bw = m.loads.find((l) => /^board weight/.test(l.label)); assert.ok(bw, m.loads.map((l) => l.label).join('|'));
+  const a = 500 * G; assert.ok(Math.abs(Math.hypot(...bw.total_N) - m.boardLoad.kg * a) / (m.boardLoad.kg * a) < 1e-9, 'm a'); assert.ok(bw.total_N[1] < 0 && Math.abs(bw.total_N[0]) < 1e-9, 'toward -y, the drop direction'); assert.ok(bw.faces >= 10);
+  const body = m.loads.find((l) => l.kind === 'body'); assert.ok(body.total_N[1] < 0);
+  assert.match(m.warnings.join(' ') + (m.boardNote || []).join(' '), /^(?!.*no mass here)/s);
+  const bare = { ...input, setup: { ...input.setup, pcb: { components: [] } } };
+  const m2 = core.buildModel(bare, settings, { backendKind: 'cpu', device: 'laptop' }); assert.equal(m2.boardLoad, null); assert.ok(!m2.loads.some((l) => /board weight/.test(l.label)));
+});
+
+test('strength: the resolution is automatic: the small grid without WebGPU, said in the result; an explicit one is kept', async () => {
+  assert.equal(core.parseSettings({}).settings.quality, 'auto');
+  const P = block({ size: [20, 10, 10], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] }], ext: {} });
+  const r = await core.runStructural(inputOf(P), { progress() {}, signal: { aborted: false } });
+  assert.ok(r.warnings.some((w) => /Resolution is automatic: draft \(no WebGPU here/.test(w)), r.warnings.slice(0, 3).join('|'));
+  assert.match(r.warnings.join(' '), /budget 26,000 for draft on the CPU/);
+  const P2 = block({ size: [20, 10, 10], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] }], ext: { quality: 'normal' } });
+  assert.ok(!(await core.runStructural(inputOf(P2), { progress() {}, signal: { aborted: false } })).warnings.some((w) => /Resolution is automatic/.test(w)));
+});
+
+test('strength: a board with mass_g is applied once, as a lumped mass (not also as an estimated board weight); a board without it keeps its estimated weight', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P);
+  const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu' });
+  const comps = input.setup.pcb.components, board = comps.find((c) => c.role === 'board');
+  const run = (cs) => core.buildModel({ ...input, setup: { ...input.setup, pcb: { ...input.setup.pcb, components: cs } } }, settings, { backendKind: 'cpu', device: 'laptop' });
+  const m0 = run(comps.map((c) => { const { mass_g, ...r } = c; return r; })); // no mass_g anywhere: the estimate carries everything
+  assert.ok(m0.boardLoad && m0.boardLoad.boardEstimated && m0.lumpedParts.length === 0);
+  const m1 = run(comps.map((c) => (c === board ? { ...c, mass_g: 5 } : (({ mass_g, ...r }) => r)(c)))); // the board carries its own mass
+  assert.equal(m1.boardLoad.boardEstimated, false, 'the board is not estimated again');
+  assert.ok(m1.lumpedParts.some((p) => p.name === board.name && p.mass_g === 5));
+  const boardKg = m0.boardLoad.kg - m1.boardLoad.kg; assert.ok(boardKg > 0, 'the board volume left the estimate');
+  const all = comps.map((c) => ({ ...c, mass_g: 1 })); const m2 = run(all); // every part carries mass_g: nothing is estimated
+  assert.equal(m2.boardLoad, null); assert.ok(!m2.loads.some((l) => /board weight/.test(l.label)));
+  assert.ok(m2.lumpedParts.length > 0);
 });

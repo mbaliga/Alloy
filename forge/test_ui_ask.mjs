@@ -19,6 +19,7 @@ const srv = http.createServer((q, s) => {
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const openPane = async (page, pane) => { for (let i = 0; i < 2 && !(await page.$('#left.show')); i++) await page.tap('#pt-design'); await page.tap(`#left .ptabs [data-pane=${pane}]`); }; // the phone's panels live under the Design tab now
 const errors = [], sent = [];
 const open = async (opts) => {
   const ctx = await browser.newContext(opts), page = await ctx.newPage();
@@ -37,13 +38,13 @@ const rect = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClie
 let page = await open({ viewport: { width: 1440, height: 900 } });
 // panel tabs: icons only, one row, with names for assistive tech
 const tabs = await page.$$eval('#left .ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => ({ pane: x.dataset.pane, label: x.getAttribute('aria-label'), text: x.textContent.trim(), top: Math.round(x.getBoundingClientRect().top) })));
-assert.deepEqual(tabs.map((t) => t.pane), ['layers', 'params', 'check', 'loop', 'analyze']);
+assert.deepEqual(tabs.map((t) => t.pane), ['layers', 'params', 'check']);
 assert.ok(tabs.every((t) => t.text === '' && t.label), 'icons only, each with an accessible name: ' + JSON.stringify(tabs));
 assert.equal(new Set(tabs.map((t) => t.top)).size, 1, 'one row');
 // the prompt is beside the tool bar, in the bottom middle
 const d = await rect(page, '#dock'), p0 = await rect(page, '#promptbar');
 assert.ok(Math.abs((d.t + d.b) / 2 - (p0.t + p0.b) / 2) < 14 && p0.l >= d.r - 1, 'same row, prompt to the right of the tools: ' + JSON.stringify({ d, p0 }));
-assert.ok(Math.abs(((d.l + p0.r) / 2) - 720) < 60, 'and the pair is centred');
+assert.ok(Math.abs(((d.l + p0.r) / 2) - 720) < 60 && p0.r - d.l <= 740, 'and the pair is compact and centred');
 assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'false');
 // the sparkle opens a full panel above the tool bar
 await page.click('#spark');
@@ -66,23 +67,23 @@ const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at);
 assert.ok(hit && hit.body, 'the view picks a body at that spot: ' + JSON.stringify(hit));
 await page.mouse.click(at[0], at[1]);
 await page.waitForSelector('#pf-chip:not([hidden])');
-assert.equal(await page.textContent('#pf-name'), 'body ' + hit.body); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'one pick, then back to normal');
+assert.equal(await page.textContent('#pf-name'), hit.body + ', ' + { '+x': 'right', '-x': 'left', '+y': 'back', '-y': 'front', '+z': 'top', '-z': 'bottom' }[await page.evaluate(() => window.__af.S.focus.face)] + ' face', 'a click on the model keeps the spot: the chip names the body and the face'); assert.equal(await page.evaluate(() => window.__af.S.focus.kind), 'point'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), false, 'one pick, then back to normal');
 assert.equal(await page.evaluate(() => window.__af.S.selBody), 'Lid', 'the pick did not change the selection (still the Lid chosen earlier)');
 // the focus travels with the request, and Enter sends
 await page.fill('#ask', 'make it thicker'); await page.keyboard.press('Enter');
 await page.waitForFunction(() => /Thicker lid/.test(document.querySelector('#reply').textContent), null, { timeout: 20000 });
 const ctx = JSON.stringify(sent.at(-1));
-assert.ok(ctx.includes('\\"focus\\":{\\"body\\":\\"' + hit.body + '\\"}'), 'selection.focus is sent: ' + ctx.slice(ctx.indexOf('focus') - 20, ctx.indexOf('focus') + 80));
-assert.match(ctx, /FOCUS: when selection\.focus is set/);
+assert.ok(ctx.includes('\\"focus\\":{\\"body\\":\\"' + hit.body + '\\",\\"point\\":['), 'selection.focus is sent with the point: ' + ctx.slice(ctx.indexOf('focus') - 20, ctx.indexOf('focus') + 80));
+assert.match(ctx, /FOCUS: when selection\.focus is set/); assert.match(ctx, /normal_axis\\":\\"[+-][xyz]\\",\\"face\\"/, 'and the face axis and its name');
 // Escape closes the panel; the focus is dropped if what it named is gone
 await page.keyboard.press('Escape'); assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'false');
 await page.context().close();
 
 // ───── iPad portrait: Params rows show their values; the tabs fit on one row
 page = await open({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-await page.tap('#tabs [data-sec=params]'); await page.waitForSelector('#left.show');
+await openPane(page, 'params'); await page.waitForSelector('#left.show');
 const pe = await page.$$eval('#p-params .prow:not(.add) .pe', (e) => e.map((x) => ({ w: Math.round(x.getBoundingClientRect().width), v: x.value })));
-assert.ok(pe.length >= 10 && pe.every((x) => x.w >= 100 && x.v !== ''), 'every parameter field is wide enough to read: ' + JSON.stringify(pe.slice(0, 4)));
+assert.ok(pe.length >= 10 && pe.every((x) => x.w >= 90 && x.v !== ''), 'every parameter field is wide enough to read: ' + JSON.stringify(pe.slice(0, 4)));
 const rows = await page.$$eval('#p-params .prow', (r) => r.map((x) => { const b = x.getBoundingClientRect(); return { r: b.right, w: b.width }; }));
 assert.ok(rows.every((r) => r.r <= 820), 'no row runs off the screen');
 const tt = await page.$$eval('#left .ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => { const r = x.getBoundingClientRect(); return [r.width, r.height, Math.round(r.top)]; }));

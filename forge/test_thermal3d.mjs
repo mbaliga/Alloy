@@ -69,9 +69,9 @@ test('manifest: an extension (it asks for compute.gpu), valid, with settings and
 });
 
 test('settings: defaults, validation with a plain message, fixed-temperature faces, and unknown values fall back', () => {
-  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'normal'); assert.equal(d.settings.mode, 'steady'); assert.deepEqual(d.warnings, []);
+  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.mode, 'steady'); assert.deepEqual(d.warnings, []);
   const r = core.parseSettings({ quality: 'ultra', mode: 'transient', t_end_s: -3, backend: 'gpu', fixed: [{ face: '+x', T_C: 80, body: 'A' }, { face: 'up', T_C: 80 }, { face: '-x', T_K: 5 }], initial_C: 'hot' });
-  assert.equal(r.settings.quality, 'normal'); assert.equal(r.settings.mode, 'transient'); assert.equal(r.settings.t_end_s, 600); assert.equal(r.settings.backend, 'gpu');
+  assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.mode, 'transient'); assert.equal(r.settings.t_end_s, 600); assert.equal(r.settings.backend, 'gpu');
   assert.equal(r.settings.fixed.length, 1); assert.equal(r.settings.fixed[0].T, 80 + K); assert.equal(r.settings.initial_C, null);
   assert.ok(r.warnings.some((w) => /quality/.test(w)) && r.warnings.some((w) => /t_end_s/.test(w)) && r.warnings.some((w) => /fixed-temperature entry was ignored/.test(w)) && r.warnings.some((w) => /initial_C/.test(w)));
 });

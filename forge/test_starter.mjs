@@ -18,7 +18,7 @@ test('the starter is the Pi Zero 2 W built in code: 6 solids, 65 x 30 mm board, 
   const P = starterProject('a1'), a = P.assets.a1;
   assert.equal(a.parts.filter((p) => p.tag === 'board').length, 1); assert.ok(a.parts.filter((p) => p.tag === 'component').length >= 4);
   assert.equal(P.features.length, 0, 'no enclosure yet: that is what the first prompt is for');
-  assert.ok(STARTER.note.includes('assumption'));
+  assert.ok(STARTER.note.includes('assumed'));
 });
 
 test('one prompt, no model: "compact, honeycomb pattern" becomes a design_enclosure op with the words it understood', () => {
@@ -101,10 +101,12 @@ test('the enclosure has openings for the connectors: one through the wall per pa
   const again = applyOps(r.project, [{ op: 'design_enclosure', asset: 'a1', style: 'cell' }], { actor: 'user' }).project; assert.equal(again.pcb.cutouts.length, 3);
 });
 
-test('wall and clearance: a thin request is raised to what the rear cap and the wall check need, and the enclosure\'s own values are kept on the next design', () => {
+test('wall and clearance: the person\'s clearance is kept (the cap is sized from wall + clearance, not the clearance raised), a wall under 1.2 mm is raised to the printable floor, and the enclosure\'s own values are kept on the next design', () => {
   const thin = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', wall: 1.2, clearance: 0.2 }], { actor: 'user' });
-  const f = thin.project.features.find((x) => x.type === 'enclosure'); assert.ok(+f.wall + +f.clearance >= 1.6, `${f.wall} + ${f.clearance}`); assert.match(thin.log.join(' '), /clearance raised/);
+  const f = thin.project.features.find((x) => x.type === 'enclosure'); assert.equal(+f.wall, 1.2); assert.equal(+f.clearance, 0.2); assert.doesNotMatch(thin.log.join(' '), /clearance raised/);
+  assert.ok(f.spec.cap.thickness <= +f.wall + +f.clearance + 1e-9 && f.spec.cap.plugDepth <= f.spec.cap.thickness, 'the cap never reaches past wall + clearance behind the board: ' + JSON.stringify(f.spec.cap));
   const floor = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', wall: 0.8 }], { actor: 'user' }); assert.equal(+floor.project.features.find((x) => x.type === 'enclosure').wall, 1.2); assert.match(floor.log.join(' '), /wall raised to 1.2/);
+  const zero = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', wall: 1.2, clearance: 0 }], { actor: 'user' }).project.features.find((x) => x.type === 'enclosure'); assert.equal(+zero.clearance, 0, 'an explicit 0 mm clearance is not raised');
   const kept = applyOps(thin.project, [{ op: 'design_enclosure', asset: 'a1', style: 'bullet' }], { actor: 'user' }).project.features.find((x) => x.type === 'enclosure'); assert.equal(kept.wall, f.wall); assert.equal(kept.clearance, f.clearance);
   assert.equal(localPlan('very thin walls, 0.5 mm wall', starterProject('a1')).ops[0].wall, 1.2);
 });

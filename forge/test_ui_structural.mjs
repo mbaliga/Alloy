@@ -26,6 +26,7 @@ const url = `http://localhost:${srv.address().port}/`;
 const STR = 'xyz.mdhv.structural';
 const FLAGS = ['--no-sandbox', '--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-features=Vulkan', '--ignore-gpu-blocklist'];
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: FLAGS });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const errors = [], nets = [];
 const newPage = async (ctx) => {
   const page = await ctx.newPage();
@@ -76,7 +77,7 @@ assert.deepEqual(await page.$$eval('#p-analyze select[aria-label="Mount kind"] o
 const bodies = await page.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
 assert.ok(bodies.length >= 2, 'the starter design has two bodies: ' + bodies);
 const setSettings = (settings) => page.evaluate(({ id, settings }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: settings }], { actor: 'user' }).project); }, { id: STR, settings });
-const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.querySelector('span').textContent, e.textContent.slice(e.querySelector('span').textContent.length)]))).map(([k, v]) => [k, v.trim()]));
+const facts = async () => Object.fromEntries((await page.$$eval('#an-result .facts > div', (els) => els.map((e) => [e.dataset.metric, `${e.dataset.value} ${e.dataset.unit}`]))).map(([k, v]) => [k, v.trim()])); // keyed by the metric id and the full value: the label on screen is plain words (src/labels.js)
 const num = (s) => parseFloat(s);
 async function runOnce() { await page.click('#an-run'); await page.waitForFunction(() => document.querySelector('#an-result') || document.querySelector('#an-error'), null, { timeout: 240000 }); assert.equal(await page.$('#an-error'), null, 'no error: ' + (await page.textContent('#an-error').catch(() => ''))); return facts(); }
 await setSettings({ h_mm: 2.5, backend: 'cpu' }); await page.waitForSelector('#an-run');
@@ -138,7 +139,7 @@ const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, h
 const pp = await newPage(pctx);
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="structural.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${STR}"].on`); await pp.click('#extclose');
-await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${STR}/structural`);
+await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${STR}/structural`);
 const pbodies = await pp.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));
 await pp.evaluate(({ id, bodies }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu', h_mm: 3 } },
   ...bodies.map((b, i) => ({ op: 'set_condition', list: 'mounts', item: { id: 'm' + i, kind: 'fixed', body: b, face: '-z' } })), { op: 'set_condition', list: 'loads', item: { id: 'l1', kind: 'acceleration', accel_ms2: 4903.3, direction: '+y' } }], { actor: 'user' }).project); }, { id: STR, bodies: pbodies });

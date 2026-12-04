@@ -1,6 +1,7 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
 import { bytesToB64 } from './kernel.js';
 import { readAssembly, previewCache, STEP_OPTS } from './assembly.js';
+import { NEEDS_FILE, friendly } from './offline-msg.js';
 
 export function toSTL(bodies) {
   let n = 0;
@@ -237,8 +238,8 @@ function loadOcct(base = '') {
   occtPromise = new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = base + 'occt-import-js.js';
-    s.onload = () => window.occtimportjs({ locateFile: (p) => base + p }).then(res, rej);
-    s.onerror = () => { occtPromise = null; rej(new Error('Could not load the STEP reader (occt-import-js.js). Serve the app over http(s) with its wasm files next to index.html.')); };
+    s.onload = () => window.occtimportjs({ locateFile: (p) => base + p }).then(res, (e) => { occtPromise = null; rej(new Error(friendly(e))); });
+    s.onerror = () => { occtPromise = null; rej(new Error(location.protocol === 'file:' ? 'Could not load the STEP reader (occt-import-js.js). Serve the app over http(s) with its wasm files next to index.html.' : NEEDS_FILE)); };
     document.head.appendChild(s);
   });
   return occtPromise;

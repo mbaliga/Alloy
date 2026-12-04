@@ -33,14 +33,14 @@ async function open(viewport, mobile) {
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
   await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
-  await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
+  if (!(await page.isVisible('#gear'))) await page.click('#sb-more'); /* phone: the gear is in the status-bar sheet */ await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
   await page.click('button[data-sample="modal.alloyext"]'); await page.waitForSelector('#extconsent[open]');
   assert.match(await page.textContent('#extc-body'), /GPU|WebGPU/i, 'the consent shows the GPU permission'); await page.click('#extc-ok');
   await page.waitForSelector(`.xpkg[data-ext="${MOD}"].on`); await page.click('#extclose');
   return { ctx, page };
 }
 const openAnalyze = async (page, mobile) => {
-  try { if (mobile) await page.click('#n-more', { timeout: 10000 }); await page.click(mobile ? '#n-an' : '#t-an', { timeout: 10000 }); await page.waitForSelector('#an-run'); }
+  try { await page.click('#t-an', { timeout: 10000 }); /* the Analysis tab is #t-an on every viewport */ await page.waitForSelector('#an-run'); }
   catch (e) { if (process.env.MODAL_SHOT) await page.screenshot({ path: process.env.MODAL_SHOT }); throw e; }
 };
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && (() => { const l = document.querySelector('#left'); return !l || l.scrollWidth <= l.clientWidth + 1; })());
@@ -52,7 +52,7 @@ const setDuty = (page, excitation) => page.evaluate((exc) => {
   A.commit(A.applyOps(A.S.project, [{ op: 'set_duty', duty }], { actor: 'user' }).project);
 }, excitation);
 const modesOf = (page) => page.$$eval('#modes-pane [data-mode]', (els) => els.map((e) => ({ i: +e.dataset.mode, f: +e.dataset.freq, pressed: e.getAttribute('aria-pressed') })));
-const runModal = async (page) => { await page.click('#an-run'); await page.waitForSelector('#modes-pane', { timeout: 280000 }); return modesOf(page); };
+const runModal = async (page) => { await page.click('#an-run'); await page.waitForSelector('#an-cancel', { timeout: 10000 }).catch(() => {}); await page.waitForSelector('#an-run', { timeout: 280000 }); await page.waitForSelector('#modes-pane', { timeout: 280000 }); return modesOf(page); }; // the old result stays on screen while a run goes: wait for the run to end
 let hasGpu = null;
 
 async function flow(page, { phone }) {
@@ -85,11 +85,10 @@ async function flow(page, { phone }) {
   // the Layers sheet lists the mode shape fields
   if (phone) await page.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
   await page.click('#layers-btn'); await page.waitForSelector('#layersdlg[open]'); assert.match(await page.textContent('#layersbody'), /mode 1 · [\d.]+ Hz/, 'the mode shape layer is listed with its frequency'); await page.click('#layersbody [data-act=close]');
-  if (phone) { await page.click('#n-more'); await page.click('#n-an'); await page.waitForSelector('#modes-pane'); }
+  if (phone) { await page.click('#t-an'); await page.waitForSelector('#modes-pane'); }
   // GPU against CPU on the same grid (desktop only: it is the slow part)
   if (!phone && hasGpu) {
-    const fixed = await page.evaluate(() => { const r = window.__af.S.project.ext; return null; }); void fixed;
-    const h = await page.evaluate(() => { const g = [...document.querySelectorAll('#an-result .facts > div')].find((d) => /voxel size/.test(d.textContent)); return g ? parseFloat(g.querySelector('b').textContent) : 0; });
+    const h = await page.evaluate(() => { const g = [...document.querySelectorAll('#an-result .facts > div')].find((d) => /voxel/.test(d.dataset.metric || d.textContent)); return g ? parseFloat(g.dataset.value || g.querySelector('b').textContent) : 0; });
     assert.ok(h > 0, 'the voxel size is reported');
     await setSettings(page, { quality: 'draft', backend: 'cpu', modes: 4, h_mm: h });
     const cpuAgain = (await runModal(page)).map((m) => m.f); await setSettings(page, { quality: 'draft', backend: 'gpu', modes: 4, h_mm: h });
@@ -102,7 +101,7 @@ async function flow(page, { phone }) {
   }
   // a stated excitation 3 % above the first mode: a located resonance flag in the Risk list
   const f1 = Math.round(modes[0].f * 1.03); await setDuty(page, f1);
-  if (phone) { await page.click('#n-more'); await page.click('#n-an'); }
+  if (phone) { await page.click('#t-an'); }
   await runModal(page); await page.waitForSelector('#risk-pane', { timeout: 60000 });
   const rows = await page.$$eval('.rflag', (els) => els.map((e) => ({ id: e.dataset.flag, sev: e.dataset.severity }))), order = ['high', 'medium', 'low', 'info'];
   assert.deepEqual(rows.map((r) => r.sev), rows.map((r) => r.sev).slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)), 'flags are listed by severity');
@@ -126,7 +125,7 @@ async function flow(page, { phone }) {
     assert.match(await page.textContent('#pincard'), /margin/); await page.click('#pincard-close');
   }
   // Apply fix: a rib is one typed-op step; a locked body refuses it and nothing changes
-  if (phone) { await page.click('#n-more'); await page.click('#n-an'); await page.waitForSelector('#risk-pane'); }
+  if (phone) { await page.click('#t-an'); await page.waitForSelector('#risk-pane'); }
   if (!(await page.$(`.rdetail[data-flag-detail="${exc.id}"]`))) await page.click(`.rflag[data-flag="${exc.id}"]`); await page.waitForSelector(`.rdetail[data-flag-detail="${exc.id}"]`);
   const found = await page.getAttribute('.rdetail [data-apply-fix$="|rib"]', 'data-apply-fix'); assert.ok(found, 'the resonance flag offers a rib as a typed-op proposal');
   const before = await page.evaluate(() => ({ n: window.__af.S.project.features.length, u: window.__af.S.undo.length }));

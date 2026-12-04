@@ -14,6 +14,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 const srv = http.createServer((q, s) => { const f = path.join(dist, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const errors = [];
 
 async function visit(vp, touch, full) {
@@ -24,17 +25,37 @@ async function visit(vp, touch, full) {
   await page.route('**/ext-samples/**', (route) => (route.request().headers().cookie || '').includes('gate=1') ? route.continue() : route.abort('failed'));
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   const T = `${vp.width}x${vp.height}`;
+  // every text field is readable in both themes: the prompt box once took the browser's black on the dark glass
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((t) => document.body.classList.toggle('light', t === 'light'), theme);
+    const c = await page.evaluate(() => [...document.querySelectorAll('textarea, input[type=text], input:not([type])')].filter((e) => e.offsetParent).map((e) => { const m = getComputedStyle(e).color.match(/[\d.]+/g).map(Number); return [e.id || e.className || e.tagName, 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]]; }));
+    for (const [id, lum] of c) assert.ok(theme === 'dark' ? lum > 150 : lum < 100, `${T} ${theme}: the text in ${id} is readable (luma ${lum.toFixed(0)})`);
+  }
+  await page.evaluate(() => document.body.classList.remove('light'));
+  // the theme button sends a ripple through the screen: a view transition runs, a ring travels, and the theme has changed when it ends
+  const rip = await page.evaluate(async () => {
+    const seen = { vt: 0, ring: 0 }, orig = document.startViewTransition ? document.startViewTransition.bind(document) : null;
+    if (orig) document.startViewTransition = (cb) => { seen.vt++; return orig(cb); };
+    const mo = new MutationObserver(() => { if (document.querySelector('.theme-ring')) seen.ring++; }); mo.observe(document.body, { childList: true });
+    const before = window.__af.S.theme; document.querySelector('#theme').click();
+    await new Promise((r) => setTimeout(r, 1500)); mo.disconnect();
+    const after = window.__af.S.theme; document.querySelector('#theme').click(); await new Promise((r) => setTimeout(r, 1500));
+    return { ...seen, before, after, back: window.__af.S.theme, has: !!orig, left: document.querySelectorAll('.theme-ring').length };
+  });
+  assert.notEqual(rip.after, rip.before, T + ': the theme changed'); assert.equal(rip.back, rip.before, T + ': and back');
+  if (rip.has) { assert.ok(rip.vt >= 1, T + ': a view transition ran'); assert.ok(rip.ring >= 1, T + ': the ring travelled'); }
+  assert.equal(rip.left, 0, T + ': nothing is left behind');
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
-  assert.match(s0.say, /Describe the enclosure/); assert.equal(await page.getAttribute('#ask', 'placeholder'), 'Describe the enclosure you want…');
+  assert.match(s0.say, /Describe the enclosure/); assert.match(await page.getAttribute('#ask', 'placeholder'), /^Describe (the|your) enclosure/); // shortened to fit the line on a phone
   assert.equal(await page.locator('#reply .chip').count(), 3, T + ': three example prompts');
   assert.equal(await page.textContent('#pname').catch(() => '') || await page.inputValue('#pname'), 'Pi Zero enclosure');
   // one prompt, typed, no model configured
   await page.fill('#ask', 'compact enclosure with a honeycomb pattern'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true })));
   await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2, null, { timeout: 90000 });
-  const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').innerText, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
+  const s1 = await page.evaluate(() => ({ types: window.__af.S.project.features.map((f) => f.type), say: document.querySelector('#reply').textContent, heat: window.__af.S.project.analysis.conditions.heat.length, bodies: window.__af.S.result.bodies.map((b) => b.name) }));
   assert.ok(s1.types.includes('enclosure') && s1.types.filter((t) => t === 'slot').length === 2, T + ': enclosure and vents ' + s1.types); assert.match(s1.say, /no AI model was used/); assert.equal(s1.heat, 1);
   assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 3, T + ': openings for the three connectors');
   // the heat chip under the reply does something: it opens the analysis and runs it
@@ -44,7 +65,7 @@ async function visit(vp, touch, full) {
   await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
   await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
   const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
-  const board = +/BOARD TEMP\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA INSTALLED\s*\n?\s*([\d.]+)/i.exec(txt)[1];
+  const board = +/BOARD TEMPERATURE\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA NOW\s*\n?\s*([\d.]+)/i.exec(txt)[1]; // the plain names of board_temp and vent_area_installed (src/labels.js)
   assert.ok(board > 35 && board < 120, T + ': the board runs warm, ' + board + ' °C'); assert.ok(vents > 100, T + ': the vents are counted, ' + vents + ' mm²');
   if (full) {
     // the other three analyses are runnable without anything set up by hand (not run to the end here: they are slow)

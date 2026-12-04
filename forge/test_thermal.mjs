@@ -162,14 +162,14 @@ test('AI tools: set-vents stores them in the project (one undoable op), thermal-
   const s = await rig(design({ watts: 2 }));
   try {
     const tools = s.resolver.agentTools(s.box.P).map((t) => t.id); assert.deepEqual(tools.sort(), ['set-vents', 'thermal-estimate']);
-    const before = await s.resolver.callAgentTool(s.box.P, EXT, 'thermal-estimate', { target_C: 140 });
+    const before = await s.resolver.callAgentTool(s.box.P, EXT, 'thermal-estimate', { target_C: 125 });
     assert.equal(before.vent_area_installed_mm2, 0); assert.equal(before.reachable, true); assert.ok(before.vent_area_needed_mm2 > 0);
     await assert.rejects(s.resolver.callAgentTool(s.box.P, EXT, 'thermal-estimate', { target_C: 'hot' }), /target_C/);
     await assert.rejects(s.resolver.callAgentTool(s.box.P, EXT, 'set-vents', { vents: [{ area_mm2: -1, z_mm: 3 }] }), /area_mm2/);
     const set = await s.resolver.callAgentTool(s.box.P, EXT, 'set-vents', { vents: [{ area_mm2: 150, z_mm: 3 }, { area_mm2: 150, z_mm: 22 }] });
     assert.equal(set.total_area_mm2, 300); assert.equal(s.box.commits, 1);
     assert.equal(s.box.P.ext[EXT].vents.length, 2, 'saved in the document under ext[<id>]');
-    const after = await s.resolver.callAgentTool(s.box.P, EXT, 'thermal-estimate', { target_C: 140 });
+    const after = await s.resolver.callAgentTool(s.box.P, EXT, 'thermal-estimate', { target_C: 125 });
     assert.equal(after.vent_area_installed_mm2, 300); assert.ok(after.hottest_part_C < before.hottest_part_C, 'the vents cool the part');
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'thermal-estimate', { force: true });
     assert.ok(r.summary.find((x) => x.metric === 'vent_flow').value > 0); assert.equal(r.summary.find((x) => x.metric === 'vent_area_installed').value, 300);
@@ -206,3 +206,12 @@ test('robustness: no heat path is an error; a vent outside the box is clamped wi
   assert.equal(new Set(names).size, 2);
 });
 const FACE_ALL = ['+x', '-x', '+y', '-y', '+z', '-z'];
+
+test('no heat source: the result is flagged invalid ("meaningless") instead of a clean pass at ambient; an assumed power is said first', async () => {
+  const run = async (P) => { const s = await rig(P); return s.runner.run(s.box.P, s.box.build, EXT, 'thermal-estimate', { force: true }); };
+  const cold = await run(design({ watts: 0 }));
+  assert.match(cold.invalid, /^No heat source: the result is meaningless/); assert.match(cold.warnings[0], /^No heat source/); assert.ok(Math.abs(cold.summary.find((x) => x.metric === 'max_component_temp').value - 25) < 0.01);
+  const warm = await run(design({ watts: 1 })); assert.equal(warm.invalid, undefined);
+  const P = design({ watts: 1 }); P.analysis.conditions.heat[0].assumed = true;
+  const guess = await run(P); assert.equal(guess.invalid, undefined); assert.match(guess.warnings.find((w) => /ASSUMED/.test(w)), /Set the real watts/);
+});

@@ -82,3 +82,25 @@ export const ERRORS = {
   E_TIMEOUT: 'The package Worker did not answer in time and was stopped.',
   E_CANCELLED: 'Cancelled.',
 };
+
+/**
+ * Typed ops of the organic toolkit (src/organic-ai.js). Documented here so the AI prompt, the extension API doc and the validators
+ * share one description. Every op is validated, lock-checked and undoable like any other op; limits stop a request from hanging the browser.
+ */
+export const ORGANIC_OP_DOCS = [
+  { op: 'design_organic', args: '{ recipe?, kind?, size?, floors?, twist?, taper?, undulation?, openness?, seed?, ripple?, name?, body?, pos? }',
+    doc: 'Expand a named recipe into skin, ribbon, blend and warp features. `recipe` is one of the library ids; `kind` (tower, canopy, pavilion, wave_wall, bridge, vessel) picks the default recipe of that kind. `size` is [x, y, z] mm or one number (the height of a tower, the length of the others), each from 5 to 5000. `floors` 0-80 (hollow towers), `twist` -720..720 degrees, `taper` 0.1..3 (size at the top as a factor), `undulation` and `openness` 0..1, `seed` an integer, `ripple` 0..20 mm adds a wave warp. The same arguments always give the same features. When `size` is left out the recipe default is used and the log says it was assumed.' },
+  { op: 'set_section', args: '{ feature?, index, set?: { t, rx, ry, exp, poly, sides, round, cx, cy, scale, rot, k, amp, ph }, action?: "set" | "insert" | "remove" }',
+    doc: 'Edit one ring of a skin (default: the last skin). `insert` adds a ring after `index` (halfway unless `set.t`), `remove` deletes one (not the first or last). 2 to 24 rings; t strictly increasing from 0 to 1.' },
+  { op: 'set_path_point', args: '{ feature?, index, point?: [x, y, z], action?: "set" | "insert" | "remove" }',
+    doc: 'Move, insert after or remove one control point of a ribbon path (default: the last ribbon). 2 to 32 points.' },
+  { op: 'set_blend_primitive', args: '{ feature?, index?, primitive?, action?: "set" | "insert" | "remove", smooth? }',
+    doc: 'Edit one primitive of a blend: { t: "sphere", c, r } | { t: "capsule", a, b, r } | { t: "rbox", c, size, r, rotZ }, each with mode "add" or "sub". `insert` appends a full primitive. 1 to 24 primitives, at least one that adds.' },
+  { op: 'set_warp', args: '{ body? | feature?, mode?, axis?, amount?, wavelength?, lobes?, phase?, scale?, seed?, bendAxis?, refine?, remove? }',
+    doc: 'Add a warp feature to a body, or edit or remove an existing one with `feature`. Modes: twist, taper, bend, wave, noise. A deformation that folds the body over is refused when it is built.' },
+];
+
+export const ORGANIC_RECIPE_DOCS = [
+  ['twisting_tower', 'tower'], ['spiral_tower', 'tower'], ['cantilever_tower', 'tower'], ['lobed_vessel', 'vessel'],
+  ['wave_canopy', 'canopy'], ['ribbon_bridge', 'bridge'], ['wave_wall', 'wave_wall'], ['fluid_pavilion', 'pavilion'],
+];

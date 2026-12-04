@@ -26,5 +26,7 @@ fs.mkdirSync('dist/ext-samples', { recursive: true });
 for (const d of ['sample-rib', 'sample-probe', 'sample-mass', 'thermal-estimate', 'joint-creep', 'fatigue', 'modal', 'thermal-3d', 'structural', 'airflow', 'runner']) fs.writeFileSync(`dist/ext-samples/${d}.alloyext`, await packDir(`examples/ext/${d}`));
 for (const f of ['occt-import-js.js', 'occt-import-js.wasm']) fs.copyFileSync('node_modules/occt-import-js/dist/' + f, 'dist/' + f);
 fs.copyFileSync('node_modules/occt-import-js/dist/license.occt-import-js.txt', 'dist/LICENSE.occt-import-js.txt');
+// the service worker: every file above (and so everything the app loads lazily) is listed from dist/ itself, with a version hash
+{ const { writeServiceWorker } = await import('./tools/offline-manifest.mjs'); const m = writeServiceWorker('dist', 'src/sw.js'); console.log(`sw.js: ${m.files.length} files, ${(m.bytes / 1048576).toFixed(1)} MB, version ${m.version}`); }
 const walk = (d) => fs.readdirSync(d).flatMap((f) => (fs.statSync(d + '/' + f).isDirectory() ? walk(d + '/' + f) : [d + '/' + f]));
 console.log(walk('dist').map((f) => f.slice(5) + ' ' + (fs.statSync(f).size / 1024).toFixed(0) + 'KB').join('\n'));

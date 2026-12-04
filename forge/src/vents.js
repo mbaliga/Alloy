@@ -1,0 +1,160 @@
+// Vents, measured from the document instead of remembered. The openings of an enclosure are the slot, hole and box CUT features that go
+// through the shell wall (the generated "Vents" rows, a person's own, and ones the point-and-improve step adds). ventsFromFeatures()
+// reads them as they are now and returns, for each opening, its open area and its height along the gravity axis: exactly what the
+// thermal estimate needs. syncVents() keeps the list the estimate reads (project.ext["xyz.mdhv.thermal-estimate"].vents) equal to what
+// the features say, on every commit, unless a person entered that list by hand (vents_source "manual"). Pure functions over the
+// document, no DOM, Node-testable. A cut that is tilted, or does not reach through the wall, is not counted, and the reason is returned.
+import { makeScope } from './expr.js';
+
+export const TE_ID = 'xyz.mdhv.thermal-estimate';
+const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
+const D2R = Math.PI / 180;
+const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
+const AX = { x: 0, y: 1, z: 2 };
+
+/** 3x3 rotation of the kernel's rot field: about x, then y, then z (degrees). Row-major. */
+function rotMat([a, b, c]) {
+  const [sa, ca, sb, cb, sc, cc] = [Math.sin(a * D2R), Math.cos(a * D2R), Math.sin(b * D2R), Math.cos(b * D2R), Math.sin(c * D2R), Math.cos(c * D2R)];
+  const Rx = [[1, 0, 0], [0, ca, -sa], [0, sa, ca]], Ry = [[cb, 0, sb], [0, 1, 0], [-sb, 0, cb]], Rz = [[cc, -sc, 0], [sc, cc, 0], [0, 0, 1]];
+  const mul = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+  return mul(Rz, mul(Ry, Rx));
+}
+const apply = (M, v) => M.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+
+/** The outer box of the shell: what the enclosure feature's spec says (always current), else the built body of a hand-made shell. null when neither is known. */
+export function shellBox(project, build, bodyName) {
+  const enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
+  const body = bodyName || (enc && enc.body) || 'Shell';
+  if (enc && enc.spec && enc.spec.stations) {
+    const st = (enc.spec.stations[enc.style] || enc.spec.stations.monolith || []).filter((s) => s.slice(0, 5).every(Number.isFinite));
+    if (st.length) {
+      const comps = ((project.pcb && project.pcb.components) || []).map((c) => c.box).filter(Boolean);
+      const sc = makeScope(project.params);
+      const wall = safe(() => sc.ev(enc.wall), 1.6), clr = safe(() => sc.ev(enc.clearance), 0.3);
+      const xMax = comps.length ? Math.max(...comps.map((c) => c[1])) + clr + wall : Math.max(...st.map((s) => s[0])) + 20;
+      const hz = Math.max(...st.map((s) => Math.max(s[1], s[2])));
+      return { lo: [Math.min(enc.spec.xFront, ...st.map((s) => s[0])), Math.min(...st.map((s) => s[3])), -hz], hi: [xMax, Math.max(...st.map((s) => s[4])), hz], body, source: 'spec' };
+    }
+  }
+  const b = build && (build.bodies || []).find((x) => x.name === body); // no enclosure feature: the built body is the shell (the last build; it can lag a commit behind)
+  if (b && b.bbox && b.bbox.min && b.bbox.max) return { lo: b.bbox.min.slice(), hi: b.bbox.max.slice(), body, source: 'build' };
+  return null;
+}
+function safe(fn, d) { try { const v = fn(); return Number.isFinite(v) ? v : d; } catch (_) { return d; } }
+
+/** One feature's world boxes: one per copy (mirror and pattern), each { lo, hi } in mm, with the area factor of its cross-section. */
+function instances(f, sc) {
+  const num = (x) => sc.ev(x), vec = (v) => (v || ['0', '0', '0']).map(num);
+  let half, axisLocal = 2, width, area;
+  if (f.type === 'slot') {
+    const L = num(f.length), W = num(f.width), h = num(f.h), c = f.anchor === 'bottom' ? 0 : -h / 2;
+    half = [[-L / 2, L / 2], [-W / 2, W / 2], [c, c + h]]; width = Math.min(L, W); area = (Math.max(L - W, 0)) * W + Math.PI * (Math.min(L, W) / 2) ** 2;
+  } else if (f.type === 'hole') {
+    const d = num(f.d); let depth = num(f.depth); if (depth <= 0) depth = 500;
+    half = [[-d / 2, d / 2], [-d / 2, d / 2], [0, depth]]; width = d; area = Math.PI * d * d / 4;
+  } else if (f.type === 'box') {
+    const [x, y, z] = vec(f.size);
+    half = f.anchor === 'min' ? [[0, x], [0, y], [0, z]] : [[-x / 2, x / 2], [-y / 2, y / 2], f.anchor === 'bottom' ? [0, z] : [-z / 2, z / 2]]; width = null; area = null; axisLocal = -1;
+  } else return { skip: `a ${f.type} is not read as a vent` };
+  const M = f.type === 'hole' ? rotMat(DIR_ROT[f.dir || '-z'] || [0, 0, 0]) : rotMat(vec(f.rot).slice(0, 3));
+  const corners = []; for (const x of half[0]) for (const y of half[1]) for (const z of half[2]) corners.push(apply(M, [x, y, z]));
+  const aabb = (cs) => ({ lo: [0, 1, 2].map((k) => Math.min(...cs.map((c) => c[k]))), hi: [0, 1, 2].map((k) => Math.max(...cs.map((c) => c[k]))) });
+  let boxes = [aabb(corners)];
+  // an oblique rotation is not a vent through a flat wall
+  const axisOf = axisLocal >= 0 ? apply(M, [0, 0, 1]) : null;
+  let a = null;
+  if (axisOf) { const k = axisOf.map(Math.abs).indexOf(Math.max(...axisOf.map(Math.abs))); if (Math.abs(axisOf[k]) < 0.999) return { skip: 'tilted, not read as a vent' }; a = k; }
+  const p = vec(f.pos);
+  boxes = boxes.map((b) => ({ lo: b.lo.map((v, k) => v + p[k]), hi: b.hi.map((v, k) => v + p[k]) }));
+  for (const ch of f.mirror || '') { const k = AX[ch]; if (k === undefined) continue; boxes = boxes.concat(boxes.map((b) => { const lo = b.lo.slice(), hi = b.hi.slice(); lo[k] = -b.hi[k]; hi[k] = -b.lo[k]; return { lo, hi }; })); }
+  if (f.pat === 'linear') {
+    const n = Math.max(1, Math.round(num(f.patN))), d = vec(f.patD), out = [];
+    for (const b of boxes) for (let i = 0; i < n; i++) out.push({ lo: b.lo.map((v, k) => v + d[k] * i), hi: b.hi.map((v, k) => v + d[k] * i) });
+    boxes = out;
+  } else if (f.pat === 'polar') {
+    const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter), step = Math.abs(ang) >= 360 ? ang / n : n > 1 ? ang / (n - 1) : 0, ax = AX[f.patAxis] ?? 2, out = [];
+    for (const b of boxes) for (let i = 0; i < n; i++) {
+      const R = rotMat([0, 1, 2].map((k) => (k === ax ? step * i : 0))), ctr = apply(R, [0, 1, 2].map((k) => (b.lo[k] + b.hi[k]) / 2 - c[k])).map((v, k) => v + c[k]);
+      const quarter = Math.abs(Math.round((step * i) / 90) * 90 - step * i) < 1e-6 && Math.round(Math.abs(step * i) / 90) % 2 === 1, sz = [0, 1, 2].map((k) => b.hi[k] - b.lo[k]);
+      if (quarter) { const o = [0, 1, 2].filter((k) => k !== ax); [sz[o[0]], sz[o[1]]] = [sz[o[1]], sz[o[0]]]; }
+      out.push({ lo: ctr.map((v, k) => v - sz[k] / 2), hi: ctr.map((v, k) => v + sz[k] / 2) });
+    }
+    boxes = out;
+  }
+  return { boxes, axis: a, width, area };
+}
+
+/**
+ * The openings of the shell, measured from the cut features that go through its wall.
+ * project: the document; build: optional result of a build (the shell's real box; without it the enclosure feature's spec is used).
+ * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string] }.
+ */
+export function ventsFromFeatures(project, build) {
+  const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [] };
+  const feats = (project.features || []).filter((f) => (f.type === 'slot' || f.type === 'hole' || f.type === 'box') && f.op === 'cut' && !f.suppressed);
+  if (!feats.length) return out;
+  const sc = makeScope(project.params), enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
+  const grav = (((project.analysis || {}).conditions || {}).ambient || {}).gravity || '-z', g = 'xyz'.indexOf(grav[1]);
+  const groups = new Map(); let minW = Infinity, count = 0;
+  for (const f of feats) {
+    const body = f.body && f.body !== '*' ? f.body : (enc && enc.body) || 'Shell';
+    if (enc && body !== (enc.body || 'Shell')) continue; // with an enclosure feature the shell is its body; cuts in other bodies are not its vents
+    if (f.type === 'box' && !/vent|grille|louver|slot|air/i.test(f.name || '')) continue; // a box cut is a window or a port unless it says it is a vent
+    const shell = shellBox(project, build, body); if (!shell) { out.skipped.push(`${f.name}: the shell's size is not known yet`); continue; }
+    out.shell = out.shell || shell;
+    const wall = enc ? safe(() => sc.ev(enc.wall), 1.6) : 1.2;
+    let inst; try { inst = instances(f, sc); } catch (e) { out.skipped.push(`${f.name}: ${String(e.message || e).slice(0, 80)}`); continue; }
+    if (inst.skip) { out.skipped.push(`${f.name}: ${inst.skip}`); continue; }
+    const tol = 0.3;
+    for (const b of inst.boxes) {
+      for (const a of inst.axis != null ? [inst.axis] : [0, 1, 2]) {
+        const u = [0, 1, 2].filter((k) => k !== a);
+        // the cut must lie over the shell's face along u, v (at least half of it)
+        const lat = u.map((k) => Math.max(0, Math.min(b.hi[k], shell.hi[k]) - Math.max(b.lo[k], shell.lo[k])) / Math.max(b.hi[k] - b.lo[k], 1e-9));
+        if (lat[0] < 0.5 || lat[1] < 0.5) continue;
+        for (const side of ['hi', 'lo']) {
+          const reaches = side === 'hi' ? b.hi[a] >= shell.hi[a] - tol : b.lo[a] <= shell.lo[a] + tol, inside = side === 'hi' ? b.lo[a] <= shell.hi[a] - wall + tol : b.hi[a] >= shell.lo[a] + wall - tol;
+          if (!reaches || !inside) continue;
+          const ext = u.map((k) => b.hi[k] - b.lo[k]);
+          const area = inst.area != null ? inst.area * lat[0] * lat[1] : ext[0] * ext[1] * lat[0] * lat[1];
+          const width = inst.width != null ? inst.width : Math.min(ext[0], ext[1]);
+          let z;
+          if (a === g) z = side === 'hi' ? shell.hi[g] - wall / 2 : shell.lo[g] + wall / 2;
+          else z = (Math.max(b.lo[g], shell.lo[g]) + Math.min(b.hi[g], shell.hi[g])) / 2;
+          const face = (side === 'hi' ? '+' : '-') + 'xyz'[a], key = `${f.id}|${face}|${Math.round(z * 2) / 2}`;
+          const e = groups.get(key) || { area_mm2: 0, z_mm: z, width_mm: width, n: 0, face, feature: f.name || f.type };
+          e.area_mm2 += area; e.n++; groups.set(key, e); minW = Math.min(minW, width); count++;
+        }
+      }
+    }
+  }
+  for (const e of groups.values()) out.vents.push({ area_mm2: r1(e.area_mm2), z_mm: r2(e.z_mm), width_mm: r2(e.width_mm), n: e.n, face: e.face, feature: e.feature, note: `${e.feature}: ${e.n} opening${e.n === 1 ? '' : 's'} on ${e.face}` });
+  out.vents.sort((p, q) => p.z_mm - q.z_mm);
+  out.total_mm2 = r1(out.vents.reduce((t, v) => t + v.area_mm2, 0)); out.count = count; out.min_width_mm = Number.isFinite(minW) ? r2(minW) : null;
+  return out;
+}
+
+/** True when a stored list was written by hand (the set-vents tool, or older documents with notes that are not the generated ones). */
+export function ventsAreManual(data) {
+  if (!data || !Array.isArray(data.vents) || !data.vents.length) return false;
+  if (data.vents.some((v) => v.by === 'hand')) return true;
+  if (data.vents_source) return data.vents_source === 'manual';
+  return !data.vents.every((v) => /^(intake|exhaust) row|^(Vents|[^:]+): \d+ openings?/.test(v.note || ''));
+}
+
+/**
+ * Bring project.ext[TE].vents in line with the features (mutates `project`, which the caller owns: a fresh clone in a commit).
+ * A list entered by hand is left alone. Returns { changed, mode: 'auto' | 'manual' | 'none', total_mm2, count }.
+ */
+export function syncVents(project, build) {
+  const ext = project.ext || (project.ext = {}), data = ext[TE_ID];
+  if (ventsAreManual(data)) return { changed: false, mode: 'manual', total_mm2: data.vents.reduce((t, v) => t + (v.area_mm2 || 0), 0), count: data.vents.length };
+  const hasEnc = (project.features || []).some((f) => f.type === 'enclosure' && f.spec);
+  const on = (project.extensions || []).some((e) => e.id === TE_ID && e.enabled !== false);
+  if (!hasEnc && !data && !on) return { changed: false, mode: 'none', total_mm2: 0, count: 0 }; // nothing here is about heat: leave the document alone
+  const m = ventsFromFeatures(project, build), before = JSON.stringify(data ? [data.vents || null, data.vents_source || null] : null);
+  if (m.vents.length) { ext[TE_ID] = { ...(data || {}), vents: m.vents, vents_source: 'auto' }; }
+  else if (data && (data.vents || data.vents_source)) { const { vents, vents_source, ...rest } = data; ext[TE_ID] = rest; if (!Object.keys(rest).length) delete ext[TE_ID]; }
+  const now = JSON.stringify(ext[TE_ID] ? [ext[TE_ID].vents || null, ext[TE_ID].vents_source || null] : null);
+  return { changed: before !== now && !(before === 'null' && now === 'null'), mode: m.vents.length ? 'auto' : 'none', total_mm2: m.total_mm2, count: m.count };
+}

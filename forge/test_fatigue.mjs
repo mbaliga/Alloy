@@ -249,10 +249,12 @@ test('Structural: a PCB part with mass_g is a lumped mass on the faces it bears 
   const a3n = await noM.runner.run(noM.box.P, noM.box.build, STR, 'structural', { timeoutMs: 300000 });
   const row = (r, m) => (r.summary.find((s) => s.metric === m) || {}).value;
   const dF = row(withM.a3, 'applied_force') - row(a3n, 'applied_force');
-  assert.ok(Math.abs(dF - 0.010 * 9.80665 * 1000) / dF < 1e-6, `the applied force rises by (6 + 4) g x 1000 g = ${dF} N`);
+  const bm = row(a3n, 'board_mass') || 0; // the unmassed design keeps the board's estimated weight (assumed densities); the massed one replaces it by the lumped masses, so nothing counts twice
+  assert.equal(row(withM.a3, 'board_mass'), undefined, 'every part carries mass_g: no estimated board weight on top');
+  assert.ok(Math.abs(dF - (0.010 - bm / 1000) * 9.80665 * 1000) / dF < 1e-3, `the applied force rises by (6 + 4 - ${bm}) g x 1000 g = ${dF} N`);
   assert.equal(row(withM.a3, 'lumped_mass'), 10); assert.equal(row(a3n, 'lumped_mass'), undefined, 'no mass, no row');
   assert.ok(withM.a3.warnings.some((w) => /2 of 2 carry a mass/.test(w)) && withM.a3.warnings.some((w) => /Lumped mass board: 6 g/.test(w)), 'the mass is stated');
-  assert.ok(a3n.warnings.some((w) => /none has a mass/.test(w)), 'without masses the old statement is kept, with the remedy');
+  assert.ok(a3n.warnings.some((w) => /none has a mass|part\(s\) without mass_g.*assumed densities/.test(w)), 'without masses the result says so: the remedy, or the estimated board weight (assumed densities)');
   assert.ok(withM.a3.fields.some((f) => f.name === 'sigma_print:Shell'), 'the signed print-axis stress is returned for the fatigue analysis');
   assert.ok(row(withM.a3, 'max_displacement') > row(a3n, 'max_displacement'), 'the mass loads the shell');
   assert.equal(withM.a3.fields.some((f) => /rest/.test(f.name)), false, 'no preload, no rest-state fields');

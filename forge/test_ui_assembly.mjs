@@ -2,7 +2,7 @@
 //   PLAYWRIGHT=/opt/node-tools/node_modules/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_assembly.mjs
 // Without Playwright it says so and skips (exit 0). The STEP is a synthetic assembly built here with replicad (never a real model).
 // Desktop: import, the assembly is drawn (pixels change where it sits when it is shown vs hidden), one fill + one line draw call,
-// the header does not collide, selects have an accessible name and a "Tag…" placeholder, hovering a row lights that solid,
+// the header does not collide, selects have an accessible name and a "no role" placeholder, hovering a row lights that solid,
 // clicking a solid selects and scrolls to its row, tags tint the solid, "×N" tags all like this, the filter, "untagged only",
 // orientation turns the preview live and is saved, the preview comes back from the saved STEP bytes after a reload, and
 // "re-import to preview" shows when the bytes were dropped. Phone (390 px): rows fit with no sideways scroll, 40 px targets.
@@ -45,7 +45,7 @@ const importAsm = async (page) => {
   await page.waitForFunction(() => document.querySelectorAll('#p-layers .asmrow').length === 4 && window.__af.view.asmInfo().length === 1, null, { timeout: 30000 });
   // Import now guesses the orientation and the tags (see test_ui_demo); these tests start from the raw file: untagged, as exported
   await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); for (const a of Object.values(P.assets)) { delete a.orient; a.parts.forEach((p) => { p.tag = ''; }); } A.commit(P); });
-  await page.waitForFunction(() => [...document.querySelectorAll('#p-layers .asmrow select')].every((s) => s.options[s.selectedIndex].text === 'Tag…'), null, { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('#p-layers .asmrow select')].every((s) => s.options[s.selectedIndex].text === 'no role'), null, { timeout: 10000 });
 };
 const info = (page) => page.evaluate(() => window.__af.view.asmInfo()[0]);
 const asmId = (page) => page.evaluate(() => Object.keys(window.__af.S.project.assets).find((k) => window.__af.S.project.assets[k].kind === 'assembly'));
@@ -96,7 +96,7 @@ const hd = await page.evaluate(() => { const n = document.querySelector('#p-laye
 assert.ok(hd.nr <= hd.cl, `name (${hd.nr}) and count (${hd.cl}) do not collide`); assert.equal(hd.count, '4 solids');
 assert.match(hd.title, /pcb-assembly-with-a-rather-long-file-name-rev-C/);
 const sel0 = await page.evaluate(() => { const s = document.querySelector('#p-layers .asmrow[data-part="3"] select'); return { label: s.getAttribute('aria-label'), text: s.options[s.selectedIndex].text }; });
-assert.equal(sel0.label, 'Tag for USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME'); assert.equal(sel0.text, 'Tag…');
+assert.equal(sel0.label, 'Tag for USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME'); assert.equal(sel0.text, 'no role');
 assert.match(await page.getAttribute('#p-layers .asmrow[data-part="3"] .nm', 'title'), /VERY_LONG_MANUFACTURER_PART_NAME/, 'the full part name on hover');
 
 // hover a row: that solid lights up in the accent, in the view
@@ -131,7 +131,7 @@ assert.ok(await page.$('#p-layers .asmrow[data-part="0"] .sw.t-board'));
 await page.selectOption('#p-layers .asmrow[data-part="1"] select', 'keepout');
 await page.click('#p-layers .asmrow[data-part="1"] [data-many]');
 assert.deepEqual(await page.evaluate((id) => window.__af.S.project.assets[id].parts.map((p) => p.tag), id), ['board', 'keepout', 'keepout', '']);
-assert.ok(same((await info(page)).colors[2].slice(0, 3), hex('#f08ac0')), 'keep-out tint on the second nut too');
+await settle(page); assert.ok(same((await info(page)).colors[2].slice(0, 3), hex('#f08ac0')), 'keep-out tint on the second nut too');
 // filter
 await page.fill('#p-layers .asmfilter', 'nut');
 assert.equal(await page.locator('#p-layers .asmrow').count(), 2);
@@ -153,12 +153,12 @@ assert.deepEqual(box1.min.map((v) => +v.toFixed(2)), [box0.min[0], -box0.max[2],
 assert.deepEqual(await page.evaluate((id) => window.__af.S.project.assets[id].orient, id), [1, 0, 0, 0, 0, -1, 0, 1, 0]);
 await page.click('#p-layers [data-turn=reset]'); await settle(page);
 assert.deepEqual((await info(page)).box, box0);
-await page.click('#p-layers [data-turn=x]');
+await page.click('#p-layers [data-turn=x]'); await settle(page); // the turn is committed before the reload below
 if (shots) { await page.click('#p-layers .asmrow[data-part="3"]'); await page.evaluate(() => window.__af.view.fit()); await settle(page); await page.screenshot({ path: path.join(shots, 'assembly-desktop.png') }); }
 
 // reload: the preview is rebuilt from the saved STEP bytes, tags and orientation intact
 await page.reload(); await page.waitForFunction(() => window.__af && window.__af.view.asmInfo().length === 1, null, { timeout: 30000 });
-I = await info(page);
+await settle(page); await page.waitForTimeout(600); I = await info(page);
 assert.equal(I.parts, 4); assert.ok(same(I.colors[0].slice(0, 3), hex('#cfe46a'))); assert.deepEqual(I.matrix.slice(0, 11), [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0]);
 // STEP dropped for size: a hint, not an empty view
 await page.evaluate((id) => { const p = JSON.parse(localStorage.getItem('af.project')); p.assets[id].stepB64 = ''; p.assets[id].stepDropped = true; localStorage.setItem('af.project', JSON.stringify(p)); }, id);

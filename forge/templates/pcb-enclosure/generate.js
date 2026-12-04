@@ -13,6 +13,7 @@
 //        cap:{...}, fastener, texture:{...}, ... }
 //   ctx  { sources: { id: Shape }, warn(msg) }
 import { cellLayout } from './voronoi.js';
+import { partExtra } from '../../src/part-overrides.js';
 
 export const FASTENERS = {
   M2: { pilotR: 0.8, clearR: 1.1, headR: 2.1 },
@@ -54,13 +55,13 @@ export function stationsFor(enc, ref, style = enc.style) {
   const key = style === 'bullet' ? 'bullet' : 'monolith';
   const tab = enc.stations[key] || enc.stations.monolith;
   if (!tab) throw new Error('enclosure has no station table for style ' + style);
-  return tab.map((r) => ({ x: coord(r[0], ref), hb: r[1], ht: r[2], yb: r[3], yt: r[4], rb: r[5], rt: r[6] }));
+  return tab.map((r) => ({ x: coord(r[0], ref), hb: r[1], ht: r[2], yb: r[3], yt: r[4], rb: r[5], rt: r[6], zc: r[7] || 0 })); // r[7] = centre line in z (a board not centred on z = 0)
 }
 
 /** The void profile: every station shrunk by d; the front station moves inward, the rear one runs out through the opening. */
 export function insetStations(st, d, ref) {
   const out = st.map((s, i) => ({
-    x: i === 0 ? s.x + d : s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4),
+    x: i === 0 ? s.x + d : s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4), zc: s.zc || 0,
   }));
   out[out.length - 1] = { ...out[out.length - 1], x: ref.xRear + 1.0 };
   return out;
@@ -72,7 +73,7 @@ function cavityShapes(k, pcb, enc, ref) {
   const c = enc.clearance, yB = enc.yBottom, xr = ref.xRear + REAR_OVERRUN;
   const out = [];
   for (const comp of pcb.components || []) {
-    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1);
+    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp); // + the room asked for this part only (pcb.partClearance)
     const b = componentBox(comp);
     if (comp.kind === 'cylinder') {
       const cy = comp.cyl, ax = cy.axis || 'x';
@@ -108,7 +109,7 @@ function cradleShapes(k, pcb, enc, ref) {
   const out = [];
   for (const comp of pcb.components || []) {
     const cr = comp.cradle; if (!cr) continue;
-    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1), t = cr.t ?? 1.2;
+    const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), t = cr.t ?? 1.2;
     const [x0, x1, y0, y1, z0, z1] = componentBox(comp);
     const ze = cr.zExtra || 0;
     out.push(k.box(x0 - cc - t, cr.rear ? xr : x1 + cc + t,
@@ -165,8 +166,8 @@ function buildCap(k, pcb, enc, ref, st, warn) {
   const last = st[st.length - 1];
   const t = cap.thickness ?? 1.8;
   // the plate sits flush inside the rear opening: x from xRear - t to xRear (the envelope does not grow)
-  const secA = k.polySection(ref.xRear - t, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt);
-  const secB = k.polySection(ref.xRear, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt);
+  const secA = k.polySection(ref.xRear - t, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt, last.zc || 0);
+  const secB = k.polySection(ref.xRear, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt, last.zc || 0);
   let plate = k.loft([secA, secB], true);
   plate = k.edgeTreat(plate, cap.edgeFillet ?? 0.8, (e) => e.inPlane('YZ', ref.xRear), warn);
   const comps = (pcb.components || []);
@@ -174,7 +175,7 @@ function buildCap(k, pcb, enc, ref, st, warn) {
   const plugs = [];
   for (const nm of cap.plugComponents || []) {
     const comp = comps.find((x) => x.name === nm); if (!comp) { warn(`cap: no component "${nm}" for the plug`); continue; }
-    const cc = enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1);
+    const cc = enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
     const [, , y0, y1, z0, z1] = componentBox(comp);
     plugs.push(k.box(ref.xRear - plugD, ref.xRear, y0 - cc + shrink, y1 + cc - shrink, z0 - cc + shrink, z1 + cc - shrink));
   }
@@ -190,6 +191,8 @@ function buildCap(k, pcb, enc, ref, st, warn) {
     tools.push(k.cyl('x', f.clearR, ref.xRear - t - 4, ref.xRear + 4, y, z));
     tools.push(k.cone('x', f.clearR, f.headR, ref.xRear - 1.0, ref.xRear + 0.001, y, z));
   }
+  // rear connectors: an opening flagged cap goes through the cap too, the part's cross-section plus the pad (the shell side is cut by cavityShapes)
+  for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...co.box.map((v) => coord(v, ref))));
   return k.cutMany(body, tools);
 }
 
@@ -233,12 +236,13 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     const depth = tx.depth ?? 0.7;
     const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
     const prisms = [];
-    for (const cell of cells) { try { prisms.push(cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
+    const zc = (st[0] && st[0].zc) || 0; // the pattern follows the centre line of the shell
+    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
     lap('cellPrisms');
     if (prisms.length) {
       const keepClear = tx.keepClearHalfWidth ?? 10.2;
       const [x0, x1, y0, y1] = win;
-      const band = k.box(x0, x1, y0, y1, -40, 40).cut(k.box(x0, x1, y0, y1, -keepClear, keepClear));
+      const band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
       let rec = band.intersect(k.R.makeCompound(prisms)); // cells are separated by the gap, so the compound is a valid disjoint tool
       lap('texture:bandCells');
       const innerEnv = k.loftStations(insetStations(stationsFor(enc, ref, 'monolith'), depth, ref));

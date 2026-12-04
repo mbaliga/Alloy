@@ -30,13 +30,13 @@ async function open(viewport, mobile) {
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
   await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
   for (const s of ['structural.alloyext', 'fatigue.alloyext']) {
-    await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
+    if (!(await page.isVisible('#gear'))) await page.click('#sb-more'); /* phone: the gear is in the status-bar sheet */ await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
     await page.click(`button[data-sample="${s}"]`); await page.waitForSelector('#extconsent[open]'); await page.click('#extc-ok');
     await page.waitForSelector(`.xpkg[data-ext="${s === 'fatigue.alloyext' ? FAT : STR}"].on`); await page.click('#extclose');
   }
   return { ctx, page };
 }
-const openAnalyze = async (page, mobile) => { if (mobile) await page.click('#n-more'); await page.click(mobile ? '#n-an' : '#t-an'); await page.waitForSelector('#an-run'); };
+const openAnalyze = async (page, mobile) => { await page.click('#t-an'); await page.waitForSelector('#an-run'); }; // the Analysis tab is #t-an on every viewport
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && (() => { const l = document.querySelector('#left'); return !l || l.scrollWidth <= l.clientWidth + 1; })());
 const smallTargets = (page, sel) => page.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => e.offsetParent && !e.classList.contains('i') && e.type !== 'checkbox' && (e.getBoundingClientRect().height < 36 || (e.getBoundingClientRect().width < 36 && e.tagName !== 'INPUT' && e.tagName !== 'SELECT'))).map((e) => `${e.tagName}.${e.className}:${e.getAttribute('aria-label') || e.textContent.slice(0, 20)} ${Math.round(e.getBoundingClientRect().width)}x${Math.round(e.getBoundingClientRect().height)}`), sel);
 const commitOps = (page, ops) => page.evaluate((o) => { const A = window.__af; A.commit(A.applyOps(A.S.project, o, { actor: 'user' }).project); }, ops);
@@ -83,7 +83,7 @@ async function flow(page, { phone }) {
   await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /years/);
   if (phone) await page.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
   await page.click('#layers-btn'); await page.waitForSelector('#layersdlg[open]'); assert.match(await page.textContent('#layersbody'), /fatigue_life_years/); await page.click('#layersbody [data-act=close]');
-  if (phone) { await page.click('#n-more'); await page.click('#n-an'); await page.waitForSelector('#risk-pane'); }
+  if (phone) { await page.click('#t-an'); await page.waitForSelector('#risk-pane'); }
   // a flag opens with why, numbers, confidence and fix; pins; the card
   await page.click('.rflag'); const det = await page.textContent('.rdetail'); assert.match(det, /margin/); assert.match(det, /confidence/); assert.match(det, /fix/);
   if (phone) await page.click('#risk-view');
@@ -103,7 +103,7 @@ async function flow(page, { phone }) {
     assert.match(await page.textContent('#pincard'), /margin/); await page.click('#pincard-close');
   }
   // the fatigue flag from the list: why, numbers, confidence, fix and a typed-op proposal (a rib: the starter design has no enclosure feature to thicken)
-  if (phone) { await page.click('#n-more'); await page.click('#n-an'); await page.waitForSelector('#risk-pane'); }
+  if (phone) { await page.click('#t-an'); await page.waitForSelector('#risk-pane'); }
   const sel = `.rflag[data-flag="fatigue:${b0}"]`; if (!(await page.$(`.rdetail[data-flag-detail="fatigue:${b0}"]`))) await page.click(sel); await page.waitForSelector(`.rdetail[data-flag-detail="fatigue:${b0}"]`);
   const found = await page.getAttribute(`.rdetail [data-apply-fix$="|rib"]`, 'data-apply-fix'); assert.ok(found, 'a fatigue flag offers a rib as a typed-op proposal');
   assert.match(await page.textContent(`.rdetail[data-flag-detail="fatigue:${b0}"]`), /no fillet operation/, 'the missing fillet is said, not faked');

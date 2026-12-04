@@ -49,7 +49,7 @@ const importAsm = async (page, name, buf) => {
   await page.setInputFiles('#file', { name, mimeType: 'application/step', buffer: buf });
   await page.waitForSelector('#design-enc', { timeout: 30000 });
 };
-const ask = async (page, text, replies) => { queue = replies; await page.fill('#ask', text); await page.click('#send'); };
+const ask = async (page, text, replies) => { queue = replies; await page.waitForFunction(() => !window.__af.S.busy, null, { timeout: 240000 }); /* a send while the last request (and its exact check) is still running is refused, with a message */ await page.fill('#ask', text); await page.click('#send'); };
 const hasShell = (page) => page.waitForFunction(() => window.__af.S.result && window.__af.S.result.bodies.some((b) => b.name === 'Shell') && window.__af.S.result.status && Object.values(window.__af.S.result.status).every((s) => s.ok !== false), null, { timeout: 240000 });
 const desk = { width: 1440, height: 900 };
 
@@ -60,7 +60,7 @@ await importAsm(page, 'sensor-board-rev-b.step', stepA);
 let st = await page.evaluate(() => { const P = window.__af.S.project, a = Object.values(P.assets)[0]; return { features: P.features.length, tags: a.parts.map((p) => p.tag), name: P.name, orient: a.orient }; });
 assert.equal(st.features, 0, 'the board starts its own design: the starter box is gone');
 assert.deepEqual(st.tags, ['board', 'component', 'component', 'component']); assert.equal(st.name, 'sensor-board-rev-b');
-assert.match(await page.getAttribute('#ask', 'placeholder'), /Design an enclosure around this board/);
+assert.match(await page.getAttribute('#ask', 'placeholder'), /Design around this board/);
 assert.match(await page.textContent('#reply'), /Found the board, 3 parts that matter/);
 assert.ok(await page.isVisible('#design-enc'), 'the design controls are on top, not below a long list');
 await shot(page, 'demo-A1-imported');
@@ -97,7 +97,7 @@ assert.match(cmp, /70 × 26 × 46/); assert.match(cmp, /-\d+% volume/); assert.m
 const pc = +cmp.match(/plastic.*?(-\d+)%/s)[1]; assert.ok(pc < -20, 'clearly less plastic than the original case: ' + pc + '%');
 await shot(page, 'demo-B2-compact');
 // refine in a loop: round 1 is too hot (a hard check), round 2 fixes it; approve
-await page.click('#reply [data-act=refine]');
+await page.click('#reply .rc-det'); await page.click('#reply [data-act=refine]'); // the other next steps sit behind the card's details
 await page.waitForSelector('#p-loop textarea');
 assert.match(await page.inputValue('#p-loop textarea'), /more compact/);
 queue = [{ explanation: 'Even tighter.', ops: [{ op: 'design_enclosure', clearance: 0.4, wall: 1.2 }] }, { explanation: 'Back to 0.6 mm space (the connector overlapped the wall at 0.4) and less power on the board.', ops: [{ op: 'design_enclosure', clearance: 0.6 }, { op: 'set_condition', list: 'heat', item: { id: 'board', target: { pcb: 'BOARD' }, power_W: 0.4 } }] }];
@@ -110,6 +110,7 @@ await shot(page, 'demo-B3-loop');
 await page.click('#p-loop .approval .btn:has-text("Approve")');
 await page.waitForSelector('#p-loop .afterline:not([hidden])');
 // thermal with parameters defined by a prompt
+await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForFunction(() => document.body.dataset.page === 'design'); if (await page.isVisible('#left.show')) await page.click('#left .sheet-close'); // the prompt belongs to the Model page; the Loops page hides it
 await ask(page, 'run thermal at 40 C ambient with 0.4 W on the board', [{ explanation: 'Ambient 40 C, run.', ops: [{ op: 'set_ambient', ambient: { temperature_K: 313.15 } }], run: 'thermal' }]);
 await page.waitForFunction(() => window.__af.S.project.analysis.conditions.ambient.temperature_K === 313.15, null, { timeout: 60000 });
 await page.waitForSelector('#an-result [data-verdict]', { state: 'visible', timeout: 120000 }); // the pane switches to Analyze and shows the verdict

@@ -5,7 +5,7 @@
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "PolyForm-Noncommercial-1.0.0",
-  "description": "Linear elastic stress and deflection on a voxel grid (hexahedral elements, matrix-free conjugate gradient). Fixed and slider supports; forces, pressures, g loads with drop and recoil presets, self weight, bolt preload. Reports displacement, stress smoothed over 2 voxels and a safety factor with an FDM knock-down. WebGPU, else CPU. An estimate.",
+  "description": "Linear elastic stress and deflection on a voxel grid, with drop and recoil presets. An estimate.",
   "main": "main.js",
   "permissions": [
     "doc.read",
@@ -20,7 +20,7 @@
         "id": "structural",
         "label": "Structural",
         "validity": "estimate",
-        "description": "Displacement, von Mises stress and safety factor under your loads. Add a fixed mount (and optionally sliders for symmetry planes) and loads under Conditions, then pick the resolution below. Every result states its voxel size, grid limits and that stress peaks on boundary voxels are edge artefacts likely.",
+        "description": "Displacement, von Mises stress and safety factor under your loads. Add a fixed mount and loads under Conditions; peaks on boundary voxels are likely edge artefacts.",
         "fields": [
           "von_mises",
           "displacement",
@@ -32,12 +32,13 @@
             "label": "Resolution",
             "kind": "enum",
             "opts": [
+              "auto",
               "draft",
               "normal",
               "fine"
             ],
-            "def": "normal",
-            "tip": "Sets the voxel size so the grid has about this many solid voxels: draft 150 000, normal 600 000, fine 1 500 000 on a laptop GPU; 40 000, 120 000 and 250 000 on a phone or without WebGPU. Finer is slower and truer to thin walls and fillets. The voxel size is shown in the result."
+            "def": "auto",
+            "tip": "Auto picks draft without WebGPU, otherwise normal. Finer is slower and truer to thin walls; the voxel size is in the result."
           },
           {
             "key": "backend",
@@ -49,7 +50,7 @@
               "cpu"
             ],
             "def": "auto",
-            "tip": "Auto uses WebGPU when the browser offers it and the grid is big enough to benefit; the CPU solver is the fallback and uses smaller grids."
+            "tip": "Auto uses WebGPU when available; the CPU solver is the fallback."
           },
           {
             "key": "print_axis",
@@ -61,7 +62,7 @@
               "z"
             ],
             "def": "z",
-            "tip": "The direction the layers stack in when the part is printed. Tension along it is weakened by the material's inter-layer factor in the safety factor. The document carries no print orientation yet, so this is set by hand."
+            "tip": "Direction the layers stack when printed. Tension along it is weakened by the inter-layer factor."
           },
           {
             "key": "self_weight",
@@ -72,7 +73,7 @@
               "on"
             ],
             "def": "off",
-            "tip": "Add the weight of the bodies, toward the gravity direction of the Conditions. Off by default: it is small next to a drop or recoil load."
+            "tip": "Adds the bodies' weight along gravity. Off by default: small next to a drop load."
           },
           {
             "key": "preset",
@@ -84,7 +85,7 @@
               "recoil"
             ],
             "def": "none",
-            "tip": "An equivalent quasi-static acceleration on top of your loads. Drop: a = g H / s for a fall of H stopped over s. Recoil: a constant acceleration you choose in g. Impact dynamics are not modelled."
+            "tip": "An equivalent quasi-static acceleration on top of your loads. Impact dynamics are not modelled."
           },
           {
             "key": "drop_m",
@@ -110,7 +111,7 @@
             "def": 2,
             "min": 0.05,
             "max": 1000,
-            "tip": "How far the part decelerates over (crush, case flex, soft surface). A shorter stop is a much harder hit: a = g H / s."
+            "tip": "Distance the part decelerates over (crush, case flex). A shorter stop is a much harder hit."
           },
           {
             "key": "preset_g",
@@ -123,7 +124,7 @@
             "def": 1000,
             "min": 0,
             "max": 100000,
-            "tip": "A constant acceleration you choose. The default is a placeholder, not a measurement of any firearm or optic."
+            "tip": "A constant acceleration you choose. The default is a placeholder, not a measurement."
           },
           {
             "key": "preset_dir",
@@ -138,7 +139,7 @@
               "-z"
             ],
             "def": "-z",
-            "tip": "The inertial load pushes the mass toward this direction, like gravity (a held part loaded as if accelerating)."
+            "tip": "The inertial load pushes the mass this way, like gravity."
           }
         ],
         "checks": [
@@ -172,6 +173,7 @@
             "quality": {
               "type": "string",
               "enum": [
+                "auto",
                 "draft",
                 "normal",
                 "fine"

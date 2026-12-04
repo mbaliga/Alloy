@@ -31,7 +31,7 @@ async function open(vp, touch) {
   await page.evaluate(() => { window.__af.S.cfg = { provider: 'local', base: 'http://localhost:11434/v1', model: 'm', key: '' }; });
   return { ctx, page };
 }
-const openLoopPane = async (page) => { await page.evaluate(() => document.querySelector('[data-pane=loop], #tabs [data-sec=loop]')?.click()); await page.waitForSelector('#p-loop:not([hidden])'); };
+const openLoopPane = async (page) => { await page.evaluate(() => document.querySelector('[data-pane=loop], #pt-loops')?.click()); await page.waitForSelector('#p-loop:not([hidden])'); };
 const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
 
 {
@@ -47,32 +47,32 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
   // ── pick it for the Run tab: brand defaults and its graph
   await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("Run")'); await page.waitForSelector('#lv-run:not([hidden])');
   assert.equal(await page.textContent('#lv-run .lcur-name'), 'Cell-structure external enclosure');
-  assert.match(await page.inputValue('#lv-run textarea'), /cell-structure external enclosure/i); assert.match(await page.inputValue('#lv-run input[placeholder^="Style brief"]'), /System of Cells/);
+  assert.match(await page.inputValue('#lv-run textarea'), /cell-structure external enclosure/i); assert.match(await page.inputValue('#lv-run input[placeholder^="Style"]'), /System of Cells/);
   assert.ok(await page.$('#lv-run .lgraph [data-node=review]'), 'the graph shows the cell reviewer');
   // ── Canvas: a shipped loop is read-only until duplicated
-  await view(page, 'lib'); await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("View")'); await page.waitForSelector('#lv-canvas:not([hidden]) .lc-svg');
-  assert.ok(await page.isVisible('#lv-canvas .lc-banner')); assert.ok(await page.isDisabled('#lv-canvas .lc-bar button:has-text("+ Approve")'));
-  assert.ok((await page.$$('#lv-canvas .lc-node')).length >= 9);
+  await view(page, 'lib'); await page.click('#lv-lib tr[data-loop="asoc.cell-enclosure"] button:has-text("View")'); await page.waitForSelector('.lc-svg');
+  assert.ok(await page.isVisible('#lv-canvas .lc-banner')); assert.ok(await page.isDisabled('[data-tool=add-approve]'));
+  assert.ok((await page.$$('.lc-node')).length >= 9);
   await page.click('#lv-canvas .lc-banner button'); await page.waitForFunction(() => document.querySelector('#lv-canvas .lc-banner').hidden);
   const mine = await page.evaluate(() => window.__af.loops.library.list().filter((x) => x.source === 'yours').length); assert.equal(mine, 1, 'a copy is yours');
   // add a second reviewer, wire it, change a wire's test, rename, save
-  const before = (await page.$$('#lv-canvas .lc-node')).length;
-  await page.click('#lv-canvas .lc-bar button:has-text("+ Reviewer")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before + 1);
-  await page.click('#lv-canvas .lc-bar button:has-text("Undo")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before, 'undo takes the reviewer away'); await page.click('#lv-canvas .lc-bar button:has-text("Redo")'); assert.equal((await page.$$('#lv-canvas .lc-node')).length, before + 1, 'redo brings it back');
-  await page.evaluate(() => { const g = document.querySelector('#lv-canvas [data-step=review2]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+  const before = (await page.$$('.lc-node')).length;
+  await page.click('[data-tool=add-review]'); assert.equal((await page.$$('.lc-node')).length, before + 1);
+  await page.click('[data-tool=undo]'); assert.equal((await page.$$('.lc-node')).length, before, 'undo takes the reviewer away'); await page.click('[data-tool=redo]'); assert.equal((await page.$$('.lc-node')).length, before + 1, 'redo brings it back');
+  await page.evaluate(() => { const g = document.querySelector('[data-step=review2]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
   await page.waitForSelector('#lv-canvas .lc-side textarea'); await page.fill('#lv-canvas .lc-side input', 'Brand reviewer'); await page.fill('#lv-canvas .lc-side textarea', 'Is it on brand for ${goal}? Reply JSON only {"score":n,"notes":[]}.');
-  await page.click('#lv-canvas [data-step=review] >> nth=0').catch(() => {});
+  await page.click('[data-step=review] >> nth=0').catch(() => {});
   // wire: review (cell reviewer) -> review2 (new): select the old reviewer, Connect, pick the new one
-  await page.evaluate(() => document.querySelector('#lv-canvas [data-step=review]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) );
-  await page.evaluate(() => { const g = document.querySelector('#lv-canvas [data-step=review]'); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
-  await page.click('#lv-canvas .lc-bar button:has-text("Connect")');
-  await page.evaluate(() => { const g = document.querySelector('#lv-canvas [data-step=review2]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+  await page.evaluate(() => document.querySelector('[data-step=review]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) );
+  await page.evaluate(() => { const g = document.querySelector('[data-step=review]'); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+  await page.click('[data-tool=connect]');
+  await page.evaluate(() => { const g = document.querySelector('[data-step=review2]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
   const w = await page.evaluate(() => window.__af.loops.canvas.current().edges.some((e) => e.fromNodeId === 'review' && e.toNodeId === 'review2')); assert.ok(w, 'review -> review2 is in the loop');
   await page.fill('#lv-canvas .lc-name', 'Cell loop with brand review');
   const msg = await page.textContent('#lv-canvas .lc-msgs'); assert.match(msg, /valid|fix/);
   // make it valid if the new wire left it needing a way on: the reviewer leads on to the critic
   await page.evaluate(() => window.__af.loops.canvas.current());
-  await page.click('#lv-canvas .lc-msgs button:has-text("Save loop")').catch(() => {});
+  await page.click('.lc-acts [data-act=save]').catch(() => {});
   // ── run a loop (quick pass, so the stubbed model is enough) and find it in History
   await view(page, 'lib'); await page.click('#lv-lib tr[data-loop="asoc.quick-pass"] button:has-text("Run")');
   await page.click('#lv-run .lbtns .btn:has-text("Run loop")');
@@ -95,11 +95,11 @@ const view = (page, v) => page.click(`#p-loop [data-view=${v}]`);
 }
 { // phone: the tables stack, nothing runs off the screen
   const { ctx, page } = await open({ width: 390, height: 844 }, true);
-  await page.evaluate(() => document.querySelector('#tabs [data-sec=loop]')?.click()); await page.waitForSelector('#p-loop:not([hidden])');
+  await page.evaluate(() => document.querySelector('#pt-loops')?.click()); await page.waitForSelector('#ls-ctl'); await page.tap('#ls-ctl'); /* on a phone the controls card starts closed */ await page.waitForSelector('#p-loop:not([hidden])', { state: 'visible' });
   await page.tap('#p-loop [data-view=lib]'); await page.waitForSelector('#lv-lib tr[data-loop]');
   const over = await page.evaluate(() => { const r = document.querySelector('#lv-lib').getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, sw: document.documentElement.scrollWidth }; });
   assert.ok(over.l >= 0 && over.r <= over.w + 1 && over.sw <= over.w + 1, 'the library fits the phone ' + JSON.stringify(over));
-  await page.tap('#lv-lib tr[data-loop="asoc.rugged"] button:has-text("View")'); await page.waitForSelector('#lv-canvas .lc-svg');
+  await page.tap('#lv-lib tr[data-loop="asoc.rugged"] button:has-text("View")'); await page.waitForSelector('.lc-svg');
   assert.ok(await page.isVisible('#lv-canvas .lc-banner'));
   await ctx.close();
 }

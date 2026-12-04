@@ -23,6 +23,7 @@ const srv = http.createServer((q, s) => {
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
 const errors = [], nets = [];
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -33,7 +34,7 @@ await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => 
 await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 
 // the Analyze entry is there before anything is installed, and offers the built-in analyses
-assert.equal(await page.isVisible('#analyze'), true, 'Analyze is in the header from the start');
+assert.equal(await page.$('#analyze'), null, 'Analysis has one door: its page tab (no second button in the header)'); assert.equal(await page.isVisible('#t-an'), true, 'the ANALYSIS tab is there from the start');
 await page.click('#t-an');
 assert.ok(await page.waitForSelector('#an-builtin [data-an=thermal]'), 'built-in analyses are offered');
 

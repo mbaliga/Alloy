@@ -76,8 +76,8 @@ export function selectionActions(ctx) {
 
   if (f) {
     const lk = featureLocked(P, f);
-    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk || !Array.isArray(f.pos) && !(f.type === 'transform' && f.mode === 'move'), run: () => ctx.setGizmo('translate') });
-    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk || !Array.isArray(f.rot) && !(f.type === 'transform' && f.mode === 'rotate'), run: () => ctx.setGizmo('rotate') });
+    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk, title: lk ? 'Locked: unlock to move' : 'Move (a feature without a position moves its body)', run: () => ctx.setGizmo('translate') });
+    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk, title: lk ? 'Locked: unlock to rotate' : 'Rotate (a feature without a rotation rotates its body)', run: () => ctx.setGizmo('rotate') });
     add({ id: 'dup', label: 'Duplicate', key: '⌘D', run: () => dupFeature(ctx, f) });
     add({ id: 'copy', label: 'Copy', key: '⌘C', run: () => { S.clip = { kind: 'feature', items: [clone(f)] }; ctx.say(`Copied ${f.name}.`); ctx.blip(760); ctx.refreshBar(); } });
     if (S.clip) add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
@@ -89,9 +89,9 @@ export function selectionActions(ctx) {
     const m = (P.bodies || {})[bodyName] || {};
     const lk = bodyLocked(P, bodyName);
     const split = madeBySplit(P, bodyName);
-    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk || ghost, run: () => ctx.setGizmo('translate') });
-    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk || ghost, run: () => ctx.setGizmo('rotate') });
-    add({ id: 'dup', label: 'Duplicate', key: '⌘D', disabled: ghost || !!split, title: split ? `Made by "${split.name}": duplicate its parent body instead` : '', run: () => dupBody(ctx, bodyName, bres) });
+    add({ id: 'move', label: 'Move', key: 'G', on: S.gizmo === 'translate', disabled: lk || ghost, title: lk ? 'Locked: unlock to move' : ghost ? 'Reference only' : 'Move', run: () => ctx.setGizmo('translate') });
+    add({ id: 'rotate', label: 'Rotate', key: 'R', on: S.gizmo === 'rotate', disabled: lk || ghost, title: lk ? 'Locked: unlock to rotate' : ghost ? 'Reference only' : 'Rotate', run: () => ctx.setGizmo('rotate') });
+    add({ id: 'dup', label: 'Duplicate', key: '⌘D', disabled: ghost || !!split, title: split ? `From "${split.name}": duplicate its parent` : '', run: () => dupBody(ctx, bodyName, bres) });
     add({ id: 'copy', label: 'Copy', key: '⌘C', disabled: ghost || !!split, run: () => { S.clip = { kind: 'body', name: bodyName, bbox: clone(bres.bbox), items: bodyHistory(P, bodyName).map(clone), meta: clone(m) }; ctx.say(`Copied body ${bodyName}.`); ctx.blip(760); ctx.refreshBar(); } });
     if (S.clip) add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
     add({ id: 'hide', label: m.hidden ? 'Show' : 'Hide', key: 'H', run: () => ctx.setBodyMeta(bodyName, { hidden: !m.hidden }) });
@@ -99,7 +99,7 @@ export function selectionActions(ctx) {
     add({ id: 'lock', label: m.locked ? 'Unlock' : 'Lock', key: 'L', on: !!m.locked, run: () => ctx.setBodyMeta(bodyName, { locked: !m.locked }) });
     add({ id: 'frame', label: 'Frame', key: 'F', run: () => { ctx.view.fit(bres.bbox); ctx.blip(620); } });
     if (!ghost) add({ id: 'stl', label: 'Export STL', menuOnly: true, title: 'Export this body as STL', run: () => ctx.doExport('stl', bodyName) });
-    add({ id: 'del', label: 'Delete', key: '⌫', danger: true, disabled: lk || ghost || !!split, title: split ? `Made by "${split.name}": delete or suppress that split instead` : '', run: () => delBody(ctx, bodyName) });
+    add({ id: 'del', label: 'Delete', key: '⌫', danger: true, disabled: lk || ghost || !!split, title: split ? `From "${split.name}": delete that split` : '', run: () => delBody(ctx, bodyName) });
   } else if (S.clip) {
     add({ id: 'paste', label: 'Paste', key: '⌘V', run: () => paste(ctx) });
   }

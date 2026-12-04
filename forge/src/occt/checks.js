@@ -8,6 +8,8 @@
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
 import { componentBox, coord, CLEARANCE_CLASS } from '../../templates/pcb-enclosure/generate.js';
 import { estimateMinWall } from '../checks.js';
+import { partExtra, portOverride } from '../part-overrides.js';
+import { edgeConnectors } from '../port-edges.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -90,13 +92,32 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const v = hit(ko);
     chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`);
     if (c.exposed || !c.wall) continue; // exposed contacts are flush with the outside by design; no wall rule
-    const need = enc.clearance + (c.wall.extra ?? 1.0);
+    const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
     let part = ko;
     if (y0 < minY) { part = c.kind === 'cylinder' ? ko : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1); }
     const d = skinDistance(k, part, outer);
     chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (exact distance to the outer skin)`);
+  }
+
+  // every connector at the board's edge has an opening through the wall (the cap for the rear end): a probe the part's own cross-section
+  // (shrunk 0.2 mm so a hole sized part + pad always contains it), run from the part's outer face to well past the skin, must meet no material.
+  // A port closed on request (set_port remove) is reported as closed, not as a fault.
+  const edges = edgeConnectors(pcb);
+  if (edges.length) {
+    const shut = [], asked = [];
+    for (const { comp, dir } of edges) {
+      if ((portOverride(pcb, comp.name) || {}).remove) { asked.push(comp.name); continue; }
+      const [x0, x1, y0, y1, z0, z1] = comp.box, s = 0.2, L = 12;
+      const probe = dir === '+z' ? k.box(x0 + s, x1 - s, y0 + s, y1 - s, z1, z1 + L) : dir === '-z' ? k.box(x0 + s, x1 - s, y0 + s, y1 - s, z0 - L, z0)
+        : dir === '-x' ? k.box(x0 - L, x0, y0 + s, y1 - s, z0 + s, z1 - s) : k.box(x1, x1 + L, y0 + s, y1 - s, z0 + s, z1 - s);
+      const v = hit(probe);
+      if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of wall in front of it)`);
+    }
+    const open = edges.length - shut.length - asked.length;
+    chk('every connector at the board edge has an opening through the wall', shut.length === 0,
+      shut.length ? `closed: ${shut.join('; ')}` : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
   }
 
   for (const c of comps) if (c.emitter) {

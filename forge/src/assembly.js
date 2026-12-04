@@ -8,6 +8,7 @@
 //     one merged buffer; part i owns triangles [t0, t0+tn) of idx and vertices [v0, v0+vn) of pos, in the STEP's own frame
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
 import { bytesToB64 } from './kernel.js';
+import { applySplits } from './part-ops.js';
 
 export const STEP_OPTS = { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 };
 
@@ -38,6 +39,16 @@ export function orientBox(bb, m) {
   }
   return { min: mn.map((v) => v + 0), max: mx.map((v) => v + 0) };
 }
+/** The rotation of a part turned by euler angles in degrees (x, y, z), applied as the viewport's gizmo reads them (three.js order 'ZYX': Rz Ry Rx). */
+export function eulerZYX(deg) {
+  const [x, y, z] = deg.map((d) => (d * Math.PI) / 180), cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  return mul3([cz, -sz, 0, sz, cz, 0, 0, 0, 1], mul3([cy, 0, sy, 0, 1, 0, -sy, 0, cy], [1, 0, 0, 0, cx, -sx, 0, sx, cx]));
+}
+/** A rotation made in the oriented frame (what the person sees) as the same turn in the STEP's own frame: M^T R M. */
+export function rotInFile(orient, deg) {
+  const M = orient, Mt = [M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8]];
+  return mul3(Mt, mul3(eulerZYX(deg), M));
+}
 /** Axis and angle (degrees) of a rotation matrix, for kernels that rotate by axis-angle (replicad's shape.rotate). */
 export function axisAngle(m) {
   const tr = m[0] + m[4] + m[8], c = Math.max(-1, Math.min(1, (tr - 1) / 2)), th = Math.acos(c);
@@ -55,7 +66,7 @@ export function axisAngle(m) {
 // ── tags: one tint per tag, for both themes, from the STYLE.md category tokens. Always paired with the tag word in the row.
 export const TAG_TINT = {
   dark: { '': '#9db0ba', board: '#cfe46a', component: '#a593ff', keepout: '#f08ac0', keep: '#35e0ff', case: '#e3eaee', hover: '#8ff0c4' },
-  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#0b7a58' },
+  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#09694b' },
 };
 export const tintFor = (tag, theme = 'dark') => { const T = TAG_TINT[theme] || TAG_TINT.dark; return T[tag || ''] || T['']; };
 
@@ -115,12 +126,13 @@ export function assemblyFromMeshes(meshes, bytes, name) {
 }
 
 // ── the cache: asset id -> { sig, preview }. The signature ties a preview to the bytes it came from.
-const cache = new Map();
+const cache = new Map(); // id -> { sig, by: Map(layout -> preview) }; a layout is the list of parts (a split changes it, undoing the split brings the old one back)
 const sigOf = (asset) => (asset && asset.stepB64 ? asset.stepB64.length + ':' + asset.stepB64.slice(0, 64) + asset.stepB64.slice(-64) : '');
+const layoutOf = (asset) => (asset.parts.some((p) => p.raw != null) ? asset.parts.map((p) => (p.raw == null ? '' : p.raw + '.' + p.comp)).join('|') : String(asset.parts.length));
 export const previewCache = {
-  put(id, asset, preview) { cache.set(id, { sig: sigOf(asset), preview }); },
-  /** The preview for this asset if one is cached for the same bytes, else null. */
-  get(id, asset) { const c = cache.get(id); return c && (c.sig === sigOf(asset) || !asset.stepB64) && c.preview.parts.length === asset.parts.length ? c.preview : null; },
+  put(id, asset, preview) { let c = cache.get(id); const sig = sigOf(asset); if (!c || c.sig !== sig) { c = { sig, by: new Map() }; cache.set(id, c); } c.by.set(layoutOf(asset), preview); },
+  /** The preview for this asset if one is cached for the same bytes and the same list of parts, else null. */
+  get(id, asset) { const c = cache.get(id); if (!c || !(c.sig === sigOf(asset) || !asset.stepB64)) return null; const pv = c.by.get(layoutOf(asset)); return pv && pv.parts.length === asset.parts.length ? pv : null; },
   has(id) { return cache.has(id); },
   delete(id) { cache.delete(id); },
   clear() { cache.clear(); },
@@ -138,7 +150,7 @@ export async function ensurePreview(id, asset, loadOcct) {
   if (!asset.stepB64) return { state: 'missing' };
   try {
     const occt = await loadOcct();
-    const { preview } = readAssembly(occt, b64ToBytes(asset.stepB64), asset.name);
+    const { preview: raw } = readAssembly(occt, b64ToBytes(asset.stepB64), asset.name), preview = applySplits(raw, asset); // split solids (part-ops.js) are cut from the file's own solids again
     if (preview.parts.length !== asset.parts.length) return { state: 'error', error: `the STEP has ${preview.parts.length} solids, the project lists ${asset.parts.length}` };
     previewCache.put(id, asset, preview);
     return { state: 'ready', preview };

@@ -6,6 +6,12 @@ import { clone, emptyAnalysis, defaultFeature } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
+import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
+import { edgeDir, boardOf } from './port-edges.js';
+import { syncVents, TE_ID } from './vents.js';
+import { effAsset, live } from './part-ops.js';
+import { partLabel } from './labels.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -53,8 +59,8 @@ export function findBoard(parts) {
  * The orientation that puts the board flat (thin axis = y, up), its long side along x, and the taller parts above it.
  * Returns the 9-integer matrix, or IDENTITY when there is no board to go by.
  */
-export function guessOrient(asset) {
-  const parts = asset.parts, bi = findBoard(parts);
+export function guessOrient(asset0) {
+  const asset = { ...effAsset(asset0), parts: effAsset(asset0).parts.filter(live) }, parts = asset.parts, bi = findBoard(parts); // deleted solids do not count, moved ones are where they were moved to
   if (bi < 0) return IDENTITY;
   const caseIdx = new Set(findCase(parts, bi));
   const bb = parts[bi].bbox, others = parts.filter((_, i) => i !== bi && !caseIdx.has(i));
@@ -82,9 +88,11 @@ export function guessOrient(asset) {
  * Works on the oriented boxes. Returns { tags: [tag per part], board, components, ignored }.
  */
 export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margin = 6 } = {}) {
-  const M = orientOf(asset), parts = asset.parts.map((p) => ({ ...p, bbox: orientBox(p.bbox, M) }));
+  const M = orientOf(asset), all = effAsset(asset).parts, map = all.map((_, k) => k).filter((k) => live(all[k])); // deleted solids are not looked at; indexes are mapped back at the end
+  const parts = map.map((k) => ({ ...all[k], bbox: orientBox(all[k].bbox, M) }));
   const bi = findBoard(parts), tags = parts.map(() => '');
-  if (bi < 0) return { tags, board: -1, components: 0, cases: 0, ignored: parts.length };
+  const back = (r) => ({ ...r, tags: all.map((_, k) => (map.indexOf(k) >= 0 ? r.tags[map.indexOf(k)] : '')), board: r.board >= 0 ? map[r.board] : -1 });
+  if (bi < 0) return back({ tags, board: -1, components: 0, cases: 0, ignored: parts.length });
   tags[bi] = 'board';
   const caseIdx = findCase(parts, bi); for (const i of caseIdx) tags[i] = 'case';
   const bb = parts[bi].bbox, cand = [];
@@ -96,14 +104,16 @@ export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margi
   cand.sort((a, b) => vol(parts[b].bbox) - vol(parts[a].bbox));
   const used = cand.slice(0, max);
   for (const i of used) tags[i] = 'component';
-  return { tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length };
+  return back({ tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length });
 }
 
 const STYLES = ['monolith', 'bullet', 'cell'];
+/** Board heat assumed when an imported assembly says nothing about power (shown as "assumed" in the log, the Conditions and every result verdict). */
+export const ASSUMED_POWER_W = 1.0;
 
 /** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
 export function originalCase(asset) {
-  const M = orientOf(asset), cs = asset.parts.filter((p) => p.tag === 'case');
+  const M = orientOf(asset), cs = effAsset(asset).parts.filter((p) => p.tag === 'case');
   if (!cs.length) return null;
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   for (const p of cs) { const b = orientBox(p.bbox, M); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); } }
@@ -113,29 +123,40 @@ export function originalCase(asset) {
 /**
  * Hole cut-outs for the connectors. A component whose box reaches within `edge` mm of the board's outline on a side gets a box through the
  * wall on that side: the part's own cross-section plus `pad`, from `deep` mm inside its end to `out` mm beyond the outside of the wall.
- * The rear (+x) is the cap side and is left alone. Returns { cutouts, names }.
+ * On the rear (+x) end the hole also goes through the cap (cutout flag cap: true). Returns { cutouts, names, removed, dirs } (dirs: the side each opening faces, '+z' ...).
  */
-export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad = 0.3, deep = 2.0, out = 3.0 } = {}) {
-  const comps = pcb.components || [], board = comps.find((x) => x.role === 'board' && x.box);
-  if (!board) return { cutouts: [], names: [] };
-  const [bx0, bx1, , , bz0, bz1] = board.box, cutouts = [], names = [], reach = clearance + wall + out;
+export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad: pad0 = PORT_PAD, deep = 2.0, out = 3.0 } = {}) {
+  const comps = pcb.components || [], board = boardOf(pcb);
+  if (!board) return { cutouts: [], names: [], removed: [], dirs: {} };
+  const [bx0, , , , bz0, bz1] = board.box, cutouts = [], names = [], removed = [], dirs = {}, reach = clearance + wall + out;
+  const xRear = Math.max(...comps.filter((x) => x.insert === 'rear' && x.box).map((x) => x.box[1]), 0) + clearance + wall; // where the cap's outer face is (generate.js frameOf)
   for (const comp of comps) {
     if (comp === board || comp.role === 'board' || !comp.box) continue;
     const [x0, x1, y0, y1, z0, z1] = comp.box;
-    if (z1 >= bz1 - edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(bz1 + reach)] });
-    else if (z0 <= bz0 + edge && z1 - z0 < (bz1 - bz0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(bz0 - reach), r2(z0 + deep)] });
-    else if (x0 <= bx0 + edge && x1 - x0 < (bx1 - bx0) * 0.5) cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box: [r2(bx0 - reach), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)] });
-    else continue;
+    const ov = portOverride(pcb, comp.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0]; // per-part override (set_port): size and offset of this opening
+    const dir = edgeDir(comp.box, board.box, edge); if (!dir) continue;
+    let box, through = false;
+    if (dir === '+z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(Math.max(bz1, z1) + reach)];
+    else if (dir === '-z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(Math.min(bz0, z0) - reach), r2(z0 + deep)];
+    else if (dir === '-x') box = [r2(Math.min(bx0, x0) - reach - 12), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)];
+    else { box = [r2(x1 - deep), r2(Math.max(x1, xRear) + out + 1), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)]; through = true; } // '+x': the rear is the cap: the hole goes through the cap and its rim
+    dirs[comp.name] = dir;
+    if (ov.remove) { removed.push(comp.name); continue; }
+    if (sh.some((v) => v)) box = box.map((v, i) => r2(v + (sh[i >> 1] || 0)));
+    cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box, ...(through ? { cap: true } : {}) });
     names.push(comp.name);
   }
-  return { cutouts, names };
+  return { cutouts, names, removed, dirs };
 }
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /**
  * Design an enclosure around an assembly.
  * opts: { style, wall, clearance (the space around every part, mm), textureDensity, orient: 'auto'|'keep', retag: bool,
- *         fastener, cap, power_W (heat of the board, for the analyses) }.
+ *         fastener, cap, power_W (heat of the board, for the analyses),
+ *         compact: 0 | 1 | 2 | 'normal' | 'compact' | 'tightest' (how tight the shell hugs the parts, src/compact.js; omitted = what the enclosure has),
+ *         step: +1 | -1 (one level tighter or looser than the enclosure now), screws: bool (keep the cap screws at the compact levels),
+ *         limit: { level, why } (set by the exact-check guard when a level failed: the board cannot go that tight) }.
  * Returns { project, log: [string], summary }.
  */
 export function designEnclosure(project, assetId, opts = {}) {
@@ -159,27 +180,56 @@ export function designEnclosure(project, assetId, opts = {}) {
     g = guessTags(a);
     if (g.board < 0) throw new Error('could not find a board in the assembly; tag the solids by hand');
     a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
-    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged (inside the clearance)`);
+    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged`);
   }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });
-  P = r.project;
+  P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
   if (!r.components) throw new Error('nothing is tagged as a board or component');
-  // wall and clearance: what was asked, else what the enclosure already has, else the defaults. The rear cap needs wall + clearance of at least 1.6 mm
-  // behind the board's end, or it cuts into the board (found with the exact check); a thinner request raises the clearance and says so.
+  // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
+  // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
   const f0 = P.features.find((x) => x.type === 'enclosure');
-  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: thinner walls do not pass the wall check'); }
-  const w = wall ?? (f0 && Number.isFinite(+f0.wall) ? +f0.wall : 1.6);
-  let c = clearance ?? (f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : 0.3);
-  if (w + c < 1.6) { c = Math.min(10, Math.ceil((1.6 - w) * 20) / 20); log.push(`clearance raised to ${c} mm: the rear cap needs wall + clearance of at least 1.6 mm behind the board`); }
-  const spec = autoSpec(P.pcb, { wall: w, clearance: c });
+  const st0 = compactState(P);
+  let level = opts.compact != null ? levelOf(opts.compact) : null;
+  if (opts.compact != null && level == null) throw new Error('compact must be 0 (normal), 1 (compact) or 2 (tightest)');
+  let atFloor = false;
+  if (opts.step != null) {
+    const s = Number(opts.step); if (!Number.isFinite(s) || s === 0) throw new Error('step must be +1 (tighter) or -1 (looser)');
+    const cur = level ?? (st0 ? st0.level : 0), top = maxLevel(st0), want = cur + (s > 0 ? 1 : -1);
+    level = Math.max(0, Math.min(top, want)); atFloor = s > 0 && want > top;
+  }
+  const explicitLevel = level != null;
+  if (level == null) level = st0 ? st0.level : 0;
+  const D = LEVEL_DEFAULTS[level];
+  // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
+  // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
+  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
+  const w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
+  const style = opts.style || (f0 && f0.style) || 'monolith';
+  const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
+  const spec = autoSpec(withPartClearance(P.pcb), { wall: w, clearance: c, level, screws, fastener });
+  const meta = compactMeta(P.pcb, { level, wall: w, clearance: c, style, screws, fastener });
+  if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
+  spec.compact = meta;
+  if (level > 0) {
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
+    if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
+    if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
+  }
+  if (atFloor) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
-  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.join(', ')})`);
+  if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
+  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => { const l = partLabel(n.replace(/\s*\(.*$/, '')).text; return ports.dirs[n] === '+x' ? l + ' on the rear, through the cap' : l; }).join(', ')})`);
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : {}) };
+  // the cell pattern is a recess in the wall: at the compact levels it is made shallower so 0.6 mm of wall is left under it
+  const prevDepth = f && f.spec && f.spec.compact && f.spec.compact.textureDepth;
+  if (level > 0) { const d = Math.max(0.2, Math.min(0.7, Math.floor((meta.minWall - 0.6) * 20) / 20)); meta.textureDepth = d; if (d < 0.7 || prevDepth) set.textureDepth = String(d); if (style === 'cell' && d < 0.7) log.push(`cell pattern ${d} mm deep, so 0.6 mm of wall is left under it`); }
+  else if (prevDepth) set.textureDepth = '0.7';
   if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
   P.settings.kernel = 'occt';
@@ -195,28 +245,30 @@ export function designEnclosure(project, assetId, opts = {}) {
   P.analysis = P.analysis || emptyAnalysis(); P.ext = P.ext || {};
   const cond = P.analysis.conditions;
   if (opts.power_W == null && board && a.power_W > 0 && !(cond.heat || []).some((x) => x.id === 'board')) { cond.heat = [...(cond.heat || []), { id: 'board', target: { pcb: board.name }, power_W: a.power_W }]; log.push(`heat: ${a.power_W} W on the board (assumed)`); }
+  // no power information at all (a STEP carries none): do not leave 0 W, which would show a clean 25 °C pass. Assume 1 W on the board, flagged "assumed" everywhere it shows.
+  if (board && opts.power_W == null && !(cond.heat || []).some((x) => x.power_W > 0)) { cond.heat = [...(cond.heat || []).filter((x) => x.id !== 'board'), { id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
   if (cond.ambient.gravity === '-z') { cond.ambient.gravity = '-y'; log.push('gravity: the board lies flat (down is -y in the enclosure frame)'); }
   const AF = 'xyz.mdhv.airflow', ST = 'xyz.mdhv.structural';
-  if (!(P.ext[AF] && P.ext[AF].settings)) { P.ext[AF] = { ...(P.ext[AF] || {}), settings: { mode: 'natural', quality: 'draft', max_seconds: 30 } }; log.push('airflow: natural convection, draft resolution (nothing blows on it)'); }
+  if (!(P.ext[AF] && P.ext[AF].settings)) { P.ext[AF] = { ...(P.ext[AF] || {}), settings: { mode: 'natural', quality: 'auto', max_seconds: 30 } }; log.push('airflow: natural convection, resolution chosen from the vents (nothing blows on it)'); }
   if (!(cond.mounts || []).length) { cond.mounts = [{ id: 'desk', kind: 'fixed', body: f.body || 'Shell', face: '-y' }]; log.push('strength: resting on a desk (fixed face under the board)'); }
   if (!(P.ext[ST] && P.ext[ST].settings)) { P.ext[ST] = { ...(P.ext[ST] || {}), settings: { preset: 'drop', preset_dir: '-y' } }; log.push('strength: a 1 m drop onto a hard floor'); }
   // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
   P.features = P.features.filter((x) => !(x.type === 'slot' && /^Vents/.test(x.name || '') && x.auto));
   const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
   const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
-  if (!wantVents && P.ext && P.ext['xyz.mdhv.thermal-estimate']) delete P.ext['xyz.mdhv.thermal-estimate'].vents;
+  if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
-    const ob = orientBox(a.bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
+    const ob = orientBox(effAsset(a).bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
     const top = ob.max[1] + clr2 + shellWall, cx = (ob.min[0] + ob.max[0]) / 2, cz = (ob.min[2] + ob.max[2]) / 2, pitch = 4.6;
     const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
     const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',
       pos: [String(+(cx - pitch * (wantVents - 1) / 2).toFixed(2)), String(+(top - shellWall / 2).toFixed(2)), String(+cz.toFixed(2))], rot: ['-90', '90', '0'], pat: 'linear', patN: String(wantVents), patD: [String(pitch), '0', '0'] });
     v.auto = true; P.features.push(v);
     const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', pos: [v.pos[0], String(+(ob.min[1] - clr2 - shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; P.features.push(vl);
-    const slotMm2 = ((+len.toFixed(1)) - 2.4) * 2.4 + Math.PI * 1.2 * 1.2, rowMm2 = +(slotMm2 * wantVents).toFixed(0), TE = 'xyz.mdhv.thermal-estimate';
-    P.ext = P.ext || {}; P.ext[TE] = { ...(P.ext[TE] || {}), vents: [{ area_mm2: rowMm2, z_mm: +(ob.min[1] - clr2 - shellWall / 2).toFixed(2), note: 'intake row under the board' }, { area_mm2: rowMm2, z_mm: +(top - shellWall / 2).toFixed(2), note: 'exhaust row over the board' }] };
+    const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
     log.push(`vents: ${wantVents} slots through the top and ${wantVents} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
   }
-  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components };
+  syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
+  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor };
   return { project: P, log, summary };
 }

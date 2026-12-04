@@ -4,8 +4,17 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { designEnclosure } from './assembly-design.js';
+import { fitForAI } from './compact.js';
+import { keepFeatureFields } from './keep-region.js';
+import { stationsForAI, setStations } from './enclosure-stations.js';
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
+import { setPort, setPartClearance } from './port-ops.js';
+import { partOp, effAsset } from './part-ops.js';
+import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
+import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
+import { organicOp } from './organic-ai.js'; // ORGANIC
+import { HOLE_TYPES, retypeHole } from './hole-types.js'; // HOLES
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -20,9 +29,11 @@ const PLACE = [
 ];
 const COMMON_TAIL = [
   { k: 'mirror', kind: 'enum', opts: ['', 'x', 'y', 'z', 'xy'], def: '', tip: 'Mirror copy across the YZ (x), XZ (y) or XY (z) plane through the origin; "xy" makes 4 copies' },
-  { k: 'pat', kind: 'enum', opts: ['none', 'linear', 'polar'], def: 'none', tip: 'Repeat the feature' },
+  { k: 'pat', kind: 'enum', opts: ['none', 'linear', 'polar', 'grid'], def: 'none', tip: 'Repeat the feature: in a line, round an axis, or in a grid' },
   { k: 'patN', kind: 'num', def: '2', show: (f) => f.pat !== 'none', tip: 'Instance count' },
-  { k: 'patD', kind: 'vec3', def: V3(10, 0, 0), show: (f) => f.pat === 'linear', tip: 'Step between instances' },
+  { k: 'patD', kind: 'vec3', def: V3(10, 0, 0), show: (f) => f.pat === 'linear' || f.pat === 'grid', tip: 'Step between instances' },
+  { k: 'patN2', kind: 'num', def: '2', show: (f) => f.pat === 'grid', tip: 'Rows in the second direction' },
+  { k: 'patD2', kind: 'vec3', def: V3(0, 10, 0), show: (f) => f.pat === 'grid', tip: 'Step between rows' },
   { k: 'patAxis', kind: 'enum', opts: ['x', 'y', 'z'], def: 'z', show: (f) => f.pat === 'polar' },
   { k: 'patAngle', kind: 'num', def: '360', show: (f) => f.pat === 'polar', tip: '360 spreads instances evenly round the full circle' },
   { k: 'patCenter', kind: 'vec3', def: V3(0, 0, 0), show: (f) => f.pat === 'polar', tip: 'A point on the rotation axis' },
@@ -31,6 +42,10 @@ const COMMON_TAIL = [
 const DIRS = ['+z', '-z', '+x', '-x', '+y', '-y'];
 
 export const TYPES = {
+  // ── F8 modelling tools (src/modelling-types.js): sketch, extrude, revolve, sweep, loft, fillet, hollow, offset_body, combine, mirror_body, pattern_body, align
+  ...MODELLING_TYPES,
+  // ── end F8
+  ...HOLE_TYPES, // HOLES: rect_hole, slot_hole (src/hole-types.js)
   box: {
     label: 'Box', icon: '▭', place: true,
     desc: 'Rectangular block, optionally with rounded corners',
@@ -57,7 +72,7 @@ export const TYPES = {
     fields: [{ k: 'd', kind: 'num', def: '10', tip: 'Diameter' }],
   },
   slot: {
-    label: 'Slot', icon: '▬', place: true,
+    label: 'Slot solid', icon: '▬', place: true,
     desc: 'Obround (stadium) prism, long axis along local X. Good for vents.',
     fields: [
       { k: 'length', kind: 'num', def: '12', tip: 'Overall length including rounded ends' },
@@ -102,7 +117,7 @@ export const TYPES = {
   },
   enclosure: {
     label: 'PCB enclosure', icon: '⬢', place: false, noCommon: true, occt: true,
-    desc: 'Parametric enclosure generated from the pcb block (components, keep-outs, cut-outs). Needs the OCCT kernel. Builds a shell body and a rear cap body, with a B-rep scorecard.',
+    desc: 'Parametric enclosure generated from the pcb block (components, clear space around parts, cut-outs). Needs the OCCT kernel. Builds a shell body and a rear cap body, with a B-rep scorecard.',
     fields: [
       { k: 'name', kind: 'text', def: '' },
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
@@ -117,6 +132,18 @@ export const TYPES = {
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
       { k: 'textureSeed', kind: 'num', def: '11', show: (f) => f.style === 'cell', tip: 'Random seed of the cell layout' },
       { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet}, cap, texture, print' },
+    ],
+  },
+  keep_from: {
+    label: 'Keep from original case', icon: '▣', place: false, noCommon: true, occt: true, noAdd: true, defOp: 'add',
+    desc: 'Keeps a region of a solid of the imported original case (a mounting clamp, bosses, a rail interface): the solid is intersected with the box (min..max, enclosure frame: x length, y up, z width) and unioned into the body, after the enclosure is built, so nothing cuts it away; the part keep-outs still subtract from it. Locked by default. Add it with the keep_from op.',
+    fields: [
+      { k: 'name', kind: 'text', def: '' },
+      { k: 'asset', kind: 'text', def: '', tip: 'Id of the imported assembly' },
+      { k: 'part', kind: 'text', def: '', tip: 'Name(s) of the original case solid(s) to keep a region of, separated by |  (a bare number is a part index)' },
+      { k: 'min', kind: 'vec3', def: V3(0, 0, 0), tip: 'Box corner x0, y0, z0 (mm, case axes)' },
+      { k: 'max', kind: 'vec3', def: V3(10, 10, 10), tip: 'Box corner x1, y1, z1 (mm, case axes)' },
+      { k: 'body', kind: 'text', def: 'Shell', tip: 'Body the kept region is unioned into' },
     ],
   },
   import: {
@@ -158,6 +185,10 @@ export const TYPES = {
   },
 };
 
+// ORGANIC BEGIN: feature types of the organic toolkit (src/organic-types.js); the ops are in applyOps below
+Object.assign(TYPES, ORGANIC_TYPES);
+// ORGANIC END
+
 // Feature types contributed by extension packages. Key: "<packageId>/<typeId>". They are recipes: the package's `expand`
 // returns built-in feature specs and the kernel builds those (see src/ext/resolve.js); a package never produces geometry.
 const EXT_TYPES = {};
@@ -176,11 +207,11 @@ export function fieldsFor(type) {
   const T = TYPES[type];
   if (!T) return [];
   if (T.noCommon) return T.fields;
-  const head = type === 'hole' || type === 'standoff'
+  const head = T.dirBased
     ? [...COMMON_HEAD, { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' }]
     : COMMON_HEAD;
   const mid = T.place ? [...T.fields, ...PLACE] : T.fields;
-  const withPos = type === 'hole' || type === 'standoff' ? head.concat(mid) : head.concat(mid);
+  const withPos = head.concat(mid);
   return withPos.concat(COMMON_TAIL);
 }
 
@@ -192,7 +223,7 @@ export function defaultFeature(type, over = {}) {
   if (!T) throw new Error('unknown feature type ' + type);
   const f = { id: newId(), type, suppressed: false, locked: false };
   if (T.ext) f.ext = T.ext;
-  for (const fd of fieldsFor(type)) f[fd.k] = fd.kind === 'json' ? clone(fd.def) : Array.isArray(fd.def) ? [...fd.def] : fd.def;
+  for (const fd of fieldsFor(type)) f[fd.k] = fd.kind === 'json' || fd.kind === 'pts' ? clone(fd.def) : Array.isArray(fd.def) ? [...fd.def] : fd.def;
   if (T.defOp) f.op = T.defOp;
   if (!f.name) f.name = T.label;
   return Object.assign(f, over);
@@ -328,12 +359,19 @@ export function normalizeFeatureFields(f) {
     } else if (fd.kind === 'enum') {
       v = String(v ?? '');
       if (!fd.opts.includes(v)) throw new Error(`${f.type}.${fd.k} must be one of ${fd.opts.map((o) => `"${o}"`).join(', ')}`);
+    } else if (fd.kind === 'pts') {
+      if (!Array.isArray(v) || v.length > 500) throw new Error(`${f.type}.${fd.k} must be a list of [x, y] points (500 at most)`);
+      v = v.map((p, i) => {
+        if (!Array.isArray(p) || p.length < 2 || p.length > 3) throw new Error(`${f.type}.${fd.k}[${i}] must be [x, y] or [x, y, bulge]`);
+        return p.map((x) => { const t = typeof x === 'number' ? String(x) : x; if (typeof t !== 'string') throw new Error(`${f.type}.${fd.k}[${i}] entries must be numbers/expressions`); checkSyntax(t === '' ? '0' : t); return t; });
+      });
     } else if (fd.kind === 'json') {
       if (v == null || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${f.type}.${fd.k} must be an object`);
       v = clone(v);
     } else if (fd.kind === 'text') v = String(v ?? '');
     out[fd.k] = v;
   }
+  if (ORGANIC_TYPES[f.type]) validateOrganic(f.type, out); // ORGANIC
   return out;
 }
 
@@ -402,6 +440,7 @@ export function applyOps(project, ops, opts = {}) {
         Object.assign(f, fields);
         if (spec.suppressed) f.suppressed = true;
         guardBody(P, f.body, f.op);
+        for (const b of extraBodies(f)) guardBody(P, b, 'add');
         if (!fields.name) f.name = typeDef(spec.type).label;
         const idx = Number.isInteger(op.index) ? Math.max(0, Math.min(P.features.length, op.index)) : P.features.length;
         P.features.splice(idx, 0, f);
@@ -413,6 +452,7 @@ export function applyOps(project, ops, opts = {}) {
         if (!f) throw new Error(`no feature "${op.id}"`);
         guard(P, f, 'edit');
         if (op.set && 'body' in op.set) guardBody(P, String(op.set.body), f.op);
+        if (op.set) for (const b of extraBodies({ ...f, ...op.set })) guardBody(P, b, 'add');
         const merged = normalizeFeatureFields({ ...f, ...(op.set || {}), type: f.type });
         const changed = Object.keys(op.set || {}).filter((k) => k in merged);
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');
@@ -422,6 +462,7 @@ export function applyOps(project, ops, opts = {}) {
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
       }
+      case 'retype_feature': { log.push(retypeHole(P, op, { findFeature, guard, normalizeFeatureFields, defaultFeature })); break; } // HOLES: hole <-> rect hole <-> slot
       case 'remove_feature': {
         const f = findFeature(P, op.id);
         if (!f) throw new Error(`no feature "${op.id}"`);
@@ -447,6 +488,11 @@ export function applyOps(project, ops, opts = {}) {
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
       }
+      case 'keep_from': { // keep a region of the original case (src/keep-region.js); locked by default
+        const f = defaultFeature('keep_from', keepFeatureFields(P, op));
+        guardBody(P, f.body, 'add'); P.features.push(f); log.push(`+ keep_from "${f.name}"`); break;
+      }
+      case 'set_enclosure_stations': { log.push(...setStations(P, op)); break; } // the cross-section table (src/enclosure-stations.js)
       case 'design_enclosure': {
         // one op for "design an enclosure around the imported board": orient, tag, keep-outs, the enclosure feature, optional board heat
         if (P.features.some((f) => f.type === 'enclosure' && featureLocked(P, f))) throw new Error('the enclosure is locked by the user');
@@ -470,6 +516,8 @@ export function applyOps(project, ops, opts = {}) {
         if (P.pcb.components[i].locked) throw new Error(`pcb component "${op.name}" is locked by the user`);
         P.pcb.components.splice(i, 1); log.push(`− pcb component "${op.name}"`); break;
       }
+      case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
+      case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
       case 'ext_set': {
         if (actor === 'ai') throw new Error('ext_set is not available to the AI');
         if (actor === 'ext' && op.id !== opts.extId) throw new Error(`a package may only write its own storage ("${opts.extId}")`);
@@ -556,6 +604,10 @@ export function applyOps(project, ops, opts = {}) {
         if (i >= 0) P.extensions[i] = e; else P.extensions.push(e);
         log.push(`~ extension ${op.id}${'enabled' in op ? (op.enabled ? ' on' : ' off') : ''}`); break;
       }
+      case 'set_part_visible': case 'delete_part': case 'restore_part': case 'move_part': case 'rotate_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
+      // ORGANIC BEGIN: design_organic, set_section, set_path_point, set_blend_primitive, set_warp (src/organic-ai.js)
+      case 'design_organic': case 'set_section': case 'set_path_point': case 'set_blend_primitive': case 'set_warp': { log.push(...organicOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, findFeature, actor })); break; }
+      // ORGANIC END
       default: throw new Error(`unknown op "${op.op}"`);
     }
   }
@@ -565,9 +617,9 @@ export function applyOps(project, ops, opts = {}) {
 /** An imported assembly as the AI sees it: the 30 biggest solids by name, size and tag (sizes in the enclosure frame), not the bytes. */
 function assemblyForAI(a) {
   const M = orientOf(a), r1 = (v) => Math.round(v * 10) / 10;
-  const parts = a.parts.map((p, i) => { const b = orientBox(p.bbox, M); return { i, name: p.name, tag: p.tag || undefined, size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
+  const ea = effAsset(a), parts = a.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.deleted).map(({ p, i }) => { const b = orientBox(ea.parts[i].bbox, M); return { i, name: p.name, tag: p.tag || undefined, ...(p.hidden ? { hidden: true } : {}), ...(p.offset ? { moved_mm: p.offset } : {}), ...(Array.isArray(p.rot) ? { turned_deg: p.rot } : {}), ...(p.locked ? { locked: true } : {}), size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
   parts.sort((x, y) => y.size_mm[0] * y.size_mm[1] * y.size_mm[2] - x.size_mm[0] * x.size_mm[1] * x.size_mm[2]);
-  return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.length, tagged: a.parts.filter((p) => p.tag).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
+  return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.filter((p) => !p.deleted).length, tagged: a.parts.filter((p) => p.tag && !p.deleted).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
 }
 
 /** Compact JSON for the AI: hide assets' bytes, drop default-valued optional fluff. */
@@ -583,5 +635,5 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
 }
