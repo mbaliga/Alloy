@@ -13,7 +13,7 @@ export const PAGE_CSS = `
    --pad-x the inset of text in cards (it puts text under the glyph of the first icon above it), --rw the width of the header cluster and the Inspector card (one width), --lp-w (panel-style.js) the width of the logo group and the left panel,
    --rcol-w the right column. The right column (#rcol: readout, view toolkit, navigation bar) is bottom-anchored above the bar and right-aligned to --edge,
    exactly where the header cluster and the Inspector card end. */
-:root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--ctl:40px;--bar-pad:4px;--bar-h:calc(var(--ctl) + 2 * var(--bar-pad));--pad-x:calc(var(--bar-pad) + (var(--ctl) - 20px) / 2);--bar-r:20px;--rw:364px;--rcol-w:var(--bar-h);--rcol-h:0px;--bar-bottom:var(--edge);--tab-r:14px;--item-r:12px;--tab-h:var(--ctl);--sbh:var(--bar-h);--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
+:root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--ctl:40px;--bar-pad:4px;--bar-h:calc(var(--ctl) + 2 * var(--bar-pad));--pad-x:calc(var(--bar-pad) + 8px);--bar-r:20px;--rw:364px;--rcol-w:var(--bar-h);--rcol-h:0px;--bar-bottom:var(--edge);--tab-r:14px;--item-r:12px;--tab-h:var(--ctl);--sbh:var(--bar-h);--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
 body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shadow:0 2px 8px rgba(30,50,60,.18)}
 @media(pointer:coarse){:root{--ctl:44px;--rw:400px}} /* 44 px targets on touch, 40 px with a mouse: every bar is --ctl + 2 * --bar-pad high */
 @media(max-width:899px){:root{--edge:10px;--gap:6px;--vk:72px}}
@@ -198,6 +198,7 @@ html body #bottom>#selbar .slabel{margin:0 var(--gap) 0 calc(var(--pad-x) - var(
 }
 /* the page bar: tabs and status items share one centre line, evenly spaced; the separators are one height */
 html body #botstrip{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));height:var(--bar-h);padding:var(--bar-pad);border-radius:var(--bar-r);box-sizing:border-box}
+html body .pgtabs{gap:8px}
 html body #sbitems{gap:2px}
 html body .sbsep{height:16px;margin:0 var(--gap)}
 html body #statusbar .sbread{padding:0 var(--gap)}

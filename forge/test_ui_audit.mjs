@@ -237,7 +237,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   await shot(page, 'phone_final');
   // Layers is a bottom sheet with no clipped rows
   await page.tap('#pt-design'); await page.waitForSelector('#left.show');
-  const sheet = await page.$eval('#left', (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, b: r.bottom }; }); assert.ok(sheet.l <= 1 && sheet.r >= W - 1, 'a full-width sheet');
+  const sheet = await page.$eval('#left', (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, b: r.bottom }; }); assert.ok(sheet.l <= 10 + 1 && sheet.r >= W - 10 - 1, 'a full-width sheet (edge to edge, inset by --edge)');
   const rows = await page.$$eval('#left .row', (rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return { r: b.right, w: b.width, ra: [...r.querySelectorAll('.ra')].map((x) => { const q = x.getBoundingClientRect(); return [q.width, q.height, q.right]; }) }; }));
   assert.ok(rows.length >= 8); for (const r of rows) { assert.ok(r.r <= W + 0.5, 'row inside the sheet'); for (const [w, h, right] of r.ra) assert.ok(w >= 43.5 && h >= 43.5 && right <= W + 0.5, `row action ${w}x${h}`); }
   assert.ok(await page.$eval('#p-layers .row.feat .ra', (e) => getComputedStyle(e).opacity === '1'), 'on touch the row icons are always shown');

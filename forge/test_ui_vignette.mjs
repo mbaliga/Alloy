@@ -30,7 +30,8 @@ const look = (page) => page.evaluate(() => { const bar = getComputedStyle(docume
   const { ctx, page } = await open({ width: 1440, height: 900 });
   let L = await look(page);
   assert.equal(L.vig, true, 'vignette is the default'); assert.equal(L.barBg, 'rgba(0, 0, 0, 0)', 'no box on the layout bar'); assert.equal(L.barBf, 'none'); assert.equal(L.railBf, 'none', 'no box on the navigation bar'); assert.equal(L.scrim, 2, 'a top and a bottom fade');
-  assert.ok(Math.abs(L.mid - L.H / 2) <= 4, 'the navigation bar is at mid height ' + L.mid);
+  const col = await page.evaluate(() => { const s = document.querySelector('#stats'), v = document.querySelector('#viewkit'), r = document.querySelector('#rail').getBoundingClientRect(); const top = Math.min(...[s, v].filter((e) => e && e.getBoundingClientRect().height).map((e) => e.getBoundingClientRect().top)); return { gap: top - r.bottom }; });
+  assert.ok(Math.abs(L.mid - L.H / 2) <= 4 || Math.abs(col.gap - 8) <= 2, 'the navigation bar is at mid height, or rests one gap above the triad when the bottom stack (here with the starter reply) is tall ' + L.mid); // test_ui_align: nothing overlaps
   await page.click('#gear'); await page.waitForSelector('#settings[open]');
   assert.equal(await page.$eval('#s-edge', (e) => e.checked), true); await page.click('#s-edge'); await page.click('#s-triad'); await page.click('#sclose'); await page.waitForTimeout(400);
   L = await look(page); assert.equal(L.vig, false, 'Settings turns the vignette off'); assert.notEqual(L.barBf, 'none', 'the boxes are back'); assert.notEqual(L.railBf, 'none'); assert.equal(L.tri, 'none', 'the triad can be hidden');

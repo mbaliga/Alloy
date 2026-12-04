@@ -73,9 +73,8 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   if (compact) {
     assert.ok(await page.isVisible('#sb-more'), T + ': the status bar has a "..." item');
     assert.equal(await page.isVisible('#ortho'), false, T + ': the controls wait behind it');
-    // design moved on purpose: the right column sits above the prompt stack, or beside it on a short (landscape) screen where the stack leaves it a column
-    if (H <= 520) assert.ok(R.rail.l >= R.bottom.r - 1, `${T}: the navigation bar sits beside the bottom stack (${R.rail.l} >= ${R.bottom.r})`);
-    else assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the navigation bar ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
+    // design moved on purpose: the bottom stack is one column from edge to edge on every screen (test_ui_align), so the right column sits above it, landscape included
+    assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the navigation bar ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
     await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open');
     const x = await rect(page, '#sbitems'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the sheet is on screen ${JSON.stringify(x)}`);
     for (const id of ['ortho', 'kchip', 'theme', 'gear', 'sb-units']) {
