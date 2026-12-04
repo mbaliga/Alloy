@@ -27,9 +27,9 @@ const VIEWS = [
   ['1440x900', { width: 1440, height: 900 }, false], ['1280x720', { width: 1280, height: 720 }, false], ['1024x768', { width: 1024, height: 768 }, true],
   ['390x844', { width: 390, height: 844 }, true], ['852x393', { width: 852, height: 393 }, true],
 ];
-// the periphery, by id: [name, selector]
+// the periphery, by id: [name, selector]. The no-key note is a card of its own only when it sits alone (a child of #bottom); with the first-screen hint it is a chip inside that one slim row (src/hint-row.js)
 const EL = {
-  hdrL: 'header .hl', hdrR: '#topbar', insp: '#inspsec', left: '#left', note: '#nokey', reply: '#reply', selbar: '#selbar', dock: '#dock', prompt: '#promptbar',
+  hdrL: 'header .hl', hdrR: '#topbar', insp: '#inspsec', left: '#left', note: '#bottom>#nokey', reply: '#reply', selbar: '#selbar', dock: '#dock', prompt: '#promptbar',
   bar: '#botstrip', toast: '#offtoast', stats: '#stats', triad: '#viewkit', rail: '#rail', legend: '#legend',
 };
 const COLUMN = ['note', 'reply', 'selbar', 'dock', 'prompt', 'bar']; // the bottom stack
@@ -71,7 +71,7 @@ function check(T, d, state) {
     for (const [k, l, r] of rows) need(Math.abs(l - L) <= TOL && Math.abs(r - R) <= TOL, `the bottom stack is one column: ${k} ${l.toFixed(1)}..${r.toFixed(1)} vs ${rows[0][0]} ${L.toFixed(1)}..${R.toFixed(1)}`);
     if (dk && pk && Math.abs(dk.cy - pk.cy) <= TOL) { need(Math.abs(dk.h - pk.h) <= TOL, `tools and prompt are one row: heights ${dk.h} vs ${pk.h}`); need(dk.rad === pk.rad, `tools and prompt share a radius ${dk.rad} vs ${pk.rad}`); need(Math.abs(pk.l - dk.r) <= d.tok.pad * 2 + 4 || Math.abs(dk.l - pk.r) <= d.tok.pad * 2 + 4, `tools and prompt are neighbours (gap ${Math.min(Math.abs(pk.l - dk.r), Math.abs(dk.l - pk.r))})`); }
     const ask = d.ask, nk = d.nkText;
-    if (d.W < 760 && E.note && E.prompt && ask != null && nk != null) need(Math.abs(ask - nk) <= TOL, `note text starts at x=${nk.toFixed(1)} but the prompt text at x=${ask.toFixed(1)}`);
+    if (d.W < 760 && E.note && E.prompt && ask != null && nk != null && Math.abs(E.prompt.l - E.note.l) <= TOL) // only when the prompt starts at the column's left edge: on a phone the tools button sits left of it now need(Math.abs(ask - nk) <= TOL, `note text starts at x=${nk.toFixed(1)} but the prompt text at x=${ask.toFixed(1)}`);
     // the stack is compact and centred on a wide window (one width, <= 720), and uses the window margin on a narrow one
     if (d.W >= 760) need(Math.abs((L + R) / 2 - d.W / 2) <= TOL && R - L <= 720 + TOL, `the stack is compact and centred: ${L.toFixed(1)}..${R.toFixed(1)} in ${d.W}`); else need(Math.abs(L - d.tok.edge) <= TOL && Math.abs(d.W - R - d.tok.edge) <= TOL, `the stack uses the window margin ${d.tok.edge}: ${L.toFixed(1)}..${R.toFixed(1)} in ${d.W}`);
   }
@@ -140,7 +140,7 @@ for (const [name, vp, touch] of VIEWS.filter((v) => !process.env.ONLY || v[0].st
         d.N = { L: +(process.env.N_LEFT || 5), R: +(process.env.N_RIGHT || 5) };
         d.promptOpen = await page.evaluate(() => document.querySelector('#promptbar').classList.contains('open'));
         d.ask = await page.evaluate(() => { const a = document.querySelector('#ask'); if (!a || !a.getBoundingClientRect().width) return null; return a.getBoundingClientRect().left + parseFloat(getComputedStyle(a).paddingLeft); });
-        d.nkText = await page.evaluate(() => { const a = document.querySelector('#nokey .nk-t'); return a && a.getBoundingClientRect().width ? a.getBoundingClientRect().left : null; });
+        d.nkText = await page.evaluate(() => { const a = document.querySelector('#bottom>#nokey .nk-t'); return a && a.getBoundingClientRect().width ? a.getBoundingClientRect().left : null; });
         if (shots) await page.screenshot({ path: path.join(shots, `${name}-${theme}-${mode}-${state}.png`) });
         if (state === 'sel' && !d.el.selbar) console.log(`note ${T}: the selection bar did not open (the click missed the model); not checked in this case`);
         cases++;

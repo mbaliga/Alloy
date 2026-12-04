@@ -105,11 +105,12 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
       const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false');
     }, ms);
   }
-  function show(text, extra) {
+  function show(text, extra, opts) {
     clearTimeout(timer); // a queued next step is not tied to this card: a newer message must not drop it
     rid++; box.dataset.rid = String(rid); // a late note (addNote) belongs to the reply it was made for, not to whichever card is showing then
     box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open', 'full');
-    if (!text) return;
+    box.dataset.passive = text && opts && opts.passive ? '1' : ''; // a hint (first screen, a template loaded): one slim line above the bar, src/hint-row.js
+    if (!text) { box.dispatchEvent(new CustomEvent('replyshown')); return; }
     const { summary, rest, note, problem } = splitReply(text);
     box.dataset.problem = problem ? '1' : '';
     const codes = [], acts = [];
@@ -168,6 +169,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     box.append(top); if (row) box.append(row); box.append(body);
     paintStrip(); paintChips();
     if (!problem) arm(timing.compactMs);
+    box.dispatchEvent(new CustomEvent('replyshown'));
   }
   // while the prompt panel is picking a part, the card must not be in the way; opening the card's notes is the person's choice
   /** A late line for the reply with id `forRid` (default: the one showing); a reply that has since been replaced drops it. It goes behind "details". */

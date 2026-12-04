@@ -627,8 +627,6 @@ body.labels .ib.ichip{width:auto;padding:0 10px}
 #barrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;pointer-events:none}
 #barrow>*{pointer-events:auto}
 #barrow #dock{flex:none;width:auto}
-#barrow .brk{display:none;flex:0 0 100%;height:0;order:-1}
-#barrow.askopen .brk{display:block}
 #promptbar{display:flex;flex-direction:column;align-items:stretch;flex:1 1 300px;min-width:260px;max-width:440px;padding:4px 6px 4px 6px;border-radius:999px;gap:0}
 .ask-row{display:flex;align-items:center;gap:6px}
 .ask-row #spark{flex:none;min-width:40px;height:40px;border-radius:50%;color:var(--acc)}
@@ -668,7 +666,6 @@ body.focuspick #vp canvas{cursor:crosshair}
  #barrow #dock{align-self:stretch}
  #promptbar{max-width:none;flex:none;min-width:0}
  #promptbar.open{order:-1;max-width:none}
- #barrow .brk{display:none!important}
 }
 @media(min-width:900px){#layersdlg{inset:auto 84px 120px auto;max-height:calc(100vh - 200px)}} /* beside the view rail, never over its Overlays button */
 
@@ -704,7 +701,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
  #barrow #dock{align-self:auto}
  #promptbar{flex:1 1 220px;min-width:200px}
  #promptbar.open{flex:1 1 100%;order:-2}
- #barrow.askopen .brk{display:block!important}
  #reply{max-height:26vh}
  #moremenu{left:calc(68px + var(--sal));right:auto;bottom:calc(8px + var(--sab))}
  body.kbd #bottom{bottom:calc(var(--kb) + 6px)}
@@ -803,8 +799,11 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 <div id="bottom">
   <div id="selbar" class="glass" hidden></div>
   <div id="reply" class="glass" hidden></div>
+  <div class="pacts" id="pf-acts" hidden aria-label="Quick changes"></div>
   <div id="barrow">
   <div id="dock" class="glass" role="toolbar" aria-label="Tools">
+    <button class="ib" id="dock-more" type="button" data-ic="layout-template" data-ic-size="18" data-tip="Tools" aria-label="Tools" aria-haspopup="true" aria-expanded="false"></button>
+    <div class="dfly" id="dfly">
     <div class="dg d-modes" role="group" aria-label="Modes">
       <button class="ib on" data-mode="orbit" data-ic="mouse-pointer-2" data-tip="Select" data-key="m-orbit" data-lbl="Select"></button>
       <button class="ib" data-mode="measure" data-ic="ruler" data-tip="Hover anything to see its sizes; tap two points for a distance" data-key="m-measure" data-lbl="Measure"></button>
@@ -818,6 +817,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="t-draw" type="button" data-ic="tool-draw" data-ic-size="18" data-tip="Draw: box, sphere, cylinder" data-key="t-draw" data-lbl="Draw" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"></button>
       <button class="ib" id="t-modify" type="button" data-ic="tool-modify" data-ic-size="18" data-tip="Modify: extrude, fillet, mirror" data-key="t-modify" data-lbl="Modify" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"></button>
     </div>
+    </div>
   </div>
   <div id="promptbar" class="glass">
     <div class="pfocus" id="pfocus" hidden>
@@ -830,14 +830,12 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <span class="sp"></span>
       <button class="ib" id="pclose" type="button" data-ic="x" data-ic-size="18" data-tip="Close the panel"></button>
     </div>
-    <div class="pacts" id="pf-acts" hidden aria-label="Quick changes"></div>
     <div class="ask-row">
       <button class="ib" id="spark" type="button" data-ic="sparkles" data-ic-size="18" data-tip="Ask Forge: open the full panel" aria-expanded="false"></button>
       <textarea id="ask" rows="1" placeholder="Ask for a change…" autocomplete="off" enterkeyhint="send" aria-label="Ask for a change"></textarea>
       <button id="send" data-ic="arrow-up" data-ic-size="18" data-tip="Send" disabled></button>
     </div>
   </div>
-  <span class="brk" aria-hidden="true"></span>
   </div>
 </div>
 <div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button><button class="mi" id="n-keys"></button></div>

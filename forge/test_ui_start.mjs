@@ -48,7 +48,7 @@ async function visit(vp, touch, full) {
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');
-  assert.match(s0.say, /Describe the enclosure/); assert.match(await page.getAttribute('#ask', 'placeholder'), /^Describe (the|your) enclosure/); // shortened to fit the line on a phone
+  assert.match(s0.say, /Describe the enclosure/); { const ph = await page.evaluate(() => { const a = document.querySelector('#ask'); return { shown: a.placeholder, full: a.dataset.full || a.placeholder }; }); assert.match(ph.full, /^Describe (the|your) enclosure/); assert.ok(ph.full.startsWith(ph.shown.replace(/…$/, '')) && /^Describe (the|your)/.test(ph.shown), T + ': what is shown is a whole-word start of it: ' + JSON.stringify(ph)); } // shortened to fit the line; on a phone the tools button takes room beside the prompt (the full line is its title)
   assert.equal(await page.locator('#reply .chip').count(), 3, T + ': three example prompts');
   assert.equal(await page.textContent('#pname').catch(() => '') || await page.inputValue('#pname'), 'Pi Zero enclosure');
   // one prompt, typed, no model configured

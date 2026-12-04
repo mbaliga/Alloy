@@ -1,0 +1,165 @@
+// The prompt stack and point-at-part, measured with getBoundingClientRect / elementFromPoint (Playwright), desktop 1440x900 and phone 390x844 (touch):
+//  (1) phone: the tools and the prompt are ONE row (tools left, 10 px gutters, 44 px targets; the tools are one button that opens a flyout above the row);
+//  (2) opening the prompt keeps the tools beside it and grows upward only, on both sizes;
+//  (3) first load and after the PCB template: the middle 60 % x 60 % of the viewport holds only the canvas (the no-key note and the hint are one slim row above the bar);
+//  (4) after a pick the panel folds to the compact bar with the chip, the one-tap actions are ONE scrolling row above it (<= 44 px), the no-key note is hidden and
+//      the picked point is still the canvas.
+//   PLAYWRIGHT=/path/to/playwright/index.mjs node test_ui_prompt.mjs        (SHOTS=<dir> saves screenshots; PROMPT_NO_BUILD=1 skips the build)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+let chromium;
+try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_prompt: Playwright is not available.'); process.exit(0); }
+if (!process.env.PROMPT_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
+const dist = path.resolve('dist');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const srv = http.createServer((q, s) => { const f = path.join(dist, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
+const base = `http://localhost:${srv.address().port}/`;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
+const errors = [];
+const VIEWS = [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 390, height: 844 }, true]];
+const R = (page, sel) => page.evaluate((q) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, vis: r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' }; }, sel);
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+/** Everything that is not the canvas inside the middle 60 % x 60 % of the viewport (sampled every 8 px), by the id of what is there. */
+const centre = (page) => page.evaluate(() => {
+  const W = innerWidth, H = innerHeight, out = {};
+  for (let x = W * 0.2; x <= W * 0.8; x += 8) for (let y = H * 0.2; y <= H * 0.8; y += 8) {
+    const e = document.elementFromPoint(x, y); if (!e || e.tagName === 'CANVAS') continue;
+    const k = (e.closest('[id]') || e).id || e.tagName; out[k] = (out[k] || 0) + 1;
+  }
+  return out;
+});
+const DOCKED = new Set(['left', 'inspsec', 'p-layers', 'p-params', 'p-check', 'p-analyze', 'insp']); // the docked side panels of a desktop window (they are not floating cards); a phone has none open
+const CARDS = ['#nokey', '#reply', '#selbar', '#pf-acts', '#promptbar', '#dock', '#botstrip'];
+const cardsOutOfCentre = async (page, label) => {
+  const { W, H } = await page.evaluate(() => ({ W: innerWidth, H: innerHeight }));
+  for (const q of CARDS) { const r = await R(page, q); if (!r || !r.vis) continue; assert.ok(r.l >= W * 0.8 || r.r <= W * 0.2 || r.t >= H * 0.8 - 0.5 || r.b <= H * 0.2, `${label}: ${q} sits outside the middle 60 % x 60 %: ${JSON.stringify(r)}`); }
+};
+const rowChecks = async (page, name, closed) => {
+  const d = await R(page, '#dock'), p = await R(page, '#promptbar'), W = await page.evaluate(() => innerWidth);
+  assert.ok(d.vis && p.vis, name + ': both visible');
+  assert.ok(d.r <= p.l + 1, `${name}: tools left of the prompt: ${JSON.stringify({ d, p })}`);
+  near(d.b, p.b, 1, name + ': one row (bottoms line up)');
+  if (closed) { near(d.t, p.t, 1, name + ': same height when closed'); near((d.t + d.b) / 2, (p.t + p.b) / 2, 1, name + ': same centre line'); }
+  return { d, p, W };
+};
+
+for (const [name, vp, touch] of VIEWS) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}-${n}.png`) }); };
+  const tap = (sel) => (touch ? page.tap(sel) : page.click(sel));
+  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+  assert.equal(await page.evaluate(() => window.__af.S.cfg.key), '', 'no model is configured');
+
+  // ── (3) first load: nothing but the canvas in the middle; one slim row above the bar holds the hint and the no-key note
+  let c = await centre(page);
+  const floating = Object.keys(c).filter((k) => !DOCKED.has(k));
+  assert.deepEqual(floating, [], `${name}: first load, only the canvas (and the docked side panels) in the middle: ${JSON.stringify(c)}`);
+  if (name === 'phone') assert.deepEqual(c, {}, 'phone: the middle is the canvas and nothing else');
+  await cardsOutOfCentre(page, name + ' first load');
+  const nk = await R(page, '#nokey'), rp = await R(page, '#reply'), bar = await R(page, '#barrow');
+  assert.ok(nk.vis && rp.vis, 'the no-key note and the hint are on the first screen');
+  assert.ok(await page.evaluate(() => !!document.querySelector('#reply #nokey')), 'the no-key note is a chip inside the hint row, not a second card');
+  assert.ok(rp.h <= 44 && rp.b <= bar.t, `${name}: the hint row is one slim line just above the bar: ${JSON.stringify({ rp, bar })}`);
+  assert.ok(bar.t - rp.b <= 16, name + ': anchored just above the bar');
+  assert.equal(await page.evaluate(() => { const e = document.querySelector('#reply .txt>span'); return getComputedStyle(e).whiteSpace + '/' + getComputedStyle(e).textOverflow; }), 'nowrap/ellipsis', 'single line, ellipsis');
+  await shot('first');
+
+  // ── (1)(2) one row, closed and open
+  const closed = await rowChecks(page, name + ' closed', true);
+  if (name === 'phone') {
+    near(closed.d.l, 10, 1, 'phone: 10 px left gutter'); near(closed.W - closed.p.r, 10, 1, 'phone: 10 px right gutter');
+    assert.ok(closed.d.w < 60, 'the tools are one button wide, not six');
+    const mb = await R(page, '#dock-more'); assert.ok(mb.vis && mb.w >= 44 && mb.h >= 44, 'one tools button, 44 px: ' + JSON.stringify(mb));
+    for (const q of ['#spark', '#send']) { const r = await R(page, q); assert.ok(r.w >= 44 && r.h >= 44, `${q} stays 44 px: ${JSON.stringify(r)}`); }
+    const ta = await R(page, '#ask'); assert.ok(ta.w >= 90, 'the prompt box is what shrinks, and still has room: ' + ta.w);
+    near((closed.d.l + closed.p.r) / 2, closed.W / 2, 1, 'the row is centred');
+    // the flyout: above the row, the seven tools at 44 px, the row itself unchanged
+    await tap('#dock-more'); await page.waitForSelector('#dock.tools-open .dfly');
+    const fly = await R(page, '#dock .dfly'), btns = await page.$$eval('#dock .dfly button', (b) => b.map((x) => { const r = x.getBoundingClientRect(); return [r.width, r.height]; }));
+    assert.ok(fly.b <= closed.d.t, 'the flyout sits above the row: ' + JSON.stringify(fly)); assert.ok(fly.l >= 8 && fly.r <= closed.W - 8, 'and inside the screen');
+    assert.equal(btns.length, 7); assert.ok(btns.every(([w, h]) => w >= 43.5 && h >= 43.5), 'tools are 44 px: ' + JSON.stringify(btns));
+    const after = await R(page, '#dock'); near(after.t, closed.d.t, 0.5, 'the flyout does not move the row'); near((await R(page, '#promptbar')).t, closed.p.t, 0.5, 'nor the prompt');
+    await shot('flyout');
+    await tap('#dock .dfly [data-mode=measure]'); assert.equal(await page.evaluate(() => document.querySelector('#dock').classList.contains('tools-open')), false, 'choosing a mode closes the flyout');
+    await tap('#dock-more'); await tap('#dock .dfly [data-mode=orbit]'); // back to Select
+  } else {
+    near(closed.d.l, closed.W / 2 - 360, 2, 'desktop: the stack is centred');
+    assert.ok((await page.$$eval('#dock .dfly button', (b) => b.filter((x) => x.getBoundingClientRect().width > 0).length)) === 7, 'desktop: the seven tools are visible beside the prompt');
+  }
+  await tap('#spark'); await page.waitForSelector('#promptbar.open');
+  const open = await rowChecks(page, name + ' open', false);
+  assert.ok(open.p.h > closed.p.h + 40, name + ': the opened prompt is taller'); near(open.p.b, closed.p.b, 1, name + ': it grows upward only (bottom edge fixed)'); near(open.d.b, closed.d.b, 1, name + ': the tools do not move');
+  near(open.d.l, closed.d.l, 1, name + ': the tools keep their place'); assert.ok(open.d.h <= closed.d.h + 1, name + ': the tools do not stretch');
+  assert.ok(open.p.t > 0 && open.p.t >= (await R(page, 'header')).b, name + ': and it stays under the header');
+  await shot('open');
+
+  await ctx.close();
+}
+
+// ── (4) point at a part (the box and lid project, no model)
+for (const [name, vp, touch] of VIEWS) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}-${n}.png`) }); };
+  const tap = (sel) => (touch ? page.tap(sel) : page.click(sel));
+  await page.goto(base + '?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+  await cardsOutOfCentre(page, name + ' box start');
+  await tap('#spark'); await page.waitForSelector('#promptbar.open');
+  // ── (4) point at a part: the pick folds the panel; the actions are one row above the bar
+  await tap('#pf-pick'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), true);
+  assert.equal((await R(page, '#nokey')).vis, false, 'the no-key note is hidden while a pick is in progress');
+  const at = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Base'); const m = b.bbox.min.map((v, i) => (v + b.bbox.max[i]) / 2); return window.__af.view.toScreen([m[0], m[1] - 20, b.bbox.max[2]]); });
+  const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at); assert.ok(hit && hit.body, 'the view picks a body at that spot');
+  if (touch) await page.touchscreen.tap(at[0], at[1]); else await page.mouse.click(at[0], at[1]);
+  await page.waitForFunction(() => !!window.__af.S.focus, null, { timeout: 10000 }); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.querySelector('#promptbar').classList.contains('open')), false, name + ': the panel folded to the compact bar');
+  assert.match(await page.textContent('#pf-name'), /^Base, \w+ face$/, 'the chip names the part');
+  assert.ok((await R(page, '#pf-chip')).vis, 'the chip is visible on the folded bar');
+  assert.equal((await R(page, '#nokey')).vis, false, 'the no-key note is hidden while a focus exists');
+  const fb = await R(page, '#promptbar'), fd = await R(page, '#dock'), acts = await R(page, '#pf-acts');
+  assert.ok(fd.r <= fb.l + 1 && Math.abs(fd.b - fb.b) <= 1, name + ': the tools are still beside the folded bar');
+  assert.ok(acts.vis && acts.h <= 44.5 && acts.h >= 30, `${name}: one row of one-tap actions, at most 44 px tall: ${JSON.stringify(acts)}`);
+  assert.ok(acts.b <= fb.t + 0.5, name + ': the actions sit above the bar');
+  assert.ok(acts.t - (await R(page, '#reply')).b > -0.5 || !(await R(page, '#reply')).vis, 'the actions do not overlap the reply card');
+  const rows = await page.$$eval('#pf-acts .pact', (b) => [...new Set(b.map((x) => Math.round(x.getBoundingClientRect().top)))].length); assert.equal(rows, 1, 'a single row of actions (scrolls sideways)');
+  assert.ok(await page.evaluate(() => { const e = document.querySelector('#pf-acts'); return getComputedStyle(e).overflowX === 'auto' || getComputedStyle(e).overflowX === 'scroll'; }), 'scrolls horizontally');
+  if (touch) { const pa = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.getBoundingClientRect().height)); assert.ok(pa.every((h) => h >= 43.5), 'actions are 44 px on touch'); }
+  const top = await page.evaluate((a) => { const e = document.elementFromPoint(a[0], a[1]); return e && e.tagName; }, at);
+  assert.equal(top, 'CANVAS', `${name}: the picked point is still the canvas (got ${top})`);
+  await shot('picked');
+  // clearing the chip hides the row
+  await tap('#pf-clear');
+  await page.waitForFunction(() => !window.__af.S.focus); assert.equal((await R(page, '#pf-acts')).vis, false, 'no focus, no action row');
+  await ctx.close();
+}
+
+// ── (3b) after loading the PCB enclosure template
+for (const [name, vp, touch] of VIEWS) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(800);
+  await page.evaluate(() => document.querySelector('#tmplm [data-tmpl="pcb-enclosure"]').click());
+  await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]');
+  await page.waitForFunction(() => /PCB enclosure template/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); await page.waitForTimeout(600);
+  const c = await centre(page);
+  assert.deepEqual(Object.keys(c).filter((k) => !DOCKED.has(k)), [], `${name}: after the template only the canvas (and docked panels) in the middle: ${JSON.stringify(c)}`);
+  if (name === 'phone') assert.deepEqual(c, {}, 'phone: after the template the middle is the canvas');
+  await cardsOutOfCentre(page, name + ' template');
+  const rp = await R(page, '#reply'), bar = await R(page, '#barrow'); assert.ok(rp.vis && rp.h <= 44 && rp.b <= bar.t, name + ': one slim row above the bar: ' + JSON.stringify(rp));
+  const cards = await page.evaluate(() => ['#nokey', '#reply'].filter((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none'; }).map((q) => q + (document.querySelector(q).parentElement.id || document.querySelector(q).parentElement.className)));
+  assert.ok(cards.length <= 2 && !(await page.evaluate(() => { const a = document.querySelector('#nokey').getBoundingClientRect(), b = document.querySelector('#reply').getBoundingClientRect(); return !document.querySelector('#reply #nokey') && a.width > 0 && b.width > 0; })), name + ': never two stacked cards: ' + cards);
+  // a press anywhere else collapses the hint; the no-key note stays as the same slim row, still one row, never over the middle
+  await page.mouse.click(vp.width / 2, vp.height / 2); await page.waitForTimeout(300);
+  assert.equal((await R(page, '#reply')).vis, false, name + ': the hint collapsed after an interaction: ' + await page.evaluate(() => document.querySelector('#reply').dataset.passive + '/' + document.querySelector('#reply').textContent.slice(0, 80)));
+  const nk = await R(page, '#nokey'); assert.ok(nk.vis && nk.h <= 44 && nk.b <= (await R(page, '#barrow')).t, name + ': the no-key note is the one slim row: ' + JSON.stringify(nk));
+  await cardsOutOfCentre(page, name + ' collapsed');
+  await ctx.close();
+}
+assert.deepEqual(errors, [], errors.join('\n'));
+await browser.close(); srv.close();
+console.log('ok test_ui_prompt');

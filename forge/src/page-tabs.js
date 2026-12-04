@@ -164,14 +164,13 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
 html body #bottom>*{width:auto;box-sizing:border-box}
-html body #bottom>#barrow{width:auto;flex-wrap:nowrap;flex-direction:row;align-items:stretch;justify-content:flex-start;gap:var(--gap)}
+html body #bottom>#barrow{width:auto;flex-wrap:nowrap;flex-direction:row;align-items:flex-end;justify-content:flex-start;gap:var(--gap)} /* ONE row always: tools left, prompt right; the opened prompt grows upward only */
 html body.kbd #bottom:not(#_){bottom:calc(var(--kb) + var(--gap))}
 html body #barrow #promptbar{order:0;flex:1 1 0;min-width:0;max-width:none;box-sizing:border-box;padding:var(--bar-pad);border-radius:var(--bar-r);min-height:var(--bar-h);justify-content:center}
-html body #barrow #promptbar.open{flex:1 1 100%;order:-2;max-width:none;border-radius:var(--bar-r)}
-html body #barrow #dock{order:1;flex:none;width:auto;max-width:none;box-sizing:border-box;height:var(--bar-h);padding:0 var(--bar-pad);border-radius:var(--bar-r);gap:2px;justify-content:flex-start;flex-wrap:nowrap}
+html body #barrow #promptbar.open{flex:1 1 0;order:0;max-width:none;border-radius:var(--bar-r)}
+html body #barrow #dock{order:-1;align-self:flex-end;flex:none;width:auto;max-width:none;box-sizing:border-box;height:var(--bar-h);padding:0 var(--bar-pad);border-radius:var(--bar-r);gap:2px;justify-content:flex-start;flex-wrap:nowrap}
 html body #dock .ib{min-width:var(--ctl);height:var(--ctl);padding:0}
 html body #dock .btn-add{width:var(--ctl);height:var(--ctl);min-height:var(--ctl)}
-html body #barrow.askopen,html body #barrow:has(#promptbar.open){flex-wrap:wrap}
 html body #barrow .ask-row{gap:var(--gap)}
 html body #barrow .ask-row .ib,html body #barrow .ask-row #send,html body #barrow .ask-row #spark{flex:none;min-width:var(--ctl);width:var(--ctl);height:var(--ctl)}
 html body #barrow .ask-row #ask{padding:0;min-height:var(--ctl);line-height:var(--ctl)}
@@ -187,12 +186,18 @@ html body #bottom>#selbar{align-self:stretch;max-width:none;width:auto;padding:v
 html body #bottom>#selbar .sb{min-height:var(--ctl);padding:0 var(--bar-pad) 0 var(--bar-pad);min-width:var(--ctl)}
 html body #bottom>#selbar .sb.x{margin-left:auto}
 html body #bottom>#selbar .slabel{margin:0 var(--gap) 0 calc(var(--pad-x) - var(--bar-pad))}
+html body #dock .dfly{display:contents}
+html body #dock #dock-more{display:none}
+/* a phone: the tools cannot share the row with the prompt at 44 px each, so they are ONE button (44 px) beside it and open as a flyout above the row; the prompt box takes the rest */
 @media(max-width:599px){
- html body #bottom>#barrow{flex-direction:column;align-items:stretch}
- html body #barrow #dock{order:0;justify-content:space-between}
- html body #dock .dg+.dg{margin-left:0;padding-left:0}
+ html body #barrow #dock{position:relative;justify-content:center;padding:0 var(--bar-pad)}
+ html body #dock #dock-more{display:inline-flex;align-items:center;justify-content:center}
+ html body #dock #dock-more[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
+ html body #dock .dfly{display:none}
+ html body #dock.tools-open .dfly{display:flex;align-items:center;position:absolute;left:0;bottom:calc(100% + var(--gap));z-index:41;padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);box-sizing:border-box;max-width:calc(100vw - 2 * var(--edge));background:var(--pop-bg,rgba(13,18,21,.96));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.35)}
+ html body.light #dock.tools-open .dfly{--pop-bg:rgba(250,252,253,.97)}
+ html body #dock .dg+.dg{margin-left:4px;padding-left:4px}
  html body #barrow #dock .dg{flex:none}
- html body #barrow #promptbar{flex:none}
 }
 @media(max-width:899px){
  html body #bottom>#selbar{flex-wrap:wrap;overflow:visible;justify-content:flex-start}
@@ -232,6 +237,31 @@ html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:n
  html body #bottom:not(#_){left:50%;right:auto;transform:translateX(-50%);width:min(var(--stack-w),calc(100vw - 2 * var(--edge) - var(--sal) - var(--sar)))}
  html body #barrow #dock{order:-1}
 }
+/* the first-run offline note is one line on a phone (the whole sentence is its title): its box ends above the middle of the view */
+@media(max-width:899px){html body #offtoast[data-mode=first]{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:var(--bar-h);padding:0 var(--bar-pad) 0 var(--pad-x)}html body #offtoast[data-mode=first] .ot-t{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html body #offtoast[data-mode=first] .chip{flex:none}}
+/* the hint row (src/hint-row.js): the first-screen / template hint and the no-key note are ONE slim line above the bar, never over the middle of the model */
+:root{--hint-h:40px}
+@media(pointer:coarse){:root{--hint-h:44px}html body #bottom>#reply[data-passive="1"],html body #bottom>#nokey{margin-bottom:-2px}} /* 44 px targets; the row rests 4 px above the bar so it ends above the middle 60 % of a phone */
+html body #bottom>#reply[hidden]{display:none!important}
+html body #bottom>#reply[data-passive="1"]{display:flex;flex-direction:row;align-items:center;gap:var(--gap);height:var(--hint-h);min-height:0;max-height:var(--hint-h);padding:0 var(--bar-pad) 0 var(--pad-x);overflow:hidden}
+html body #bottom>#reply[data-passive="1"] .rc-top{display:contents}
+html body #bottom>#reply[data-passive="1"] .rc-top::before,html body #bottom>#reply[data-passive="1"] .rc-det,html body #bottom>#reply[data-passive="1"] .rc-more-btn,html body #bottom>#reply[data-passive="1"] .rc-body{display:none}
+html body #bottom>#reply[data-passive="1"] .txt{align-self:stretch;display:flex;align-items:center;flex:0 1 auto;min-width:0;min-height:0;max-width:46%;order:1}
+html body #bottom>#reply[data-passive="1"] .txt>span{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body #bottom>#reply[data-passive="1"] .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
+html body #bottom>#reply[data-passive="1"] .rc-acts>*{flex:none}
+@media(max-width:599px){html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
+html body #bottom>#reply[data-passive="1"] .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
+html body #bottom>#reply[data-passive="1"] .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
+html body #bottom>#reply[data-passive="1"] .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
+/* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
+html body #bottom>#pf-acts{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:44px;gap:6px;padding:0;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+html body #bottom>#pf-acts::-webkit-scrollbar{display:none}
+html body.hasfocus:not(.focuspick) #bottom>#pf-acts:not([hidden]){display:flex}
+html body #bottom>#pf-acts .pact{flex:none;white-space:nowrap;max-height:44px}
+html body.hasfocus:not(.pbopen) #bottom>#reply.rc:not([data-passive="1"]){max-height:min(112px,16vh)} /* a line and its chips, no more */
+html body.hasfocus:not(.pbopen) #bottom>#reply.rc .rc-body,html body.hasfocus:not(.pbopen) #bottom>#reply.rc .rc-det{display:none}
+html body.hasfocus:not(.pbopen) #bottom>#reply.rc .txt>span{-webkit-line-clamp:1}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
 html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
 html body .pgtabs .pt-i{display:inline-flex;flex:none}
