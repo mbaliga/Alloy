@@ -299,7 +299,7 @@ function refreshAddMenu() { if (tools) tools.refresh(); }
 // Built-in analyses: the four packages that ship with Forge (own code, same origin, listed in build.mjs) install and switch on with one
 // press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
 // no scorecard checks, so they never change a pass or fail until the user adds them. The Alloy Runner is not built in: it sends geometry out.
-const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'] };
+const BUILTIN = { thermal: ['thermal-estimate', 'xyz.mdhv.thermal-estimate', 'thermal-estimate', 'Heat'], thermal3d: ['thermal-3d', 'xyz.mdhv.thermal-3d', 'thermal-3d', 'Heat 3D'], airflow: ['airflow', 'xyz.mdhv.airflow', 'airflow', 'Airflow'], structural: ['structural', 'xyz.mdhv.structural', 'structural', 'Strength'], fatigue: ['fatigue', 'xyz.mdhv.fatigue', 'fatigue', 'Fatigue'] };
 // Once an enclosure exists the heat package is fetched (same origin) and installed in the background, so its first tap does not wait for the download. It is not switched on and nothing in the project changes.
 let heatTries = 0;
 async function prewarmHeat() {
@@ -323,20 +323,28 @@ function openPicker() {
   showSheet('analyze'); renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0;
   const sl = document.querySelector('#p-analyze select[aria-label="Analysis"]'); if (sl) { sl.focus(); try { sl.showPicker && sl.showPicker(); } catch (_) { /* needs a tap on some browsers: it is focused */ } }
 }
+/** Install (from our own files) and switch on a built-in analysis without selecting it. Returns true when it was not there before. */
+async function ensureBuiltin(kind) {
+  const [file, ext, , label] = BUILTIN[kind] || BUILTIN.thermal; let fresh = false;
+  if (!registry.get(ext)) {
+    fresh = true; say(`Switching on ${label}…`);
+    const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); // our own files: a host that gates them behind a login cookie (a preview deployment) needs it
+    if (!r.ok) throw new Error(`the server answered ${r.status}`);
+    extHost.stop(ext); panes.drop(ext); resolver.clear();
+    await registry.install(new Uint8Array(await r.arrayBuffer()));
+  }
+  const m = registry.get(ext).manifest;
+  if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); dropUndo(n0); /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ fresh = true; }
+  return fresh;
+}
+const dropUndo = (n0) => { if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } };
 async function openAnalysis(kind, { run = false } = {}) {
   if (run && needEnclosure()) return;
-  const [file, ext, item, label] = BUILTIN[kind] || BUILTIN.thermal;
+  const [, ext, item] = BUILTIN[kind] || BUILTIN.thermal;
   let switching = false; // only the transient "Switching on…" note is cleared afterwards: a reply (with its Undo and next steps) that started this analysis must stay
   try {
-    if (!registry.get(ext)) {
-      switching = true; say(`Switching on ${label}…`);
-      const r = await fetch(`ext-samples/${file}.alloyext`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); // our own files: a host that gates them behind a login cookie (a preview deployment) needs it
-      if (!r.ok) throw new Error(`the server answered ${r.status}`);
-      extHost.stop(ext); panes.drop(ext); resolver.clear();
-      await registry.install(new Uint8Array(await r.arrayBuffer()));
-    }
-    const m = registry.get(ext).manifest;
-    if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ }
+    switching = !registry.get(ext);
+    await ensureBuiltin(kind);
     extUi.refreshTabs(); analyzeUi.select(ext, item); showSheet('analyze'); /* opening an analysis, from a chip or anywhere, switches to the ANALYSIS tab */ renderPanes(); const ap = $('#p-analyze'); if (ap) ap.scrollTop = 0; blip(900); if (switching) say('');
     if (run && S.result && S.result.bodies.length) analyzeUi.run();
     else if (run && kernelNote(S)) say('✕ ' + kernelNote(S));
@@ -1350,7 +1358,7 @@ async function boot() {
           leave: () => { const ap = $('#p-analyze'); if (home.p) { home.p.insertBefore(ap, home.next && home.next.parentNode === home.p ? home.next : null); home.p = null; } ap.hidden = S.pane !== 'analyze'; } },
       } }); }
   pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi, onPage: () => loopsPage && loopsPage.sync(), pop: popout });
-  analyzeUi = mountAnalyze({ openAnalysis, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+  analyzeUi = mountAnalyze({ openAnalysis, ensureBuiltin, dropUndo, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });

@@ -32,7 +32,7 @@ function design({ watts = 1, ambient = {}, mounts = [], material = 'abs', size =
   let P = applyOps(migrate(emptyProject()), feats.map((feature) => ({ op: 'add_feature', feature }))).project;
   P.pcb = { ...P.pcb, components: [{ name: 'board', kind: 'box', role: 'board', box: [-25, 25, -16, 16, 6, 7.6] }, { name: 'mcu', kind: 'box', role: 'component', box: [-4, 4, -4, 4, 7.6, 9.6] }] };
   const ops = [{ op: 'set_body_material', body: 'Case', material }, { op: 'set_ambient', ambient: { temperature_K: 298.15, ...ambient } },
-    ...(watts > 0 ? [{ op: 'set_condition', list: 'heat', item: { id: 'h1', target: { pcb: 'mcu' }, power_W: watts } }] : []),
+    ...(watts >= 0 ? [{ op: 'set_condition', list: 'heat', item: { id: 'h1', target: { pcb: 'mcu' }, power_W: watts } }] : []), // watts: 0 is a source the person set to 0 W (an empty list is "nothing set" and gets the assumed 1 W, test_analysis_defaults.mjs)
     ...mounts.map((item) => ({ op: 'set_condition', list: 'mounts', item })), ...extra];
   P = applyOps(P, ops).project;
   return P;
@@ -213,5 +213,5 @@ test('no heat source: the result is flagged invalid ("meaningless") instead of a
   assert.match(cold.invalid, /^No heat source: the result is meaningless/); assert.match(cold.warnings[0], /^No heat source/); assert.ok(Math.abs(cold.summary.find((x) => x.metric === 'max_component_temp').value - 25) < 0.01);
   const warm = await run(design({ watts: 1 })); assert.equal(warm.invalid, undefined);
   const P = design({ watts: 1 }); P.analysis.conditions.heat[0].assumed = true;
-  const guess = await run(P); assert.equal(guess.invalid, undefined); assert.match(guess.warnings.find((w) => /ASSUMED/.test(w)), /Set the real watts/);
+  const guess = await run(P); assert.equal(guess.invalid, undefined); assert.match(guess.warnings.find((w) => /Set the real watts/.test(w)), /ASSUMED/); assert.match(guess.warnings[0], /^ASSUMED: 1 W of heat/); // the result now also lists the assumption first, from the host (analysis/defaults.js)
 });

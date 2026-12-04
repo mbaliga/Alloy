@@ -602,14 +602,14 @@ function evaluateFatigue(input) {
   const strSet = (input.project && input.project.ext && input.project.ext[FAT_STR_EXT] && input.project.ext[FAT_STR_EXT].settings) || {};
   let gA3 = null, recoilOk = false;
   if (!sU) gap('structural-missing', '', w0, 'Structural (A3) has not been run on this design, so there is no shot stress to take fatigue from; only the thermal cycling was evaluated.', 'Run Analyze > Strength with the load preset "recoil" and a fixed mount, then run this analysis again.');
-  else if ((strSet.preset || 'none') !== 'recoil') gap('structural-preset', '', w0, `The Structural result was not run with the load preset "recoil" (it is "${strSet.preset || 'none'}"), so its stress is not the stress of a shot; the recoil block was skipped.`, 'Set the load preset to "recoil" in the Strength settings, run it, then run this analysis again.');
+  else if (!['recoil', 'drop'].includes(strSet.preset || 'none')) gap('structural-preset', '', w0, `The Structural result was not run with a shot load preset ("recoil" or "drop"; it is "${strSet.preset || 'none'}"), so its stress is not the stress of a shot; the recoil block was skipped.`, 'Set the load preset to "recoil" (or "drop") in the Strength settings, run it, then run this analysis again.');
   else { gA3 = sRow('preset_acceleration_g'); if (!(gA3 > 0)) gap('structural-g', '', w0, 'The Structural result carries no recoil acceleration, so the stress cannot be scaled to the duty profile; the recoil block was skipped.', 'Run Strength again with the recoil preset and a non-zero g.'); else recoilOk = true; }
   // Structural puts every non-preload load in one solve: the stress difference peak - rest is only the shot when the recoil preset is the only load
   const extraLoads = recoilOk ? [...(conditions.loads || []).map((l) => `${l.kind} load "${l.id}"`), ...(strSet.self_weight === 'on' ? ['self weight'] : [])] : [];
   if (extraLoads.length) gap('structural-extra-loads', '', w0, `The Structural result has loads besides the recoil preset (${extraLoads.join(', ')}), and the peak minus rest stress contains them all, so scaling it by the recoil g gives a wrong shot stress; the recoil damage is shown with the confidence capped at low.`, 'Run Strength with only the recoil preset (and bolt preloads), no other loads and self weight off, then run this analysis again.', 'low');
   const kShot = recoilOk ? duty.shots.peak_g / gA3 : 0;
   if (recoilOk) {
-    warnings.push(`Recoil: the Structural stress was computed at ${gA3.toFixed(0)} g (its recoil preset); linear elasticity scales it to the duty profile's ${duty.shots.peak_g} g (factor ${kShot.toFixed(3)}). Quasi-static: the dynamic amplification of the half-sine pulse (${duty.shots.pulse_ms} ms) is not modelled, which can make the real stress higher (A6d).`);
+    warnings.push(`Recoil: the Structural stress was computed at ${gA3.toFixed(0)} g (its ${strSet.preset} preset${strSet.preset === 'drop' ? ', taken as the shot' : ''}); linear elasticity scales it to the duty profile's ${duty.shots.peak_g} g (factor ${kShot.toFixed(3)}). Quasi-static: the dynamic amplification of the half-sine pulse (${duty.shots.pulse_ms} ms) is not modelled, which can make the real stress higher (A6d).`);
     rows.push({ metric: 'shot_scale_factor', value: +kShot.toPrecision(6), unit: '' });
   }
   const peakBoundary = sRow('peak_on_boundary') === 1, a3Max = sRow('max_von_mises');
@@ -628,12 +628,13 @@ function evaluateFatigue(input) {
   for (const b of input.bodies) {
     const mat = bodyMaterial[b.name], nv = b.positions.length / 3, bodyWhere = [(b.bbox.min[0] + b.bbox.max[0]) / 2, (b.bbox.min[1] + b.bbox.max[1]) / 2, (b.bbox.min[2] + b.bbox.max[2]) / 2];
     if (!mat) continue;
-    if (mat.assumed) { gap(`material:${b.name}`, b.name, bodyWhere, `Body "${b.name}" has no material assigned, so its fatigue strength is unknown and it was not evaluated.`, 'Assign a material in Analyze > Materials.'); continue; }
+    // an assumed default material (the body has none): its typical data is used so the life is a number, the flag says it is an estimate on an assumed material
+    if (mat.assumed) gap(`material:${b.name}`, b.name, bodyWhere, `Body "${b.name}" has no material assigned: ${mat.name} is ASSUMED, so its life uses that material's typical fatigue data and is an estimate.`, 'Assign the real material in Analyze > Materials.', 'low');
     const du = mat.durability || {}, fat = du.fatigue;
     if (!fat) { gap(`fatigue:${b.name}`, b.name, bodyWhere, `${mat.name} (${b.name}) has no fatigue data (S-N points), so its life was not calculated.`, `Add a durability.fatigue block (S-N amplitude points at R = -1, quality and sources) to the material through set_material, or choose a material that has one.`); continue; }
     const Su0 = mat.props.tensile_strength != null ? mat.props.tensile_strength / 1e6 : null;
     if (!(Su0 > 0)) { gap(`tensile:${b.name}`, b.name, bodyWhere, `${mat.name} (${b.name}) has no tensile strength, which the mean-stress correction needs, so its life was not calculated.`, 'Enter the tensile strength of the material in Analyze > Materials.'); continue; }
-    const plastic = isPlasticMat(mat), quals = [fat.quality, mat.quality.tensile_strength];
+    const plastic = isPlasticMat(mat), quals = [fat.quality, mat.quality.tensile_strength]; if (mat.assumed) quals.push('estimate');
     let fl = fat.interlayer ? fat.interlayer.value : null;
     const fdm = mat.cls === 'fdm-polymer' || (mat.props.interlayer_factor != null && mat.props.interlayer_factor < 1);
     if (fl == null && fdm) { gap(`interlayer:${b.name}`, b.name, bodyWhere, `${mat.name} (${b.name}) has no fatigue inter-layer factor, so stress across the printed layers is not knocked down in the life; the result is optimistic for loads across the layers.`, 'Add durability.fatigue.interlayer (a factor on the fatigue strength across the layers) to the material.', 'low'); quals.push('estimate'); }

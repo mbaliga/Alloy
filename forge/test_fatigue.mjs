@@ -150,7 +150,8 @@ test('data gaps: no duty, no Structural result, a Structural result that is not 
   const gaps = (r) => r.flags.filter((f) => f.mechanism === 'data_gap'), ids = (r) => gaps(r).map((f) => f.id);
   let r = core.evaluateFatigue(synth({ duty: null })); assert.deepEqual(ids(r), ['gap:duty']); assert.equal(r.summary.length, 0); validateFlag(r.flags[0]); assert.equal(r.flags[0].value, null);
   r = core.evaluateFatigue(synth({ noStructural: true })); assert.ok(ids(r).includes('gap:structural-missing')); assert.equal(flagOf(r, 'fatigue:'), undefined, 'no stress, no fatigue flag');
-  r = core.evaluateFatigue(synth({ preset: 'drop' })); assert.ok(ids(r).includes('gap:structural-preset') && /recoil/.test(gaps(r)[0].fix.text));
+  r = core.evaluateFatigue(synth({ preset: 'none' })); assert.ok(ids(r).includes('gap:structural-preset') && /recoil/.test(gaps(r)[0].fix.text)); // the drop preset is taken as the shot since the assumed defaults use it (below)
+  r = core.evaluateFatigue(synth({ preset: 'drop' })); assert.ok(!ids(r).includes('gap:structural-preset'), 'a drop run is a shot load: the recoil block runs on it');
   r = core.evaluateFatigue(synth({ fatigue: null })); assert.ok(ids(r).includes('gap:fatigue:Part')); assert.equal(flagOf(r, 'fatigue:Part'), undefined, 'a body with no S-N data gets no made-up life');
   r = core.evaluateFatigue(synth({ tensile: null })); assert.ok(ids(r).includes('gap:tensile:Part'));
   r = core.evaluateFatigue(synth({ assumed: true })); assert.ok(ids(r).includes('gap:material:Part'));

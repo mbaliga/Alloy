@@ -438,11 +438,16 @@ const AF_ASSUMPTIONS = [
 /** The analysis run: forced airflow, or natural convection with conjugate conduction (experimental). */
 async function runAirflow(input, ctx) {
   const t0 = Date.now(), { settings: s0, warnings: sw } = settingsOf(input), warnings = [...sw], settings = { ...s0 };
-  const S = input.setup, cond = S.conditions, natural = settings.mode === 'natural';
+  const S = input.setup, cond = S.conditions; let natural = settings.mode === 'natural', assumedNatural = !!(((input.project && input.project.ext && input.project.ext[AF_ID]) || {}).settings || {}).assumed_mode; // natural convection that nobody asked for
   ctx.progress(0.01);
   const Tamb = cond.ambient.temperature_K, air = airProps(Tamb);
   settings.freeSpeed = natural ? 0 : settings.speed_ms > 0 ? settings.speed_ms : (cond.ambient.airspeed_ms || 0);
-  if (!natural && !(settings.freeSpeed > 0) && !settings.fans.length) throw new Error('nothing drives the air: set the air speed (Analyze > Conditions > ambient, or the setting Air speed), add a fan (the set-airflow tool), or choose the natural convection mode');
+  if (!natural && !(settings.freeSpeed > 0) && !settings.fans.length) { // nothing drives the air: natural convection, said in the result (never a refusal)
+    if (!((cond.heat || []).length)) throw new Error('nothing drives the air and nothing is hot: set the air speed (Analyze > Conditions > ambient, or the setting Air speed), add a fan (the set-airflow tool), or add a heat source (Analyze > Conditions > heat) for natural convection');
+    natural = true; settings.mode = 'natural'; settings.freeSpeed = 0; assumedNatural = true;
+    if (!(S.assumed || []).some((a) => a.kind === 'airflow')) warnings.unshift('ASSUMED: natural convection: no air speed or fan is set, so nothing blows on the model (set an air speed or a fan to run forced flow).');
+  }
+  settings.assumedNatural = assumedNatural;
   if (natural && !((cond.heat || []).length)) throw new Error('natural convection needs at least one heat source (Analyze > Conditions > heat)');
   const settingsAll = settings; let gpu = null;
   if (settings.backend !== 'cpu' && !natural) { gpu = await lbmGpuBackend(); if (!gpu) warnings.push(`WebGPU is not available${lbmGpuBackend.lastError ? ` (${lbmGpuBackend.lastError})` : ''}; the CPU solver is used with a smaller lattice.`); }
@@ -598,11 +603,17 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   else if (natural && dropped) invalid = `A heat source is smaller than the grid can hold (${dropped.replace(/ \(.*$/, '')}), so its heat was left out and the temperatures are too low. Try Fine.`;
   let fix = null;
   const riseRow = rows.find((x) => x.metric === 'max_air_temperature_rise'), snap = `${riseRow ? `The air inside had warmed by ${riseRow.value.toFixed(0)} K` : 'The run'} and ${+(through * 1e6).toPrecision(2)} mL/s was moving through the vents at that moment`;
-  if (!invalid && natural && !run.converged) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
+  // The out-of-the-box run (natural convection nobody asked for, grid sized to the time limit) keeps its numbers when time runs out: they are labelled NOT CONVERGED and the one tap that allows more time is offered.
+  // A run the person set up (their mode, resolution or grid) keeps the stricter rule: numbers that change with the time limit are not an answer.
+  const quick = !!fastInfo && !!settings.assumedNatural;
+  if (quick && natural && !invalid && !run.converged) {
+    const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
+    fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
+  } else if (!invalid && natural && !run.converged) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
     const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
     invalid = `The flow had not settled when the run ended (${run.capped ? `the ${Math.round(settings.max_seconds)} s time limit was reached on this machine` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
     fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
-  } else if (!invalid && natural && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) {
+  } else if (!invalid && natural && !quick && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) {
     invalid = `The air inside settled without moving: every part of the inside reads as dead air and the flow through the vents is ${through < 1e-9 ? 'zero' : +(through * 1e6).toPrecision(2) + ' mL/s'}. That is what a grid that closes the slots gives, not what the design does, so it is not shown as an answer. ${snap}. Use a finer resolution, or Heat for the vent flow.`;
   }
   if (invalid && fastInfo && !fix) { // the quick run could not give an answer: the one tap is the finer grid that shows the vents
@@ -611,6 +622,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
     if (need) { fix = { label: `More detail (slower): ${need >= 90 ? Math.round(need / 60) + ' min' : need + ' s'}`, settings: { detail: 'more', max_seconds: need }, seconds: need }; invalid += ` The quick run is coarse (${h.toFixed(2)} mm voxels); More detail (slower) uses ${ap.hNeed.toFixed(2)} mm voxels and takes about ${need >= 90 ? Math.round(need / 60) + ' min' : need + ' s'} here.`; }
   }
   if (coarse) warnings.unshift(`COARSE RESULT, lower confidence: ${h.toFixed(2)} mm voxels (fast mode)${D.opened && D.opened.components ? `; the vents${fastInfo.minWidth ? ` (narrowest ${fastInfo.minWidth.toFixed(1)} mm)` : ""} are not resolved at this voxel size, so they were opened by area (${D.opened.fineArea_mm2.toFixed(0)} mm² in the design, ${D.opened.coarseArea_mm2.toFixed(0)} mm² in the grid)` : ''}. ${run.converged ? 'The averaged kinetic energy and temperature settled (the mean over twelve checks moved under 3 % and 1 %; the coarse lattice rocks between states, so an instant is not compared)' : 'It did not settle'}. Use it to see where air goes and how large the flow is, not as a number to design to; "More detail (slower)" runs the fine grid.`);
+  if (quick && natural && !invalid && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) warnings.unshift(`Almost all of the inside reads as slow air at this ${h.toFixed(2)} mm voxel (${+(through * 1e6).toPrecision(2)} mL/s through the vents): at a coarse grid that is as likely to be the slots closing as the design, so read it as "little air movement", not a measured zero. More detail (slower) uses a finer grid.`);
   if (natural && !run.converged) warnings.unshift(`NOT CONVERGED: the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
   if (invalid) warnings.unshift(invalid);
   ctx.progress(1);

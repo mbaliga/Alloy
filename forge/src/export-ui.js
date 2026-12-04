@@ -8,6 +8,8 @@ import { previewCache, orientOf, apply3 } from './assembly.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from './analysis/setup.js';
 import { verdictFor } from './analysis/verdict.js';
+import { fillNotRun } from './analysis/scorecard.js';
+import { assumedFor } from './analysis/defaults.js';
 import { metricLabel, fmtValue } from './labels.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
@@ -67,6 +69,7 @@ export async function analysisSections(S, runner) {
     for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (the imported file has no power information, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
     if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}` });
     for (const m of c.mounts || []) assumptions.push({ text: `${m.kind === 'contact' ? 'Contact' : m.kind === 'slider' ? 'Slider' : 'Fixed'} mount: ${m.body} ${m.face}${m.box ? ' within ' + m.box.join(', ') + ' mm' : ''}` });
+    for (const a of assumedFor(d.item.id, setup.assumed || [])) if (!(a.kind === 'heat')) assumptions.push({ text: a.text, assumed: true });
     for (const b of setup.bodies) if (b.assumed) assumptions.push({ text: `${b.name}: no material chosen, ${b.material.name} assumed`, assumed: true });
     out.push({ id: `${d.ext}/${d.item.id}`, label: d.item.label || d.item.id, validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
       summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: metricLabel(s.metric), value: fmtValue(s.metric, s.value, s.unit || '') })), assumptions, warnings: r.warnings || [] });
@@ -82,7 +85,10 @@ export function mountExports(env) {
     say('Preparing the report…');
     try {
       if (!(S.card && S.card.res)) await runCard(true); // no scorecard yet: run the checks first, the report is empty of them otherwise
-      const card = S.card && S.card.res ? S.card.res : null;
+      let card = S.card && S.card.res ? S.card.res : null;
+      if (card && env.runner) { // a stored analysis result is never reported as NOT RUN (a Heat 3D result fills the heat rows, named)
+        try { const rs = env.runner, P = S.project, fresh = new Set((await rs.summaries(P, S.result)).map((x) => x.id)); card = fillNotRun(card, { declared: rs.declared(P), lastResult: rs.lastResult, fresh, limits: (P.analysis && P.analysis.conditions && P.analysis.conditions.limits) || {} }); } catch (_) { /* keep the card as it was */ }
+      }
       let shots = { images: [], ghost: false };
       try { shots = renderViews(view, S); } catch (e) { /* the 3D view could not draw (no GL): the report says so */ }
       const warnings = [];

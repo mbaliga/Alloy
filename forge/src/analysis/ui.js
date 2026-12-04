@@ -14,15 +14,17 @@ import { verdictFor } from './verdict.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
+import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from './defaults.js';
 import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
-// The four analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
+// The analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
 export const BUILT_IN = [
   { kind: 'thermal', ext: 'xyz.mdhv.thermal-estimate', item: 'thermal-estimate', name: 'Heat (estimate)', what: 'Quick heat estimate' },
   { kind: 'thermal3d', ext: 'xyz.mdhv.thermal-3d', item: 'thermal-3d', name: 'Heat 3D', what: 'Heat through walls and parts' },
   { kind: 'airflow', ext: 'xyz.mdhv.airflow', item: 'airflow', name: 'Airflow', what: 'Coarse airflow estimate' },
   { kind: 'structural', ext: 'xyz.mdhv.structural', item: 'structural', name: 'Strength', what: 'Screening check of a drop' },
+  { kind: 'fatigue', ext: 'xyz.mdhv.fatigue', item: 'fatigue', name: 'Fatigue', what: 'Life under repeated drops' },
 ];
 const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 
@@ -42,7 +44,16 @@ export function mountAnalyze(env) {
   const bodies = () => (S.result ? S.result.bodies.map((b) => b.name) : []);
   // ───────── time before a run, and the one sentence after it
   const hasGpu = () => typeof navigator !== 'undefined' && !!navigator.gpu;
-  const etaOf = (d) => { const q = ((((S.project.ext || {})[d.ext] || {}).settings || {}).quality) ?? ((d.item.settings || []).find((x) => x.key === 'quality') || {}).def ?? 'auto'; return etaSeconds({ id: d.item.id, quality: q, gpu: hasGpu(), history: loadHistory() }); };
+  const etaOf = (d) => { const q = ((((S.project.ext || {})[d.ext] || {}).settings || {}).quality) ?? ((d.item.settings || []).find((x) => x.key === 'quality') || {}).def ?? 'auto'; const e = etaSeconds({ id: d.item.id, quality: q, gpu: hasGpu(), history: loadHistory() }), cap = d.item.id === 'airflow' ? ((((S.project.ext || {})[d.ext] || {}).settings || {}).max_seconds) : 0; return cap > 0 && e.seconds ? { ...e, seconds: Math.min(e.seconds, cap) } : e; }; // an airflow run stops at its time limit
+  const STR_UP = 'xyz.mdhv.structural/structural', SHORT = { heat: 'board heat', airflow: 'natural convection', mount: 'fixed base', preset: '1 m drop', duty: 'default duty' };
+  /** Write the defaults nothing was set for (analysis/defaults.js) into the project as one step that is not an undo entry: they are shown, editable and marked ASSUMED. */
+  function materialize() {
+    const d = current(), { ops: o } = seedOps(S.project, S.result, d ? ASSUMED_FOR[d.item.id] || null : null); if (!o.length) return false;
+    const n0 = S.undo ? S.undo.length : 0;
+    if (!env.commitOps(o)) return false;
+    if (env.dropUndo) env.dropUndo(n0);
+    return true;
+  }
   const heatItem = (hs, w) => { const { assumed, ...rest } = hs; return { ...rest, power_W: Math.max(0, w) }; }; // a number a person typed is no longer a guess
   const ICON = { ok: '✓', warn: '△', bad: '✕', invalid: '⚠', info: 'ℹ' };
   function assumeControl(a) {
@@ -59,10 +70,11 @@ export function mountAnalyze(env) {
   // what the run is doing, in words: the stage by how far along it is (the packages report a fraction only)
   function stageText(d, v) {
     const k = d && d.item ? d.item.id : '';
-    const [a, b, c] = k === 'structural' ? ['Setting up the grid', 'Solving the stress', 'Reading the results'] : k === 'airflow' ? ['Building the air grid', 'Solving the airflow', 'Reading the results'] : k === 'thermal-3d' ? ['Building the 3D grid', 'Solving the heat', 'Reading the results'] : ['Setting up', 'Solving', 'Reading the results'];
+    const [a, b, c] = k === 'fatigue' ? ['Setting up', 'Working out the life', 'Reading the results'] : k === 'structural' ? ['Setting up the grid', 'Solving the stress', 'Reading the results'] : k === 'airflow' ? ['Building the air grid', 'Solving the airflow', 'Reading the results'] : k === 'thermal-3d' ? ['Building the 3D grid', 'Solving the heat', 'Reading the results'] : ['Setting up', 'Solving', 'Reading the results'];
+    if (st.up && v < 0.9) return `Strength first (${Math.round(v / 0.9 * 100)} %) · `;
     return `${v < 0.1 ? a : v < 0.9 ? `${b} (${Math.round(v * 100)} %)` : c} · `;
   }
-  function verdictBlock(r) {
+  function verdictData(r) {
     const d = current(); if (!d) return null;
     const P = S.project, setup = st.setup || resolveSetup(P, S.result), key = `${d.ext}:${d.item.id}:`;
     const limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, conds().limits[key + c.id] ?? c.limit]));
@@ -70,8 +82,20 @@ export function mountAnalyze(env) {
     const other = rec && rec.key === inputKey() ? { kind: sib === 'thermal-3d' ? 'heat3d' : 'heat', result: rec.result } : null;
     const bs = S.result ? S.result.bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
     const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, bbox }); if (!v) return null;
-    const wrap = h('div', { class: `averdict ${v.level}`, id: 'an-verdict', 'data-level': v.level, role: v.level === 'invalid' ? 'alert' : 'status' }, h('span', { class: 'ico' }, ICON[v.level] || 'ℹ'), h('span', { class: 'txt', id: 'an-verdict-text' }, v.text));
+    return { d, v };
+  }
+  function verdictBlock(r) {
+    const vd = verdictData(r); if (!vd) return null;
+    const { d, v } = vd;
+    const wrap = h('div', { class: `averdict ${v.level}`, id: 'an-verdict', 'data-level': v.level, role: v.level === 'invalid' ? 'alert' : 'status' }, h('span', { class: 'ico' }, ICON[v.level] || 'ℹ'), v.label ? h('span', { class: 'tag an-vlabel', id: 'an-verdict-label' }, v.label) : null, h('span', { class: 'txt', id: 'an-verdict-text' }, v.text));
     if (v.assumed) wrap.append(assumeControl(v.assumed));
+    if (v.also) { // the other heat analysis, named, with its own verdict: never a headline from one analysis next to a row from the other
+      const al = h('div', { class: `averdict also ${v.also.level}`, id: 'an-verdict-also', 'data-level': v.also.level, 'data-kind': v.also.kind, role: 'status' }, h('span', { class: 'ico' }, ICON[v.also.level] || 'ℹ'), h('span', { class: 'tag an-vlabel' }, v.also.label), h('span', { class: 'txt' }, v.also.text));
+      const out2 = h('div', { class: 'averdict-wrap' }, wrap, al);
+      if (v.tip) { const [tb, tt] = tip(v.tip); wrap.append(tb); out2.append(tt); }
+      if (r.fix) out2.append(h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-fix', onclick: () => applyFix(d, r.fix) }, r.fix.label)));
+      return out2;
+    }
     if (!v.tip && !r.fix) return wrap;
     const out = h('div', { class: 'averdict-wrap' }, wrap);
     if (v.tip) { const [tb, tt] = tip(v.tip); wrap.append(tb); out.append(tt); } // the technical caveats sit behind an i tip, the sentence stays plain
@@ -98,16 +122,21 @@ export function mountAnalyze(env) {
   async function run() {
     if (env.needEnclosure && env.needEnclosure()) return;
     const d = current(); if (!d || st.running) return;
-    st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.ac = new AbortController(); render(); blip(660);
+    const seeded = materialize(); // what nothing was set for becomes visible, editable and marked ASSUMED before the run
+    st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
     try {
-      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
+      const chain = (d.item.upstream || []).includes(STR_UP) ? [STR_UP] : null; // Fatigue builds on Strength: use its stored result or run it first, with the same setup and defaults
+      if (chain && env.ensureBuiltin) await env.ensureBuiltin('structural');
+      const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, withUpstream: chain, onStage: () => { st.up = true; }, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
-      const vb0 = r.invalid ? null : verdictBlock(r), vtext = vb0 && vb0.querySelector('#an-verdict-text') ? vb0.querySelector('#an-verdict-text').textContent.trim() : '';
-      if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
-    } catch (e) { st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
+      const vd0 = r.invalid ? null : verdictData(r), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
+      const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
+      const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
+      if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${asm.length ? ` Assumed: ${asm.join(', ')} (change under Analyze).` : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
+    } catch (e) { st.errKey = inputKey(); st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
     st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
@@ -213,7 +242,7 @@ export function mountAnalyze(env) {
   const sel = (opts, value, fn, label) => h('select', { 'aria-label': label || '', onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
 
   const builtOf = (x) => BUILT_IN.find((b) => b.ext === x.ext && b.item === x.item.id);
-  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Pick Heat, Heat 3D, Airflow or Strength.'; };
+  const whatText = (d) => { const b = d && builtOf(d); return b ? b.what : d && d.item.description ? d.item.description : 'Pick Heat, Heat 3D, Airflow, Strength or Fatigue.'; };
   // One list for everything: the four built-in analyses always (by plain name), then any other package that is switched on.
   function pickerSelect(l, d) {
     const have = new Set(l.map((x) => `${x.ext}/${x.item.id}`));
@@ -224,7 +253,7 @@ export function mountAnalyze(env) {
     return sel(opts, cur, (v) => {
       const b = BUILT_IN.find((x) => `${x.ext}/${x.item}` === v);
       if (b && !have.has(v) && env.openAnalysis) { env.openAnalysis(b.kind); return; } // not installed or not on yet: install from our own files, switch on, select
-      st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); render();
+      st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); render();
     }, 'Analysis');
   }
   function analysisSection(parts) {
@@ -253,7 +282,8 @@ export function mountAnalyze(env) {
   // the ext_set op, so they are saved with the document, undoable, and part of the result cache key.
   function settingsBlock(d) {
     const stored = (S.project.ext && S.project.ext[d.ext] && S.project.ext[d.ext].settings) || {}, cur = (k, def) => (stored[k] !== undefined ? stored[k] : def);
-    const set = (key, value) => ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: { ...stored, [key]: value } }]);
+    const ASSUME = { mode: 'assumed_mode', preset: 'assumed_preset', drop_m: 'assumed_preset', preset_dir: 'assumed_preset', preset_g: 'assumed_preset', drop_stop_mm: 'assumed_preset' };
+    const set = (key, value) => { const next = { ...stored, [key]: value }; if (ASSUME[key]) delete next[ASSUME[key]]; return ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: next }]); }; // an edit of a seeded setting is the person's own now
     const wrap = h('div', { class: 'asettings', id: 'an-settings' });
     const [ib, it] = tip('Saved with the project. A changed setting means a new run.');
     wrap.append(h('div', { class: 'sub' }, 'Settings', ib), it);
@@ -265,7 +295,7 @@ export function mountAnalyze(env) {
         : s.kind === 'bool' ? h('input', { type: 'checkbox', checked: !!v, 'aria-label': s.label, onchange: (e) => set(s.key, e.target.checked) })
         : h('input', { type: 'number', step: 'any', value: v, min: s.min, max: s.max, 'aria-label': s.label, style: 'width:90px', onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) set(s.key, Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, x))); } });
       ctl.setAttribute('data-setting', s.key);
-      wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, s.label), sb), ctl, s.unit ? h('span', { class: 'tag' }, s.unit) : null));
+      wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, s.label), sb), ctl, s.unit ? h('span', { class: 'tag' }, s.unit) : null, ASSUME[s.key] && stored[ASSUME[s.key]] ? h('span', { class: 'tag assumed', 'data-assumed': s.key }, 'assumed') : null));
       if (st2) wrap.append(st2);
     }
     return wrap;
@@ -288,7 +318,9 @@ export function mountAnalyze(env) {
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
-    for (const w of [...new Set(r.warnings)]) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    const allW = [...new Set(r.warnings)], asmW = allW.filter((w) => /^ASSUMED: /.test(w));
+    for (const w of asmW) nums.append(h('div', { class: 'errbox warn assumed', 'data-warning': '', 'data-assumed': '' }, h('span', { class: 'tag' }, 'ASSUMED'), ' ', w.replace(/^ASSUMED: /, '')));
+    for (const w of allW) if (!/^ASSUMED: /.test(w)) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     wrap.append(nums);
     if (r.invalid) nums.open = true; // when the numbers must not be read as an answer, the reasons are not folded away
     if (r.fields.length) {
@@ -337,7 +369,7 @@ export function mountAnalyze(env) {
     sec.append(h('div', { class: 'xrow' }, hTarget, hW, h('button', { class: 'chip', id: 'heat-add', disabled: !hTarget.options.length, onclick: () => { const [k, ...r] = hTarget.value.split(':'); const w = parseFloat(hW.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); ops([{ op: 'set_condition', list: 'heat', item: { id: nextId('h', c.heat), target: { [k]: r.join(':') }, power_W: w } }]); } }, '+ add')));
     // mounts
     sec.append(h('div', { class: 'sub' }, 'Mounts'));
-    for (const m of c.mounts) sec.append(h('div', { class: 'row', 'data-mount': m.id }, h('span', { class: 'ico' }, m.kind === 'fixed' ? '⏚' : m.kind === 'slider' ? '⇔' : '≋'), h('span', { class: 'nm' }, `${m.kind} · ${m.body} ${m.face}`), h('span', { class: 'tag' }, m.kind === 'contact' ? `${m.conductance_W_m2K} W/m²K` : m.kind), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'mounts', id: m.id }]) }, '✕')));
+    for (const m of c.mounts) sec.append(h('div', { class: 'row', 'data-mount': m.id }, h('span', { class: 'ico' }, m.kind === 'fixed' ? '⏚' : m.kind === 'slider' ? '⇔' : '≋'), h('span', { class: 'nm' }, `${m.kind} · ${m.body} ${m.face}`), h('span', { class: 'tag' }, m.kind === 'contact' ? `${m.conductance_W_m2K} W/m²K` : m.assumed ? `${m.kind} · assumed` : m.kind), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'mounts', id: m.id }]) }, '✕')));
     const mk = sel(['contact', 'fixed', 'slider'], 'contact', () => {}, 'Mount kind'), mb = sel(bs.length ? bs : [''], bs[0] || '', () => {}, 'Mount body'), mf = sel(FACES, '-z', () => {}, 'Mount face'), mc = h('input', { type: 'number', value: '50', step: 'any', 'aria-label': 'Contact conductance W/m²K', style: 'width:84px' });
     sec.append(h('div', { class: 'xrow' }, mk, mb, mf, mc, h('button', { class: 'chip', id: 'mount-add', disabled: !bs.length, onclick: () => ops([{ op: 'set_condition', list: 'mounts', item: { id: nextId('m', c.mounts), kind: mk.value, body: mb.value, face: mf.value, ...(mk.value === 'contact' ? { conductance_W_m2K: parseFloat(mc.value) || 0 } : {}) } }]) }, '+ add')));
     // loads
@@ -393,6 +425,7 @@ export function mountAnalyze(env) {
     if (target) box = target;
     if (!box) return;
     bar = null; remEl = null; box.textContent = '';
+    if (st.error && st.errKey !== undefined && !st.running && st.errKey !== inputKey()) st.error = ''; // a message about the old setup goes away when the setup changed (a new run clears it too)
     if (!list().length) {
       box.append(h('div', { class: 'sub' }, 'Analyze'), h('div', { class: 'hint' }, 'Built in; nothing is sent. Pick one to switch it on.'), pickerSelect([], null), h('div', { class: 'hint', id: 'an-what' }, whatText(null)),
         h('div', { class: 'chips', id: 'an-builtin' }, ...BUILT_IN.map((b) => h('button', { class: 'chip', 'data-an': b.kind, title: b.what, onclick: () => env.openAnalysis && env.openAnalysis(b.kind) }, b.name))));
@@ -409,7 +442,7 @@ export function mountAnalyze(env) {
   return {
     render, openSettings() { st.moreOpen = true; const m = box && box.querySelector('#an-more'); if (m) m.open = true; }, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
-    select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); },
+    select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
     invalidate() { if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
     state: st, run, cancel, requestConsent, refreshJobs,

@@ -10,6 +10,7 @@ import { ExtError } from '../ext/host.js';
 import { prepareInput } from './setup.js';
 import { inputsHash, finalizeResult, validateResult, summaryOf, compare } from './result.js';
 import { flagRows } from './risk.js';
+import { assumedFor } from './defaults.js';
 import { sampleVoxel } from '../ext/overlay.js';
 
 /** Mean of the finite cells within one voxel of a point (a bolt hole is air in the grid, so the cell itself may hold no value). null when there is none. */
@@ -49,7 +50,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
 
   async function prepare(P, build, ext, analysisId, { noUpstream = false } = {}) {
     const pkg = registry.get(ext);
-    const input = prepareInput(P, build);
+    const input = prepareInput(P, build, { analysis: analysisId });
     const item = (((pkg.manifest.contributes || {}).analyses) || []).find((a) => a.id === analysisId) || {};
     if (!noUpstream && (item.upstream || []).length) input.upstream = await upstreamOf(P, build, item);
     // the duty profile and the joints belong to the durability analyses (item.flags): editing them must not throw away a Strength or Thermal result they build on
@@ -61,16 +62,26 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
    * Run one analysis. Rejects with E_CANCELLED when `signal` aborts (the package is told through its own signal) and with the
    * package's error otherwise. `onProgress(0..1)` is called as the package reports it.
    */
-  async function run(P, build, ext, analysisId, { signal, onProgress, timeoutMs = defaultTimeoutMs, force = false } = {}) {
+  async function run(P, build, ext, analysisId, { signal, onProgress, timeoutMs = defaultTimeoutMs, force = false, withUpstream = null, onStage = null } = {}) {
     const hit = find(P, ext, analysisId);
     if (!hit) throw new ExtError('E_UNAVAILABLE', `analysis "${analysisId}" from "${ext}" is not installed or is switched off in this project`);
     if (!build || !(build.bodies || []).length) throw new ExtError('E_UNAVAILABLE', 'there is no built body to analyse yet');
+    // `withUpstream: ['<ext>/<analysis>', ...]` (or true for all): the results this one builds on are run first when they are not stored for this design, with the same setup and defaults
+    if (withUpstream) {
+      const want = (hit.item.upstream || []).filter((id) => withUpstream === true || withUpstream.includes(id)).filter((id) => find(P, ...id.split('/')));
+      for (const [i, id] of want.entries()) {
+        const [uext, uid] = id.split('/'), { hash } = await prepare(P, build, uext, uid, { noUpstream: true });
+        if (await cache.get(hash)) continue;
+        if (onStage) onStage(id);
+        await run(P, build, uext, uid, { signal, timeoutMs, onProgress: onProgress ? (v) => onProgress(Math.min(0.9, (i + v) / (want.length + 0.1) * 0.9)) : null });
+      }
+    }
     const { pkg, input, hash } = await prepare(P, build, ext, analysisId);
     const key = `${ext}/${analysisId}`;
     if (!force) { const c = await cache.get(hash); if (c) { last.set(key, c); return { ...c, cached: true, seconds: 0 }; } }
     const t0 = Date.now();
     const raw = await host.invoke(pkg, 'analysis', analysisId, input, { signal, onProgress, timeoutMs });
-    const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, warnings: input.setup.warnings });
+    const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, warnings: [...assumedFor(analysisId, input.setup.assumed).map((a) => `ASSUMED: ${a.text}`), ...input.setup.warnings] });
     validateResult(res, Object.fromEntries(input.bodies.map((b) => [b.name, b.positions.length / 3])));
     await cache.put(hash, res); last.set(key, res);
     return { ...res, cached: false, seconds: (Date.now() - t0) / 1000 };

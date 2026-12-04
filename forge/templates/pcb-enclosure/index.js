@@ -4,6 +4,7 @@ import demo from './demo.json' with { type: 'json' };
 import { defaultFeature, emptyProject, clone } from '../../src/model.js';
 import { frameOf } from './generate.js';
 import { compactPlan, envelopeOf } from './compact.js';
+import { seedOps, applySeed } from '../../src/analysis/defaults.js';
 
 export const TEMPLATE = { id: 'pcb-enclosure', label: 'PCB enclosure', desc: 'Parametric enclosure on the OCCT kernel: monolith, bullet or cell style, rear cap with fasteners, B-rep checks. Ships with an invented demo board.' };
 export { demo };
@@ -41,6 +42,7 @@ export function pcbEnclosureProject(over = {}) {
   P.features = [defaultFeature('enclosure', { ...clone(demo.enclosure), spec: clone(demo.spec), ...(over.enclosure || {}) })];
   const f = P.features[0];
   P.joints = templateJoints(f, f.spec, P.pcb);
+  applySeed(P, seedOps(P, null).ops); // 1 W on the board, natural convection, a fixed base, the 1 m drop and the default duty: all marked ASSUMED, all editable under Analyze, so every analysis runs on a fresh template
   return P;
 }
 export { generateEnclosure } from './generate.js';

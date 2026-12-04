@@ -12,6 +12,7 @@ import { edgeDir, boardOf } from './port-edges.js';
 import { syncVents, TE_ID } from './vents.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
+import { ASSUMED_POWER_W, seedOps, applySeed } from './analysis/defaults.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -109,7 +110,7 @@ export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margi
 
 const STYLES = ['monolith', 'bullet', 'cell'];
 /** Board heat assumed when an imported assembly says nothing about power (shown as "assumed" in the log, the Conditions and every result verdict). */
-export const ASSUMED_POWER_W = 1.0;
+export { ASSUMED_POWER_W };
 
 /** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
 export function originalCase(asset) {
@@ -247,11 +248,9 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (opts.power_W == null && board && a.power_W > 0 && !(cond.heat || []).some((x) => x.id === 'board')) { cond.heat = [...(cond.heat || []), { id: 'board', target: { pcb: board.name }, power_W: a.power_W }]; log.push(`heat: ${a.power_W} W on the board (assumed)`); }
   // no power information at all (a STEP carries none): do not leave 0 W, which would show a clean 25 °C pass. Assume 1 W on the board, flagged "assumed" everywhere it shows.
   if (board && opts.power_W == null && !(cond.heat || []).some((x) => x.power_W > 0)) { cond.heat = [...(cond.heat || []).filter((x) => x.id !== 'board'), { id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
-  if (cond.ambient.gravity === '-z') { cond.ambient.gravity = '-y'; log.push('gravity: the board lies flat (down is -y in the enclosure frame)'); }
-  const AF = 'xyz.mdhv.airflow', ST = 'xyz.mdhv.structural';
-  if (!(P.ext[AF] && P.ext[AF].settings)) { P.ext[AF] = { ...(P.ext[AF] || {}), settings: { mode: 'natural', quality: 'auto', max_seconds: 30 } }; log.push('airflow: natural convection, resolution chosen from the vents (nothing blows on it)'); }
-  if (!(cond.mounts || []).length) { cond.mounts = [{ id: 'desk', kind: 'fixed', body: f.body || 'Shell', face: '-y' }]; log.push('strength: resting on a desk (fixed face under the board)'); }
-  if (!(P.ext[ST] && P.ext[ST].settings)) { P.ext[ST] = { ...(P.ext[ST] || {}), settings: { preset: 'drop', preset_dir: '-y' } }; log.push('strength: a 1 m drop onto a hard floor'); }
+  // gravity, airflow mode, the fixed base, the drop preset and the duty preset: the shared labelled defaults (analysis/defaults.js), only where nothing is set
+  const seed = seedOps(P, null); if (seed.ops.some((o) => o.op === 'set_ambient')) log.push('gravity: the board lies flat (down is -y in the enclosure frame)');
+  const keep = seed.ops.filter((o) => !(o.op === 'set_condition' && o.list === 'heat')); applySeed(P, keep); for (const n of seed.notes) if (n.kind !== 'heat') log.push(`${n.kind === 'airflow' ? 'airflow' : n.kind === 'duty' ? 'fatigue' : 'strength'}: ${n.text}, ASSUMED`);
   // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
   P.features = P.features.filter((x) => !(x.type === 'slot' && /^Vents/.test(x.name || '') && x.auto));
   const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
