@@ -1,10 +1,11 @@
 // Small pieces of the "easy to reach, simple to understand" pass that are about the page itself rather than one panel:
-// the styles (ux-style.js), a visible label under each panel tab on touch, a long-press tip bubble for icon buttons (a title tooltip never
+// the styles (ux-style.js), a visible label under each panel tab on touch, a long-press tip bubble for icon buttons (src/longpress-tip.js; a title tooltip never
 // shows on a touch screen), a prompt placeholder that always fits its line, the project name that may take two lines, one plain sentence
 // on each kernel card, a "no AI" badge in the prompt panel (once, instead of on every reply) and the touch-first hint for Pick.
 // main.js calls mountUx() once at boot and refresh() when the project or settings change.
 import { injectUxStyle } from './ux-style.js';
 import { kernelBlurb } from './labels.js';
+import { mountLongPressTip } from './longpress-tip.js';
 
 const PANE_NAMES = { layers: 'Layers', params: 'Params', check: 'Check', loop: 'Loop', analyze: 'Analyze', ext: 'Add-ons' };
 
@@ -65,25 +66,7 @@ export function mountUx({ S, $, h, noModel, view, closeSheet, openSettings, aiLa
   if (title) { badge = h('button', { type: 'button', class: 'tag', id: 'pf-ai', style: 'margin-right:4px', onclick: () => openSettings && openSettings() }, 'No AI'); title.after(badge); }
 
   // ── long-press tip: hold an icon button to read its name (touch has no hover)
-  const tip = h('div', { id: 'lptip', hidden: true, role: 'status' }); document.body.append(tip);
-  let lp = 0, lpHide = 0, lpTarget = null, swallow = 0, lpXY = [0, 0];
-  const textOf = (el) => (el.getAttribute('aria-label') || el.title || '').replace(/\s*\([^)]*\)\s*$/, '');
-  const cancelLp = () => { clearTimeout(lp); lp = 0; };
-  addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
-    const el = e.target.closest && e.target.closest('.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]'); if (!el || !textOf(el)) return;
-    lpTarget = el; lpXY = [e.clientX, e.clientY]; cancelLp();
-    lp = setTimeout(() => {
-      lp = 0; const r = el.getBoundingClientRect(); tip.textContent = textOf(el); tip.hidden = false;
-      const w = tip.offsetWidth; tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
-      tip.style.top = (r.top > 70 ? r.top - tip.offsetHeight - 8 : r.bottom + 8) + 'px';
-      swallow = Date.now() + 700; clearTimeout(lpHide); lpHide = setTimeout(() => { tip.hidden = true; }, 2600);
-    }, 480);
-  }, true);
-  for (const t of ['pointerup', 'pointercancel', 'scroll']) addEventListener(t, cancelLp, true);
-  addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) cancelLp(); }, true);
-  // the click that ends a long press is not a tap on the button
-  addEventListener('click', (e) => { if (Date.now() < swallow && lpTarget && lpTarget.contains(e.target)) { e.stopImmediatePropagation(); e.preventDefault(); swallow = 0; } }, true);
+  mountLongPressTip({ selector: '.ib,.rbtn,.itog,.ptabs button,#ptabs button,[data-tip]', hoverSelector: '#statusbar button,#rail button,#viewkit button' }); // src/longpress-tip.js
 
   // ── tablet: the left panel stays open, so the model is centred in the part of the view it leaves free
   function sideInset() {

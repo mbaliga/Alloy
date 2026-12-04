@@ -1,5 +1,6 @@
-// Browser test for the AutoCAD-style chrome: layout tabs (bottom left, slanted), status bar (bottom right, universal controls), navigation bar
-// (right edge), view toolkit (lower left, replaces the UCS icon) and the units configurator. Needs a browser:
+// Browser test for the AutoCAD-style chrome: layout tabs (bottom left, rounded glass pills) and status bar (bottom right, icons only) on one inset glass bar,
+// and the right column (readout, view toolkit that replaces the UCS icon, navigation bar) sharing one right edge with the header cluster and the Inspector;
+// plus the units configurator and de-duplication (one projection toggle, one Centre, one default view). Needs a browser:
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_chrome.mjs     (SHOTS=<dir> saves full-window screenshots)
 import http from 'node:http';
 import fs from 'node:fs';
@@ -34,29 +35,35 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   await page.waitForTimeout(500);
   const W = opts.viewport.width, H = opts.viewport.height;
 
-  // layout tabs: bottom left, slanted, on a strip that spans the width
+  // layout tabs: bottom left, rounded pills on ONE glass bar that is inset from the window by --edge (not an edge-to-edge strip)
   const strip = await rect(page, '#botstrip'), tabs = await rect(page, '#ptabs');
-  assert.ok(strip.b >= H - 1 && strip.l <= 1 && strip.r >= W - 1, T + ': the strip spans the bottom');
-  assert.ok(strip.h >= (touch ? 44 : 27) && strip.h <= (touch ? 60 : 32), T + ': strip height ' + strip.h);
-  assert.ok(tabs.l < 40 && tabs.b >= H - 1, T + ': tabs at the bottom left');
+  const edge = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--edge')));
+  assert.ok(edge >= 8, T + ': --edge token ' + edge);
+  assert.ok(Math.abs(strip.l - edge) <= 1 && Math.abs(W - strip.r - edge) <= 1 && strip.b < H - 4 && strip.b >= H - 40, T + ': the bar is inset by --edge ' + JSON.stringify(strip));
+  assert.ok(strip.h >= (touch ? 50 : 40) && strip.h <= (touch ? 64 : 48), T + ': bar height ' + strip.h);
+  assert.ok(tabs.l < edge + 16 && tabs.b <= strip.b, T + ': tabs at the bottom left');
   if (!phone) assert.ok(tabs.r < W / 2, T + ': tabs do not span the width');
-  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('#pt-design'), '::before').clipPath), /polygon/, T + ': slanted tab');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#pt-design')).fontWeight), '800', T + ': the active tab is bold');
-  assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#pt-design'), '::before').backgroundColor), await page.evaluate(() => getComputedStyle(document.querySelector('#pt-loops'), '::before').backgroundColor), T + ': active tab has its own fill');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#botstrip')).backdropFilter !== 'none'), true, T + ': the bar is glass');
+  const tb = await page.evaluate(() => [...document.querySelectorAll('#ptabs [role=tab]')].map((b) => { const r = b.getBoundingClientRect(), cs = getComputedStyle(b); return { l: r.left, r: r.right, rad: cs.borderTopLeftRadius + '/' + cs.borderBottomRightRadius, bg: cs.backgroundColor, fw: +cs.fontWeight, clip: getComputedStyle(b, '::before').clipPath }; }));
+  assert.ok(tb.every((t) => t.rad === tb[0].rad && parseFloat(t.rad) >= 12 && parseFloat(t.rad) <= 14.5), T + ': equal radii of 12-14 px ' + JSON.stringify(tb.map((t) => t.rad)));
+  for (let i = 1; i < tb.length; i++) assert.ok(tb[i].l - tb[i - 1].r >= 8 - 0.5, T + ': gap between tabs >= 8 px ' + (tb[i].l - tb[i - 1].r));
+  assert.ok(tb.every((t) => !/polygon/.test(t.clip)), T + ': not slanted');
+  assert.ok(tb[0].fw > tb[2].fw, T + ': the active tab is bold'); assert.notEqual(tb[0].bg, tb[2].bg, T + ': the active tab is a filled pill'); assert.equal(tb[2].bg, 'rgba(0, 0, 0, 0)', T + ': inactive tabs are transparent');
 
   // status bar: items present (behind "..." on a phone)
   const ids = ['ortho', 'gridtog', 'sec-btn', 'edges', 'sb-units', 'theme', 'gear', 'sb-sound', 'kchip', 'sb-read'];
   if (phone) { assert.equal(await page.isVisible('#ortho'), false, T + ': items wait behind ...'); await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open'); }
   for (const id of ids) assert.ok(await rect(page, '#' + id), `${T}: status item #${id} is visible`);
   assert.ok(await page.evaluate(() => !!document.querySelector('#statusbar [data-gz=snap]')), T + ': snap');
-  const labels = await page.evaluate(() => ['#ortho', '#gridtog', '[data-gz=snap]', '#sec-btn', '#edges', '#sb-units'].map((s) => getComputedStyle(document.querySelector(s), '::after').content));
-  assert.deepEqual(labels, ['"PERSP"', '"GRID"', '"SNAP"', '"SECT"', '"EDGE"', '"UNIT"'], T + ': short labels');
-  const sbr = await rect(page, '#statusbar'); if (!phone) assert.ok(sbr.r >= W - 12 && sbr.l > W / 5, T + ': status bar at the bottom right ' + JSON.stringify(sbr));
+  // icons only: no visible label word, but an accessible name on every item
+  const lab = await page.evaluate(() => ['#layers-btn', '#ortho', '#gridtog', '[data-gz=snap]', '#sec-btn', '#edges', '#sb-units', '#theme', '#sb-sound', '#gear'].map((sel) => { const e = document.querySelector('#statusbar ' + sel); const cs = getComputedStyle(e, '::after'); const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''); return { sel, name: e.getAttribute('aria-label'), after: cs.content, own, text: e.innerText.trim(), ic: !!e.querySelector('svg') }; }));
+  for (const l of lab) { assert.ok(l.name && l.name.length > 1, `${T}: ${l.sel} has an accessible name`); assert.ok(l.after === 'none' || l.after === 'normal' || l.after === '""', `${T}: ${l.sel} has no label text (${l.after})`); assert.equal(l.own, '', `${T}: ${l.sel} no own text`); assert.ok(l.text === '' || /^\d+$/.test(l.text), `${T}: ${l.sel} shows no word ("${l.text}")`); assert.ok(l.ic, `${T}: ${l.sel} has an icon`); }
+  const sbr = await rect(page, '#statusbar'); if (!phone) assert.ok(sbr.r >= W - edge - 12 && sbr.l > W / 5, T + ': status bar at the bottom right ' + JSON.stringify(sbr));
 
   // perspective toggles the camera
   assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), false);
   await click(page, '#ortho', touch); await page.waitForFunction(() => window.__af.view.isOrtho());
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#ortho'), '::after').content), '"ORTH"', T + ': label follows');
+  assert.match(await page.getAttribute('#ortho', 'aria-label'), /Orthographic/, T + ': the name follows the state');
   assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'true', T + ': pressed state');
   await click(page, '#ortho', touch); await page.waitForFunction(() => !window.__af.view.isOrtho());
   // grid, snap, section
@@ -80,31 +87,62 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   assert.match(await page.evaluate(() => document.querySelector('#stats').textContent), /\d mm/, T + ': reset returns to mm');
   await page.keyboard.press('Escape'); await page.mouse.click(W / 2, 60); if (phone) await page.evaluate(() => document.querySelector('#sbitems').classList.remove('open'));
 
-  // navigation bar: right edge, vertically centred (below the header on a phone), navigation tools only
-  const nav = await rect(page, '#rail'); assert.ok(nav.r >= W - 20 && nav.l > W - 80, T + ': navigation bar on the right edge ' + JSON.stringify(nav));
-  if (!phone) assert.ok(Math.abs((nav.t + nav.b) / 2 - H / 2) < 40, T + ': centred');
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail > button')].map((b) => b.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn', 'view-face'], T + ': navigation tools only');
+  // right column: readout, view toolkit, navigation bar: ONE right edge, shared with the header cluster and the Inspector card
+  const nav = await rect(page, '#rail'); assert.ok(Math.abs(W - nav.r - edge) <= 1, T + ': navigation bar ends at --edge ' + JSON.stringify(nav));
+  const hc = await rect(page, '#topbar'); assert.ok(Math.abs(hc.r - nav.r) <= 1, T + ': header cluster and navigation bar share a right edge ' + hc.r + ' vs ' + nav.r);
+  const vkb = await rect(page, '#viewkit'); assert.ok(Math.abs(vkb.r - nav.r) <= 1, T + ': view toolkit shares the right edge ' + vkb.r + ' vs ' + nav.r);
+  assert.ok(vkb.b <= nav.t + 1 && vkb.t > H / 6, T + ': toolkit sits directly above the navigation bar ' + JSON.stringify([vkb, nav]));
+  assert.ok(nav.b <= strip.t - 1, T + ': navigation bar clears the bar');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail > button')].map((b) => b.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], T + ': Orbit, Pan, Zoom and one Centre');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#view-face,#viewpop,#vk-home,#vk-proj,#v-fit').length), 0, T + ': the duplicate controls are gone');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[id=ortho],[id=vk-proj],[data-tip*=rojection]').length), 1, T + ': exactly one projection toggle');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#fit-btn').length * 10 + document.querySelectorAll('#vk-iso').length), 11, T + ': one Centre, one default view');
   await click(page, '#nav-pan', touch); assert.equal(await page.evaluate(() => window.__af.view.getNav()), 'pan'); await click(page, '#nav-orbit', touch);
-  await click(page, '#view-face', touch); await page.waitForSelector('#viewpop:not([hidden])'); await click(page, '#viewpop [data-view=top]', touch); await page.waitForFunction(() => window.__af.S.viewName === 'top'); await page.keyboard.press('Escape');
+  assert.match(await page.getAttribute('#fit-btn', 'aria-label'), /^Centre/, T + ': Centre is named');
+  await page.evaluate(() => window.__af.view.setView('top')); await page.waitForFunction(() => window.__af.S.viewName === 'top');
+  await click(page, '#fit-btn', touch); // frames everything when nothing is selected
 
-  // view toolkit: lower left above the tabs, never over the left panel or the strip; clicking a tip changes the camera
-  const vk = await rect(page, '#viewkit'); assert.ok(vk.l < 40 && vk.b <= strip.t + 1 && (phone || vk.b > strip.t - 40), T + ': toolkit lower left above the tabs ' + JSON.stringify(vk));
-  await page.evaluate(() => document.querySelector('#vk-home').click()); await page.waitForFunction(() => window.__af.S.viewName === 'iso');
-  const tip = await page.evaluate(() => { const k = window.__af.S; return null; });
+  // view toolkit (the UCS icon's replacement), in the right column: clicking a tip changes the camera, the ISO corner is the default view
+  await click(page, '#vk-iso', touch); await page.waitForFunction(() => window.__af.S.viewName === 'iso');
   const pos = await page.evaluate(() => { const cv = document.querySelector('#vk-cv'), r = cv.getBoundingClientRect(); return { l: r.left, t: r.top, k: r.width / cv.width }; });
   const tips = await page.evaluate(() => window.__vk && window.__vk.tips());
   assert.ok(tips && tips.length === 6, T + ': six axis tips');
   const top = tips.find((t) => t.view === 'top'); await page.mouse.click(pos.l + top.x * pos.k, pos.t + top.y * pos.k);
   await page.waitForFunction(() => window.__af.S.viewName === 'top', null, { timeout: 4000 }); assert.equal(await page.evaluate(() => window.__af.S.viewName), 'top', T + ': Z tip looks from the top');
-  await click(page, '#vk-proj', touch); assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), true, T + ': the toolkit flips projection'); await click(page, '#vk-proj', touch);
-  await page.evaluate(() => document.querySelector('#vk-home').click());
+  await click(page, '#vk-iso', touch); await page.waitForFunction(() => window.__af.S.viewName === 'iso');
 
   // nothing overlaps
-  const boxes = {}; for (const s of ['#viewkit', '#rail', '#botstrip', 'header', '#left.show', '#inspsec.show']) boxes[s] = await rect(page, s);
-  assert.ok(!hit(boxes['#viewkit'], boxes['#rail']) && !hit(boxes['#viewkit'], boxes['#botstrip']) && !hit(boxes['#rail'], boxes['#botstrip']), T + ': toolkit, nav bar and strip do not overlap');
+  const boxes = {}; for (const s of ['#viewkit', '#rail', '#stats', '#botstrip', 'header', '#topbar', '#left.show', '#inspsec.show']) boxes[s] = await rect(page, s);
+  assert.ok(!hit(boxes['#viewkit'], boxes['#rail']) && !hit(boxes['#viewkit'], boxes['#botstrip']) && !hit(boxes['#rail'], boxes['#botstrip']), T + ': toolkit, nav bar and bar do not overlap');
+  assert.ok(!hit(boxes['#stats'], boxes['#viewkit']) && !hit(boxes['#stats'], boxes['#rail']), T + ': readout clear of the toolkit and the navigation bar');
   assert.ok(!hit(boxes['#viewkit'], boxes['#left.show']), T + ': toolkit clear of the left panel');
+  assert.ok(!hit(boxes['#topbar'], boxes['#inspsec.show']) && !hit(boxes['#topbar'], boxes['#left.show']), T + ': header cluster clear of the panels');
+  if (boxes['#inspsec.show']) { assert.ok(Math.abs(boxes['#inspsec.show'].r - nav.r) <= 1, T + ': the Inspector shares the right edge'); assert.ok(!hit(boxes['#inspsec.show'], boxes['#viewkit']) && !hit(boxes['#inspsec.show'], boxes['#rail']), T + ': Inspector clear of the right column'); }
+  assert.equal(await page.evaluate(() => { const k = document.querySelector('#kstate'); const r = k.getBoundingClientRect(); return k.closest('#statusbar') ? 'bar' : (r.width ? 'floating' : 'hidden'); }), 'bar', T + ': the kernel state lives in the status bar');
   const kids = await page.evaluate(() => [...document.querySelectorAll('#bottom > *')].map((e) => { const r = e.getBoundingClientRect(); return r.width ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null; }).filter(Boolean));
   for (const k of kids) assert.ok(!hit(boxes['#viewkit'], k), T + ': toolkit clear of the prompt area ' + JSON.stringify([boxes['#viewkit'], k]));
+  // names: a cursor shows the bubble on hover; touch shows it on a long press (about 450 ms), which disappears on release and does not press the button
+  const shown = () => page.evaluate(() => { const t = document.querySelector('#lptip'); return t && !t.hidden ? t.textContent : null; });
+  const ev = (sel, type) => page.evaluate(({ sel, type }) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); }, { sel, type });
+  if (!touch) {
+    assert.equal(await page.evaluate(() => document.querySelector('#gridtog').hasAttribute('title')), false, T + ': one tooltip, not a native title as well');
+    await page.hover('#gridtog'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }, null, { timeout: 3000 });
+    assert.match(await shown(), /^Grid/, T + ': hover names the item'); const tb2 = await rect(page, '#lptip'), gb = await rect(page, '#gridtog'); assert.ok(tb2.b <= gb.t, T + ': the bubble sits above the item');
+    await page.mouse.move(W / 2, 120); await page.waitForFunction(() => document.querySelector('#lptip').hidden); await page.hover('#rail #nav-pan'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }); assert.match(await shown(), /^Pan/); await page.mouse.move(W / 2, 120);
+  } else {
+    for (const [sel, name] of [['#layers-btn', /Overlays/], ['#rail #nav-pan', /^Pan/], ['#vk-iso', /Default view/], ['#rail #fit-btn', /^Centre/]]) {
+      const g0 = await page.evaluate(() => window.__af.view.gridOn());
+      await ev(sel, 'pointerdown'); await page.waitForTimeout(250); assert.equal(await shown(), null, T + ': not yet at 250 ms ' + sel);
+      await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }, null, { timeout: 2500 }).catch(() => {}); assert.match(await shown() || '', name, T + ': a held press names ' + sel);
+      await ev(sel, 'pointerup'); assert.equal(await shown(), null, T + ': the bubble goes away on release ' + sel);
+      assert.equal(await page.evaluate(() => window.__af.view.gridOn()), g0);
+    }
+    // the click that ends a long press is not a tap on the button
+    await page.evaluate(() => window.__af.view.setView('top'));
+    await ev('#vk-iso', 'pointerdown'); await page.waitForFunction(() => { const t = document.querySelector('#lptip'); return t && !t.hidden; }, null, { timeout: 2500 }); await ev('#vk-iso', 'pointerup'); await page.evaluate(() => document.querySelector('#vk-iso').click()); await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.__af.S.viewName), 'top', T + ': the long press did not trigger the button');
+    await page.evaluate(() => window.__af.view.setView('iso'));
+  }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), T + ': no sideways scroll');
   if (shots) await page.screenshot({ path: path.join(shots, `chrome-${size}-${theme}.png`) });
   await ctx.close();

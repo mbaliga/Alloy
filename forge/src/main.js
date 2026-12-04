@@ -1223,8 +1223,8 @@ async function boot() {
   document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.onclick = () => { showSheet(b.dataset.sec); blip(740); }); // the phone's panel strip: Inspect (More has its own menu)
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, setView: (n) => { view.setView(n); blip(620); } };
-    chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, toggleProj: () => chromeEnv.toggleProj(), home: () => { view.setView('iso'); blip(620); } });
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, home: () => { view.setView('iso'); blip(620); } });
     chrome = mountChrome(chromeEnv);
     statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
     view.emitCamera();

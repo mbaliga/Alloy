@@ -66,13 +66,16 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   assert.ok(R.rail.r <= W - inset[1] - 2, `${T}: the rail stays inside the right inset`);
   const lowest = Math.max(...[R.dock, R.prompt, R.tabs].filter(Boolean).map((r) => r.b));
   assert.ok(lowest <= H - inset[2] + 0.5 || R.tabs, `${T}: nothing under the home indicator (${lowest} <= ${H - inset[2]})`);
-  if (R.tabs && R.tabs.t > H / 2) assert.ok(R.tabs.h >= 44 + inset[2] - 4, `${T}: the tab bar grows by the home-indicator inset (${R.tabs.h})`);
+  // design moved on purpose: the bar is a floating glass bar inset by --edge, so instead of growing by the home-indicator inset it sits above it
+  if (R.tabs && R.tabs.t > H / 2) assert.ok(R.tabs.h >= 44 && R.tabs.b <= H - inset[2] + 0.5, `${T}: the bar is 44 px+ tall and sits above the home indicator (${R.tabs.b} <= ${H - inset[2]})`);
   // design moved on purpose (AutoCAD chrome): on a phone the status bar is one "..." item at the right of the tab row and opens as a sheet
   const compact = W < 900;
   if (compact) {
     assert.ok(await page.isVisible('#sb-more'), T + ': the status bar has a "..." item');
     assert.equal(await page.isVisible('#ortho'), false, T + ': the controls wait behind it');
-    assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the navigation bar ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
+    // design moved on purpose: the right column sits above the prompt stack, or beside it on a short (landscape) screen where the stack leaves it a column
+    if (H <= 520) assert.ok(R.rail.l >= R.bottom.r - 1, `${T}: the navigation bar sits beside the bottom stack (${R.rail.l} >= ${R.bottom.r})`);
+    else assert.ok(R.rail.b <= R.bottom.t + 1, `${T}: the navigation bar ends above the bottom bar (${R.rail.b} <= ${R.bottom.t})`);
     await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open');
     const x = await rect(page, '#sbitems'); assert.ok(x && x.l >= 0 && x.r <= W && x.t >= 0 && x.b <= H, `${T}: the sheet is on screen ${JSON.stringify(x)}`);
     for (const id of ['ortho', 'kchip', 'theme', 'gear', 'sb-units']) {

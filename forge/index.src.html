@@ -705,22 +705,23 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 </header>
 
 <!-- layout tabs (bottom left) and status bar (bottom right) share one recessed strip, as in AutoCAD -->
-<div id="botstrip">
+<div id="botstrip" class="glass">
 <nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span class="pt-l">Design</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-selected="false" aria-controls="left"><span class="pt-l">Loops</span></button></nav>
 <div id="statusbar" role="toolbar" aria-label="Status bar">
   <button class="sbi" id="sb-more" type="button" data-ic="ellipsis" data-ic-size="18" data-tip="Status bar" aria-haspopup="true" aria-expanded="false" aria-controls="sbitems"></button>
-  <button class="sbi" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-ic-size="16" data-tip="Overlays" data-key="overlays" data-sb="OVLY"><span class="cnt"></span></button>
+  <button class="sbi" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-ic-size="16" data-tip="Overlays" data-key="overlays"><span class="cnt"></span></button>
   <div id="sbitems">
-    <span data-itoggle id="ortho" data-ic="cuboid" data-ic-size="16" data-tip="Orthographic projection" data-key="proj" data-sb="PERSP"></span>
-    <span data-itoggle id="gridtog" data-ic="grid" data-ic-size="16" data-tip="Grid" data-sb="GRID" data-on="1"></span>
-    <span data-itoggle data-gz="snap" data-ic="magnet" data-ic-size="16" data-tip="Snap to grid" data-sb="SNAP" data-on="1"></span>
-    <span class="rwrap"><span data-itoggle id="sec-btn" data-ic="slice" data-ic-size="16" data-tip="Section plane" data-key="section" data-sb="SECT"></span>
+    <span data-itoggle id="ortho" data-ic="cuboid" data-ic-size="16" data-tip="Orthographic projection" data-key="proj"></span>
+    <span data-itoggle id="gridtog" data-ic="grid" data-ic-size="16" data-tip="Grid" data-on="1"></span>
+    <span data-itoggle data-gz="snap" data-ic="magnet" data-ic-size="16" data-tip="Snap to grid" data-on="1"></span>
+    <span class="rwrap"><span data-itoggle id="sec-btn" data-ic="slice" data-ic-size="16" data-tip="Section plane" data-key="section"></span>
     <span class="secctl glass" id="secctl" hidden><span class="seg" role="group" aria-label="Section axis"><button class="ib" data-axis="x" aria-pressed="false" data-tip="Section across X"><span class="lb">X</span></button><button class="ib" data-axis="y" aria-pressed="false" data-tip="Section across Y"><span class="lb">Y</span></button><button class="ib" data-axis="z" aria-pressed="true" data-tip="Section across Z"><span class="lb">Z</span></button></span><input type="range" id="sec-pos" step="0.1" aria-label="Section offset"><output id="sec-val"></output></span></span>
-    <span data-itoggle id="edges" data-ic="hexagon" data-ic-size="16" data-tip="Show edges" data-sb="EDGE" data-on="1"></span>
+    <span data-itoggle id="edges" data-ic="hexagon" data-ic-size="16" data-tip="Show edges" data-on="1"></span>
     <span class="sbsep"></span>
-    <button class="sbi" id="sb-units" type="button" data-ic="ruler" data-ic-size="16" data-tip="Units" data-sb="UNIT" aria-haspopup="dialog" aria-expanded="false"></button>
+    <button class="sbi" id="sb-units" type="button" data-ic="ruler" data-ic-size="16" data-tip="Units" aria-haspopup="dialog" aria-expanded="false"></button>
     <span id="sb-read" class="sbread" aria-live="polite">mm</span>
     <button class="kchip sbi" id="kchip" type="button" aria-haspopup="dialog"><span class="kdot"></span><span id="kname">Mesh</span></button>
+    <span id="kstate" aria-live="polite"></span>
     <span class="sbsep"></span>
     <button class="sbi" id="theme" type="button" data-ic="sun" data-ic-size="16" data-tip="Light or dark"></button>
     <button class="sbi" id="sb-sound" type="button" data-ic="volume" data-ic-size="16" data-tip="Sound" aria-pressed="true"></button>
@@ -729,21 +730,22 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 </div>
 <div id="unitpop" class="pop glass" role="dialog" aria-label="Units" hidden></div>
 </div>
-<!-- the view toolkit stands where AutoCAD keeps the UCS icon: a live axes triad that is also a view cube -->
+<!-- right column (bottom right, above the bar): readout, view toolkit, navigation bar; one right edge (--edge) shared with the header and the Inspector -->
+<div id="rcol">
+<div id="stats"></div>
+<!-- the view toolkit stands where AutoCAD keeps the UCS icon: a live axes triad that is also a view cube; its ISO corner is the default view -->
 <div id="viewkit" aria-label="View toolkit">
   <canvas id="vk-cv" width="176" height="176" role="img" aria-label="Axes: click a tip to look along it"></canvas>
-  <div class="vk-row"><button class="sbi" id="vk-home" type="button" data-ic="home" data-ic-size="16" data-tip="Home view"></button><button class="sbi" id="vk-proj" type="button" data-ic="box" data-ic-size="16" data-tip="Projection" aria-pressed="false" data-sb="PERSP"></button></div>
+  <button class="sbi" id="vk-iso" type="button" data-tip="Default view"><span aria-hidden="true">ISO</span></button>
 </div>
 <!-- the navigation bar: navigation tools only -->
 <aside id="rail" class="glass" role="toolbar" aria-orientation="vertical" aria-label="Navigation bar">
   <button class="ib rbtn" id="nav-orbit" type="button" data-nav="orbit" aria-pressed="true" data-ic="orbit" data-ic-size="20" data-tip="Orbit"></button>
   <button class="ib rbtn" id="nav-pan" type="button" data-nav="pan" aria-pressed="false" data-ic="move" data-ic-size="20" data-tip="Pan"></button>
   <button class="ib rbtn" id="nav-zoom" type="button" data-nav="zoom" aria-pressed="false" data-ic="zoom" data-ic-size="20" data-tip="Zoom"></button>
-  <button class="ib rbtn" id="fit-btn" type="button" data-ic="maximize" data-ic-size="20" data-tip="Zoom extents" data-key="fit"></button>
-  <button class="ib rbtn" id="view-face" type="button" data-ic="box" data-ic-size="20" data-tip="Look at" aria-haspopup="dialog"><span id="vf-ic" hidden></span><span id="vf-name" hidden>Iso</span></button>
-  <span id="kstate" aria-live="polite"></span>
-  <div id="viewpop" class="pop glass" hidden role="dialog" aria-label="Look at"></div>
+  <button class="ib rbtn" id="fit-btn" type="button" data-ic="crosshair" data-ic-size="20" data-tip="Centre" data-key="fit"></button>
 </aside>
+</div>
 
 <div id="vig"></div>
 <section class="sec glass" id="left">
@@ -754,8 +756,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <div id="pickbar" class="glass" hidden></div><div id="hovercard" class="glass" hidden role="status" aria-live="off"></div>
 <div id="ctxmenu" class="glass" hidden></div>
-
-<div id="stats"></div>
 
 <div id="bottom">
   <div id="selbar" class="glass" hidden></div>

@@ -13,7 +13,7 @@ body.pbopen #reply.rc{max-height:56px}
 body.pbopen #reply.rc .txt>span{-webkit-line-clamp:1}
 @media(max-width:899px){body.pbopen #stats{display:none}}
 /* a tablet keeps the left panel open: the bottom stack (card, prompt, tools) sits in the space to its right, never over it */
-@media(pointer:coarse) and (min-width:900px){#bottom:not(#_){left:388px;right:calc(84px + var(--sar,0px));transform:none;width:auto}}
+@media(pointer:coarse) and (min-width:900px){#bottom:not(#_){left:388px;right:calc(var(--edge,16px) + var(--rcol-reserve,144px) + var(--sar,0px));transform:none;width:auto}}
 /* ───── the 44 px rule (touch): the glyph of a tip stays 15 px, its hit area does not ───── */
 @media(pointer:coarse){
  .pact:not(#_){min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}

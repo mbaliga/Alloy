@@ -1,11 +1,12 @@
 // View toolkit: stands where a CAD program keeps its UCS icon. A live axes triad (X red, Y green, Z blue) that turns with the camera and is also
-// a view cube: click an axis tip to look along it. Home snaps to iso; the small key flips perspective / orthographic.
+// a view cube: click an axis tip to look along it; the ISO corner is the default view. It sits in the right column above the navigation bar.
+// (Projection lives in the status bar, Centre in the navigation bar: one control each.)
 const AX = [
   { id: 'x', c: '#e5484d', v: [1, 0, 0], name: 'right', neg: 'left' },
   { id: 'y', c: '#3fb950', v: [0, 1, 0], name: 'back', neg: 'front' },
   { id: 'z', c: '#4c8dff', v: [0, 0, 1], name: 'top', neg: 'bottom' },
 ];
-export function mountViewKit({ $, setView, toggleProj, home }) {
+export function mountViewKit({ $, setView, home }) {
   const cv = $('#vk-cv'); if (!cv) return { update() {} };
   const ctx = cv.getContext('2d'), W = cv.width, R = W * 0.34, C = W / 2;
   let cam = { az: 30, el: 25 }, tips = [];
@@ -36,8 +37,7 @@ export function mountViewKit({ $, setView, toggleProj, home }) {
   const hit = (e) => { const r = cv.getBoundingClientRect(), k = W / r.width, x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k; return tips.filter((t) => Math.hypot(t.x - x, t.y - y) <= t.r).sort((m, n) => n.z - m.z)[0]; };
   cv.addEventListener('click', (e) => { const t = hit(e); if (t) setView(t.view); });
   cv.addEventListener('pointermove', (e) => { const t = hit(e); cv.style.cursor = t ? 'pointer' : 'default'; cv.title = t ? `Look ${t.view}` : ''; });
-  $('#vk-home').onclick = () => home();
-  $('#vk-proj').onclick = () => toggleProj();
+  const iso = $('#vk-iso'); if (iso) iso.onclick = () => home(); // the ISO corner of the triad is the default view
   const api = { update(c) { cam = { az: c.az, el: c.el }; draw(); }, tips: () => tips.map((t) => ({ ...t })), draw };
   if (window.MutationObserver) new MutationObserver(draw).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   draw(); return api;

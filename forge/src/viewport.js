@@ -9,7 +9,8 @@
 // scrolls on a short screen and a flyout inside it would be clipped.
 export function mountViewport({ $ }) {
   const root = document.documentElement;
-  const set = (k, v) => root.style.setProperty(k, v);
+  const last = {};
+  const set = (k, v) => { if (last[k] !== v) { last[k] = v; root.style.setProperty(k, v); } };
   const bottom = $('#bottom'), tabs = $('#botstrip'), rail = $('#rail'), sec = $('#secctl'), sbtn = $('#sec-btn');
   const px = (n) => Math.round(n) + 'px';
   let kbForce = null; // tests (and nothing else) can pin the keyboard height: Chromium has no on-screen keyboard
@@ -36,16 +37,21 @@ export function mountViewport({ $ }) {
 
   function measure() {
     if (bottom) set('--bot-top', px(bottom.getBoundingClientRect().top));
-    let th = 0;
-    if (tabs) { const cs = getComputedStyle(tabs); if (cs.display !== 'none') { const r = tabs.getBoundingClientRect(); if (r.top > innerHeight / 2) th = r.height; } }
+    let th = 0; // --tabs-h is taken from the window edge, because the bar floats inside it
+    if (tabs) { const cs = getComputedStyle(tabs); if (cs.display !== 'none') { const r = tabs.getBoundingClientRect(); if (r.top > innerHeight / 2) th = innerHeight - r.top; } }
     set('--tabs-h', px(th));
+    const hd = document.querySelector('header'), rc = $('#rcol');
+    if (hd) set('--hdr-b', px(hd.getBoundingClientRect().bottom)); // the first row under the header: panels and the Inspector start here, so they can never overlap it
+    if (rc) set('--rcol-h', px(rc.getBoundingClientRect().height)); // the right column's height: the Inspector stops above it
     const vv = window.visualViewport, kb = kbForce != null ? kbForce : vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
     set('--kb', px(kb)); document.body.classList.toggle('kbd', kb > 80);
     place();
   }
   let raf = 0; const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(measure); };
 
-  if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(soon); for (const e of [bottom, tabs, $('#reply'), $('#promptbar')]) if (e) ro.observe(e); }
+  if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(soon); for (const e of [bottom, tabs, $('#reply'), $('#promptbar'), document.querySelector('header'), $('#rcol'), $('#stats')]) if (e) ro.observe(e); }
+  // the bar floats at --edge + the home-indicator inset, so its size does not change when the inset does: watch the root's own style (the insets are set there in tests) too
+  if (typeof MutationObserver === 'function') new MutationObserver(soon).observe(root, { attributes: true, attributeFilter: ['style'] });
   addEventListener('resize', soon); addEventListener('orientationchange', () => setTimeout(soon, 250));
   if (window.visualViewport) { visualViewport.addEventListener('resize', soon); visualViewport.addEventListener('scroll', soon); }
   if (typeof MutationObserver === 'function') { const mo = new MutationObserver(soon); if (sec) mo.observe(sec, { attributes: true, attributeFilter: ['hidden'] }); }

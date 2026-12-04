@@ -27,7 +27,7 @@ const boot = async (vp, touch) => {
   return { ctx, page };
 };
 const feats = (p) => p.evaluate(() => window.__af.S.project.features.map((f) => ({ id: f.id, name: f.name, body: f.body, locked: !!f.locked, sup: !!f.suppressed })));
-const face = (p) => p.textContent('#vf-name');
+const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (the old Look-at menu is gone: the axes triad and the number keys set the view)
 
 // ───────────── desktop 1440
 {
@@ -41,10 +41,10 @@ const face = (p) => p.textContent('#vf-name');
   // top bar: Add labelled, icons with tooltips, no PCB STEP button, kernel is a chip
   assert.match(await page.textContent('#addwrap'), /Add/);
   assert.equal(await page.locator('text=PCB STEP').count(), 0); assert.equal(await page.locator('header >> text=MANIFOLD').count(), 0);
-  for (const id of ['undo', 'redo', 'new', 'tmpl', 'imp', 'exp', 'theme', 'gear', 'kchip']) { const t = await page.getAttribute('#' + id, 'title'), a = await page.getAttribute('#' + id, 'aria-label'); assert.ok(t && t === a, id + ' has a tooltip and aria-label'); }
+  for (const id of ['undo', 'redo', 'new', 'tmpl', 'imp', 'exp', 'theme', 'gear', 'kchip']) { const t = (await page.getAttribute('#' + id, 'title')) || (await page.getAttribute('#' + id, 'data-ltip')) /* status bar items show the shared hover / long-press bubble instead of a native title */, a = await page.getAttribute('#' + id, 'aria-label'); assert.ok(t && t === a, id + ' has a tooltip and aria-label'); }
   assert.match(await page.getAttribute('#undo', 'title'), /Nothing to undo|Undo/); assert.match(await page.getAttribute('#undo', 'title'), /Ctrl\+Z|⌘Z/);
   assert.equal(await page.isDisabled('#undo'), true);
-  assert.equal((await page.textContent('#kname')).trim(), 'Mesh'); assert.match(await page.getAttribute('#kchip', 'title'), /Mesh \(Manifold\)/);
+  assert.equal((await page.textContent('#kname')).trim(), 'Mesh'); assert.match(await page.getAttribute('#kchip', 'aria-label'), /Mesh/);
   await page.click('#kchip'); await page.waitForSelector('#kerneldlg[open]');
   { const c = await page.$$eval('#kerneldlg .kcard', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, k: e.dataset.k, on: e.getAttribute('aria-pressed'), art: !!e.querySelector('svg') }; }));
     assert.equal(c.length, 2); assert.ok(c[0].art && c[1].art, 'each card is illustrated'); assert.ok(Math.abs(c[0].t - c[1].t) < 2 && c[1].l > c[0].l + c[0].w - 1, 'the cards sit side by side');
@@ -120,22 +120,16 @@ const face = (p) => p.textContent('#vf-name');
   const ids = await page.$$eval('#ctxmenu button', (b) => b.map((x) => x.dataset.act)); for (const a of ['move', 'dup', 'copy', 'hide', 'lock', 'del']) assert.ok(ids.includes(a), a);
   await page.keyboard.press('Escape'); await page.mouse.click(700, 300);
 
-  // views split button: face shows the current view, click cycles, chevron lists all, view cube, Custom after orbiting
-  assert.equal(await face(page), 'Iso');
-  const seq = []; for (let i = 0; i < 4; i++) { await page.click('#view-face'); seq.push(await face(page)); }
-  assert.deepEqual(seq, ['Top', 'Front', 'Right', 'Iso']);
-  await page.click('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
-  assert.deepEqual(await page.$$eval('#viewpop .vitem[data-view]', (b) => b.map((x) => x.dataset.view)), ['iso', 'top', 'bottom', 'front', 'back', 'left', 'right']);
-  assert.ok(await page.$('#v-fit')); assert.equal((await page.$$('#viewpop .cube button')).length, 6);
-  await page.click('#viewpop .vitem[data-view=bottom]'); assert.equal(await face(page), 'Bottom');
-  await page.dispatchEvent('#viewpop .cube .f-back', 'click'); assert.equal(await face(page), 'Back');
-  await shot(page, 'desktop_viewpop');
-  await page.keyboard.press('Escape'); assert.ok(await page.isHidden('#viewpop'));
-  for (const [k, n] of [['1', 'Iso'], ['2', 'Top'], ['3', 'Bottom'], ['4', 'Front'], ['5', 'Back'], ['6', 'Left'], ['7', 'Right']]) { await page.keyboard.press(k); assert.equal(await face(page), n, 'key ' + k); }
-  await page.keyboard.press('f');
-  await page.mouse.move(720, 450); await page.mouse.down(); await page.mouse.move(820, 500, { steps: 8 }); await page.mouse.up();
-  assert.equal(await face(page), 'Custom', 'orbiting away reads Custom');
-  // projection: one Hyle toggle in the rail (on = orthographic) that keeps the view framed
+  // views: the axes triad (a view cube) in the right column and the number keys; the ISO corner is the default view; one Centre in the navigation bar
+  assert.equal(await face(page), 'iso');
+  assert.equal(await page.$$eval('#view-face,#view-chev,#viewpop,#v-fit,#vk-home', (e) => e.length), 0, 'the Look-at menu, its Fit and the toolkit Home are gone (duplicates)');
+  await page.keyboard.press('2'); assert.equal(await face(page), 'top'); await page.click('#vk-iso'); assert.equal(await face(page), 'iso', 'the ISO corner is the default view');
+  for (const [k, n] of [['1', 'iso'], ['2', 'top'], ['3', 'bottom'], ['4', 'front'], ['5', 'back'], ['6', 'left'], ['7', 'right']]) { await page.keyboard.press(k); assert.equal(await face(page), n, 'key ' + k); }
+  await page.keyboard.press('f'); await page.click('#fit-btn'); // Centre and the F key do the same thing; they frame the selection, so the drag starts away from the gizmo at the middle
+  await page.mouse.move(1000, 200); await page.mouse.down(); await page.mouse.move(1100, 260, { steps: 8 }); await page.mouse.up();
+  await page.waitForFunction(() => window.__af.S.viewName === 'custom', null, { timeout: 3000 }).catch(() => {}); assert.equal(await face(page), 'custom', 'orbiting away reads custom');
+  // projection: one Hyle toggle in the status bar (on = orthographic) that keeps the view framed; there is no second one
+  assert.equal(await page.$$eval('#vk-proj,[id=ortho]', (e) => e.length), 1, 'exactly one projection toggle');
   assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'false');
   await page.click('#ortho'); assert.equal(await page.getAttribute('#ortho', 'aria-checked'), 'true');
   assert.equal(await page.evaluate(() => window.__af.view.isOrtho()), true);
@@ -152,20 +146,23 @@ const face = (p) => p.textContent('#vf-name');
     for (const n of ['Select', 'Measure', 'Move', 'Rotate']) assert.ok(tb.some((t) => t.startsWith(n)), n + ' is a named tool: ' + JSON.stringify(tb));
     assert.ok(tb.length === 4 || tb.length === 5, 'Select, Measure, Move, Rotate and an optional Probe: ' + JSON.stringify(tb)); }
   assert.ok(await page.isVisible('#addwrap'));
-  const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, cx: (r.top + r.bottom) / 2, h: innerHeight, w: r.width, hh: r.height }; });
-  assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the rail is a vertical strip at the right edge: ' + JSON.stringify(rail)); assert.ok(Math.abs(rail.cx - rail.h / 2) < 6, 'and centred');
-  for (const id of ['ortho', 'edges', 'sec-btn', 'view-face', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#rail')), true, id + ' is in the rail');
-  assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#rail')), true, 'Snap is in the rail');
-  for (const id of ['analyze', 'exp', 'imp', 'gear']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
-  const order = await page.$$eval('#analyze, #exp, #imp, #gear', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['analyze', 'exp', 'imp', 'gear'], 'Analyze, Export, Import, then Settings');
+  const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, w: r.width, hh: r.height }; });
+  assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the navigation bar is a vertical strip at the right edge: ' + JSON.stringify(rail));
+  assert.deepEqual(await page.$$eval('#rail > button', (b) => b.map((x) => x.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], 'the navigation bar: Orbit, Pan, Zoom, Centre');
+  for (const id of ['ortho', 'edges', 'sec-btn', 'layers-btn', 'kchip']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#statusbar')), true, id + ' is in the status bar');
+  assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#statusbar')), true, 'Snap is in the status bar');
+  for (const id of ['analyze', 'exp', 'imp']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
+  assert.equal(await page.$eval('#gear', (e) => !!e.closest('#statusbar')), true, 'Settings moved to the status bar with the chrome pass');
+  const order = await page.$$eval('#analyze, #exp, #imp', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['analyze', 'exp', 'imp'], 'Analyze, Export, Import');
 
   // toggles: the Hyle disc under its icon, role=switch, Space and Enter; the pill changes shape, not only the colour
   assert.equal(await page.getAttribute('#edges', 'role'), 'switch'); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true');
   assert.ok(await page.$eval('#edges', (e) => e.classList.contains('itog') && !!e.querySelector('svg.ic') && !e.querySelector('.disc')), 'icon on a key, no disc');
-  const pillW = () => page.$eval('#edges', (e) => Math.round(e.getBoundingClientRect().top)); // pressed keys sit lower
-  const w1 = await pillW(); await page.click('#edges'); await page.waitForTimeout(260);
-  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.ok(w1 > (await pillW()) - 4 || (await pillW()) < w1, 'a key rises when off and sinks when on'); assert.ok((await pillW()) < w1, 'off stands higher than on'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
-  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await pillW(), w1, 'pressed again');
+  // design moved on purpose (flat status bar): the pressed state is a tinted pill with accent text, not a raised / sunk key
+  const look = () => page.$eval('#edges', (e) => { const cs = getComputedStyle(e); return cs.backgroundColor + '|' + cs.color; });
+  const w1 = await look(); await page.click('#edges'); await page.waitForTimeout(260);
+  assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); assert.notEqual(await look(), w1, 'on and off look different without a label'); assert.equal(await page.evaluate(() => document.querySelector('#edges').checked), false);
+  await page.focus('#edges'); await page.keyboard.press('Space'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true'); assert.equal(await look(), w1, 'pressed again');
   await page.keyboard.press('Enter'); await page.waitForTimeout(260); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'false'); await page.keyboard.press('Enter'); await page.waitForTimeout(260);
   assert.equal(await page.getAttribute('[data-gz=snap]', 'aria-checked'), 'true', 'Snap is a Hyle toggle that starts on');
   await page.click('[data-gz=snap]'); assert.equal(await page.evaluate(() => window.__af.S.snap), false); await page.click('[data-gz=snap]');
@@ -230,7 +227,7 @@ const face = (p) => p.textContent('#vf-name');
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#view-face', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#addwrap button', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#addwrap button', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
   const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Design', 'Analysis', 'Loops']);
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
@@ -252,9 +249,7 @@ const face = (p) => p.textContent('#vf-name');
   // Design changed: More no longer lives in a bottom bar; it is in the Design tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Design sheet first.
   await page.tap('#pt-design'); await page.waitForSelector('#left.show'); await page.tap('#n-more'); await page.waitForSelector('#moremenu:not([hidden])'); assert.ok(await page.isVisible('#n-kernel')); await page.tap('#n-kernel'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose'); await page.tap('#pt-design'); await page.waitForSelector('#left.show', { state: 'hidden' });
   // views: the split button works by touch
-  await page.tap('#view-face'); assert.equal(await face(page), 'Top'); await page.tap('#rail-more'); await page.waitForSelector('#rail.more'); await page.waitForSelector('#view-chev', { state: 'visible' }); for (const id of ['view-chev', 'fit-btn', 'theme', 'kchip']) assert.ok(await page.isVisible('#' + id), id + ' is in the more panel'); await page.tap('#view-chev'); await page.waitForSelector('#viewpop:not([hidden])');
-  const pr = await page.$eval('#viewpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }); assert.ok(pr[0] >= 0 && pr[1] <= W, 'the view popover fits the screen'); await shot(page, 'phone_viewpop');
-  await page.tap('#viewpop .vitem[data-view=right]'); assert.equal(await face(page), 'Right');
+  await page.tap('#vk-iso'); assert.equal(await face(page), 'iso'); for (const id of ['fit-btn', 'vk-iso']) assert.ok(await page.isVisible('#' + id), id + ' is visible on the phone'); await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open'); for (const id of ['theme', 'kchip', 'ortho']) assert.ok(await page.isVisible('#' + id), id + ' is in the status sheet'); await page.tap('#sb-more'); await shot(page, 'phone_chrome');
   await page.tap('#vp canvas', { position: { x: 30, y: 600 } });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'still no sideways scroll');
   await ctx.close();

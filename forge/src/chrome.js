@@ -2,7 +2,6 @@
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
 import { iconSvg } from './icons.js';
 import { SHORTCUTS, tipText, fmtKeys } from './shortcuts.js';
-import { VIEWS, nextView, viewLabel } from './viewnav.js';
 import { iconToggle, discToggle } from './toggles.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -60,37 +59,26 @@ export function mountChrome(env) {
   const applyLabels = () => document.body.classList.toggle('labels', store.get('labels') === '1'); // icons only by default; Show labels (Settings or the More menu) adds the words
   applyLabels();
 
-  // ── views: split button + popover with every standard view, Fit and a small view cube
-  const face = $('#view-face'), pop = $('#viewpop');
-  const ICON = Object.fromEntries(VIEWS.map((v) => [v.id, v.icon]));
-  pop.append(h('div', { class: 'vrow' },
-    h('div', { class: 'vgrid' }, VIEWS.map((v) => { const b = h('button', { class: 'vitem', 'data-view': v.id, title: `${v.label} view (${v.key})`, onclick: () => env.setView(v.id) }, h('kbd', {}, v.key)); b.prepend(...[(() => { const t = document.createElement('template'); t.innerHTML = iconSvg(v.icon, 16); return t.content.firstChild; })(), v.label]); return b; })),
-    ),
-    h('div', { class: 'vfoot' }, (() => { const b = h('button', { class: 'vitem', id: 'v-fit', title: 'Fit all (F)', onclick: () => { view.fit(); blip(620); } }, 'Fit all', h('kbd', {}, 'F')); const t = document.createElement('template'); t.innerHTML = iconSvg('maximize', 16); b.prepend(t.content.firstChild); return b; })()));
+  // ── views: the axes triad (viewkit.js) looks along an axis, its ISO corner is the default view; Centre (navigation bar) frames the selection or everything
   S.viewName = 'iso';
   env.onCamera = ({ name, az, el }) => {
     if (S.ortho == null) S.ortho = false;
     S.viewName = name;
-    $('#vf-name').textContent = viewLabel(name);
-    face.dataset.view = name;
     if (env.viewkit) env.viewkit.update({ name, az, el, ortho: S.ortho });
-    pop.querySelectorAll('[data-view]').forEach((b) => { if (b.dataset.view === name) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
   };
-  face.onclick = (e) => { e.stopPropagation(); togglePop(pop, face, 'left'); blip(520, 0.03); }; // Look at: the view menu
-  pop.addEventListener('click', (e) => { if (e.target.closest('.vitem')) closePops(); });
   // navigation tools: what a one-pointer drag does in the viewport
   const navBtns = [...document.querySelectorAll('#rail [data-nav]')];
   env.setNav = (m) => { view.setNav(m); navBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.nav === m))); };
   navBtns.forEach((b) => b.addEventListener('click', () => { env.setNav(b.dataset.nav); blip(620); }));
 
   // ── projection: one Hyle toggle (on = orthographic), and Fit all
-  const projUi = (o) => { $('#ortho').dataset.sb = o ? 'ORTH' : 'PERSP'; const k = $('#vk-proj'); if (k) { k.dataset.sb = o ? 'ORTH' : 'PERSP'; k.setAttribute('aria-pressed', String(o)); } };
+  const projUi = (o) => { const t = $('#ortho'); if (t) setTip(t, o ? 'Orthographic' : 'Perspective', 'proj'); };
   const setProj = (ortho) => { view.setOrtho(ortho); $('#ortho').checked = ortho; S.ortho = ortho; projUi(ortho); blip(620); };
   $('#ortho').addEventListener('toggle', (e) => { view.setOrtho(e.detail.checked); S.ortho = e.detail.checked; projUi(e.detail.checked); blip(620); });
   env.setProj = setProj; env.projUi = projUi;
   $('#gridtog').addEventListener('toggle', (e) => { view.setGrid(e.detail.checked); blip(620); });
   env.toggleProj = () => setProj(!S.ortho);
-  $('#fit-btn').onclick = () => { view.fit(); blip(620); };
+  $('#fit-btn').onclick = () => { env.centre ? env.centre() : view.fit(); blip(620); }; // Centre: the selection, or everything when nothing is selected
 
   // ── section: on/off with an inline axis and offset
   S.sec = { on: false, axis: 'z' };
