@@ -1,6 +1,8 @@
 // Geometry kernel: evaluates the feature tree into Manifold solids. Environment-agnostic (pass the manifold wasm handle).
 import { makeScope } from './expr.js';
 import { TYPES, fieldsFor } from './model.js';
+import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelling tools
+import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
@@ -44,6 +46,7 @@ export function build(project, wasm) {
   const status = {};
   const num = (x) => sc.ev(x);
   const vec = (v) => v.map(num);
+  const mctx = { project, wasm, A, num, vec, seg, bodies, refs, bounds: (n) => { const b = bodies.get(n); if (!b) return null; const bb = b.boundingBox(); return { min: [...bb.min], max: [...bb.max] }; } };
 
   function roundedPrism(x, y, h, r) {
     r = Math.max(0, Math.min(r, Math.min(x, y) / 2 - 1e-3));
@@ -125,6 +128,7 @@ export function build(project, wasm) {
         return A(assetManifold(wasm, f.asset, a).scale([s, s, s]));
       }
     }
+    if (PROFILE_SOLIDS.has(f.type)) return profileSolid(f, mctx);
     if (TYPES[f.type]?.occt) throw new Error(`${f.type} needs the OCCT kernel — switch the kernel to OCCT (B-rep) in the header`);
     throw new Error('cannot build ' + f.type);
   }
@@ -202,6 +206,12 @@ export function build(project, wasm) {
       const out = [];
       for (const s of set) for (let i = 0; i < n; i++) out.push(i ? A(s.translate(d.map((v) => v * i))) : s);
       set = out;
+    } else if (f.pat === 'grid') {
+      const n = Math.max(1, Math.round(num(f.patN))), n2 = Math.max(1, Math.round(num(f.patN2 || '1'))), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']);
+      if (n * n2 > 400) throw new Error('a grid holds 400 instances at most');
+      const out = [];
+      for (const s of set) for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) out.push(i || j ? A(s.translate([0, 1, 2].map((c) => d[c] * i + d2[c] * j))) : s);
+      set = out;
     } else if (f.pat === 'polar') {
       const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter);
       const step = Math.abs(ang) >= 360 ? ang / n : n > 1 ? ang / (n - 1) : 0;
@@ -240,6 +250,7 @@ export function build(project, wasm) {
         if (f.other) bodies.set(f.other, keepA ? below : above);
         continue;
       }
+      if (isModelling(f.type) && modellingStep(f, mctx)) continue;
       const m = copies(place(solidFor(f), f), f);
       if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, manifold: m }); continue; }
       const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];

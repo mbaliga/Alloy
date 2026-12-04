@@ -108,6 +108,35 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - **A6a (joint, preload and creep, plugin) is built on `forge-a6a-joint-creep`, pushed, no PR opened.** Duty profile, joints with typed ops and locks, durability material data (all polymer creep values `typical`), the risk-flag type and table, the package (simplified VDI 2230, Findley creep, slip and loosening, fixes as typed ops), a Risk list with viewport pins and "Apply fix", scorecard and loop gating, 22 of 22 validation checks pass (closed-form self-consistency references, not published figures), headless tests and a desktop and 390 px Playwright smoke. With the shipped data every flag has low confidence, so none can gate a stock project. Unmet items are listed in `docs/EXTENSIONS_SPEC.md` (A6a done).
 - **Done** per step: its validation cases pass within the stated tolerances, results carry an honest `validity`, and its checks join the scorecard and the design loop.
 
+## F8 · Modelling tools
+**Status: built (one session); gaps are stated.** The essential tools of a parametric 3D tool, on the typed-op document: every one is a feature type in `src/modelling-types.js`, applied by `applyOps` (validated, lock-checked, undoable), serialised in the project JSON, in the Add menu (groups Sketch / Solids / Modify / Combine / Pattern), described to the AI (`src/ai.js` prompt, generated from the types) and reachable from the no-model rules planner (`src/local-tools.js`). Geometry: `src/profile.js` (shared 2D), `src/kernel-profile.js` (Manifold), `src/occt/modify.js` (B-rep), `src/body-ops.js` (combine, mirror, pattern, align on both). Tests: `test_modelling.mjs` (headless, both kernels) and `test_ui_modelling.mjs` (browser).
+
+Audit, before this milestone against the list a person expects (checked in the code on 2026-12-04):
+
+| Tool | Before F8 | Now |
+|---|---|---|
+| 2D profile (sketch) | no | `sketch`: xy / xz / yz or a body face; rect, rounded rect, circle, ellipse, polygon, slot, points (lines and bulge arcs), spline; point table in the Inspector. Mesh and B-rep. |
+| Extrude (taper, symmetric, through, add / cut) | no (box, cylinder only) | `extrude`. Taper is exact for circles, ellipses, rectangles, regular polygons; a scale of the far end for other shapes. Mesh and B-rep. |
+| Revolve | no | `revolve` (axis u or v, offset, angle). Mesh and B-rep. |
+| Sweep | no | `sweep` (closed profile along an open sketch). B-rep is exact; the mesh kernel does not widen the profile at a bend (volume a few percent low, measured in `test_modelling.mjs`). |
+| Loft | OCCT helper only (ruled, enclosure stations) | `loft` through 2+ sketches, ruled or smooth. Mesh (Catmull-Rom through resampled rings) and B-rep (different edge structures fall back to resampled polygons, with a warning). |
+| Fillet, chamfer | OCCT helper `edgeTreat` (enclosure only), box `radius` | `fillet`: all / vertical / top / bottom / face / point-nearest edges, fillet or chamfer. B-rep only: the mesh kernel refuses with a reason. No variable radius. |
+| Shell / hollow | OCCT helper (enclosure only), `shell_box` | `hollow` (wall, open face or closed cavity). B-rep only. A wall as thick as a rounding radius is refused. |
+| Offset | no | `offset_body` (grow / shrink a body). B-rep only. Offset of a single face: not built. |
+| Draft | no | Only as the taper of `extrude`. Draft of faces of an existing body: not built. |
+| Mirror | `mirror` field (planes through the origin) | `mirror_body`: any plane position, join or new body. Both kernels. |
+| Pattern | `pat` linear and polar | adds `grid` to the feature field and `pattern_body` (linear / polar / grid) for whole bodies. Path pattern: not built. |
+| Boolean tool | features with op add / cut / intersect | `combine` (union / subtract / intersect, two bodies from pickers, named result, keep the tool or not). Both kernels. |
+| Measure, section | yes: Measure mode (distance, hover card), section plane (`#sec-btn`) | unchanged. |
+| Align, snap to face | the gizmo snaps while dragging; no typed op | `align` (min / centre / max / stack on chosen axes, to a body or the origin). Both kernels. |
+
+- [x] Add menu grouped and terse; icons are the type glyphs (the menu is a native select, so Lucide icons are not used in it).
+- [x] Edge pick by a point: Pick mode, then Add, Fillet writes `edges: point` with the picked point. A pick-edge overlay is not built.
+- [x] Every new type either attaches a gizmo or shows a reason (`test_ui_modelling.mjs`); sketches say how to place them.
+- [~] Sketch holes (islands) are not supported: cut a second extrude instead.
+- [~] A sketch on a body face uses the box face of the body as built so far, not a picked curved face.
+- [ ] Variable-radius fillet, face offset, face draft, path pattern, sketch constraints and dimensions.
+
 ## F7 · White-label and deployment
 **Status: not started.** `alloy.config.json` does not exist in Forge (or the Slicer); the schema is part of shared-package step S1.
 - [~] A static, self-hostable build exists (`dist/`, no backend; the only network calls are to the model endpoint the user sets and, with PR #24, a package address the user types). Air-gapped operation has not been checked.

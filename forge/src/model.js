@@ -11,6 +11,7 @@ import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
 import { partOp, effAsset } from './part-ops.js';
+import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -25,9 +26,11 @@ const PLACE = [
 ];
 const COMMON_TAIL = [
   { k: 'mirror', kind: 'enum', opts: ['', 'x', 'y', 'z', 'xy'], def: '', tip: 'Mirror copy across the YZ (x), XZ (y) or XY (z) plane through the origin; "xy" makes 4 copies' },
-  { k: 'pat', kind: 'enum', opts: ['none', 'linear', 'polar'], def: 'none', tip: 'Repeat the feature' },
+  { k: 'pat', kind: 'enum', opts: ['none', 'linear', 'polar', 'grid'], def: 'none', tip: 'Repeat the feature: in a line, round an axis, or in a grid' },
   { k: 'patN', kind: 'num', def: '2', show: (f) => f.pat !== 'none', tip: 'Instance count' },
-  { k: 'patD', kind: 'vec3', def: V3(10, 0, 0), show: (f) => f.pat === 'linear', tip: 'Step between instances' },
+  { k: 'patD', kind: 'vec3', def: V3(10, 0, 0), show: (f) => f.pat === 'linear' || f.pat === 'grid', tip: 'Step between instances' },
+  { k: 'patN2', kind: 'num', def: '2', show: (f) => f.pat === 'grid', tip: 'Rows in the second direction' },
+  { k: 'patD2', kind: 'vec3', def: V3(0, 10, 0), show: (f) => f.pat === 'grid', tip: 'Step between rows' },
   { k: 'patAxis', kind: 'enum', opts: ['x', 'y', 'z'], def: 'z', show: (f) => f.pat === 'polar' },
   { k: 'patAngle', kind: 'num', def: '360', show: (f) => f.pat === 'polar', tip: '360 spreads instances evenly round the full circle' },
   { k: 'patCenter', kind: 'vec3', def: V3(0, 0, 0), show: (f) => f.pat === 'polar', tip: 'A point on the rotation axis' },
@@ -36,6 +39,9 @@ const COMMON_TAIL = [
 const DIRS = ['+z', '-z', '+x', '-x', '+y', '-y'];
 
 export const TYPES = {
+  // ── F8 modelling tools (src/modelling-types.js): sketch, extrude, revolve, sweep, loft, fillet, hollow, offset_body, combine, mirror_body, pattern_body, align
+  ...MODELLING_TYPES,
+  // ── end F8
   box: {
     label: 'Box', icon: '▭', place: true,
     desc: 'Rectangular block, optionally with rounded corners',
@@ -209,7 +215,7 @@ export function defaultFeature(type, over = {}) {
   if (!T) throw new Error('unknown feature type ' + type);
   const f = { id: newId(), type, suppressed: false, locked: false };
   if (T.ext) f.ext = T.ext;
-  for (const fd of fieldsFor(type)) f[fd.k] = fd.kind === 'json' ? clone(fd.def) : Array.isArray(fd.def) ? [...fd.def] : fd.def;
+  for (const fd of fieldsFor(type)) f[fd.k] = fd.kind === 'json' || fd.kind === 'pts' ? clone(fd.def) : Array.isArray(fd.def) ? [...fd.def] : fd.def;
   if (T.defOp) f.op = T.defOp;
   if (!f.name) f.name = T.label;
   return Object.assign(f, over);
@@ -344,6 +350,12 @@ export function normalizeFeatureFields(f) {
     } else if (fd.kind === 'enum') {
       v = String(v ?? '');
       if (!fd.opts.includes(v)) throw new Error(`${f.type}.${fd.k} must be one of ${fd.opts.map((o) => `"${o}"`).join(', ')}`);
+    } else if (fd.kind === 'pts') {
+      if (!Array.isArray(v) || v.length > 500) throw new Error(`${f.type}.${fd.k} must be a list of [x, y] points (500 at most)`);
+      v = v.map((p, i) => {
+        if (!Array.isArray(p) || p.length < 2 || p.length > 3) throw new Error(`${f.type}.${fd.k}[${i}] must be [x, y] or [x, y, bulge]`);
+        return p.map((x) => { const t = typeof x === 'number' ? String(x) : x; if (typeof t !== 'string') throw new Error(`${f.type}.${fd.k}[${i}] entries must be numbers/expressions`); checkSyntax(t === '' ? '0' : t); return t; });
+      });
     } else if (fd.kind === 'json') {
       if (v == null || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${f.type}.${fd.k} must be an object`);
       v = clone(v);
@@ -413,6 +425,7 @@ export function applyOps(project, ops, opts = {}) {
         Object.assign(f, fields);
         if (spec.suppressed) f.suppressed = true;
         guardBody(P, f.body, f.op);
+        for (const b of extraBodies(f)) guardBody(P, b, 'add');
         if (!fields.name) f.name = typeDef(spec.type).label;
         const idx = Number.isInteger(op.index) ? Math.max(0, Math.min(P.features.length, op.index)) : P.features.length;
         P.features.splice(idx, 0, f);
@@ -424,6 +437,7 @@ export function applyOps(project, ops, opts = {}) {
         if (!f) throw new Error(`no feature "${op.id}"`);
         guard(P, f, 'edit');
         if (op.set && 'body' in op.set) guardBody(P, String(op.set.body), f.op);
+        if (op.set) for (const b of extraBodies({ ...f, ...op.set })) guardBody(P, b, 'add');
         const merged = normalizeFeatureFields({ ...f, ...(op.set || {}), type: f.type });
         const changed = Object.keys(op.set || {}).filter((k) => k in merged);
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');

@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "test:ui": "node test_ui_loop.mjs",
     "vendor:loop": "node tools/vendor-loop-engine.mjs",
-    "test": "node test_kernel.mjs && node --test test_loop_library.mjs test_starter.mjs test_native.mjs test_alloy_credits.mjs test_selbar.mjs test_loop.mjs test_occt.mjs test_assembly.mjs test_ext.mjs test_analysis.mjs test_thermal.mjs test_voxel_core.mjs test_thermal3d.mjs test_structural.mjs test_airflow.mjs test_runner.mjs test_layers.mjs test_audit.mjs test_durability.mjs test_offline.mjs test_theme_ripple.mjs test_compact.mjs test_local_focus.mjs test_vents.mjs test_verdict.mjs test_labels.mjs test_keep.mjs test_stations.mjs test_export3mf.mjs test_report.mjs test_loop_images.mjs test_sampled.mjs test_analysis_honesty.mjs test_ports.mjs test_point_open.mjs test_parts.mjs test_analysis_round2.mjs test_next_steps.mjs test_measure_hover.mjs test_units.mjs test_longpress_tip.mjs test_loops_list.mjs && node test_ui_layers.mjs && node test_ui_assembly.mjs && node test_ui_design.mjs && node test_ui_demo.mjs && node test_ui_ask.mjs && node test_ui_phone.mjs && node test_ui_offline.mjs && node test_ui_compact.mjs && node test_ui_point.mjs && node test_ui_analyses.mjs && node test_ui_ux.mjs && node test_ui_tabs.mjs && node test_ui_chrome.mjs && node test_ui_audit.mjs && node test_ui_keep.mjs && node test_ui_exports.mjs && node test_ui_parts.mjs && node test_ui_measure.mjs && node test_ui_panel.mjs && node test_shortcuts.mjs && node test_ui_shortcuts.mjs && node test_ui_vignette.mjs && node test_ui_loops_page.mjs && node test_ui_align.mjs && node test_gizmo.mjs && node test_ui_gizmo.mjs",
+    "test": "node test_kernel.mjs && node --test test_loop_library.mjs test_starter.mjs test_native.mjs test_alloy_credits.mjs test_selbar.mjs test_loop.mjs test_occt.mjs test_modelling.mjs test_assembly.mjs test_ext.mjs test_analysis.mjs test_thermal.mjs test_voxel_core.mjs test_thermal3d.mjs test_structural.mjs test_airflow.mjs test_runner.mjs test_layers.mjs test_audit.mjs test_durability.mjs test_offline.mjs test_theme_ripple.mjs test_compact.mjs test_local_focus.mjs test_vents.mjs test_verdict.mjs test_labels.mjs test_keep.mjs test_stations.mjs test_export3mf.mjs test_report.mjs test_loop_images.mjs test_sampled.mjs test_analysis_honesty.mjs test_ports.mjs test_point_open.mjs test_parts.mjs test_analysis_round2.mjs test_next_steps.mjs test_measure_hover.mjs test_units.mjs test_longpress_tip.mjs test_loops_list.mjs && node test_ui_layers.mjs && node test_ui_assembly.mjs && node test_ui_design.mjs && node test_ui_demo.mjs && node test_ui_ask.mjs && node test_ui_phone.mjs && node test_ui_offline.mjs && node test_ui_compact.mjs && node test_ui_point.mjs && node test_ui_analyses.mjs && node test_ui_ux.mjs && node test_ui_tabs.mjs && node test_ui_chrome.mjs && node test_ui_audit.mjs && node test_ui_keep.mjs && node test_ui_exports.mjs && node test_ui_parts.mjs && node test_ui_measure.mjs && node test_ui_panel.mjs && node test_shortcuts.mjs && node test_ui_shortcuts.mjs && node test_ui_vignette.mjs && node test_ui_loops_page.mjs && node test_ui_align.mjs && node test_gizmo.mjs && node test_ui_gizmo.mjs && node test_ui_modelling.mjs",
     "serve": "cd dist && python3 -m http.server 8765",
     "native:sync": "npm run build && cap sync",
     "native:android": "npm run native:sync && cap open android",
@@ -56,7 +56,9 @@
     "test:durability-ui": "node test_ui_durability.mjs",
     "reference:make": "node tools/make-reference.mjs",
     "test:vignette-ui": "node test_ui_vignette.mjs",
-    "test:align-ui": "node test_ui_align.mjs"
+    "test:align-ui": "node test_ui_align.mjs",
+    "test:modelling": "node --test test_modelling.mjs",
+    "test:modelling-ui": "node test_ui_modelling.mjs"
   },
   "author": "Madhav Baliga",
   "license": "SEE LICENSE IN ../LICENSE",
