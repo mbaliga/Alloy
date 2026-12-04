@@ -2,6 +2,7 @@
 // the geometry (meshes in mm, per body). Anything assumed on the user's behalf becomes a warning that travels with the result.
 import { materialOf, siProps, PROPS, allMaterials } from './materials.js';
 import { validateConditions, defaultConditions } from './conditions.js';
+import { withDefaults, assumedOf, ASSUMED_FOR } from './defaults.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 export const packMaterial = (m) => ({ id: m.id, name: m.name, cls: m.class, props: siProps(m), quality: Object.fromEntries(PROPS.map((p) => [p.k, m.properties[p.k].quality])), durability: m.durability ? clone(m.durability) : null });
@@ -34,7 +35,7 @@ export function resolveSetup(P, build) {
     for (const j of joints) for (const c of j.clamps || []) if (c.external && c.material) want.add(c.material);
     for (const id of want) if (all.has(id)) byId[id] = packMaterial(all.get(id));
   }
-  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
+  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, assumed: assumedOf(P), warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
 }
 
 /** The meshes of the bodies in a build (reference parts are left out: they are not part of the product). */
@@ -45,7 +46,9 @@ export function meshesOf(build) {
   });
 }
 
-export function prepareInput(P, build) {
+/** `analysis`: the id of the analysis the input is for; what nothing was set for is then filled with the labelled assumed defaults it uses (analysis/defaults.js), so it gives a number. The saved project is not changed here. */
+export function prepareInput(P0, build, { analysis = null } = {}) {
+  const P = analysis ? withDefaults(P0, build, ASSUMED_FOR[analysis] || null).project : P0;
   const setup = resolveSetup(P, build), bodies = meshesOf(build);
   const strip = clone({ ...P, assets: {} });
   return { setup, bodies, project: strip };
