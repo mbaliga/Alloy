@@ -108,6 +108,13 @@ html body.light #unitpop.pop{--pop-bg:#fafcfd;background:#fafcfd!important}
 #unitpop output{min-width:0;text-align:center}
 #unitpop .lnk{justify-self:end;align-self:end;margin:2px 0 0;padding:6px 0}
 @media(max-width:899px){html body #unitpop.pop{left:8px!important;right:8px!important;top:auto!important;bottom:calc(var(--tabs-h,0px) + 8px)!important;width:auto;max-width:none;border-radius:20px 20px 16px 16px}}
+/* loop library cards: one card per loop (rounded, padded, spaced), label left and value right on aligned rows, the actions as one wrapping row of equal pills */
+html body .ltable tr{background:var(--glass2);border:0;border-radius:var(--bar-r);padding:12px var(--pad-x);margin:0 0 var(--gap)}
+html body .ltable td{box-sizing:border-box}
+html body .ltable tr.cur{background:rgba(143,240,196,.09)}html body .ltable tr.cur td{background:none}
+html body .ltable td.acts{margin:0;width:100%;display:flex;flex-wrap:wrap;gap:var(--gap);justify-content:flex-start;padding:10px 0 0}
+html body .ltable td.acts .chip,html body .ltable td.acts button{width:auto;height:var(--ctl);min-height:var(--ctl);min-width:var(--ctl);max-height:none;padding:0 14px;margin:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;line-height:1}
+html body .ltable td.acts .chip:disabled{opacity:.45}
 `;
 export function mountPanelStyle() {
   if (typeof document === 'undefined' || document.getElementById('panel-style')) return;
