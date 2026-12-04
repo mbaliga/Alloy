@@ -574,7 +574,7 @@ export function applyOps(project, ops, opts = {}) {
         if (i >= 0) P.extensions[i] = e; else P.extensions.push(e);
         log.push(`~ extension ${op.id}${'enabled' in op ? (op.enabled ? ' on' : ' off') : ''}`); break;
       }
-      case 'set_part_visible': case 'delete_part': case 'restore_part': case 'move_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
+      case 'set_part_visible': case 'delete_part': case 'restore_part': case 'move_part': case 'rotate_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
       default: throw new Error(`unknown op "${op.op}"`);
     }
   }
@@ -584,7 +584,7 @@ export function applyOps(project, ops, opts = {}) {
 /** An imported assembly as the AI sees it: the 30 biggest solids by name, size and tag (sizes in the enclosure frame), not the bytes. */
 function assemblyForAI(a) {
   const M = orientOf(a), r1 = (v) => Math.round(v * 10) / 10;
-  const ea = effAsset(a), parts = a.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.deleted).map(({ p, i }) => { const b = orientBox(ea.parts[i].bbox, M); return { i, name: p.name, tag: p.tag || undefined, ...(p.hidden ? { hidden: true } : {}), ...(p.offset ? { moved_mm: p.offset } : {}), ...(p.locked ? { locked: true } : {}), size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
+  const ea = effAsset(a), parts = a.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.deleted).map(({ p, i }) => { const b = orientBox(ea.parts[i].bbox, M); return { i, name: p.name, tag: p.tag || undefined, ...(p.hidden ? { hidden: true } : {}), ...(p.offset ? { moved_mm: p.offset } : {}), ...(Array.isArray(p.rot) ? { turned_deg: p.rot } : {}), ...(p.locked ? { locked: true } : {}), size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
   parts.sort((x, y) => y.size_mm[0] * y.size_mm[1] * y.size_mm[2] - x.size_mm[0] * x.size_mm[1] * x.size_mm[2]);
   return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.filter((p) => !p.deleted).length, tagged: a.parts.filter((p) => p.tag && !p.deleted).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
 }

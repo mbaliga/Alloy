@@ -6,15 +6,26 @@
 //              (rows, selection, the preview buffer, the B-rep match) stays valid and undo is a plain restore
 //     offset   mm, x/y/z in the assembly's oriented frame (x = length, y = up, z = width); the part is moved by it in the preview,
 //              the keep-outs made from the tags, the build's kept regions and so the analyses. [0,0,0] / absent = where the file put it
+//     rot      degrees [x,y,z] in the oriented frame (the gizmo's own order), about the middle of the part's own box in the file; absent = not turned
 //     raw/comp/ncomp  set on the pieces of "split into separate solids": the piece is connected component `comp` of the file's own
 //              solid number `raw` (found again by the same rule when the project is opened from its STEP bytes)
 //   pcb.components[] and pcb.keep[] made from tags carry part (the index) so a move or a delete finds them without a name match.
 //   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
-import { orientOf, orientBox, apply3, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
+import { orientOf, orientBox, apply3, rotInFile, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
 
 export const live = (p) => !p.deleted;
 export const offOf = (p) => (Array.isArray(p && p.offset) && p.offset.length === 3 ? p.offset : [0, 0, 0]);
 const isZero = (o) => o.every((v) => v === 0);
+export const rotOf = (p) => (Array.isArray(p && p.rot) && p.rot.length === 3 ? p.rot : [0, 0, 0]);
+/** The box of a part's file box turned by rot (in the file frame, about its own middle), 8 corners. Exact for quarter turns, a safe box otherwise. */
+function turnedBox(bbox, Rf) {
+  const c = [0, 1, 2].map((k) => (bbox.min[k] + bbox.max[k]) / 2), mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let q = 0; q < 8; q++) {
+    const d = [0, 1, 2].map((k) => (q >> k & 1 ? bbox.max[k] : bbox.min[k]) - c[k]), t = apply3(Rf, d);
+    for (let k = 0; k < 3; k++) { const v = c[k] + t[k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
+  }
+  return { min: mn.map((v) => +v.toFixed(4)), max: mx.map((v) => +v.toFixed(4)) };
+}
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const T = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 /** An offset in the oriented frame as an offset in the STEP's own frame (the orientation is a rotation: its inverse is its transpose). */
@@ -29,7 +40,8 @@ export function effAsset(a) {
   if (a._eff) return a;
   const parts = a.parts.map((p) => {
     const o = stepOffset(a, offOf(p));
-    const bbox = isZero(o) ? p.bbox : { min: p.bbox.min.map((v, k) => v + o[k]), max: p.bbox.max.map((v, k) => v + o[k]) };
+    const r0 = isZero(rotOf(p)) ? p.bbox : turnedBox(p.bbox, rotInFile(orientOf(a), rotOf(p)));
+    const bbox = isZero(o) ? r0 : { min: r0.min.map((v, k) => v + o[k]), max: r0.max.map((v, k) => v + o[k]) };
     return { ...p, bbox, tag: p.deleted ? '' : p.tag };
   });
   const lv = parts.filter(live);
@@ -38,7 +50,7 @@ export function effAsset(a) {
 }
 /** What the viewport needs per part. */
 export function previewState(a) {
-  return { tags: a.parts.map((p) => (p.deleted ? '' : p.tag || '')), hid: a.parts.map((p) => !!(p.hidden || p.deleted)), offsets: a.parts.map((p) => (isZero(offOf(p)) ? null : offOf(p))) };
+  return { tags: a.parts.map((p) => (p.deleted ? '' : p.tag || '')), hid: a.parts.map((p) => !!(p.hidden || p.deleted)), offsets: a.parts.map((p) => (isZero(offOf(p)) ? null : offOf(p))), rots: a.parts.map((p) => (isZero(rotOf(p)) ? null : rotOf(p))) };
 }
 /** The part's box in the oriented frame, with its offset: for framing, the gizmo and the keep-outs. */
 export function partBox(a, i) { const e = effAsset(a); return orientBox(e.parts[i].bbox, orientOf(a)); }
@@ -200,6 +212,23 @@ export function partOp(P, op, actor = 'ai') {
       log.push(`~ move part "${p.name}" to ${o.map((v) => v.toFixed(2)).join(', ')} mm from where the file has it`);
       followMove(P, id, i, p, o.map((v, k) => v - old[k]), log); break;
     }
+    case 'rotate_part': {
+      const { id, i, p } = resolvePart(P, op);
+      checkLocks(P, id, i, p, 'rotate');
+      if (keepOf(P, id, i)) throw new Error(`part "${p.name}" is kept in the design (its region is cut to a box that stays put): turning it would change what is kept. Move it, or remove the kept region first.`);
+      const old = rotOf(p).slice(), next = old.slice(), ang = (v, what) => { const n = Number(v); if (v === '' || v == null || !Number.isFinite(n) || Math.abs(n) > 720) throw new Error(`${what} must be a number of degrees between -720 and 720`); return n; };
+      if (op.reset) next.fill(0);
+      for (const [k, ax] of ['x', 'y', 'z'].entries()) {
+        if (op[ax] != null) next[k] = ang(op[ax], ax);
+        if (op['d' + ax] != null) next[k] = ang(old[k] + ang(op['d' + ax], 'd' + ax), 'the new ' + ax + ' angle');
+      }
+      const o = next.map((v) => Math.round(v * 100) / 100 + 0);
+      if (o.every((v, k) => v === old[k])) { log.push(`~ part "${p.name}" already turned that way`); break; }
+      if (isZero(o)) delete p.rot; else p.rot = o;
+      log.push(`~ turn part "${p.name}" to ${o.map((v) => v.toFixed(1)).join(', ')} degrees (x, y, z) about its own middle`);
+      if (compOf(P, id, i)) { markStale(P, p.name, 'turned', compOf(P, id, i).role === 'board'); log.push('! its keep-out still has the old shape: generate keep-outs again or redesign'); }
+      break;
+    }
     case 'rename_part': {
       const { id, i, p } = resolvePart(P, op);
       const name = String(op.name == null ? '' : op.name).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60);
@@ -227,7 +256,7 @@ export function partOp(P, op, actor = 'ai') {
   }
   return log;
 }
-export const PART_OPS = ['set_part_visible', 'delete_part', 'restore_part', 'move_part', 'rename_part', 'set_part_locked', 'split_part'];
+export const PART_OPS = ['set_part_visible', 'delete_part', 'restore_part', 'move_part', 'rotate_part', 'rename_part', 'set_part_locked', 'split_part'];
 
 /** The reason a part cannot be split, or null when it can (needs the preview in memory). */
 export function splitCheck(id, asset, i) {

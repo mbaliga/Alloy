@@ -6,8 +6,8 @@ import { fmtLens, getUnits } from './units.js';
 import { applyOps } from './model.js';
 import { TAGS, setTag, setTagMany } from './pcb-tags.js';
 import { ASM_WORDS, roleLabel } from './labels.js';
-import { baseName, groupsOf, assemblyFromMeshes, previewCache } from './assembly.js';
-import { live, offOf, partBox, splitCheck } from './part-ops.js';
+import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from './assembly.js';
+import { live, offOf, rotOf, partBox, splitCheck } from './part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
 import { tagLabel } from './labels.js';
@@ -91,6 +91,7 @@ export function partActions(ctx) {
   const open = (mode) => { S.partUi = { id, i, open: true, mode }; host.renderPanes(); if (host.showSheet) host.showSheet('layers'); setTimeout(() => { const t = document.querySelector('#p-layers .ptray'); if (t) t.scrollIntoView({ block: 'nearest' }); const f = document.querySelector('#p-layers .ptray input'); if (f) f.focus({ preventScroll: true }); }, 30); };
   return [
     { id: 'pmove', label: 'Move', title: lk ? 'This part is locked' : 'Move this part: type millimetres, nudge, or drag the arrows in the view', disabled: lk, on: S.partUi && S.partUi.open && S.partUi.mode === 'move' && S.partUi.i === i, run: () => open('move') },
+    { id: 'prot', label: 'Rotate', title: 'Rotate this part: drag the rings', on: S.gizmo === 'rotate', run: () => { if (ctx.setGizmo) ctx.setGizmo('rotate'); } },
     { id: 'pdel', label: 'Delete', key: '⌫', danger: true, title: lk ? 'This part is locked' : 'Remove this part from the assembly (undo brings it back)', disabled: lk, run: () => deletePart(host, id, i) },
     { id: 'phide', label: p.hidden ? 'Show' : 'Hide', title: p.hidden ? 'Draw this part again' : 'Stop drawing this part (nothing else changes)', run: () => toggleHidden(host, id, i) },
     { id: 'prename', label: 'Rename', title: 'Give this part a plain name', run: () => open('rename') },
@@ -99,16 +100,32 @@ export function partActions(ctx) {
   ];
 }
 
-/** The gizmo for the selected part: drag the arrows to move it; the offset is stored when you let go. Returns false when there is nothing to attach. */
+/**
+ * The gizmo for the selected part: arrows to move it, rings to turn it about its own middle; the offset or angles are stored when you let go
+ * (move_part / rotate_part, undoable, refused when locked). Returns null when it attached, else { why, act } (the reason shown near the selection bar).
+ */
 export function attachPartGizmo(ctx) {
-  const { S, view } = ctx; const sp = partOf(S, S.asmSel);
-  if (!sp || sp.p.hidden || sp.p.locked || S.gizmo === 'rotate') return false;
-  const { a, p, id, i } = sp, b = partBox(a, i), c0 = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), off0 = offOf(p).slice();
-  view.attachGizmo(c0, [0, 0, 0], 'translate', ctx.snapOpts ? ctx.snapOpts() : null, {
-    change: (v) => view.setPartOffset(id, i, off0.map((o, k) => o + v.pos[k] - c0[k])),
-    end: (v) => { const o = off0.map((x, k) => r3(x + v.pos[k] - c0[k])); const h = hostRef || ctx; run(h, [{ op: 'move_part', asset: id, part: i, x: o[0], y: o[1], z: o[2] }]); },
-  });
-  return true;
+  const { S, view } = ctx; const sp = partOf(S, S.asmSel); if (!sp) return { why: '' };
+  const { a, p, id, i } = sp, rotate = S.gizmo === 'rotate', verb = rotate ? 'rotate' : 'move', h = hostRef || ctx;
+  if (p.locked) return { why: `Locked: unlock to ${verb}`, act: { label: 'Unlock', run: () => run(h, [{ op: 'set_part_locked', asset: id, part: i, locked: false }]) } };
+  if (p.hidden) return { why: `Hidden: show it to ${verb}`, act: { label: 'Show', run: () => toggleHidden(h, id, i) } };
+  const kept = rotate && ((S.project.pcb && S.project.pcb.keep) || []).some((k) => k.source === id && k.pi === i);
+  if (kept) return { why: 'Kept in the design: it can be moved, not rotated' };
+  const M = orientOf(a), ob = orientBox(p.bbox, M), off0 = offOf(p).slice(), rot0 = rotOf(p).slice();
+  const c0 = [0, 1, 2].map((k) => (ob.min[k] + ob.max[k]) / 2 + off0[k]); // the part's own middle (the pivot), where it is now
+  const snap = ctx.snapOpts ? ctx.snapOpts() : null;
+  if (!rotate) {
+    view.attachGizmo(c0, [0, 0, 0], 'translate', snap, {
+      change: (v) => view.setPartOffset(id, i, off0.map((o, k) => o + v.pos[k] - c0[k])),
+      end: (v) => { const o = off0.map((x, k) => r3(x + v.pos[k] - c0[k])); if (!run(h, [{ op: 'move_part', asset: id, part: i, x: o[0], y: o[1], z: o[2] }])) { h.syncAssemblies && h.syncAssemblies(); h.updateGizmo && h.updateGizmo(); } },
+    });
+  } else {
+    view.attachGizmo(c0, rot0, 'rotate', snap, {
+      change: (v) => view.setPartOffset(id, i, off0, v.rot),
+      end: (v) => { const r = v.rot.map((x) => Math.round(x * 100) / 100); if (!run(h, [{ op: 'rotate_part', asset: id, part: i, x: r[0], y: r[1], z: r[2] }])) { h.syncAssemblies && h.syncAssemblies(); h.updateGizmo && h.updateGizmo(); } },
+    });
+  }
+  return null;
 }
 
 let keysOn = false;
