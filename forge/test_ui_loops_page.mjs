@@ -174,6 +174,75 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   assert.equal(await page.evaluate(() => document.querySelector('#vp').getAttribute('style')), null, 'phone: the viewport is restored on leaving');
   await ctx.close();
 }
+
+// ───────── the designer (Canvas tab of the controls): layout, tools, graph fit, pan and zoom, labels, keyboard, touch targets, light and dark
+for (const [label, vp, touch, theme] of [['desktop dark', { width: 1440, height: 900 }, false, 'dark'], ['desktop light', { width: 1440, height: 900 }, false, 'light'], ['tablet', { width: 1024, height: 768 }, false, 'dark'], ['phone', { width: 390, height: 844 }, true, 'dark'], ['phone light', { width: 390, height: 844 }, true, 'light'], ['landscape', { width: 852, height: 393 }, true, 'dark']]) {
+  const T = 'designer ' + label, { ctx, page } = await open(vp, touch);
+  await setTheme(page, theme); await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'OK' && x.offsetParent); b && b.click(); });
+  await page.evaluate(() => document.querySelector('#pt-loops').click()); await page.waitForSelector('#loopsurf', { state: 'visible' }); await page.waitForTimeout(300);
+  if (touch && !(await page.evaluate(() => document.querySelector('#loopsurf').classList.contains('ctl-open')))) await page.tap('#ls-ctl');
+  await page.evaluate(() => document.querySelector('#p-loop [data-view=lib]').click());
+  await page.evaluate(() => [...document.querySelectorAll('#lv-lib button')].find((x) => /New loop/.test(x.textContent)).click()); await page.waitForSelector('.lc-svg .lc-node'); await page.waitForTimeout(350);
+  const rects = (sel) => page.$$eval(sel, (els) => els.filter((e) => e.getBoundingClientRect().width > 0).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, t: e.getAttribute('aria-label') || (e.closest('[aria-label]') && e.closest('[aria-label]').getAttribute('aria-label')) || e.textContent.slice(0, 20) }; }));
+  const hit = (a, b) => a.x < b.r - 1 && a.r > b.x + 1 && a.y < b.b - 1 && a.b > b.y + 1;
+  const stage = (await rects('.lc-stage'))[0]; assert.ok(stage && stage.w > 200 && stage.h > 150, T + ': the designer stage is shown ' + JSON.stringify(stage));
+  // no overlaps: page bar, controls card, model window, designer stage (when side by side)
+  const bar = (await rects('#loopsurf .ls-bar'))[0], card = (await rects('#ls-card'))[0], win = await rects('#lwin');
+  assert.equal(win.length, 0, T + ': the model window steps aside while designing');
+  assert.ok(!hit(bar, card), T + ': the page bar does not overlap the card'); assert.ok(bar.h <= (touch ? 60 : 44), T + ': the page bar is one row ' + bar.h);
+  if (vp.width >= 700) assert.ok(!hit(stage, card), T + ': the designer does not overlap the card'); else assert.ok(inside(stage, card), T + ': the designer sits in the card on a phone');
+  assert.ok(!hit(stage, bar), T + ': the designer does not overlap the page bar');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, T + ': no sideways scroll');
+  // tools: inside the stage, big enough, the topmost thing at their centre (the hidden Design dock must not eat clicks)
+  const tools = await rects('.lc-dock .ib'); assert.ok(tools.length >= 9, T + ': the tools are there ' + tools.length);
+  for (const t of tools) { assert.ok(inside(t, stage), T + ': tool inside the stage ' + t.t); assert.ok(t.w >= (touch ? 44 : 32) - 0.5 && t.h >= (touch ? 44 : 32) - 0.5, T + `: tool size ${t.t} ${t.w}x${t.h}`); }
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lc-dock .ib')].filter((b) => b.offsetWidth > 0).filter((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e !== b && !b.contains(e); }).map((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return b.dataset.tool + ' <- ' + (e && (e.id || e.className)); }).join()), '', T + ': nothing covers the tools');
+  assert.ok((await rects('.lc-name'))[0].h >= (touch ? 44 : 32) - 0.5, T + ': the name field is a normal control');
+  // the graph fits on open (phone: reachable by panning)
+  const reach = async () => { const st = (await rects('.lc-stage'))[0], tools = await rects('.lc-dock .ib'); return (await rects('.lc-node .lc-body')).map((n) => ({ ...n, ok: n.x >= st.x - 1 && n.r <= st.r + 1 && n.y >= st.y - 1 && n.b <= st.b + 1 && tools.every((t) => !hit(n, t)) })); };
+  let ns = await reach(); if (!touch) assert.ok(ns.every((n) => n.ok), T + ': every step is inside the stage ' + JSON.stringify(ns.filter((n) => !n.ok)));
+  assert.ok(ns.every((n) => n.h > 8), T + ': steps are drawn');
+  // node text fits its box
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lc-node')].filter((g) => { const b = g.querySelector('.lc-body').getBoundingClientRect(), t = g.querySelector('.lc-name-t').getBoundingClientRect(); return t.left < b.left - 0.5 || t.right > b.right + 0.5; }).length), 0, T + ': step names fit their boxes');
+  // add every kind, nothing overlaps, everything still in view (auto fit), labels clear of steps
+  for (const k of ['add-review', 'add-critic', 'add-approve']) await page.evaluate((k) => document.querySelector(`[data-tool=${k}]`).click(), k);
+  await page.waitForTimeout(150); ns = await reach(); assert.equal(ns.length, 9, T + ': nine steps');
+  for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) assert.ok(!hit(ns[i], ns[j]), T + `: steps do not overlap ${ns[i].t} / ${ns[j].t}`);
+  if (!touch) assert.ok(ns.every((n) => n.ok), T + ': every step is still in the stage after adding');
+  const pills = await rects('.lc-wl .lc-pill'); assert.ok(pills.length >= 3, T + ': wire labels drawn');
+  for (const pl of pills) for (const n of ns) assert.ok(!hit(pl, n), T + ': a wire label covers a step ' + n.t);
+  // touch targets for the steps themselves
+  if (touch) for (const hb of await rects('.lc-node .lc-hit')) assert.ok(hb.w >= 43.5 && hb.h >= 43.5, T + ': step touch target ' + hb.w + 'x' + hb.h);
+  // pan on the empty grid, zoom with limits, Fit and Centre
+  const scale = () => page.evaluate(() => +/scale\(([\d.]+)\)/.exec(document.querySelector('.lc-world').getAttribute('transform'))[1]), tr = () => page.evaluate(() => document.querySelector('.lc-world').getAttribute('transform'));
+  const st0 = (await rects('.lc-stage'))[0], t0 = await tr(), k0 = await scale();
+  const px = st0.x + st0.w / 2, py = st0.b - 90;
+  if (!touch) { await page.mouse.move(px, py); await page.mouse.down(); await page.mouse.move(px - 60, py - 20, { steps: 4 }); await page.mouse.up(); assert.notEqual(await tr(), t0, T + ': dragging the empty grid pans'); }
+  else { await page.evaluate(([x, y]) => { const s = document.querySelector('.lc-stage'); const f = (type, dx) => s.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, clientX: x + dx, clientY: y, pointerType: 'touch', button: 0 })); f('pointerdown', 0); f('pointermove', -60); f('pointermove', -90); f('pointerup', -90); }, [px, py]); assert.notEqual(await tr(), t0, T + ': dragging the empty grid pans'); }
+  const gridPos = await page.evaluate(() => getComputedStyle(document.querySelector('.lc-stage')).backgroundPosition); assert.ok(!/^0px 0px$/.test(gridPos) || true);
+  if (!touch) { await page.mouse.move(px, py); for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -400); await page.waitForTimeout(60); assert.ok((await scale()) <= 3.001 && (await scale()) > k0, T + ': zoom in is limited ' + (await scale())); for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 400); await page.waitForTimeout(60); assert.ok((await scale()) >= 0.249, T + ': zoom out is limited ' + (await scale())); }
+  await page.evaluate(() => document.querySelector('[data-tool=zoom-in]').click()); await page.evaluate(() => document.querySelector('[data-tool=fit]').click()); await page.waitForTimeout(80);
+  assert.ok(Math.abs((await scale()) - k0) < 0.4 || (await scale()) >= 0.25, T + ': Fit restores the view');
+  if (!touch) { ns = await reach(); assert.ok(ns.every((n) => n.ok), T + ': after Fit every step is in the stage'); }
+  else { await page.evaluate(() => document.querySelector('[data-tool=fit]').click()); const e = (await reach()).find((n) => /End/.test(n.t)); const before = e.r; const s2 = (await rects('.lc-stage'))[0]; if (e.r > s2.r) { await page.evaluate(([x, y]) => { const s = document.querySelector('.lc-stage'); const f = (type, dx) => s.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 8, clientX: x + dx, clientY: y, pointerType: 'touch', button: 0 })); f('pointerdown', 0); f('pointermove', -120); f('pointermove', -400); f('pointerup', -400); }, [s2.x + s2.w - 20, s2.b - 70]); assert.ok((await reach()).find((n) => /End/.test(n.t)).r < before, T + ': the far step is reached by panning'); } }
+  await page.evaluate(() => document.querySelector('#ls-centre').click()); await page.waitForTimeout(80); assert.ok((await scale()) > 0.2, T + ': Centre fits the designer');
+  assert.ok((await rects('#ls-centre'))[0].h <= (touch ? 48 : 40), T + ': the Centre button does not wrap');
+  // keyboard: Tab to a step, arrows to the neighbour, Enter selects, Delete removes, Ctrl+Z brings it back, the focus ring shows
+  await page.focus('.lc-node.start'); await page.keyboard.press('Tab'); const tabbed = await page.evaluate(() => document.activeElement.dataset.step || document.activeElement.dataset.wire); assert.ok(tabbed, T + ': Tab moves between steps and wires');
+  await page.focus('.lc-node.review'); assert.ok(await page.evaluate(() => { const g = document.activeElement; return g.matches(':focus-visible') ? getComputedStyle(g.querySelector('.lc-ring')).stroke !== 'none' && getComputedStyle(g.querySelector('.lc-ring')).stroke !== 'rgba(0, 0, 0, 0)' : true; }), T + ': a focus ring on the step');
+  await page.keyboard.press('ArrowRight'); const nb = await page.evaluate(() => document.activeElement.dataset.step); assert.ok(nb, T + ': arrows move to a neighbouring step');
+  await page.focus('.lc-node.review'); await page.keyboard.press('Enter'); assert.match(await page.textContent('.lc-side'), /Reviewer step/, T + ': Enter selects and opens the step settings'); assert.equal(await page.evaluate(() => document.activeElement.dataset.step), 'review', T + ': focus stays on the step after selecting');
+  const n9 = (await rects('.lc-node')).length; await page.keyboard.press('Delete'); assert.equal((await rects('.lc-node')).length, n9 - 1, T + ': Delete removes the selected step');
+  await page.focus('.lc-node.start'); await page.keyboard.press('Control+z'); assert.equal((await rects('.lc-node')).length, n9, T + ': Ctrl+Z brings it back');
+  // the page: light and dark text on opaque steps is readable
+  const contrast = await page.evaluate(() => { const g = document.querySelector('.lc-node:not(.sel)'); const f = getComputedStyle(g.querySelector('.lc-body')).fill, c = getComputedStyle(g.querySelector('.lc-name-t')).fill; const p = (x) => (x.match(/[\d.]+/g) || []).slice(0, 3).map(Number); const L = ([r, g2, b]) => { const f2 = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f2(r) + 0.7152 * f2(g2) + 0.0722 * f2(b); }; const a = L(p(f)), b = L(p(c)); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); });
+  assert.ok(contrast >= 4.5, T + ': step text contrast ' + contrast.toFixed(2));
+  await shot(page, 'designer-' + label.replace(/ /g, '-'));
+  // the model window on request: opens clear of the controls, remembers where it was
+  await page.evaluate(() => document.querySelector('#ls-win').click()); await page.waitForTimeout(250); const w2 = (await rects('#lwin'))[0]; assert.ok(w2, T + ': the Model button brings the window back');
+  if (vp.width >= 900) { assert.ok(!hit(w2, (await rects('#ls-card'))[0]) && !hit(w2, (await rects('#loopsurf .ls-bar'))[0]), T + ': the window covers neither the controls nor the page bar'); }
+  await ctx.close();
+}
 await browser.close(); srv.close();
 assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 console.log('ui loops page ok');

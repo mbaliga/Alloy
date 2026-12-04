@@ -31,7 +31,7 @@ export const LOOPS_PAGE_CSS = `
 body.light #loopsurf{--ls-bg:#eef1f3;--ls-dot:rgba(22,32,38,.2);--ls-dot2:rgba(9,105,75,.55);--ls-glow:9,105,75}
 body[data-page=loops] #loopsurf{display:block}
 body[data-page=loops] #left{display:none!important}
-body[data-page=loops] #bottom{opacity:0;pointer-events:none}
+body[data-page=loops] #bottom,body[data-page=loops] #bottom *{opacity:0;pointer-events:none!important;visibility:hidden}
 @media(max-width:899px){body[data-page=loops] #rcol,body[data-page=loops] #bottom{display:none}}
 body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf .ls-stage{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none;--px:0px;--py:0px;background-image:radial-gradient(circle,var(--ls-dot) 1px,transparent 1.6px);background-size:var(--ls-gap) var(--ls-gap);background-position:var(--px) var(--py)}
@@ -52,17 +52,23 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf .ls-run:focus-visible,#loopsurf .ls-bar button:focus-visible,#lwin button:focus-visible,#lwin select:focus-visible,#loopsurf .ls-list tr:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 #loopsurf .ls-empty{font:11px var(--mono);letter-spacing:.06em;color:var(--faint);text-transform:uppercase}
 /* controls strip */
-#loopsurf .ls-bar{position:absolute;left:var(--gap,8px);right:var(--gap,8px);top:var(--gap,8px);z-index:7;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
+#loopsurf .ls-bar{position:absolute;left:var(--gap,8px);right:var(--gap,8px);top:var(--gap,8px);z-index:7;display:flex;gap:8px;align-items:center;flex-wrap:nowrap;pointer-events:none}
+#loopsurf .ls-bar .seg{flex:none}
 #loopsurf .ls-bar>*{pointer-events:auto}
 #loopsurf .ls-bar .seg{display:inline-flex;gap:2px;padding:2px;border-radius:12px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-#loopsurf .ls-bar button{min-width:44px;min-height:32px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--dim);font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+#loopsurf .ls-bar button{min-width:44px;min-height:32px;padding:0 12px;white-space:nowrap;border:0;border-radius:10px;background:transparent;color:var(--dim);font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
 #loopsurf .ls-bar button[aria-pressed=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent)}
 #loopsurf .ls-bar .sp{flex:1}
 @media(pointer:coarse){#loopsurf .ls-bar button,#loopsurf .ls-run,#lwin button,#lwin .lw-bar button,#lwin select,#lwchip{min-height:44px;min-width:44px}#lwin .lw-bar{min-height:48px}}
 /* controls card: the existing loop pane, over the grid */
 #loopsurf .ls-card{position:absolute;z-index:5;left:var(--gap,8px);top:var(--ls-bar-h,52px);bottom:var(--gap,8px);width:min(380px,calc(100% - 2 * var(--gap,8px)));overflow:auto;padding:12px;box-sizing:border-box;border-radius:16px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 28px rgba(0,0,0,.28)}
 #loopsurf:not(.ctl-open) .ls-card{display:none}
-#loopsurf .ls-card[data-view=canvas]{width:auto;right:var(--gap,8px)}
+/* the designer: its stage takes the surface right of the card (the model window steps aside while designing) */
+#loopsurf .ls-dstage{position:absolute;z-index:4;left:var(--gap,8px);right:calc(var(--edge,16px) + var(--rcol-w,56px) + var(--gap,8px) * 2);top:var(--ls-bar-h,52px);bottom:var(--gap,8px);display:none}
+#loopsurf.designing .ls-dstage{display:block}#loopsurf.designing.ctl-open .ls-dstage{left:calc(var(--ls-card-w,0px) + 2 * var(--gap,8px))}
+#loopsurf .ls-dstage .lc-stage{position:absolute;inset:0;height:auto;border-radius:16px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--faint) 28%,transparent)}
+#loopsurf .ls-dstage .lc-dock{display:flex;position:absolute;z-index:2;left:8px;right:8px;bottom:8px;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}#loopsurf .ls-dstage .lc-dock>*{position:static;pointer-events:auto;max-width:100%}
+#loopsurf.designing .ls-pan,#loopsurf.designing .ls-haze{display:none}
 #loopsurf .ls-card .lgraph{display:none}
 #loopsurf .ls-card [hidden]{display:none!important}
 /* list */
@@ -81,6 +87,7 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf.view-canvas .ls-list,#loopsurf.view-list .ls-pan,#loopsurf.view-list .ls-haze{display:none}
 #loopsurf.view-canvas .ls-list{display:none}
 @media(max-width:899px){
+ #loopsurf .ls-bar{gap:4px}#loopsurf .ls-bar button{padding:0 8px;letter-spacing:.06em}#loopsurf .ls-bar .sp{display:none}#loopsurf .ls-bar .seg:last-child{margin-left:auto}
  #loopsurf .ls-list{left:var(--gap,8px)!important;right:var(--gap,8px)}
  #loopsurf .ls-list thead{display:none}#loopsurf .ls-list table,#loopsurf .ls-list tbody,#loopsurf .ls-list tr,#loopsurf .ls-list td{display:block;width:100%}
  #loopsurf .ls-list tr[role=row]{padding:8px 4px;border-top:1px solid color-mix(in srgb,var(--faint) 22%,transparent)}#loopsurf .ls-list td{border:0;padding:2px 4px}
@@ -89,7 +96,9 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
  #loopsurf .ls-pan{padding:calc(var(--ls-bar-h,52px) + 12px) 10px 10px!important;align-items:flex-start}
  #loopsurf .ls-g{min-width:640px;max-height:none;margin:0 auto 0 0}
  #loopsurf .ls-runs{justify-content:flex-start}
+ #loopsurf .ls-dstage{right:var(--gap,8px)}
 }
+@media(min-width:700px) and (max-width:899px){#loopsurf .ls-card{right:auto;width:min(340px,calc(100% - 2 * var(--gap,8px)))}}
 /* the model window: a frame; the viewport (#vp) is seated inside its body */
 #lwin{position:absolute;z-index:6;display:flex;flex-direction:column;box-sizing:border-box;border-radius:16px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden}
 #lwin[hidden]{display:none}
@@ -126,7 +135,7 @@ body.bloom #loopsurf .ls-g .ln.active rect{animation:lsPulse 1.8s ease-in-out in
 export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist, say, blip }) {
   if (!document.getElementById('loopsurf-style')) { const st = document.createElement('style'); st.id = 'loopsurf-style'; st.textContent = LOOPS_PAGE_CSS; document.head.append(st); }
   const vp = $('#vp'), p = $('#p-loop'); if (!vp || !p || !act) return { sync() {}, destroy() {} };
-  const mobile = () => matchMedia('(max-width:899px)').matches;
+  const mobile = () => matchMedia('(max-width:899px)').matches, split = () => matchMedia('(min-width:700px)').matches; // split: card and designer side by side (desktop and a phone on its side)
   const nm = (id) => { const d = pane.library && pane.library.get(id); return d ? nameOf(d) : id; };
   const rows = () => buildRows(act.list(), hist(), nm);
   const ui = { sel: null, outcome: 'current', dir: store.get('loopdir') === 'oldest' ? 'oldest' : 'newest', mode: store.get('loopview') === 'list' ? 'list' : 'canvas', ctl: !mobile(), pan: { x: 0, y: 0 }, win: parseWin(store.get('loopwin')) || null, on: false, seated: false };
@@ -143,10 +152,10 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   const list = h('div', { class: 'ls-list', id: 'ls-list' });
   const seg = (name, items) => h('div', { class: 'seg', role: 'group', 'aria-label': name }, items.map(([k, label, fn]) => h('button', { type: 'button', 'data-k': k, 'aria-pressed': 'false', onclick: fn }, label)));
   const modeSeg = seg('Loop view', [['canvas', 'Canvas', () => setMode('canvas')], ['list', 'List', () => setMode('list')]]);
-  const ctlBtn = h('button', { type: 'button', id: 'ls-ctl', 'aria-controls': 'ls-card', 'aria-pressed': 'false', onclick: () => setCtl(!ui.ctl) }, 'Loop controls');
+  const ctlBtn = h('button', { type: 'button', id: 'ls-ctl', 'aria-controls': 'ls-card', 'aria-pressed': 'false', onclick: () => setCtl(!ui.ctl) }, 'Controls');
   const dirBtn = h('button', { type: 'button', id: 'ls-dir', 'aria-pressed': 'false', title: 'Newest or oldest first', onclick: () => { ui.dir = ui.dir === 'newest' ? 'oldest' : 'newest'; store.set('loopdir', ui.dir); renderList(); syncBar(); } });
-  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'lwin', 'aria-pressed': 'true', onclick: () => setWin(ui.win.state === 'open' ? 'closed' : 'open') }, 'Model');
-  const centreBtn = h('button', { type: 'button', id: 'ls-centre', title: 'Centre the graph', onclick: () => setPan(0, 0) }, 'Centre');
+  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'lwin', 'aria-pressed': 'true', onclick: () => { if (winShown()) { ui.designWin = false; setWin('closed'); } else { ui.designWin = designing(); if (ui.win.state !== 'open') setWin('open'); else { if (mobile() && ui.ctl) ui.ctl = false; relayout(); } } } }, 'Model');
+  const centreBtn = h('button', { type: 'button', id: 'ls-centre', title: 'Centre the graph', onclick: () => { if (designing() && pane.canvas) pane.canvas.fit(); else setPan(0, 0); } }, 'Centre');
   const bar = h('div', { class: 'ls-bar', role: 'toolbar', 'aria-label': 'Loops page' }, modeSeg, h('div', { class: 'seg' }, ctlBtn, winBtn), h('span', { class: 'sp' }), h('div', { class: 'seg' }, dirBtn, centreBtn));
   // the window
   const wTitle = h('span', { class: 'lw-title' });
@@ -159,22 +168,26 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   const wGrip = h('div', { class: 'lw-grip', 'aria-hidden': 'true' });
   const win = h('div', { id: 'lwin', role: 'dialog', 'aria-label': 'Model', 'aria-modal': 'false' }, wBar, wBody, wSum, wGrip);
   const chip = h('button', { type: 'button', id: 'lwchip', hidden: true, onclick: () => setWin('open') }, 'Model');
-  const surf = h('section', { id: 'loopsurf', 'aria-label': 'Loops' }, stage, list, card, bar, win, chip);
+  const dstage = h('div', { class: 'ls-dstage' });
+  const surf = h('section', { id: 'loopsurf', 'aria-label': 'Loops' }, stage, list, dstage, card, bar, win, chip);
   document.body.append(surf);
   card.append(p);
 
   // ---- view mode and controls
+  const designing = () => ui.on && ui.mode === 'canvas' && pane.view() === 'canvas' && !!pane.canvas;
+  const winShown = () => ui.win.state === 'open' && (!designing() || ui.designWin);
+  function dock() { const d = designing(), desk = d && split(); surf.classList.toggle('designing', desk); if (pane.canvas) pane.canvas.dock(desk ? dstage : null); }
   function setMode(m) { ui.mode = m; store.set('loopview', m); syncBar(); renderList(); renderStage(); relayout(); }
   function setCtl(on) { ui.ctl = !!on; if (mobile()) { if (on && ui.win.state === 'open') { ui.autoMin = true; ui.win.state = 'min'; } else if (!on && ui.autoMin) { ui.autoMin = false; ui.win.state = 'open'; } } syncBar(); relayout(); }
   function syncBar() {
-    surf.classList.toggle('view-list', ui.mode === 'list'); surf.classList.toggle('view-canvas', ui.mode === 'canvas'); surf.classList.toggle('ctl-open', ui.ctl);
+    dock(); surf.classList.toggle('view-list', ui.mode === 'list'); surf.classList.toggle('view-canvas', ui.mode === 'canvas'); surf.classList.toggle('ctl-open', ui.ctl);
     for (const b of modeSeg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.k === ui.mode));
-    ctlBtn.setAttribute('aria-pressed', String(ui.ctl)); winBtn.setAttribute('aria-pressed', String(ui.win.state === 'open'));
+    ctlBtn.setAttribute('aria-pressed', String(ui.ctl)); winBtn.setAttribute('aria-pressed', String(winShown()));
     dirBtn.hidden = ui.mode !== 'list'; dirBtn.textContent = ui.dir === 'newest' ? 'Newest first' : 'Oldest first'; dirBtn.setAttribute('aria-pressed', String(ui.dir === 'oldest'));
     centreBtn.hidden = ui.mode !== 'canvas';
-    { const { H } = area(); surf.style.setProperty('--ls-bot', ui.win.state === 'open' ? (mobile() ? Math.round(H * 0.5) + 8 : ui.win.y > H * 0.4 ? H - ui.win.y + 8 : 8) + 'px' : '8px'); }
+    { const { H } = area(); surf.style.setProperty('--ls-bot', winShown() ? (mobile() ? Math.round(H * 0.5) + 8 : ui.win.y > H * 0.4 ? H - ui.win.y + 8 : 8) + 'px' : '8px'); }
     surf.style.setProperty('--ls-bar-h', (bar.offsetHeight ? bar.offsetHeight + 2 * 8 : 52) + 'px');
-    surf.style.setProperty('--ls-card-w', ui.ctl && !mobile() ? Math.min(380, innerWidth - 16) + 'px' : '0px');
+    surf.style.setProperty('--ls-card-w', ui.ctl && split() ? Math.min(mobile() ? 340 : 380, innerWidth - 16) + 'px' : '0px');
     card.dataset.view = pane.view();
   }
 
@@ -299,8 +312,9 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   function relayout() {
     if (!ui.on) return;
     geom(); syncBar();
-    const open = ui.win.state === 'open', phone = mobile();
-    win.hidden = !open; chip.hidden = !(ui.win.state === 'min' && phone) ; winBtn.setAttribute('aria-pressed', String(open));
+    if (!designing()) ui.designWin = false;
+    const open = winShown(), phone = mobile();
+    win.hidden = !open; chip.hidden = !(ui.win.state === 'min' && phone && !designing()); winBtn.setAttribute('aria-pressed', String(open));
     if (!phone) { win.style.left = ui.win.x + 'px'; win.style.top = ui.win.y + 'px'; win.style.width = ui.win.w + 'px'; win.style.height = ui.win.h + 'px'; }
     else { for (const k of ['left', 'top', 'width', 'height']) win.style[k] = ''; }
     seat();
@@ -308,7 +322,7 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   // the one viewport: #vp keeps its renderer; it is placed over the window's body while the page is up, and given back exactly as it was
   function seat() {
     if (!ui.on) return;
-    const open = ui.win.state === 'open';
+    const open = winShown();
     if (!ui.seated) { vpStyle = vp.getAttribute('style'); ui.seated = true; document.body.classList.add('loops-vp'); }
     const r = wBody.getBoundingClientRect();
     Object.assign(vp.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: Math.max(1, r.width) + 'px', height: Math.max(1, r.height) + 'px', right: 'auto', bottom: 'auto', zIndex: '4', visibility: open ? '' : 'hidden', borderRadius: '0' });
