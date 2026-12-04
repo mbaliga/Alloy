@@ -1,0 +1,205 @@
+{
+  "id": "xyz.mdhv.modal",
+  "name": "Modes and random vibration",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "PolyForm-Noncommercial-1.0.0",
+  "description": "Natural frequencies and mode shapes of the part on voxel stiffness with lumped component masses, plus random-vibration response by Miles' equation. Flags resonances against a stated PSD or excitation, loose parts, and feeds fatigue damage. Estimates only; Q and PSD are stated assumptions.",
+  "main": "main.js",
+  "permissions": [
+    "doc.read",
+    "geometry.read",
+    "storage",
+    "agent.tools",
+    "compute.gpu"
+  ],
+  "contributes": {
+    "analyses": [
+      {
+        "id": "modal",
+        "label": "Modes and vibration",
+        "validity": "estimate",
+        "flags": true,
+        "description": "Add a fixed mount (where the design is clamped), give PCB parts a mass and a stiffness class, set the duty profile (spectrum, hours, optional excitation Hz), run. Pick a mode in the list to draw its shape. Flags: resonance in a band with energy or near an excitation, a part rattling on its cradle, the 3-sigma stress. Presets and Q = 10 are placeholders.",
+        "fields": [
+          "mode_shape",
+          "vibration_stress_1sigma"
+        ],
+        "settings": [
+          {
+            "key": "quality",
+            "label": "Resolution",
+            "kind": "enum",
+            "opts": [
+              "draft",
+              "normal",
+              "fine"
+            ],
+            "def": "normal",
+            "tip": "Sets the voxel size so the grid has about this many solid voxels (the same budgets as Structural: draft 150 000, normal 600 000, fine 1 500 000 on a laptop GPU; 40 000, 120 000 and 250 000 on a phone or without WebGPU). A thin wall needs several voxels through it for its frequency to be right; the voxel size is shown in the result."
+          },
+          {
+            "key": "backend",
+            "label": "Compute",
+            "kind": "enum",
+            "opts": [
+              "auto",
+              "gpu",
+              "cpu"
+            ],
+            "def": "auto",
+            "tip": "Auto uses WebGPU for the stiffness products when the browser offers it and the grid is big enough to benefit; the CPU solver is the fallback and uses smaller grids. Both give the same frequencies to about 1e-3 (the GPU works in single precision)."
+          },
+          {
+            "key": "modes",
+            "label": "Modes",
+            "kind": "num",
+            "def": 6,
+            "min": 1,
+            "max": 12,
+            "tip": "How many of the lowest modes to find. More modes cost more memory and time; only the modes with a response get a stress field."
+          },
+          {
+            "key": "q_factor",
+            "label": "Q (amplification)",
+            "kind": "num",
+            "def": 10,
+            "min": 1,
+            "max": 200,
+            "tip": "The amplification at resonance, 1 / (2 x damping ratio). 10 is a stated assumption for printed plastic parts, not a measurement: the random response scales with its square root. Measure it on your part (a tap or sine-sweep test) and then set Q source to measured."
+          },
+          {
+            "key": "q_source",
+            "label": "Q source",
+            "kind": "enum",
+            "opts": [
+              "assumed",
+              "measured"
+            ],
+            "def": "assumed",
+            "tip": "Assumed keeps the confidence of every flag at low and says so; measured lets it rise (still an estimate)."
+          },
+          {
+            "key": "vib_axis",
+            "label": "Vibration axis",
+            "kind": "enum",
+            "opts": [
+              "worst",
+              "x",
+              "y",
+              "z"
+            ],
+            "def": "worst",
+            "tip": "The direction the base vibration acts in, one axis at a time as in a vibration test. Worst takes the axis with the highest peak stress and says which. The fatigue blocks use this axis."
+          },
+          {
+            "key": "psd_share_limit",
+            "label": "Energy share limit",
+            "kind": "num",
+            "def": 0.05,
+            "min": 0.001,
+            "max": 1,
+            "tip": "A mode is flagged for resonance when the half-power band around it (frequency over Q wide) holds more than this share of the input vibration energy. 5 % is a placeholder threshold of this tool, not a standard."
+          },
+          {
+            "key": "band",
+            "label": "Excitation band",
+            "kind": "num",
+            "def": 0.15,
+            "min": 0.01,
+            "max": 0.9,
+            "tip": "A mode within this fraction of a stated excitation frequency (duty profile, excitation Hz) is flagged: the spec's plus or minus 15 %."
+          },
+          {
+            "key": "supports",
+            "label": "Supports",
+            "kind": "enum",
+            "opts": [
+              "clamped",
+              "free"
+            ],
+            "def": "clamped",
+            "tip": "Clamped holds the design where the mounts say. Free ignores them (a body on its own): the first six modes are then rigid-body motions at about zero frequency, which is how the solver is checked."
+          }
+        ]
+      }
+    ],
+    "agentTools": [
+      {
+        "id": "set-modal",
+        "label": "Modes and vibration settings",
+        "description": "Set the Modes and vibration settings in the project: quality (draft|normal|fine), backend (auto|gpu|cpu), modes (1 to 12), q_factor, q_source (assumed|measured), vib_axis (worst|x|y|z), psd_share_limit, band, supports (clamped|free), voxelizer, h_mm, smooth_voxels. Only keys given change. Does not run it.",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "quality": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "normal",
+                "fine"
+              ]
+            },
+            "backend": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "gpu",
+                "cpu"
+              ]
+            },
+            "modes": {
+              "type": "number"
+            },
+            "q_factor": {
+              "type": "number"
+            },
+            "q_source": {
+              "type": "string",
+              "enum": [
+                "assumed",
+                "measured"
+              ]
+            },
+            "vib_axis": {
+              "type": "string",
+              "enum": [
+                "worst",
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "psd_share_limit": {
+              "type": "number"
+            },
+            "band": {
+              "type": "number"
+            },
+            "supports": {
+              "type": "string",
+              "enum": [
+                "clamped",
+                "free"
+              ]
+            },
+            "voxelizer": {
+              "type": "string",
+              "enum": [
+                "conservative",
+                "centre"
+              ]
+            },
+            "h_mm": {
+              "type": "number"
+            },
+            "smooth_voxels": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

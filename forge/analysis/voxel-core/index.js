@@ -8,3 +8,4 @@ export * from './elastic.js';
 export * from './gpu-elastic.js';
 export * from './lbm.js';
 export * from './gpu-lbm.js';
+export * from './modal.js';

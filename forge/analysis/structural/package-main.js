@@ -100,7 +100,8 @@ function buildModel(input, settings, ctx) {
   const massParts = pcbParts.filter((c) => c.mass_g > 0 && (c.box || c.cyl));
   if (pcbParts.length || (cond.heat || []).length) warnings.push(`PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none` : ''}` : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : '')}.`);
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
-  const { budget, cls } = gridBudget({ quality: settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget: budget0, cls } = gridBudget({ quality: settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const budget = ctx.maxBudget > 0 ? Math.min(budget0, ctx.maxBudget) : budget0; // ctx.maxBudget: A6c caps the CPU eigen solve (hundreds of matrix products)
   const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
@@ -139,7 +140,7 @@ function buildModel(input, settings, ctx) {
   // supports
   const held = new Uint8Array(nd); let nFixedNodes = 0, nSliderNodes = 0;
   const supports = [];
-  for (const m of cond.mounts || []) {
+  for (const m of ctx.freeFree ? [] : cond.mounts || []) {
     if (m.kind !== 'fixed' && m.kind !== 'slider') continue;
     const es = faceSet(m.body, m.face, m.box || null);
     if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); continue; }
@@ -167,24 +168,31 @@ function buildModel(input, settings, ctx) {
    * acceleration) on its far side, in the nearest layer, within the part's footprint (widened by up to 8 times when it finds none).
    */
   const lumpedParts = [];
+  /** The exposed element faces a PCB part bears on for an acceleration direction: { pick: element indices, fb: the face index they are picked on }, or null when the direction is not along an axis. (A6c reuses it for the modal masses.) */
+  const bearing = (c, aVec) => {
+    const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); if (!(aMag > 0)) return null;
+    const fi = FACE_N.findIndex((n) => n[0] * aVec[0] + n[1] * aVec[1] + n[2] * aVec[2] > 0.999 * aMag); if (fi < 0) return null;
+    const ax = fi >> 1, plusN = (fi & 1) === 0, fb = fi ^ 1, lat = [0, 1, 2].filter((q) => q !== ax);
+    const box = compBox(c), edge = plusN ? Math.max(box[2 * ax], box[2 * ax + 1]) : Math.min(box[2 * ax], box[2 * ax + 1]);
+    let pick = [];
+    for (const widen of [0.5 * h, 1.5 * h, 4 * h, 12 * h, 1e9]) {
+      const cand = [];
+      for (let e = 0; e < ne; e++) {
+        if (!(exposed[e] & (1 << fb))) continue;
+        const ix = idx3(e), pos = lo[ax] + (ix[ax] + ((fb & 1) === 0 ? 1 : 0)) * h;
+        if (plusN ? pos < edge - 0.51 * h : pos > edge + 0.51 * h) continue;
+        let inside = true; for (const q of lat) { const cq = lo[q] + (ix[q] + 0.5) * h; if (cq < Math.min(box[2 * q], box[2 * q + 1]) - widen || cq > Math.max(box[2 * q], box[2 * q + 1]) + widen) inside = false; }
+        if (inside) cand.push([e, Math.abs(pos - edge)]);
+      }
+      if (cand.length) { const dMin = Math.min(...cand.map((x) => x[1])); pick = cand.filter((x) => x[1] <= dMin + 1.01 * h).map((x) => x[0]); break; }
+    }
+    return { pick, fb };
+  };
   const addLumped = (aVec) => {
     const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); let mTot = 0; if (!(aMag > 0)) return 0;
-    const fi = FACE_N.findIndex((n) => n[0] * aVec[0] + n[1] * aVec[1] + n[2] * aVec[2] > 0.999 * aMag); if (fi < 0) return 0;
-    const ax = fi >> 1, plusN = (fi & 1) === 0, fb = fi ^ 1, lat = [0, 1, 2].filter((q) => q !== ax);
     for (const c of massParts) {
-      const box = compBox(c), edge = plusN ? Math.max(box[2 * ax], box[2 * ax + 1]) : Math.min(box[2 * ax], box[2 * ax + 1]), mKg = c.mass_g / 1000;
-      let pick = [];
-      for (const widen of [0.5 * h, 1.5 * h, 4 * h, 12 * h, 1e9]) {
-        const cand = [];
-        for (let e = 0; e < ne; e++) {
-          if (!(exposed[e] & (1 << fb))) continue;
-          const ix = idx3(e), pos = lo[ax] + (ix[ax] + ((fb & 1) === 0 ? 1 : 0)) * h;
-          if (plusN ? pos < edge - 0.51 * h : pos > edge + 0.51 * h) continue;
-          let inside = true; for (const q of lat) { const cq = lo[q] + (ix[q] + 0.5) * h; if (cq < Math.min(box[2 * q], box[2 * q + 1]) - widen || cq > Math.max(box[2 * q], box[2 * q + 1]) + widen) inside = false; }
-          if (inside) cand.push([e, Math.abs(pos - edge)]);
-        }
-        if (cand.length) { const dMin = Math.min(...cand.map((x) => x[1])); pick = cand.filter((x) => x[1] <= dMin + 1.01 * h).map((x) => x[0]); break; }
-      }
+      const bg = bearing(c, aVec); if (!bg) return 0;
+      const { pick, fb } = bg, mKg = c.mass_g / 1000;
       if (!pick.length) { warnings.push(`PCB part "${c.name}" (${c.mass_g} g) has no exposed face ahead of it in the acceleration direction; its mass is not applied.`); continue; }
       const F3 = [aVec[0] * mKg, aVec[1] * mKg, aVec[2] * mKg];
       for (const e of pick) addFaceForce(e, fb, F3[0] / pick.length, F3[1] / pick.length, F3[2] / pick.length);
@@ -248,11 +256,11 @@ function buildModel(input, settings, ctx) {
   const Fall = Float64Array.from(F), Ftot = [0, 0, 0]; for (let q = 0; q < nd; q++) Ftot[q % 3] += F[q]; // the whole applied load, also what lands on held dofs
   let Fabs = 0; for (let q = 0; q < nd; q++) Fabs += Math.abs(F[q]);
   for (let q = 0; q < nd; q++) if (held[q]) F[q] = 0; // a load on a held dof goes straight into the support
-  if (!(Fabs > 0)) warnings.push('There are no loads (Analyze > Conditions > Loads, or a preset or self weight in the settings); the displacement and stress are zero.');
+  if (!(Fabs > 0) && !ctx.modal) warnings.push('There are no loads (Analyze > Conditions > Loads, or a preset or self weight in the settings); the displacement and stress are zero.');
   // is every piece fully supported?
   let nHeld = 0; for (let q = 0; q < nd; q++) if (held[q]) nHeld++;
-  if (!nHeld) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
-  const bad = unsupportedPieces(st, (q) => held[q] === 1, h);
+  if (!nHeld && !ctx.freeFree) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
+  const bad = ctx.freeFree ? [] : unsupportedPieces(st, (q) => held[q] === 1, h);
   if (bad.length) {
     const names = bad.map((b) => `piece ${b.piece} (${b.nodes.toLocaleString('en')} nodes, ${b.free} of 6 rigid motions free)`);
     throw new Error(`the supports do not hold every body: ${names.join('; ')}. A fixed mount holds all motion; sliders alone leave sliding or rotation free. Add a fixed mount, or a slider on a second plane.`);
@@ -264,7 +272,7 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, stats: vm.stats, nFixedNodes, nSliderNodes };
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -406,6 +414,7 @@ function sampleElems(model, vals, x, y, z, fallback) {
   return fallback;
 }
 
+// @@A3-END-OF-MODEL (tools/bundle-ext.mjs bundles everything above this line into the modal package (A6c): the model, the stress recovery and the sampling; what follows is the A3 entry points)
 // ───────────────────────── entry points ─────────────────────────
 const memo = new WeakMap();
 /** Settings of this package stored in the project (ext[<id>].settings), merged under `override`. */

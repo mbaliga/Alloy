@@ -42,6 +42,7 @@ export function mountDurability(env, api) {
       fld('cycles/day', num(d.temperature.cycles_per_day, (v) => set('temperature.cycles_per_day', v), 'Temperature cycles per day', { min: 0 })),
       fld('humidity', sel(HUMIDITY.map((x) => ({ value: x, label: { dry: 'dry as moulded', conditioned: 'conditioned 50 % RH', wet: 'wet' }[x] })), d.humidity, (v) => set('humidity', v), 'Humidity')),
       fld('vibration', sel(['handheld', 'vehicle', 'custom'], d.vibration.preset, (v) => { const nd = JSON.parse(JSON.stringify(d)); nd.vibration.preset = v; if (v === 'handheld' || v === 'vehicle') nd.vibration.psd = makeDuty(v === 'handheld' ? 'handheld-light' : 'vehicle').vibration.psd; api.ops([{ op: 'set_duty', duty: nd }]); }, 'Vibration preset'), num(d.vibration.hours, (v) => set('vibration.hours', v), 'Vibration exposure hours', { min: 0 }), h('span', { class: 'tag' }, 'h')),
+      fld('excitation Hz', num((d.vibration.excitation_hz || [])[0], (v) => set('vibration.excitation_hz', v == null ? null : [v]), 'Excitation frequency in hertz, optional', { optional: true, min: 0.1, attrs: { id: 'duty-excitation', placeholder: 'none' } }), h('span', { class: 'tag' }, 'Hz · a mode within 15 % is flagged')),
       fld('life safety factor', num(d.safety_factor, (v) => set('safety_factor', v), 'Safety factor on life', { min: 1 })));
     return sec;
   }

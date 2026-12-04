@@ -19,7 +19,7 @@ export function renderPcbSection(box, host) {
   const P = S.project;
   const comps = (P.pcb && P.pcb.components) || [];
   if (comps.length || (P.pcb && P.pcb.keep && P.pcb.keep.length)) {
-    const [mb, mt] = host.tip ? host.tip('Mass (g) is the weight of the part. Strength applies it as a lumped mass: the part\'s inertia under a recoil or drop load is spread over the faces it bears on, which also fixes "parts on the board have no mass". The fatigue analysis uses the same stress. Stiffness class is optional (rigid, compliant, flexible): it is for the vibration analysis later. Changes are typed ops: validated, lock-checked, undoable.') : [];
+    const [mb, mt] = host.tip ? host.tip('Mass (g) is the weight of the part. Strength applies it as a lumped mass: the part\'s inertia under a recoil or drop load is spread over the faces it bears on, which also fixes "parts on the board have no mass". The fatigue analysis uses the same stress. Stiffness class is optional (rigid, compliant, flexible): Modes and vibration uses it: rigid is lumped on the faces the part bears on, compliant and flexible put the part on a cradle spring (placeholder stiffness) so it can rattle; a part with no class is treated as rigid and flagged. Changes are typed ops: validated, lock-checked, undoable.') : [];
     box.append(h('div', { class: 'sub' }, 'PCB parts', mb, h('span', { class: 'tag', style: 'margin-left:auto' }, `${comps.length} keep-outs`)));
     if (mt) box.append(mt);
     const setPart = (name, patch) => {

@@ -20,9 +20,10 @@
         "upstreamFields": true,
         "upstream": [
           "xyz.mdhv.structural/structural",
-          "xyz.mdhv.thermal-3d/thermal-3d"
+          "xyz.mdhv.thermal-3d/thermal-3d",
+          "xyz.mdhv.modal/modal"
         ],
-        "description": "Run Strength first with the load preset recoil (and, for the local temperature, Heat 3D), set the duty profile and materials, then run this. It scales the Structural stress to the duty profile's recoil g, adds the thermal-cycling stress where a joint holds a part on a rail, and sums the damage. Without a Structural result only the thermal cycling is evaluated and a data-gap flag says so.",
+        "description": "Run Strength first with the recoil preset (and Heat 3D for temperature), set the duty profile and materials, then run this. It scales the Structural stress to the duty recoil g, adds the thermal-cycling stress at joints on a rail, and sums the damage. Without a Structural result only thermal cycling is evaluated. Run Modes and vibration first to add its 1, 2 and 3 sigma blocks.",
         "fields": [
           "fatigue_life_years"
         ],
