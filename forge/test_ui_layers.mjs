@@ -68,7 +68,7 @@ for (const t of ['Temperature', 'Air velocity', 'Inlet zone', 'unit °C', 'range
 assert.equal(await page.locator(`${row(KT)} .lysw1`).count(), 1, 'colour map swatch beside the label'); assert.equal(await page.locator(`${row(KB)} .lysw1`).count(), 0);
 for (const k of [KT, KV, KB]) { assert.equal(await page.locator(`${row(k)} [data-act=switch]`).count(), 1); assert.equal(await page.locator(`${row(k)} [data-act=opacity]`).count(), 1); assert.equal(await page.locator(`${row(k)} [data-act=solo]`).count(), 1); }
 await page.tap('#layersbody .i'); assert.ok(await page.isVisible('#layersbody .tip'), 'explanatory copy sits behind an i tip');
-assert.match(await page.textContent('#layersbody .tip'), /not in the project/);
+assert.match(await page.textContent('#layersbody .tip'), /stay in this browser/);
 // layout: sheet fits the phone, no sideways scroll, touch targets
 const lay = await page.evaluate(() => { const d = document.querySelector('#layersdlg').getBoundingClientRect(); return { l: d.left, r: d.right, b: d.bottom, w: innerWidth, sx: document.documentElement.scrollWidth, ox: document.querySelector('#layersbody').scrollWidth - document.querySelector('#layersbody').clientWidth }; });
 assert.ok(lay.l >= 0 && lay.r <= lay.w + 0.5 && lay.sx <= lay.w && lay.ox <= 1, 'no sideways scroll: ' + JSON.stringify(lay));

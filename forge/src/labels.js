@@ -41,7 +41,7 @@ export function detailLabel(detail) {
   return String(detail == null ? '' : detail).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (id) => metricLabel(id)).replace(/\s<=\s/g, ' ≤ ').replace(/\s>=\s/g, ' ≥ ');
 }
 /** A check's own label may carry the symbols ("Hottest part ≤ limit"): say them in words too. */
-export function checkLabel(label) { return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
+export function checkLabel(label, pass) { if (/^No failing features$/i.test(String(label || '').trim())) return pass === false ? 'Some features did not build' : 'All features built'; return String(label || '').replace(/\s*≤\s*limit/i, ' within limit').replace(/\s*≥\s*limit/i, ' at least the limit').replace(/\s*<=\s*limit/i, ' within limit').replace(/\s*>=\s*limit/i, ' at least the limit'); }
 
 /** An overlay or field name: "surface_temperature:Shell" or "SURFACE_TEMPERATURE:SHELL" -> "Surface temperature (Shell)". */
 export function fieldLabel(name) {
@@ -56,33 +56,34 @@ export function fieldLabel(name) {
 }
 
 /** The analysis picker / panel title: "Thermal estimate · Thermal estimate" is one name, not two. */
+export const canonAnalysis = (t) => String(t || '').trim().replace(/^thermal estimate\b/i, 'Heat').replace(/^thermal 3d\b/i, 'Heat 3D').replace(/^structural\b/i, 'Strength').replace(/^air ?flow\b/i, 'Airflow');
 export function analysisTitle(item, pkg) {
-  const a = String(item || '').trim(), b = String(pkg || '').trim();
+  const a = canonAnalysis(item), b = canonAnalysis(pkg);
   if (!b || a.toLowerCase() === b.toLowerCase() || a.toLowerCase().includes(b.toLowerCase())) return a || b;
   if (b.toLowerCase().includes(a.toLowerCase())) return b;
   return `${a} · ${b}`;
 }
 
 /** The result header's right-hand tag. */
-export function resultTiming(r) { return r && r.cached ? { text: 'same as last run', tip: 'Nothing changed since the last run, so this is the saved result and no new solve was needed.' } : { text: `${(+(r && r.seconds) || 0).toFixed(1)} s`, tip: 'How long the solve took.' }; }
+export function resultTiming(r) { return r && r.cached ? { text: 'same as last run', tip: 'Unchanged since the last run: the saved result.' } : { text: `${(+(r && r.seconds) || 0).toFixed(1)} s`, tip: 'How long the solve took.' }; }
 
 // Layer-row tags and the PCB legend.
 const TAGS = {
-  ref: { text: 'reference', long: 'Reference (not printed)', tip: 'Reference (not printed): drawn as a ghost so you can check the fit. It is not part of the printed body.' },
-  cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material from the body.' },
+  ref: { text: 'not printed', long: 'Not printed', tip: 'Reference (not printed): a ghost for checking fit.' },
+  cut: { text: 'cut', long: 'Cut', tip: 'Cut: removes material.' },
   all: { text: 'all bodies', long: 'Applies to every body', tip: 'Applies to every body built before this step.' },
   int: { text: 'overlap only', long: 'Overlap only', tip: 'Keeps only where this overlaps the body.' },
   board: { text: 'board', long: 'Board', tip: 'The circuit board.' },
   component: { text: 'part', long: 'Part on the board', tip: 'A part on the board that gets room inside the case.' },
-  keepout: { text: 'kept clear', long: 'Kept clear', tip: 'Space the case must keep free (a cable swing, a clearance volume).' },
-  keep: { text: 'keep original', long: 'Keep original', tip: 'This volume stays in the shell, as in the original case.' },
+  keepout: { text: 'clear space', long: 'Clear space', tip: 'Space the case must keep free (a cable swing, a clearance volume). Also called kept clear.' },
+  keep: { text: 'left as it is', long: 'Left as it is', tip: 'This volume stays in the shell, as in the original case (keep original).' },
   case: { text: 'original case', long: 'Original case', tip: 'The case the board came in: drawn as a ghost and compared against, never a keep-out.' },
 };
 /** { text, long, tip } for a layer-row or PCB tag. */
 export function tagLabel(kind) { const k = String(kind || '').toLowerCase(); return TAGS[k] || { text: humanize(k).toLowerCase(), long: humanize(k), tip: humanize(k) }; }
 
 /** The "PCB parts, 6 keep-outs" header. */
-export function pcbPartsTitle(n) { return { title: 'Board parts (kept clear)', count: `${n} part${n === 1 ? '' : 's'}`, tip: 'Each part on the board gets a cut-out in the case, with room around it. These are the keep-out volumes the case is designed around.' }; }
+export function pcbPartsTitle(n) { return { title: 'Board parts (room around each)', count: `${n} part${n === 1 ? '' : 's'}`, tip: 'Each part on the board gets a cut-out in the case, with room around it. These are the keep-out volumes the case is designed around.' }; }
 
 const SIDES = { rear: 'the rear', front: 'the front', top: 'the top', bottom: 'the bottom', left: 'the left', right: 'the right', back: 'the back' };
 /** "IN:REAR" / "in:rear" / "rear" -> "fits in from the rear". */
@@ -91,7 +92,7 @@ export function insertLabel(v) { const s = String(v || '').replace(/^in:/i, '').
 export function flagLabel(flag) {
   const f = String(flag || '').trim(), l = f.toLowerCase();
   if (/^in:/.test(l)) return insertLabel(l);
-  return { board: 'board', component: 'part', keepout: 'kept clear', keep: 'keep original', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
+  return { board: 'board', component: 'part', keepout: 'clear space', keep: 'left as it is', emitter: 'gives off heat', exposed: 'sticks out through the case' }[l] || humanize(l).toLowerCase();
 }
 
 const KERNELS = {
@@ -121,7 +122,7 @@ export const TERMS = {
   estimate: 'An estimate: a quick model with stated assumptions. Good for comparing designs, not a substitute for a test.',
   validated: 'Validated: checked against a known reference case.',
   experimental: 'Experimental: shown for information; it never decides a pass or fail.',
-  energy_balance_error: 'How closely the heat in matches the heat out. A tiny number means the solve closed properly.',
+  energy_balance_error: 'Heat in versus heat out. A tiny number means the solve closed.',
   cached: 'Nothing changed since the last run, so this is the saved result.',
   ref: TAGS.ref.tip,
 };
@@ -139,3 +140,48 @@ export function fmtValue(metric, value, unit) {
   if (/^-?0$/.test(s) && value !== 0) s = String(+value.toPrecision(2));
   return s + u;
 }
+
+// The assembly controls of the Layers panel in plain words: [label, explanation for the i tip]. A person sees the label; the tip says the rest.
+export const ASM_WORDS = {
+  onlyUntagged: ['not labelled yet', 'Shows only unlabelled solids (technical name: untagged).'],
+  space: ['Space around parts (mm)', 'The gap kept between each part and the wall of the case, in millimetres.'],
+  wall: ['Wall (mm)', 'Wall thickness in millimetres.'],
+  heat: ['Board heat (W)', 'How much heat the board gives off in watts. The heat check and the vents are sized from it.'],
+  style: ['Style', 'Plain, tapered, or with a cell pattern in the wall.'],
+  turn: ['Turn the board', 'Turns the board 90° about its length, height or width. The case follows the same orientation.'],
+  noRole: ['no role', 'No role has been given to this solid yet.'],
+  roles: { board: 'Board', component: 'Part', keepout: 'Room left free', keep: 'Left as it is', case: 'Original case' },
+  axes: { x: 'length', y: 'height', z: 'width' },
+};
+/** A role in plain words ("keepout" -> "Room left free"); a role it does not know is humanised. */
+export function roleLabel(role, fallback) { const r = String(role || '').toLowerCase(); return ASM_WORDS.roles[r] || fallback || humanize(r); }
+
+// Parameter names are the variables the model's expressions use (pcbL, clr, wall). The panel shows them in plain words with the unit;
+// the raw name stays in the title and in the edit tip. Unknown names are split at camelCase and underscores, never shown as typed.
+export const PARAM_WORDS = {
+  pcbL: ['Board length', 'mm'], pcbW: ['Board width', 'mm'], pcbT: ['Board thickness', 'mm'], clr: ['Clearance', 'mm'], wall: ['Wall thickness', 'mm'],
+  floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
+  standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
+  lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
+  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'],
+};
+/** "pcbL" -> { text: 'Board length, mm', name: 'Board length', unit: 'mm', known: true }; "myWidthX" -> 'My width x'. */
+export function paramLabel(name) {
+  const raw = String(name == null ? '' : name), w = PARAM_WORDS[raw];
+  if (w) return { text: `${w[0]}, ${w[1]}`, name: w[0], unit: w[1], known: true };
+  const spaced = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const t = spaced ? spaced[0].toUpperCase() + spaced.slice(1) : raw;
+  return { text: t, name: t, unit: '', known: false };
+}
+
+// A part name from a CAD file can be very long (USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME). The surface shows a short label cut at a word,
+// and the full name stays in a title; `expandNames` turns a line with short labels back into the full text for that title.
+const FULL = new Map();
+/** { text, title }: "USB_C_RECEPTACLE_WITH_A_VERY_LONG_NAME" -> "USB C RECEPTACLE WITH…" with the full name as the title. */
+export function partLabel(name, max = 22) {
+  const full = String(name == null ? '' : name).replace(/\s*\(.*$/, '').trim(), words = full.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (full.length <= max) return { text: full, title: full };
+  const cut = words.slice(0, max).replace(/\s+\S*$/, '') || words.slice(0, max), text = cut + '…';
+  FULL.set(text, full); return { text, title: full };
+}
+export function expandNames(line) { let s = String(line == null ? '' : line); for (const [short, full] of FULL) if (s.includes(short)) s = s.split(short).join(full); return s; }

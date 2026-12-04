@@ -44,37 +44,37 @@ const BASE_PROMPT = (id) => base.nodes.find((n) => n.nodeId === id).config.syste
   const steps = [step('start', 'start', 40, 150), step('designer', 'designer', 150, 120, { prompt: BASE_PROMPT('designer') }), step('build', 'build', 340, 120), step('check', 'check', 530, 120), step('critic', 'critic', 720, 120, { prompt: BASE_PROMPT('critic') }), step('approve', 'approve', 720, 270), step('export', 'export', 530, 270), step('end', 'end', 340, 285)];
   const wires = [W('start', 'designer'), W('designer', 'build', 'ops'), W('build', 'check'), W('check', 'critic'), W('critic', 'approve', 'finish', 'hardPassed && (skipped || score >= threshold)'), W('critic', 'designer', 'iterate'), W('approve', 'export', 'approved', 'decision == "approved"'), W('approve', 'designer', 'rework'), W('export', 'end')];
   const def = JSON.parse(JSON.stringify(base)); def.nodes = []; def.edges = []; def.gateways = [];
-  const out = toDefinition({ def, steps, wires, kinds: FORGE_KINDS }); out.budgets = base.budgets; out.provenance = base.provenance; out.objective = base.objective; out.name = 'Enclosure design';
+  const out = toDefinition({ def, steps, wires, kinds: FORGE_KINDS }); out.budgets = base.budgets; out.provenance = base.provenance; out.objective = 'Design or revise an enclosure; checks repeat until it passes, then you approve.'; out.name = 'Enclosure design';
   const v = validateLoop(out); if (!v.ok) throw new Error('base: ' + v.errors.join('; '));
   fs.writeFileSync(new URL('../loops/enclosure-design.loop.json', import.meta.url), JSON.stringify(out, null, 2) + '\n'); console.log('wrote enclosure-design.loop.json');
 }
 {
   const f = FULL({ designer: DESIGNER('Use style "cell": the cell texture is the skin of the enclosure (textureDensity about 1, textureDepth and textureGap left at their defaults unless a check fails), the wall at least 1.6 mm, ports open, vents folded into the cell pattern. Do not add decoration.'),
     list: [{ id: 'review', name: 'Cell reviewer', prompt: REVIEW('Judge it as a cell-structure external enclosure: is the Voronoi cell skin even and calm, are the corners rounded, are the ports clean, is the form one coherent object rather than a box with a pattern on it?') }] });
-  make('asoc-cell-enclosure.loop.json', 'asoc.cell-enclosure', 'Cell-structure external enclosure', 'Design the external enclosure of a board in the A System of Cells language: a Voronoi cell skin that is also the structure, rounded, ports open, vents folded into the cells. A cell reviewer and a style critic score it before you approve.',
+  make('asoc-cell-enclosure.loop.json', 'asoc.cell-enclosure', 'Cell-structure external enclosure', 'A Voronoi cell-skin enclosure: ports open, vents in the cells, reviewed before you approve.',
     f.steps, f.wires, { goal: 'Design a cell-structure external enclosure around the imported board: a Voronoi cell skin, rounded, every port open, the cells doing the venting.', styleBrief: BRAND, threshold: 7, hint: 'Balanced: a sensible, conventional design.', maxRounds: 4 });
 }
 {
   const f = FULL({ designer: DESIGNER('Use style "cell" and make it as small as it can be: clearance 0.2 to 0.4 mm, wall 1.2 mm, the cell texture sparser (textureDensity 0.7 to 1) so the walls stay printable. Check every connector still clears the opening.'),
     list: [{ id: 'review', name: 'Size reviewer', prompt: REVIEW('Is it as compact as it can be while every check passes? Name any wasted volume (air gaps, thick walls, unused corners) and any part that nearly collides.') }] });
-  make('asoc-cell-compact.loop.json', 'asoc.cell-compact', 'Compact cell enclosure', 'The smallest cell-structure enclosure that still passes every check: tight clearance, thin walls, a sparser cell skin.',
+  make('asoc-cell-compact.loop.json', 'asoc.cell-compact', 'Compact cell enclosure', 'The smallest cell-structure enclosure that passes every check.',
     f.steps, f.wires, { goal: 'Make the cell-structure enclosure more compact: the smallest footprint and height that keeps every check passing.', styleBrief: BRAND, threshold: 7, hint: 'Compact: the smallest footprint that still clears the reference parts and passes every check.', maxRounds: 5 });
 }
 {
   const f = FULL({ designer: DESIGNER('Cooling first: size and place vents from the board heat (a row low for intake and a row high for exhaust, the cell pattern open where it helps), keep air paths clear of parts, then everything else. Run the heat analysis if it is switched on and read its vent area needed.'),
     list: [{ id: 'review', name: 'Thermal reviewer', prompt: REVIEW('Will it run cool? Look at the vent rows, the air paths past the hottest part and any analysis rows in the metrics. Say how many mm² of vent are missing, if any.') }] });
-  make('asoc-cooling-first.loop.json', 'asoc.cooling-first', 'Cooling-first cell enclosure', 'A cell-structure enclosure designed around heat: vent rows low and high, clear air paths, and a thermal reviewer, with the analysis checks you switched on gating the result.',
+  make('asoc-cooling-first.loop.json', 'asoc.cooling-first', 'Cooling-first cell enclosure', 'A cell-structure enclosure built around heat, with a thermal reviewer.',
     f.steps, f.wires, { goal: 'Design the enclosure so the hottest part stays under its limit: vents first, then the cell skin.', styleBrief: BRAND, threshold: 7, hint: 'Cooling and ports first: ventilation and port cut-outs get priority, then everything else.', maxRounds: 5 });
 }
 {
   const f = FULL({ designer: DESIGNER('Rugged: wall 3 mm or more, generous clearance (1 mm), screw bosses and ribs where they help, corner radii, cell texture kept shallow so the walls stay thick.'),
     list: [{ id: 'review', name: 'Strength reviewer', prompt: REVIEW('Would it survive a drop onto a hard floor? Look at the thinnest walls, the unsupported spans and the fastener bosses.') }] });
-  make('asoc-rugged.loop.json', 'asoc.rugged', 'Rugged cell enclosure', 'A tough cell-structure enclosure: thick walls, bosses and ribs, a shallow cell skin, and a strength reviewer.',
+  make('asoc-rugged.loop.json', 'asoc.rugged', 'Rugged cell enclosure', 'A tough cell-structure enclosure: thick walls, bosses, ribs, strength reviewer.',
     f.steps, f.wires, { goal: 'Make the enclosure rugged enough for a one metre drop onto a hard floor.', styleBrief: BRAND, threshold: 7, hint: 'Maximise robustness: generous walls, corner radii, screw bosses and ribs where they help.', maxRounds: 4 });
 }
 {
   const steps = [step('start', 'start', 40, 150), step('designer', 'designer', 150, 120, { prompt: DESIGNER('One quick pass: use design_enclosure with style "cell" and sensible defaults, then stop as soon as the checks pass.') }), step('build', 'build', 330, 120), step('check', 'check', 500, 120), step('export', 'export', 670, 120), step('end', 'end', 840, 135)];
   const wires = [W('start', 'designer'), W('designer', 'build', 'ops'), W('build', 'check'), W('check', 'export', 'pass', 'passed'), W('check', 'designer', 'fix'), W('export', 'end')];
-  make('asoc-quick-pass.loop.json', 'asoc.quick-pass', 'Quick cell pass', 'The shortest loop: design, build, check, apply. No critic and no approval step; for a first look or a demo.',
+  make('asoc-quick-pass.loop.json', 'asoc.quick-pass', 'Quick cell pass', 'Shortest loop: design, build, check, apply; no critic or approval.',
     steps, wires, { goal: 'Design a cell-structure enclosure around the imported board.', styleBrief: '', threshold: 7, hint: 'none', maxRounds: 2 });
 }

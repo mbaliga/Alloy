@@ -60,7 +60,7 @@ await importAsm(page, 'sensor-board-rev-b.step', stepA);
 let st = await page.evaluate(() => { const P = window.__af.S.project, a = Object.values(P.assets)[0]; return { features: P.features.length, tags: a.parts.map((p) => p.tag), name: P.name, orient: a.orient }; });
 assert.equal(st.features, 0, 'the board starts its own design: the starter box is gone');
 assert.deepEqual(st.tags, ['board', 'component', 'component', 'component']); assert.equal(st.name, 'sensor-board-rev-b');
-assert.match(await page.getAttribute('#ask', 'placeholder'), /Design an enclosure around this board/);
+assert.match(await page.getAttribute('#ask', 'placeholder'), /Design around this board/);
 assert.match(await page.textContent('#reply'), /Found the board, 3 parts that matter/);
 assert.ok(await page.isVisible('#design-enc'), 'the design controls are on top, not below a long list');
 await shot(page, 'demo-A1-imported');
@@ -110,6 +110,7 @@ await shot(page, 'demo-B3-loop');
 await page.click('#p-loop .approval .btn:has-text("Approve")');
 await page.waitForSelector('#p-loop .afterline:not([hidden])');
 // thermal with parameters defined by a prompt
+await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForFunction(() => document.body.dataset.page === 'design'); if (await page.isVisible('#left.show')) await page.click('#left .sheet-close'); // the prompt belongs to the Model page; the Loops page hides it
 await ask(page, 'run thermal at 40 C ambient with 0.4 W on the board', [{ explanation: 'Ambient 40 C, run.', ops: [{ op: 'set_ambient', ambient: { temperature_K: 313.15 } }], run: 'thermal' }]);
 await page.waitForFunction(() => window.__af.S.project.analysis.conditions.ambient.temperature_K === 313.15, null, { timeout: 60000 });
 await page.waitForSelector('#an-result [data-verdict]', { state: 'visible', timeout: 120000 }); // the pane switches to Analyze and shows the verdict

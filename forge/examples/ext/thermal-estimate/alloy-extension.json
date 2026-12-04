@@ -5,14 +5,14 @@
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "PolyForm-Noncommercial-1.0.0",
-  "description": "A steady-state thermal resistance network for a hand-held electronics enclosure: components, board, internal air, wall, natural or forced convection and radiation to ambient, stack-effect vents, and an optional contact to a heat sink. Solves in milliseconds. An estimate, not a simulation: its assumptions are listed in every result.",
+  "description": "A steady-state thermal resistance network for hand-held enclosures. An estimate, not a simulation; assumptions are listed in every result.",
   "main": "main.js",
   "permissions": ["doc.read", "geometry.read", "storage", "agent.tools"],
   "contributes": {
     "analyses": [
       {
         "id": "thermal-estimate", "label": "Thermal estimate", "validity": "estimate",
-        "description": "Internal air, board and component temperatures, outer surface temperature and the vent area needed to meet a target. Set the heat sources, ambient and any mounting contact under Conditions.",
+        "description": "Internal air, board, component and outer surface temperatures, and the vent area needed for a target. Set heat sources and ambient under Conditions.",
         "fields": ["surface_temperature"],
         "checks": [
           { "id": "max-component-temp", "label": "Hottest part ≤ limit", "metric": "max_component_temp", "op": "<=", "limit": 85, "unit": "°C" },

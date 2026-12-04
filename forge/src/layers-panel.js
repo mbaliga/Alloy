@@ -19,7 +19,7 @@ export function createLayersPanel(env) {
 
   const act = (cls, ic, tip, keyId, fn, on) => {
     const b = h('button', { class: 'ra ' + cls + (on ? ' on' : ''), type: 'button', 'aria-pressed': on == null ? null : String(!!on), onclick: (e) => { e.stopPropagation(); fn(e); } });
-    b.append(icon(ic, 16)); const t = tipText(tip, keyId); b.title = t; b.setAttribute('aria-label', t); return b;
+    b.append(icon(ic, 16)); const t = tipText(tip, keyId); b.title = t; b.setAttribute('aria-label', t); if (keyId) { b.dataset.tipBase = tip; b.dataset.tipKey = keyId; } return b;
   };
   function select(key, e, row) {
     const [k, id] = [key.slice(0, 1), key.slice(2)];
@@ -88,7 +88,7 @@ export function createLayersPanel(env) {
       if (f.type === 'split') return tg('xf', 'split', 'split', `Split: cuts body ${f.body} in two; the other half becomes ${f.other || 'nothing (discarded)'}`);
       if (f.type === 'transform') return tg('xf', 'move', f.mode, `Transform: ${f.mode}`);
       if (f.op === 'ref') return tg('ref', 'eye', tagLabel('ref').text, tagLabel('ref').tip);
-      if (f.op === 'cut') return tg('cut', 'scissors', 'cut', 'Cut (subtract): removes material from the body' + (group.kind === 'all' ? ' (every body)' : ''));
+      if (f.op === 'cut') return tg('cut', 'scissors', 'cut', 'Cut: removes material' + (group.kind === 'all' ? ' (every body)' : ''));
       if (f.op === 'intersect') return tg('add', 'circle', tagLabel('int').text, tagLabel('int').tip);
       return group.kind === 'all' ? tg('all', 'layers-2', 'all', 'Applies to every body built before this step') : null;
     })();
@@ -100,7 +100,7 @@ export function createLayersPanel(env) {
         else if (e.key === 'F2') { e.preventDefault(); rename(row.querySelector('.nm'), f.name || T.label, (v) => env.renameFeature(f.id, v)); }
         else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); keyMove(f, e.key === 'ArrowUp' ? -1 : 1); }
       } });
-    const grip = h('span', { class: 'grip', title: 'Drag to reorder in history (Alt+↑ / Alt+↓)', 'aria-hidden': 'true' }); grip.append(icon('grip-vertical', 14)); gripEvents(grip, f, row);
+    const grip = h('span', { class: 'grip', title: 'Drag to reorder (Alt+↑/↓)', 'aria-hidden': 'true' }); grip.append(icon('grip-vertical', 14)); gripEvents(grip, f, row);
     const ti = h('span', { class: 'ti', title: T.label }); ti.append(icon(typeIcon(f), 16));
     row.append(...[grip, ti, nm, tag,
       st.skipped && st.warning ? h('span', { class: 'tag cut needs', title: st.warning }, 'needs ' + (env.extName(f))) : null,
@@ -117,7 +117,7 @@ export function createLayersPanel(env) {
     const ghost = g.kind === 'ref', lk = key && bodyLocked(S.project, g.name);
     const chev = h('span', { class: 'chev', role: 'button', 'aria-label': closed ? 'Expand' : 'Collapse', title: closed ? 'Expand' : 'Collapse', onclick: (e) => { e.stopPropagation(); closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } }); chev.append(icon('chevron-down', 14));
     const lead = g.kind === 'all' ? (() => { const s = h('span', { class: 'ti', title: 'Steps that apply to every body' }); s.append(icon('layers', 16)); return s; })() : h('i', { class: 'dot', style: `background:${g.result?.color || '#6ff0d0'};margin:0 5px`, title: ghost ? 'Reference body' : 'Body' });
-    const nm = h('span', { class: 'nm', title: g.kind === 'all' ? 'Steps that apply to every body built before them (the * steps)' : g.name }, g.kind === 'all' ? 'All bodies' : g.name);
+    const nm = h('span', { class: 'nm', title: g.kind === 'all' ? 'Steps for every earlier body' : g.name }, g.kind === 'all' ? 'All bodies' : g.name);
     const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (S.solo && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0',
       onclick: (e) => { if (key) select(key, e, row); else { closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } },
       ondblclick: (e) => { if (!key || ghost || e.target.closest('.ra')) return; env.showSheet('layers'); rename((document.querySelector(`#p-layers [data-key="${key}"] .nm`) || row.querySelector('.nm')), g.name, (v) => env.renameBody(g.name, v)); },
@@ -135,13 +135,13 @@ export function createLayersPanel(env) {
   function render() {
     const box = $('#p-layers'); if (!box) return; box.textContent = ''; order = [];
     const R = S.result, P = S.project;
-    const [ib, it] = env.tip('Each body is a group, with the steps that build it underneath in history order. "All bodies" holds steps that apply to everything built before them (the old * steps). Hide and lock sit on every row: they show on hover and stay lit when on. Drag the grip, or press Alt and an arrow key, to reorder history; a move is refused if it would break the build or cross a locked step. Shift-click selects a range, Cmd/Ctrl-click adds a row. Double-click renames.');
+    const [ib, it] = env.tip('Each body groups the steps that build it, in history order. Drag the grip or press Alt+arrow to reorder; Shift or Cmd/Ctrl-click selects more, double-click renames.');
     const lhd = h('div', { class: 'lhd' }, 'Layers', ib);
     if (S.multi.size > 1) lhd.append(h('span', { class: 'bulk' }, h('span', {}, `${S.multi.size} selected`),
       act('', 'eye-off', 'Hide / show selected', 'hide', () => env.bulk('hide')), act('', 'lock', 'Lock / unlock selected', 'lock', () => env.bulk('lock')), act('', 'trash-2', 'Delete selected', 'del', () => env.bulk('del')), act('', 'x', 'Clear selection', 'deselect', () => { S.multi = new Set(); render(); })));
     box.append(lhd, it);
     // task first: a board with no enclosure yet puts its design controls on top, the (empty) layer tree below
-    const asmFirst = env.renderPcb && Object.values(P.assets || {}).some((a) => a && a.kind === 'assembly') && !P.features.some((f) => f.type === 'enclosure');
+    const asmFirst = env.renderPcb && Object.values(P.assets || {}).some((a) => a && a.kind === 'assembly'); // the parts of an imported board come first, with or without an enclosure
     if (asmFirst) env.renderPcb(box);
     const tree = buildLayerTree(P, R);
     for (const g of tree) {

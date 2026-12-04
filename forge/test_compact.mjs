@@ -88,14 +88,14 @@ test('relative asks: "even smaller" steps one level from the enclosure, at the f
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 2);
   lp = localPlan('even smaller please', P);
   assert.equal(lp.understood, true); assert.equal(lp.ops.length, 0, 'nothing to design: already at the floor');
-  assert.match(lp.say, /Already at the smallest this board allows: 67\.8 x 12\.6 x 32\.5 mm \(27\.8 cm3\)/);
-  assert.match(lp.say, /length is the parts/);
+  assert.match(lp.say, /Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm\. Level 2 \(super compact \(tightest\)\) with 1\.2 mm walls and 0\.2 mm clearance/);
+  assert.match(lp.say, /Length: parts/);
   lp = localPlan('make it more compact', P); assert.equal(lp.ops.length, 0);
   lp = localPlan('less compact', P); assert.equal(lp.ops[0].compact, 1); assert.match(lp.say, /one step looser/);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 1);
   lp = localPlan('roomier', P); assert.equal(lp.ops[0].compact, 0);
   P = applyOps(P, lp.ops, { actor: 'user' }).project; assert.equal(compactState(P).level, 0); assert.equal(+enc(P).wall, 1.6, 'back at the normal wall');
-  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at the normal size/);
+  lp = localPlan('roomier', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /already at normal size/i);
   // a different word is absolute: "compact" after super compact is level 1, not a step
   P = design(P, { compact: 2 }).project; assert.equal(localPlan('compact enclosure', P).ops[0].compact, 1);
   // a request with no size word keeps the level (and the wall) the enclosure has
@@ -106,7 +106,7 @@ test('relative asks: a level the exact check refused is the floor for this board
   let P = design(starterProject('a1'), { compact: 1, limit: { level: 2, why: 'wall around BOARD >= 1.2 mm: min 1.1 mm' } }).project;
   const st = compactState(P); assert.equal(st.level, 1); assert.equal(maxLevel(st), 1);
   const lp = localPlan('even smaller', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /Super compact did not pass the exact check on this board \(wall around BOARD/);
-  const viaOp = design(P, { step: 1 }); assert.equal(compactState(viaOp.project).level, 1, 'step is clamped to what the board allows'); assert.match(viaOp.log.join(' '), /already at the smallest this board allows/);
+  const viaOp = design(P, { step: 1 }); assert.equal(compactState(viaOp.project).level, 1, 'step is clamped to what the board allows'); assert.match(viaOp.log.join(' '), /already at the smallest under Forge's rules/);
   assert.equal(compactState(design(P, { step: -1 }).project).level, 0);
   assert.equal(fitForAI(P).max_level_for_this_board, 1); assert.deepEqual(fitForAI(P).limit.level, 2);
   // asking for the level outright tries it again (the limit is only a memory of one attempt)
@@ -140,15 +140,15 @@ test('starter: normal, compact and tightest all pass the exact scorecard; each i
 test('the report: the envelope that was built, the smallest this board allows, how far above it, and what limits it', async () => {
   const P = design(starterProject('a1'), { compact: 1 }).project, x = await exact(P), st = compactState(P);
   const rp = reportParts(st.meta, x.env, P.pcb);
-  assert.match(rp.head, /^Envelope 67\.8 x 13\.3 x 33\.2 mm \(29\.9 cm3\); the smallest this board allows is about 27\.8 cm3 \(67\.8 x 12\.6 x 32\.5 mm\), you are 8% above it\./);
+  assert.match(rp.head, /^Envelope 67\.8 x 13\.3 x 33\.2 mm \(29\.9 cm3\)\. Smallest under Forge's rules: about 27\.8 cm3 \(67\.8 x 12\.6 x 32\.5 mm; 1\.2 mm walls, 0\.2 mm clearance\), you are 8% above it\./);
   assert.match(rp.head, /Say "even smaller"/);
-  assert.match(rp.limits, /length is the parts \(BOARD, 65 mm\) plus 1\.4 mm of wall and clearance at each end/);
-  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints reliably/); assert.match(rp.limits, /no room for screw bosses/);
+  assert.match(rp.limits, /Length: parts \(BOARD, 65 mm\) plus 1\.4 mm wall and clearance per end/);
+  assert.match(rp.limits, /height is GPIO_HEADER, the tallest part \(10\.1 mm/i); assert.match(rp.limits, /walls are 1\.2 mm, the thinnest that prints/i); assert.match(rp.limits, /no room for screw bosses/i);
   const T = design(starterProject('a1'), { compact: 2 }).project, y = await exact(T), r2 = reportParts(compactState(T).meta, y.env, T.pcb);
-  assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, as thin as the exact check allows \(1 mm\)/);
+  assert.match(r2.head, /this is that size/); assert.doesNotMatch(r2.head, /Say "even smaller"/); assert.match(r2.limits, /1\.05 mm, near the exact check's 1 mm limit/);
   const N = design(starterProject('a1'), { compact: 0 }).project, z = await exact(N), r0 = reportParts(compactState(N).meta, z.env, N.pcb);
   assert.match(r0.head, /% above it\. Say "compact" or "super compact"/);
-  assert.match(floorText(T), /^Already at the smallest this board allows: 67\.8 x 12\.6 x 32\.5 mm/);
+  assert.match(floorText(T), /^Already at the smallest under Forge's rules: 27\.8 cm3, 67\.8 x 12\.6 x 32\.5 mm/);
 });
 
 test('the tightest level is the exact check\'s own limit: a hair smaller fails, so "the smallest this board allows" is true', async () => {
@@ -327,4 +327,72 @@ test('model path: the system prompt names the levels, the step, the report numbe
   assert.deepEqual([ai.level, ai.name, ai.max_level_for_this_board, ai.smallest_cm3], [1, 'compact', 2, 27.8]); assert.deepEqual(ai.smallest_this_board_allows_mm, [67.8, 12.6, 32.5]);
   // a model's op goes through the same rules: words or numbers, steps clamp at the floor
   const viaModel = applyOps(P, [{ op: 'design_enclosure', compact: 'tightest' }]).project; assert.equal(compactState(viaModel).level, 2);
+});
+
+// ---------------------------------------------------------------- round 3, question 1: honest compact replies (a to f)
+import { withoutTallest, assumedTallText, chipLabel } from './src/compact-lever.js';
+import { partLabel, expandNames } from './src/labels.js';
+const superP = () => design(starterProject('a1'), { compact: 2 }).project;
+
+test('(a) the tallest part is an ASSUMED header: the reply says so with a number, and the "Without the header" ops are delete_part + the same design, one undo', () => {
+  const P = superP(), w = withoutTallest(P);
+  assert.ok(w, 'the starter header is the tallest part and it is assumed'); assert.equal(w.assumed, true); assert.equal(w.height_mm, 8.5); assert.equal(w.total_mm, 10.1);
+  assert.ok(w.saving_cm3 > 10 && w.saving_cm3 < 13, 'about 11.7 cm3: ' + w.saving_cm3);
+  assert.deepEqual(w.ops.map((o) => o.op), ['delete_part', 'design_enclosure']);
+  const t = assumedTallText(w); assert.match(t, /GPIO header \(8\.5 mm of 10\.1 mm\)\. Its size is assumed/); assert.match(t, /about \d+\.\d cm3 smaller \(27\.8 to 16\.\d cm3/); assert.equal(chipLabel(w), 'Without the header');
+  const depth = P.undo ? P.undo.length : 0; void depth;
+  const r = applyOps(P, w.ops, { actor: 'user' }), st = compactState(r.project);
+  assert.equal(st.level, 2, 'the same level is re-run'); assert.ok(Math.abs(st.meta.predicted_cm3 - w.then_cm3) < 1e-9);
+  assert.ok(r.project.assets.a1.parts[w.part].deleted, 'the part is deleted (undoable: the document is not mutated)'); assert.ok(!P.assets.a1.parts[w.part].deleted);
+  // the "smallest" replies show the saving too
+  assert.match(localPlan('even smaller', P).say, /about \d+\.\d cm3 smaller/);
+  // nothing assumed, nothing offered
+  assert.equal(withoutTallest(r.project), null);
+});
+
+test('(b) bare lever phrases the reply recommends are a design re-run when a design exists, and not before', () => {
+  const P = superP();
+  for (const [q, field, v] of [['0.1 mm clearance', 'clearance', 0.1], ['0 mm clearance', 'clearance', 0], ['wall 1 mm', 'wall', 1.2], ['thinner walls', 'wall', 1.2], ['2 mm walls', 'wall', 2]]) {
+    const lp = localPlan(q, P), op = lp.ops.find((o) => o.op === 'design_enclosure');
+    assert.ok(op, `"${q}": ${lp.say}`); assert.equal(op[field], v, q); assert.doesNotMatch(lp.say, /found nothing/);
+  }
+  assert.match(localPlan('wall 1 mm', P).say, /[Rr]aised the wall from 1 mm to 1\.2 mm/); assert.match(localPlan('thinner walls', P).say, /already 1\.2 mm/);
+  assert.equal(localPlan('0.1 mm clearance', starterProject('a1')).understood, false, 'with no enclosure there is nothing to re-run');
+  const r = applyOps(P, localPlan('0.1 mm clearance', P).ops, { actor: 'user' }); assert.equal(+enc(r.project).clearance, 0.1); assert.equal(compactState(r.project).level, 2, 'the level is kept');
+  assert.match(localPlan('0 mm clearance', P).say, /no room for print tolerance/);
+});
+
+test('(c) "even smaller with 0.1 mm clearance": the headline follows what happened, no stale "Already at the smallest"', () => {
+  const lp = localPlan('even smaller with 0.1 mm clearance', superP());
+  assert.equal(lp.ops.length, 1); assert.equal(lp.ops[0].clearance, 0.1); assert.doesNotMatch(lp.say, /Already at the smallest/); assert.match(lp.say, /^Designed a fitted enclosure \(0\.1 mm/);
+  assert.match(localPlan('even smaller', superP()).say, /^Already at the smallest/, 'plain "even smaller" still says so');
+});
+
+test('(d) negations: honoured when they map to an op, otherwise reported as ignored with the reason, never dropped', () => {
+  const P = superP(), s = starterProject('a1');
+  let lp = localPlan('without the GPIO header', P); assert.deepEqual(lp.ops.map((o) => o.op), ['delete_part', 'design_enclosure']); assert.match(lp.say, /without GPIO header/);
+  assert.equal(P.assets.a1.parts[lp.ops[0].part].name.startsWith('GPIO_HEADER'), true);
+  lp = localPlan('super compact without the GPIO header and no screws', s); assert.equal(lp.ops[0].op, 'delete_part'); assert.equal(lp.ops[1].compact, 2); assert.equal(lp.ops[1].screws, false);
+  lp = localPlan('compact, no vents', s); assert.equal(lp.ops[0].vents, false);
+  const nv = applyOps(s, lp.ops, { actor: 'user' }).project; assert.ok(!nv.features.some((f) => /^Vents/.test(f.name || '')), 'no vent slots were made');
+  lp = localPlan('no screws', P); assert.equal(lp.ops[0].screws, false);
+  lp = localPlan('without the lid', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /I ignored "without the lid".*no part of the board is called "lid"/);
+  lp = localPlan('compact without the lid', s); assert.equal(lp.ops.length, 1); assert.match(lp.say, /I ignored "without the lid"/);
+  lp = localPlan('compact, no ports', s); assert.match(lp.say, /I ignored "no ports".*every edge connector gets an opening/);
+  lp = localPlan('without the usb', P); assert.equal(lp.ops.length, 0, 'a name that fits more than one part deletes nothing'); assert.match(lp.say, /I ignored "without the usb": "usb" fits 2 parts/);
+  lp = localPlan('without the board', P); assert.equal(lp.ops.length, 0); assert.match(lp.say, /cannot be left out/);
+});
+
+test('(e) "smallest" reads as the minimum under Forge\'s rules, with the one lower figure (0 mm clearance) and its warning', () => {
+  const P = superP(), t = floorText(P);
+  assert.match(t, /^Already at the smallest under Forge's rules: /); assert.match(t, /minimum under Forge's rules, not a physical minimum/);
+  assert.match(t, /"0 mm clearance": about [\d.]+ x [\d.]+ x [\d.]+ mm \([\d.]+ cm3\)/); assert.match(t, /parts may not slide in/); assert.doesNotMatch(t, /this board allows/);
+  assert.doesNotMatch(reportParts(compactState(P).meta, [67.8, 12.6, 32.5], P.pcb).head, /this board allows/);
+});
+
+test('(f) the first reply is a finished past-tense sentence; long part names are shortened by label with the full name kept', () => {
+  assert.match(localPlan('super compact enclosure', starterProject('a1')).say, /^Designed a fitted enclosure \(/); assert.doesNotMatch(localPlan('compact', starterProject('a1')).say, /Designing/);
+  const long = 'USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME', l = partLabel(long);
+  assert.ok(l.text.length <= 23 && l.text.endsWith('…') && !/_/.test(l.text) && l.title === long, l.text);
+  assert.equal(partLabel('USB_DATA').text, 'USB_DATA'); assert.equal(expandNames(`ports: 1 opening (${l.text} on the rear)`), `ports: 1 opening (${long} on the rear)`);
 });

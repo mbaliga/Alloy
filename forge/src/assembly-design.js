@@ -8,7 +8,10 @@ import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
 import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
+import { edgeDir, boardOf } from './port-edges.js';
 import { syncVents, TE_ID } from './vents.js';
+import { effAsset, live } from './part-ops.js';
+import { partLabel } from './labels.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -56,8 +59,8 @@ export function findBoard(parts) {
  * The orientation that puts the board flat (thin axis = y, up), its long side along x, and the taller parts above it.
  * Returns the 9-integer matrix, or IDENTITY when there is no board to go by.
  */
-export function guessOrient(asset) {
-  const parts = asset.parts, bi = findBoard(parts);
+export function guessOrient(asset0) {
+  const asset = { ...effAsset(asset0), parts: effAsset(asset0).parts.filter(live) }, parts = asset.parts, bi = findBoard(parts); // deleted solids do not count, moved ones are where they were moved to
   if (bi < 0) return IDENTITY;
   const caseIdx = new Set(findCase(parts, bi));
   const bb = parts[bi].bbox, others = parts.filter((_, i) => i !== bi && !caseIdx.has(i));
@@ -85,9 +88,11 @@ export function guessOrient(asset) {
  * Works on the oriented boxes. Returns { tags: [tag per part], board, components, ignored }.
  */
 export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margin = 6 } = {}) {
-  const M = orientOf(asset), parts = asset.parts.map((p) => ({ ...p, bbox: orientBox(p.bbox, M) }));
+  const M = orientOf(asset), all = effAsset(asset).parts, map = all.map((_, k) => k).filter((k) => live(all[k])); // deleted solids are not looked at; indexes are mapped back at the end
+  const parts = map.map((k) => ({ ...all[k], bbox: orientBox(all[k].bbox, M) }));
   const bi = findBoard(parts), tags = parts.map(() => '');
-  if (bi < 0) return { tags, board: -1, components: 0, cases: 0, ignored: parts.length };
+  const back = (r) => ({ ...r, tags: all.map((_, k) => (map.indexOf(k) >= 0 ? r.tags[map.indexOf(k)] : '')), board: r.board >= 0 ? map[r.board] : -1 });
+  if (bi < 0) return back({ tags, board: -1, components: 0, cases: 0, ignored: parts.length });
   tags[bi] = 'board';
   const caseIdx = findCase(parts, bi); for (const i of caseIdx) tags[i] = 'case';
   const bb = parts[bi].bbox, cand = [];
@@ -99,7 +104,7 @@ export function guessTags(asset, { max = 40, minVol = 20, minHeight = 1.5, margi
   cand.sort((a, b) => vol(parts[b].bbox) - vol(parts[a].bbox));
   const used = cand.slice(0, max);
   for (const i of used) tags[i] = 'component';
-  return { tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length };
+  return back({ tags, board: bi, components: used.length, cases: caseIdx.length, ignored: parts.length - 1 - used.length - caseIdx.length });
 }
 
 const STYLES = ['monolith', 'bullet', 'cell'];
@@ -108,7 +113,7 @@ export const ASSUMED_POWER_W = 1.0;
 
 /** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
 export function originalCase(asset) {
-  const M = orientOf(asset), cs = asset.parts.filter((p) => p.tag === 'case');
+  const M = orientOf(asset), cs = effAsset(asset).parts.filter((p) => p.tag === 'case');
   if (!cs.length) return null;
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   for (const p of cs) { const b = orientBox(p.bbox, M); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); } }
@@ -118,25 +123,27 @@ export function originalCase(asset) {
 /**
  * Hole cut-outs for the connectors. A component whose box reaches within `edge` mm of the board's outline on a side gets a box through the
  * wall on that side: the part's own cross-section plus `pad`, from `deep` mm inside its end to `out` mm beyond the outside of the wall.
- * The rear (+x) is the cap side and is left alone. Returns { cutouts, names, removed, dirs } (dirs: the side each opening faces, '+z' ...).
+ * On the rear (+x) end the hole also goes through the cap (cutout flag cap: true). Returns { cutouts, names, removed, dirs } (dirs: the side each opening faces, '+z' ...).
  */
 export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad: pad0 = PORT_PAD, deep = 2.0, out = 3.0 } = {}) {
-  const comps = pcb.components || [], board = comps.find((x) => x.role === 'board' && x.box);
+  const comps = pcb.components || [], board = boardOf(pcb);
   if (!board) return { cutouts: [], names: [], removed: [], dirs: {} };
-  const [bx0, bx1, , , bz0, bz1] = board.box, cutouts = [], names = [], removed = [], dirs = {}, reach = clearance + wall + out;
+  const [bx0, , , , bz0, bz1] = board.box, cutouts = [], names = [], removed = [], dirs = {}, reach = clearance + wall + out;
+  const xRear = Math.max(...comps.filter((x) => x.insert === 'rear' && x.box).map((x) => x.box[1]), 0) + clearance + wall; // where the cap's outer face is (generate.js frameOf)
   for (const comp of comps) {
     if (comp === board || comp.role === 'board' || !comp.box) continue;
     const [x0, x1, y0, y1, z0, z1] = comp.box;
     const ov = portOverride(pcb, comp.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0]; // per-part override (set_port): size and offset of this opening
-    let box, dir;
-    if (z1 >= bz1 - edge && z1 - z0 < (bz1 - bz0) * 0.5) box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(bz1 + reach)], dir = '+z';
-    else if (z0 <= bz0 + edge && z1 - z0 < (bz1 - bz0) * 0.5) box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(bz0 - reach), r2(z0 + deep)], dir = '-z';
-    else if (x0 <= bx0 + edge && x1 - x0 < (bx1 - bx0) * 0.5) box = [r2(bx0 - reach), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)], dir = '-x';
-    else continue;
+    const dir = edgeDir(comp.box, board.box, edge); if (!dir) continue;
+    let box, through = false;
+    if (dir === '+z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(Math.max(bz1, z1) + reach)];
+    else if (dir === '-z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(Math.min(bz0, z0) - reach), r2(z0 + deep)];
+    else if (dir === '-x') box = [r2(Math.min(bx0, x0) - reach - 12), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)];
+    else { box = [r2(x1 - deep), r2(Math.max(x1, xRear) + out + 1), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)]; through = true; } // '+x': the rear is the cap: the hole goes through the cap and its rim
     dirs[comp.name] = dir;
     if (ov.remove) { removed.push(comp.name); continue; }
     if (sh.some((v) => v)) box = box.map((v, i) => r2(v + (sh[i >> 1] || 0)));
-    cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box });
+    cutouts.push({ name: 'port: ' + comp.name, shape: 'box', box, ...(through ? { cap: true } : {}) });
     names.push(comp.name);
   }
   return { cutouts, names, removed, dirs };
@@ -173,11 +180,11 @@ export function designEnclosure(project, assetId, opts = {}) {
     g = guessTags(a);
     if (g.board < 0) throw new Error('could not find a board in the assembly; tag the solids by hand');
     a.parts.forEach((p, i) => { p.tag = g.tags[i]; });
-    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged (inside the clearance)`);
+    log.push(`tagged the board, ${g.components} component${g.components === 1 ? '' : 's'}${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}; ${g.ignored} small part${g.ignored === 1 ? '' : 's'} left untagged`);
   }
   // 3. keep-outs and the enclosure feature
   const r = pcbFromTags(P, id, { addFeature: false });
-  P = r.project;
+  P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
   if (!r.components) throw new Error('nothing is tagged as a board or component');
   // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
   // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
@@ -206,14 +213,15 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
   spec.compact = meta;
   if (level > 0) {
-    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest this board allows is about ${meta.floor_cm3} cm3`);
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
     if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
     if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
   }
-  if (atFloor) log.push(`already at the smallest this board allows (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
+  if (atFloor) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
   // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
-  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.join(', ')})`);
+  if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
+  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => { const l = partLabel(n.replace(/\s*\(.*$/, '')).text; return ports.dirs[n] === '+x' ? l + ' on the rear, through the cap' : l; }).join(', ')})`);
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
@@ -250,7 +258,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
   if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
-    const ob = orientBox(a.bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
+    const ob = orientBox(effAsset(a).bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
     const top = ob.max[1] + clr2 + shellWall, cx = (ob.min[0] + ob.max[0]) / 2, cz = (ob.min[2] + ob.max[2]) / 2, pitch = 4.6;
     const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
     const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',

@@ -20,6 +20,7 @@ const url = `http://localhost:${srv.address().port}/`;
 const RIB = 'xyz.mdhv.sample-rib', PROBE = 'xyz.mdhv.sample-probe';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -47,7 +48,7 @@ assert.equal(await page.evaluate((id) => window.__af.S.project.extensions.find((
 
 // ── 2. a package feature type: add it, the kernel builds the built-in features it expands to
 const before = await page.evaluate(() => window.__af.S.result.bodies.reduce((a, b) => a + b.volume, 0));
-await page.selectOption('#addf', `${RIB}/rib`);
+await page.click('#t-feature'); await page.click(`#pop-feature [data-tool-item="${RIB}/rib"]`); // package types sit under Packages in the Feature menu
 await page.waitForFunction(() => { const A = window.__af; return A.S.prep && A.S.prep.derived && A.S.result && A.S.project.features.some((f) => f.ext) && A.S.result.status[A.S.project.features.at(-1).id]?.ok; });
 const ribId = await page.evaluate(() => window.__af.S.project.features.at(-1).id);
 assert.equal(await page.evaluate(() => window.__af.S.project.features.at(-1).type), `${RIB}/rib`);

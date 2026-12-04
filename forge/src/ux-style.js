@@ -8,11 +8,14 @@ export const UX_CSS = `
 #reply.rc[hidden]{display:none}
 #reply .rc-top{display:flex;align-items:flex-start;gap:4px}
 #reply .txt{flex:1;min-width:0;display:flex;align-items:center;min-height:36px;cursor:pointer;font-size:13px;line-height:1.35}
-#reply .txt>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#reply .txt>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #reply.mini .txt>span{-webkit-line-clamp:1}
+#reply.full .txt>span{-webkit-line-clamp:unset;display:block}
+#reply.rc.full{overflow:auto}
+#reply .rc-more-btn{flex:none;min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--acc);background:none;border:0}
 #reply .rc-det{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
 #reply .rc-det:hover,#reply .rc-det[aria-expanded=true]{color:var(--acc)}
-#reply .rc-n{background:var(--glass2);border-radius:999px;padding:1px 6px;font-size:9.5px}
+#reply .rc-n{background:var(--glass2);border-radius:999px;padding:1px 6px;font-size:10px}
 #reply .rc-x{flex:none;width:32px;height:32px;border-radius:50%;color:var(--dim);font-size:20px;line-height:1}
 #reply .rc-x:hover{color:var(--ink);background:var(--glass2)}
 #reply .rc-acts{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;flex:none;padding-bottom:1px}
@@ -23,6 +26,7 @@ export const UX_CSS = `
 #reply .rc-acts .nextstrip{margin-top:0;flex:1 1 auto;min-width:0;flex-wrap:wrap;row-gap:4px;align-items:center}
 #reply .rc-acts .nextstrip .tag{white-space:nowrap}
 #reply .rc-more,#reply .nsmore{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+#reply .ns-note{flex-basis:100%;font-size:11px;opacity:.75;line-height:1.3}
 #reply .rc-acts .lnk{margin-left:0;min-height:32px}
 #reply .rc-acts .chip{white-space:nowrap}
 #reply .rc-body{overflow:auto;min-height:0;flex:0 1 auto;border-top:1px solid var(--glass2);padding-top:6px}
@@ -35,6 +39,8 @@ export const UX_CSS = `
 .nsb{font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--warn);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .nsb::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);animation:pulse .9s infinite alternate}
 body.focuspick #reply{display:none}
+/* the prompt dock is invisible on the Analysis and Loops pages; its children must not still catch taps meant for the panel above them */
+body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-events:none}
 @media(max-width:899px){
  #reply.rc{max-height:calc(var(--vh) * .22)}
  #bottom:has(#barrow.askopen) #reply .rc-body{display:none}
@@ -43,7 +49,7 @@ body.focuspick #reply{display:none}
  #promptbar.open #ask{min-height:52px;max-height:72px}
  #bottom:has(#barrow.askopen) #reply .rc-acts,#bottom:has(#barrow.askopen) #reply .rc-det{display:none} /* while typing, the card is one line */
  #legend .lgh .tag + .tag{display:none}
- #legend .lgh b{font-size:9.5px;letter-spacing:.06em}
+ #legend .lgh b{font-size:10px;letter-spacing:.06em}
  #promptbar.open{padding:6px 8px}
  .pfocus{padding:0 2px 6px}
  .pfocus .ptitle{display:none}
@@ -80,7 +86,7 @@ body.focuspick #reply{display:none}
  .pfocus .fchip{flex:0 1 auto;min-width:0;max-width:none}
  .pfocus #pclose,.pfocus #pf-ai,.pfocus .ib{flex:none}
  .pfocus .fhint{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- #pf-ai{font-size:9px}
+ #pf-ai{font-size:10px}
 }
 /* ───── touch: the 44 px rule is about the pointer, not the width of the screen ───── */
 @media(pointer:coarse){
@@ -88,7 +94,7 @@ body.focuspick #reply{display:none}
  /* :not(#_) lifts these above the narrow-screen rules that set 40 px (an id counts more than any class) */
  .chip:not(#_),.lnk:not(#_){min-height:44px;display:inline-flex;align-items:center;justify-content:center}
  .ptabs button{min-width:48px;min-height:44px;justify-content:center;padding:6px 8px}
- #rail .rbtn,#rail .rbtn.rsm,#view-chev{min-height:44px;height:44px}
+ #rail .rbtn{min-height:44px;height:44px}
  .fchip{height:44px;padding-left:12px}.fchip button{width:44px;height:44px}
  .pfocus .ib{min-width:44px;height:44px}
  #reply .rc-det,#reply .rc-x,#reply .rc-acts .lnk{min-height:44px}#reply .rc-x{width:44px;height:44px}
@@ -111,21 +117,27 @@ body.focuspick #reply{display:none}
  #reply .txt{min-height:44px}
 }
 /* Layers: the long tag words wrap inside their own space and never push the names out; a touch tablet gets a wider panel for its 44 px row buttons */
-#p-layers .row.grp .tag.ref{white-space:normal;max-width:84px;text-align:right;line-height:1.15;font-size:9px}
+#p-layers .row.grp .tag.ref{white-space:normal;max-width:84px;text-align:right;line-height:1.15;font-size:10px}
 #p-layers .row:not(.grp):not(.feat) .tag.ref{white-space:normal;text-align:right;line-height:1.2;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #p-layers .row:not(.grp):not(.feat) .nm{flex:0 0 auto;max-width:88px;overflow:hidden;text-overflow:ellipsis}
-@media(min-width:900px){#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
+#legend .lgbtn{min-height:44px;min-width:44px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:0 8px}
+@media(min-width:900px){#legend,#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
+@media(min-width:900px){#stats:not(#_){top:auto}} /* on desktop the readout is bottom-anchored (above the reply card); a top offset would stretch it under the Inspector */
 @media(pointer:coarse) and (min-width:900px){#left{width:372px}}
 /* a phone sheet's close button */
 .sheet-close{display:none}
 @media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:6px;top:14px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:24px;line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}}
 /* labels under the panel tabs wherever tips cannot be hovered (touch) or the person asked for labels */
-.ptabs button::after{content:attr(data-name);display:none;font-size:9px;letter-spacing:.04em;line-height:1}
+.ptabs button::after{content:attr(data-name);display:none;font-size:10px;letter-spacing:.04em;line-height:1}
 @media(pointer:coarse){.ptabs button{flex-direction:column;gap:2px}.ptabs button::after{display:block}}
 body.labels .ptabs button{flex-direction:column;gap:2px}body.labels .ptabs button::after{display:block}
 /* long-press tip bubble for icon buttons on touch (a title tooltip never shows there) */
 #lptip{position:fixed;z-index:60;max-width:240px;padding:7px 11px;border-radius:12px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink);pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.35)}
 #lptip[hidden]{display:none}
+/* focus ring on the project name; placeholders that read at 4.5:1 in both themes (the browser default grey does not) */
+#pname:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:6px;border-bottom-color:transparent}
+input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
+#pf-ai{cursor:pointer;min-height:24px}@media(pointer:coarse){#pf-ai{min-height:44px;padding:0 8px}}
 /* first run: one calm line above the examples */
 #reply .starterline{font-size:13px}
 `;

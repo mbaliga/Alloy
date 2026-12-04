@@ -166,7 +166,9 @@ function thermalModel(input, opts = {}) {
   const nodes = [];
   const board = boardC ? (() => {
     const d = boxDims(boardC.box), thin = d.indexOf(Math.min(...d)), o = [0, 1, 2].filter((k) => k !== thin);
-    return { thin, name: boardC.name || 'pcb', t: d[thin] * mm, A: d[o[0]] * d[o[1]] * mm * mm, orient: thin === gAx ? 'horizontal' : 'side', L: thin === gAx ? (d[o[0]] * d[o[1]] * mm * mm) / (2 * (d[o[0]] + d[o[1]]) * mm) : d[gAx] * mm };
+    const lo = Math.min(boardC.box[2 * thin], boardC.box[2 * thin + 1]), hi = Math.max(boardC.box[2 * thin], boardC.box[2 * thin + 1]), wallT = t;
+    const sides = [{ face: '-' + 'xyz'[thin], gap: (lo - (bb.lo[thin] + wallT)) * mm }, { face: '+' + 'xyz'[thin], gap: ((bb.hi[thin] - wallT) - hi) * mm }].filter((x) => Number.isFinite(x.gap) && x.gap >= -1e-9);
+    return { thin, sides, name: boardC.name || 'pcb', t: d[thin] * mm, A: d[o[0]] * d[o[1]] * mm * mm, orient: thin === gAx ? 'horizontal' : 'side', L: thin === gAx ? (d[o[0]] * d[o[1]] * mm * mm) / (2 * (d[o[0]] + d[o[1]]) * mm) : d[gAx] * mm };
   })() : null;
   const cs = comps.map((c) => {
     const b = compBox(c), d = boxDims(b).map((x) => x * mm), fp = Math.min(d[0] * d[1], d[0] * d[2], d[1] * d[2]);
@@ -252,6 +254,13 @@ function thermalModel(input, opts = {}) {
       const up = hFace({ orient: o ? 'up' : 'side', hotter: T[iB] > Ta, L: board.L, Ts: T[iB], Tf: Ta }), dn = hFace({ orient: o ? 'down' : 'side', hotter: T[iB] > Ta, L: board.L, Ts: T[iB], Tf: Ta });
       outside = outside || up.outside || dn.outside;
       edges.push([iB, iA, (up.h + dn.h) * board.A]);
+      // a board close to a wall (a clearance of a millimetre or less behind it) loses heat across that air gap by conduction and radiation straight into the wall,
+      // not through the free-plate coefficients above, which know nothing of the wall: the gap conductance (Nu = 1 on the gap) goes to the wall face it faces
+      for (const side of board.sides || []) {
+        const wf = faces.findIndex((f) => f.face === side.face); if (wf < 0 || !(side.gap < 0.3 * inner[board.thin])) continue;
+        const kAir = airProps((T[iB] + T[iW + wf]) / 2).k, hr = hRadiation(1 / (1 / 0.9 + 1 / wallEps - 1), T[iB], T[iW + wf]);
+        edges.push([iB, iW + wf, (kAir / Math.max(side.gap, 2e-4) + hr) * Math.min(board.A, faces[wf].Ai)]);
+      }
       faces.forEach((f, i) => edges.push([iB, iW + i, radG(2 * board.A, T[iB], T[iW + i], f)]));
       Q[iB] += board.Q || 0;
     }
@@ -366,11 +375,11 @@ function surfaceField(b, res) {
 
 const safe = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 40);
 const ASSUMPTIONS = [
-  'Steady state. One enclosure (all bodies together), treated as a hollow box with the wall thickness implied by its volume and surface area.',
-  'One uniform internal air temperature; components and board are single nodes; component-to-board conduction uses the board thickness with 45° spreading (use a datasheet value for real parts).',
-  'Inside the box the board and components radiate to the inner walls as grey bodies (emissivity 0.9 for parts, the wall material\'s emissivity for the wall, view factors by wall area); the air is one mixed node.',
-  'Air properties near 1 atm. Convection coefficients come from isothermal-plate correlations applied to each face of the box; ribs, curvature, standoffs and gaps are ignored.',
-  'Vents act through stack flow only (discharge coefficient 0.6); wind-driven flow and internal fans are not modelled.',
+  'Steady state; one enclosure treated as a hollow box, wall thickness from its volume and surface.',
+  'One uniform air temperature; parts and board are single nodes; board conduction spreads at 45°.',
+  'Board and parts radiate to the walls as grey bodies (emissivity 0.9 for parts); the air is one node.',
+  'Air near 1 atm; isothermal-plate convection on each face; ribs, curvature, standoffs and gaps ignored.',
+  'Vents act by stack flow only (discharge coefficient 0.6); wind and fans are not modelled.',
 ];
 
 async function loadVents() { try { const v = await forge.storage.project.get('vents'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
@@ -394,12 +403,12 @@ if (typeof forge !== 'undefined') {
         else warnings.push(`Even vents of ${Math.round(need.maxArea)} mm² (half the wall area) leave the hottest part at ${need.atArea.toFixed(1)} °C, above the ${tC} °C target; vents alone cannot meet it.`);
       }
       rows.push({ metric: 'vent_area_installed', value: vents.reduce((a, v) => a + (v.area_mm2 || 0), 0), unit: 'mm²' });
-      if (r.outside) warnings.push('At least one correlation was used outside its tabulated Rayleigh-number range; its coefficient is an extrapolation.');
+      if (r.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
       const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, r) }));
       // no heat at all: every temperature is the ambient, and a green "within the limit" would say nothing. Say so first, mark the result invalid.
       let invalid;
-      if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless (every temperature simply equals the ambient). Set the board power under Analyze > Conditions > Heat sources.'; warnings.unshift(invalid); }
+      if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless. Set the board power under Conditions.'; warnings.unshift(invalid); }
       else if ((input.setup.conditions.heat || []).some((h) => h.assumed)) warnings.unshift('The board power is ASSUMED, not known (the imported file has no power information): the temperatures scale with it. Set the real watts under Analyze > Conditions > Heat sources.');
       ctx.progress(1);
       return { summary: rows, fields, warnings, validity: 'estimate', ...(invalid ? { invalid } : {}) };

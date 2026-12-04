@@ -13,6 +13,8 @@ export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); cons
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
 const deg = (v) => `${Math.round(v)} °C`;
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
+// Stated uncertainty of each heat model, in K: Heat is a lumped estimate, Heat 3D follows the real walls.
+export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
 const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[id] : d);
 
 /** The assumed board power, when the heat on the board was a guess (conditions.heat[].assumed). */
@@ -29,24 +31,41 @@ function heatVerdict(kind, { result: r, setup, limits, other }) {
   const hot = rowOf(r, hotKey) ?? rowOf(r, 'max_component_temp'), out = rowOf(r, 'max_outer_surface_temp'), board = est ? rowOf(r, 'board_temp') : null;
   const hotLim = lim(limits, hotId, 85), outLim = lim(limits, 'max-outer-temp', 48);
   const notes = [];
-  if (r.invalid || (total !== null && !(total > 0))) return { level: 'invalid', headline: 'No heat source: result is meaningless.', text: 'No heat source: result is meaningless. Every temperature just equals the room. Set the board power under Conditions.', notes, assumed: null };
+  if (r.invalid || (total !== null && !(total > 0))) return { level: 'invalid', headline: 'No heat source: result is meaningless.', text: 'No heat source: result is meaningless. Set the board power under Conditions.', notes, assumed: null };
   if (hot === null) return { level: 'info', headline: 'No temperature in this result.', text: 'This run gave no temperature.', notes, assumed };
   const subject = board !== null && Math.abs(board - hot) < 1.5 ? 'The board' : 'The hottest part';
-  const hotOver = hot > hotLim, outOver = out !== null && out > outLim;
-  const parts = [`${subject} reaches about ${deg(hot)} (limit ${deg(hotLim)})`];
-  if (out !== null) parts.push(`the outside about ${deg(out)} (touch limit ${deg(outLim)})`);
+  // The two heat analyses on one design give ONE verdict, the same on either one's page: each limit is read from the higher of the two
+  // readings, so the answer is never the optimistic one of a pair that disagree; the note says which to trust for what.
+  const pair = other && other.result ? (() => {
+    const o3 = other.kind === 'heat3d', h2 = rowOf(other.result, o3 ? 'max_temp' : 'max_component_temp') ?? rowOf(other.result, 'max_component_temp'), u2 = rowOf(other.result, 'max_outer_surface_temp');
+    return h2 === null || other.result.invalid ? null : { hot2: h2, out2: u2 };
+  })() : null;
+  const hotUse = pair ? Math.max(hot, pair.hot2) : hot, outUse = pair && pair.out2 !== null ? (out !== null ? Math.max(out, pair.out2) : pair.out2) : out;
+  // The model's own stated uncertainty (K): a value inside it of a limit is never a pass and never a fail, it is "close to the limit".
+  const unc = pair || !est ? HEAT3D_UNCERTAINTY_K : HEAT_UNCERTAINTY_K;
+  const state = (v, L) => (v === null ? 'ok' : v > L + unc ? 'over' : v >= L - unc ? 'close' : 'ok');
+  const hotS = state(hotUse, hotLim), outS = state(outUse, outLim), hotOver = hotS === 'over', outOver = outS === 'over';
+  const num = (v) => String(+v.toFixed(2));
+  const parts = [`${pair ? 'The hottest part' : subject} reaches about ${deg(hotUse)} (limit ${deg(hotLim)})`];
+  if (outUse !== null) parts.push(`the outside about ${deg(outUse)} (touch limit ${deg(outLim)})`);
   let text, level;
-  if (!hotOver && !outOver) { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
-  else if (hotOver && outOver) { text = `${parts.join(' and ')}: too hot inside and too hot to touch. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
+  if (hotOver && outOver) { text = `${parts.join(' and ')}: too hot inside and too hot to touch. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
   else if (hotOver) { text = `${parts.join(' and ')}: the part is too hot. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
-  else { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
+  else if (outOver) { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
+  else if (hotS === 'close' || outS === 'close') {
+    const bits = [hotS === 'close' ? `the part ${num(hotUse)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(outUse)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
+    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
+  } else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
   text += assumedText(assumed);
-  // the two heat analyses on one design: say so when they disagree
-  if (other && other.result) {
-    const ok2 = rowOf(other.result, other.kind === 'heat' ? 'max_component_temp' : 'max_temp') ?? rowOf(other.result, 'max_component_temp');
-    if (ok2 !== null && Math.abs(ok2 - hot) > 10) {
-      const [a, b] = est ? [['Heat', hot], ['Heat 3D', ok2]] : [['Heat 3D', hot], ['Heat', ok2]];
-      notes.push(`Heat and Heat 3D differ by ${Math.round(Math.abs(ok2 - hot))} K on this design (${a[0]} ${deg(a[1])}, ${b[0]} ${deg(b[1])}): Heat 3D is the more detailed one (it follows the real walls and air gaps); Heat is a quick lumped estimate.`);
+  if (pair) {
+    const mine = [hot, out], theirs = [pair.hot2, pair.out2], [h1, o1, h3, o3] = est ? [hot, out, pair.hot2, pair.out2] : [pair.hot2, pair.out2, hot, out];
+    const dHot = Math.abs(hot - pair.hot2), dOut = out !== null && pair.out2 !== null ? Math.abs(out - pair.out2) : 0, gap = Math.max(dHot, dOut);
+    void mine; void theirs;
+    if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K, so this reading is firmer. Heat 3D is more detailed.`);
+    else {
+      const both = (a, b) => (a !== null && b !== null ? `${deg(a)} against ${deg(b)}` : null);
+      const what = [dHot > 5 ? `the hottest part ${both(h1, h3)}` : null, dOut > 5 ? `the outside ${both(o1, o3)}` : null].filter(Boolean).join(' and ');
+      notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K on this design (Heat first: ${what}). One verdict is given and it uses the higher reading, so it is not too optimistic. Heat 3D is more detailed; Heat is a quick estimate. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
     }
   }
   return { level, headline: text, text: text + (notes.length ? ' ' + notes.join(' ') : ''), notes, assumed };
@@ -56,7 +75,7 @@ function airflowVerdict({ result: r, settings }) {
   const natural = (settings && settings.mode) === 'natural', conv = rowOf(r, 'converged'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   const q = rowOf(r, 'through_flow'), rise = rowOf(r, 'max_air_temperature_rise'), maxT = rowOf(r, 'max_temperature'), vents = rowOf(r, 'vents');
-  const sure = conv === 0 ? ' Not converged: the numbers are a snapshot; run again with a longer time limit or the Fine resolution.' : '';
+  const sure = conv === 0 ? ' Not converged: the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.' : '';
   if (natural) {
     const bits = [];
     if (rise !== null) bits.push(`the air inside rises about ${Math.round(rise)} K above the room`);
@@ -70,23 +89,38 @@ function airflowVerdict({ result: r, settings }) {
   return { level: conv === 0 ? 'warn' : 'info', headline: `Airflow (estimate): ${body}.`, text: `Airflow (estimate): ${body}.${sure}`, notes, assumed: null };
 }
 
-function strengthVerdict({ result: r, setup, settings, limits }) {
+/** Where a point is on a body, in words a person would use: "at the top", "at the right end". `bb` is { min:[x,y,z], max:[x,y,z] } of the design. */
+function placeWords(where, bb) {
+  if (!where || !bb || !bb.min || !bb.max) return '';
+  const names = [['left', 'right'], ['front', 'back'], ['bottom', 'top']];
+  const t = [0, 1, 2].map((k) => { const size = bb.max[k] - bb.min[k]; return size > 0 ? (where[k] - bb.min[k]) / size - 0.5 : 0; });
+  const k = t.reduce((m, v, i) => (Math.abs(v) > Math.abs(t[m]) ? i : m), 0);
+  if (Math.abs(t[k]) < 0.28) return 'in the middle'; // inside the middle 56 % of every axis
+  return k === 2 ? `at the ${names[2][t[k] > 0 ? 1 : 0]}` : `at the ${names[k][t[k] > 0 ? 1 : 0]} end`;
+}
+
+function strengthVerdict({ result: r, setup, settings, limits, bbox }) {
   const vm = rowOf(r, 'max_von_mises'), sf = rowOf(r, 'min_safety_factor'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   if (vm === null) return { level: 'info', headline: 'Strength: no stress in this result.', text: 'Strength: no stress in this result.', notes, assumed: null };
-  const preset = settings && settings.preset, drop = preset === 'drop' ? `a ${+((settings && settings.drop_m) || 1)} m drop` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
+  const preset = settings && settings.preset, dropM = +((settings && settings.drop_m) || 1);
+  const event = preset === 'drop' ? `a ${dropM} m drop onto its flat side` : preset === 'recoil' ? 'the recoil load' : 'the loads you set';
   const yields = ((setup && setup.bodies) || []).map((b) => b.material && b.material.props && (b.material.props.yield_strength || b.material.props.tensile_strength)).filter((v) => v > 0);
   const Y = yields.length ? Math.min(...yields) / 1e6 : null, sfLim = lim(limits, 'min-safety-factor', 2);
-  const against = Y ? ` against ${sig(Y)} MPa ${((setup.bodies[0] || {}).material.props.yield_strength) ? 'yield' : 'strength'}` : '';
-  const stress = `a peak stress of ${sig(vm)} MPa${against}`;
-  const sfText = sf !== null ? `: safety factor ${sig(Math.min(sf, 99.9), 2)}${sf >= 99 ? ' or more' : ''}` : '';
-  let level = 'ok', tail = '';
-  if (sf !== null && sf < 1) { level = 'bad'; tail = ' It would break.'; }
-  else if (sf !== null && sf < sfLim) { level = 'warn'; tail = ` That is under the ${sfLim} limit: it may crack or deform.`; }
-  const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge or corner, so it may be overstated.' : '';
-  const flat = preset === 'drop' ? ' A flat landing is the gentlest case; a hit on a corner or an edge is harder on the snaps and posts and is not modelled.' : '';
-  const t = `Strength: ${drop} gives ${stress}${sfText} (screening estimate, not a drop test: it treats the hit as a steady push and does not model impact).${tail}${peak}${flat}`;
-  return { level, headline: t, text: t, notes, assumed: null };
+  const peakAt = r.summary && ((r.summary.find((s) => s.metric === 'min_safety_factor') || {}).where || (r.summary.find((s) => s.metric === 'max_von_mises') || {}).where);
+  const place = placeWords(peakAt, bbox);
+  let level = 'ok', text;
+  if (sf !== null && sf < 1) { level = 'bad'; text = `Strength: at risk. It would likely break in ${event}${place ? `, ${place}` : ''} (safety factor ${sig(sf, 2)}, needs at least ${sfLim}).`; }
+  else if (sf !== null && sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
+  else {
+    const wide = sf === null || sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
+    text = `Strength: it survives ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}.`;
+    if (!wide && sf < 2.5 * sfLim) level = 'ok';
+  }
+  const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge, so it may be overstated.' : '';
+  const flat = preset === 'drop' ? ' A flat landing is the gentlest case. Corner and edge hits are harder and not modelled.' : '';
+  const tip = `Screening estimate, not a drop test. The hit is a steady push; impact is not modelled. Peak stress ${sig(vm)} MPa${Y ? ` against ${sig(Y)} MPa ${((setup.bodies[0] || {}).material.props.yield_strength) ? 'yield' : 'strength'}` : ''}${sf !== null ? `, lowest safety factor ${sig(Math.min(sf, 99.9), 2)}${sf >= 99 ? ' or more' : ''}` : ''}.${peak}${flat} Compare designs; not a sign-off.`;
+  return { level, headline: text, text, tip, notes, assumed: null };
 }
 
 /** The one sentence for a result. `id` is the analysis id ('thermal-estimate', 'thermal-3d', 'airflow', 'structural') or the package id. */

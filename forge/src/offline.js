@@ -2,7 +2,7 @@
 // shows the state in three places that read from one source: an icon in the header menu (tap for the words), a row in Settings, and a
 // small non-blocking notice when an update is ready. Same-origin only; nothing is sent anywhere. Not registered inside the native
 // shells (the app is bundled there) nor on a page that is neither https nor localhost.
-import { describeOffline } from './offline-msg.js';
+import { describeOffline, describePersist, describeCheck } from './offline-msg.js';
 
 const SW_URL = 'sw.js';
 const ask = (worker, msg, ms = 4000) => new Promise((res) => {
@@ -17,8 +17,8 @@ const ask = (worker, msg, ms = 4000) => new Promise((res) => {
  * state = { phase, done, total, bytes, error, secure, update, persisted, usage, quota }
  */
 export function createOffline({ win = globalThis.window, native = null } = {}) {
-  const st = { phase: 'checking', done: 0, total: 0, bytes: 0, error: null, secure: true, update: false, persisted: null, usage: null, quota: null };
-  const subs = new Set(); let reg = null, refilling = false, started = false;
+  const st = { phase: 'checking', done: 0, total: 0, bytes: 0, error: null, secure: true, update: false, persisted: null, usage: null, quota: null, protocol: '', check: null };
+  const subs = new Set(); let reg = null, refilling = false, started = false, persistAsked = false;
   const emit = () => { for (const f of subs) { try { f(st); } catch (_) { /* a view must not break the state */ } } };
   const nav = win && win.navigator;
 
@@ -35,7 +35,20 @@ export function createOffline({ win = globalThis.window, native = null } = {}) {
     else if (reg.active && refilling) st.phase = 'saving';
     else if (reg.active && s) st.phase = 'incomplete';
     else if (!st.error && !(reg.installing || reg.waiting)) st.phase = 'checking';
-    await storage(); emit();
+    if (st.phase === 'ready') askPersist();
+    await storage(); emit(); return !!s;
+  }
+  /** Ask the browser to keep the stored files, once, only after the whole cache is complete. */
+  function askPersist() {
+    if (persistAsked) return; persistAsked = true;
+    try { if (nav.storage && nav.storage.persist) nav.storage.persist().then((ok) => { st.persisted = !!ok; emit(); }, () => {}); } catch (_) { /* optional */ }
+  }
+  /** "Check offline now": ask the worker to look at every file of the manifest in the cache, and say what it found. No downloading. */
+  async function checkNow() {
+    if (!reg) { st.check = { ok: false, total: st.total, done: st.done, at: Date.now() }; emit(); return st.check; }
+    const prev = st.phase; st.phase = 'checking'; emit();
+    const got = await refresh(); if (st.phase === 'checking') st.phase = prev;
+    st.check = { ok: got && st.phase === 'ready', total: st.total, done: st.done, at: Date.now(), silent: !got }; emit(); return st.check;
   }
   function track(w) {
     if (!w) return;
@@ -54,9 +67,8 @@ export function createOffline({ win = globalThis.window, native = null } = {}) {
   async function start() {
     if (started) return st; started = true;
     if (native) { st.phase = 'native'; emit(); return st; }
-    st.secure = !!(win && win.isSecureContext);
+    st.secure = !!(win && win.isSecureContext); st.protocol = (win && win.location && win.location.protocol) || '';
     if (!win || !st.secure || !nav || !('serviceWorker' in nav) || !('caches' in win)) { st.phase = 'unsupported'; emit(); return st; }
-    try { if (nav.storage && nav.storage.persist) nav.storage.persist().then((ok) => { st.persisted = !!ok; emit(); }, () => {}); } catch (_) { /* optional */ }
     nav.serviceWorker.addEventListener('message', onMessage);
     try {
       reg = await nav.serviceWorker.register(SW_URL, { updateViaCache: 'none' });
@@ -79,7 +91,7 @@ export function createOffline({ win = globalThis.window, native = null } = {}) {
     w.addEventListener('statechange', () => { if (w.state === 'activated') win.location.reload(); });
     w.postMessage({ type: 'skip' });
   }
-  return { state: st, subscribe: (f) => { subs.add(f); return () => subs.delete(f); }, start, saveAgain, applyUpdate, refresh };
+  return { state: st, subscribe: (f) => { subs.add(f); return () => subs.delete(f); }, start, saveAgain, applyUpdate, refresh, checkNow };
 }
 
 /**
@@ -94,32 +106,45 @@ export function mountOffline(env) {
   const toast = h('div', { id: 'offtoast', class: 'glass', role: 'status', hidden: true });
   document.body.append(pop, toast);
   let toastShown = false;
-  const mbOf = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB');
+  const mbOf = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB');
   const extra = (s) => {
     const bits = [];
     if (s.usage != null && s.quota) bits.push(`Storage in use by this site: ${mbOf(s.usage)} of ${mbOf(s.quota)} available.`);
-    if (s.persisted === true) bits.push('Marked to be kept: the browser will not clear it when space runs low.');
-    else if (s.persisted === false && (s.phase === 'ready' || s.phase === 'incomplete')) bits.push('The browser may clear it when space runs low; Save again puts it back.');
+    const pw = describePersist(s); if (pw) bits.push(pw);
+    const ck = describeCheck(s.check); if (ck && (s.phase === 'ready' || s.phase === 'incomplete' || s.check.silent)) bits.push(ck);
     return bits;
   };
-  const saveBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'save', onclick: (e) => { e.stopPropagation(); blip(740); off.saveAgain(); } }, 'Save again');
+  const saveBtn = (cls, s) => h('button', { type: 'button', class: cls, 'data-act': 'save', onclick: (e) => { e.stopPropagation(); blip(740); off.saveAgain(); } }, s && s.phase === 'ready' ? 'Save again' : 'Try again');
+  const checkBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'check', onclick: (e) => { e.stopPropagation(); blip(620); off.checkNow(); } }, 'Check offline');
   const updBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'update', onclick: (e) => { e.stopPropagation(); off.applyUpdate(); } }, 'Update ready, reload');
   const bar = (s) => (s.phase === 'saving' && s.total ? h('div', { class: 'offbar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': s.total, 'aria-valuenow': s.done }, h('i', { style: `width:${Math.round(100 * s.done / s.total)}%` })) : null);
 
+  // First run on this device: one note that says the first visit must be online and what "ready" means. Shown once; "OK" keeps it away.
+  let seen = false; try { seen = localStorage.getItem('alloy.offline.seen') === '1'; } catch (_) {}
+  let frTimer = 0;
+  const frDone = () => { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} toast.hidden = true; toast.dataset.mode = ''; };
+  addEventListener('pointerdown', (e) => { if (toast.dataset.mode === 'first' && !toast.hidden && !toast.contains(e.target)) frDone(); }, true); // the note is said once; the first tap elsewhere is the person getting on with it
+  function firstRun(s, d) {
+    if (seen || s.update || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
+    const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
+    toast.replaceChildren(h('span', {}, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK'));
+    toast.dataset.mode = 'first'; toast.hidden = false;
+    clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000);
+  }
   function render(s) {
     const d = describeOffline(s);
     document.body.dataset.offline = s.phase;
     if (btn) {
       setIcon(btn, d.icon, 18); btn.dataset.st = d.tone; btn.classList.toggle('upd', !!s.update);
       setTip(btn, d.line + (s.update ? '. Update ready.' : ''));
-      const lb = btn.querySelector('.lb'); if (lb) lb.textContent = s.phase === 'ready' || s.phase === 'native' ? 'Offline: ready' : s.phase === 'saving' ? 'Offline: saving' : 'Offline';
+      const lb = btn.querySelector('.lb'); if (lb) lb.textContent = s.phase === 'ready' || s.phase === 'native' ? 'Offline: ready' : s.phase === 'saving' ? 'Offline: not ready' : 'Offline';
     }
     const body = (kids) => kids.filter(Boolean);
     pop.replaceChildren(...body([
       h('div', { class: 'mh' }, 'Works offline'),
       h('div', { class: 'offline-line' }, d.line), bar(s),
       h('div', { class: 'offline-detail' }, d.detail, ...extra(s).map((t) => h('div', {}, t))),
-      s.update ? updBtn('mi') : null, d.save ? saveBtn('mi') : null,
+      s.update ? updBtn('mi') : null, d.check ? checkBtn('mi') : null, d.save ? saveBtn('mi', s) : null,
     ]));
     if (row) {
       const [ib, it] = tip ? tip('Everything is stored on this device: the 3D kernel, the STEP reader and all analyses. Nothing is sent anywhere and no account is needed.') : [null, null];
@@ -127,14 +152,16 @@ export function mountOffline(env) {
         h('span', { class: 'l' }, 'Offline use', ib), it,
         h('div', { class: 'offline-line', 'data-offline-line': s.phase }, d.line), bar(s),
         h('div', { class: 'offline-detail' }, d.detail, ...extra(s).map((t) => h('div', {}, t))),
-        h('div', { class: 'offline-acts' }, s.update ? updBtn('chip') : null, d.save ? saveBtn('chip') : null),
+        h('div', { class: 'offline-acts' }, s.update ? updBtn('chip') : null, d.check ? checkBtn('chip') : null, d.save ? saveBtn('chip', s) : null),
       ]));
     }
+    firstRun(s, d);
     if (s.update && !toastShown) {
       toastShown = true;
       toast.replaceChildren(h('span', {}, 'A new version of Forge is saved on this device.'), updBtn('chip'), h('button', { type: 'button', class: 'chip', onclick: () => { toast.hidden = true; } }, 'Later'));
       toast.hidden = false;
-    } else if (!s.update) toast.hidden = true;
+      toast.dataset.mode = 'update';
+    } else if (!s.update && toast.dataset.mode !== 'first') toast.hidden = true;
   }
   off.subscribe(render); render(off.state);
   if (btn) btn.addEventListener('click', (e) => { // on a phone the button sits in the "..." menu: close that and point at the "..." button

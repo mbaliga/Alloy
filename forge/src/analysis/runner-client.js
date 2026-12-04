@@ -10,7 +10,7 @@ export function createRunnerClient({ getRunner, fetchFn }) {
     if (!r || !r.url) { const e = new Error('No Alloy Runner is set (Settings > Extensions > Alloy Runner).'); e.code = 'E_UNAVAILABLE'; throw e; }
     let res;
     try { res = await f(r.url.replace(/\/+$/, '') + path, { method, headers: r.token ? { Authorization: 'Bearer ' + r.token } : {}, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer' }); }
-    catch (e) { const x = new Error(`Cannot reach the runner (${String(e.message || e).slice(0, 120)}): check the address, that it is running and that its CORS origins include this page.`); x.code = 'E_NETWORK'; throw x; }
+    catch (e) { const x = new Error(`Cannot reach the runner (${String(e.message || e).slice(0, 120)}). Check the address, that it runs, and its CORS origins.`); x.code = 'E_NETWORK'; throw x; }
     const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch (_) { /* not JSON */ }
     if (!res.ok) { const x = new Error(json && json.error ? `${json.error.message} (${json.error.code})` : `HTTP ${res.status}`); x.code = (json && json.error && json.error.code) || 'E_HTTP'; x.status = res.status; throw x; }
     return json;

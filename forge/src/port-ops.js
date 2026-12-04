@@ -34,7 +34,7 @@ export function setPort(P, op) {
   if (!f) throw new Error('there is no enclosure yet: design one first');
   const { wall, clearance } = wallClr(f);
   const bare = JSON.parse(JSON.stringify(P.pcb)); delete bare.portOverrides;
-  if (!portCutouts(bare, wall, clearance).names.includes(comp.name)) throw new Error(`"${comp.name}" has no opening: it does not reach an edge of the board, so the case has nothing to open there`);
+  if (!portCutouts(bare, wall, clearance).names.includes(comp.name)) throw new Error(`"${comp.name}" has no opening: it does not reach the board edge`);
   const before = JSON.stringify(P.pcb.cutouts || []);
   const all = { ...(P.pcb.portOverrides || {}) }; let o = op.reset ? {} : { ...(all[comp.name] || {}) };
   if (op.pad != null) { const n = Number(op.pad); if (!Number.isFinite(n) || n < 0 || n > PORT_PAD_MAX) throw new Error(`pad must be between 0 and ${PORT_PAD_MAX} mm`); o.pad = rnd(n); }

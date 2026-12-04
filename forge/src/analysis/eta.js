@@ -6,8 +6,8 @@
 const BASE = {
   'thermal-estimate': { any: 4 },
   'thermal-3d': { draft: 12, normal: 24, fine: 90 },
-  airflow: { auto: 20, draft: 30, normal: 45, fine: 240 },
-  structural: { draft: 50, normal: 460, fine: 1500 },
+  airflow: { auto: 40, draft: 30, normal: 45, fine: 240 },
+  structural: { draft: 12, normal: 460, fine: 1500 },
 };
 const GPU_FACTOR = { 'thermal-3d': 0.3, airflow: 1, structural: 0.1 };
 
@@ -27,7 +27,7 @@ export function etaText(seconds, measured) {
   if (!Number.isFinite(seconds)) return '';
   const s = seconds < 10 ? Math.max(2, Math.round(seconds)) : seconds < 90 ? Math.round(seconds / 5) * 5 : null;
   const t = s !== null ? `${s} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
-  return measured ? `about ${t} (what it took here last time)` : `about ${t} on this device`;
+  return measured ? `~${t}` : `~${t} est.`; // measured on this device last time, or a guess from CPU timings
 }
 
 const STORE = 'alloy.eta';
@@ -37,4 +37,15 @@ export function loadHistory(storage = (typeof localStorage !== 'undefined' ? loc
 export function remember(key, seconds, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
   if (!storage || !key || !(seconds > 0)) return;
   try { const h = loadHistory(storage); h[key] = +seconds.toFixed(1); storage.setItem(STORE, JSON.stringify(h)); } catch (_) { /* private window: no memory, the guess is used */ }
+}
+
+/** "about 12 s left", from the fraction done and the time spent; the guess before the run until there is enough to go on. */
+export function remainingText({ progress = 0, elapsed = 0, guess = null }) {
+  let left = null;
+  if (progress >= 0.12 && elapsed > 1.5) left = elapsed * (1 - progress) / progress;
+  else if (Number.isFinite(guess)) left = Math.max(0, guess - elapsed);
+  if (left === null || !Number.isFinite(left)) return 'working…';
+  if (left < 3) return 'almost done';
+  const t = left < 90 ? `${Math.round(left / 5) * 5 || 5} s` : left < 5400 ? `${Math.round(left / 60)} min` : `${(left / 3600).toFixed(1)} h`;
+  return `~${t} left`;
 }

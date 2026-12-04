@@ -11,7 +11,7 @@ export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 *
 
 export const VALIDITY_TEXT = {
   validated: 'Validated: agrees with reference cases within the stated tolerance (analysis-validation/).',
-  estimate: 'Estimate: a simplified model; use it to compare designs and catch gross errors, not as a sign-off.',
+  estimate: 'Estimate: a simplified model for comparing designs, not a sign-off.',
   experimental: 'Experimental: not validated. Shown for exploration; it never decides a pass or fail.',
 };
 
@@ -46,6 +46,7 @@ export function validateResult(r, meshes = {}) {
   if (!Array.isArray(r.warnings) || r.warnings.length > LIMITS.warnings || r.warnings.some((w) => typeof w !== 'string')) bad('warnings must be an array of strings');
   if (!Array.isArray(r.fields) || r.fields.length > LIMITS.fields) bad(`fields must be an array of at most ${LIMITS.fields}`);
   if (r.invalid !== undefined && typeof r.invalid !== 'string') bad('invalid must be a string');
+  if (r.fix !== undefined && !(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.label && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings))) bad('fix must be { label, settings }: one tap that changes this analysis\'s settings');
   if (r.na !== undefined && !(Array.isArray(r.na) && r.na.every((x) => typeof x === 'string'))) bad('na must be a list of check ids');
   if (r.flags !== undefined) {
     if (!Array.isArray(r.flags) || r.flags.length > LIMITS.flags) bad(`flags must be an array of at most ${LIMITS.flags} risk flags`);
@@ -91,6 +92,7 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
     warnings: [...warnings, ...(Array.isArray(r.warnings) ? r.warnings : [])],
     ...(Array.isArray(r.flags) ? { flags: r.flags } : {}), ...(Array.isArray(r.series) ? { series: r.series } : {}),
     ...(typeof r.invalid === 'string' && r.invalid ? { invalid: r.invalid.slice(0, 400) } : {}), // the numbers must not be read as an answer (no heat, a grid that cannot see the vents): shown first, checks do not pass on it
+    ...(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings) ? { fix: { label: r.fix.label.slice(0, 60), settings: r.fix.settings, ...(Number.isFinite(r.fix.seconds) ? { seconds: r.fix.seconds } : {}) } } : {}), // one tap that makes an invalid result valid: settings to apply to this analysis, then run again
     ...(Array.isArray(r.na) ? { na: r.na.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // ids of checks that do not apply to this run (a passive case has no forced-flow criteria)
     validity: VALIDITY.includes(r.validity) ? r.validity : 'experimental',
   };

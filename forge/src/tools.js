@@ -1,0 +1,284 @@
+// The three creation tools of the dock, each its own button, menu and shortcut:
+//   Feature  (plus)   things you add ONTO a surface: hole, rect hole, slot, counterbore, countersink, boss, rib, vent row, label recess.
+//   Draw     (shapes) new bodies: box, cylinder, cone, sphere, slot solid, shell box, sketch, organic shapes.
+//   Modify   (wrench) operations on the selection: extrude, revolve, sweep, loft, fillet, hollow, offset, mirror, pattern, combine, align, move, rotate, scale.
+// Feature and Draw are placement tools: the cursor becomes a plus, the face under it tints, a translucent ghost of what would be added follows
+// the pointer, a click places one typed add_feature op (undoable). Hovering never touches the project. Esc cancels, Shift-click keeps placing.
+// On touch the first tap shows the ghost, a second tap on it (or Place) commits. Modify opens a menu of what applies to the selection.
+import { iconSvg } from './icons.js';
+import { closePops, placePop } from './chrome.js';
+import { TYPES, extTypes } from './model.js';
+import { ORGANIC_ADD } from './organic-ui.js';
+import { enabledIn } from './ext/registry.js';
+
+const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
+const AXI = { x: 0, y: 1, z: 2 };
+const r2 = (v) => +(+v).toFixed(2);
+const S2 = (v) => String(r2(v));
+const num = (v, d = 0) => { const x = parseFloat(v); return Number.isFinite(x) ? x : d; };
+export const axisOf = (n) => { const a = n.map(Math.abs), i = a.indexOf(Math.max(...a)); return (n[i] >= 0 ? '+' : '-') + 'xyz'[i]; };
+const flip = (d) => (d[0] === '+' ? '-' : '+') + d[1];
+const sgn = (d) => (d[0] === '+' ? 1 : -1);
+
+/** The kernel's X, Y, Z degrees rotation applied to a vector (X first, then Y, then Z, about the world axes). */
+export function rotVec(v, e) {
+  const D = Math.PI / 180; let [x, y, z] = v;
+  { const c = Math.cos(e[0] * D), s = Math.sin(e[0] * D); [y, z] = [y * c - z * s, y * s + z * c]; }
+  { const c = Math.cos(e[1] * D), s = Math.sin(e[1] * D); [x, z] = [x * c + z * s, -x * s + z * c]; }
+  { const c = Math.cos(e[2] * D), s = Math.sin(e[2] * D); [x, y] = [x * c - y * s, x * s + y * c]; }
+  return [x, y, z];
+}
+
+/** The inverse of rotVec: a world vector in the frame of a feature turned by e. */
+export function rotInv(v, e) { return rotVec(rotVec(rotVec(v, [0, 0, -e[2]]), [0, -e[1], 0]), [-e[0], 0, 0]); }
+
+// ── what each tool offers. make(hit) returns the feature a click would add, hit = { point, axis ('+z'...), body }.
+const at = (hit, along, k = 1) => { const p = [...hit.point], i = AXI[hit.axis[1]]; p[i] += sgn(hit.axis) * along * k; return p; };
+const tang = (axis) => { const o = [0, 1, 2].filter((i) => i !== AXI[axis[1]]); return { ai: AXI[axis[1]], li: o[0], ri: o[1], s: sgn(axis) }; };
+const into = (hit, f) => ({ pos: hit.point.map(S2), dir: flip(hit.axis), body: hit.body, op: 'cut', ...f });
+const BOXMAKE = (hit, name, size, along, op, extra = {}) => { // an axis-aligned box standing on / sunk into the face; along = the distance of its centre from the face along the normal
+  const { ai, s } = tang(hit.axis), c = [...hit.point]; c[ai] += s * along;
+  return { type: 'box', name, body: hit.body, op, size: size.map(S2), anchor: 'center', pos: c.map(S2), ...extra };
+};
+export const FEATURE_ITEMS = [
+  { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: '0' }) }) },
+  { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: '0' }) }) },
+  { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: '0' }) }) },
+  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: '0', cboreD: '6.5', cboreDepth: '3' }) }) },
+  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: '0', cskD: '6.5' }) }) },
+  { id: 'standoff', label: 'Boss', icon: 'cone', tip: 'Cylindrical boss standing on the face, with a pilot hole.', make: (h) => ({ type: 'standoff', name: 'Boss', body: h.body, op: 'add', d: '6', h: '4.4', holeD: '2.5', holeDepth: '4', dir: h.axis, pos: at(h, 0.4, -1).map(S2) }) },
+  { id: 'rib', label: 'Rib', icon: 'rib', tip: 'A thin wall standing on the face.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 4.4; sz[li] = 16; sz[ri] = 1.6; return BOXMAKE(h, 'Rib', sz, 1.8, 'add'); } },
+  { id: 'vents', label: 'Vent row', icon: 'vents', tip: 'A row of slots cut through the face.', make: (h) => {
+    const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), p = at(h, 1, -1);
+    return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: '4', anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
+  } },
+  { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 1; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, -0.1, 'cut'); } },
+];
+const DRAW_BASE = (type, name, icon, tip, fields, half) => ({ id: type + (name === 'Cone' ? ':cone' : ''), label: name, icon, tip, drawType: type,
+  make: (h) => { // sits on the face (or the ground): the centre is half the size away along the normal
+    const i = AXI[h.axis[1]], c = [...h.point]; c[i] += sgn(h.axis) * half(fields)[i];
+    return { type, name, body: h.body, op: 'add', ...fields, anchor: 'center', pos: c.map(S2) };
+  } });
+export const DRAW_ITEMS = [
+  DRAW_BASE('box', 'Box', 'cuboid', 'A rectangular block.', { size: ['20', '20', '20'] }, (f) => f.size.map((v) => num(v) / 2)),
+  DRAW_BASE('cylinder', 'Cylinder', 'cylinder', 'A cylinder along Z.', { d: '16', h: '20' }, (f) => [num(f.d) / 2, num(f.d) / 2, num(f.h) / 2]),
+  DRAW_BASE('cylinder', 'Cone', 'cone', 'A cylinder that tapers to a small top.', { d: '20', d2: '2', h: '20' }, (f) => [num(f.d) / 2, num(f.d) / 2, num(f.h) / 2]),
+  DRAW_BASE('sphere', 'Sphere', 'sphere', 'A sphere.', { d: '20' }, (f) => [num(f.d) / 2, num(f.d) / 2, num(f.d) / 2]),
+  DRAW_BASE('slot', 'Slot solid', 'rectangle-horizontal', 'A stadium-shaped solid, long axis along X.', { length: '24', width: '8', h: '10' }, (f) => [num(f.length) / 2, num(f.width) / 2, num(f.h) / 2]),
+  DRAW_BASE('shell_box', 'Shell box', 'package', 'A hollow rounded box, one enclosure half.', { size: ['60', '40', '20'] }, (f) => [0, 0, 0]),
+  { id: 'sketch', label: 'Sketch', icon: 'pencil', tip: 'A 2D rectangle on the plane at that height. Extrude it from Modify.', drawType: 'sketch',
+    make: (h) => ({ type: 'sketch', name: 'Sketch', plane: 'xy', offset: S2(h.point[2]), cx: S2(h.point[0]), cy: S2(h.point[1]), shape: 'rect', w: '20', h: '10' }) },
+];
+
+/** Which Modify operations exist and what they need. need(ctx) returns '' when applicable, else the reason. */
+const needBody = (c) => (c.body ? '' : 'Select a body first');
+const needTwo = (c) => (c.bodies.length >= 2 ? '' : 'Needs two bodies');
+const needSketch = (c) => (c.closed.length ? '' : 'Needs a sketch: add one in Draw');
+export const MODIFY_ITEMS = [
+  { id: 'extrude', label: 'Extrude', icon: 'extrude', tip: 'Push a sketch into a solid, or cut with it.', need: needSketch },
+  { id: 'revolve', label: 'Revolve', icon: 'repeat', tip: 'Spin a sketch round an axis.', need: needSketch },
+  { id: 'sweep', label: 'Sweep', icon: 'spline', tip: 'Drag a sketch along an open path sketch.', need: (c) => (c.closed.length && c.open.length ? '' : 'Needs a profile and an open path sketch') },
+  { id: 'loft', label: 'Loft', icon: 'layers-2', tip: 'Blend between two or more sketches.', need: (c) => (c.closed.length >= 2 ? '' : 'Needs two sketches') },
+  { id: 'fillet', label: 'Fillet / chamfer', icon: 'fillet', tip: 'Round or bevel edges (B-rep kernel).', need: needBody },
+  { id: 'hollow', label: 'Hollow', icon: 'package', tip: 'Shell a body to a wall thickness. B-rep kernel.', need: needBody },
+  { id: 'offset_body', label: 'Offset', icon: 'maximize', tip: 'Grow or shrink a body by a distance. B-rep kernel.', need: needBody },
+  { id: 'mirror_body', label: 'Mirror', icon: 'arrow-right-left', tip: 'A mirrored copy across a plane.', need: needBody },
+  { id: 'pattern_body', label: 'Pattern', icon: 'copy', tip: 'Repeat a body in a line, a grid or round an axis.', need: needBody },
+  { id: 'combine', label: 'Combine', icon: 'blocks', tip: 'Union, cut or intersect two bodies.', need: needTwo },
+  { id: 'align', label: 'Align', icon: 'magnet', tip: 'Snap a body to another along an axis.', need: needTwo },
+  { id: 'move', label: 'Move', icon: 'move', tip: 'Drag the selection with the gizmo.', need: (c) => (c.any ? '' : 'Select something first'), act: (e) => e.setGizmo('translate') },
+  { id: 'rotate', label: 'Rotate', icon: 'rotate-3d', tip: 'Turn the selection with the gizmo.', need: (c) => (c.any ? '' : 'Select something first'), act: (e) => e.setGizmo('rotate') },
+  { id: 'scale', label: 'Scale', icon: 'scaling', tip: 'Scale a body. Set the factor in the Inspector.', need: needBody, type: 'transform', over: { mode: 'scale', name: 'Scale', factor: ['1.2', '1.2', '1.2'] } },
+  { id: 'split', label: 'Split', icon: 'slice', tip: 'Cut a body in two along a plane.', need: needBody },
+  { id: 'org:warp', label: 'Warp', icon: 'tornado', tip: 'Twist, bend or taper a body.', need: needBody },
+];
+
+const CURSOR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M14 4V24M4 14H24" stroke="#0b1a14" stroke-width="6" stroke-linecap="round"/><path d="M14 4V24M4 14H24" stroke="#8ff0c4" stroke-width="2.6" stroke-linecap="round"/></svg>';
+export const PLUS_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}") 14 14, crosshair`;
+
+/** Preview parts of a feature draft, in the frame the kernel builds it in. Returns { at, euler, spin, parts }. Never used for geometry, only for the ghost. */
+export function ghostOf(f) {
+  const p = (f.pos || ['0', '0', '0']).map((v) => num(v)), EXT = 8;
+  const dirb = TYPES[f.type] && TYPES[f.type].dirBased, euler = dirb ? DIR_ROT[f.dir || '+z'] : (f.rot || [0, 0, 0]).map((v) => num(v));
+  const dep = num(f.depth) > 0 ? num(f.depth) : EXT, parts = [];
+  switch (f.type) {
+    case 'hole': parts.push({ shape: 'cyl', d: num(f.d, 3), z0: 0, z1: dep }); if (num(f.cboreD) > num(f.d)) parts.push({ shape: 'cyl', d: num(f.cboreD), z0: 0, z1: num(f.cboreDepth, 2) }); if (num(f.cskD) > num(f.d)) parts.push({ shape: 'cyl', d: num(f.d, 3), d2: num(f.cskD), z0: 0, z1: (num(f.cskD) - num(f.d)) / 2 }); break;
+    case 'rect_hole': parts.push({ shape: 'box', w: num(f.w, 6), h: num(f.h, 3), rr: num(f.rr), z0: 0, z1: dep }); break;
+    case 'slot_hole': parts.push({ shape: 'obround', L: num(f.length, 10), W: num(f.width, 3), z0: 0, z1: dep }); break;
+    case 'standoff': parts.push({ shape: 'cyl', d: num(f.d, 6), z0: 0, z1: num(f.h, 4) }); break;
+    case 'box': { const [x, y, z] = (f.size || []).map((v) => num(v, 10)); parts.push({ shape: 'box', w: x, h: y, z0: -z / 2, z1: z / 2 }); break; }
+    case 'cylinder': { const h = num(f.h, 10), z0 = f.anchor === 'center' ? -h / 2 : 0; parts.push({ shape: 'cyl', d: num(f.d, 10), d2: f.d2 === '' || f.d2 == null ? undefined : num(f.d2), z0, z1: z0 + h }); break; }
+    case 'sphere': parts.push({ shape: 'sphere', d: num(f.d, 10) }); break;
+    case 'slot': { const h = num(f.h, 10), z0 = f.anchor === 'center' ? -h / 2 : 0, step = (f.patD || []).map((v) => num(v)); const n = f.pat === 'linear' ? Math.max(1, num(f.patN, 1)) : 1;
+      for (let i = 0; i < n; i++) parts.push({ shape: 'obround', L: num(f.length, 12), W: num(f.width, 3), z0, z1: z0 + h, off: rotInv(step.map((v) => v * i), euler) }); break; }
+    case 'shell_box': { const [x, y, z] = (f.size || []).map((v) => num(v, 10)); parts.push({ shape: 'box', w: x, h: y, z0: 0, z1: z }); break; }
+    case 'sketch': parts.push({ shape: 'box', w: num(f.w, 20), h: num(f.h, 10), z0: -0.15, z1: 0.15 }); return { at: [num(f.cx), num(f.cy), num(f.offset)], euler: [0, 0, 0], spin: 0, parts };
+  }
+  return { at: p, euler, spin: num(f.spin), parts };
+}
+const ghostRadius = (g) => Math.max(2, ...g.parts.map((q) => Math.max(q.d || 0, q.w || 0, q.h && q.shape === 'box' ? q.h : 0, q.L || 0)) .map((v) => v / 2));
+
+export function mountTools(env) {
+  const { S, view, h, blip, say, $ } = env;
+  const btn = { feature: $('#t-feature'), draw: $('#t-draw'), modify: $('#t-modify') };
+  const pops = {};
+  let armed = null, ghost = null, ptr = null;
+  const bar = h('div', { id: 'toolbar', class: 'glass', role: 'status', hidden: true });
+  const why = h('div', { id: 'toolwhy', class: 'glass', role: 'status', hidden: true });
+  $('#bottom').insertBefore(bar, $('#barrow')); document.body.append(why);
+
+  const ic = (name, cls) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = iconSvg(name, 18); return e; };
+  const touch = () => env.noHover();
+  const bodiesNow = () => (S.result ? S.result.bodies.map((b) => b.name) : []);
+  const ctx = () => {
+    const sk = S.project.features.filter((f) => f.type === 'sketch'), open = sk.filter((s) => ['points', 'spline'].includes(s.shape) && s.closed === 'open'), closed = sk.filter((s) => !open.includes(s));
+    const f = S.sel && S.project.features.find((x) => x.id === S.sel), bodies = bodiesNow();
+    const body = S.selBody || (f && f.body && f.body !== '*' && bodies.includes(f.body) ? f.body : null);
+    return { body, bodies, open, closed, any: !!(body || f || S.asmSel) };
+  };
+  const items = (kind) => (kind === 'feature' ? FEATURE_ITEMS : kind === 'draw' ? DRAW_ITEMS : MODIFY_ITEMS);
+  const keyOf = (id) => ({ hole: 'tool-hole', rect_hole: 'tool-rect-hole', slot_hole: 'tool-slot', standoff: 'tool-boss', box: 'tool-box', sphere: 'tool-sphere' })[id];
+
+  // ── menus: rebuilt on every open, so disabled states and package types are current
+  const heading = (t) => h('div', { class: 'mh' }, t);
+  function row(kind, it, off) {
+    const d = h('div', { class: 'mdesc', hidden: true }, it.tip);
+    const b = h('button', { class: 'mi', type: 'button', role: 'menuitem', 'data-tool-item': it.id, 'data-tool': kind, disabled: !!off, title: off || it.tip, 'aria-label': off ? `${it.label}: ${off}` : it.label,
+      onclick: () => choose(kind, it) }, ic(it.icon || 'puzzle', 'mic'), h('span', { class: 'mtx' }, it.label), off ? h('span', { class: 'mwhy' }, off) : null);
+    const i = h('button', { class: 'mtip', type: 'button', 'aria-label': `About ${it.label}`, 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); d.hidden = !d.hidden; i.setAttribute('aria-expanded', String(!d.hidden)); } }, 'i');
+    return h('div', { class: 'mrow' + (off ? ' off' : '') }, b, i, d);
+  }
+  function build(kind) {
+    const pop = pops[kind] || (pops[kind] = h('div', { id: 'pop-' + kind, class: 'pop glass toolpop', role: 'menu', 'aria-label': { feature: 'Add a feature', draw: 'Draw a shape', modify: 'Modify' }[kind], hidden: true }));
+    pop.textContent = '';
+    if (kind === 'feature') {
+      pop.append(heading('Add to a surface'), ...FEATURE_ITEMS.map((it) => row(kind, it)));
+      const ext = Object.entries(extTypes()).filter(([, T]) => enabledIn(S.project, T.ext));
+      if (ext.length) pop.append(heading('Packages'), ...ext.map(([k, T]) => row(kind, { id: k, label: T.label, icon: 'puzzle', tip: T.desc || T.label, ext: true })));
+    } else if (kind === 'draw') {
+      pop.append(heading('Draw a shape'), ...DRAW_ITEMS.map((it) => row(kind, it)));
+      const org = ORGANIC_ADD.filter((e) => e.id !== 'org:warp');
+      pop.append(heading('Organic'), ...org.filter((e) => e.group === 'Organic').map((e) => row(kind, { id: e.id, label: e.label.replace(/^\S+\s/, ''), icon: e.chooser ? 'sparkles' : 'spline', tip: e.chooser ? 'Ready-made organic forms.' : (TYPES[e.type] || {}).desc || e.label, organic: true })));
+      pop.append(heading('Recipes'), ...org.filter((e) => e.group === 'Recipes').map((e) => row(kind, { id: e.id, label: e.label, icon: 'sparkles', tip: `${e.label}: a ready-made organic form.`, organic: true })));
+    } else {
+      const c = ctx();
+      pop.append(heading(c.body ? `Modify ${c.body}` : 'Modify the selection'), ...MODIFY_ITEMS.map((it) => row(kind, it, it.need(c))));
+    }
+    return pop;
+  }
+  function toggle(kind) {
+    if (armed) cancel();
+    const pop = build(kind), was = pop.hidden;
+    if (!was) { closePops(); return; }
+    closePops(pop); placePop(pop, btn[kind], 'above');
+    pop.style.maxHeight = Math.max(160, btn[kind].getBoundingClientRect().top - 16) + 'px'; // fits above the dock; long lists scroll
+    placePop(pop, btn[kind], 'above');
+    blip(740, 0.03);
+  }
+  function choose(kind, it) {
+    closePops();
+    if (kind === 'modify') { if (it.act) it.act(env); else env.addType(it.type || it.id, it.over); blip(900); return; }
+    if (it.organic) { env.addType(it.id); return; }
+    if (it.ext) { env.addType(it.id); return; }
+    arm(kind, it);
+  }
+
+  // ── placement
+  function arm(kind, it) {
+    cancel(true);
+    armed = { kind, it }; ghost = null;
+    view.setCursor(PLUS_CURSOR); document.body.classList.add('placing');
+    for (const [k, b] of Object.entries(btn)) b.setAttribute('aria-pressed', String(k === kind));
+    paintBar(); bar.hidden = false; blip(700);
+  }
+  function cancel(quiet) {
+    const was = !!armed; armed = null; ghost = null;
+    view.setGhost(null); view.setHighlight(null); view.setCursor(''); why.hidden = true; bar.hidden = true; document.body.classList.remove('placing');
+    for (const b of Object.values(btn)) b.setAttribute('aria-pressed', 'false');
+    if (was && !quiet) blip(420);
+    return was;
+  }
+  function paintBar() {
+    const it = armed.it, tch = touch();
+    bar.textContent = '';
+    bar.append(ic(it.icon, 'tb-i'), h('b', { class: 'tb-n' }, it.label),
+      h('span', { class: 'tb-h' }, tch ? (ghost ? 'Place, or tap it' : armed.kind === 'draw' ? 'Tap a spot' : 'Tap a surface') : (armed.kind === 'draw' ? 'Click a spot. Shift keeps placing. Esc cancels.' : 'Click a surface. Shift keeps placing. Esc cancels.')));
+    if (tch) bar.append(h('button', { class: 'chip', id: 'tool-place', type: 'button', disabled: !ghost, onclick: () => placeGhost(false) }, 'Place'));
+    bar.append(h('button', { class: 'chip', id: 'tool-cancel', type: 'button', onclick: () => { cancel(); } }, 'Cancel'));
+  }
+  const showWhy = (text, x, y) => { if (!text) { why.hidden = true; return; } why.textContent = text; why.hidden = false; why.style.left = Math.min(innerWidth - why.offsetWidth - 8, x + 16) + 'px'; why.style.top = Math.min(innerHeight - why.offsetHeight - 8, y + 18) + 'px'; };
+
+  /** What the pointer is over, for the armed tool: { ok, why, hit } */
+  function target(e, x, y) {
+    const draw = armed.kind === 'draw';
+    if (e && e.asm) return { ok: false, why: 'Reference part: not a solid you can edit' };
+    if (e && e.opening && !e.body) return { ok: false, why: 'A connector opening: aim at the wall' };
+    if (e && e.body) {
+      if (!draw) {
+        if (env.bodyLocked(S.project, e.body)) return { ok: false, why: `${e.body} is locked` };
+        if (S.project.bodies && S.project.bodies[e.body] && S.project.bodies[e.body].ghost) return { ok: false, why: `${e.body} is a reference body` };
+      }
+      const n = e.normal || [0, 0, 1];
+      return { ok: true, hit: { point: e.point, axis: axisOf(n), body: draw ? newBody(armed.it.label) : e.body, on: e.body } };
+    }
+    if (draw) { const g = view.groundAt(x, y); if (g) return { ok: true, hit: { point: g, axis: '+z', body: newBody(armed.it.label), on: null } }; return { ok: false, why: 'Aim at the ground or a surface' }; }
+    return { ok: false, why: '' }; // nothing under the pointer: no ghost, no message
+  }
+  function newBody(base) {
+    const used = new Set([...Object.keys(S.project.bodies || {}), ...S.project.features.map((f) => f.body), ...bodiesNow()]);
+    let n = base; for (let i = 2; used.has(n); i++) n = `${base} ${i}`; return n;
+  }
+  function hover(e, x, y) {
+    if (!armed) return false;
+    if (!e && !x && !y) { view.setGhost(null); view.setHighlight(null); ghost = null; showWhy('', 0, 0); return true; } // the pointer left the view
+    ptr = [x, y];
+    const t = target(e, x, y);
+    if (!t.ok) { view.setGhost(null); view.setHighlight(null); ghost = null; showWhy(t.why, x, y); return true; }
+    showWhy('', 0, 0); setGhostAt(t, e);
+    return true;
+  }
+  function setGhostAt(t, e) {
+    const draft = armed.it.make(t.hit), g = ghostOf(draft);
+    ghost = { draft, g, at: g.at, hit: t.hit };
+    view.setGhost({ ...g, tone: armed.kind === 'feature' && draft.op === 'cut' ? 'cut' : 'add' });
+    if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: 0x8ff0c4, opacity: 0.22 } : null); } else view.setHighlight(null);
+    const pl = $('#tool-place'); if (pl) pl.disabled = false;
+    if (touch()) paintBar();
+  }
+  function pick(e, extra) {
+    if (!armed) return false;
+    const x = extra && extra.x, y = extra && extra.y, t = target(e, x, y);
+    if (!t.ok) { if (t.why) showWhy(t.why, x || 0, y || 0); return true; }
+    if (touch()) {
+      const near = ghost && Math.hypot(...ghost.hit.point.map((v, i) => v - t.hit.point[i])) < ghostRadius(ghost.g) + 1;
+      if (!near) { setGhostAt(t, e); return true; }
+    } else setGhostAt(t, e);
+    placeGhost(!!(extra && extra.shift));
+    return true;
+  }
+  function placeGhost(keep) {
+    if (!armed || !ghost) return;
+    const { draft } = ghost, kind = armed.kind;
+    try {
+      const r = env.applyOps(S.project, [{ op: 'add_feature', feature: draft }], { actor: 'user' });
+      const nf = r.project.features[r.project.features.length - 1];
+      S.sel = nf.id; S.selBody = null; env.commit(r.project); blip(900); env.showSheet('insp');
+    } catch (err) { say(String(err.message || err)); return; }
+    view.setGhost(null); view.setHighlight(null); ghost = null;
+    if (keep) { paintBar(); return; }
+    cancel(true); void kind;
+  }
+
+  // ── buttons
+  for (const k of Object.keys(btn)) btn[k].addEventListener('click', (e) => { e.stopPropagation(); if (armed && armed.kind === k) { cancel(); return; } toggle(k); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && armed) { e.stopImmediatePropagation(); cancel(); } }, true);
+
+  const api = {
+    get armed() { return armed ? { kind: armed.kind, id: armed.it.id } : null; },
+    get ghost() { return ghost ? { draft: ghost.draft, at: ghost.at } : null; },
+    arm: (id) => { const it = FEATURE_ITEMS.find((x) => x.id === id), kind = it ? 'feature' : 'draw'; const t = it || DRAW_ITEMS.find((x) => x.id === id); if (t) arm(kind, t); return !!t; },
+    cancel: () => cancel(), hover, pick, place: (keep) => placeGhost(keep), openMenu: toggle, refresh: () => { for (const k of Object.keys(pops)) if (!pops[k].hidden) build(k); },
+    keyOf,
+  };
+  return api;
+}

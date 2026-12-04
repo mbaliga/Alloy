@@ -8,9 +8,13 @@
 //   S.dispose(r.id)
 import { makeScope } from '../expr.js';
 import { TYPES } from '../model.js';
+import { holeOcct } from '../hole-types.js'; // HOLES
+import { makeModify } from './modify.js'; // F8 modelling tools
+import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { orientOf, isIdentity, axisAngle } from '../assembly.js';
+import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -29,6 +33,7 @@ export function orientShape(shape, asset) {
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
   const builds = new Map();
+  const mod = makeModify(k);
   const sources = new Map(); // asset id -> { sig, shape }
   let nextId = 1;
 
@@ -43,7 +48,7 @@ export function createSession(k, { log = () => {} } = {}) {
   }
 
   /** Pick the solid of an imported compound that matches a part's bounding box (names do not survive the B-rep reader). */
-  function pickPart(compound, part) {
+  function pickPart(compound, part, tolMax = 0.5) {
     const sol = compound.solids || [compound];
     if (!part || !part.bbox) return compound;
     const c0 = [0, 1, 2].map((i) => (part.bbox.min[i] + part.bbox.max[i]) / 2), s0 = [0, 1, 2].map((i) => part.bbox.max[i] - part.bbox.min[i]);
@@ -53,7 +58,7 @@ export function createSession(k, { log = () => {} } = {}) {
       const d = [0, 1, 2].reduce((a, i) => a + Math.abs((b.min[i] + b.max[i]) / 2 - c0[i]) + Math.abs(b.max[i] - b.min[i] - s0[i]), 0);
       if (d < bd) { bd = d; best = s; }
     }
-    return bd < 0.5 ? best : null;
+    return bd < tolMax ? best : null;
   }
 
   // ── primitive features (a practical subset of the Manifold feature set, on exact B-rep)
@@ -87,6 +92,7 @@ export function createSession(k, { log = () => {} } = {}) {
         const cs = num(f.cskD || '0'); if (cs > d) s = s.fuse(k.cone('z', cs / 2 + EPS, d / 2, -EPS, (cs - d) / 2));
         return s;
       }
+      case 'rect_hole': case 'slot_hole': return holeOcct(f, { k, R, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
         let s = R.makeCylinder(d / 2, h, [0, 0, 0], [0, 0, 1]);
@@ -105,8 +111,8 @@ export function createSession(k, { log = () => {} } = {}) {
     throw new Error(`${f.type} is not available on the OCCT kernel yet (use the Manifold kernel for it)`);
   }
   const rotXYZ = (s, a) => { let q = s; if (a[0]) q = q.rotate(a[0], [0, 0, 0], [1, 0, 0]); if (a[1]) q = q.rotate(a[1], [0, 0, 0], [0, 1, 0]); if (a[2]) q = q.rotate(a[2], [0, 0, 0], [0, 0, 1]); return q; };
-  function placed(f, num, vec) {
-    let s = localSolid(f, num, vec);
+  function placed(f, num, vec, pre) {
+    let s = pre || localSolid(f, num, vec);
     const T = TYPES[f.type];
     if (T.dirBased) s = rotXYZ(s, DIR_ROT[f.dir || '+z']);
     else if (f.rot) { const r = vec(f.rot); if (r.some((v) => v)) s = rotXYZ(s, r); }
@@ -118,6 +124,11 @@ export function createSession(k, { log = () => {} } = {}) {
     if (f.pat === 'linear') {
       const n = Math.max(1, Math.round(num(f.patN))), d = vec(f.patD), out = [];
       for (const q of set) for (let i = 0; i < n; i++) out.push(i ? q.clone().translate(d[0] * i, d[1] * i, d[2] * i) : q);
+      set = out;
+    } else if (f.pat === 'grid') {
+      const n = Math.max(1, Math.round(num(f.patN))), n2 = Math.max(1, Math.round(num(f.patN2 || '1'))), d = vec(f.patD), d2 = vec(f.patD2 || ['0', '10', '0']), out = [];
+      if (n * n2 > 400) throw new Error('a grid holds 400 instances at most');
+      for (const q of set) for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) out.push(i || j ? q.clone().translate(d[0] * i + d2[0] * j, d[1] * i + d2[1] * j, d[2] * i + d2[2] * j) : q);
       set = out;
     } else if (f.pat === 'polar') {
       const n = Math.max(1, Math.round(num(f.patN))), ang = num(f.patAngle), c = vec(f.patCenter), out = [];
@@ -141,6 +152,35 @@ export function createSession(k, { log = () => {} } = {}) {
     };
   }
 
+  /** keep_from: the named solids of the original case, cut to the box, minus the parts' keep-outs and the connector openings, unioned into the body. */
+  function applyKeep(f, project, src, bodies, extra, num, warnings, status) {
+    const a = project.assets && project.assets[f.asset];
+    if (!a || !src[f.asset]) throw new Error(`asset "${f.asset}" is missing or could not be read as B-rep (re-import the file)`);
+    const idx = resolveParts(a, f.part), b = featureBox(f, num);
+    let region = null;
+    for (const i of idx) {
+      const solid = pickPart(src[f.asset], a.parts[i]) || pickPart(src[f.asset], a.parts[i], 3); // a curved solid's B-rep box can be a little looser than the preview mesh box
+      if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
+      let piece;
+      try { piece = orientShape(solid, a).intersect(k.box(b[0], b[1], b[2], b[3], b[4], b[5])); } catch (_) { continue; } // disjoint
+      if (!piece.solids.length) continue;
+      region = region ? region.fuse(piece) : piece;
+    }
+    if (!region || !region.solids.length) throw new Error(`the box holds no material of ${idx.map((i) => '"' + a.parts[i].name + '"').join(', ')}: move or grow it over the part you want to keep`);
+    const enc = extra.enclosure;
+    if (enc) { // cavities still subtract inside the region, only where a part sits (and a connector opening stays open)
+      for (const ko of Object.values(enc.gen.keepouts || {})) { if (!ko) continue; try { region = region.cut(ko.clone()); } catch (_) { /* disjoint */ } }
+      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { try { region = region.cut(k.box(...c.box)); } catch (_) { /* disjoint */ } }
+    }
+    if (!region.solids.length) throw new Error('nothing is left of the region after the parts\' keep-outs are subtracted');
+    const tn = f.body || KEEP_DEFAULT_BODY, cur = bodies.get(tn);
+    const merged = cur ? cur.fuse(region) : region;
+    if (cur && merged.solids.length > cur.solids.length) warnings.push(`${f.name}: the kept region does not touch the ${tn} body, so it is a separate piece; grow the box until it overlaps the wall by about 1 mm`);
+    bodies.set(tn, merged);
+    if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
+    status[f.id].kept_mm3 = r2(k.volume(region));
+  }
+
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
@@ -152,16 +192,19 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64) {
       try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${e.message || e}`); }
     }
+    const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
+    const keeps = []; // keep_from features run after everything else so no cut (vents, ports, later edits) removes a kept region
     for (const f of project.features) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
+      if (f.type === 'keep_from') { keeps.push(f); continue; }
       try {
         if (f.type === 'enclosure') {
           const pcb = project.pcb || {};
           const enc = encParams(project, f, num);
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
-          for (const kp of pcb.keep || []) if (src[kp.source]) sourcesById[kp.source] = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]);
+          for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
           const gen = generateEnclosure(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
           if (gen.cap && f.capBody) bodies.set(f.capBody, gen.cap);
@@ -189,7 +232,8 @@ export function createSession(k, { log = () => {} } = {}) {
           if (f.other) bodies.set(f.other, keepA ? below : above);
           continue;
         }
-        const m = placed(f, num, vec);
+        if (isModelling(f.type) && mod.step(f, mctx)) continue;
+        const m = placed(f, num, vec, PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); continue; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
         for (const t of targets) {
@@ -199,6 +243,9 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
       } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
+    }
+    for (const f of keeps) {
+      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
     }
     const out = { id, kernel: 'occt', bodies: [], refs: [], status, params: sc.values(), warnings, fatal };
     const rec = { project, status, bodies: new Map(), refs: new Map(), extra };

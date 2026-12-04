@@ -19,6 +19,7 @@ const url = `http://localhost:${srv.address().port}/`;
 const MASS = 'xyz.mdhv.sample-mass';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox'] });
+{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} }); return c; }; } // the Analyze pane keeps its settings behind a disclosure (closed for a new visitor): these tests drive the settings, so they open it first, as a person would
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -65,7 +66,8 @@ assert.ok(await page.evaluate(() => Object.keys(window.__af.S.project).includes(
 // the first field is drawn as soon as a run finishes
 await page.waitForSelector('#legend:not([hidden])');
 assert.match(await page.textContent('#legend'), /mm/);
-await page.click('#vp', { position: { x: 640, y: 400 } });
+// the Analysis page widens the left panel over the middle of the view, so probe the surface to the right of it
+await page.click('#vp', { position: { x: 880, y: 470 } });
 
 // voxel field from the experimental analysis: slice slider, voxel size and grid limit stated; experimental marked
 await page.selectOption('#p-analyze select[aria-label="Analysis"]', `${MASS}/section-density`);
@@ -97,7 +99,7 @@ assert.ok(await page.$('#an-result .errbox.warn[data-warning]'), 'assumptions ar
 await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /°C/);
 
 // own material
-await page.click('summary:has-text("add your own material")');
+await page.click('summary:has-text("+ Material")');
 await page.fill('#mat-name', 'My resin'); await page.fill('input[data-prop="rho"]', '1180'); await page.fill('input[data-prop="k"]', '0.2');
 await page.click('#mat-add'); await page.waitForSelector('[data-material="my-resin"]');
 
@@ -108,7 +110,7 @@ await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('#p-layers
 await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-mass.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok');
 await pp.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await pp.click('#extclose');
-await pp.click('#n-more'); await pp.click('#n-an'); await pp.waitForSelector('#an-run');
+await pp.click('#t-an'); await pp.waitForSelector('#an-run');
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways page scroll');
 assert.equal(await pp.evaluate(() => { const l = document.querySelector('#left'); return l.scrollWidth <= l.clientWidth + 1; }), true, 'no sideways scroll in the sheet');
 const small = await pp.evaluate(() => [...document.querySelectorAll('#p-analyze button:not(.i), #p-analyze select')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 36).map((e) => e.outerHTML.slice(0, 90)));

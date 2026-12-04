@@ -8,7 +8,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { execSync } from 'node:child_process';
 import { listFiles, buildManifest, swSource, writeServiceWorker, SW_NAME } from './tools/offline-manifest.mjs';
-import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline } from './src/offline-msg.js';
+import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from './src/offline-msg.js';
 import { createOffline } from './src/offline.js';
 import { createOcctClient } from './src/occt/client.js';
 
@@ -134,12 +134,23 @@ test('plain words: a prompt never reads as a success when the kernel could not b
   assert.match(kernelNote({ result: { fatal: 'bad wall' } }), /bad wall/);
 });
 test('plain words: the offline status lines', () => {
-  assert.equal(describeOffline({ phase: 'ready', bytes: 33.4 * 1048576 }).line, 'Works offline: ready (33 MB)');
-  assert.equal(describeOffline({ phase: 'saving', done: 12, total: 41 }).line, 'Saving for offline use: 12 of 41 files');
-  assert.match(describeOffline({ phase: 'unsupported', secure: true }).line, /not available in this browser/);
-  assert.match(describeOffline({ phase: 'unsupported', secure: false }).detail, /https/);
+  assert.equal(describeOffline({ phase: 'ready', done: 24, total: 24, bytes: 33.85e6 }).line, 'Ready offline: 24 files, 34 MB');
+  const saving = describeOffline({ phase: 'saving', done: 12, total: 41 }); assert.equal(saving.line, 'Not ready yet: stay online until this finishes'); assert.match(saving.detail, /12 of 41 files/); assert.match(saving.detail, /first visit has to be online/i);
+  assert.match(describeOffline({ phase: 'ready', done: 1, total: 1, bytes: 1e6 }).detail, /Safari after about 7 days/); assert.equal(describeOffline({ phase: 'ready', done: 1, total: 1, bytes: 1e6 }).check, true);
+  assert.match(describeOffline({ phase: 'unsupported', secure: true }).line, /not available here/);
+  assert.match(describeOffline({ phase: 'unsupported', secure: false }).detail, /plain http.*https.*localhost/);
+  assert.match(describeOffline({ phase: 'unsupported', secure: false, protocol: 'file:' }).detail, /opened from a file/i);
   assert.match(describeOffline({ phase: 'error', error: 'quota', bytes: 33e6 }).detail, /Free some space/); assert.equal(describeOffline({ phase: 'incomplete', done: 3, total: 9 }).save, true);
+  assert.match(describeOffline({ phase: 'error', error: 'network' }).line, /^Not ready yet/); assert.match(describeOffline({ phase: 'error', error: 'network' }).detail, /Try again/);
   assert.equal(describeOffline({ phase: 'native' }).save, false);
+});
+test('plain words: what the storage promise and the check mean', () => {
+  assert.match(describePersist({ persisted: true }), /agreed not to clear it/);
+  assert.match(describePersist({ persisted: false, phase: 'ready' }), /may clear it.*Safari after about 7 days/);
+  assert.equal(describePersist({ persisted: null, phase: 'ready' }), null); assert.equal(describePersist({ persisted: false, phase: 'saving' }), null);
+  assert.match(describeCheck({ ok: true, total: 24, done: 24 }), /all 24 files are on this device/);
+  assert.match(describeCheck({ ok: false, total: 24, done: 20 }), /4 of 24 files are missing/);
+  assert.match(describeCheck({ ok: false, silent: true }), /did not answer/); assert.equal(describeCheck(null), null);
 });
 
 // ── the state machine and the kernel client
@@ -155,11 +166,23 @@ test('state: registers, asks for persistent storage, and reports ready, saving a
   const reg = { active: worker({ total: 5, totalBytes: 3e6, cached: 5 }), installing: null, waiting: null, addEventListener() {}, update: async () => {} };
   const nav = { serviceWorker: { controller: {}, addEventListener() {}, register: async (u, o) => { reg.url = u; reg.opts = o; return reg; } }, storage: { persist: async () => { persisted++; return true; }, estimate: async () => ({ usage: 1e6, quota: 1e9 }) }, onLine: true };
   const o = createOffline({ win: { isSecureContext: true, navigator: nav, caches: {} } }); await o.start();
-  assert.equal(reg.url, 'sw.js'); assert.equal(reg.opts.updateViaCache, 'none'); assert.equal(persisted, 1); assert.equal(o.state.persisted, true);
+  assert.equal(reg.url, 'sw.js'); assert.equal(reg.opts.updateViaCache, 'none'); assert.equal(persisted, 1, 'asked once, after the cache was complete'); assert.equal(o.state.persisted, true);
   assert.equal(o.state.phase, 'ready'); assert.equal(o.state.total, 5); assert.equal(o.state.quota, 1e9);
   reg.waiting = worker({ total: 5, totalBytes: 3e6, cached: 5 }); await o.refresh(); assert.equal(o.state.update, true);
   reg.active = worker({ total: 5, totalBytes: 3e6, cached: 2 }); reg.waiting = null; await o.refresh(); assert.equal(o.state.phase, 'incomplete'); assert.equal(o.state.done, 2);
   await o.saveAgain(); assert.ok(sent.includes('refill')); assert.equal(o.state.phase, 'saving');
+});
+test('state: storage is asked for only once the cache is complete; "Check offline now" looks at every file and says what it found', async () => {
+  let persisted = 0, cached = 2;
+  const worker = () => ({ postMessage: (m, ports) => { if (m.type === 'status') ports[0].postMessage({ total: 5, totalBytes: 3e6, cached }); }, addEventListener() {}, state: 'activated' });
+  const reg = { active: worker(), installing: null, waiting: null, addEventListener() {}, update: async () => {} };
+  const nav = { serviceWorker: { controller: {}, addEventListener() {}, register: async () => reg }, storage: { persist: async () => { persisted++; return false; } }, onLine: false };
+  const o = createOffline({ win: { isSecureContext: true, navigator: nav, caches: {}, location: { protocol: 'https:' } } }); await o.start();
+  assert.equal(o.state.phase, 'incomplete'); assert.equal(persisted, 0, 'no persistence request while the cache is incomplete');
+  let c = await o.checkNow(); assert.equal(c.ok, false); assert.equal(c.done, 2); assert.equal(o.state.phase, 'incomplete', 'a check does not change the phase'); assert.match(describeCheck(c), /3 of 5 files are missing/);
+  cached = 5; c = await o.checkNow(); assert.equal(c.ok, true); assert.equal(o.state.phase, 'ready'); assert.equal(persisted, 1); assert.equal(o.state.persisted, false);
+  await o.refresh(); assert.equal(persisted, 1, 'asked once');
+  reg.active = { postMessage() {}, addEventListener() {}, state: 'activated' }; c = await o.checkNow(); assert.equal(c.silent, true); assert.equal(c.ok, false);
 });
 test('kernel client: a worker file that cannot be fetched says so in one plain sentence and the kernel can retry', async () => {
   const states = []; class W { constructor() { setTimeout(() => this.onerror({ message: '' }), 0); } postMessage() {} terminate() {} }

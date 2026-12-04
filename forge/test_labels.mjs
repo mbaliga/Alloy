@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { humanize, metricLabel, ruleLabel, checkLabel, fieldLabel, detailLabel, analysisTitle, resultTiming, tagLabel, pcbPartsTitle, insertLabel, flagLabel, kernelBlurb, promptLabel, fmtValue, TERMS } from './src/labels.js';
+import { ASM_WORDS, roleLabel } from './src/labels.js';
 import { createBuildGate, createActionQueue } from './src/build-gate.js';
 import { splitReply } from './src/reply-card.js';
 import { fitText } from './src/ux.js';
@@ -38,9 +39,9 @@ test('field and overlay names', () => {
 });
 
 test('one title, not the same words twice', () => {
-  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Thermal estimate');
-  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D · Thermal 3D package');
+  assert.equal(analysisTitle('Thermal estimate', 'Thermal estimate'), 'Heat', 'one name everywhere: Heat, Heat 3D, Airflow, Strength');
+  assert.equal(analysisTitle('Thermal estimate', 'thermal estimate'), 'Heat'); assert.equal(analysisTitle('Thermal 3D', ''), 'Heat 3D'); assert.equal(analysisTitle('Structural', ''), 'Strength');
+  assert.equal(analysisTitle('Heat 3D', 'Thermal 3D package'), 'Heat 3D package');
   assert.equal(analysisTitle('Strength', ''), 'Strength');
 });
 
@@ -51,9 +52,9 @@ test('result timing: cached says what it means', () => {
 });
 
 test('layer tags, board parts, insert direction', () => {
-  assert.equal(tagLabel('ref').long, 'Reference (not printed)');
-  assert.match(tagLabel('ref').tip, /not part of the printed body/);
-  assert.equal(pcbPartsTitle(6).title, 'Board parts (kept clear)');
+  assert.equal(tagLabel('ref').long, 'Not printed'); assert.match(tagLabel('ref').tip, /^Reference \(not printed\)/); // short on the row, the long words behind the tip
+  assert.match(tagLabel('ref').tip, /a ghost for checking fit/);
+  assert.equal(pcbPartsTitle(6).title, 'Board parts (room around each)');
   assert.equal(pcbPartsTitle(6).count, '6 parts'); assert.equal(pcbPartsTitle(1).count, '1 part');
   assert.equal(insertLabel('IN:REAR'), 'fits in from the rear');
   assert.equal(insertLabel('rear'), 'fits in from the rear');
@@ -143,4 +144,18 @@ test('action queue: a tap during a build runs once when it lands; a later tap re
   assert.equal(await q.queue('x', async () => 'now'), 'now');
   // cancel
   g.start(); const c = q.queue('y', async () => { log.push('y'); }); q.cancel(); g.done(); assert.equal(await c, false); assert.ok(!log.includes('y'));
+});
+
+test('assembly controls: plain words, no jargon on the surface, the long words behind tips', () => {
+  for (const k of ['onlyUntagged', 'space', 'wall', 'heat', 'turn']) assert.ok(ASM_WORDS[k][0].length > 0 && ASM_WORDS[k][1].length > ASM_WORDS[k][0].length, k);
+  const surface = [ASM_WORDS.onlyUntagged[0], ASM_WORDS.space[0], ASM_WORDS.heat[0], ASM_WORDS.turn[0], tagLabel('keepout').text, tagLabel('keep').text, tagLabel('ref').long, flagLabel('keepout'), flagLabel('keep'), ...Object.values(ASM_WORDS.roles)].join(' | ');
+  assert.doesNotMatch(surface, /untagged|kept clear|keep original|orient|keep-?out|reference/i, surface);
+  assert.equal(roleLabel('keepout'), 'Room left free'); assert.equal(roleLabel('keep'), 'Left as it is'); assert.equal(roleLabel('weird_role'), 'Weird role');
+  assert.deepEqual(ASM_WORDS.axes, { x: 'length', y: 'height', z: 'width' });
+});
+
+test('checkLabel: the double negative reads as a positive row, red only when something failed', async () => {
+  const { checkLabel } = await import('./src/labels.js');
+  assert.equal(checkLabel('No failing features', true), 'All features built');
+  assert.equal(checkLabel('No failing features', false), 'Some features did not build');
 });

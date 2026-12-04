@@ -63,15 +63,20 @@ await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && 
 const info = await page.evaluate(() => { const s = window.__af.offline.state; return { total: s.total, bytes: s.bytes, persisted: s.persisted }; });
 assert.ok(info.total >= 20 && info.bytes > 25e6, 'the whole app is on the device: ' + JSON.stringify(info));
 await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
-assert.match(await page.textContent('#offpop'), /Works offline: ready \(\d+ MB\)/); assert.ok(await page.$('#offpop [data-act=save]'), 'Save again is there');
+assert.match(await page.textContent('#offpop'), /Ready offline: \d+ files, \d+ MB/); assert.ok(await page.$('#offpop [data-act=save]'), 'Save again is there');
+assert.match(await page.textContent('#offpop'), /first visit has to be online/i); assert.match(await page.textContent('#offpop'), /Safari after about 7 days/);
+await page.waitForFunction(() => window.__af.offline.state.persisted !== null, null, { timeout: 10000 }); // asked once the cache was complete
+assert.match(await page.textContent('#offpop'), /Kept: |Not guaranteed: /, 'the storage promise is said in plain words');
 await shot(page, 'offline-1-popover'); await page.keyboard.press('Escape');
-await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /Works offline: ready \(\d+ MB\)/); await page.click('#sclose');
+await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /Ready offline: \d+ files, \d+ MB/); assert.match(await page.textContent('#s-offline'), /Kept: |Not guaranteed: /); assert.ok(await page.$('#s-offline [data-act=check]'), 'Check offline now is in Settings'); await page.click('#sclose');
 const keys = await page.evaluate(async () => { const out = []; for (const k of await caches.keys()) out.push(k, (await (await caches.open(k)).keys()).length); return out; });
 assert.match(keys[0], /^alloy-forge-/); assert.equal(keys[1], info.total, 'every file listed is in the cache');
+// Check offline now: says plainly that a file is gone (no download), and a good cache says all files are there
+await page.click('#offl'); await page.click('#offpop [data-act=check]'); await page.waitForFunction(() => /Checked just now: all \d+ files are on this device/.test(document.querySelector('#offpop').textContent), null, { timeout: 15000 }); await page.keyboard.press('Escape');
 // Save again mends a missing file
 await page.evaluate(async () => { const k = (await caches.keys())[0], c = await caches.open(k); await c.delete(new URL('occt-import-js.wasm', location.href).href); });
 await page.evaluate(() => window.__af.offline.refresh()); await page.waitForFunction(() => window.__af.offline.state.phase === 'incomplete');
-await page.click('#offl'); assert.match(await page.textContent('#offpop'), /\d+ of \d+ files saved/); await page.click('#offpop [data-act=save]');
+await page.click('#offl'); assert.match(await page.textContent('#offpop'), /Not ready yet: \d+ of \d+ files saved/); await page.click('#offpop [data-act=save]');
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 60000 });
 
 // ───── 2. the network goes away. Reload: the app opens from the device.
@@ -146,7 +151,7 @@ await page.close(); await ctx.close(); root = dist;
 ({ ctx, page } = await open({ width: 1280, height: 860 }, { serviceWorkers: 'block' }));
 await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'unsupported', null, { timeout: 30000 });
-await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /not available in this browser/i); await page.click('#sclose');
+await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /not available here/i); await page.click('#sclose');
 await ctx.setOffline(true);
 await ask(page, 'compact enclosure, 1.2 mm walls');
 await page.waitForFunction(() => /✕/.test(document.querySelector('#reply').textContent), null, { timeout: 120000 });
@@ -154,7 +159,7 @@ const bad = await reply(page);
 assert.match(bad, /This needs a file that is not saved on this device yet\. Connect once and it will be kept\./); assert.match(bad, /could not be built/); assert.ok(!/Designing a fitted enclosure.*\.$/.test(bad) || /✕/.test(bad));
 assert.ok(await page.$('#reply .lnk'), 'Undo is offered'); assert.ok(!/NetworkError|Failed to fetch/.test(bad), 'no raw network error');
 await page.click('#reply .lnk'); await page.waitForFunction(() => !window.__af.S.project.features.some((f) => f.type === 'enclosure'), null, { timeout: 10000 });
-await ask(page, 'run the heat analysis'); await page.waitForFunction(() => /✕/.test(document.querySelector('#reply').textContent) && /not saved on this device yet/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
+await ask(page, 'run the heat analysis'); await page.waitForFunction(() => /Design an enclosure first|✕[^]*not saved on this device yet/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 }); // with no enclosure the honest answer is to design first; either way no raw network error
 await page.click('#imp'); await page.click('#impasm'); await page.setInputFiles('#file', { name: 'b.step', mimeType: 'application/step', buffer: step });
 await confirmIfAsked(page);
 await page.waitForFunction(() => /not saved on this device yet/.test(document.body.innerText), null, { timeout: 60000 });
@@ -167,7 +172,7 @@ await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 180000 });
 await page.click('#hmore'); assert.ok(await page.isVisible('#offl')); assert.match(await page.textContent('#offl'), /Offline/);
 await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
-assert.match(await page.textContent('#offpop'), /Works offline: ready/);
+assert.match(await page.textContent('#offpop'), /Ready offline/);
 const box = await page.$eval('#offpop', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; });
 assert.ok(box[0] >= 0 && box[1] <= 391 && box[2] >= 0 && box[3] <= 845, 'the popover is on the screen: ' + box);
 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll');

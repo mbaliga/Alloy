@@ -920,10 +920,14 @@ function buildModel(input, settings, ctx) {
     bodyOwner.set(b.name, owners.length - 1);
     if (owners.length > MAX_OWNERS) throw new Error('too many bodies for one grid');
   }
+  // PCB parts are not stiff here. A part with mass_g (A6 shared piece) is applied as a lumped mass on the faces it bears on (addLumped below);
+  // the board's own weight and the parts without mass_g are weighed by the estimate of boardLoadOf (assumed densities, addBoard below), never twice.
   const boardLoad = boardLoadOf(S);
-  if (!boardLoad && ((S.pcb && (S.pcb.components || []).length) || (cond.heat || []).length)) warnings.push('PCB parts and heat sources are not structural: parts on the board have no stiffness and no mass here.');
+  const pcbParts = ((S.pcb && S.pcb.components) || []).filter((c) => (c.role || 'component') === 'component' || c.role === 'board');
+  const massParts = pcbParts.filter(isLumpedPart);
+  if (pcbParts.length || (cond.heat || []).length) warnings.push(`PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`);
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
-  const { budget, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
+  const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind }), budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
   const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
@@ -974,7 +978,7 @@ function buildModel(input, settings, ctx) {
   }
   for (const m of cond.mounts || []) if (m.kind === 'contact') warnings.push(`Mount "${m.id}" is a thermal contact mount; it has no structural effect.`);
   // loads
-  const F = new Float64Array(nd), vol = new Float64Array(owners.length), loads = [];
+  const F = new Float64Array(nd), Fpre = new Float64Array(nd), vol = new Float64Array(owners.length), loads = []; // Fpre: the bolt-preload part of F alone (the rest state of a shot cycle)
   for (let e = 0; e < ne; e++) vol[own[e]] += h ** 3;
   const dens = new Float64Array(owners.length).fill(1); // scale of the density so the mass of a body equals mesh volume x rho (the voxel solid is thicker than the mesh)
   for (const b of bodies) { const id = bodyOwner.get(b.name); if (vol[id] > 0 && b.volume_mm3 > 0) dens[id] = Math.min(2, Math.max(0.5, b.volume_mm3 / vol[id])); }
@@ -999,6 +1003,42 @@ function buildModel(input, settings, ctx) {
     for (const e of use) addFaceForce(e, f, fv[0], fv[1], fv[2]);
     loads.push({ label: `board weight (${(boardLoad.kg * 1000).toFixed(1)} g) in ${label}`, kind: 'force', total_N: d.map((c) => c * fN), faces: use.length });
   };
+  const compBox = (c) => {
+    if (c.box) return c.box.slice();
+    const y = c.cyl, [u, v] = y.c, r = y.r;
+    return y.axis === 'y' ? [u - r, u + r, y.a0, y.a1, v - r, v + r] : y.axis === 'z' ? [u - r, u + r, v - r, v + r, y.a0, y.a1] : [y.a0, y.a1, u - r, u + r, v - r, v + r];
+  };
+  /**
+   * Lumped masses of the PCB parts (A6 shared piece): the part's inertial force m a (toward the acceleration, like the body force) is
+   * spread equally over the exposed element faces it bears on: the faces that look back at the part (outward normal against the
+   * acceleration) on its far side, in the nearest layer, within the part's footprint (widened by up to 8 times when it finds none).
+   */
+  const lumpedParts = [];
+  const addLumped = (aVec) => {
+    const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); let mTot = 0; if (!(aMag > 0)) return 0;
+    const fi = FACE_N.findIndex((n) => n[0] * aVec[0] + n[1] * aVec[1] + n[2] * aVec[2] > 0.999 * aMag); if (fi < 0) return 0;
+    const ax = fi >> 1, plusN = (fi & 1) === 0, fb = fi ^ 1, lat = [0, 1, 2].filter((q) => q !== ax);
+    for (const c of massParts) {
+      const box = compBox(c), edge = plusN ? Math.max(box[2 * ax], box[2 * ax + 1]) : Math.min(box[2 * ax], box[2 * ax + 1]), mKg = c.mass_g / 1000;
+      let pick = [];
+      for (const widen of [0.5 * h, 1.5 * h, 4 * h, 12 * h, 1e9]) {
+        const cand = [];
+        for (let e = 0; e < ne; e++) {
+          if (!(exposed[e] & (1 << fb))) continue;
+          const ix = idx3(e), pos = lo[ax] + (ix[ax] + ((fb & 1) === 0 ? 1 : 0)) * h;
+          if (plusN ? pos < edge - 0.51 * h : pos > edge + 0.51 * h) continue;
+          let inside = true; for (const q of lat) { const cq = lo[q] + (ix[q] + 0.5) * h; if (cq < Math.min(box[2 * q], box[2 * q + 1]) - widen || cq > Math.max(box[2 * q], box[2 * q + 1]) + widen) inside = false; }
+          if (inside) cand.push([e, Math.abs(pos - edge)]);
+        }
+        if (cand.length) { const dMin = Math.min(...cand.map((x) => x[1])); pick = cand.filter((x) => x[1] <= dMin + 1.01 * h).map((x) => x[0]); break; }
+      }
+      if (!pick.length) { warnings.push(`PCB part "${c.name}" (${c.mass_g} g) has no exposed face ahead of it in the acceleration direction; its mass is not applied.`); continue; }
+      const F3 = [aVec[0] * mKg, aVec[1] * mKg, aVec[2] * mKg];
+      for (const e of pick) addFaceForce(e, fb, F3[0] / pick.length, F3[1] / pick.length, F3[2] / pick.length);
+      mTot += mKg; lumpedParts.push({ name: c.name, mass_g: c.mass_g, faces: pick.length, F: Math.hypot(...F3) });
+    }
+    return mTot;
+  };
   const addBody = (aVec_ms2, label) => {
     addBoard(aVec_ms2, label);
     // body force rho a (N/m^3) times the cell volume; rho in kg/m^3, a in m/s^2, cell volume in m^3
@@ -1009,6 +1049,8 @@ function buildModel(input, settings, ctx) {
       for (let c = 0; c < 3; c++) { const f = m * aVec_ms2[c] / 8; tot[c] += 8 * f; for (let a = 0; a < 8; a++) F[3 * st.elemNodes[8 * e + a] + c] += f; }
     }
     loads.push({ label, kind: 'body', total_N: tot, mass_kg: mass });
+    const lm = addLumped(aVec_ms2);
+    if (lm > 0) loads.push({ label: `${label}: lumped PCB parts`, kind: 'lumped', total_N: aVec_ms2.map((c) => c * lm), mass_kg: lm });
     return mass;
   };
   for (const l of cond.loads || []) {
@@ -1046,8 +1088,9 @@ function buildModel(input, settings, ctx) {
     const A = pick(plusF), B = pick(minusF);
     if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); continue; }
     const e3 = [0, 0, 0]; e3[ax] = 1;
-    for (const e of A) addFaceForce(e, plusF, -p.force_N * e3[0] / A.length, -p.force_N * e3[1] / A.length, -p.force_N * e3[2] / A.length);
-    for (const e of B) addFaceForce(e, minusF, p.force_N * e3[0] / B.length, p.force_N * e3[1] / B.length, p.force_N * e3[2] / B.length);
+    const addPre = (e, f, fx, fy, fz) => { addFaceForce(e, f, fx, fy, fz); for (const nd2 of faceNodes(e, f)) { Fpre[3 * nd2] += fx / 4; Fpre[3 * nd2 + 1] += fy / 4; Fpre[3 * nd2 + 2] += fz / 4; } };
+    for (const e of A) addPre(e, plusF, -p.force_N * e3[0] / A.length, -p.force_N * e3[1] / A.length, -p.force_N * e3[2] / A.length);
+    for (const e of B) addPre(e, minusF, p.force_N * e3[0] / B.length, p.force_N * e3[1] / B.length, p.force_N * e3[2] / B.length);
     loads.push({ label: `bolt preload ${p.force_N} N (${p.axis})`, kind: 'preload', total_N: [0, 0, 0], faces: A.length + B.length });
   }
   const Fall = Float64Array.from(F), Ftot = [0, 0, 0]; for (let q = 0; q < nd; q++) Ftot[q % 3] += F[q]; // the whole applied load, also what lands on held dofs
@@ -1069,7 +1112,7 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -1267,16 +1310,24 @@ const ASSUMPTIONS = [
 /**
  * The board and its parts as a load, not as stiffness: their mass (assumed densities: FR-4 1850 kg/m3 for the board, 1200 kg/m3 of the box of
  * each part, which allows for the air inside connectors and cans) pushes on whatever carries it when the case is dropped or accelerated.
- * Returns { kg, box } (the board's box, mm) or null when the document has no board.
+ * A part with mass_g is left out (it is a lumped mass, applied separately). Returns { kg, box, boardEstimated, nParts } (the board's box, mm) or null when the document has no board or nothing left to estimate.
  */
 function boardLoadOf(S) {
   const comps = (S.pcb && S.pcb.components) || [], board = comps.find((c) => c.role === 'board' && c.box);
   if (!board) return null;
   const vol = (b) => Math.abs(b[1] - b[0]) * Math.abs(b[3] - b[2]) * Math.abs(b[5] - b[4]) * 1e-9; // m3
-  let kg = vol(board.box) * 1850;
-  for (const c of comps) { if (c === board || c.role === 'board') continue; if (c.box) kg += vol(c.box) * 1200; else if (c.cyl) kg += Math.PI * c.cyl.r * c.cyl.r * Math.abs(c.cyl.a1 - c.cyl.a0) * 1e-9 * 1200; }
-  return { kg, box: board.box.slice() };
+  // a part with mass_g (the board included) is applied by the lumped-mass mechanism of buildModel: it is not estimated here, so nothing counts twice
+  let kg = isLumpedPart(board) ? 0 : vol(board.box) * 1850, nParts = 0;
+  for (const c of comps) {
+    if (c === board || c.role === 'board' || isLumpedPart(c)) continue;
+    if (c.box) { kg += vol(c.box) * 1200; nParts++; } else if (c.cyl) { kg += Math.PI * c.cyl.r * c.cyl.r * Math.abs(c.cyl.a1 - c.cyl.a0) * 1e-9 * 1200; nParts++; }
+  }
+  if (!(kg > 0)) return null;
+  return { kg, box: board.box.slice(), boardEstimated: !isLumpedPart(board), nParts };
 }
+
+/** A PCB part whose mass_g is applied as a lumped mass (A6 shared piece): a component or the board, with a mass and a box or cylinder. */
+function isLumpedPart(c) { return ((c.role || 'component') === 'component' || c.role === 'board') && c.mass_g > 0 && !!(c.box || c.cyl); }
 
 /** The analysis run (in the Worker). */
 async function runStructural(input, ctx) {
@@ -1285,7 +1336,8 @@ async function runStructural(input, ctx) {
   let backend = cpuElasticBackend, gpuNote = null, gpu = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
-  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in under a minute; the normal grid takes several minutes on a CPU'}). Set Resolution to Normal or Fine for a closer look.`); }
+  let screening = false;
+  if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; screening = !gpu; if (screening) settings.screenScale = 0.65; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so a coarse grid is used to answer in about 30 seconds; the normal grid, More detail (slower), takes several minutes on a CPU'}). Set Resolution to Normal or Fine for a closer look.`); }
   let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
   if (gpu && settings.backend === 'auto' && model.ne < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
   if (gpu && model.nd > gpu.maxDofs) { warnings.push(`This grid has ${model.nd.toLocaleString('en')} dofs, more than this GPU's buffers hold (${gpu.maxDofs.toLocaleString('en')}); the CPU solver is used with a smaller grid.`); gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
@@ -1300,14 +1352,25 @@ async function runStructural(input, ctx) {
     warnings.push(`WebGPU could not allocate this grid (${String((e && e.message) || e).slice(0, 120)}); the CPU solver is used with a smaller grid.`);
     gpu = null; backend = cpuElasticBackend; model = buildModel(input, settings, { backendKind: 'cpu', device }); op = await backend.createOperator(specOf(model));
   }
-  const tol = settings.tol > 0 ? settings.tol : backend.kind === 'gpu' ? 1e-5 : 1e-8, b = Float64Array.from(model.F), x0 = new Float64Array(model.nd);
+  const tol = settings.tol > 0 ? settings.tol : backend.kind === 'gpu' ? 1e-5 : screening && model.nd > 40000 ? 1e-3 : 1e-8, // a screening run of a big model (over 40,000 dofs, where the time matters) stops at a relative residual of 1e-3; a small one is solved tightly, it costs nothing: the peak stress moves by under 0.1 % between 1e-3 and 1e-8 (checked on the starter), the iterations nearly halve
+   b = Float64Array.from(model.F), x0 = new Float64Array(model.nd);
   for (let q = 0; q < model.nd; q++) if (model.held[q]) b[q] = 0;
   const t1 = Date.now(), lt = Math.log10(1 / tol); let r, lastP = 0.1;
-  try { r = await op.solve(b, x0, { tol, maxIter: 50000, signal: ctx.signal, onStep: (s) => { const v = Math.min(0.9, 0.1 + 0.8 * Math.max(0, Math.log10(1 / Math.max(s.rel, 1e-30))) / lt); if (v - lastP >= 0.01) { lastP = v; ctx.progress(v); } } }); } finally { op.destroy && op.destroy(); }
+  // the rest state of a shot cycle (A6b): when bolt preloads AND another load are both present, a second solve with the preloads alone gives the stress the
+  // assembly carries between shots, so the fatigue analysis can take the amplitude about the assembly mean (preload included)
+  const split = model.loads.some((l) => l.kind === 'preload') && model.loads.some((l) => l.kind !== 'preload');
+  let rRest = null;
+  try {
+    r = await op.solve(b, x0, { tol, maxIter: 50000, signal: ctx.signal, onStep: (s) => { const v = Math.min(split ? 0.5 : 0.9, 0.1 + 0.8 * Math.max(0, Math.log10(1 / Math.max(s.rel, 1e-30))) / lt); if (v - lastP >= 0.01) { lastP = v; ctx.progress(v); } } });
+    if (split) { const bp = Float64Array.from(model.Fpre); for (let q = 0; q < model.nd; q++) if (model.held[q]) bp[q] = 0; rRest = await op.solve(bp, new Float64Array(model.nd), { tol, maxIter: 50000, signal: ctx.signal, onStep: () => {} }); }
+  } finally { op.destroy && op.destroy(); }
   const tSolve = (Date.now() - t1) / 1000;
   ctx.progress(0.92);
   const sim = recover(model, settings, r.x, { iters: r.iters, rel: r.rel, converged: r.converged, seconds: tSolve, backend: backend.label });
+  const simRest = rRest ? recover(model, settings, rRest.x, { iters: rRest.iters, rel: rRest.rel, converged: rRest.converged, seconds: 0, backend: backend.label }) : null;
   const { grid, owners, h } = model;
+  const pa = presetAccel(settings), axPrint = 'xyz'.indexOf(settings.print_axis);
+  const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = sg.sigN[6 * q + axPrint]; return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
   const rows = [
     { metric: 'max_displacement', value: sim.maxU, unit: 'mm', where: sim.nodePos(sim.maxNode) },
     { metric: 'max_von_mises', value: sim.vmMax, unit: 'MPa', where: sim.nodePos(sim.nVm) },
@@ -1315,6 +1378,9 @@ async function runStructural(input, ctx) {
     { metric: 'min_safety_factor', value: Math.min(sim.sfMin, SF_BIG), unit: '', ...(sim.nSf >= 0 ? { where: sim.nodePos(sim.nSf) } : {}) },
     { metric: 'peak_on_boundary', value: sim.boundaryNode(sim.nVm) ? 1 : 0, unit: '' },
   ];
+  if (pa) rows.push({ metric: 'preset_acceleration_g', value: pa.a / G_STD, unit: 'g' });
+  { const lm = model.loads.filter((l) => l.kind === 'lumped').reduce((a, l) => a + l.mass_kg, 0); if (lm > 0) rows.push({ metric: 'lumped_mass', value: lm * 1000, unit: 'g' }); }
+  if (simRest) rows.push({ metric: 'rest_max_von_mises', value: simRest.vmMax, unit: 'MPa', where: simRest.nodePos(simRest.nVm) });
   if (sim.reac.applied > 1e-12 && sim.fu > 0) rows.push({ metric: 'stiffness', value: sim.reac.applied ** 2 / sim.fu, unit: 'N/mm' });
   rows.push({ metric: 'strain_energy', value: sim.energy, unit: 'N*mm' },
     { metric: 'applied_force', value: sim.reac.applied, unit: 'N' }, { metric: 'reaction_force', value: sim.reac.reaction, unit: 'N' }, { metric: 'equilibrium_error', value: sim.reac.balance, unit: 'N' },
@@ -1323,16 +1389,21 @@ async function runStructural(input, ctx) {
     { metric: 'solver_iterations', value: r.iters, unit: '' }, { metric: 'solver_residual', value: r.rel, unit: '' }, { metric: 'solve_seconds', value: +tSolve.toFixed(3), unit: 's' });
   // surface fields per body (stress first so it is the one drawn by default)
   const fields = [], gridInfo = { origin: grid.origin, h, dims: grid.dims, active: model.ne, budget: model.budget }, per = model.bodies.map((bd) => {
-    const pos = bd.positions, nv = pos.length / 3, o = owners[model.bodyOwner.get(bd.name)], vmv = new Float32Array(nv), dv = new Float32Array(nv), sfv = new Float32Array(nv);
+    const pos = bd.positions, nv = pos.length / 3, o = owners[model.bodyOwner.get(bd.name)], vmv = new Float32Array(nv), dv = new Float32Array(nv), sfv = new Float32Array(nv), spv = new Float32Array(nv), vrv = simRest ? new Float32Array(nv) : null, srv = simRest ? new Float32Array(nv) : null;
     for (let i = 0; i < nv; i++) {
       const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], d = sampleDisp(model, sim.u, x, y, z);
       dv[i] = d ? Math.hypot(d[0], d[1], d[2]) : 0;
       const vv = sampleNodal(model, sim.ut.vm, 1, x, y, z); vmv[i] = vv ? vv[0] : 0;
       const ee = sampleNodal(model, sim.ut.eff, 1, x, y, z), ef = ee ? ee[0] : 0; sfv[i] = o.strength > 0 ? Math.min(SF_CAP, ef > 1e-9 ? o.strength / ef : SF_CAP) : SF_CAP;
+      const sp = sampleNodal(model, spPeak, 1, x, y, z); spv[i] = sp ? sp[0] : 0;
+      if (simRest) { const vr = sampleNodal(model, simRest.ut.vm, 1, x, y, z), sr = sampleNodal(model, spRest, 1, x, y, z); vrv[i] = vr ? vr[0] : 0; srv[i] = sr ? sr[0] : 0; }
     }
-    return { bd, vmv, dv, sfv };
+    return { bd, vmv, dv, sfv, spv, vrv, srv };
   });
-  const cand = [...per.map((p) => ({ name: `von_mises:${p.bd.name}`, unit: 'MPa', kind: 'surface', body: p.bd.name, data: p.vmv, grid: gridInfo })), ...per.map((p) => ({ name: `displacement:${p.bd.name}`, unit: 'mm', kind: 'surface', body: p.bd.name, data: p.dv, grid: gridInfo })), ...per.map((p) => ({ name: `safety_factor:${p.bd.name}`, unit: '', kind: 'surface', body: p.bd.name, data: p.sfv, grid: gridInfo }))];
+  const cand = [...per.map((p) => ({ name: `von_mises:${p.bd.name}`, unit: 'MPa', kind: 'surface', body: p.bd.name, data: p.vmv, grid: gridInfo })), ...per.map((p) => ({ name: `displacement:${p.bd.name}`, unit: 'mm', kind: 'surface', body: p.bd.name, data: p.dv, grid: gridInfo })), ...per.map((p) => ({ name: `safety_factor:${p.bd.name}`, unit: '', kind: 'surface', body: p.bd.name, data: p.sfv, grid: gridInfo })),
+    // for the fatigue analysis (A6b): the signed stress along the print axis, and, when the run had bolt preloads, the stress state of the preloads alone
+    ...per.map((p) => ({ name: `sigma_print:${p.bd.name}`, unit: 'MPa', kind: 'surface', body: p.bd.name, data: p.spv, grid: gridInfo })),
+    ...(simRest ? per.map((p) => ({ name: `von_mises_rest:${p.bd.name}`, unit: 'MPa', kind: 'surface', body: p.bd.name, data: p.vrv, grid: gridInfo })) : []), ...(simRest ? per.map((p) => ({ name: `sigma_print_rest:${p.bd.name}`, unit: 'MPa', kind: 'surface', body: p.bd.name, data: p.srv, grid: gridInfo })) : [])];
   fields.push(...cand.slice(0, 16)); if (cand.length > 16) warnings.push(`There are ${per.length} bodies: only ${fields.length} of ${cand.length} surface fields are returned (the limit is 16).`);
   // honest statements
   warnings.push(`Grid: ${grid.dims.join('×')} voxels of ${h.toFixed(3)} mm, ${model.ne.toLocaleString('en')} solid (budget ${model.budget.toLocaleString('en')} for ${settings.quality} on ${gpu ? (device === 'phone' ? 'a phone GPU' : 'a laptop GPU') : settings.backend === 'cpu' ? 'the CPU' : 'the CPU fallback'}; hard limit ${GRID_HARD_LIMIT.active.toLocaleString('en')} active, ${GRID_HARD_LIMIT.total.toLocaleString('en')} cells), ${model.nn.toLocaleString('en')} nodes, ${model.nd.toLocaleString('en')} dofs.`);
@@ -1340,7 +1411,7 @@ async function runStructural(input, ctx) {
   const ratio = model.volVox / Math.max(model.volMesh, 1e-9);
   warnings.push(`Voxelised solid volume is ${(100 * ratio).toFixed(0)} % of the mesh volume${ratio > 1.15 ? ' (thin walls are thickened by the conservative voxelizer; stiffness and weight are overstated there, use fine or a smaller voxel size)' : ratio < 0.85 ? ' (the mesh is not closed or parts are thinner than a voxel)' : ''}.`);
   warnings.push(...model.warnings);
-  if (model.boardLoad) warnings.push(`The board and its parts (${(model.boardLoad.kg * 1000).toFixed(1)} g, assumed densities) are applied as a weight on the face of the case under them, not as stiffness.`);
+  if (model.boardLoad) warnings.push(`${model.boardLoad.boardEstimated ? 'The board' + (model.boardLoad.nParts ? ' and ' + model.boardLoad.nParts + ' part(s) without mass_g' : '') : model.boardLoad.nParts + ' part(s) without mass_g'} (${(model.boardLoad.kg * 1000).toFixed(1)} g, assumed densities) ${model.boardLoad.boardEstimated ? 'are' : 'are'} applied as a weight on the face of the case under the board, not as stiffness.`);
   warnings.push(...(model.boardNote || []));
   for (const o of owners.slice(1)) if (o.assumed) warnings.push(`Body "${o.name}" has no material: ${o.material} is assumed (E ${(o.E / 1000).toFixed(2)} GPa, ${o.strengthKind} ${o.strength.toFixed(0)} MPa).`);
   if (!r.converged) warnings.push(`The solve did not fully converge (relative residual ${r.rel.toExponential(1)}); treat the numbers as approximate.`);
@@ -1348,6 +1419,8 @@ async function runStructural(input, ctx) {
   if (sim.boundaryNode(sim.nVm)) warnings.push(`Edge artefact likely: the peak recovered stress (${sim.vmMax.toFixed(2)} MPa, element-centre peak ${sim.rawMax.toFixed(2)} MPa) sits on a boundary voxel. Voxel stair-steps inflate stress at curved edges and corners, and a sharp feature smaller than a few voxels is under-resolved: use the stress to compare designs, not as a sign-off, and use the Alloy Runner (A4, Elmer) for final numbers.`);
   else warnings.push(`The peak recovered stress (${sim.vmMax.toFixed(2)} MPa) is inside the material, away from the surface. Final numbers at stress concentrations still need the Alloy Runner (A4).`);
   if (model.preset) warnings.push(`Preset ${settings.preset}: ${model.preset.text}; equivalent acceleration ${(model.preset.a / G_STD).toFixed(1)} g toward ${settings.preset_dir}. Quasi-static: impact dynamics are not modelled.`);
+  for (const lp of model.lumpedParts) warnings.push(`Lumped mass ${lp.name}: ${lp.mass_g} g, ${lp.F.toFixed(2)} N at the acceleration, spread over ${lp.faces} faces it bears on.`);
+  if (simRest) warnings.push(`Rest state: a second solve with the bolt preloads alone (maximum von Mises ${simRest.vmMax.toFixed(2)} MPa) is returned as von_mises_rest and sigma_print_rest, so the fatigue analysis can take the amplitude about the assembly mean.`);
   for (const l of model.loads) if (l.kind === 'body') warnings.push(`Body force ${l.label}: total ${Math.hypot(...l.total_N).toFixed(3)} N on ${(l.mass_kg * 1000).toFixed(2)} g of voxelised mass (density scaled so each body's mass equals its mesh volume times rho).`);
   for (const s of model.supports) warnings.push(`Support ${s.id} (${s.kind}) on ${s.body} ${s.face}: ${s.faces} faces, ${s.nodes} nodes held.`);
   const fm = owners.slice(1).filter((o) => o.interlayer < 1 && settings.knockdown === 'on');
