@@ -131,7 +131,7 @@ assert.ok(await page.$('#p-layers .asmrow[data-part="0"] .sw.t-board'));
 await page.selectOption('#p-layers .asmrow[data-part="1"] select', 'keepout');
 await page.click('#p-layers .asmrow[data-part="1"] [data-many]');
 assert.deepEqual(await page.evaluate((id) => window.__af.S.project.assets[id].parts.map((p) => p.tag), id), ['board', 'keepout', 'keepout', '']);
-assert.ok(same((await info(page)).colors[2].slice(0, 3), hex('#f08ac0')), 'keep-out tint on the second nut too');
+await settle(page); assert.ok(same((await info(page)).colors[2].slice(0, 3), hex('#f08ac0')), 'keep-out tint on the second nut too');
 // filter
 await page.fill('#p-layers .asmfilter', 'nut');
 assert.equal(await page.locator('#p-layers .asmrow').count(), 2);
