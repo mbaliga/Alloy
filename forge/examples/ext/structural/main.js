@@ -772,7 +772,7 @@ async function gpuElasticBackend() {
         const B = {
           params: buf(16, EU.UNIFORM | EU.COPY_DST), nodeElem: buf(32 * nn, EU.STORAGE | EU.COPY_DST), elemNodes: buf(32 * ne, EU.STORAGE | EU.COPY_DST), elemProp: buf(8 * ne, EU.STORAGE | EU.COPY_DST),
           Ke: buf(4 * 576 * Ks.length, EU.STORAGE | EU.COPY_DST), inv: buf(4 * n, EU.STORAGE | EU.COPY_DST),
-          x: buf(4 * n, EU.STORAGE | EU.COPY_DST | EU.COPY_SRC), r: buf(4 * n, EU.STORAGE), z: buf(4 * n, EU.STORAGE), p: buf(4 * n, EU.STORAGE), q: buf(4 * n, EU.STORAGE), b: buf(4 * n, EU.STORAGE | EU.COPY_DST),
+          x: buf(4 * n, EU.STORAGE | EU.COPY_DST | EU.COPY_SRC), r: buf(4 * n, EU.STORAGE), z: buf(4 * n, EU.STORAGE), p: buf(4 * n, EU.STORAGE), q: buf(4 * n, EU.STORAGE | EU.COPY_SRC), b: buf(4 * n, EU.STORAGE | EU.COPY_DST),
           part: buf(8 * wgs, EU.STORAGE), sc: buf(32, EU.STORAGE | EU.COPY_SRC | EU.COPY_DST), readX: buf(4 * n, EU.COPY_DST | EU.MAP_READ), readS: buf(32, EU.COPY_DST | EU.MAP_READ),
         };
         const order = [B.params, B.nodeElem, B.elemNodes, B.elemProp, B.Ke, B.inv, B.x, B.r, B.z, B.p, B.q, B.b, B.part, B.sc];
@@ -814,6 +814,13 @@ async function gpuElasticBackend() {
             enc = device.createCommandEncoder(); enc.copyBufferToBuffer(B.x, 0, B.readX, 0, 4 * n); device.queue.submit([enc.finish()]);
             await B.readX.mapAsync(1); const x = Float64Array.from(new Float32Array(B.readX.getMappedRange().slice(0, 4 * n))); B.readX.unmap();
             return { x, iters: it, rel, converged: rel <= Math.max(tol, 1e-4) };
+          },
+          /** y = P K P x on the device (A6c: the modal solver applies the operator many times; one dispatch and one readback per call). Single precision. */
+          async apply(x) {
+            if (lost) throw new Error('the GPU device was lost');
+            device.queue.writeBuffer(B.x, 0, Float32Array.from(x));
+            const enc = device.createCommandEncoder(); encode(enc, ['matvec_x']); enc.copyBufferToBuffer(B.q, 0, B.readX, 0, 4 * n); device.queue.submit([enc.finish()]);
+            await B.readX.mapAsync(1); const y = Float64Array.from(new Float32Array(B.readX.getMappedRange().slice(0, 4 * n))); B.readX.unmap(); return y;
           },
           destroy() { for (const k of Object.keys(B)) B[k].destroy(); },
         };
@@ -927,7 +934,9 @@ function buildModel(input, settings, ctx) {
   const massParts = pcbParts.filter(isLumpedPart);
   if (pcbParts.length || (cond.heat || []).length) warnings.push(`PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`);
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
-  const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind }), budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
+  const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
+  let budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
+  if (ctx.maxBudget > 0) budget = Math.min(budget, ctx.maxBudget); // ctx.maxBudget: A6c caps the CPU eigen solve (hundreds of matrix products)
   const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
@@ -966,7 +975,7 @@ function buildModel(input, settings, ctx) {
   // supports
   const held = new Uint8Array(nd); let nFixedNodes = 0, nSliderNodes = 0;
   const supports = [];
-  for (const m of cond.mounts || []) {
+  for (const m of ctx.freeFree ? [] : cond.mounts || []) {
     if (m.kind !== 'fixed' && m.kind !== 'slider') continue;
     const es = faceSet(m.body, m.face, m.box || null);
     if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); continue; }
@@ -1014,24 +1023,31 @@ function buildModel(input, settings, ctx) {
    * acceleration) on its far side, in the nearest layer, within the part's footprint (widened by up to 8 times when it finds none).
    */
   const lumpedParts = [];
+  /** The exposed element faces a PCB part bears on for an acceleration direction: { pick: element indices, fb: the face index they are picked on }, or null when the direction is not along an axis. (A6c reuses it for the modal masses.) */
+  const bearing = (c, aVec) => {
+    const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); if (!(aMag > 0)) return null;
+    const fi = FACE_N.findIndex((n) => n[0] * aVec[0] + n[1] * aVec[1] + n[2] * aVec[2] > 0.999 * aMag); if (fi < 0) return null;
+    const ax = fi >> 1, plusN = (fi & 1) === 0, fb = fi ^ 1, lat = [0, 1, 2].filter((q) => q !== ax);
+    const box = compBox(c), edge = plusN ? Math.max(box[2 * ax], box[2 * ax + 1]) : Math.min(box[2 * ax], box[2 * ax + 1]);
+    let pick = [];
+    for (const widen of [0.5 * h, 1.5 * h, 4 * h, 12 * h, 1e9]) {
+      const cand = [];
+      for (let e = 0; e < ne; e++) {
+        if (!(exposed[e] & (1 << fb))) continue;
+        const ix = idx3(e), pos = lo[ax] + (ix[ax] + ((fb & 1) === 0 ? 1 : 0)) * h;
+        if (plusN ? pos < edge - 0.51 * h : pos > edge + 0.51 * h) continue;
+        let inside = true; for (const q of lat) { const cq = lo[q] + (ix[q] + 0.5) * h; if (cq < Math.min(box[2 * q], box[2 * q + 1]) - widen || cq > Math.max(box[2 * q], box[2 * q + 1]) + widen) inside = false; }
+        if (inside) cand.push([e, Math.abs(pos - edge)]);
+      }
+      if (cand.length) { const dMin = Math.min(...cand.map((x) => x[1])); pick = cand.filter((x) => x[1] <= dMin + 1.01 * h).map((x) => x[0]); break; }
+    }
+    return { pick, fb };
+  };
   const addLumped = (aVec) => {
     const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); let mTot = 0; if (!(aMag > 0)) return 0;
-    const fi = FACE_N.findIndex((n) => n[0] * aVec[0] + n[1] * aVec[1] + n[2] * aVec[2] > 0.999 * aMag); if (fi < 0) return 0;
-    const ax = fi >> 1, plusN = (fi & 1) === 0, fb = fi ^ 1, lat = [0, 1, 2].filter((q) => q !== ax);
     for (const c of massParts) {
-      const box = compBox(c), edge = plusN ? Math.max(box[2 * ax], box[2 * ax + 1]) : Math.min(box[2 * ax], box[2 * ax + 1]), mKg = c.mass_g / 1000;
-      let pick = [];
-      for (const widen of [0.5 * h, 1.5 * h, 4 * h, 12 * h, 1e9]) {
-        const cand = [];
-        for (let e = 0; e < ne; e++) {
-          if (!(exposed[e] & (1 << fb))) continue;
-          const ix = idx3(e), pos = lo[ax] + (ix[ax] + ((fb & 1) === 0 ? 1 : 0)) * h;
-          if (plusN ? pos < edge - 0.51 * h : pos > edge + 0.51 * h) continue;
-          let inside = true; for (const q of lat) { const cq = lo[q] + (ix[q] + 0.5) * h; if (cq < Math.min(box[2 * q], box[2 * q + 1]) - widen || cq > Math.max(box[2 * q], box[2 * q + 1]) + widen) inside = false; }
-          if (inside) cand.push([e, Math.abs(pos - edge)]);
-        }
-        if (cand.length) { const dMin = Math.min(...cand.map((x) => x[1])); pick = cand.filter((x) => x[1] <= dMin + 1.01 * h).map((x) => x[0]); break; }
-      }
+      const bg = bearing(c, aVec); if (!bg) return 0;
+      const { pick, fb } = bg, mKg = c.mass_g / 1000;
       if (!pick.length) { warnings.push(`PCB part "${c.name}" (${c.mass_g} g) has no exposed face ahead of it in the acceleration direction; its mass is not applied.`); continue; }
       const F3 = [aVec[0] * mKg, aVec[1] * mKg, aVec[2] * mKg];
       for (const e of pick) addFaceForce(e, fb, F3[0] / pick.length, F3[1] / pick.length, F3[2] / pick.length);
@@ -1096,11 +1112,11 @@ function buildModel(input, settings, ctx) {
   const Fall = Float64Array.from(F), Ftot = [0, 0, 0]; for (let q = 0; q < nd; q++) Ftot[q % 3] += F[q]; // the whole applied load, also what lands on held dofs
   let Fabs = 0; for (let q = 0; q < nd; q++) Fabs += Math.abs(F[q]);
   for (let q = 0; q < nd; q++) if (held[q]) F[q] = 0; // a load on a held dof goes straight into the support
-  if (!(Fabs > 0)) warnings.push('There are no loads (Analyze > Conditions > Loads, or a preset or self weight in the settings); the displacement and stress are zero.');
+  if (!(Fabs > 0) && !ctx.modal) warnings.push('There are no loads (Analyze > Conditions > Loads, or a preset or self weight in the settings); the displacement and stress are zero.');
   // is every piece fully supported?
   let nHeld = 0; for (let q = 0; q < nd; q++) if (held[q]) nHeld++;
-  if (!nHeld) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
-  const bad = unsupportedPieces(st, (q) => held[q] === 1, h);
+  if (!nHeld && !ctx.freeFree) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
+  const bad = ctx.freeFree ? [] : unsupportedPieces(st, (q) => held[q] === 1, h);
   if (bad.length) {
     const names = bad.map((b) => `piece ${b.piece} (${b.nodes.toLocaleString('en')} nodes, ${b.free} of 6 rigid motions free)`);
     throw new Error(`the supports do not hold every body: ${names.join('; ')}. A fixed mount holds all motion; sliders alone leave sliding or rotation free. Add a fixed mount, or a slider on a second plane.`);
@@ -1112,7 +1128,7 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -1254,6 +1270,29 @@ function sampleElems(model, vals, x, y, z, fallback) {
   return fallback;
 }
 
+/**
+ * The board and its parts as a load, not as stiffness: their mass (assumed densities: FR-4 1850 kg/m3 for the board, 1200 kg/m3 of the box of
+ * each part, which allows for the air inside connectors and cans) pushes on whatever carries it when the case is dropped or accelerated.
+ * A part with mass_g is left out (it is a lumped mass, applied separately). Returns { kg, box, boardEstimated, nParts } (the board's box, mm) or null when the document has no board or nothing left to estimate.
+ */
+function boardLoadOf(S) {
+  const comps = (S.pcb && S.pcb.components) || [], board = comps.find((c) => c.role === 'board' && c.box);
+  if (!board) return null;
+  const vol = (b) => Math.abs(b[1] - b[0]) * Math.abs(b[3] - b[2]) * Math.abs(b[5] - b[4]) * 1e-9; // m3
+  // a part with mass_g (the board included) is applied by the lumped-mass mechanism of buildModel: it is not estimated here, so nothing counts twice
+  let kg = isLumpedPart(board) ? 0 : vol(board.box) * 1850, nParts = 0;
+  for (const c of comps) {
+    if (c === board || c.role === 'board' || isLumpedPart(c)) continue;
+    if (c.box) { kg += vol(c.box) * 1200; nParts++; } else if (c.cyl) { kg += Math.PI * c.cyl.r * c.cyl.r * Math.abs(c.cyl.a1 - c.cyl.a0) * 1e-9 * 1200; nParts++; }
+  }
+  if (!(kg > 0)) return null;
+  return { kg, box: board.box.slice(), boardEstimated: !isLumpedPart(board), nParts };
+}
+
+/** A PCB part whose mass_g is applied as a lumped mass (A6 shared piece): a component or the board, with a mass and a box or cylinder. */
+function isLumpedPart(c) { return ((c.role || 'component') === 'component' || c.role === 'board') && c.mass_g > 0 && !!(c.box || c.cyl); }
+
+// @@A3-END-OF-MODEL (tools/bundle-ext.mjs bundles everything above this line into the modal package (A6c): the model, the stress recovery and the sampling; what follows is the A3 entry points)
 // ───────────────────────── entry points ─────────────────────────
 const memo = new WeakMap();
 /** Settings of this package stored in the project (ext[<id>].settings), merged under `override`. */
@@ -1307,27 +1346,6 @@ const ASSUMPTIONS = [
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];
 
-/**
- * The board and its parts as a load, not as stiffness: their mass (assumed densities: FR-4 1850 kg/m3 for the board, 1200 kg/m3 of the box of
- * each part, which allows for the air inside connectors and cans) pushes on whatever carries it when the case is dropped or accelerated.
- * A part with mass_g is left out (it is a lumped mass, applied separately). Returns { kg, box, boardEstimated, nParts } (the board's box, mm) or null when the document has no board or nothing left to estimate.
- */
-function boardLoadOf(S) {
-  const comps = (S.pcb && S.pcb.components) || [], board = comps.find((c) => c.role === 'board' && c.box);
-  if (!board) return null;
-  const vol = (b) => Math.abs(b[1] - b[0]) * Math.abs(b[3] - b[2]) * Math.abs(b[5] - b[4]) * 1e-9; // m3
-  // a part with mass_g (the board included) is applied by the lumped-mass mechanism of buildModel: it is not estimated here, so nothing counts twice
-  let kg = isLumpedPart(board) ? 0 : vol(board.box) * 1850, nParts = 0;
-  for (const c of comps) {
-    if (c === board || c.role === 'board' || isLumpedPart(c)) continue;
-    if (c.box) { kg += vol(c.box) * 1200; nParts++; } else if (c.cyl) { kg += Math.PI * c.cyl.r * c.cyl.r * Math.abs(c.cyl.a1 - c.cyl.a0) * 1e-9 * 1200; nParts++; }
-  }
-  if (!(kg > 0)) return null;
-  return { kg, box: board.box.slice(), boardEstimated: !isLumpedPart(board), nParts };
-}
-
-/** A PCB part whose mass_g is applied as a lumped mass (A6 shared piece): a component or the board, with a mass and a box or cylinder. */
-function isLumpedPart(c) { return ((c.role || 'component') === 'component' || c.role === 'board') && c.mass_g > 0 && !!(c.box || c.cyl); }
 
 /** The analysis run (in the Worker). */
 async function runStructural(input, ctx) {

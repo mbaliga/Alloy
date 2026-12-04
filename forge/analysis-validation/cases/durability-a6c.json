@@ -1,0 +1,425 @@
+{
+ "analysis": "xyz.mdhv.modal/modal",
+ "package": "examples/ext/modal",
+ "cases": [
+  {
+   "id": "cantilever-modes",
+   "kind": "core",
+   "title": "Steel cantilever: first three natural frequencies and the effective mass of the bending modes against Euler-Bernoulli",
+   "reference": "Euler-Bernoulli cantilever (Blevins, Formulas for Natural Frequency and Mode Shape, table 8-1; closed form, a self-consistency reference for an idealised thin beam, NOT a measurement and NOT a second FE solver): f_n = (bL)^2 / (2 pi L^2) sqrt(E I / (rho A)) with bL = 1.8751041, 4.6940911, 7.8547574, a steel bar 150 x 12 x 6 mm (E 200 GPa, rho 7800 kg/m3, clamped at x = 0), bending in the thin direction z: f = 218.13 Hz and 1367.00 Hz; bending in the wide direction y is w/t = 2 times the first: 436.26 Hz; the modes are ordered 218.1, 436.3, 1367.0 Hz (the first torsion mode, about 3.9 kHz by the thin-rectangle formula, and the second y bending mode, about 2.7 kHz, are above). Modal effective masses of the closed-form cantilever shapes: 0.6130 (first bending), 0.1884 (second). The voxel grid is h = 1.5 mm (4 voxels through the thickness, conservative voxelizer, the grid aligned to the bar); it solves in about ten seconds on the CPU. The 3 % figure of the spec is \"at fine resolution\"; whether this grid reaches it is what the case reports, and the fine grid (h = 1 mm) is the slow case analysis-validation/slow/durability-a6c-fine.json.",
+   "setup": {
+    "features": [
+     {
+      "type": "box",
+      "body": "Beam",
+      "size": [
+       150,
+       12,
+       6
+      ],
+      "anchor": "min",
+      "pos": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "customMaterials": [
+     {
+      "id": "t-steel",
+      "name": "Test steel",
+      "class": "custom",
+      "notes": "Validation test material.",
+      "properties": {
+       "k": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "rho": {
+        "value": 7800,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "cp": {
+        "value": 500,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "emissivity": {
+        "value": 0.9,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "E": {
+        "value": 200000000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "nu": {
+        "value": 0.3,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "yield_strength": {
+        "value": 250000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "tensile_strength": {
+        "value": 400000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "interlayer_factor": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       }
+      }
+     }
+    ],
+    "customAssign": {
+     "Beam": "t-steel"
+    },
+    "conditions": {
+     "mounts": [
+      {
+       "id": "wall",
+       "kind": "fixed",
+       "body": "Beam",
+       "face": "-x"
+      }
+     ],
+     "loads": []
+    },
+    "ext": {
+     "xyz.mdhv.modal": {
+      "settings": {
+       "backend": "cpu",
+       "h_mm": 1.5,
+       "modes": 4
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "fn": "modalProbe.f.0",
+     "metric": "natural frequency of mode 1 (h 1.5 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 218.13065538457417,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.f.1",
+     "metric": "natural frequency of mode 2 (h 1.5 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 436.26131076914834,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.f.2",
+     "metric": "natural frequency of mode 3 (h 1.5 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1367.0014181114104,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.eff.0.2",
+     "metric": "effective mass fraction, mode 1 (z)",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 0.613,
+     "tol": {
+      "rel": 0.05
+     }
+    },
+    {
+     "fn": "modalProbe.eff.2.2",
+     "metric": "effective mass fraction, mode 3 (z, second bending)",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 0.1884,
+     "tol": {
+      "rel": 0.05
+     }
+    }
+   ]
+  },
+  {
+   "id": "free-free-rigid-modes",
+   "kind": "core",
+   "title": "Free-free steel bar: six rigid-body modes near zero, the first elastic mode against Euler-Bernoulli",
+   "reference": "A body with no supports has six zero-frequency rigid-body modes (three translations, three rotations): a result that finds fewer, or finds them well above zero, has a wrong stiffness matrix or a wrong mass matrix. Closed form for the first elastic mode of a free-free Euler-Bernoulli beam (Blevins table 8-1, bL = 4.7300407, self-consistency reference): f = 1388.02 Hz for the same 150 x 12 x 6 mm steel bar (bending in the thin direction). The rigid-mode tolerance is stated RELATIVE to the first elastic mode: the largest of the six lowest frequencies divided by the first elastic frequency must be below 0.01 (a 1 % choice of this repository; the numerical null space is not exactly zero because the solver stops at a finite tolerance). The translational effective masses of the six rigid modes sum to 1 per direction because the six modes span the rigid motions (exact up to the tolerance). Grid h = 3 mm (2 voxels through the thickness; 400 voxels, about ten seconds on the CPU), coarse on purpose: the 3 % on the elastic frequency is the same figure as the cantilever and is reported, not tuned.",
+   "setup": {
+    "features": [
+     {
+      "type": "box",
+      "body": "Beam",
+      "size": [
+       150,
+       12,
+       6
+      ],
+      "anchor": "min",
+      "pos": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "customMaterials": [
+     {
+      "id": "t-steel",
+      "name": "Test steel",
+      "class": "custom",
+      "notes": "Validation test material.",
+      "properties": {
+       "k": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "rho": {
+        "value": 7800,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "cp": {
+        "value": 500,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "emissivity": {
+        "value": 0.9,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "E": {
+        "value": 200000000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "nu": {
+        "value": 0.3,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "yield_strength": {
+        "value": 250000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "tensile_strength": {
+        "value": 400000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "interlayer_factor": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       }
+      }
+     }
+    ],
+    "customAssign": {
+     "Beam": "t-steel"
+    },
+    "conditions": {
+     "mounts": [],
+     "loads": []
+    },
+    "ext": {
+     "xyz.mdhv.modal": {
+      "settings": {
+       "backend": "cpu",
+       "h_mm": 3,
+       "modes": 9,
+       "supports": "free"
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "fn": "modalProbe.nRigid",
+     "metric": "number of rigid-body modes",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 6,
+     "tol": {
+      "abs": 0
+     }
+    },
+    {
+     "fn": "modalProbe.rigidMaxOverElastic",
+     "metric": "largest rigid-body frequency over the first elastic frequency",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 0,
+     "tol": {
+      "abs": 0.01
+     }
+    },
+    {
+     "fn": "modalProbe.firstElastic",
+     "metric": "first elastic frequency (free-free)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1388.019900303866,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.effSumFirst6.0",
+     "metric": "sum of the effective mass fractions of the six rigid modes, direction x",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "modalProbe.effSumFirst6.1",
+     "metric": "sum of the effective mass fractions of the six rigid modes, direction y",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1,
+     "tol": {
+      "rel": 0.01
+     }
+    },
+    {
+     "fn": "modalProbe.effSumFirst6.2",
+     "metric": "sum of the effective mass fractions of the six rigid modes, direction z",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1,
+     "tol": {
+      "rel": 0.01
+     }
+    }
+   ]
+  },
+  {
+   "id": "miles-sdof-monte-carlo",
+   "kind": "function",
+   "title": "Miles' equation against a time-domain Monte Carlo of a single-degree-of-freedom oscillator",
+   "reference": "The \"measurement\" is a time-domain Monte Carlo written in this generator (it does not import the package): a SDOF oscillator z'' + 2 zeta w z' + w^2 z = -u driven by white base acceleration u of one-sided PSD S over 0 to fs/2 (Gaussian samples, variance S fs/2, mulberry32 seed 20271204 with Box-Muller), advanced by the exact zero-order-hold transition, absolute acceleration a = -(2 zeta w z' + w^2 z), rms over the run after a burn-in of three response times. Miles' equation (1954, the spec formula, for an input that is flat near the mode): rms = sqrt(pi/2 f Q S). Differences that are NOT sampling noise: the exact integral of |H|^2 for white input is (pi/2) f Q (1 + 4 zeta^2) (+0.5 % in rms at Q 10, +0.1 % at Q 20), the band is cut at fs/2 (a few tenths of a percent), and the discretisation is exact for a held input, not for a band-limited one (a few tenths of a percent). Run A: f 100 Hz, Q 10, S 0.04 g2/Hz, fs 2000 Hz, 2,000,000 samples (1000 s): Monte Carlo 7.9774 g rms at the fixed seed; across 10 further seeds (20271204 + 7919 i) the mean is 7.9269 g with a run-to-run standard deviation of 0.0259 g (0.33 %), Miles 7.9267 g. Run B: f 400 Hz, Q 20, S 0.01 g2/Hz, fs 8000 Hz, 4,000,000 samples (500 s): Monte Carlo 11.2298 g at the fixed seed, 10-seed mean 11.1712 g, run-to-run standard deviation 0.0287 g (0.26 %), Miles 11.2100 g. The tolerance (10 %) is the spec figure and is far above the scatter, so a miss is a real difference, not noise.",
+   "calls": [
+    {
+     "fn": "milesGrms",
+     "metric": "rms acceleration, run A (f 100 Hz, Q 10, S 0.04 g2/Hz)",
+     "unit": "g",
+     "args": [
+      100,
+      10,
+      0.04
+     ],
+     "value": 7.977376712650193,
+     "tol": {
+      "rel": 0.1
+     }
+    },
+    {
+     "fn": "milesGrms",
+     "metric": "rms acceleration, run B (f 400 Hz, Q 20, S 0.01 g2/Hz)",
+     "unit": "g",
+     "args": [
+      400,
+      20,
+      0.01
+     ],
+     "value": 11.229783290241603,
+     "tol": {
+      "rel": 0.1
+     }
+    }
+   ]
+  }
+ ]
+}

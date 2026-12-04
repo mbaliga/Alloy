@@ -103,7 +103,8 @@ export function mountAnalyze(env) {
     try {
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
-      st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
+      st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
+      refreshOverlays(); dur.setResult(r);
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
       const vb0 = r.invalid ? null : verdictBlock(r), vtext = vb0 && vb0.querySelector('#an-verdict-text') ? vb0.querySelector('#an-verdict-text').textContent.trim() : '';
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
@@ -178,7 +179,7 @@ export function mountAnalyze(env) {
     if (f.kind === 'surface') {
       const b = S.result && S.result.bodies.find((x) => x.name === f.body); if (!b) return null;
       const m = b.mesh || b.view;
-      return { kind: 'surface', label: f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: null, note: f.grid ? gridText(f.grid) : null };
+      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null };
     }
     if (f.kind === 'voxel') {
       const n = f.grid.dims['xyz'.indexOf(st.slice.axis)];
@@ -287,6 +288,7 @@ export function mountAnalyze(env) {
     const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
+    const mb = modesBlock(r); if (mb) wrap.append(mb);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
     for (const w of [...new Set(r.warnings)]) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     wrap.append(nums);
@@ -302,6 +304,24 @@ export function mountAnalyze(env) {
       }
     }
     wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'export report')));
+    return wrap;
+  }
+
+  // The mode list of Modes and vibration (A6c): frequency, how much of the mass the mode moves along x, y and z, and a picker that draws one mode shape at a time
+  // (the colour is the displacement relative to its own largest value: one scale per field, the number in the legend; the shape is static, not animated).
+  function modesBlock(r) {
+    const ms = r.modes; if (!ms || !ms.length) return null;
+    const wrap = h('div', { class: 'amodes', id: 'modes-pane' });
+    const [ib, it] = tip('Each row is one natural mode of the clamped design: its frequency and the share of the total mass it moves along x, y and z (effective mass; the large ones are the modes a vibration along that axis excites). Pick a row to draw its shape in the viewport: the colour is the displacement relative to the largest one of that mode (a shape, not an amplitude; static, not animated). A row that names a part is the part rattling on its cradle.');
+    wrap.append(h('div', { class: 'sub' }, 'Modes', ib), it);
+    for (const m of ms) {
+      const names = r.fields.filter((f) => m.field && f.name.startsWith(m.field + ':')).map((f) => f.name), on = names.length > 0 && names.every((n) => st.shown.has(n));
+      const mx = Math.max(m.eff_mass.x, m.eff_mass.y, m.eff_mass.z), ax = ['x', 'y', 'z'].find((a) => m.eff_mass[a] === mx);
+      const pick = () => { if (!names.length) return; for (const f of r.fields) if (/^mode_shape_\d+:/.test(f.name)) st.shown.delete(f.name); for (const n of names) st.shown.add(n); refreshOverlays(); render(); blip(700); };
+      wrap.append(h('div', { class: 'row crow' + (on ? ' sel' : ''), role: 'button', tabindex: names.length ? '0' : '-1', 'aria-pressed': String(on), 'aria-label': `Mode ${m.index}, ${m.frequency_hz.toFixed(1)} hertz${names.length ? '' : ', no shape returned'}`, 'data-mode': String(m.index), 'data-freq': String(m.frequency_hz), style: names.length ? '' : 'opacity:.6', onclick: pick, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } },
+        h('span', { class: 'ico' }, on ? '●' : '○'), h('span', { class: 'nm' }, `mode ${m.index} · ${m.frequency_hz < 100 ? m.frequency_hz.toFixed(1) : m.frequency_hz.toFixed(0)} Hz`),
+        h('span', { class: 'tag' }, `${(100 * mx).toFixed(0)} % of mass along ${ax}${m.part ? ` · ${m.part} on its cradle` : ''}`)));
+    }
     return wrap;
   }
 

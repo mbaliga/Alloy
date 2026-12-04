@@ -57,7 +57,8 @@
         "wall": {
           "extra": 1.0
         },
-        "mass_g": 0.4
+        "mass_g": 0.4,
+        "stiffness": "rigid"
       },
       {
         "name": "battery",
@@ -79,7 +80,8 @@
         "wall": {
           "extra": 1.0
         },
-        "mass_g": 12.0
+        "mass_g": 12.0,
+        "stiffness": "compliant"
       },
       {
         "name": "pcb",
@@ -110,7 +112,8 @@
         "wall": {
           "extra": 1.0
         },
-        "mass_g": 3.5
+        "mass_g": 3.5,
+        "stiffness": "compliant"
       },
       {
         "name": "button",
@@ -141,7 +144,8 @@
           "label": "button paddle slot",
           "upTo": -0.1
         },
-        "mass_g": 0.8
+        "mass_g": 0.8,
+        "stiffness": "rigid"
       },
       {
         "name": "pads",
@@ -164,7 +168,8 @@
           "dir": "-y",
           "label": "charging pads"
         },
-        "mass_g": 0.3
+        "mass_g": 0.3,
+        "stiffness": "rigid"
       }
     ],
     "cutouts": [

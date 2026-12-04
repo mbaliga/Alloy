@@ -56,7 +56,9 @@ export function validateDuty(d) {
   if (l.target_years != null) num(l.target_years, 'duty target life (years)', 0.01, 100);
   num(s.per_day, 'duty shots per day', 0, 1e6); num(s.total, 'duty total shots', 0, 1e9); num(s.peak_g, 'duty recoil peak (g)', 0, 1e5); num(s.pulse_ms, 'duty recoil pulse (ms)', 0.01, 1000);
   if (v.psd != null && !(Array.isArray(v.psd) && v.psd.length <= 64 && v.psd.every((p) => Array.isArray(p) && p.length === 2 && p[0] > 0 && p[1] >= 0 && p.every(Number.isFinite)))) throw new Error('duty vibration PSD must be [[Hz, g²/Hz], ...] with at most 64 points');
+  if (v.psd != null && !v.psd.every((p, i) => i === 0 || p[0] > v.psd[i - 1][0])) throw new Error('duty vibration PSD frequencies must be strictly ascending');
   num(v.hours ?? 0, 'duty vibration hours', 0, 1e6);
+  if (v.excitation_hz != null && !(Array.isArray(v.excitation_hz) && v.excitation_hz.length <= 8 && v.excitation_hz.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0.1 && x <= 50000))) throw new Error('duty vibration excitation_hz must be a list of up to 8 frequencies from 0.1 to 50000 Hz');
   num(t.min_C, 'duty minimum temperature (°C)', -100, 300); num(t.max_C, 'duty maximum temperature (°C)', -100, 400); num(t.cycles_per_day, 'duty temperature cycles per day', 0, 1000);
   if (!(t.max_C >= t.min_C)) throw new Error('duty maximum temperature must not be below the minimum');
   if (!HUMIDITY.includes(d.humidity)) throw new Error(`duty humidity must be one of ${HUMIDITY.join(', ')}`);

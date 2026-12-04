@@ -10,7 +10,7 @@
 //                     assembly (bolt preloads alone, from the A3 rest fields; zero without preloads) and that peak: amplitude |peak - rest| / 2, mean rest + (peak - rest) / 2
 //   thermal block     the stress of a part held on a rail with another expansion: sigma(T) = -E(T) (alpha_part - alpha_rail) (T - T_assembly) x restraint, over the duty
 //                     temperature range, on the part's vertices within three head diameters of the joint
-//   vibration block   accepted from A6c when it exists (input.upstream[...].blocks); none today
+//   vibration block   from A6c (Modes and vibration) when it ran first: input.upstream[...].blocks, three Steinberg bands
 //   strength          fatigue strength and the tensile strength scale with temperature (the yield_T factor) and with humidity (the wet strength factor); stress across
 //                     the printed layers is divided by the fatigue inter-layer factor, with the same rule as Structural (the tension along the print axis)
 // SI inside the formulas for the joints (the A6a functions); stresses here are MPa and lengths mm, the unit is in every name.
@@ -112,7 +112,7 @@ function evaluateFatigue(input) {
 
   // ── blocks accepted from other packages (A6c vibration): { id, label, cycles, amplitude:{[body]: Float32Array MPa}, mean?:{[body]: Float32Array} }
   const extBlocks = []; for (const u of Object.values(up)) for (const b of (u.blocks || [])) if (b && b.cycles > 0 && b.amplitude) extBlocks.push(b);
-  if (!extBlocks.length) warnings.push('No vibration block: there is no modal or random-vibration result (A6c) to take one from; vibration fatigue is not evaluated.');
+  if (!extBlocks.length) warnings.push('No vibration block: there is no Modes and vibration result (A6c) to take one from (run it before this); vibration fatigue is not evaluated.');
 
   const massKgAll = input.bodies.reduce((a, b) => { const bm = bodyMaterial[b.name]; return a + (bm && bm.props.rho ? b.volume_mm3 * 1e-9 * bm.props.rho : 0); }, 0);
   const worstOf = { life: Infinity, shots: Infinity, D: 0, where: null, body: '' };
@@ -310,7 +310,7 @@ const FATIGUE_ASSUMPTIONS = [
   'Temperature: the local surface temperature from Thermal 3D when it has been run on this design, otherwise the duty profile maximum everywhere (hot plastic is weaker, so this is conservative). Humidity: the duty condition scales the fatigue strength with the wet factor of the material when it has one, otherwise a data gap says so.',
   'FDM: stress along the print axis (tension) is divided by the fatigue inter-layer factor of the material, the same rule Structural uses for the static safety factor with its own factor; the thermal mismatch stress has no known direction and is divided by it too (the setting thermal_interlayer turns this off).',
   'Thermal cycling: the part is treated as held rigidly on the rail (restraint 1, a setting) over the duty temperature range from the assembly temperature; the stress is limited to the yield strength. It is applied to the vertices within three head diameters of the joint. A joint that slides, a rail that flexes or a gradient across the part are not modelled. Preload change and clamp gap reuse the A6a joint model (simplified VDI 2230).',
-  'Not modelled: vibration (needs A6c), shock (A6d), notch and surface-finish effects beyond what the Structural smoothing keeps, multiaxial non-proportional loading, creep-fatigue interaction, moisture uptake over time, crack growth.',
+  'Not modelled: vibration unless Modes and vibration (A6c) was run first, shock (A6d), notch and surface-finish effects beyond what the Structural smoothing keeps, multiaxial non-proportional loading, creep-fatigue interaction, moisture uptake over time, crack growth.',
 ];
 
 if (typeof forge !== 'undefined') {

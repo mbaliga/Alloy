@@ -42,7 +42,9 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
       // with `upstreamFields: true` in the manifest the surface fields come too (one Float32Array per body vertex, the body's own order): the fatigue
       // analysis (A6b) reads the stress and temperature of the results it builds on. `hash` is the upstream result's inputs hash, so the answer changes with it.
       const fields = item.upstreamFields ? res.fields.filter((f) => f.kind === 'surface').map((f) => ({ name: f.name, unit: f.unit, body: f.body, data: f.data })) : undefined;
-      out[id] = { validity: res.validity, hash: res.inputsHash, summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}) };
+      // load blocks (A6c vibration): each names a surface field of the upstream result; the analysis gets { id, label, cycles, amplitude: { [body]: Float32Array } } with the field times the block's scale
+      const blocks = item.upstreamFields && (res.blocks || []).length ? res.blocks.map((b) => ({ id: b.id, label: b.label, cycles: b.cycles, amplitude: Object.fromEntries(res.fields.filter((f) => f.kind === 'surface' && f.name === `${b.field}:${f.body}`).map((f) => [f.body, Float32Array.from(f.data, (v) => v * b.scale)])) })) : null;
+      out[id] = { validity: res.validity, hash: res.inputsHash, summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}), ...(blocks ? { blocks } : {}) };
     }
     return out;
   }

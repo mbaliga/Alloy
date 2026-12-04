@@ -9,7 +9,7 @@ import { adapterLine } from '../analysis/runner-client.js';
 import { createLayerStore, groupLayers, layerReadout } from './layers.js';
 
 const RUNNER_KEY = 'af.runner';
-const SAMPLES = [['Rib (plugin)', 'ext-samples/sample-rib.alloyext'], ['Height probe (extension)', 'ext-samples/sample-probe.alloyext'], ['Mass properties (analysis)', 'ext-samples/sample-mass.alloyext'], ['Thermal estimate (analysis)', 'ext-samples/thermal-estimate.alloyext'], ['Joint and creep (analysis, risk flags)', 'ext-samples/joint-creep.alloyext'], ['Fatigue and thermal cycling (analysis, risk flags)', 'ext-samples/fatigue.alloyext'], ['Thermal 3D (analysis, GPU)', 'ext-samples/thermal-3d.alloyext'], ['Structural (analysis, GPU)', 'ext-samples/structural.alloyext'], ['Airflow (analysis, GPU)', 'ext-samples/airflow.alloyext'], ['Alloy Runner (analysis, remote)', 'ext-samples/runner.alloyext']];
+const SAMPLES = [['Rib (plugin)', 'ext-samples/sample-rib.alloyext'], ['Height probe (extension)', 'ext-samples/sample-probe.alloyext'], ['Mass properties (analysis)', 'ext-samples/sample-mass.alloyext'], ['Thermal estimate (analysis)', 'ext-samples/thermal-estimate.alloyext'], ['Joint and creep (analysis, risk flags)', 'ext-samples/joint-creep.alloyext'], ['Fatigue and thermal cycling (analysis, risk flags)', 'ext-samples/fatigue.alloyext'], ['Modes and vibration (analysis, GPU, risk flags)', 'ext-samples/modal.alloyext'], ['Thermal 3D (analysis, GPU)', 'ext-samples/thermal-3d.alloyext'], ['Structural (analysis, GPU)', 'ext-samples/structural.alloyext'], ['Airflow (analysis, GPU)', 'ext-samples/airflow.alloyext'], ['Alloy Runner (analysis, remote)', 'ext-samples/runner.alloyext']];
 
 import { confirmDialog } from '../confirm.js';
 import { fieldLabel } from '../labels.js';
@@ -167,8 +167,12 @@ export function mountExtensions(env) {
     const shown = [...overlays.values()].filter((o) => layers.isOn(o.key)).map((o) => ({ ...o, opacity: layers.opacity(o.key) }));
     view.setOverlays(shown);
     const lg = $('#legend'); lg.textContent = ''; lg.hidden = !overlays.size;
+    const grouped = new Map(); // fields of one group (the mode shape of every body) share one colour scale: one legend row, not one per body
+    for (const o of overlays.values()) if (o.ov.group) grouped.set(`${o.extId}:${o.ov.group}`, (grouped.get(`${o.extId}:${o.ov.group}`) || 0) + 1);
+    const drawn = new Set();
     for (const o of overlays.values()) {
-      const hid = !layers.isOn(o.key), ov = o.ov;
+      const hid = !layers.isOn(o.key), ov = o.ov, gk = ov.group ? `${o.extId}:${ov.group}` : null;
+      if (gk) { if (drawn.has(gk)) continue; drawn.add(gk); }
       const row = h('div', { class: 'lg' + (hid ? ' off' : ''), 'data-overlay': o.key },
         h('div', { class: 'lgh' }, h('b', { title: ov.label }, fieldLabel(ov.label)), h('span', { class: 'tag' }, ov.validity), h('span', { class: 'tag' }, o.name),
           h('button', { class: 'g lgbtn', 'aria-label': hid ? 'Show the colours' : 'Hide the colours', title: hid ? 'Show overlay' : 'Hide overlay', onclick: () => { layers.set(o.key, { on: hid }); applyOverlays(); } }, hid ? '○ Show' : '● Hide'),
@@ -176,7 +180,7 @@ export function mountExtensions(env) {
       if (ov.kind === 'points' || ov.kind === 'vectors' || ov.kind === 'surface' || ov.kind === 'slice') {
         row.append(h('div', { class: 'lgbar', style: `background:${cssGradient()}` }), h('div', { class: 'lgt' }, legendTicks(o.range).map((t) => h('span', {}, String(t)))));
         const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? `one value per vertex on ${ov.body} · tap the surface to read it` : `${gridText(ov.field.grid)} · tap the slice to read it`;
-        row.append(h('div', { class: 'tag' }, `${ov.unit ? 'unit ' + ov.unit + ' · ' : ''}${what}${ov.note ? ' · ' + ov.note : ''}`));
+        row.append(h('div', { class: 'tag' }, `${ov.unit ? 'unit ' + ov.unit + ' · ' : ''}${what}${gk && grouped.get(gk) > 1 ? ` · all ${grouped.get(gk)} bodies` : ''}${ov.note ? ' · ' + ov.note : ''}`));
         if (ov.kind === 'slice' && ov.onSlice) {
           const n = sliceCount(ov.field, ov.axis);
           row.append(h('div', { class: 'lgslice' },
