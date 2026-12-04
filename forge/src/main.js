@@ -12,7 +12,7 @@ import { mountChrome, buildToggles, setTip, setIcon, closePops, togglePop } from
 import { createLayersPanel } from './layers-panel.js';
 import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
-import { tipText } from './shortcuts.js';
+import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
@@ -1174,6 +1174,7 @@ async function boot() {
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = openWizard; $('#wclose').onclick = () => $('#wizard').close();
   const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) fillAi(); ux && ux.refresh(); noKeyLine && noKeyLine.refresh(); } });
+  $('#s-keys').onclick = () => chromeEnv.openShortcuts();
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
   $('#s-provider').addEventListener('change', () => { keyLabel(); const d = PROVIDERS[$('#s-provider').value]; if (!$('#s-model').dataset.touched) $('#s-model').value = d.model; if (!$('#s-base').dataset.touched) $('#s-base').value = ''; $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
@@ -1229,25 +1230,28 @@ async function boot() {
     statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
     view.emitCamera();
   };
+  // Shortcuts are data (src/shortcuts.js): the key map maps a key press to a command id, these are the handlers. A handler returns false when it did nothing.
+  const click = (sel) => () => { const el = $(sel); if (!el) return false; el.click(); };
+  const act = (id, fallback) => () => runAction(id) || (fallback ? (fallback(), true) : false);
+  keymap.handle({
+    undo: () => { undo(); }, redo: () => { redo(); },
+    dup: act('dup'), copy: act('copy'), paste: act('paste'), del: act('del'),
+    move: act('move', () => setGizmo('translate')), rotate: act('rotate', () => setGizmo('rotate')),
+    hide: act('hide'), lock: act('lock'), solo: act('solo'),
+    frame: act('frame', () => view.fit()), fit: () => { view.fit(); },
+    deselect: () => { $('#ctxmenu').hidden = true; if (S.mode === 'measure') clearMeasure(); S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); },
+    ...Object.fromEntries(VIEWS.map((v) => ['v-' + v.id, () => chromeEnv.setView(v.id)])),
+    'm-orbit': () => setMode('orbit'), 'm-measure': () => setMode('measure'), proj: () => chromeEnv.toggleProj(), section: () => chromeEnv.toggleSection(),
+    overlays: click('#layers-btn'), snap: click('[data-gz="snap"]'), grid: click('#gridtog'), edges: click('#edges'),
+    'a-analysis': click('#t-an'), 'a-design': click('#pt-design'), export: click('#exp'), settings: click('#gear'), theme: click('#theme'),
+    shortcuts: () => { chromeEnv.openShortcuts(); },
+  });
   addEventListener('keydown', (e) => {
-    if (e.target.matches('input,select,textarea')) return;
+    const t = e.target; if (t && ((t.matches && t.matches('input,select,textarea')) || t.isContentEditable)) return; // never while typing in a field
+    if (keymap.capturing) return; // never while the Shortcuts dialog is listening for a new key
     if ([...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'))) return;
-    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-    if (mod && k === 'y') { e.preventDefault(); redo(); return; }
-    if (mod && (k === 'c' || k === 'v' || k === 'd')) { if (runAction({ c: 'copy', v: 'paste', d: 'dup' }[k])) e.preventDefault(); return; }
-    if (mod) return;
-    if (e.key === '?') { e.preventDefault(); chromeEnv.openShortcuts(); return; }
-    if (/^[1-7]$/.test(e.key)) { chromeEnv.setView(VIEWS[+e.key - 1].id); return; }
-    const km = { v: () => setMode('orbit'), m: () => setMode('measure'), p: () => chromeEnv.toggleProj(), s: () => chromeEnv.toggleSection(), o: () => $('#layers-btn').click() }[e.key.toLowerCase()];
-    if (km && !e.altKey) { e.preventDefault(); km(); return; }
-    if (e.key === 'Escape') { $('#ctxmenu').hidden = true; if (S.mode === 'measure') clearMeasure(); S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); return; }
-    const map = { g: 'move', w: 'move', r: 'rotate', e: 'rotate', delete: 'del', backspace: 'del', l: 'lock', h: 'hide', i: 'solo', f: 'frame' };
-    const id = map[k];
-    if (id && runAction(id)) { e.preventDefault(); return; }
-    if (k === 'g' || k === 'w') setGizmo('translate');
-    else if (k === 'r' || k === 'e') setGizmo('rotate');
-    else if (k === 'f') view.fit();
+    const id = keymap.match(e); if (!id) return;
+    if (keymap.run(id, e)) e.preventDefault();
   });
   const addSel = $('#addf'); Object.entries(TYPES).filter(([, T]) => !T.noAdd).forEach(([k, T]) => addSel.append(h('option', { value: k }, `${T.icon} ${T.label}`)));
 

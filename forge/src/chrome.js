@@ -1,7 +1,8 @@
 // Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
 import { iconSvg } from './icons.js';
-import { SHORTCUTS, tipText, fmtKeys } from './shortcuts.js';
+import { keymap, keyLabel, tipText } from './shortcuts.js';
+import { mountShortcuts } from './shortcuts-ui.js';
 import { VIEWS, nextView, viewLabel } from './viewnav.js';
 import { iconToggle, discToggle } from './toggles.js';
 
@@ -14,7 +15,12 @@ export function hydrate(root = document) {
   root.querySelectorAll('[data-lbl]').forEach((el) => { if (!el.querySelector(':scope > .lb')) { const sp = document.createElement('span'); sp.className = 'lb'; sp.textContent = el.dataset.lbl; el.append(sp); } });
   root.querySelectorAll('[data-tip]').forEach((el) => setTip(el, el.dataset.tip, el.dataset.key));
 }
-export function setTip(el, text, keyId) { const t = tipText(text, keyId); el.title = t; el.setAttribute('aria-label', t); }
+export function setTip(el, text, keyId) { const t = tipText(text, keyId); el.title = t; el.setAttribute('aria-label', t); if (keyId) { el.dataset.tipBase = text; el.dataset.tipKey = keyId; } }
+// After a rebind: every tooltip that names a key, and every key cap beside a command, shows the current binding.
+export function refreshTips(root = document) {
+  root.querySelectorAll('[data-tip-key]').forEach((el) => setTip(el, el.dataset.tipBase, el.dataset.tipKey));
+  root.querySelectorAll('[data-cmd-kbd]').forEach((el) => { el.textContent = keyLabel(el.dataset.cmdKbd); });
+}
 export function setIcon(el, name, size = 18) { const old = el.querySelector(':scope > svg.ic'); const t = document.createElement('template'); t.innerHTML = iconSvg(name, size); if (old) old.replaceWith(t.content.firstChild); else el.prepend(t.content.firstChild); }
 
 // Placeholders become Hyle toggles: [data-itoggle] the disc under its icon (the view rail), [data-disctoggle] the disc beside a label (settings).
@@ -24,6 +30,7 @@ export function buildToggles(root = document) {
   root.querySelectorAll('[data-itoggle]').forEach((ph) => {
     const d = ph.dataset, tip = tipText(d.tip || d.lbl || '', d.key);
     const b = iconToggle({ id: ph.id, icon: d.ic ? node(d.ic, +d.icSize || 20) : null, label: d.lbl, tip, checked: d.on === '1' });
+    if (d.key) { b.dataset.tipBase = d.tip || d.lbl || ''; b.dataset.tipKey = d.key; }
     for (const [k, v] of Object.entries(d)) if (!['itoggle', 'ic', 'icSize', 'lbl', 'tip', 'key', 'on'].includes(k)) b.dataset[k] = v;
     ph.replaceWith(b);
   });
@@ -64,9 +71,9 @@ export function mountChrome(env) {
   const face = $('#view-face'), pop = $('#viewpop');
   const ICON = Object.fromEntries(VIEWS.map((v) => [v.id, v.icon]));
   pop.append(h('div', { class: 'vrow' },
-    h('div', { class: 'vgrid' }, VIEWS.map((v) => { const b = h('button', { class: 'vitem', 'data-view': v.id, title: `${v.label} view (${v.key})`, onclick: () => env.setView(v.id) }, h('kbd', {}, v.key)); b.prepend(...[(() => { const t = document.createElement('template'); t.innerHTML = iconSvg(v.icon, 16); return t.content.firstChild; })(), v.label]); return b; })),
+    h('div', { class: 'vgrid' }, VIEWS.map((v) => { const b = h('button', { class: 'vitem', 'data-view': v.id, onclick: () => env.setView(v.id) }, h('kbd', { 'data-cmd-kbd': 'v-' + v.id }, keyLabel('v-' + v.id))); setTip(b, `${v.label} view`, 'v-' + v.id); b.prepend(...[(() => { const t = document.createElement('template'); t.innerHTML = iconSvg(v.icon, 16); return t.content.firstChild; })(), v.label]); return b; })),
     ),
-    h('div', { class: 'vfoot' }, (() => { const b = h('button', { class: 'vitem', id: 'v-fit', title: 'Fit all (F)', onclick: () => { view.fit(); blip(620); } }, 'Fit all', h('kbd', {}, 'F')); const t = document.createElement('template'); t.innerHTML = iconSvg('maximize', 16); b.prepend(t.content.firstChild); return b; })()));
+    h('div', { class: 'vfoot' }, (() => { const b = h('button', { class: 'vitem', id: 'v-fit', onclick: () => { view.fit(); blip(620); } }, 'Fit all', h('kbd', { 'data-cmd-kbd': 'fit' }, keyLabel('fit'))); setTip(b, 'Fit all', 'fit'); const t = document.createElement('template'); t.innerHTML = iconSvg('maximize', 16); b.prepend(t.content.firstChild); return b; })()));
   S.viewName = 'iso';
   env.onCamera = ({ name, az, el }) => {
     if (S.ortho == null) S.ortho = false;
@@ -122,13 +129,10 @@ export function mountChrome(env) {
   $('#impasm').onclick = () => { $('#impdlg').close(); env.pickFile('assembly'); };
   $('#imp-proj').onclick = () => { $('#impdlg').close(); env.pickFile('project'); };
 
-  // ── shortcut sheet
-  const kb = $('#kbbody'), groups = [...new Set(SHORTCUTS.map((s) => s.group))];
-  const col = [h('div', {}), h('div', {})];
-  groups.forEach((g, i) => col[i % 2].append(h('h3', {}, g), ...SHORTCUTS.filter((s) => s.group === g).map((s) => h('div', { class: 'krow' }, h('span', {}, s.label), h('kbd', {}, fmtKeys(s.keys))))));
-  kb.append(...col);
-  env.openShortcuts = () => { const d = $('#kbdlg'); if (!d.open) d.showModal(); };
-  $('#kbclose').onclick = () => $('#kbdlg').close();
+  // ── shortcuts space (src/shortcuts-ui.js); tooltips follow a rebind
+  const sc = mountShortcuts({ $, h, keymap, blip });
+  env.openShortcuts = () => { closePops(); sc.open(); };
+  keymap.subscribe(() => refreshTips());
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
   const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
@@ -153,9 +157,10 @@ export function mountChrome(env) {
   // ── phone: More menu
   const more = $('#moremenu'), nm = $('#n-more');
   const mi = (btn, icon, text) => { btn.textContent = ''; btn.insertAdjacentHTML('afterbegin', iconSvg(icon, 18)); btn.append(text); };
-  mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels');
+  mi($('#n-ext'), 'blocks', 'Extensions'); mi($('#n-kernel'), 'cpu', 'Geometry kernel'); mi($('#n-labels'), 'eye', 'Show labels'); mi($('#n-keys'), 'keyboard', 'Shortcuts');
   nm.onclick = (e) => { e.stopPropagation(); togglePop(more, nm, 'above'); blip(740); };
   $('#n-kernel').onclick = () => { closePops(); openKernel(); };
+  $('#n-keys').onclick = () => { closePops(); env.openShortcuts(); };
   $('#n-labels').onclick = () => { store.set('labels', document.body.classList.contains('labels') ? '0' : '1'); applyLabels(); closePops(); };
   more.addEventListener('click', (e) => { if (e.target.closest('[data-sec]')) closePops(); });
   return { applyLabels, applySec, hydrate };

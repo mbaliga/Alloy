@@ -19,7 +19,7 @@ export function createLayersPanel(env) {
 
   const act = (cls, ic, tip, keyId, fn, on) => {
     const b = h('button', { class: 'ra ' + cls + (on ? ' on' : ''), type: 'button', 'aria-pressed': on == null ? null : String(!!on), onclick: (e) => { e.stopPropagation(); fn(e); } });
-    b.append(icon(ic, 16)); const t = tipText(tip, keyId); b.title = t; b.setAttribute('aria-label', t); return b;
+    b.append(icon(ic, 16)); const t = tipText(tip, keyId); b.title = t; b.setAttribute('aria-label', t); if (keyId) { b.dataset.tipBase = tip; b.dataset.tipKey = keyId; } return b;
   };
   function select(key, e, row) {
     const [k, id] = [key.slice(0, 1), key.slice(2)];
