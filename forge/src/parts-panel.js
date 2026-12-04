@@ -1,4 +1,4 @@
-import { fmtLens, getUnits, unitLabel } from './units.js';
+import { fmtLens, getUnits } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
 // Split and Lock. Everything is a typed op through applyOps (src/part-ops.js): validated, locks enforced, undoable.
@@ -13,14 +13,15 @@ import { icon } from './icons.js';
 import { tagLabel } from './labels.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
-const dims = (p) => fmtLens([0, 1, 2].map((k) => p.bbox.max[k] - p.bbox.min[k]), { bare: true, sep: '×', dec: Math.max(1, getUnits().dec) });
+// 'W x H x D mm' in the current unit (plain x, so it reads the same everywhere); the unit is appended by fmtLens
+const dims = (p) => fmtLens([0, 1, 2].map((k) => p.bbox.max[k] - p.bbox.min[k]), { sep: ' x ', dec: Math.max(1, getUnits().dec) });
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const AX = [['x', 'length', 'Along the length of the board (x). The front of the enclosure is at −x.'], ['y', 'up', 'Up, away from the board (y).'], ['z', 'width', 'Across the width of the board (z).']];
 
 let hostRef = null; // the newest host the panel was drawn with: the selection bar and the Delete key use it
 const CSS = `
 .asmrow{flex-wrap:wrap}.asmrow .nm{flex:1 1 90px}.asmrow.hid .nm{opacity:.55;font-style:italic}.asmrow.gone .nm{text-decoration:line-through}
-.asmrow .pact{display:flex;gap:2px;margin-left:auto;flex:none}
+.asmrow .rcl{display:flex;gap:2px;margin-left:auto;flex:none}
 .pbtn{width:32px;height:32px;border-radius:10px;border:0;background:transparent;color:var(--dim);display:grid;place-items:center;cursor:pointer;padding:0}
 .pbtn:hover{background:var(--glass2);color:var(--ink)}.pbtn.on{color:var(--acc)}.pbtn:disabled{opacity:.35;cursor:default}.pbtn.danger:hover{color:var(--bad)}
 .ptray{margin:2px 0 8px;padding:10px;border-radius:12px;background:var(--glass2);display:grid;gap:8px}
@@ -173,7 +174,7 @@ function fillList(list, host, id, a) {
     const isSel = S.asmSel && S.asmSel.id === id && S.asmSel.i === i;
     const moved = offOf(p).some((x) => x);
     const pb = (cls, ic, label, fn, extra = {}) => h('button', { class: 'pbtn ' + cls + (extra.on ? ' on' : ''), type: 'button', title: label, 'aria-label': `${label}: ${p.name}`, ...extra.attrs, disabled: !!extra.disabled, onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ic, 18));
-    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} ${unitLabel()} · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
+    const row = h('div', { class: 'row asmrow' + (isSel ? ' sel' : '') + (p.hidden ? ' hid' : '') + (p.locked ? ' locked' : ''), tabindex: '0', 'data-asm': id, 'data-part': i, title: `${p.name}\n${dims(p)} · ${p.tris} triangles${moved ? `\nmoved ${offOf(p).join(', ')} mm` : ''}`,
       onmouseenter: () => view.hoverPart(id, i), onmouseleave: () => view.hoverPart(null, null),
       onfocusin: () => view.hoverPart(id, i), onfocusout: () => view.hoverPart(null, null),
       onclick: (e) => {
@@ -182,14 +183,17 @@ function fillList(list, host, id, a) {
         host.renderPanes();
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
-      h('span', { class: 'nm', title: p.name }, p.name, moved ? h('span', { class: 'tag', style: 'margin-left:6px', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'locked') : null),
-      h('span', { class: 'tag dims', title: 'Size (x × y × z)' }, `${dims(p)} ${unitLabel()}`), sel);
-    if (grp.length > 1) row.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
+      h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
+      h('span', { class: 'tag dims', title: 'Size (x, y, z)' }, dims(p)));
+    // line 2 is the same on every row: the role select, then the optional "x N" chip, then the action cluster at the right edge
+    const l2 = h('div', { class: 'arl2' }, sel);
+    if (grp.length > 1) l2.append(h('button', { class: 'g many', type: 'button', 'data-many': i, title: `Tag all ${grp.length} "${base}" as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}`, 'aria-label': `Tag all ${grp.length} ${base} the same as this one`,
       onclick: () => { commit(setTagMany(S.project, id, grp, p.tag || '')); blip(900); host.say(`Tagged ${grp.length} × ${base} as ${p.tag ? TAG_LABEL[p.tag] : 'untagged'}.`); } }, '×' + grp.length));
-    row.append(h('span', { class: 'pact' },
+    l2.append(h('span', { class: 'rcl' },
       pb('', p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Show' : 'Hide', () => toggleHidden(host, id, i), { on: !!p.hidden, attrs: { 'data-pact': 'vis', 'aria-pressed': String(!!p.hidden) } }),
       pb('danger', 'trash-2', p.locked ? 'Locked: cannot delete' : 'Delete', () => deletePart(host, id, i), { disabled: !!p.locked, attrs: { 'data-pact': 'del' } }),
       pb('', 'ellipsis', 'More: move, rename, isolate, split', () => { const open = ui && ui.i === i && ui.open; S.asmSel = { id, i }; S.partUi = { id, i, open: !open, mode: null }; syncAssemblies(); host.updateGizmo && host.updateGizmo(); host.renderPanes(); }, { on: !!(ui && ui.i === i && ui.open), attrs: { 'data-pact': 'more', 'aria-expanded': String(!!(ui && ui.i === i && ui.open)) } })));
+    row.append(l2);
     list.append(row);
     if (ui && ui.i === i && ui.open && isSel) list.append(tray(host, id, a, i));
   });

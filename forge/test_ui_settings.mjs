@@ -105,6 +105,7 @@ await ctx.close();
 ({ ctx, page } = await open({ width: 390, height: 844, touch: true }));
 await page.evaluate(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'claude-sonnet-5-5', key: '' })));
 await page.reload(); await ready(page);
+await page.click('#sb-more'); // on a phone the status bar items (settings among them) sit behind "..."
 await page.click('#gear'); await page.waitForSelector('#settings[open]');
 assert.equal(await page.inputValue('#s-provider'), 'rules', 'a keyed provider with no key runs as No AI, and Settings shows that');
 await page.click('#sclose'); await ctx.close();
