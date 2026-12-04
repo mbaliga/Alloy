@@ -3,6 +3,7 @@ import { makeScope } from './expr.js';
 import { TYPES, fieldsFor } from './model.js';
 import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
+import { holeManifold } from './hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -103,6 +104,7 @@ export function build(project, wasm) {
         if (cs > d) { const h = (cs - d) / 2; parts.push(A(Manifold.cylinder(h + EPS, cs / 2 + EPS, d / 2, seg).translate([0, 0, -EPS]))); }
         return A(Manifold.union(parts));
       }
+      case 'rect_hole': case 'slot_hole': return holeManifold(f, { Manifold, CrossSection, A, seg, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
         let m = A(Manifold.cylinder(h, d / 2, d / 2, seg));

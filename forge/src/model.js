@@ -14,6 +14,7 @@ import { partOp, effAsset } from './part-ops.js';
 import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
 import { organicOp } from './organic-ai.js'; // ORGANIC
+import { HOLE_TYPES, retypeHole } from './hole-types.js'; // HOLES
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -44,6 +45,7 @@ export const TYPES = {
   // ── F8 modelling tools (src/modelling-types.js): sketch, extrude, revolve, sweep, loft, fillet, hollow, offset_body, combine, mirror_body, pattern_body, align
   ...MODELLING_TYPES,
   // ── end F8
+  ...HOLE_TYPES, // HOLES: rect_hole, slot_hole (src/hole-types.js)
   box: {
     label: 'Box', icon: '▭', place: true,
     desc: 'Rectangular block, optionally with rounded corners',
@@ -70,7 +72,7 @@ export const TYPES = {
     fields: [{ k: 'd', kind: 'num', def: '10', tip: 'Diameter' }],
   },
   slot: {
-    label: 'Slot', icon: '▬', place: true,
+    label: 'Slot solid', icon: '▬', place: true,
     desc: 'Obround (stadium) prism, long axis along local X. Good for vents.',
     fields: [
       { k: 'length', kind: 'num', def: '12', tip: 'Overall length including rounded ends' },
@@ -205,11 +207,11 @@ export function fieldsFor(type) {
   const T = TYPES[type];
   if (!T) return [];
   if (T.noCommon) return T.fields;
-  const head = type === 'hole' || type === 'standoff'
+  const head = T.dirBased
     ? [...COMMON_HEAD, { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' }]
     : COMMON_HEAD;
   const mid = T.place ? [...T.fields, ...PLACE] : T.fields;
-  const withPos = type === 'hole' || type === 'standoff' ? head.concat(mid) : head.concat(mid);
+  const withPos = head.concat(mid);
   return withPos.concat(COMMON_TAIL);
 }
 
@@ -454,6 +456,7 @@ export function applyOps(project, ops, opts = {}) {
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
       }
+      case 'retype_feature': { log.push(retypeHole(P, op, { findFeature, guard, normalizeFeatureFields, defaultFeature })); break; } // HOLES: hole <-> rect hole <-> slot
       case 'remove_feature': {
         const f = findFeature(P, op.id);
         if (!f) throw new Error(`no feature "${op.id}"`);

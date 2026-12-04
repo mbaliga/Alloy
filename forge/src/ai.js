@@ -31,7 +31,7 @@ GEOMETRY KERNEL: settings.kernel is "manifold" (mesh-based solids, no edge fille
 
 FEATURE TYPES (all numeric fields are expression strings or numbers):
 ${types}
-Every feature also has: name, body, op, and (except hole/standoff/split) pos and rot; plus mirror, pat, patN, patD, patAxis, patAngle, patCenter.
+Every feature also has: name, body, op, and (except hole/rect_hole/slot_hole/standoff/split) pos and rot; plus mirror, pat, patN, patD, patAxis, patAngle, patCenter.
 MODELLING TOOLS: build from a profile like a CAD user. 1) add_feature a "sketch" (plane xy|xz|yz or onBody+onFace; quick shapes rect, rounded_rect, circle (w = diameter), ellipse, polygon, slot, or points/spline with a pts table [[x,y],[x,y,bulge],...]; closed:"open" makes a path). 2) add an "extrude" (dist, mode blind|symmetric|through, taper = draft degrees), "revolve" (axis v|u, angle), "sweep" (profile + path sketch) or "loft" (profiles "A|B|C", style ruled|smooth) that names the sketch in profile; op add|cut|intersect and body work as for any solid. The modelling types (sketch, extrude, revolve, sweep, loft) have no pos/rot: the sketch plane and offset place them. Then modify built bodies with typed features that name the body: "fillet" (edges all|vertical|top|bottom|face|point, radius, mode fillet|chamfer), "hollow" (wall, open +z|-z|...|none), "offset_body" (distance), "combine" (body = target, tool, mode union|subtract|intersect, keepTool), "mirror_body", "pattern_body" (linear|polar|grid), "align" (min|center|max|stack). fillet, hollow and offset_body need kernel "occt": add {"op":"set_setting","key":"kernel","value":"occt"} in the same reply. The mesh kernel refuses them, and extrude with taper is exact only for circles, rectangles and regular polygons. A feature whose sketch or body is missing reports a plain error: check project.features before referring to a name.
 ORGANIC SHAPES: a flowing, building-like form (curved walls, soft ridges) is made with lofts through several sketches that change size, shape and rotation along an axis (style smooth), then fillets and a hollow; a hard-edged box is not what was asked.
 
@@ -42,6 +42,7 @@ Ops:
  {"op":"remove_param","name":"x"}
  {"op":"add_feature","feature":{"type":"hole","name":"M3 screw","body":"Lid","d":"3.4","pos":["10","0","baseH+8"],"dir":"-z"},"index":optional}
  {"op":"update_feature","id":"<id or name>","set":{"d":"4","pos":["1","2","3"]}}
+ {"op":"retype_feature","id":"<id or name>","type":"hole|rect_hole|slot_hole"}   (turn a hole into a rectangular hole or a slot, keeping place and depth; then update_feature sets its size)
  {"op":"remove_feature","id":"<id or name>"}
  {"op":"move_feature","id":"<id or name>","index":2}
  {"op":"set_setting","key":"detail","value":64}   (detail = circle segments, density = g/cm³; key "kernel" takes "manifold" or "occt")

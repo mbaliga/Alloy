@@ -29,8 +29,10 @@ import { mountStatusBar } from './statusbar.js';
 import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from './native.js';
 import { runChecks } from './checks.js';
-import { fillAddMenu, addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
-import { mountOrganicMenu, organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
+import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
+import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from './hole-types.js'; // HOLES
+import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
+import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
 import { createOcctClient } from './occt/client.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
@@ -115,7 +117,7 @@ const S = {
 };
 const buildGate = createBuildGate();
 let replyCard, ux, ux2, noKeyLine;
-let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, chromeEnv = {}, rebuildT = 0, previewT = 0;
+let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, tools = null, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
@@ -291,12 +293,8 @@ function renderPanes() {
   if (analyzeUi) { analyzeUi.refreshTabs(); if (S.pane === 'analyze' || (popout && popout.isOut('analysis'))) { const ap = $('#p-analyze'); if (popout && popout.isOut('analysis')) ap.hidden = false; analyzeUi.render(ap); } } // a popped-out Analysis window shows the pane wherever the left panel is
   if (pageTabs) pageTabs.sync();
 }
-// "Add feature" menu: built-ins plus the feature types of the packages switched on in this project
-function refreshAddMenu() {
-  const sel = $('#addf'); if (!sel) return;
-  sel.querySelectorAll('option[data-ext]').forEach((o) => o.remove());
-  for (const [k, T] of Object.entries(extTypes())) if (enabledIn(S.project, T.ext)) sel.append(h('option', { value: k, 'data-ext': T.ext }, `${T.icon} ${T.label} · ${registry.get(T.ext)?.manifest.name || T.ext}`));
-}
+// the creation menus rebuild when opened; an open one follows the packages switched on in this project
+function refreshAddMenu() { if (tools) tools.refresh(); }
 // Only the user changes which extensions are on: a typed op with actor 'user', one undoable step
 // Built-in analyses: the four packages that ship with Forge (own code, same origin, listed in build.mjs) install and switch on with one
 // press, with no consent dialog (that is for packages from elsewhere). They run in their own Worker like any package. Switched on with
@@ -456,6 +454,7 @@ async function fieldInput(input, o) {
   if (isExpr(text)) {
     const np = clone(S.project);
     o.apply(vec ? null : text, np, text);
+    if (JSON.stringify(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
     commit(np); return;
   }
   if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
@@ -512,7 +511,13 @@ function renderInspector() {
       ibtn('', 'copy', 'Duplicate', 'dup', dup),
       ibtn('', 'trash-2', 'Delete', 'del', del, { disabled: lk }))), it);
   if (lk) box.append(h('div', { class: 'lockline' }, f.locked ? 'Locked. The AI and the gizmo can’t change it.' : `Body ${f.body} is locked.`));
-  for (const fd of fieldsFor(f.type)) {
+  if (isHoleType(f.type)) { // hole, rect hole, slot: switch kind in one tap; the sizes come first
+    box.append(h('div', { class: 'seg holekind', role: 'group', 'aria-label': 'Kind of hole' }, HOLE_FAMILY.map((k) => h('button', { type: 'button', class: 'chip' + (f.type === k ? ' on' : ''), 'data-kind': k, 'aria-pressed': String(f.type === k), disabled: lk,
+      onclick: () => { if (f.type === k) return; try { commit(applyOps(S.project, [{ op: 'retype_feature', id: f.id, type: k }], { actor: 'user' }).project); blip(800); } catch (e) { say(String(e.message || e)); } } }, HOLE_LABEL[k]))));
+  }
+  const flds = fieldsFor(f.type);
+  if (isHoleType(f.type)) { const first = ['d', 'w', 'h', 'length', 'width', 'depth', 'rr', 'spin', 'cboreD', 'cboreDepth', 'cskD']; flds.sort((a, b) => (first.includes(a.k) ? first.indexOf(a.k) : 99) - (first.includes(b.k) ? first.indexOf(b.k) : 99)); }
+  for (const fd of flds) {
     if (fd.show && !fd.show(f)) continue;
     if (fd.kind === 'json' && T.organic) continue; // ORGANIC: edited by the tables below
     const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
@@ -526,6 +531,7 @@ function renderInspector() {
           applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
     } else if (fd.kind === 'num') {
       ctl = h('input', { value: fieldShow(fd, f[fd.k]), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
+        oninput: (e) => { if (!isPlain(e.target.value) || isLenField(fd) && getUnits().len !== 'mm') return; const np = clone(S.project); np.features.find((x) => x.id === f.id)[fd.k] = e.target.value.trim(); preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
         onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, len: isLenField(fd), prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n));
     else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
@@ -802,6 +808,7 @@ function setHover(e, x, y, pr) {
   card.style.left = Math.max(8, Math.min(x + 18, vw - w - 8)) + 'px'; card.style.top = Math.max(8, y + 18 + hh > vh ? y - hh - 12 : y + 18) + 'px';
 }
 function onHover(e, x, y, pr) {
+  if (tools && tools.hover(e, x, y)) return; // placing: the ghost follows the pointer, nothing else reacts
   setHover(e, x, y, pr);
   if (S.mode === 'orbit' && extUi) extUi.showProbe(pr, { hover: true }); // an analysis result on the model: its value under the pointer
   else if (S.mode !== 'measure' && extUi) extUi.showProbe(null, { hover: true });
@@ -840,6 +847,7 @@ function addAtPick(type) {
 
 function onPick(e, extra) {
   if (askFocus && askFocus.consume(e)) return; // Pick in the prompt panel: this click chooses what the request is about
+  if (tools && tools.pick(e, extra)) return; // a placement tool is armed: this click places (or previews, on touch)
   if (e && e.opening && !e.body && (S.mode === 'measure' || S.mode === 'pick')) return; // a ray through an opening that hit nothing solid
   if (S.mode === 'measure') { if (!e) return; S.measure = S.measure.length >= 2 ? [e.point] : [...S.measure, e.point]; tapInfo = infoFor(e); tapProbe = (extra && extra.probe) || null; view.setMarks(S.measure); renderPick(); blip(700); return; }
   if (S.mode === 'pick') { if (!e || e.asm) return; S.pick = e; view.setMarks([e.point]); renderPick(); blip(700); return; }
@@ -1242,16 +1250,16 @@ async function boot() {
   const pickFile = (kind) => { S.asmPending = kind === 'assembly'; const f = $('#file'); f.accept = kind === 'model' ? '.stp,.step,.stl,.obj' : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { c.onclick = () => { const sel = $('#kernel'); if (sel.value !== c.dataset.k) { sel.value = c.dataset.k; sel.dispatchEvent(new Event('change')); } }; });
-  $('#addf').addEventListener('change', (e) => {
-    const t = e.target.value; e.target.value = ''; if (!t) return;
+  // One typed feature added from a tool menu (Draw: organic shapes, packages; Modify: operations on the selection).
+  const addType = (t, over = {}) => {
     if (organicAdd(t, { S, clone, commit, defaultFeature, applyOps, say, blip, showSheet, bodies: S.result?.bodies.map((b) => b.name) || [], bodyLocked, h })) return; // ORGANIC
     const bodies = S.result?.bodies.map((b) => b.name) || [];
     const target = S.selBody && !bodyLocked(S.project, S.selBody) ? S.selBody : bodies.find((b) => !bodyLocked(S.project, b)) || 'Body';
     const np = clone(S.project);
-    const f = defaultFeature(t, { ...(t === 'sketch' ? {} : { body: target }), ...addDefaults(t, S.project, bodies, target) }); if (S.pick && 'pos' in f) f.pos = S.pick.point.map(r2);
+    const f = defaultFeature(t, { ...(t === 'sketch' ? {} : { body: target }), ...addDefaults(t, S.project, bodies, target), ...over }); if (S.pick && 'pos' in f) f.pos = S.pick.point.map(r2);
     if (S.pick && t === 'fillet') { f.edges = 'point'; f.at = S.pick.point.map((v) => String(r2(v))); } // a point picked on the model chooses the edge
     np.features.push(f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
-  });
+  };
   const exp = $('#expm');
   $('#exp').onclick = (e) => {
     e.stopPropagation(); exp.textContent = '';
@@ -1288,8 +1296,10 @@ async function boot() {
     move: act('move', () => setGizmo('translate')), rotate: act('rotate', () => setGizmo('rotate')),
     hide: act('hide'), lock: act('lock'), solo: act('solo'),
     frame: act('frame', () => view.fit()), fit: () => { view.fit(); },
-    deselect: () => { $('#ctxmenu').hidden = true; if (S.mode === 'measure') clearMeasure(); S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); },
+    deselect: () => { if (tools && tools.cancel()) return; $('#ctxmenu').hidden = true; if (S.mode === 'measure') clearMeasure(); S.sel = null; S.selBody = null; S.multi = new Set(); refreshSel(); },
     ...Object.fromEntries(VIEWS.map((v) => ['v-' + v.id, () => chromeEnv.setView(v.id)])),
+    't-feature': () => tools.openMenu('feature'), 't-draw': () => tools.openMenu('draw'), 't-modify': () => tools.openMenu('modify'),
+    'tool-hole': () => tools.arm('hole'), 'tool-rect-hole': () => tools.arm('rect_hole'), 'tool-slot': () => tools.arm('slot_hole'), 'tool-boss': () => tools.arm('standoff'), 'tool-box': () => tools.arm('box'), 'tool-sphere': () => tools.arm('sphere'),
     'm-orbit': () => setMode('orbit'), 'm-measure': () => setMode('measure'), proj: () => chromeEnv.toggleProj(), section: () => chromeEnv.toggleSection(),
     overlays: click('#layers-btn'), snap: click('[data-gz="snap"]'), grid: click('#gridtog'), edges: click('#edges'),
     'a-analysis': click('#t-an'), 'a-design': click('#pt-design'), 'a-loops': click('#pt-loops'), 'pop-design': () => popout.toggle('design', { focus: true }) || undefined, 'pop-loops': () => popout.toggle('loops', { focus: true }) || undefined, 'pop-analysis': () => popout.toggle('analysis', { focus: true }) || undefined, export: click('#exp'), settings: click('#gear'), theme: click('#theme'),
@@ -1302,8 +1312,8 @@ async function boot() {
     const id = keymap.match(e); if (!id) return;
     if (keymap.run(id, e)) e.preventDefault();
   });
-  const addSel = $('#addf'); fillAddMenu(addSel, TYPES, h);
-  mountOrganicMenu(addSel, h); { const st = document.createElement('style'); st.textContent = organicStyle(); document.head.append(st); } // ORGANIC
+  { const st = document.createElement('style'); st.textContent = organicStyle(); document.head.append(st); } // ORGANIC
+  tools = mountTools({ S, view, h, $, blip, say, noHover, infoFor, addType, setGizmo, bodyLocked, applyOps, commit, showSheet }); window.__tools = tools;
 
   // ───── extension host
   registry = new ExtRegistry({ store: typeof indexedDB !== 'undefined' ? idbStore() : memoryStore() });

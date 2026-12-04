@@ -8,6 +8,7 @@
 //   S.dispose(r.id)
 import { makeScope } from '../expr.js';
 import { TYPES } from '../model.js';
+import { holeOcct } from '../hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
@@ -91,6 +92,7 @@ export function createSession(k, { log = () => {} } = {}) {
         const cs = num(f.cskD || '0'); if (cs > d) s = s.fuse(k.cone('z', cs / 2 + EPS, d / 2, -EPS, (cs - d) / 2));
         return s;
       }
+      case 'rect_hole': case 'slot_hole': return holeOcct(f, { k, R, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
         let s = R.makeCylinder(d / 2, h, [0, 0, 0], [0, 0, 1]);
