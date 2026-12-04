@@ -228,7 +228,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
   for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#addwrap button', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
-  const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Design', 'Analysis', 'Loops']);
+  const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Model', 'Loops', 'Analysis']);
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
   // the dock sits above the tabs, above the prompt
@@ -246,7 +246,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   // header overflow and More
   await page.tap('#hmore'); await page.waitForSelector('#hsec.open'); for (const id of ['new', 'tmpl', 'imp', 'exp']) assert.ok(await page.isVisible('#' + id), id);
   await shot(page, 'phone_more_header'); await page.tap('#hmore');
-  // Design changed: More no longer lives in a bottom bar; it is in the Design tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Design sheet first.
+  // Design changed: More no longer lives in a bottom bar; it is in the Model tab's strip (test_ui_tabs.mjs: 'Inspect and More moved into the Design strip'), so open the Model sheet first.
   await page.tap('#sb-more'); await page.waitForSelector('#sbitems', { state: 'visible' }); assert.ok(await page.isVisible('#kchip')); await page.tap('#kchip'); await page.waitForSelector('#kerneldlg[open]'); await page.tap('#kclose');
   // views: the split button works by touch
   await page.tap('#vk-iso'); assert.equal(await face(page), 'iso'); for (const id of ['fit-btn', 'vk-iso']) assert.ok(await page.isVisible('#' + id), id + ' is visible on the phone'); await page.tap('#sb-more'); await page.waitForSelector('#sbitems.open'); for (const id of ['theme', 'kchip', 'ortho']) assert.ok(await page.isVisible('#' + id), id + ' is in the status sheet'); await page.tap('#sb-more'); await shot(page, 'phone_chrome');

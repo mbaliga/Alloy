@@ -147,7 +147,7 @@ export function mountAnalyze(env) {
   }
   function schedulePoll() {
     clearTimeout(pollTimer); pollTimer = null;
-    if (S.pane !== 'analyze' || !(st.running || (st.jobs && st.jobs.some((j) => j.state === 'queued' || j.state === 'running')))) return;
+    if ((S.pane !== 'analyze' && !S.analysisOut) || !(st.running || (st.jobs && st.jobs.some((j) => j.state === 'queued' || j.state === 'running')))) return;
     pollTimer = setTimeout(refreshJobs, 1500);
   }
   function renderJobsOnly() { const old = box && box.querySelector('#rjobs'); if (old) old.replaceWith(jobsBlock()); }

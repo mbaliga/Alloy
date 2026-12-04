@@ -67,6 +67,7 @@ import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
 import { mountVignette } from './vignette.js';
 import { mountLoopsPage } from './loops-page.js';
+import { mountPopout } from './popout.js';
 import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
@@ -280,14 +281,14 @@ function renderTop() {
   if (ux) ux.refresh();
 }
 
-let pageTabs = null, loopsPage = null;
+let pageTabs = null, loopsPage = null, popout = null;
 function renderPanes() {
   document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
   document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane; });
   layersPanel.render(); renderParams(); renderCheck();
   if (loopPane) loopPane.refresh();
   if (extUi) { extUi.refreshTabs(); if (S.pane === 'ext') extUi.renderExtPane($('#p-ext')); refreshAddMenu(); }
-  if (analyzeUi) { analyzeUi.refreshTabs(); if (S.pane === 'analyze') analyzeUi.render($('#p-analyze')); }
+  if (analyzeUi) { analyzeUi.refreshTabs(); if (S.pane === 'analyze' || (popout && popout.isOut('analysis'))) { const ap = $('#p-analyze'); if (popout && popout.isOut('analysis')) ap.hidden = false; analyzeUi.render(ap); } } // a popped-out Analysis window shows the pane wherever the left panel is
   if (pageTabs) pageTabs.sync();
 }
 // "Add feature" menu: built-ins plus the feature types of the packages switched on in this project
@@ -1291,7 +1292,7 @@ async function boot() {
     ...Object.fromEntries(VIEWS.map((v) => ['v-' + v.id, () => chromeEnv.setView(v.id)])),
     'm-orbit': () => setMode('orbit'), 'm-measure': () => setMode('measure'), proj: () => chromeEnv.toggleProj(), section: () => chromeEnv.toggleSection(),
     overlays: click('#layers-btn'), snap: click('[data-gz="snap"]'), grid: click('#gridtog'), edges: click('#edges'),
-    'a-analysis': click('#t-an'), 'a-design': click('#pt-design'), export: click('#exp'), settings: click('#gear'), theme: click('#theme'),
+    'a-analysis': click('#t-an'), 'a-design': click('#pt-design'), 'a-loops': click('#pt-loops'), 'pop-design': () => popout.toggle('design', { focus: true }) || undefined, 'pop-loops': () => popout.toggle('loops', { focus: true }) || undefined, 'pop-analysis': () => popout.toggle('analysis', { focus: true }) || undefined, export: click('#exp'), settings: click('#gear'), theme: click('#theme'),
     shortcuts: () => { chromeEnv.openShortcuts(); },
   });
   addEventListener('keydown', (e) => {
@@ -1330,7 +1331,15 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi, onPage: () => loopsPage && loopsPage.sync() });
+  // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
+  { const home = { p: null, next: null };
+    popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis') renderPanes(); },
+      adapters: {
+        loops: { enter: (body) => loopsPage && loopsPage.host(body), leave: () => loopsPage && loopsPage.host(null) },
+        analysis: { enter: (body) => { const ap = $('#p-analyze'); if (!home.p) { home.p = ap.parentNode; home.next = ap.nextSibling; } body.append(ap); ap.hidden = false; },
+          leave: () => { const ap = $('#p-analyze'); if (home.p) { home.p.insertBefore(ap, home.next && home.next.parentNode === home.p ? home.next : null); home.p = null; } ap.hidden = S.pane !== 'analyze'; } },
+      } }); }
+  pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi, onPage: () => loopsPage && loopsPage.sync(), pop: popout });
   analyzeUi = mountAnalyze({ openAnalysis, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
@@ -1362,7 +1371,7 @@ async function boot() {
       restore() { if (!prev) return; if (S.result) view.setResult(S.result, meta()); prev.dispose && prev.dispose(); prev = null; },
     };
   })();
-  loopsPage = mountLoopsPage({ S, $, h, store, view, pane: loopPane, act: loopAct, preview: loopPreview, hist: () => (loopPane.library ? loopPane.library.history() : []), say, blip });
+  loopsPage = mountLoopsPage({ S, $, h, store, pop: popout, pane: loopPane, act: loopAct, preview: loopPreview, hist: () => (loopPane.library ? loopPane.library.history() : []), say, blip });
   loopsPage.sync();
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
@@ -1379,7 +1388,7 @@ async function boot() {
   mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
-  window.__af = { updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

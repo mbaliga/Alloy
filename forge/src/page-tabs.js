@@ -1,5 +1,6 @@
-// Page-level tabs: DESIGN, ANALYSIS, LOOPS, as rounded glass pills at the left of the bottom bar (the status items sit at its right). The page is the design (viewport, Layers/Params/Check, Inspector,
+// Page-level tabs: MODEL, LOOPS, ANALYSIS (the Model page's internal id is 'design'), as rounded glass pills at the left of the bottom bar (the status items sit at its right). The page is the design (viewport, Layers/Params/Check, Inspector,
 // prompt) or one of two work areas that get real room: a wide panel beside the viewport on a desktop, a full-screen sheet on a phone.
+// Any unselected tab can be dragged out of the bar (or popped out from the keyboard): it becomes a window over the current page (src/popout.js) and the tab shows a popped state.
 // Which tab is current is derived from the left panel's pane (S.pane), so every old way of opening Analyze or Loop (a chip, the header
 // flask, the bottom bar) lands on the right tab. The choice is remembered in this browser only.
 const KEY = 'forge.page';
@@ -206,6 +207,16 @@ html body #statusbar .sbread{padding:0 var(--gap)}
 html body #rcol{right:calc(var(--edge) + var(--sar));bottom:calc(var(--vh) - var(--bot-top) + var(--gap))}
 html body #rcol #rail{top:var(--rail-top);right:calc(var(--edge) + var(--sar));transform:none;width:var(--rcol-w);border-radius:var(--bar-r);box-sizing:border-box;padding:var(--bar-pad)}
 html body #rcol #rail .rbtn{width:var(--ctl);height:var(--ctl);min-width:var(--ctl);min-height:var(--ctl)}
+/* the compass is part of the viewport corner, not a floating widget: with no backdrop, and on a window wide enough for the right column and the centred stack never to meet
+   the column (readout above, triad below) sits one --gap above the page bar. Narrower windows keep the column lifted above the prompt stack. */
+@media(min-width:1200px) and (min-height:600px){
+ :root{--rail-top:max(var(--top),min(calc(var(--vh) / 2 - var(--rail-h) / 2),calc(var(--vh) - var(--tabs-h) - var(--gap) - var(--rcol-h) - var(--gap) - var(--rail-h))))}
+ html body #rcol{bottom:calc(var(--tabs-h) + var(--gap))}
+ html body #rcol #viewkit{align-items:flex-end}
+ html body #rcol #legend{width:min(280px,calc(50vw - var(--stack-w) / 2 - var(--edge) - var(--gap)))}
+}
+html body #vk-cv{filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+html body.light #vk-cv{filter:drop-shadow(0 1px 2px rgba(30,50,60,.35))}
 /* the first-run note sits in the free band between the two columns (left panel .. Inspector), on the --top row; on a phone between the left margin and the navigation bar */
 /* a short landscape window has no height for the triad and the readout next to a vertical bar: the navigation bar lies flat under the header, the readout lives in the Layers panel and the Inspector */
 @media(max-height:520px){
@@ -230,7 +241,7 @@ html body .pgtabs .pt-i svg{width:18px;height:18px}
 `;
 export function mountAlign() { if (typeof document === 'undefined' || document.getElementById('align-style')) return; const s = document.createElement('style'); s.id = 'align-style'; s.textContent = ALIGN_CSS; document.head.append(s); }
 
-export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage }) {
+export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }) {
   if (!document.getElementById('page-style')) { const st = document.createElement('style'); st.id = 'page-style'; st.textContent = PAGE_CSS; document.head.append(st); }
   const strip = $('#ptabs'); if (!strip) return { sync() {}, restore() {} };
   const tabs = [...strip.querySelectorAll('[role=tab]')];
@@ -243,15 +254,16 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage }) {
     const b = $('#pt-badge'), an = getAnalyze && getAnalyze(); if (!b) return;
     const st = an && an.state, run = !!(st && st.running), res = !!(st && st.result && !st.running);
     b.hidden = !(run || res); b.dataset.s = run ? 'run' : res ? 'done' : ''; b.textContent = run ? '●' : res ? '✓' : '';
-    const t = $('#t-an'); if (t) { t.dataset.state = run ? 'running' : res ? 'result' : ''; t.setAttribute('aria-label', 'Analysis' + (run ? ', running' : res ? ', result ready' : '')); }
+    const t = $('#t-an'); if (t) { t.dataset.state = run ? 'running' : res ? 'result' : ''; t.setAttribute('aria-label', 'Analysis' + (pop && pop.isOut('analysis') ? ', popped out' : '') + (run ? ', running' : res ? ', result ready' : '')); }
   }
   function sync() {
     const p = pageOf(S.pane);
     if (p === 'design' && S.pane !== 'ext') S.lastDesign = S.pane;
     document.body.dataset.page = p;
+    if (pop) pop.onPage(p); // the selected page is the main surface: a popped-out tab that is selected is popped back in
     for (const t of tabs) { const on = t.dataset.page === p; t.setAttribute('aria-selected', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; }
-    const ds = $('#pt-design'); if (ds) { const open = mobile() && p === 'design' && !!document.querySelector('#left.show,#inspsec.show'); ds.setAttribute('aria-expanded', String(open)); ds.title = mobile() && p === 'design' ? (open ? 'Design: close the panels' : 'Design: open Layers, Params, Check') : ''; }
-    badge();
+    const ds = $('#pt-design'); if (ds) { const open = mobile() && p === 'design' && !!document.querySelector('#left.show,#inspsec.show'); ds.setAttribute('aria-expanded', String(open)); ds.title = mobile() && p === 'design' ? (open ? 'Model: close the panels' : 'Model: open Layers, Params, Check') : ''; }
+    badge(); paint();
     if (onPage) onPage(p);
     if (ready) save(p);
   }
@@ -279,10 +291,53 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage }) {
       e.preventDefault(); tabs[n].focus(); tabs[n].click();
     });
   }
+  const NM = { design: 'Model', loops: 'Loops', analysis: 'Analysis' };
+  /** The popped state of each tab: a ring and a dot (CSS), and the name says so for screen readers. */
+  function paint() {
+    for (const t of tabs) {
+      const out = !!(pop && pop.isOut(t.dataset.page)); t.dataset.popped = out ? 'true' : 'false';
+      if (t.id !== 't-an') t.setAttribute('aria-label', NM[t.dataset.page] + (out ? ', popped out' : ''));
+      else badge();
+      if (out) t.setAttribute('aria-description', 'Popped out as a window. Select it to dock it back as the page.'); else t.removeAttribute('aria-description');
+    }
+  }
+  // drag an unselected tab up out of the bar: a ghost follows the pointer, and letting go outside the bar pops it out where it was dropped (a sheet on a phone)
+  if (pop) {
+    let st = null, ghost = null, swallow = false;
+    const clear = () => { if (ghost) ghost.remove(); ghost = null; st = null; document.body.classList.remove('pt-dragging'); };
+    strip.addEventListener('pointerdown', (e) => {
+      const t = e.target.closest && e.target.closest('[role=tab]'); if (!t || (e.pointerType === 'mouse' && e.button !== 0) || t.getAttribute('aria-selected') === 'true') return;
+      st = { t, id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    strip.addEventListener('pointermove', (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      if (!ghost) {
+        if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 10) return;
+        ghost = document.createElement('div'); ghost.className = 'pt-ghost'; ghost.setAttribute('aria-hidden', 'true'); ghost.textContent = NM[st.t.dataset.page]; document.body.append(ghost); document.body.classList.add('pt-dragging');
+        try { st.t.setPointerCapture(e.pointerId); } catch (_) { /* the ghost still follows over the bar */ }
+      }
+      ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+    });
+    const end = (e, cancel) => {
+      if (!st || e.pointerId !== st.id) return;
+      const was = ghost, page = st.t.dataset.page, bar = $('#botstrip').getBoundingClientRect(), out = !cancel && e.clientY < bar.top - 8;
+      clear();
+      if (was) { swallow = true; setTimeout(() => { swallow = false; }, 0); if (out && pop.popOut(page, { at: { x: e.clientX, y: e.clientY } })) { const w = pop.win(page); if (w) w.bar.focus({ preventScroll: true }); } }
+    };
+    strip.addEventListener('pointerup', (e) => end(e, false)); strip.addEventListener('pointercancel', (e) => end(e, true));
+    strip.addEventListener('click', (e) => { if (swallow) { e.stopPropagation(); e.preventDefault(); } }, true); // the click that ends a drag is not a selection
+    // keyboard: Shift+Enter, the context-menu key or Shift+F10 pops an unselected tab out (and a popped one back in); a mouse right-click does the same
+    const flip = (t) => { const p = t.dataset.page; if (t.getAttribute('aria-selected') === 'true') return false; if (pop.isOut(p)) { pop.popIn(p); t.focus(); } else pop.popOut(p, { focus: true }); return true; };
+    strip.addEventListener('keydown', (e) => {
+      const t = e.target.closest && e.target.closest('[role=tab]'); if (!t) return;
+      if ((e.key === 'Enter' && e.shiftKey) || e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { if (flip(t)) { e.preventDefault(); e.stopPropagation(); } }
+    }, true);
+    strip.addEventListener('contextmenu', (e) => { const t = e.target.closest && e.target.closest('[role=tab]'); if (!t || matchMedia('(pointer:coarse)').matches) return; if (flip(t)) e.preventDefault(); });
+  }
   const pane = $('#p-analyze'); if (pane && window.MutationObserver) new MutationObserver(badge).observe(pane, { childList: true, subtree: true });
   return {
-    sync, badge,
+    sync, badge, paint,
     /** After boot: go to the remembered tab. From here on every change is remembered. */
-    restore() { const p = saved(); ready = true; if (p !== 'design') go(p); else sync(); },
+    restore() { const p = saved(); ready = true; if (pop) pop.restore(p); if (p !== 'design') go(p); else sync(); },
   };
 }

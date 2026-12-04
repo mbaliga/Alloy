@@ -129,7 +129,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.waitForFunction(() => window.__af.analyze.state.running || document.querySelector('#p-analyze #an-result'), null, { timeout: 30000 });
   await page.waitForSelector('#p-analyze #an-result', { state: 'attached', timeout: 150000 });
   assert.equal(await page.evaluate(() => window.__af.replyCard.queue.key), null, T + ': the queue is empty again');
-  assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis', T + ': a run from a next-step chip opens the ANALYSIS tab (owner decision: Analysis has its own page; the viewport is one tap away on the DESIGN tab)');
+  assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis', T + ': a run from a next-step chip opens the ANALYSIS tab (owner decision: Analysis has its own page; the viewport is one tap away on the MODEL tab)');
   await page.tap('#t-an'); await page.waitForSelector('#left.show #an-result'); // the person opens it when they want the numbers
   await shot(page, 'ux-3b-result');
   // plain words on the result
@@ -142,7 +142,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   assert.ok(!/SURFACE_TEMPERATURE/.test(lg) && /Surface temperature \(/i.test(lg), T + ': the legend names the field in words: ' + lg.slice(0, 120));
   // the analysis sheet covers the card and the prompt on a phone: its close button gives them back
   await page.tap('#left .sheet-close'); assert.equal(await page.isVisible('#left.show'), false, T + ': the sheet closes');
-  // the prompt stack belongs to DESIGN: go back there (its sheet opens, close it) before the card checks
+  // the prompt stack belongs to MODEL: go back there (its sheet opens, close it) before the card checks
   await page.tap('#pt-design'); await page.waitForFunction(() => document.body.dataset.page === 'design'); await page.waitForTimeout(400); if (await page.isVisible('#left.show')) await page.tap('#left .sheet-close');
   // the card collapsed by itself (nothing wrong), tapping brings it back
   await page.evaluate(() => window.__af.replyCard.show('Heat result is ready.', null));
@@ -229,9 +229,9 @@ for (const [name, vp, touch] of R2) {
   await page.evaluate(() => { const A = window.__af; A.replyCard.show('Heat done.', null); }); // (a reply with nothing of its own keeps Undo for the last edit)
   assert.equal(await page.evaluate(() => !!document.querySelector('#reply .lnk')), true, T + ': Undo stays until something else changes the document');
   // (2) panels: the sheet did not open by itself; one panel at a time; nothing on top of the model's middle
-  await page.evaluate(() => document.querySelector('#pt-design').click()); // a chip run opens the ANALYSIS tab (its own page); DESIGN brings the viewport back
+  await page.evaluate(() => document.querySelector('#pt-design').click()); // a chip run opens the ANALYSIS tab (its own page); MODEL brings the viewport back
   const sheetOpen = await page.evaluate(() => { const l = document.querySelector('#left'); return innerWidth < 900 && l.classList.contains('show'); });
-  assert.equal(sheetOpen, false, T + ': on the DESIGN tab no Analyze sheet covers the model');
+  assert.equal(sheetOpen, false, T + ': on the MODEL tab no Analyze sheet covers the model');
   await click('#spark'); await page.waitForSelector('#promptbar.open');
   const boxes = await page.evaluate(() => Object.fromEntries(['#reply', '#promptbar', '#legend', '#left', '#stats'].map((s) => { const e = document.querySelector(s); const r = e && e.getBoundingClientRect(); const vis = e && !e.hidden && getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0; return [s, vis ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null]; })));
   const vis = Object.entries(boxes).filter(([, v]) => v);

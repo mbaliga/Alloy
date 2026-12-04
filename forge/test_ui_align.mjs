@@ -39,7 +39,7 @@ function collect() {
   const px = (v) => parseFloat(v) || 0;
   const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;left:0;top:0;height:0'; document.body.append(probe); // custom properties hold calc() text: measure them
   const tok = (n) => { probe.style.width = `var(${n})`; return probe.getBoundingClientRect().width; };
-  const out = { W: innerWidth, H: innerHeight, tok: { edge: tok('--edge'), pad: tok('--bar-pad'), padx: tok('--pad-x'), ctl: tok('--ctl'), rowh: tok('--bar-h'), r: tok('--bar-r') }, el: {}, sb: [] };
+  const out = { W: innerWidth, H: innerHeight, tok: { edge: tok('--edge'), pad: tok('--bar-pad'), padx: tok('--pad-x'), ctl: tok('--ctl'), gap: tok('--gap'), rowh: tok('--bar-h'), r: tok('--bar-r') }, el: {}, sb: [] };
   for (const [k, sel] of Object.entries(window.__EL)) {
     const e = document.querySelector(sel); if (!e) continue;
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e); if (!r.width || !r.height || cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
@@ -86,6 +86,7 @@ function check(T, d, state) {
   if (E.hdrL && E.hdrR) { need(Math.abs(E.hdrL.cy - E.hdrR.cy) <= TOL && Math.abs(E.hdrL.h - E.hdrR.h) <= TOL, `header groups share a row: ${E.hdrL.t}/${E.hdrL.h} vs ${E.hdrR.t}/${E.hdrR.h}`); }
   // 3. right column: stats, triad and navigation bar end at the window margin, like everything else on the right
   for (const k of ['stats', 'triad', 'rail', 'hdrR', 'insp']) if (E[k] && !(sheet && k !== 'hdrR')) need(Math.abs(d.W - E[k].r - d.tok.edge) <= TOL, `${k} ends at the right margin: gap ${(d.W - E[k].r).toFixed(1)} vs ${d.tok.edge}`);
+  if (E.triad && E.bar && d.W >= 1200 && d.H >= 600) need(Math.abs(E.bar.t - E.triad.b - d.tok.gap) <= TOL, `the triad's bottom is one --gap above the page bar: bar top ${E.bar.t.toFixed(1)}, triad bottom ${E.triad.b.toFixed(1)}, gap ${d.tok.gap}`);
   for (const k of ['hdrL', 'left']) if (E[k] && !(sheet && k === 'left')) need(Math.abs(E[k].l - d.tok.edge) <= TOL, `${k} starts at the left margin: ${E[k].l.toFixed(1)} vs ${d.tok.edge}`);
   // 4. row heights and radii: one family
   const rowH = d.tok.rowh;

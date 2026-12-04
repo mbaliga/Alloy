@@ -16,10 +16,11 @@ Flow: import a PCB assembly STEP (with the old case) → see it → design the e
 10. Open the 3MF in Bambu Studio for the A1 mini and check the orientation. Export is the up-arrow in the top-right cluster; on a phone it sits behind the cluster's "..." button.
 
 ## Layout in one breath (so you can find things on stage)
-- Top left: name. Top right: undo, redo, new, template, analyze, export, import, kernel. Left card: Layers, Params, Check (one fixed size on Design and Analysis). Right edge, middle: navigation bar (orbit, pan, zoom, centre). Bottom right above the bar: the axes triad (click ISO for the default view). Bottom: prompt and tools, then the page bar: DESIGN, ANALYSIS, LOOPS on the left, status items (units, projection, grid, snap, kernel, theme, sound, settings) on the right. Hover an icon, or long-press on touch, for its name.
+- Top left: name. Top right: undo, redo, new, template, analyze, export, import, kernel. Left card: Layers, Params, Check (one fixed size on Model and Analysis). Right edge, middle: navigation bar (orbit, pan, zoom, centre). Bottom right, one gap above the page bar: the axes triad (click ISO for the default view). Bottom: prompt and tools, then the page bar: MODEL, LOOPS, ANALYSIS on the left, status items (units, projection, grid, snap, kernel, theme, sound, settings) on the right. Hover an icon, or long-press on touch, for its name.
 - Press ? for the Shortcuts dialog: search, rebind, reset, export. Settings can switch the vignette edges, the orientation triad and the Loops glow off.
 - Select any object and press Move or Rotate: it gets a gizmo, or a one-line reason why not (locked, hidden, reference only) with an Unlock or Show button.
-- LOOPS tab: the loop graph on a dot grid, the model in a window, a Canvas | List switch (newest first).
+- Pop-out: drag an unselected tab (say ANALYSIS) up out of the bar: it becomes a window over the current page and the tab shows a dot. Pop in docks it back; selecting the tab makes it the main page. Shift+Enter on a tab does the same from the keyboard.
+- LOOPS tab: the loop graph on a dot grid, the model in a window (the MODEL tab popped out), a Canvas | List switch (newest first).
 
 ## Known gaps (say these out loud)
 - Heat numbers are built-in estimates, not validated. Board power is assumed (1 W) unless you set it. Draft quality (3 mm voxels) can lose a thin board's heat source and show a flat 25 °C with a warning: use normal.

@@ -92,6 +92,8 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   const hc = await rect(page, '#topbar'); assert.ok(Math.abs(hc.r - nav.r) <= 1, T + ': header cluster and navigation bar share a right edge ' + hc.r + ' vs ' + nav.r);
   const vkb = await rect(page, '#viewkit'); assert.ok(Math.abs(vkb.r - nav.r) <= 1, T + ': view toolkit shares the right edge ' + vkb.r + ' vs ' + nav.r);
   assert.ok(vkb.t >= nav.b - 1 && vkb.b <= strip.t, T + ': the orientation toolkit sits at the bottom, below the navigation bar ' + JSON.stringify([vkb, nav]));
+  // the compass is not floating: on a wide window the triad's bottom is one --gap above the page bar (flush with the corner), and it has no backdrop disc
+  if (!phone && W >= 1200 && H >= 600) { const cvr = await rect(page, '#vk-cv'), gp = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap'))); assert.ok(Math.abs(strip.t - gp - cvr.b) <= 1.5, T + ': the triad sits one --gap above the page bar ' + JSON.stringify([strip.t, gp, cvr.b])); assert.ok(Math.abs(W - edge - cvr.r) <= 40, T + ': and in the bottom right corner'); }
   // centred on the right edge, unless the bottom stack (note, prompt row, bar) is tall enough that the triad and readout need the room: then the bar rests one --gap above them (no overlaps: test_ui_align)
   const stt = await rect(page, '#stats'), colTop = stt ? stt.t : vkb.t;
   if (!phone && H > 520) assert.ok(Math.abs((nav.t + nav.b) / 2 - H / 2) <= 4 || Math.abs(nav.b + 8 - colTop) <= 2, T + ': the navigation bar is centred on the right edge, or rests above the triad ' + JSON.stringify([nav, stt, vkb]));

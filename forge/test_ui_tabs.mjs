@@ -1,4 +1,4 @@
-// Browser test for the page-level tabs (DESIGN / ANALYSIS / LOOPS) docked to the bottom edge, shaped like browser tabs (Playwright). Needs a browser:
+// Browser test for the page-level tabs (MODEL / LOOPS / ANALYSIS) docked to the bottom edge, shaped like browser tabs (Playwright). Needs a browser:
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/usr/bin/google-chrome node test_ui_tabs.mjs     (SHOTS=<dir> saves screenshots)
 // Per size (1440x900 desktop, 390x844 touch phone) and theme (dark, light): the strip is visible and labelled in words, a tab is 44 px
 // on touch, nothing scrolls sideways, arrow keys move between tabs, the choice survives a reload, openAnalysis switches to ANALYSIS, the
@@ -43,7 +43,7 @@ for (const [size, opts, touch] of SIZES) {
     await setTheme(page, theme);
     // visible, labelled in words, on screen, 44 px on touch
     const tabs = await page.evaluate(() => [...document.querySelectorAll('#ptabs [role=tab]')].map((b) => { const r = b.getBoundingClientRect(), cs = getComputedStyle(b); return { text: b.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height, sel: b.getAttribute('aria-selected'), tt: cs.textTransform, font: cs.fontFamily }; }));
-    assert.deepEqual(tabs.map((t) => t.text.replace(/[✓●]/g, '').trim().toUpperCase()), ['DESIGN', 'ANALYSIS', 'LOOPS'], T + ': the three tabs, in words');
+    assert.deepEqual(tabs.map((t) => t.text.replace(/[✓●]/g, '').trim().toUpperCase()), ['MODEL', 'LOOPS', 'ANALYSIS'], T + ': the three tabs, in words and in this order');
     assert.equal(await page.getAttribute('#ptabs', 'role'), 'tablist');
     for (const t of tabs) { assert.ok(t.l >= 0 && t.r <= opts.viewport.width && t.b <= opts.viewport.height, T + ': tab on screen'); assert.ok(t.h >= (touch ? 44 : 26), `${T}: tab height ${t.h}`); assert.equal(t.tt, 'uppercase'); assert.match(t.font, /mono/i); }
     // design moved on purpose: rounded glass pills at the left of ONE inset glass bar (tabs left, status items right); no slant, equal radii, 8 px gaps
@@ -52,7 +52,7 @@ for (const [size, opts, touch] of SIZES) {
     assert.equal(await page.evaluate(() => document.querySelector('#tabs')), null, T + ': there is no second bottom nav');
     const shape = await page.evaluate(() => [...document.querySelectorAll('#ptabs [role=tab]')].map((b) => { const cs = getComputedStyle(b), r = b.getBoundingClientRect(); return { clip: getComputedStyle(b, '::before').clipPath, h: r.height, l: r.left, r: r.right, rad: cs.borderTopLeftRadius + '/' + cs.borderBottomLeftRadius + '/' + cs.borderTopRightRadius, bg: cs.backgroundColor, ic: !!b.querySelector('svg'), fw: +cs.fontWeight, pad: [cs.paddingTop, cs.paddingRight] }; }));
     for (const x of shape) { assert.ok(!/polygon/.test(x.clip), T + ': not slanted'); assert.ok(x.ic, T + ': an icon beside the word'); assert.ok(x.h >= (touch ? 44 : 26), T + ': height'); assert.equal(x.rad, shape[0].rad, T + ': equal radii'); assert.ok(parseFloat(x.rad) >= 12 && parseFloat(x.rad) <= 14.5, T + ': radius 12-14 ' + x.rad); }
-    { const disp = await page.$$eval('#ptabs .pt-l', (es) => es.map((e) => getComputedStyle(e).display)), narrow = await page.evaluate(() => innerWidth < 600); assert.ok(disp.every((d) => narrow ? d === 'none' : d !== 'none'), T + ': the words show on a wide window and drop to icons only on a phone ' + disp + ' ' + narrow); assert.deepEqual(await page.$$eval('#ptabs > button', (bs) => bs.map((b) => b.getAttribute('aria-label'))), ['Design', 'Analysis', 'Loops'], T + ': names stay for screen readers'); }
+    { const disp = await page.$$eval('#ptabs .pt-l', (es) => es.map((e) => getComputedStyle(e).display)), narrow = await page.evaluate(() => innerWidth < 600); assert.ok(disp.every((d) => narrow ? d === 'none' : d !== 'none'), T + ': the words show on a wide window and drop to icons only on a phone ' + disp + ' ' + narrow); assert.deepEqual(await page.$$eval('#ptabs > button', (bs) => bs.map((b) => b.getAttribute('aria-label'))), ['Model', 'Loops', 'Analysis'], T + ': names stay for screen readers'); }
     for (let k = 1; k < shape.length; k++) assert.ok(shape[k].l - shape[k - 1].r >= 7.5, T + ': gap >= 8 px ' + (shape[k].l - shape[k - 1].r));
     assert.ok(shape[0].fw > shape[1].fw, T + ': the selected tab is bold'); assert.notEqual(shape[0].bg, shape[1].bg, T + ': the selected tab is a filled pill'); assert.equal(shape[1].bg, 'rgba(0, 0, 0, 0)', T + ': inactive tabs are transparent');
     if (!touch) assert.deepEqual(shape[0].pad, ['8px', '16px'], T + ': label padding 8x16');
@@ -67,9 +67,10 @@ for (const [size, opts, touch] of SIZES) {
 
     // arrow keys move between tabs; Home/End too
     await page.focus('#pt-design'); await page.keyboard.press('ArrowRight');
-    assert.equal(await page_(page), 'analysis', T + ': ArrowRight selects ANALYSIS'); assert.equal(await page.evaluate(() => document.activeElement.id), 't-an');
-    await page.keyboard.press('ArrowRight'); assert.equal(await page_(page), 'loops');
+    assert.equal(await page_(page), 'loops', T + ': ArrowRight selects LOOPS'); assert.equal(await page.evaluate(() => document.activeElement.id), 'pt-loops');
+    await page.keyboard.press('ArrowRight'); assert.equal(await page_(page), 'analysis');
     await page.keyboard.press('ArrowRight'); assert.equal(await page_(page), 'design', T + ': arrows wrap');
+    await page.keyboard.press('ArrowLeft'); assert.equal(await page_(page), 'analysis');
     await page.keyboard.press('ArrowLeft'); assert.equal(await page_(page), 'loops');
     assert.equal(await page.getAttribute('#pt-loops', 'aria-selected'), 'true'); assert.equal(await page.getAttribute('#t-an', 'tabindex'), '-1');
     await page.waitForSelector('#loopsurf', { state: 'visible' }); await noSideScroll(page, T + ' loops'); // the Loops page is its own surface now (was: the loop pane inside #left)
@@ -81,7 +82,7 @@ for (const [size, opts, touch] of SIZES) {
     assert.equal(await page_(page), 'loops', T + ': Loops is remembered'); assert.equal(await page.getAttribute('#pt-loops', 'aria-selected'), 'true');
     await page.click('#pt-design'); assert.equal(await page_(page), 'design');
     await page.reload(); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
-    assert.equal(await page_(page), 'design', T + ': Design is remembered');
+    assert.equal(await page_(page), 'design', T + ': Model is remembered');
 
     // the old pane buttons still work and the Loop/Analyze buttons switch tab
     if (touch) { await page.tap('#pt-design'); assert.equal(await page.getAttribute('#pt-design', 'aria-expanded'), 'true', T + ': the selected Design tab opens its panels'); } await page.click(touch ? '#left .ptabs [data-pane=params]' : '[data-pane=params]'); assert.equal(await page_(page), 'design');

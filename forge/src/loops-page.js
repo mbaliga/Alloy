@@ -1,25 +1,13 @@
 // The Loops page (body[data-page=loops]): the loop graph is the page's main surface on a dot grid, the loop controls are a compact card over it,
-// the model sits in a framed window (the one WebGL viewport, re-seated into the window's rect and put back on leaving), and the loops have
-// a Canvas | List switch. The List is the chronological loop activity (src/loop-activity.js). Bloom is a body class (af.bloom, default on).
+// the model sits in a window (the MODEL tab popped out, src/popout.js: the one WebGL viewport is re-seated into it and put back on pop-in), and the loops have
+// a Canvas | List switch. The same surface is the LOOPS tab when it is popped out over the Model page (class in-win: it fills the window body). The List is the chronological loop activity (src/loop-activity.js). Bloom is a body class (af.bloom, default on).
 // Pure helpers are exported for headless tests; everything that needs the DOM is inside mountLoopsPage().
 import { buildRows, sortRows, whenLabel, whenExact, costLabel, resultLine, bloomOn } from './loop-activity.js';
 import { loopGraph } from './loop-pane.js';
 import { nameOf } from './loop-library.js';
 
 export { bloomOn };
-export const WIN_MIN = { w: 280, h: 220 };
-
-/** Keep a window rect inside the surface (W x H). The window never leaves the page and never gets smaller than WIN_MIN (unless the page is). */
-export function clampRect(r, W, H, { pad = 8, min = WIN_MIN, reserveR = 0, padTop = pad } = {}) {
-  const maxW = Math.max(120, W - 2 * pad - reserveR), maxH = Math.max(120, H - padTop - pad);
-  const w = Math.min(Math.max(r.w, Math.min(min.w, maxW)), maxW), h = Math.min(Math.max(r.h, Math.min(min.h, maxH)), maxH);
-  const x = Math.min(Math.max(r.x, pad), Math.max(pad, W - pad - reserveR - w)), y = Math.min(Math.max(r.y, padTop), Math.max(padTop, H - pad - h));
-  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
-}
-/** The default window: bottom right, clear of the right column. */
-export const defaultRect = (W, H, { reserveR = 0, pad = 8, padTop = pad } = {}) => clampRect({ x: W, y: H, w: Math.min(520, Math.round(W * 0.4)), h: Math.min(380, Math.round(H * 0.5)) }, W, H, { pad, reserveR, padTop });
-/** What the stored rect was, or null. */
-export function parseWin(text) { try { const v = JSON.parse(text); if (v && ['x', 'y', 'w', 'h'].every((k) => typeof v[k] === 'number' && isFinite(v[k]))) return { x: v.x, y: v.y, w: v.w, h: v.h, state: v.state === 'min' || v.state === 'closed' ? v.state : 'open' }; } catch (_) { /* none stored */ } return null; }
+export { WIN_MIN, clampRect, defaultRect, parseWin } from './popout.js'; // the window geometry helpers live with the window manager now
 /** The outcome choices for one run: the current model first, then what the run produced (a model is kept for results and variants, not for rounds). */
 export function outcomeOptions(list = []) { return [{ key: 'current', label: 'Current model', project: null }, ...list]; }
 /** The List view's rows in order (the pure core of the table). */
@@ -49,7 +37,7 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf .ls-run{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--faint) 55%,transparent);background:var(--glass);color:var(--dim);font:600 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
 #loopsurf .ls-run[aria-selected=true]{color:var(--acc);border-color:var(--acc)}
 #loopsurf .ls-run[data-st=running]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--acc)}
-#loopsurf .ls-run:focus-visible,#loopsurf .ls-bar button:focus-visible,#lwin button:focus-visible,#lwin select:focus-visible,#loopsurf .ls-list tr:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#loopsurf .ls-run:focus-visible,#loopsurf .ls-bar button:focus-visible,#loopsurf .ls-list tr:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 #loopsurf .ls-empty{font:11px var(--mono);letter-spacing:.06em;color:var(--faint);text-transform:uppercase}
 /* controls strip */
 #loopsurf .ls-bar{position:absolute;left:var(--gap,8px);right:var(--gap,8px);top:var(--gap,8px);z-index:7;display:flex;gap:8px;align-items:center;flex-wrap:nowrap;pointer-events:none}
@@ -59,7 +47,7 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
 #loopsurf .ls-bar button{min-width:44px;min-height:32px;padding:0 12px;white-space:nowrap;border:0;border-radius:10px;background:transparent;color:var(--dim);font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
 #loopsurf .ls-bar button[aria-pressed=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent)}
 #loopsurf .ls-bar .sp{flex:1}
-@media(pointer:coarse){#loopsurf .ls-bar button,#loopsurf .ls-run,#lwin button,#lwin .lw-bar button,#lwin select,#lwchip{min-height:44px;min-width:44px}#lwin .lw-bar{min-height:48px}}
+@media(pointer:coarse){#loopsurf .ls-bar button,#loopsurf .ls-run{min-height:44px;min-width:44px}}
 /* controls card: the existing loop pane, over the grid */
 #loopsurf .ls-card{position:absolute;z-index:5;left:var(--gap,8px);top:var(--ls-bar-h,52px);bottom:var(--gap,8px);width:min(380px,calc(100% - 2 * var(--gap,8px)));overflow:auto;padding:12px;box-sizing:border-box;border-radius:16px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 28px rgba(0,0,0,.28)}
 #loopsurf:not(.ctl-open) .ls-card{display:none}
@@ -99,25 +87,18 @@ body[data-page=loops] #rcol #stats,body[data-page=loops] #inspsec{display:none}
  #loopsurf .ls-dstage{right:var(--gap,8px)}
 }
 @media(min-width:700px) and (max-width:899px){#loopsurf .ls-card{right:auto;width:min(340px,calc(100% - 2 * var(--gap,8px)))}}
-/* the model window: a frame; the viewport (#vp) is seated inside its body */
-#lwin{position:absolute;z-index:6;display:flex;flex-direction:column;box-sizing:border-box;border-radius:16px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden}
-#lwin[hidden]{display:none}
-#lwin .lw-bar{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;min-height:40px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
-#lwin .lw-bar:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
-#lwin .lw-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
-#lwin select{max-width:42%;min-height:30px;border-radius:9px;border:1px solid color-mix(in srgb,var(--faint) 45%,transparent);background:var(--glass2);color:var(--ink);font:11px var(--mono);padding:0 6px}
-#lwin .lw-bar button{min-width:32px;min-height:32px;border:0;border-radius:9px;background:transparent;color:var(--dim);font:700 14px var(--mono);cursor:pointer}
-#lwin .lw-bar button:hover{color:var(--ink);background:var(--glass2)}
-#lwin .lw-body{position:relative;flex:1;min-height:80px;background:transparent}
-#lwin .lw-sum{padding:6px 12px 8px;font:11px var(--mono);color:var(--dim);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;border-top:1px solid color-mix(in srgb,var(--faint) 25%,transparent)}
-#lwin .lw-sum b{color:var(--ink);font-weight:600}
-#lwin .lw-sum button{min-height:28px;padding:0 10px;border-radius:9px;border:1px solid var(--acc);background:transparent;color:var(--acc);font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
-#lwin .lw-grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:2;background:linear-gradient(135deg,transparent 55%,color-mix(in srgb,var(--faint) 80%,transparent) 55% 62%,transparent 62% 72%,color-mix(in srgb,var(--faint) 80%,transparent) 72% 79%,transparent 79%)}
-#lwchip{position:absolute;z-index:6;right:var(--gap,8px);bottom:var(--gap,8px);min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--acc);background:var(--glass);color:var(--acc);font:700 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
-#lwchip[hidden]{display:none}
-#vp.in-loopwin{border-radius:0 0 0 0}
-@media(max-width:899px){#lwin{left:0!important;right:0!important;bottom:0!important;top:auto!important;width:auto!important;border-radius:18px 18px 0 0;height:50%!important}#lwin .lw-bar{cursor:default}#lwin .lw-grip{display:none}}
-@media(pointer:coarse){#lwin .lw-bar button,#lwin select,#lwchip{min-width:44px;min-height:44px}#lwin .lw-sum button{min-height:44px}}
+/* the Model window's extras on the Loops page: the outcome choice in its title bar, the summary under the viewport */
+.pw[data-page=design] .lw-sum{padding:6px 12px 8px;font:11px var(--mono);color:var(--dim);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;border-top:1px solid color-mix(in srgb,var(--faint) 25%,transparent)}
+.pw[data-page=design] .lw-sum b{color:var(--ink);font-weight:600}
+.pw[data-page=design] .lw-sum button{min-height:28px;padding:0 10px;border-radius:9px;border:1px solid var(--acc);background:transparent;color:var(--acc);font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.pw[data-page=design] .lw-sum button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+@media(pointer:coarse){.pw[data-page=design] .lw-sum button{min-height:44px}}
+/* the surface as the LOOPS tab popped out: it fills the window body (the Model page stays the main surface) */
+#loopsurf.in-win{display:block;position:absolute;inset:0;z-index:auto}
+#loopsurf.in-win #ls-win{display:none}
+#loopsurf.in-win .ls-bar{left:var(--gap,8px);right:var(--gap,8px)}
+#loopsurf.in-win .ls-list,#loopsurf.in-win .ls-dstage{right:var(--gap,8px)}
+body[data-page]:not([data-page=loops]) #loopsurf.in-win{display:block}
 /* BLOOM: a soft glow on what is live. All of it hangs on body.bloom, so with Bloom off there is none. Static glow; the pulse is dropped under reduced motion. */
 body.bloom #loopsurf .ls-g .ln.active rect,body.bloom #loopsurf .ls-g .ln.sel rect{stroke:var(--acc);fill:color-mix(in srgb,var(--acc) 14%,var(--glass));filter:drop-shadow(0 0 4px rgba(var(--ls-glow),.75)) drop-shadow(0 0 14px rgba(var(--ls-glow),.45))}
 body.bloom #loopsurf .ls-g .ln.active text,body.bloom #loopsurf .ls-g .ln.sel text{fill:var(--acc)}
@@ -126,21 +107,20 @@ body.bloom #loopsurf .ls-run[aria-selected=true],body.bloom #loopsurf .ls-run[da
 body.bloom #loopsurf .ls-haze.on{opacity:.85;transition:opacity .4s}
 body.bloom #loopsurf .ls-stage::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle 200px at var(--hx,50%) var(--hy,50%),rgba(var(--ls-glow),.1),transparent 70%);transition:opacity .4s}
 body.bloom #loopsurf .ls-stage.hot::after{opacity:1}
-body.bloom #lwin{box-shadow:0 10px 34px rgba(0,0,0,.36),0 0 22px rgba(var(--ls-glow),.18)}
+body.bloom[data-page=loops] .pw[data-page=design]{box-shadow:0 10px 34px rgba(0,0,0,.36),0 0 22px rgba(var(--ls-glow,143,240,196),.18)}
 body.bloom #loopsurf .ls-g .ln.active rect{animation:lsPulse 1.8s ease-in-out infinite}
 @keyframes lsPulse{50%{filter:drop-shadow(0 0 2px rgba(var(--ls-glow),.5)) drop-shadow(0 0 8px rgba(var(--ls-glow),.25))}}
 @media(prefers-reduced-motion:reduce){body.bloom #loopsurf .ls-g .ln.active rect{animation:none}body.bloom #loopsurf .ls-haze.on,body.bloom #loopsurf .ls-stage::after{transition:none}}
 `;
 
-export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist, say, blip }) {
+export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, blip, pop }) {
   if (!document.getElementById('loopsurf-style')) { const st = document.createElement('style'); st.id = 'loopsurf-style'; st.textContent = LOOPS_PAGE_CSS; document.head.append(st); }
-  const vp = $('#vp'), p = $('#p-loop'); if (!vp || !p || !act) return { sync() {}, destroy() {} };
-  const mobile = () => matchMedia('(max-width:899px)').matches, split = () => matchMedia('(min-width:700px)').matches; // split: card and designer side by side (desktop and a phone on its side)
+  const vp = $('#vp'), p = $('#p-loop'); if (!vp || !p || !act || !pop) return { sync() {}, host() {}, destroy() {} };
+  const mobile = () => matchMedia('(max-width:899px)').matches, phone = () => pop.sheet(), split = () => matchMedia('(min-width:700px)').matches; // split: card and designer side by side (desktop and a phone on its side)
   const nm = (id) => { const d = pane.library && pane.library.get(id); return d ? nameOf(d) : id; };
   const rows = () => buildRows(act.list(), hist(), nm);
-  const ui = { sel: null, outcome: 'current', dir: store.get('loopdir') === 'oldest' ? 'oldest' : 'newest', mode: store.get('loopview') === 'list' ? 'list' : 'canvas', ctl: !mobile(), pan: { x: 0, y: 0 }, win: parseWin(store.get('loopwin')) || null, on: false, seated: false };
-  if (ui.win && ui.win.state === 'min' && !mobile()) ui.win.state = 'open'; // a minimised desktop window is not remembered as hidden
-  let vpStyle = null, graph = null, graphId = null;
+  const ui = { sel: null, outcome: 'current', dir: store.get('loopdir') === 'oldest' ? 'oldest' : 'newest', mode: store.get('loopview') === 'list' ? 'list' : 'canvas', ctl: !mobile(), pan: { x: 0, y: 0 }, on: false, inWin: false };
+  let graph = null, graphId = null;
 
   // ---- DOM
   const haze = h('div', { class: 'ls-haze', 'aria-hidden': 'true' });
@@ -154,38 +134,32 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   const modeSeg = seg('Loop view', [['canvas', 'Canvas', () => setMode('canvas')], ['list', 'List', () => setMode('list')]]);
   const ctlBtn = h('button', { type: 'button', id: 'ls-ctl', 'aria-controls': 'ls-card', 'aria-pressed': 'false', onclick: () => setCtl(!ui.ctl) }, 'Controls');
   const dirBtn = h('button', { type: 'button', id: 'ls-dir', 'aria-pressed': 'false', title: 'Newest or oldest first', onclick: () => { ui.dir = ui.dir === 'newest' ? 'oldest' : 'newest'; store.set('loopdir', ui.dir); renderList(); syncBar(); } });
-  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'lwin', 'aria-pressed': 'true', onclick: () => { if (winShown()) { ui.designWin = false; setWin('closed'); } else { ui.designWin = designing(); if (ui.win.state !== 'open') setWin('open'); else { if (mobile() && ui.ctl) ui.ctl = false; relayout(); } } } }, 'Model');
+  const winBtn = h('button', { type: 'button', id: 'ls-win', 'aria-controls': 'pw-design', 'aria-pressed': 'true', title: 'Pop Model out or in', onclick: () => { if (winShown()) { ui.designWin = false; pop.popIn('design'); } else { ui.designWin = designing(); if (!pop.isOut('design')) pop.popOut('design'); else { pop.setMin('design', false); pop.setHidden('design', false); if (phone() && ui.ctl) ui.ctl = false; } relayout(); } } }, 'Model');
   const centreBtn = h('button', { type: 'button', id: 'ls-centre', title: 'Centre the graph', onclick: () => { if (designing() && pane.canvas) pane.canvas.fit(); else setPan(0, 0); } }, 'Centre');
   const bar = h('div', { class: 'ls-bar', role: 'toolbar', 'aria-label': 'Loops page' }, modeSeg, h('div', { class: 'seg' }, ctlBtn, winBtn), h('span', { class: 'sp' }), h('div', { class: 'seg' }, dirBtn, centreBtn));
-  // the window
-  const wTitle = h('span', { class: 'lw-title' });
+  // the Model window is the MODEL tab popped out (src/popout.js); on this page it carries the outcome choice and the summary
   const wSel = h('select', { 'aria-label': 'Outcome to show', onchange: (e) => showOutcome(e.target.value) });
-  const wMin = h('button', { type: 'button', 'aria-label': 'Minimise the model window', title: 'Minimise', onclick: () => setWin('min') }, '–');
-  const wClose = h('button', { type: 'button', 'aria-label': 'Close the model window', title: 'Close', onclick: () => setWin('closed') }, '×');
-  const wBar = h('div', { class: 'lw-bar', tabindex: 0, role: 'group', 'aria-label': 'Model window. Arrows move it.' }, wTitle, wSel, wMin, wClose);
-  const wBody = h('div', { class: 'lw-body', 'aria-hidden': 'true' });
   const wSum = h('div', { class: 'lw-sum', role: 'status' });
-  const wGrip = h('div', { class: 'lw-grip', 'aria-hidden': 'true' });
-  const win = h('div', { id: 'lwin', role: 'dialog', 'aria-label': 'Model', 'aria-modal': 'false' }, wBar, wBody, wSum, wGrip);
-  const chip = h('button', { type: 'button', id: 'lwchip', hidden: true, onclick: () => setWin('open') }, 'Model');
+  const parts = pop.parts('design'); parts.extra.append(wSel); parts.foot.append(wSum);
   const dstage = h('div', { class: 'ls-dstage' });
-  const surf = h('section', { id: 'loopsurf', 'aria-label': 'Loops' }, stage, list, dstage, card, bar, win, chip);
+  const surf = h('section', { id: 'loopsurf', 'aria-label': 'Loops' }, stage, list, dstage, card, bar);
   document.body.append(surf);
   card.append(p);
 
   // ---- view mode and controls
   const designing = () => ui.on && ui.mode === 'canvas' && pane.view() === 'canvas' && !!pane.canvas;
-  const winShown = () => ui.win.state === 'open' && (!designing() || ui.designWin);
+  const winShown = () => pop.isOut('design') && !pop.isMin('design') && (!designing() || !!ui.designWin) && !(phone() && ui.ctl && onPage());
+  const onPage = () => document.body.dataset.page === 'loops';
   function dock() { const d = designing(), desk = d && split(); surf.classList.toggle('designing', desk); if (pane.canvas) pane.canvas.dock(desk ? dstage : null); }
   function setMode(m) { ui.mode = m; store.set('loopview', m); syncBar(); renderList(); renderStage(); relayout(); }
-  function setCtl(on) { ui.ctl = !!on; if (mobile()) { if (on && ui.win.state === 'open') { ui.autoMin = true; ui.win.state = 'min'; } else if (!on && ui.autoMin) { ui.autoMin = false; ui.win.state = 'open'; } } syncBar(); relayout(); }
+  function setCtl(on) { ui.ctl = !!on; syncBar(); relayout(); } // on a phone the open controls tuck the window away (relayout)
   function syncBar() {
     dock(); surf.classList.toggle('view-list', ui.mode === 'list'); surf.classList.toggle('view-canvas', ui.mode === 'canvas'); surf.classList.toggle('ctl-open', ui.ctl);
     for (const b of modeSeg.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.k === ui.mode));
     ctlBtn.setAttribute('aria-pressed', String(ui.ctl)); winBtn.setAttribute('aria-pressed', String(winShown()));
     dirBtn.hidden = ui.mode !== 'list'; dirBtn.textContent = ui.dir === 'newest' ? 'Newest first' : 'Oldest first'; dirBtn.setAttribute('aria-pressed', String(ui.dir === 'oldest'));
     centreBtn.hidden = ui.mode !== 'canvas';
-    { const { H } = area(); surf.style.setProperty('--ls-bot', winShown() ? (mobile() ? Math.round(H * 0.5) + 8 : ui.win.y > H * 0.4 ? H - ui.win.y + 8 : 8) + 'px' : '8px'); }
+    { const { H } = area(), r = onPage() && winShown() ? pop.rect('design') : null; surf.style.setProperty('--ls-bot', r ? (phone() ? Math.round(H * 0.5) + 8 : r.y > H * 0.4 ? H - r.y + 8 : 8) + 'px' : '8px'); }
     surf.style.setProperty('--ls-bar-h', (bar.offsetHeight ? bar.offsetHeight + 2 * 8 : 52) + 'px');
     surf.style.setProperty('--ls-card-w', ui.ctl && split() ? Math.min(mobile() ? 340 : 380, innerWidth - 16) + 'px' : '0px');
     card.dataset.view = pane.view();
@@ -271,8 +245,7 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
     const r = selRow(); wSel.textContent = '';
     for (const o of wopts()) wSel.append(h('option', { value: o.key, selected: o.key === ui.outcome }, o.label + (o.key !== 'current' && !o.project ? ' (summary)' : '')));
     wSel.value = ui.outcome; wSel.disabled = wopts().length < 2;
-    wTitle.textContent = (S.project.name || 'Project') + (r ? ' · ' + r.name : '') ;
-    wTitle.title = wTitle.textContent;
+    pop.setTitle('design', onPage() ? 'Model · ' + (S.project.name || 'Project') + (r ? ' · ' + r.name : '') : null);
   }
   function showOutcome(key, { quiet = false } = {}) {
     ui.outcome = key; wSel.value = key; wSum.textContent = '';
@@ -295,56 +268,14 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
     if (!quiet) blip && blip(520, 0.04);
   }
 
-  // ---- window geometry: kept in surface coordinates, clamped inside the page
+  // ---- the surface and the Model window: the window manager owns the geometry; this page only keeps its title bar clear and the list clear of the window
   const area = () => ({ W: surf.clientWidth || innerWidth, H: surf.clientHeight || innerHeight });
-  const reserve = () => { if (mobile()) return 0; const rc = $('#rcol'), e = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--edge')) || 16; return (rc ? rc.offsetWidth : 60) + e + 8; };
-  function geom() {
-    const { W, H } = area();
-    const padTop = mobile() ? 8 : (bar.offsetHeight || 36) + 16; // the title bar always stays clear of the strip
-    if (!ui.win) ui.win = { ...defaultRect(W, H, { reserveR: reserve(), padTop }), state: 'open' };
-    ui.win = { ...ui.win, ...clampRect(ui.win, W, H, { reserveR: reserve(), padTop }) };
-  }
-  const saveWin = () => store.set('loopwin', JSON.stringify(ui.win));
-  function setWin(state) {
-    ui.autoMin = false; ui.win.state = state; saveWin(); if (state === 'open' && mobile() && ui.ctl) { ui.ctl = false; syncBar(); }
-    relayout(); blip && blip(state === 'open' ? 700 : 400, 0.04);
-  }
   function relayout() {
     if (!ui.on) return;
-    geom(); syncBar();
+    syncBar();
     if (!designing()) ui.designWin = false;
-    const open = winShown(), phone = mobile();
-    win.hidden = !open; chip.hidden = !(ui.win.state === 'min' && phone && !designing()); winBtn.setAttribute('aria-pressed', String(open));
-    if (!phone) { win.style.left = ui.win.x + 'px'; win.style.top = ui.win.y + 'px'; win.style.width = ui.win.w + 'px'; win.style.height = ui.win.h + 'px'; }
-    else { for (const k of ['left', 'top', 'width', 'height']) win.style[k] = ''; }
-    seat();
+    if (onPage()) pop.setHidden('design', (designing() && !ui.designWin) || (phone() && ui.ctl));
   }
-  // the one viewport: #vp keeps its renderer; it is placed over the window's body while the page is up, and given back exactly as it was
-  function seat() {
-    if (!ui.on) return;
-    const open = winShown();
-    if (!ui.seated) { vpStyle = vp.getAttribute('style'); ui.seated = true; document.body.classList.add('loops-vp'); }
-    const r = wBody.getBoundingClientRect();
-    Object.assign(vp.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: Math.max(1, r.width) + 'px', height: Math.max(1, r.height) + 'px', right: 'auto', bottom: 'auto', zIndex: '4', visibility: open ? '' : 'hidden', borderRadius: '0' });
-    if (view && view.setInset) { view.setInset(0); view.setSideInset && view.setSideInset(0); }
-  }
-  function unseat() {
-    if (!ui.seated) return; ui.seated = false; document.body.classList.remove('loops-vp');
-    if (vpStyle == null) vp.removeAttribute('style'); else vp.setAttribute('style', vpStyle);
-    if (preview) preview.restore();
-    dispatchEvent(new Event('resize')); // the Design page works out its own insets again
-  }
-  // drag by the title bar, resize by the grip, or from the keyboard
-  let wd = null;
-  wBar.addEventListener('pointerdown', (e) => { if (mobile() || e.target.closest('button,select')) return; wd = { x: e.clientX, y: e.clientY, r: { ...ui.win }, kind: 'move' }; wBar.setPointerCapture(e.pointerId); });
-  wGrip.addEventListener('pointerdown', (e) => { if (mobile()) return; e.stopPropagation(); wd = { x: e.clientX, y: e.clientY, r: { ...ui.win }, kind: 'size' }; wGrip.setPointerCapture(e.pointerId); });
-  const mv = (e) => { if (!wd) return; const dx = e.clientX - wd.x, dy = e.clientY - wd.y; ui.win = { ...ui.win, ...(wd.kind === 'move' ? { x: wd.r.x + dx, y: wd.r.y + dy } : { w: wd.r.w + dx, h: wd.r.h + dy }) }; relayout(); };
-  const up = () => { if (wd) { wd = null; saveWin(); } };
-  for (const el of [wBar, wGrip]) { el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); }
-  wBar.addEventListener('keydown', (e) => {
-    const d = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[e.key]; if (!d || mobile()) return; e.preventDefault();
-    ui.win = e.shiftKey ? { ...ui.win, w: ui.win.w + d[0], h: ui.win.h + d[1] } : { ...ui.win, x: ui.win.x + d[0], y: ui.win.y + d[1] }; relayout(); saveWin();
-  });
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (ui.on) { relayout(); placeHaze(); } }).observe(surf);
   addEventListener('resize', () => { if (ui.on) relayout(); });
 
@@ -354,16 +285,21 @@ export function mountLoopsPage({ S, $, h, store, view, pane, act, preview, hist,
   pane.subscribe(() => { if (!ui.on) return; renderStage(); syncBar(); relayout(); const rid = pane.state.runId; if (rid && rid !== ui.lastRun && !pane.state.running) { ui.lastRun = rid; setSel(rid); } });
   act.subscribe(() => { if (ui.on) { renderStage(); renderList(); markRows(false); } });
 
-  // ---- page changes (page-tabs calls sync() whenever the page is derived)
+  // ---- page changes (page-tabs calls sync() whenever the page is derived; the window manager calls it when the LOOPS tab is popped out or in)
   function sync() {
-    const on = document.body.dataset.page === 'loops';
+    const page = document.body.dataset.page, win = pop.isOut('loops'), on = page === 'loops' || win;
+    surf.classList.toggle('in-win', win && page !== 'loops');
+    parts.extra.hidden = parts.foot.hidden = page !== 'loops'; if (page !== 'loops') { if (ui.wasOn) { pop.setTitle('design', null); if (preview) preview.restore(); } }
+    ui.wasOn = page === 'loops';
     if (on === ui.on) { if (on) relayout(); return; }
     ui.on = on;
     if (on) {
-      if (mobile()) { ui.ctl = false; if (ui.win && ui.win.state === 'open') ui.win.state = 'open'; }
-      requestAnimationFrame(() => { geom(); refreshAll(); relayout(); if (!ui.sel) { const first = sortRows(rows().filter((r) => r.kind === 'run'), 'newest')[0]; if (first) setSel(first.id); else showOutcome('current', { quiet: true }); } else showOutcome(ui.outcome, { quiet: true }); relayout(); });
-    } else unseat();
+      if (phone() && page === 'loops') ui.ctl = false;
+      requestAnimationFrame(() => { refreshAll(); relayout(); if (!ui.sel) { const first = sortRows(rows().filter((r) => r.kind === 'run'), 'newest')[0]; if (first) setSel(first.id); else showOutcome('current', { quiet: true }); } else showOutcome(ui.outcome, { quiet: true }); relayout(); });
+    } else if (preview) preview.restore();
   }
-  geom();
-  return { sync, setSel, setMode, state: ui, relayout, destroy() { unseat(); surf.remove(); } };
+  /** The LOOPS tab popped out: the surface moves into the window body (null: back on <body>, where the Loops page keeps it). */
+  function host(body) { if (body) body.append(surf); else document.body.append(surf); sync(); }
+  pop.setPadTop(() => (onPage() && bar.offsetHeight ? bar.offsetHeight + 16 : 8));
+  return { sync, host, setSel, setMode, state: ui, relayout, destroy() { surf.remove(); } };
 }

@@ -1,0 +1,182 @@
+// Pop-out windows in the browser (Playwright): the page tabs are MODEL | LOOPS | ANALYSIS; an unselected tab dragged out of the bar becomes a window holding that page
+// (the tab shows a popped state), Pop in docks it back; the selected page is always the main surface. Headless helpers (geometry, stored state) are checked first.
+//   PLAYWRIGHT=/path/to/playwright/index.mjs node test_ui_popout.mjs   (POPOUT_NO_BUILD=1 skips the build; SHOTS=dir saves screenshots)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { clampRect, firstRect, parseState, PAGES, NAME } from './src/popout.js';
+
+// ───────── headless: geometry and stored state
+assert.deepEqual(PAGES, ['design', 'loops', 'analysis']); assert.deepEqual(PAGES.map((p) => NAME[p]), ['Model', 'Loops', 'Analysis']);
+{
+  const r = clampRect({ x: -50, y: -50, w: 900, h: 900 }, 1000, 700, { padTop: 60 });
+  assert.ok(r.x >= 8 && r.y >= 60 && r.x + r.w <= 992 && r.y + r.h <= 692, 'clamped inside the page ' + JSON.stringify(r));
+  const f = ['design', 'loops', 'analysis'].map((p) => firstRect(p, 1440, 800, { reserveR: 70 }));
+  for (const w of f) assert.ok(w.x >= 8 && w.x + w.w <= 1440 - 8 - 70, 'first rect inside ' + JSON.stringify(w));
+  assert.notDeepEqual(f[0], f[1]); assert.notDeepEqual(f[0], f[2]);
+  assert.deepEqual(parseState('nonsense'), { out: [], rect: {}, min: {}, dflt: false, noModel: false });
+  const st = parseState(JSON.stringify({ out: ['analysis', 'analysis', 'bogus', 'loops', 'design'], rect: { analysis: { x: 1, y: 2, w: 3, h: 4 }, loops: { x: 'a' } }, min: { loops: true } }));
+  assert.deepEqual(st.out, ['analysis', 'loops'], 'at most two windows, no duplicates, only known pages'); assert.deepEqual(st.rect.analysis, { x: 1, y: 2, w: 3, h: 4 }); assert.equal(st.rect.loops, undefined); assert.equal(st.min.loops, true);
+  const old = parseState(null, JSON.stringify({ x: 10, y: 20, w: 300, h: 250, state: 'open' })); assert.deepEqual(old.out, ['design']); assert.deepEqual(old.rect.design, { x: 10, y: 20, w: 300, h: 250 }); // the old af.loopwin is the Model window
+}
+
+let chromium;
+try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_popout (browser part): Playwright is not available.'); console.log('test_ui_popout: headless ok'); process.exit(0); }
+if (!process.env.POPOUT_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
+const dist = path.resolve('dist'), SHOTS = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const srv = http.createServer((q, s) => { const f = path.join(dist, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); });
+await new Promise((r) => srv.listen(0, r));
+const url = `http://localhost:${srv.address().port}/index.html?start=box`;
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errors = [], nets = [];
+
+async function open(vp, touch) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: 1 });
+  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
+  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready') && window.__af?.S?.result?.bodies?.length >= 2, null, { timeout: 60000 });
+  return { ctx, page };
+}
+const setTheme = async (page, t) => { const cur = await page.evaluate(() => window.__af.S.theme); if (cur !== t) { await page.evaluate(() => document.querySelector('#theme').click()); await page.waitForFunction((t) => window.__af.S.theme === t, t); await page.waitForFunction(() => { const r = document.querySelector('#pt-design').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!(e && e.closest('#ptabs')); }, null, { timeout: 20000 }); } }; // the theme change runs a view transition for a moment: pointer events reach the page only after it
+const box = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }; }, sel);
+const inside = (a, b, tol = 1.5) => a.x >= b.x - tol && a.y >= b.y - tol && a.r <= b.r + tol && a.b <= b.b + tol;
+const shot = async (page, name) => { if (SHOTS) { try { await page.screenshot({ path: path.join(SHOTS, name + '.png') }); } catch (_) { /* optional */ } } };
+const pageOf = (page) => page.evaluate(() => document.body.dataset.page);
+const out = (page) => page.evaluate(() => window.__af.popout.out());
+const canvases = (page) => page.evaluate(() => document.querySelectorAll('canvas').length);
+const popped = (page, id) => page.getAttribute('#' + id, 'data-popped');
+const TAB = { design: 'pt-design', loops: 'pt-loops', analysis: 't-an' };
+/** Drag an unselected tab up out of the bar with the mouse (a ghost follows; letting go above the bar pops it out where it was dropped). */
+async function dragOut(page, p, to) {
+  const b = await box(page, '#' + TAB[p]); await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2); await page.mouse.down();
+  await page.mouse.move(b.x + b.w / 2 + 6, b.y + b.h / 2 - 30, { steps: 3 });
+  assert.ok(await page.$('.pt-ghost'), 'a drag ghost follows the pointer');
+  await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up();
+  assert.equal(await page.$('.pt-ghost'), null, 'the ghost is gone on drop');
+}
+/** The same on touch: pointer events with pointerType touch (what a finger sends). */
+const touchDrag = (page, p, to) => page.evaluate(([id, to]) => {
+  const t = document.getElementById(id), r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const f = (type, cx, cy) => t.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: cx, clientY: cy, button: 0 }));
+  f('pointerdown', x, y); f('pointermove', x, y - 20); f('pointermove', x + 4, y - 80); f('pointermove', to.x, to.y); f('pointerup', to.x, to.y);
+}, [TAB[p], to]);
+const area = (page) => page.evaluate(() => ({ top: document.querySelector('header').getBoundingClientRect().bottom, bar: document.querySelector('#botstrip').getBoundingClientRect().top }));
+
+for (const theme of ['dark', 'light']) { // ───────── desktop
+  const T = 'desktop/' + theme, { ctx, page } = await open({ width: 1440, height: 900 }, false);
+  await setTheme(page, theme);
+  // tabs: order, names, nothing popped
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.textContent.replace(/[✓●]/g, '').trim().toUpperCase())), ['MODEL', 'LOOPS', 'ANALYSIS'], T + ': tab order and names');
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'false', 'false']);
+  assert.deepEqual(await out(page), []); assert.equal(await page.$$eval('.pw:not([hidden])', (e) => e.length), 0, T + ': no window yet');
+  const vp0 = await page.evaluate(() => ({ style: document.querySelector('#vp').getAttribute('style'), r: (({ left, top, width, height }) => [left, top, width, height])(document.querySelector('#vp').getBoundingClientRect()) }));
+  const nCanvas = await canvases(page), ar = await area(page);
+  // drag the selected tab: nothing happens (only unselected tabs come out)
+  { const b = await box(page, '#pt-design'); await page.mouse.move(b.x + 20, b.y + 20); await page.mouse.down(); await page.mouse.move(b.x + 20, b.y - 200, { steps: 6 }); await page.mouse.up(); assert.deepEqual(await out(page), [], T + ': the selected tab does not pop out'); }
+
+  // ANALYSIS dragged out: a window with the analysis pane inside, the tab popped, the page unchanged
+  await dragOut(page, 'analysis', { x: 900, y: 300 });
+  await page.waitForSelector('#pw-analysis:not([hidden])'); assert.deepEqual(await out(page), ['analysis']);
+  assert.equal(await pageOf(page), 'design', T + ': the Model page is still the main surface');
+  assert.equal(await popped(page, 't-an'), 'true', T + ': the Analysis tab shows the popped state'); assert.equal(await page.getAttribute('#t-an', 'aria-selected'), 'false'); assert.match(await page.getAttribute('#t-an', 'aria-label'), /popped out/);
+  assert.equal(await page.evaluate(() => !!document.querySelector('#pw-analysis .pw-body #p-analyze') && !document.querySelector('#p-analyze').hidden), true, T + ': the analysis pane is inside the window');
+  assert.ok(await page.isVisible('#pw-analysis #an-builtin [data-an=thermal]') || await page.isVisible('#pw-analysis .pw-body'), T + ': its content shows');
+  { const w = await box(page, '#pw-analysis'), ar2 = await area(page); assert.ok(w.y >= ar2.top - 1 && w.b <= ar2.bar - 4, T + ': the window is clear of the header and the page bar ' + JSON.stringify([w, ar2])); assert.ok(Math.abs(w.x + w.w / 2 - 900) < 8, T + ': it opens where it was dropped ' + w.x); }
+  assert.equal(await page.getAttribute('#pw-analysis', 'role'), 'dialog'); assert.equal(await page.getAttribute('#pw-analysis', 'aria-label'), 'Analysis');
+  await shot(page, `popout-${theme}-analysis-window`);
+
+  // the second window: LOOPS (the loops surface is the window content); two at once
+  await dragOut(page, 'loops', { x: 500, y: 500 });
+  await page.waitForSelector('#pw-loops:not([hidden])'); assert.deepEqual((await out(page)).sort(), ['analysis', 'loops'], T + ': two windows at once');
+  assert.equal(await page.evaluate(() => !!document.querySelector('#pw-loops .pw-body #loopsurf.in-win')), true, T + ': the loops surface is inside its window');
+  await page.waitForFunction(() => { const g = document.querySelector('#pw-loops .ls-g'); return g && g.getBoundingClientRect().width > 100; }, null, { timeout: 5000 });
+  assert.equal(await pageOf(page), 'design'); assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'true', 'true']);
+  { const a = await box(page, '#pw-analysis'), l = await box(page, '#pw-loops'), ar2 = await area(page); assert.ok(l.b <= ar2.bar - 4 && l.y >= ar2.top - 1 && inside(l, { x: 0, y: 0, r: 1440, b: 900 }), T + ': the loops window is clamped clear of the bar ' + JSON.stringify(l)); }
+  await shot(page, `popout-${theme}-two-windows`);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf')).display), 'block');
+  // pop LOOPS in with its button: the tab is a normal tab again and the surface is back on <body>
+  await page.click('#pw-loops .pw-in'); await page.waitForSelector('#pw-loops', { state: 'hidden' });
+  assert.equal(await popped(page, 'pt-loops'), 'false', T + ': pop in makes it a normal tab'); assert.equal(await page.evaluate(() => document.querySelector('#loopsurf').parentNode === document.body), true); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf')).display), 'none');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'pt-loops', T + ': focus returns to the tab');
+  // move and resize: dragging far outside stays clamped; size and place are remembered
+  { const bar = await box(page, '#pw-analysis .pw-bar'), a0 = await box(page, '#pw-analysis');
+    await page.mouse.move(bar.x + 40, bar.y + 18); await page.mouse.down(); await page.mouse.move(-300, -300, { steps: 6 }); await page.mouse.up();
+    const a1 = await box(page, '#pw-analysis'), ar2 = await area(page); assert.ok(a1.x >= 7 && a1.y >= ar2.top && a1.y < ar2.top + 70, T + ': dragged out of the page and clamped ' + JSON.stringify(a1));
+    const g = await box(page, '#pw-analysis .pw-grip'); await page.mouse.move(g.x + 10, g.y + 10); await page.mouse.down(); await page.mouse.move(2000, 2000, { steps: 6 }); await page.mouse.up();
+    const a2 = await box(page, '#pw-analysis'); assert.ok(a2.w > a1.w && a2.b <= ar2.bar - 4 && a2.r <= 1440 - 8, T + ': resized and still inside, clear of the bar ' + JSON.stringify(a2));
+    const saved = JSON.parse(await page.evaluate(() => localStorage.getItem('af.popout'))); assert.equal(saved.rect.analysis.w, Math.round(a2.w)); assert.deepEqual(saved.out, ['analysis'], T + ': remembered per page'); }
+  // persistence across a reload: the window is still out, with its content
+  const a3 = await box(page, '#pw-analysis');
+  await page.reload(); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(400);
+  assert.deepEqual(await out(page), ['analysis'], T + ': the popped tab survives a reload'); assert.equal(await popped(page, 't-an'), 'true');
+  { const a4 = await box(page, '#pw-analysis'); assert.ok(a4 && Math.abs(a4.x - a3.x) < 2 && Math.abs(a4.w - a3.w) < 2, T + ': at the same place and size ' + JSON.stringify([a3, a4])); }
+  assert.equal(await page.evaluate(() => !!document.querySelector('#pw-analysis #p-analyze')), true);
+  // Escape in a window minimises it (the tab stays popped); the control restores it
+  await page.focus('#pw-analysis .pw-bar'); await page.keyboard.press('Escape'); assert.equal(await page.isVisible('#pw-analysis .pw-body'), false, T + ': Escape minimises'); assert.equal(await popped(page, 't-an'), 'true');
+  await page.click('#pw-analysis .pw-min'); assert.equal(await page.isVisible('#pw-analysis .pw-body'), true);
+
+  // keyboard path: Shift+Enter on an unselected tab pops it out (focus goes to the window); the context-menu key flips it back
+  await page.focus('#pt-loops'); await page.keyboard.press('Shift+Enter'); await page.waitForSelector('#pw-loops:not([hidden])');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('pw-bar') && document.activeElement.closest('#pw-loops') !== null), true, T + ': focus moves into the window'); assert.equal(await popped(page, 'pt-loops'), 'true');
+  await page.focus('#pt-loops'); await page.keyboard.press('ContextMenu'); await page.waitForSelector('#pw-loops', { state: 'hidden' }); assert.equal(await popped(page, 'pt-loops'), 'false', T + ': the context-menu key pops it back in');
+  await page.focus('#pt-design'); await page.keyboard.press('Shift+Enter'); assert.deepEqual(await out(page), ['analysis'], T + ': the selected tab is not popped out from the keyboard');
+
+  // MODEL: select LOOPS (the Model tab is selected now, so LOOPS is a plain tab): the Model window is the Model tab popped out
+  await page.click('#t-an'); // selecting the popped Analysis tab pops it in and makes it the main surface
+  assert.equal(await pageOf(page), 'analysis', T + ': selecting a popped tab makes it the main surface'); assert.deepEqual(await out(page), [], T + ': and pops it in'); assert.equal(await popped(page, 't-an'), 'false');
+  assert.equal(await page.evaluate(() => !!document.querySelector('#left #p-analyze')), true, T + ': the pane is back in the left panel');
+  await page.click('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); await page.waitForTimeout(300);
+  assert.equal(await pageOf(page), 'loops'); assert.deepEqual(await out(page), ['design'], T + ': on Loops the Model window is the Model tab popped out'); assert.equal(await popped(page, 'pt-design'), 'true'); assert.equal(await popped(page, 'pt-loops'), 'false');
+  assert.equal(await canvases(page), nCanvas, T + ': one viewport only: no new canvas, no second WebGL context'); assert.equal(await page.$$eval('#vp canvas', (c) => c.length), 1);
+  { const w = await box(page, '#pw-design .pw-body'), v = await box(page, '#vp'); assert.ok(inside(v, w, 2.5) && v.w > 200 && v.h > 120, T + ': the viewport is in the window body ' + JSON.stringify({ v, w }));
+    assert.ok((await page.screenshot({ clip: { x: Math.round(v.x), y: Math.round(v.y), width: Math.round(v.w), height: Math.round(v.h) } })).length > 8000, T + ': the model renders in the window (not blank)'); }
+  await shot(page, `popout-${theme}-model-window`);
+  // Model window dragged and resized: the viewport follows
+  { const bar = await box(page, '#pw-design .pw-bar'), v0 = await box(page, '#vp'); await page.mouse.move(bar.x + 60, bar.y + 18); await page.mouse.down(); await page.mouse.move(bar.x - 20, bar.y - 40, { steps: 5 }); await page.mouse.up(); const v1 = await box(page, '#vp'); assert.ok(Math.abs(v1.x - (v0.x - 80)) < 3, T + ': the viewport follows the window'); }
+  // select MODEL: roles swap, the viewport is exactly as it was, Loops is a normal tab
+  await page.click('#pt-design'); await page.waitForTimeout(400);
+  assert.equal(await pageOf(page), 'design'); assert.deepEqual(await out(page), [], T + ': selecting the popped Model tab pops it in'); assert.equal(await popped(page, 'pt-design'), 'false'); assert.equal(await popped(page, 'pt-loops'), 'false');
+  { const v = await page.evaluate(() => ({ style: document.querySelector('#vp').getAttribute('style'), r: (({ left, top, width, height }) => [left, top, width, height])(document.querySelector('#vp').getBoundingClientRect()) })); assert.deepEqual(v.r, vp0.r, T + ': the main viewport rect is exactly as before'); assert.equal(v.style || '', vp0.style || '', T + ': and so is its style (no inline style left behind)'); }
+  assert.equal(await canvases(page), nCanvas); assert.ok((await page.screenshot({ clip: { x: 360, y: 200, width: 400, height: 300 } })).length > 8000, T + ': the model renders on the Model page again');
+  // pop the Model window in with its own button, on the Loops page: it stays in the bar there
+  await page.click('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); await page.click('#pw-design .pw-in'); await page.waitForSelector('#pw-design', { state: 'hidden' });
+  assert.deepEqual(await out(page), []); assert.equal(await popped(page, 'pt-design'), 'false'); assert.equal(await page.evaluate(() => document.querySelector('#vp').getAttribute('style') || ''), vp0.style || '', T + ': pop in gives the viewport back');
+  // dragging the Model tab out of the bar (from the Analysis page): it is a window over that page
+  await page.click('#t-an'); await dragOut(page, 'design', { x: 1000, y: 420 }); await page.waitForSelector('#pw-design:not([hidden])');
+  assert.equal(await pageOf(page), 'analysis'); assert.deepEqual(await out(page), ['design']); assert.equal(await canvases(page), nCanvas);
+  { const w = await box(page, '#pw-design .pw-body'), v = await box(page, '#vp'); assert.ok(inside(v, w, 2.5), T + ': the viewport is in the dragged-out Model window'); }
+  await shot(page, `popout-${theme}-model-over-analysis`);
+  await page.click('#pt-design'); assert.deepEqual(await out(page), []);
+  await ctx.close();
+}
+
+{ // ───────── phone: a popped tab is a docked half-height sheet above the bar, not a free window
+  const { ctx, page } = await open({ width: 390, height: 844 }, true);
+  const noSide = async (t) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1), 'phone: no sideways scroll ' + t);
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.getAttribute('aria-label'))), ['Model', 'Loops', 'Analysis']);
+  const nCanvas = await canvases(page);
+  await touchDrag(page, 'analysis', { x: 195, y: 400 }); await page.waitForSelector('#pw-analysis:not([hidden])');
+  { const w = await box(page, '#pw-analysis'), bar = await box(page, '#botstrip'), hb = await area(page);
+    assert.ok(await page.evaluate(() => document.querySelector('#pw-analysis').classList.contains('sheet')), 'phone: a sheet, not a free window');
+    assert.ok(Math.abs(w.x - 10) < 1 && Math.abs(w.r - 380) < 1, 'phone: full width inside the margins ' + JSON.stringify(w)); assert.ok(w.b <= bar.y && w.b >= bar.y - 12, 'phone: docked just above the page bar ' + JSON.stringify([w, bar])); assert.ok(w.h > 844 * 0.3 && w.h < 844 * 0.55, 'phone: half height ' + w.h); assert.ok(w.y >= hb.top, 'phone: clear of the header'); }
+  assert.equal(await popped(page, 't-an'), 'true'); assert.equal(await page.evaluate(() => !!document.querySelector('#pw-analysis #p-analyze')), true);
+  for (const s of ['#pw-analysis .pw-min', '#pw-analysis .pw-in', '#pt-loops', '#t-an']) { const b = await box(page, s); assert.ok(b.h >= 43.5 && b.w >= 43.5, 'phone: 44 px target ' + s + ' ' + JSON.stringify(b)); }
+  await noSide('analysis sheet'); await shot(page, 'popout-phone-analysis-sheet');
+  await page.tap('#pw-analysis .pw-min'); assert.equal(await page.isVisible('#pw-analysis .pw-body'), false, 'phone: minimise leaves the title bar'); assert.equal(await popped(page, 't-an'), 'true'); await page.tap('#pw-analysis .pw-min'); assert.equal(await page.isVisible('#pw-analysis .pw-body'), true);
+  // one sheet at a time: popping Loops out brings Analysis back into the bar
+  await touchDrag(page, 'loops', { x: 195, y: 420 }); await page.waitForSelector('#pw-loops:not([hidden])');
+  assert.deepEqual(await out(page), ['loops'], 'phone: one sheet at a time'); assert.equal(await popped(page, 't-an'), 'false'); await noSide('loops sheet'); await shot(page, 'popout-phone-loops-sheet');
+  await page.tap('#pw-loops .pw-in'); assert.deepEqual(await out(page), []); assert.equal(await popped(page, 'pt-loops'), 'false');
+  // the Model tab as a sheet over Loops: the viewport is in the sheet
+  await page.tap('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); await page.waitForTimeout(300);
+  { const w = await box(page, '#pw-design .pw-body'), v = await box(page, '#vp'); assert.ok(inside(v, w, 2.5) && v.h > 100, 'phone: the viewport is in the Model sheet ' + JSON.stringify({ v, w })); assert.ok(await page.evaluate(() => document.querySelector('#pw-design').classList.contains('sheet'))); }
+  assert.equal(await canvases(page), nCanvas, 'phone: no second WebGL context');
+  await page.tap('#pt-design'); await page.waitForTimeout(300); assert.deepEqual(await out(page), []); assert.equal(await page.evaluate(() => document.querySelector('#vp').getAttribute('style') || ''), '', 'phone: the viewport is as it was');
+  await ctx.close();
+}
+await browser.close(); srv.close();
+assert.deepEqual(nets, [], 'no requests leave the origin'); assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
+console.log('test_ui_popout: ok');

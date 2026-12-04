@@ -1,5 +1,5 @@
 // View toolkit: stands where a CAD program keeps its UCS icon. A live axes triad (X red, Y green, Z blue) that turns with the camera and is also
-// a view cube: click an axis tip to look along it; the ISO corner is the default view. It sits in the right column above the navigation bar.
+// a view cube: click an axis tip to look along it; the ISO corner is the default view. It has no backdrop (it reads as part of the viewport corner) and sits at the bottom of the right column, one gap above the page bar.
 // (Projection lives in the status bar, Centre in the navigation bar: one control each.)
 const AX = [
   { id: 'x', c: '#e5484d', v: [1, 0, 0], name: 'right', neg: 'left' },
@@ -16,10 +16,8 @@ export function mountViewKit({ $, setView, home }) {
     return { d, r, u };
   };
   const proj = (p, b) => ({ x: C + R * (p[0] * b.r[0] + p[1] * b.r[1] + p[2] * b.r[2]), y: C - R * (p[0] * b.u[0] + p[1] * b.u[1] + p[2] * b.u[2]), z: p[0] * b.d[0] + p[1] * b.d[1] + p[2] * b.d[2] });
-  const css = (n) => getComputedStyle(document.body).getPropertyValue(n).trim() || '#888';
-  function draw() {
+    function draw() {
     const b = basis(); ctx.clearRect(0, 0, W, W); tips = [];
-    ctx.fillStyle = css('--glass') || 'rgba(0,0,0,.4)'; ctx.beginPath(); ctx.arc(C, C, W * 0.47, 0, 7); ctx.fill();
     const items = [];
     for (const a of AX) for (const sgn of [1, -1]) { const p = proj(a.v.map((x) => x * sgn), b); items.push({ a, sgn, p }); }
     items.sort((m, n) => m.p.z - n.p.z); // far first

@@ -34,7 +34,7 @@ async function open(vp, touch, extra = {}) {
   return { ctx, page };
 }
 const setTheme = async (page, t) => { const cur = await page.evaluate(() => window.__af.S.theme); if (cur !== t) { await page.evaluate(() => document.querySelector('#theme').click()); await page.waitForFunction((t) => window.__af.S.theme === t, t); } };
-const goLoops = async (page) => { await page.evaluate(() => document.querySelector('#pt-loops').click()); await page.waitForSelector('#loopsurf', { state: 'visible' }); await page.waitForSelector('#lwin:not([hidden]), #lwchip:not([hidden])'); await page.waitForTimeout(250); };
+const goLoops = async (page) => { await page.evaluate(() => document.querySelector('#pt-loops').click()); await page.waitForSelector('#loopsurf', { state: 'visible' }); await page.waitForSelector('#pw-design:not([hidden])'); await page.waitForTimeout(250); };
 const box = (page, sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }; }, sel);
 const inside = (a, b, tol = 1.5) => a.x >= b.x - tol && a.y >= b.y - tol && a.r <= b.r + tol && a.b <= b.b + tol;
 const hash = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
@@ -75,27 +75,28 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   { const vw = await page.evaluate(() => innerWidth), vh = await page.evaluate(() => innerHeight), sx = Math.round(vw * 0.36), sy = Math.round(vh * 0.72); await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx + 60, sy + 30, { steps: 4 }); await page.mouse.up(); } // an empty spot of the grid: right of the controls card, left of the model window, below the graph
   assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf .ls-stage')).backgroundPosition), px0, T + ': the grid pans');
   const g2 = await box(page, '#loopsurf .ls-g'); assert.ok(Math.abs(g2.x - g.x - 60) < 3, T + ': the graph pans with it'); await page.click('#ls-centre');
-  // the window: framed, the viewport seated inside it
-  const win = await box(page, '#lwin'), body = await box(page, '#lwin .lw-body'), vp = await box(page, '#vp');
+  // the window is the MODEL tab popped out: framed, the viewport seated inside it, the tab shows the popped state
+  const win = await box(page, '#pw-design'), body = await box(page, '#pw-design .pw-body'), vp = await box(page, '#vp');
   assert.ok(inside(win, surf) && win.x > surf.w / 3, T + ': window inside the page, at the right'); assert.ok(inside(vp, body, 2.5) && vp.w > 200 && vp.h > 120, T + ': the viewport is inside the window body ' + JSON.stringify({ vp, body }));
-  assert.ok(await page.$('#lwin .lw-title') && await page.$('#lwin select[aria-label="Outcome to show"]') && await page.$('#lwin [aria-label^="Minimise"]') && await page.$('#lwin [aria-label^="Close"]'), T + ': title bar parts');
-  assert.match(await page.textContent('#lwin .lw-title'), /Enclosure/i, T + ': the project name is the title');
+  assert.ok(await page.$('#pw-design .pw-title') && await page.$('#pw-design select[aria-label="Outcome to show"]') && await page.$('#pw-design .pw-min') && await page.$('#pw-design .pw-in'), T + ': title bar parts');
+  assert.match(await page.textContent('#pw-design .pw-title'), /Enclosure/i, T + ': the project name is the title');
+  assert.equal(await page.getAttribute('#pt-design', 'data-popped'), 'true', T + ': the Model tab shows the popped state while its window is out'); assert.equal(await page.getAttribute('#pt-design', 'aria-selected'), 'false');
   const clip = { x: Math.round(vp.x), y: Math.round(vp.y), width: Math.round(vp.w), height: Math.round(vp.h) };
   assert.ok((await page.screenshot({ clip })).length > 8000, T + ': the model renders in the window (not a flat colour)');
-  assert.match(await page.textContent('#lwin .lw-sum'), /Size .*mm.*Mass .*estimate.*Checks/s, T + ': summary labelled as an estimate');
+  assert.match(await page.textContent('#pw-design .lw-sum'), /Size .*mm.*Mass .*estimate.*Checks/s, T + ': summary labelled as an estimate');
   // drag by the title bar, inside bounds; then far outside, clamped
-  const bar = await box(page, '#lwin .lw-bar');
+  const bar = await box(page, '#pw-design .pw-bar');
   await page.mouse.move(bar.x + 60, bar.y + 20); await page.mouse.down(); await page.mouse.move(bar.x - 40, bar.y - 60, { steps: 5 }); await page.mouse.up();
-  const w2 = await box(page, '#lwin'); assert.ok(Math.abs(w2.x - (win.x - 100)) < 3 && Math.abs(w2.y - (win.y - 80)) < 3, T + ': dragged ' + JSON.stringify([win, w2]));
+  const w2 = await box(page, '#pw-design'); assert.ok(Math.abs(w2.x - (win.x - 100)) < 3 && Math.abs(w2.y - (win.y - 80)) < 3, T + ': dragged ' + JSON.stringify([win, w2]));
   const v2 = await box(page, '#vp'); assert.ok(Math.abs(v2.x - (vp.x - 100)) < 3, T + ': the viewport follows the window');
   await page.mouse.move(w2.x + 260, w2.y + 20); await page.mouse.down(); await page.mouse.move(2, 2, { steps: 5 }); await page.mouse.up();
-  const w3 = await box(page, '#lwin'); assert.ok(inside(w3, surf) && w3.x < 12 && w3.y - surf.y < 70, T + ': dragged past the top left and clamped inside the page ' + JSON.stringify(w3));
+  const w3 = await box(page, '#pw-design'); assert.ok(inside(w3, surf) && w3.x < 12 && w3.y - surf.y < 70, T + ': dragged past the top left and clamped inside the page ' + JSON.stringify(w3));
   // resize by the grip
-  const grip = await box(page, '#lwin .lw-grip'); await page.mouse.move(grip.x + 10, grip.y + 10); await page.mouse.down(); await page.mouse.move(grip.x + 130, grip.y + 90, { steps: 5 }); await page.mouse.up();
-  const w4 = await box(page, '#lwin'); assert.ok(w4.w > w3.w + 80 && w4.h > w3.h + 50 && inside(w4, surf), T + ': resized and still inside');
-  await page.mouse.move(w4.x + 260, w4.y + 20); await page.mouse.down(); await page.mouse.move(1438, 898, { steps: 5 }); await page.mouse.up(); const w5 = await box(page, '#lwin'); assert.ok(inside(w5, surf) && w5.r < surf.w - 50, T + ': clamped at the far corner too, clear of the right column ' + JSON.stringify(w5));
-  const saved = JSON.parse(await page.evaluate(() => localStorage.getItem('af.loopwin'))); assert.ok(saved.w === Math.round(w4.w) && saved.state === 'open', T + ': size and place are remembered');
-  await page.keyboard.press('Escape'); await page.focus('#lwin .lw-bar'); const kx = (await box(page, '#lwin')).x; await page.keyboard.press('ArrowLeft'); assert.ok(Math.abs((await box(page, '#lwin')).x - (kx - 16)) < 2 || kx - 16 < 8, T + ': the title bar moves the window from the keyboard');
+  const grip = await box(page, '#pw-design .pw-grip'); await page.mouse.move(grip.x + 10, grip.y + 10); await page.mouse.down(); await page.mouse.move(grip.x + 130, grip.y + 90, { steps: 5 }); await page.mouse.up();
+  const w4 = await box(page, '#pw-design'); assert.ok(w4.w > w3.w + 80 && w4.h > w3.h + 50 && inside(w4, surf), T + ': resized and still inside');
+  await page.mouse.move(w4.x + 260, w4.y + 20); await page.mouse.down(); await page.mouse.move(1438, 898, { steps: 5 }); await page.mouse.up(); const w5 = await box(page, '#pw-design'); assert.ok(inside(w5, surf) && w5.r < surf.w - 50, T + ': clamped at the far corner too, clear of the right column ' + JSON.stringify(w5));
+  const saved = JSON.parse(await page.evaluate(() => localStorage.getItem('af.popout'))); assert.ok(saved.rect.design.w === Math.round(w4.w) && saved.out.includes('design'), T + ': size and place are remembered per page (af.popout)');
+  await page.focus('#pw-design .pw-bar'); await page.keyboard.press('Escape'); assert.equal(await page.isVisible('#pw-design .pw-body'), false, T + ': Escape minimises the window to its title bar'); await page.click('#pw-design .pw-min'); assert.equal(await page.isVisible('#pw-design .pw-body'), true, T + ': and the control restores it'); await page.focus('#pw-design .pw-bar'); const kx = (await box(page, '#pw-design')).x; await page.keyboard.press('ArrowLeft'); assert.ok(Math.abs((await box(page, '#pw-design')).x - (kx - 16)) < 2 || kx - 16 < 8, T + ': the title bar moves the window from the keyboard');
   // runs: two quick runs, then the List
   await runQuick(page, false); await page.waitForTimeout(1100); await runQuick(page, false);
   assert.equal(await page.$$eval('#loopsurf .ls-run', (b) => b.length), 2, T + ': two run nodes on the canvas');
@@ -103,12 +104,12 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await shot(page, `desktop-${theme}-canvas`);
   // an outcome is a PREVIEW: the project, its undo stack and the open build are untouched
   const state0 = await page.evaluate(() => JSON.stringify([window.__af.S.project, window.__af.S.undo.length]));
-  const opts = await page.$$eval('#lwin select option', (o) => o.map((x) => x.value)); assert.deepEqual(opts.slice(0, 2), ['current', 'result'], T + ': outcome choices ' + opts);
-  await page.selectOption('#lwin select', 'result'); await page.waitForTimeout(200);
+  const opts = await page.$$eval('#pw-design select option', (o) => o.map((x) => x.value)); assert.deepEqual(opts.slice(0, 2), ['current', 'result'], T + ': outcome choices ' + opts);
+  await page.selectOption('#pw-design select', 'result'); await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => JSON.stringify([window.__af.S.project, window.__af.S.undo.length])), state0, T + ': previewing an outcome does not change the project');
-  assert.ok(await page.$('#lwin .lw-sum button:has-text("Apply")'), T + ': applying is an explicit button');
-  if (opts.some((o) => o.startsWith('round'))) { await page.selectOption('#lwin select', opts.find((o) => o.startsWith('round'))); assert.match(await page.textContent('#lwin .lw-sum'), /No model is kept for a round/, T + ': a round is a summary, said so'); }
-  await page.selectOption('#lwin select', 'current');
+  assert.ok(await page.$('#pw-design .lw-sum button:has-text("Apply")'), T + ': applying is an explicit button');
+  if (opts.some((o) => o.startsWith('round'))) { await page.selectOption('#pw-design select', opts.find((o) => o.startsWith('round'))); assert.match(await page.textContent('#pw-design .lw-sum'), /No model is kept for a round/, T + ': a round is a summary, said so'); }
+  await page.selectOption('#pw-design select', 'current');
   // List: chronological, newest first; the toggle flips it
   await page.click('#loopsurf [data-k=list]');
   assert.ok(await page.isVisible('#ls-list') && !(await page.isVisible('#loopsurf .ls-g')), T + ': the list replaces the canvas');
@@ -125,7 +126,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await page.keyboard.press('Enter'); const second = await page.evaluate(() => document.activeElement.dataset.run);
   assert.equal(await page.getAttribute(`#ls-list tr[data-run="${second}"]`, 'aria-selected'), 'true'); assert.equal(await page.getAttribute('#ls-list tbody tr:first-child', 'aria-selected'), 'false');
   await page.click('#loopsurf [data-k=canvas]'); assert.equal(await page.getAttribute(`#loopsurf .ls-run[data-run="${second}"]`, 'aria-selected'), 'true', T + ': the row is the selected node on the canvas');
-  assert.match(await page.textContent('#lwin .lw-title'), /Quick cell pass/, T + ': the window follows the selection');
+  assert.match(await page.textContent('#pw-design .pw-title'), /Quick cell pass/, T + ': the window follows the selection');
   // bloom: a class, a glow on the live parts, none when switched off
   assert.equal(await page.evaluate(() => document.body.classList.contains('bloom')), true, T + ': bloom is on by default');
   const live = () => page.evaluate(() => { const n = document.querySelector('#loopsurf .ls-g [data-node=build]'); n.classList.add('active'); const e = document.querySelector('#loopsurf .ls-g .le'); e.classList.add('live'); return { rect: getComputedStyle(n.querySelector('rect')).filter, edge: getComputedStyle(e).filter, anim: getComputedStyle(n.querySelector('rect')).animationName, chip: getComputedStyle(document.querySelector('#loopsurf .ls-run[aria-selected=true]')).boxShadow }; });
@@ -137,13 +138,13 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await page.click('#gear'); await page.waitForSelector('#settings[open]'); await page.click('#s-bloom'); await page.click('#sclose'); await page.waitForTimeout(200); assert.equal(await page.evaluate(() => document.body.classList.contains('bloom')), true, T + ': and back on');
   // leaving the page restores the viewport exactly
   await page.click('#pt-design'); await page.waitForTimeout(400);
-  const vpAfter = await page.evaluate(() => ({ style: document.querySelector('#vp').getAttribute('style'), r: (({ left, top, width, height }) => [left, top, width, height])(document.querySelector('#vp').getBoundingClientRect()), body: document.body.classList.contains('loops-vp') }));
+  const vpAfter = await page.evaluate(() => ({ style: document.querySelector('#vp').getAttribute('style'), r: (({ left, top, width, height }) => [left, top, width, height])(document.querySelector('#vp').getBoundingClientRect()), body: document.body.classList.contains('vp-popped') }));
   assert.deepEqual(vpAfter.r, vpBefore.r, T + ': the viewport is the full screen again'); assert.equal(vpAfter.style, vpBefore.style, T + ': and its style is as it was'); assert.equal(vpAfter.body, false);
   assert.ok((await page.screenshot({ clip: { x: 300, y: 200, width: 400, height: 300 } })).length > 8000, T + ': the model renders on Design again');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf')).display), 'none');
   // the window can be minimised/closed and reopened from the strip
-  await goLoops(page); await page.click('#lwin [aria-label^="Close"]'); assert.equal(await page.isVisible('#lwin'), false); assert.equal(await page.getAttribute('#ls-win', 'aria-pressed'), 'false');
-  await page.click('#ls-win'); assert.ok(await page.isVisible('#lwin'));
+  await goLoops(page); await page.click('#pw-design .pw-in'); assert.equal(await page.isVisible('#pw-design'), false); assert.equal(await page.getAttribute('#ls-win', 'aria-pressed'), 'false');
+  await page.click('#ls-win'); assert.ok(await page.isVisible('#pw-design'));
   await ctx.close();
 }
 { // reduced motion: the glow is static
@@ -156,17 +157,17 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   const { ctx, page } = await open({ width: 390, height: 844 }, true); await goLoops(page);
   const noSide = async (t) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1), 'phone: no sideways scroll ' + t);
   await noSide('canvas');
-  const surf = await box(page, '#loopsurf'), win = await box(page, '#lwin');
-  assert.ok(Math.abs(win.x) < 1 && Math.abs(win.w - surf.w) < 1 && Math.abs(win.b - surf.b) < 1 && win.h > surf.h * 0.4 && win.h < surf.h * 0.6, 'phone: the window is a half-height docked sheet ' + JSON.stringify(win));
-  assert.ok(inside(await box(page, '#vp'), await box(page, '#lwin .lw-body'), 2.5), 'phone: the viewport is in the sheet');
-  for (const s of ['#loopsurf [data-k=canvas]', '#loopsurf [data-k=list]', '#ls-ctl', '#ls-win', '#lwin [aria-label^="Minimise"]', '#lwin [aria-label^="Close"]', '#lwin select', '#pt-loops']) { const b = await box(page, s); assert.ok(b.h >= 43.5 && b.w >= 43.5, 'phone: 44 px target ' + s + ' ' + JSON.stringify(b)); }
-  await page.tap('#lwin [aria-label^="Minimise"]'); assert.equal(await page.isVisible('#lwin'), false); assert.ok(await page.isVisible('#lwchip'), 'phone: minimised to a chip');
-  assert.ok((await box(page, '#lwchip')).h >= 43.5, 'phone: the chip is a 44 px target');
+  const surf = await box(page, '#loopsurf'), win = await box(page, '#pw-design');
+  assert.ok(Math.abs(win.x - 10) < 1 && Math.abs(win.w - (surf.w - 20)) < 1 && win.b <= surf.b && win.b >= surf.b - 8 && win.h > surf.h * 0.4 && win.h < surf.h * 0.6, 'phone: the Model tab popped out is a half-height sheet docked above the bar ' + JSON.stringify(win));
+  assert.ok(inside(await box(page, '#vp'), await box(page, '#pw-design .pw-body'), 2.5), 'phone: the viewport is in the sheet');
+  for (const s of ['#loopsurf [data-k=canvas]', '#loopsurf [data-k=list]', '#ls-ctl', '#ls-win', '#pw-design .pw-min', '#pw-design .pw-in', '#pw-design select', '#pt-loops']) { const b = await box(page, s); assert.ok(b.h >= 43.5 && b.w >= 43.5, 'phone: 44 px target ' + s + ' ' + JSON.stringify(b)); }
+  await page.tap('#pw-design .pw-min'); assert.equal(await page.isVisible('#pw-design .pw-body'), false); assert.ok(await page.isVisible('#pw-design .pw-bar'), 'phone: minimised to its title bar, docked above the page bar');
+  assert.ok((await box(page, '#pw-design .pw-min')).h >= 43.5, 'phone: the restore control is a 44 px target');
   assert.ok((await box(page, '#vp')).w <= 2 || await page.evaluate(() => getComputedStyle(document.querySelector('#vp')).visibility === 'hidden'), 'phone: the viewport is hidden with the window');
-  await page.tap('#lwchip'); assert.ok(await page.isVisible('#lwin'), 'phone: the chip reopens it');
+  await page.tap('#pw-design .pw-min'); assert.ok(await page.isVisible('#pw-design .pw-body'), 'phone: the control restores it');
   await runQuick(page, true); await noSide('controls');
   assert.ok(inside(await box(page, '#loopsurf .ls-card'), await box(page, '#loopsurf')), 'phone: the controls fit');
-  assert.equal(await page.isVisible('#lwin'), false, 'phone: opening the controls tucks the window away'); await page.tap('#ls-ctl'); assert.ok(await page.isVisible('#lwin'), 'phone: and closing them brings it back');
+  assert.equal(await page.isVisible('#pw-design'), false, 'phone: opening the controls tucks the window away'); await page.tap('#ls-ctl'); assert.ok(await page.isVisible('#pw-design .pw-body'), 'phone: and closing them brings it back');
   await shot(page, 'phone-dark-canvas');
   await page.tap('#loopsurf [data-k=list]'); await page.waitForSelector('#ls-list tbody tr'); await noSide('list'); assert.ok(inside(await box(page, '#ls-list'), await box(page, '#loopsurf')), 'phone: the list fits');
   await shot(page, 'phone-dark-list');
@@ -187,7 +188,7 @@ for (const [label, vp, touch, theme] of [['desktop dark', { width: 1440, height:
   const hit = (a, b) => a.x < b.r - 1 && a.r > b.x + 1 && a.y < b.b - 1 && a.b > b.y + 1;
   const stage = (await rects('.lc-stage'))[0]; assert.ok(stage && stage.w > 200 && stage.h > 150, T + ': the designer stage is shown ' + JSON.stringify(stage));
   // no overlaps: page bar, controls card, model window, designer stage (when side by side)
-  const bar = (await rects('#loopsurf .ls-bar'))[0], card = (await rects('#ls-card'))[0], win = await rects('#lwin');
+  const bar = (await rects('#loopsurf .ls-bar'))[0], card = (await rects('#ls-card'))[0], win = await rects('#pw-design');
   assert.equal(win.length, 0, T + ': the model window steps aside while designing');
   assert.ok(!hit(bar, card), T + ': the page bar does not overlap the card'); assert.ok(bar.h <= (touch ? 60 : 44), T + ': the page bar is one row ' + bar.h);
   if (vp.width >= 700) assert.ok(!hit(stage, card), T + ': the designer does not overlap the card'); else assert.ok(inside(stage, card), T + ': the designer sits in the card on a phone');
@@ -239,7 +240,7 @@ for (const [label, vp, touch, theme] of [['desktop dark', { width: 1440, height:
   assert.ok(contrast >= 4.5, T + ': step text contrast ' + contrast.toFixed(2));
   await shot(page, 'designer-' + label.replace(/ /g, '-'));
   // the model window on request: opens clear of the controls, remembers where it was
-  await page.evaluate(() => document.querySelector('#ls-win').click()); await page.waitForTimeout(250); const w2 = (await rects('#lwin'))[0]; assert.ok(w2, T + ': the Model button brings the window back');
+  await page.evaluate(() => document.querySelector('#ls-win').click()); await page.waitForTimeout(250); const w2 = (await rects('#pw-design'))[0]; assert.ok(w2, T + ': the Model button brings the window back');
   if (vp.width >= 900) { assert.ok(!hit(w2, (await rects('#ls-card'))[0]) && !hit(w2, (await rects('#loopsurf .ls-bar'))[0]), T + ': the window covers neither the controls nor the page bar'); }
   await ctx.close();
 }
