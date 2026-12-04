@@ -100,7 +100,7 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   // whether the grid the time allows can see the 2.4 mm vents depends on the speed measured on this device (a fast device or a GPU solves it): either way the result is honest
   airflowRefused = af.level === 'invalid';
   if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
-  else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents|had not settled when the run ended/); /* two honest reasons for an invalid result */ assert.match(af.text, /Allow \d+ (min|s)/); assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); }
+  else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents|had not settled when the run ended/); /* two honest reasons for an invalid result */ assert.match(af.text, /Allow \d+ (min|s)/); if (/grid is too coarse/.test(af.text)) assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); else assert.match(af.text, /snapshot, not an answer/, T + ': an unsettled run says it is a snapshot'); }
   assert.ok(await page.locator('#an-result [data-warning]').first().textContent().then((t) => t.length > 20), T + ': the reason is stated');
   // Strength: a screening estimate with the board's weight
   const st = await runChip(page, 'structural', T + ' strength');

@@ -110,6 +110,7 @@ await shot(page, 'demo-B3-loop');
 await page.click('#p-loop .approval .btn:has-text("Approve")');
 await page.waitForSelector('#p-loop .afterline:not([hidden])');
 // thermal with parameters defined by a prompt
+await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForFunction(() => document.body.dataset.page === 'design'); if (await page.isVisible('#left.show')) await page.click('#left .sheet-close'); // the prompt belongs to the Model page; the Loops page hides it
 await ask(page, 'run thermal at 40 C ambient with 0.4 W on the board', [{ explanation: 'Ambient 40 C, run.', ops: [{ op: 'set_ambient', ambient: { temperature_K: 313.15 } }], run: 'thermal' }]);
 await page.waitForFunction(() => window.__af.S.project.analysis.conditions.ambient.temperature_K === 313.15, null, { timeout: 60000 });
 await page.waitForSelector('#an-result [data-verdict]', { state: 'visible', timeout: 120000 }); // the pane switches to Analyze and shows the verdict
