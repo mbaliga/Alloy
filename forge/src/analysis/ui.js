@@ -236,7 +236,7 @@ export function mountAnalyze(env) {
     if (d && (d.item.settings || []).length) parts.inner.push(settingsBlock(d)); // behind "Settings"
     sec.append(h('div', { class: 'chips' },
       st.running ? h('button', { class: 'chip', id: 'an-cancel', onclick: cancel }, 'cancel') : h('button', { class: 'chip on', id: 'an-run', disabled: (!S.result || !S.result.bodies.length) && !(env.noEnclosure && env.noEnclosure()), title: !S.result || !S.result.bodies.length ? 'Nothing to analyse yet' : 'Run this analysis', onclick: run }, 'run')));
-    if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, 'Takes ' + etaText(e.seconds, e.measured) + '.')); }
+    if (d && !st.running) { const e = etaOf(d); if (e.seconds) sec.append(h('div', { class: 'eta', id: 'an-eta' }, etaText(e.seconds, e.measured))); }
     if (d && !st.running && d.item.id === 'airflow') { // say before running that it cannot, and offer the one change that lets it
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
       if (pf) sec.append(h('div', { class: 'errbox warn', id: 'an-preflight' }, pf.text, pf.capNeed ? h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-preflight-fix', onclick: () => applyFix(d, { label: 'Allow more time and run', settings: { max_seconds: pf.capNeed } }) }, `Allow ${pf.capNeed >= 90 ? Math.round(pf.capNeed / 60) + ' min' : pf.capNeed + ' s'} and run`)) : null));

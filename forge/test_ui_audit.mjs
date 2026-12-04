@@ -153,7 +153,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   assert.equal(await page.$eval('[data-gz=snap]', (e) => !!e.closest('#statusbar')), true, 'Snap is in the status bar');
   for (const id of ['analyze', 'exp', 'imp']) assert.equal(await page.$eval('#' + id, (e) => !!e.closest('#topbar')), true, id + ' is in the header group');
   assert.equal(await page.$eval('#gear', (e) => !!e.closest('#statusbar')), true, 'Settings moved to the status bar with the chrome pass');
-  const order = await page.$$eval('#analyze, #exp, #imp', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['analyze', 'exp', 'imp'], 'Analyze, Export, Import');
+  const order = await page.$$eval('#analyze, #exp, #imp', (b) => b.map((x) => x.id)); assert.deepEqual(order, ['exp', 'imp'], 'Export, Import; Analysis is reached from its page tab only');
 
   // toggles: the Hyle disc under its icon, role=switch, Space and Enter; the pill changes shape, not only the colour
   assert.equal(await page.getAttribute('#edges', 'role'), 'switch'); assert.equal(await page.getAttribute('#edges', 'aria-checked'), 'true');

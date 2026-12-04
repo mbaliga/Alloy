@@ -215,6 +215,17 @@ html body #rcol #rail .rbtn{width:var(--ctl);height:var(--ctl);min-width:var(--c
 html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:none;top:var(--top);left:var(--edge);right:calc(var(--edge) + var(--rcol-w) + var(--gap));max-width:none;padding:var(--bar-pad) var(--pad-x)}
 @media(min-width:900px){html body #offtoast{left:calc(var(--edge) + var(--lp-w) + var(--gap));right:calc(var(--edge) + var(--rw) + var(--gap))}}
 @media(max-height:520px){html body #offtoast:not(#_){right:calc(var(--edge) + 4 * var(--ctl) + 6px + 2 * var(--bar-pad) + var(--gap))}}
+/* the prompt stack stays COMPACT: one centred column (note, reply, selection bar, tools + prompt) of one width, the tools pill left of the prompt; the page bar below is the full-width bar */
+:root{--stack-w:720px}
+@media(min-width:760px){
+ html body #bottom:not(#_){left:50%;right:auto;transform:translateX(-50%);width:min(var(--stack-w),calc(100vw - 2 * var(--edge) - var(--sal) - var(--sar)))}
+ html body #barrow #dock{order:-1}
+}
+/* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
+html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
+html body .pgtabs .pt-i{display:inline-flex;flex:none}
+html body .pgtabs .pt-i svg{width:18px;height:18px}
+@media(max-width:599px){html body .pgtabs .pt-l{display:none}html body .pgtabs>button{padding-left:14px;padding-right:14px;min-width:var(--ctl);justify-content:center}}
 `;
 export function mountAlign() { if (typeof document === 'undefined' || document.getElementById('align-style')) return; const s = document.createElement('style'); s.id = 'align-style'; s.textContent = ALIGN_CSS; document.head.append(s); }
 

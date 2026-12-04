@@ -287,7 +287,7 @@ for (const [name, vp, touch] of R2) {
     assert.deepEqual(await wordsNow(), [], T + ': icons only by default');
     await page.evaluate(() => document.body.classList.add('labels'));
     const words = await wordsNow();
-    for (const w of ['New', 'Template', 'Analyze', 'Export', 'Import']) assert.ok(words.includes(w), `${T}: "${w}" is written beside its icon with labels on: ${words}`);
+    for (const w of ['New', 'Template', 'Export', 'Import']) assert.ok(words.includes(w), `${T}: "${w}" is written beside its icon with labels on: ${words}`);
     assert.ok(words.some((w) => /select/i.test(w)) && words.some((w) => /measure/i.test(w)), T + ': the dock says what its tools are: ' + words);
     await page.evaluate(() => document.body.classList.remove('labels'));
   }

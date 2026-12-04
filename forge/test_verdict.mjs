@@ -103,7 +103,7 @@ test('time before a run: a guess from CPU timings, GPU faster for the heavy ones
   assert.ok(etaSeconds({ id: 'thermal-3d', quality: 'auto', gpu: false }).seconds <= 30, 'Heat 3D on a CPU answers within half a minute at the automatic resolution');
   const mem = { d: {}, getItem(k) { return this.d[k] ?? null; }, setItem(k, v) { this.d[k] = v; } };
   remember(sCpu.key, 33.3, mem); const e = etaSeconds({ id: 'structural', quality: 'auto', gpu: false, history: loadHistory(mem) }); assert.equal(e.seconds, 33.3); assert.equal(e.measured, true);
-  assert.equal(etaText(4, false), 'about 4 s on this device'); assert.equal(etaText(50, false), 'about 50 s on this device'); assert.equal(etaText(460, false), 'about 8 min on this device'); assert.match(etaText(33.3, true), /what it took here last time/);
+  assert.equal(etaText(4, false), '~4 s est.'); assert.equal(etaText(50, false), '~50 s est.'); assert.equal(etaText(460, false), '~8 min est.'); assert.equal(etaText(33.3, true), '~35 s');
   remember('x', 5, { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }); // a blocked store is not an error
 });
 

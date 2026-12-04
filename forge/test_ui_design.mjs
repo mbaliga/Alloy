@@ -34,7 +34,7 @@ await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => 
 await page.evaluate(() => { window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 
 // the Analyze entry is there before anything is installed, and offers the built-in analyses
-assert.equal(await page.isVisible('#analyze'), true, 'Analyze is in the header from the start');
+assert.equal(await page.$('#analyze'), null, 'Analysis has one door: its page tab (no second button in the header)'); assert.equal(await page.isVisible('#t-an'), true, 'the ANALYSIS tab is there from the start');
 await page.click('#t-an');
 assert.ok(await page.waitForSelector('#an-builtin [data-an=thermal]'), 'built-in analyses are offered');
 

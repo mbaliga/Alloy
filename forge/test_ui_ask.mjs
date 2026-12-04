@@ -44,7 +44,7 @@ assert.equal(new Set(tabs.map((t) => t.top)).size, 1, 'one row');
 // the prompt is beside the tool bar, in the bottom middle
 const d = await rect(page, '#dock'), p0 = await rect(page, '#promptbar');
 assert.ok(Math.abs((d.t + d.b) / 2 - (p0.t + p0.b) / 2) < 14 && p0.l >= d.r - 1, 'same row, prompt to the right of the tools: ' + JSON.stringify({ d, p0 }));
-assert.ok(Math.abs(((d.l + p0.r) / 2) - 720) < 60, 'and the pair is centred');
+assert.ok(Math.abs(((d.l + p0.r) / 2) - 720) < 60 && p0.r - d.l <= 740, 'and the pair is compact and centred');
 assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'false');
 // the sparkle opens a full panel above the tool bar
 await page.click('#spark');

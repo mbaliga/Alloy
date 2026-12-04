@@ -714,7 +714,6 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" id="new" data-ic="file-plus" data-tip="New enclosure…" data-lbl="New"></button>
       <span class="menu"><button class="ib" id="tmpl" data-ic="layout-template" data-tip="New from template" data-lbl="Template" aria-haspopup="true"></button><div id="tmplm" class="pop glass" hidden></div></span>
       <span class="gapx"></span>
-      <button class="ib" id="analyze" data-ic="flask-conical" data-tip="Heat, airflow, strength" data-lbl="Analyze"></button>
       <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
       <button class="ib" id="imp" data-ic="import" data-tip="Import model or project…" data-lbl="Import" aria-haspopup="dialog"></button>
       <button class="ib" id="offl" data-ic="hard-drive" data-tip="Works offline" data-lbl="Offline" aria-haspopup="true"></button>
@@ -725,7 +724,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <!-- layout tabs (bottom left) and status bar (bottom right) share one recessed strip, as in AutoCAD -->
 <div id="botstrip" class="glass">
-<nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-selected="true" aria-controls="left"><span class="pt-l">Design</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-selected="false" aria-controls="left"><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-selected="false" aria-controls="left"><span class="pt-l">Loops</span></button></nav>
+<nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-label="Design" aria-selected="true" aria-controls="left"><span class="pt-i" data-ic="cuboid" data-ic-size="18"></span><span class="pt-l">Design</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-label="Analysis" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="flask-conical" data-ic-size="18"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-label="Loops" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="repeat" data-ic-size="18"></span><span class="pt-l">Loops</span></button></nav>
 <div id="statusbar" role="toolbar" aria-label="Status bar">
   <button class="sbi" id="sb-more" type="button" data-ic="ellipsis" data-ic-size="18" data-tip="Status bar" aria-haspopup="true" aria-expanded="false" aria-controls="sbitems"></button>
   <button class="sbi" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-ic-size="16" data-tip="Overlays" data-key="overlays"><span class="cnt"></span></button>

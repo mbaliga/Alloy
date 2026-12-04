@@ -27,7 +27,7 @@ export function etaText(seconds, measured) {
   if (!Number.isFinite(seconds)) return '';
   const s = seconds < 10 ? Math.max(2, Math.round(seconds)) : seconds < 90 ? Math.round(seconds / 5) * 5 : null;
   const t = s !== null ? `${s} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
-  return measured ? `about ${t} (what it took here last time)` : `about ${t} on this device`;
+  return measured ? `~${t}` : `~${t} est.`; // measured on this device last time, or a guess from CPU timings
 }
 
 const STORE = 'alloy.eta';
@@ -47,5 +47,5 @@ export function remainingText({ progress = 0, elapsed = 0, guess = null }) {
   if (left === null || !Number.isFinite(left)) return 'working…';
   if (left < 3) return 'almost done';
   const t = left < 90 ? `${Math.round(left / 5) * 5 || 5} s` : left < 5400 ? `${Math.round(left / 60)} min` : `${(left / 3600).toFixed(1)} h`;
-  return `about ${t} left`;
+  return `~${t} left`;
 }

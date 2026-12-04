@@ -1224,7 +1224,7 @@ async function boot() {
   $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
-  $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
+  if ($('#analyze')) $('#analyze').onclick = () => { openAnalysis(enabledIn(S.project, 'xyz.mdhv.thermal-estimate') || enabledIn(S.project, 'xyz.mdhv.airflow') ? (S.pane === 'analyze' ? 'airflow' : 'thermal') : 'thermal'); };
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;

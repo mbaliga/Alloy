@@ -73,7 +73,7 @@ test('strength: the automatic CPU run is a quick screening: the stress and the s
 });
 
 test('progress: the time left is said from the fraction done, from the guess before enough has run, and an explicit quality keeps its own time', () => {
-  assert.equal(remainingText({ progress: 0, elapsed: 0, guess: 40 }), 'about 40 s left'); assert.equal(remainingText({ progress: 0.5, elapsed: 20, guess: 400 }), 'about 20 s left');
-  assert.equal(remainingText({ progress: 0.99, elapsed: 50 }), 'almost done'); assert.equal(remainingText({ progress: 0, elapsed: 0 }), 'working…'); assert.equal(remainingText({ progress: 0.2, elapsed: 120 }), 'about 8 min left');
+  assert.equal(remainingText({ progress: 0, elapsed: 0, guess: 40 }), '~40 s left'); assert.equal(remainingText({ progress: 0.5, elapsed: 20, guess: 400 }), '~20 s left');
+  assert.equal(remainingText({ progress: 0.99, elapsed: 50 }), 'almost done'); assert.equal(remainingText({ progress: 0, elapsed: 0 }), 'working…'); assert.equal(remainingText({ progress: 0.2, elapsed: 120 }), '~8 min left');
   assert.equal(etaSeconds({ id: 'structural', quality: 'auto' }).seconds, 12); assert.equal(etaSeconds({ id: 'airflow', quality: 'auto' }).seconds, 40);
 });

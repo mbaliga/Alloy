@@ -63,18 +63,17 @@ function check(T, d, state) {
   // 1. the bottom stack is one column: every row has the same left and right edge; tools + prompt are either one row (union) or each a full row
   if (!sheet) {
     const rows = [];
-    for (const k of ['note', 'reply', 'selbar', 'bar']) if (E[k]) rows.push([k, E[k].l, E[k].r]);
+    for (const k of ['note', 'reply', 'selbar']) if (E[k]) rows.push([k, E[k].l, E[k].r]);
     const dk = E.dock, pk = E.prompt;
     if (dk && pk && Math.abs(dk.cy - pk.cy) <= TOL) rows.push(['dock+prompt', Math.min(dk.l, pk.l), Math.max(dk.r, pk.r)]);
     else { if (dk) rows.push(['dock', dk.l, dk.r]); if (pk) rows.push(['prompt', pk.l, pk.r]); }
     const L = rows[0][1], R = rows[0][2];
     for (const [k, l, r] of rows) need(Math.abs(l - L) <= TOL && Math.abs(r - R) <= TOL, `the bottom stack is one column: ${k} ${l.toFixed(1)}..${r.toFixed(1)} vs ${rows[0][0]} ${L.toFixed(1)}..${R.toFixed(1)}`);
     if (dk && pk && Math.abs(dk.cy - pk.cy) <= TOL) { need(Math.abs(dk.h - pk.h) <= TOL, `tools and prompt are one row: heights ${dk.h} vs ${pk.h}`); need(dk.rad === pk.rad, `tools and prompt share a radius ${dk.rad} vs ${pk.rad}`); need(Math.abs(pk.l - dk.r) <= d.tok.pad * 2 + 4 || Math.abs(dk.l - pk.r) <= d.tok.pad * 2 + 4, `tools and prompt are neighbours (gap ${Math.min(Math.abs(pk.l - dk.r), Math.abs(dk.l - pk.r))})`); }
-    // the note's text starts where the prompt's placeholder text starts
     const ask = d.ask, nk = d.nkText;
-    if (E.note && E.prompt && ask != null && nk != null) need(Math.abs(ask - nk) <= TOL, `note text starts at x=${nk.toFixed(1)} but the prompt text at x=${ask.toFixed(1)}`);
-    // left and right edges of the stack are the window margin
-    need(Math.abs(L - d.tok.edge) <= TOL && Math.abs(d.W - R - d.tok.edge) <= TOL, `the stack uses the window margin ${d.tok.edge}: ${L.toFixed(1)}..${R.toFixed(1)} in ${d.W}`);
+    if (d.W < 760 && E.note && E.prompt && ask != null && nk != null) need(Math.abs(ask - nk) <= TOL, `note text starts at x=${nk.toFixed(1)} but the prompt text at x=${ask.toFixed(1)}`);
+    // the stack is compact and centred on a wide window (one width, <= 720), and uses the window margin on a narrow one
+    if (d.W >= 760) need(Math.abs((L + R) / 2 - d.W / 2) <= TOL && R - L <= 720 + TOL, `the stack is compact and centred: ${L.toFixed(1)}..${R.toFixed(1)} in ${d.W}`); else need(Math.abs(L - d.tok.edge) <= TOL && Math.abs(d.W - R - d.tok.edge) <= TOL, `the stack uses the window margin ${d.tok.edge}: ${L.toFixed(1)}..${R.toFixed(1)} in ${d.W}`);
   }
   // 2. header cluster and Inspector share both edges (same width); the logo group and the left panel too
   if (E.insp && E.hdrR && !compact) need(Math.abs(E.insp.l - E.hdrR.l) <= TOL && Math.abs(E.insp.r - E.hdrR.r) <= TOL, `Inspector ${fmt('insp')} vs header cluster ${fmt('hdrR')}`);
@@ -137,7 +136,7 @@ for (const [name, vp, touch] of VIEWS.filter((v) => !process.env.ONLY || v[0].st
         await page.waitForFunction(() => { const b = document.querySelector('#bottom').getBoundingClientRect().top, v = parseFloat(document.documentElement.style.getPropertyValue('--bot-top')); return Math.abs(b - v) < 0.6; }, null, { timeout: 5000 }).catch(() => {}); // the measured stack top has caught up
         await page.waitForTimeout(250);
         const d = await page.evaluate(collect);
-        d.N = { L: +(process.env.N_LEFT || 4), R: +(process.env.N_RIGHT || 4) };
+        d.N = { L: +(process.env.N_LEFT || 5), R: +(process.env.N_RIGHT || 5) };
         d.promptOpen = await page.evaluate(() => document.querySelector('#promptbar').classList.contains('open'));
         d.ask = await page.evaluate(() => { const a = document.querySelector('#ask'); if (!a || !a.getBoundingClientRect().width) return null; return a.getBoundingClientRect().left + parseFloat(getComputedStyle(a).paddingLeft); });
         d.nkText = await page.evaluate(() => { const a = document.querySelector('#nokey .nk-t'); return a && a.getBoundingClientRect().width ? a.getBoundingClientRect().left : null; });
