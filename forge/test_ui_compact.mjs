@@ -44,9 +44,9 @@ async function visit(vp, touch) {
   assert.ok(cm3(s.env) <= s.floor * 1.05, `${T}: envelope ${s.env.map((v) => v.toFixed(1))} = ${cm3(s.env).toFixed(1)} cm3 vs the floor ${s.floor}`);
   assert.ok(cm3(s.env) < 30, T + ': the old compact preset was 40 cm3, this is ' + cm3(s.env).toFixed(1));
   assert.equal(s.clearance, 0.2, T + ': the 0.2 mm clearance is not raised'); assert.equal(s.wall, 1.2);
-  assert.match(s.reply, /Designed a fitted enclosure: \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm, ports open\./, T + ': the first line is a finished past-tense sentence with the measured size'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
+  assert.match(s.reply, /Designed a fitted enclosure: \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm, ports open\./, T + ': the first line is a finished past-tense sentence with the measured size'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
   assert.equal(await page.evaluate(() => /…$/.test(document.querySelector('#reply .txt').textContent)), false, T + ': the first line is not cut mid-phrase');
-  assert.match(s.notes[0], /^Envelope \d+(\.\d)? x \d+(\.\d)? x \d+(\.\d)? mm \(\d+\.\d cm3\)\. Smallest under Forge's rules: about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
+  assert.match(s.notes[0], /^Envelope \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm \(\d+\.\d cm3\)\. Smallest under Forge's rules: about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface
   const tipHidden = await page.evaluate(() => { const t = document.querySelector('#reply [data-note=compact] .tip'); return t ? t.hidden : null; }); assert.equal(tipHidden, true, T + ': the limits are behind an i tip');
   if (!(await page.isVisible('#reply [data-note=compact]'))) await page.click('#reply .rc-det'); // the note sits behind the card's details

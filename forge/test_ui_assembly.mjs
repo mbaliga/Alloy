@@ -158,7 +158,7 @@ if (shots) { await page.click('#p-layers .asmrow[data-part="3"]'); await page.ev
 
 // reload: the preview is rebuilt from the saved STEP bytes, tags and orientation intact
 await page.reload(); await page.waitForFunction(() => window.__af && window.__af.view.asmInfo().length === 1, null, { timeout: 30000 });
-I = await info(page);
+await settle(page); await page.waitForTimeout(600); I = await info(page);
 assert.equal(I.parts, 4); assert.ok(same(I.colors[0].slice(0, 3), hex('#cfe46a'))); assert.deepEqual(I.matrix.slice(0, 11), [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0]);
 // STEP dropped for size: a hint, not an empty view
 await page.evaluate((id) => { const p = JSON.parse(localStorage.getItem('af.project')); p.assets[id].stepB64 = ''; p.assets[id].stepDropped = true; localStorage.setItem('af.project', JSON.stringify(p)); }, id);

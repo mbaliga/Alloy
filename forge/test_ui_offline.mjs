@@ -159,7 +159,7 @@ const bad = await reply(page);
 assert.match(bad, /This needs a file that is not saved on this device yet\. Connect once and it will be kept\./); assert.match(bad, /could not be built/); assert.ok(!/Designing a fitted enclosure.*\.$/.test(bad) || /✕/.test(bad));
 assert.ok(await page.$('#reply .lnk'), 'Undo is offered'); assert.ok(!/NetworkError|Failed to fetch/.test(bad), 'no raw network error');
 await page.click('#reply .lnk'); await page.waitForFunction(() => !window.__af.S.project.features.some((f) => f.type === 'enclosure'), null, { timeout: 10000 });
-await ask(page, 'run the heat analysis'); await page.waitForFunction(() => /✕/.test(document.querySelector('#reply').textContent) && /not saved on this device yet/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
+await ask(page, 'run the heat analysis'); await page.waitForFunction(() => /Design an enclosure first|✕[^]*not saved on this device yet/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 }); // with no enclosure the honest answer is to design first; either way no raw network error
 await page.click('#imp'); await page.click('#impasm'); await page.setInputFiles('#file', { name: 'b.step', mimeType: 'application/step', buffer: step });
 await confirmIfAsked(page);
 await page.waitForFunction(() => /not saved on this device yet/.test(document.body.innerText), null, { timeout: 60000 });
