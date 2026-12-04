@@ -61,7 +61,7 @@ for (const [name, vp, touch] of VPS) {
   assert.equal(nm.v, 'Pi Zero enclosure'); assert.equal(nm.clipped, false, T + ': the project name is not clipped');
   const ph = await page.evaluate(() => { const a = document.querySelector('#ask'), cs = getComputedStyle(a), c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontSize} ${cs.fontFamily}`; return { text: a.placeholder, w: c.measureText(a.placeholder).width, avail: a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), full: a.dataset.full }; });
   assert.ok(ph.w <= ph.avail + 1, `${T}: the placeholder fits its line (${Math.round(ph.w)} <= ${Math.round(ph.avail)}) "${ph.text}"`);
-  assert.ok(/enclosure/i.test(ph.text), T + ': and still says what to do');
+  assert.ok(/enclosure/i.test(ph.full || ph.text), T + ': and still says what to do (the whole line, shortened at a word on a phone: the tools button takes room beside the prompt)');
   // Pick is reachable and asks to tap on touch
   if (touch) assert.equal(await page.textContent('#pf-hint'), 'Tap a part in the view…');
   await ctx.close();

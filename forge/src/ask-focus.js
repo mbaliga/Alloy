@@ -73,13 +73,13 @@ export function focusFromHit(S, hit) {
 }
 function partFocus(P, asset, i, p) { const f = { kind: 'part', asset, i, name: p.name, tag: p.tag }; f.label = plainLabel(P, f); return f; }
 
-export function mountAskFocus({ S, $, say, blip, run, mark }) {
+export function mountAskFocus({ S, $, say, blip, run, mark, fold }) {
   const chip = $('#pf-chip'), name = $('#pf-name'), hint = $('#pf-hint'), pick = $('#pf-pick');
   function render() {
     const bar = $('#promptbar'); if (bar) bar.classList.toggle('hasfocus', !!S.focus); // a focus stays visible (chip and x) when the panel is folded, so a leftover one is never invisible
     chip.hidden = !S.focus; name.textContent = focusLabel(S.focus); name.title = focusLabel(S.focus);
     hint.hidden = !S.focusPick; const how = $('#pf-how'); if (how) how.hidden = !!S.focus || !!S.focusPick; pick.setAttribute('aria-pressed', String(!!S.focusPick));
-    document.body.classList.toggle('focuspick', !!S.focusPick);
+    document.body.classList.toggle('focuspick', !!S.focusPick); document.body.classList.toggle('hasfocus', !!S.focus); // no-key note and the card step aside; the one-tap row shows above the bar
     const ask = $('#ask'); if (ask) ask.placeholder = S.focus ? `Ask about ${focusLabel(S.focus)}…` : (ask.dataset.base || ask.placeholder);
     renderActs();
   }
@@ -112,7 +112,7 @@ export function mountAskFocus({ S, $, say, blip, run, mark }) {
     consume(hit) {
       if (!S.focusPick) return false;
       const f = focusFromHit(S, hit);
-      if (f) { setFocus(f); pickedAt = performance.now(); blip(740); } else { S.focusPick = false; render(); } // a click on empty space cancels the pick
+      if (f) { setFocus(f); pickedAt = performance.now(); blip(740); if (fold) fold(); } // a pick folds the panel to the compact bar: the chip stays, the actions run along one row above it else { S.focusPick = false; render(); } // a click on empty space cancels the pick
       return true;
     },
     /** A focus that no longer exists (body renamed or removed, step deleted) is dropped. */

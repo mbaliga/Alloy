@@ -50,7 +50,7 @@ assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'false');
 await page.click('#spark');
 assert.equal(await page.getAttribute('#spark', 'aria-expanded'), 'true');
 const p1 = await rect(page, '#promptbar'), d1 = await rect(page, '#dock');
-assert.ok(p1.b <= d1.t + 1 && p1.h > p0.h * 2 && p1.w > p0.w, 'a bigger panel above the tools: ' + JSON.stringify({ p1, d1 }));
+assert.ok(d1.r <= p1.l + 1 && Math.abs(p1.b - d1.b) <= 1 && p1.h > p0.h * 2, 'a bigger panel that grows upward, the tools stay beside it on the same row: ' + JSON.stringify({ p1, d1 })); // was: above the tools (the opened prompt used to take its own row)
 assert.ok(await page.isVisible('#pf-pick') && await page.isVisible('#pf-sel'), 'Pick and Select are in the panel');
 assert.equal(await page.isVisible('#pf-chip'), false, 'nothing selected, no focus yet');
 // Select: focus on what is selected
@@ -93,13 +93,13 @@ await page.tap('#p-params .prow:first-child .pe'); await page.fill('#p-params .p
 await page.waitForFunction(() => window.__af.S.project.params[0].expr === '61', null, { timeout: 8000 });
 await page.context().close();
 
-// ───── phone: the panel opens above the tools, which stay reachable
+// ───── phone: tools (one button) and prompt are one row; the panel grows upward and the tools stay beside it
 page = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const pd = await rect(page, '#dock'), pp = await rect(page, '#promptbar');
-assert.ok(pd.b <= pp.t + 1, 'on a phone the prompt sits under the tools');
+assert.ok(pd.r <= pp.l + 1 && Math.abs(pd.b - pp.b) <= 1, 'on a phone the tools button is left of the prompt on one row'); // was: the prompt under the tools (two rows)
 await page.tap('#spark'); await page.waitForSelector('#promptbar.open');
 const po = await rect(page, '#promptbar'), pd2 = await rect(page, '#dock');
-assert.ok(po.b <= pd2.t + 1 && po.l >= 0 && po.r <= 390, 'the open panel is above the tools and inside the screen: ' + JSON.stringify({ po, pd2 }));
+assert.ok(pd2.r <= po.l + 1 && Math.abs(po.b - pd2.b) <= 1 && po.l >= 0 && po.r <= 390, 'the open panel grows upward, the tools stay beside it, inside the screen: ' + JSON.stringify({ po, pd2 })); // was: above the tools
 for (const sel of ['#spark', '#pf-pick', '#pf-sel', '#pclose', '#send']) { const r = await rect(page, sel); assert.ok(r.w >= 36 && r.h >= 36, sel + ' is a touch target: ' + r.w + 'x' + r.h); }
 await page.context().close();
 

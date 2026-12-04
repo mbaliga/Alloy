@@ -146,8 +146,20 @@ export function mountChrome(env) {
   };
   spark.onclick = () => { setOpen(!bar.classList.contains('open')); blip(740); };
   $('#pclose').onclick = () => { setOpen(false); blip(400); };
+  env.foldAsk = () => { if (bar.classList.contains('open')) setOpen(false); };
   env.openAsk = () => { if (!bar.classList.contains('open')) setOpen(true); else ask.focus(); };
   env.syncPrompt = sync; sync();
+
+  // ── phone: the six tools are one button beside the prompt; it opens a compact flyout above the row (so the row stays one row)
+  const dock = $('#dock'), dmore = $('#dock-more');
+  if (dock && dmore) {
+    const flyOpen = (on) => { dock.classList.toggle('tools-open', on); dmore.setAttribute('aria-expanded', String(on)); };
+    dmore.onclick = (e) => { e.stopPropagation(); closePops(); flyOpen(!dock.classList.contains('tools-open')); blip(740); };
+    dock.addEventListener('click', (e) => { if (e.target.closest('[data-mode],[data-gz]')) flyOpen(false); });
+    document.addEventListener('pointerdown', (e) => { if (dock.classList.contains('tools-open') && !e.target.closest('#dock,.pop')) flyOpen(false); }, true);
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && dock.classList.contains('tools-open')) flyOpen(false); });
+    matchMedia('(max-width:599px)').addEventListener('change', () => flyOpen(false));
+  }
 
   // ── phone: More menu
   const more = $('#moremenu'), nm = $('#n-more');

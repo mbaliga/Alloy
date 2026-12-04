@@ -72,6 +72,7 @@ import { mountLoopsPage } from './loops-page.js';
 import { mountPopout } from './popout.js';
 import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
+import { mountHintRow } from './hint-row.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -1087,11 +1088,11 @@ function starterHint() {
   if (!asm || P.features.some((f) => f.type === 'enclosure')) return;
   const inp = $('#ask'); if (inp) inp.placeholder = 'Describe your enclosure…';
   const chips = h('div', { class: 'chips starter' }, STARTER.prompts.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => { $('#ask').value = t; sendPrompt(); } }, t)));
-  say('Describe the enclosure you want, or tap one', chips);
+  say('Describe the enclosure you want, or tap one', chips, { passive: true });
 }
 /** Add a line (and an `i` tip with the longer explanation) to the reply without replacing it, so Undo and the next steps stay. */
 function addNote(text, tip, rid) { if (replyCard) replyCard.note(text, tip ? tipToggle(tip) : null, rid); } // behind "details", on the reply it was made for (a replaced reply drops it)
-function say(text, extra) { if (replyCard) replyCard.show(text, extra); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
+function say(text, extra, opts) { if (replyCard) replyCard.show(text, extra, opts); } // src/reply-card.js: a compact card, details behind a toggle, honest NEXT chips
 /**
  * After an enclosure is designed, the exact scorecard (B-rep: interference with the board and parts, wall around them) must pass. If it does
  * not, the design steps DOWN the ladder (src/compact.js): super compact -> compact -> normal -> a straight body, each time with the same walls
@@ -1244,8 +1245,8 @@ async function boot() {
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.'); }
-    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).'); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
+    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
   };
   const pickFile = (kind) => { S.asmPending = kind === 'assembly'; const f = $('#file'); f.accept = kind === 'model' ? '.stp,.step,.stl,.obj' : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
@@ -1387,11 +1388,12 @@ async function boot() {
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
       design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
-  askFocus = mountAskFocus({ S, $, say, blip, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
+  askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
   ux2 = mountUx2({ S, $, h, store, closeSheet: () => showSheet('none') });
   ux = mountUx({ S, $, h, noModel: () => noModel(S.cfg), view, closeSheet: () => showSheet('none'), openSettings, aiLabel: () => PROV_NAME[S.cfg.provider] || S.cfg.provider });
   noKeyLine = mountNoKeyLine({ S, $, h, noModel: () => noModel(S.cfg), openSettings });
+  mountHintRow({ $, nokey: noKeyLine });
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });

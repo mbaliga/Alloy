@@ -227,13 +227,13 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#t-feature', '#t-draw', '#t-modify', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock-more', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#t-feature', '#t-draw', '#t-modify', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
   const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Model', 'Loops', 'Analysis']);
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
-  // the dock sits above the tabs, above the prompt
-  const rects = await page.evaluate(() => ['#dock', '#promptbar', '#ptabs'].map((s) => document.querySelector(s).getBoundingClientRect().top));
-  assert.ok(rects[0] < rects[1] && rects[1] < rects[2], 'dock, prompt, tabs from top to bottom');
+  // the tools button and the prompt are ONE row (tools left), above the tabs (was: the dock above the prompt, two rows)
+  const rects = await page.evaluate(() => ['#dock', '#promptbar', '#ptabs'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right }; }));
+  assert.ok(Math.abs(rects[0].b - rects[1].b) <= 1 && rects[0].r <= rects[1].l + 1 && rects[1].b < rects[2].t, 'tools and prompt on one row, above the tabs');
   await shot(page, 'phone_final');
   // Layers is a bottom sheet with no clipped rows
   await page.tap('#pt-design'); await page.waitForSelector('#left.show');

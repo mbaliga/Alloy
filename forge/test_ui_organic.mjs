@@ -23,7 +23,7 @@ const settle = (page) => page.evaluate(() => new Promise((r) => { const t = setI
 const feats = (page) => page.evaluate(() => window.__af.S.project.features.map((f) => ({ id: f.id, type: f.type, name: f.name, body: f.body })));
 const status = (page) => page.evaluate(() => Object.values(window.__af.S.result.status).filter((s) => !s.ok).map((s) => s.error));
 
-const addOrg = async (page, v, tool = 'draw') => { await page.click('#t-' + tool); await page.click(`#pop-${tool} [data-tool-item="${v}"]`); }; // the Draw menu holds the organic shapes and recipes; Modify holds the warp
+const addOrg = async (page, v, tool = 'draw') => { if (await page.isVisible('#dock-more') && !(await page.evaluate(() => document.querySelector('#dock').classList.contains('tools-open')))) await page.click('#dock-more'); /* a phone's tools are one button with a flyout */ await page.click('#t-' + tool); await page.click(`#pop-${tool} [data-tool-item="${v}"]`); }; // the Draw menu holds the organic shapes and recipes; Modify holds the warp
 let page = await open();
 // 1. every block from the Add menu: the Organic group is there and each entry adds a feature that builds
 await page.click('#t-draw'); const groups = await page.$$eval('#pop-draw .mh', (g) => g.map((x) => x.textContent.trim().toLowerCase())); assert.deepEqual(groups.slice(-2), ['organic', 'recipes']); // the Draw menu: shapes, then the organic blocks and the recipes

@@ -246,7 +246,11 @@ assert.equal(await page.textContent('#pf-name'), 'Shell, top face'); assert.ok((
 await page.setViewportSize({ width: 390, height: 800 });
 await page.waitForTimeout(300);
 const btns = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => { const r = x.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height }; }));
-assert.ok(btns.length >= 5 && btns.every((r) => r.l >= 0 && r.r <= 390 && r.t >= 0 && r.b <= 800), 'every action is on screen on a phone: ' + JSON.stringify(btns));
+const row = await page.$eval('#pf-acts', (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height, ox: cs.overflowX, scroll: e.scrollWidth > e.clientWidth }; });
+assert.ok(btns.length >= 5 && new Set(btns.map((r) => Math.round(r.t))).size === 1, 'the actions are ONE row on a phone: ' + JSON.stringify(btns)); // was: all on screen; now one sideways-scrolling row, at most 44 px tall, above the folded bar
+assert.ok(row.l >= 0 && row.r <= 390 && row.t >= 0 && row.b <= 800 && row.h <= 44.5 && row.ox === 'auto' && btns[0].l >= row.l - 0.5 && btns[0].r <= row.r, 'the row is on screen, scrolls sideways and starts with the first action: ' + JSON.stringify(row));
+await page.$eval('#pf-acts .pact:last-child', (e) => e.scrollIntoView({ inline: 'end', block: 'nearest' })); // the last action is reachable by scrolling
+assert.ok(await page.$eval('#pf-acts .pact:last-child', (e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= 390; }), 'the last action can be scrolled into view');
 const phoneLbl = await page.evaluate(() => ['#pf-pick .pfl', '#pf-sel .pfl'].map((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return [e.textContent, r.width > 20 && getComputedStyle(e).display !== 'none']; }));
 assert.deepEqual(phoneLbl, [['Point', true], ['Selected', true]], 'on a phone the two controls show their names (no hover tip)');
 if (shots) await page.screenshot({ path: path.join(shots, 'point-phone.png') });

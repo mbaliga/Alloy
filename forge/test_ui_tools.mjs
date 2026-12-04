@@ -176,6 +176,8 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
 {
   const { ctx, page } = await open({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
   const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, n + '.png') }); };
+  const openTools = async () => { if (!(await page.evaluate(() => document.querySelector('#dock').classList.contains('tools-open')))) await page.tap('#dock-more'); }; // on a phone the six tools are one button that opens a flyout above the row
+  await openTools();
   const sizes = await page.$$eval('#t-feature, #t-draw, #t-modify', (b) => b.map((x) => { const r = x.getBoundingClientRect(); return [r.width, r.height]; }));
   assert.ok(sizes.every(([w, h]) => w >= 43.5 && h >= 43.5), 'touch targets: ' + JSON.stringify(sizes));
   await page.tap('#t-feature'); await page.tap('#pop-feature [data-tool-item=rect_hole]');
@@ -190,7 +192,7 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
   await shot('06b-phone-inspector'); // on a phone the Inspector sheet opens over the dock: close it before the next tool
   await page.evaluate(() => document.querySelector('#inspsec').classList.remove('show'));
   // second flow: tap the ghost itself
-  await page.tap('#t-feature'); await page.tap('#pop-feature [data-tool-item=hole]');
+  await openTools(); await page.tap('#t-feature'); await page.tap('#pop-feature [data-tool-item=hole]');
   const [x2, y2] = await page.evaluate(() => window.__af.view.toScreen([-22, 10, 26])); // away from the gizmo of the selected rect hole
   await page.touchscreen.tap(x2, y2); await page.waitForFunction(() => window.__af.view.ghostCount() > 0);
   await page.touchscreen.tap(x2, y2); await page.waitForFunction((n) => window.__af.S.project.features.length === n + 2, n0);

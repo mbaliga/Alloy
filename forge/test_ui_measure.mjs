@@ -154,6 +154,7 @@ const hoverAt = async (page, p) => { await page.mouse.move(p.x - 6, p.y - 6); aw
   await page.evaluate(() => document.querySelector('[data-mode="measure"]').click());
   assert.equal(await page.evaluate(() => window.__af.S.mode), 'measure');
   assert.match(await page.textContent('#pickbar'), /Hover anything to see its sizes; tap two points for a distance/);
+  await page.tap('#dock-more'); // on a phone the tools are one button that opens a flyout above the row
   const bb = await page.$eval('[data-mode=measure]', (b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }); assert.ok(bb.w >= 43.5 && bb.h >= 43.5, 'Measure is a 44 px target: ' + JSON.stringify(bb));
   const a = await find(page, "return hit.body === 'Shell' && info(hit) && info(hit).kind === 'face' && info(hit).rows.some((r) => r[0] === 'Face area' && parseFloat(r[1]) > 150)", 8);
   assert.ok(a, 'a face to tap');
