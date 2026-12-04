@@ -25,7 +25,7 @@ const status = (page) => page.evaluate(() => Object.values(window.__af.S.result.
 
 let page = await open();
 // 1. every block from the Add menu: the Organic group is there and each entry adds a feature that builds
-const groups = await page.$$eval('#addf optgroup', (g) => g.map((x) => x.label)); assert.deepEqual(groups, ['Organic', 'Recipes']);
+const groups = await page.$$eval('#addf optgroup', (g) => g.map((x) => x.label)); assert.deepEqual(groups.slice(-2), ['Organic', 'Recipes']); // after the modelling groups (Sketch ... Pattern)
 await page.evaluate(() => { document.querySelector('#addf').value = 'org:skin'; document.querySelector('#addf').dispatchEvent(new Event('change')); }); await settle(page);
 assert.equal((await feats(page))[0].type, 'skin'); assert.deepEqual(await status(page), []);
 assert.ok(await page.isVisible('[data-org=skin] [data-ring="1"]'), 'the ring table is in the inspector');

@@ -32,7 +32,7 @@ const built = () => page.waitForFunction(() => window.__af.S.result && !window._
 const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, n + '.png') }); };
 
 // ── the Add menu is grouped, in order
-const groups = await page.evaluate(() => [...document.querySelectorAll('#addf optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.value)]));
+const groups = await page.evaluate(() => [...document.querySelectorAll('#addf optgroup:not([data-organic])')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.value)]));
 assert.deepEqual(groups.map((g) => g[0]), ['Sketch', 'Solids', 'Modify', 'Combine', 'Pattern']);
 const by = Object.fromEntries(groups);
 assert.deepEqual(by.Sketch, ['sketch']); assert.ok(by.Solids.includes('box') && by.Solids.includes('extrude') && by.Solids.includes('loft'));
