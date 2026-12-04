@@ -291,6 +291,9 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
     surf.classList.toggle('in-win', win && page !== 'loops');
     parts.extra.hidden = parts.foot.hidden = page !== 'loops'; if (page !== 'loops') { if (ui.wasOn) { pop.setTitle('design', null); if (preview) preview.restore(); } }
     ui.wasOn = page === 'loops';
+    if (win && page !== 'loops' && !ui.wasWin) ui.ctl = false; // a window is small: the controls open on request there
+    else if (page === 'loops' && ui.wasWin && !phone()) ui.ctl = true;
+    ui.wasWin = win && page !== 'loops';
     if (on === ui.on) { if (on) relayout(); return; }
     ui.on = on;
     if (on) {

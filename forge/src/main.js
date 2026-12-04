@@ -284,7 +284,7 @@ function renderTop() {
 let pageTabs = null, loopsPage = null, popout = null;
 function renderPanes() {
   document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
-  document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane; });
+  document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane && !(popout && ((p.id === 'p-analyze' && popout.isOut('analysis')) || (p.id === 'p-loop' && popout.isOut('loops')))); }); // a popped-out tab keeps its pane shown, in its window
   layersPanel.render(); renderParams(); renderCheck();
   if (loopPane) loopPane.refresh();
   if (extUi) { extUi.refreshTabs(); if (S.pane === 'ext') extUi.renderExtPane($('#p-ext')); refreshAddMenu(); }
@@ -1333,7 +1333,7 @@ async function boot() {
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
   // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
   { const home = { p: null, next: null };
-    popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis') renderPanes(); },
+    popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis' || p === 'loops') renderPanes(); },
       adapters: {
         loops: { enter: (body) => loopsPage && loopsPage.host(body), leave: () => loopsPage && loopsPage.host(null) },
         analysis: { enter: (body) => { const ap = $('#p-analyze'); if (!home.p) { home.p = ap.parentNode; home.next = ap.nextSibling; } body.append(ap); ap.hidden = false; },

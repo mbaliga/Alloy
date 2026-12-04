@@ -29,12 +29,12 @@ export function firstRect(page, W, H, o = {}) {
 export function parseWin(text) { try { const v = JSON.parse(text); if (v && ['x', 'y', 'w', 'h'].every((k) => typeof v[k] === 'number' && isFinite(v[k]))) return { x: v.x, y: v.y, w: v.w, h: v.h, state: v.state === 'min' || v.state === 'closed' ? v.state : 'open' }; } catch (_) { /* none stored */ } return null; }
 /** The stored state of all windows: { out: [pages], rect: {page: rect}, min: {page: bool}, dflt: bool }. The old af.loopwin (the Loops page's model window) is the Model window's rect. */
 export function parseState(text, legacy) {
-  const st = { out: [], rect: {}, min: {}, dflt: false, noModel: false };
+  const st = { out: [], rect: {}, min: {}, dflt: false, noModel: false, auto: false };
   try {
     const v = JSON.parse(text);
     if (v && typeof v === 'object') {
       for (const p of PAGES) { const r = v.rect && v.rect[p]; if (r && ['x', 'y', 'w', 'h'].every((k) => typeof r[k] === 'number' && isFinite(r[k]))) st.rect[p] = { x: r.x, y: r.y, w: r.w, h: r.h }; if (v.min && v.min[p] === true) st.min[p] = true; }
-      st.out = (Array.isArray(v.out) ? v.out : []).filter((p, i, a) => PAGES.includes(p) && a.indexOf(p) === i).slice(0, 2); st.dflt = v.dflt === true; st.noModel = v.noModel === true;
+      st.out = (Array.isArray(v.out) ? v.out : []).filter((p, i, a) => PAGES.includes(p) && a.indexOf(p) === i).slice(0, 2); st.dflt = v.dflt === true; st.noModel = v.noModel === true; st.auto = v.auto === true && st.out.includes('design');
       return st;
     }
   } catch (_) { /* nothing stored */ }
@@ -89,7 +89,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
   let padTopFn = () => 8, selected = () => 'design', zTop = 8, vpStyle = null, seated = false;
   const wins = {}, hidden = {}, auto = {};
   const vp = $('#vp');
-  const save = () => store.set('popout', JSON.stringify({ out: st.out, rect: st.rect, min: st.min, dflt: st.dflt, noModel: st.noModel }));
+  const save = () => store.set('popout', JSON.stringify({ out: st.out, rect: st.rect, min: st.min, dflt: st.dflt, noModel: st.noModel, auto: st.auto }));
   const ic = (name) => { const t = document.createElement('template'); t.innerHTML = iconSvg(name, 16); return t.content.firstChild; };
 
   // ---- the surface: the area between the header and the page bar (a window never covers either)
@@ -173,6 +173,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     while (st.out.length >= 2) popIn(st.out[0], { quiet: true, auto: true });
     const { W, H } = area();
     if (at && !sheet()) { const o = opts(), r0 = st.rect[p] || firstRect(p, W, H, o); st.rect[p] = clampRect({ ...r0, x: at.x - r0.w / 2, y: at.y - area().top - 20 }, W, H, o); }
+    if (p === 'design') st.auto = !!auto; // the Loops page's own Model window belongs to that page; one the user popped out stays over every page
     st.out.push(p); hidden[p] = false; st.min[p] = false; wins[p].el.style.zIndex = String(++zTop); wins[p].el.hidden = false; wins[p].el.classList.remove('min');
     paintTitle(p); enter(p); place(p); save(); changed(p, true);
     if (focus) wins[p].bar.focus();
@@ -181,7 +182,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
   function popIn(p, { quiet = false, auto = false } = {}) {
     if (!isOut(p)) return false;
     if (p === 'design' && selected() === 'loops' && !auto) st.noModel = true; // popped in on purpose on the Loops page: it stays in the bar there
-    st.out = st.out.filter((q) => q !== p); delete hidden[p]; wins[p].el.hidden = true; wins[p].el.classList.remove('sheet', 'min');
+    st.out = st.out.filter((q) => q !== p); delete hidden[p]; if (p === 'design') st.auto = false; wins[p].el.hidden = true; wins[p].el.classList.remove('sheet', 'min');
     if (p === 'design') seat(); // unseats (the viewport goes back where the Model page keeps it)
     leave(p); save(); changed(p, false);
     for (const q of st.out) place(q);
@@ -197,6 +198,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
   function onPage(p) {
     selected = () => p;
     if (isOut(p)) popIn(p, { quiet: true, auto: true });
+    if (p !== 'loops' && st.auto && isOut('design')) popIn('design', { quiet: true, auto: true }); // leaving Loops takes its own Model window with it
     if (p === 'loops' && !st.noModel && !isOut('design')) popOut('design', { auto: true }); // the Loops page shows the model in a window, as it always did, unless it was popped in there on purpose
     for (const q of st.out) place(q);
   }

@@ -16,7 +16,7 @@ assert.deepEqual(PAGES, ['design', 'loops', 'analysis']); assert.deepEqual(PAGES
   const f = ['design', 'loops', 'analysis'].map((p) => firstRect(p, 1440, 800, { reserveR: 70 }));
   for (const w of f) assert.ok(w.x >= 8 && w.x + w.w <= 1440 - 8 - 70, 'first rect inside ' + JSON.stringify(w));
   assert.notDeepEqual(f[0], f[1]); assert.notDeepEqual(f[0], f[2]);
-  assert.deepEqual(parseState('nonsense'), { out: [], rect: {}, min: {}, dflt: false, noModel: false });
+  assert.deepEqual(parseState('nonsense'), { out: [], rect: {}, min: {}, dflt: false, noModel: false, auto: false });
   const st = parseState(JSON.stringify({ out: ['analysis', 'analysis', 'bogus', 'loops', 'design'], rect: { analysis: { x: 1, y: 2, w: 3, h: 4 }, loops: { x: 'a' } }, min: { loops: true } }));
   assert.deepEqual(st.out, ['analysis', 'loops'], 'at most two windows, no duplicates, only known pages'); assert.deepEqual(st.rect.analysis, { x: 1, y: 2, w: 3, h: 4 }); assert.equal(st.rect.loops, undefined); assert.equal(st.min.loops, true);
   const old = parseState(null, JSON.stringify({ x: 10, y: 20, w: 300, h: 250, state: 'open' })); assert.deepEqual(old.out, ['design']); assert.deepEqual(old.rect.design, { x: 10, y: 20, w: 300, h: 250 }); // the old af.loopwin is the Model window
@@ -136,6 +136,8 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await shot(page, `popout-${theme}-model-window`);
   // Model window dragged and resized: the viewport follows
   { const bar = await box(page, '#pw-design .pw-bar'), v0 = await box(page, '#vp'); await page.mouse.move(bar.x + 60, bar.y + 18); await page.mouse.down(); await page.mouse.move(bar.x - 20, bar.y - 40, { steps: 5 }); await page.mouse.up(); const v1 = await box(page, '#vp'); assert.ok(Math.abs(v1.x - (v0.x - 80)) < 3, T + ': the viewport follows the window'); }
+  // the Loops page's own Model window belongs to that page: leaving for Analysis takes it along (a window the user dragged out stays; see below), coming back brings it out again
+  await page.click('#t-an'); assert.equal(await pageOf(page), 'analysis'); assert.deepEqual(await out(page), [], T + ': leaving Loops pops its default Model window in'); await page.click('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); assert.deepEqual(await out(page), ['design']);
   // select MODEL: roles swap, the viewport is exactly as it was, Loops is a normal tab
   await page.click('#pt-design'); await page.waitForTimeout(400);
   assert.equal(await pageOf(page), 'design'); assert.deepEqual(await out(page), [], T + ': selecting the popped Model tab pops it in'); assert.equal(await popped(page, 'pt-design'), 'false'); assert.equal(await popped(page, 'pt-loops'), 'false');
