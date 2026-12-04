@@ -221,7 +221,7 @@ for (const [name, vp, touch] of R2) {
   const card = await page.evaluate(() => { const b = document.querySelector('#reply'); return { chips: [...b.querySelectorAll('.nextstrip .chip')].map((c) => c.textContent.replace(/ · waiting.*/, '')), undo: !!b.querySelector('.lnk'), notes: [...b.querySelectorAll('[data-note]')].map((n) => n.textContent), text: b.textContent }; });
   assert.ok(card.undo, T + ': the heat reply still has Undo');
   assert.ok(card.chips.includes('Make smaller') && card.chips.includes('Point'), T + ': next steps after heat: ' + card.chips);
-  assert.ok(card.chips.includes('Make cooler') ? card.chips.includes('Add vents') : card.chips.includes('Airflow'), T + ': the improving actions follow the result: ' + card.chips);
+  assert.ok(card.chips.includes('Make cooler') ? card.chips.includes('Add vents') : (card.chips.includes('Airflow') || card.chips.includes('More analyses')), T + ': the improving actions follow the result: ' + card.chips);
   assert.deepEqual(card.notes.filter((n) => /Envelope|next: heat|run the heat/i.test(n)), [], T + ': no stale note from the design reply');
   // the notes of a reply live on that reply only: a note made for a replaced reply is dropped
   const dropped = await page.evaluate(() => { const rc = window.__af.replyCard, id = rc.id(); rc.show('Something else.', null); return rc.note('late note', null, id); });

@@ -65,6 +65,10 @@ export function mountChrome(env) {
   // words beside the icons: on by default on a wide desktop with a mouse (icons alone are guesses); the person's own choice in Settings wins
   const applyLabels = () => document.body.classList.toggle('labels', store.get('labels') === '1'); // icons only by default; Show labels (Settings or the More menu) adds the words
   applyLabels();
+  const applyEdge = () => document.body.classList.toggle('vignette', store.get('edge') !== 'boxes'); // vignette edges by default; Settings can go back to boxes
+  applyEdge();
+  const applyTriad = () => document.body.classList.toggle('notriad', store.get('triad') === '0'); // the axes triad can be switched off in Settings
+  applyTriad();
 
   // ── views: the axes triad (viewkit.js) looks along an axis, its ISO corner is the default view; Centre (navigation bar) frames the selection or everything
   S.viewName = 'iso';
@@ -151,5 +155,5 @@ export function mountChrome(env) {
   $('#n-keys').onclick = () => { closePops(); env.openShortcuts(); };
   $('#n-labels').onclick = () => { store.set('labels', document.body.classList.contains('labels') ? '0' : '1'); applyLabels(); closePops(); };
   more.addEventListener('click', (e) => { if (e.target.closest('[data-sec]')) closePops(); });
-  return { applyLabels, applySec, hydrate };
+  return { applyLabels, applyEdge, applyTriad, applySec, hydrate };
 }

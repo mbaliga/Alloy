@@ -63,6 +63,7 @@ import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
 import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
 import { mountPanelStyle } from './panel-style.js';
+import { mountVignette } from './vignette.js';
 import { mountNoKeyLine } from './nokey.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
 
@@ -899,7 +900,7 @@ function fillAi() {
 function openSettings() {
   fillAi();
   try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
-  $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
+  $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-edge').checked = document.body.classList.contains('vignette'); $('#s-triad').checked = !document.body.classList.contains('notriad'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
   noKeyLine && noKeyLine.dismiss();
   $('#settings').showModal();
@@ -925,7 +926,7 @@ function saveSettings() {
   if (prev !== S.cfg.provider && !$('#s-model').dataset.touched) S.cfg.model = PROVIDERS[S.cfg.provider].model;
   store.set('cfg', JSON.stringify({ ...S.cfg, key: $('#s-remember').checked ? S.cfg.key : '' }));
   setSound($('#s-sound').checked); statusBar && statusBar.paintSound(soundOn);
-  store.set('labels', $('#s-labels').checked ? '1' : '0'); chrome && chrome.applyLabels();
+  store.set('labels', $('#s-labels').checked ? '1' : '0'); store.set('edge', $('#s-edge').checked ? 'vignette' : 'boxes'); store.set('triad', $('#s-triad').checked ? '1' : '0'); chrome && (chrome.applyLabels(), chrome.applyEdge(), chrome.applyTriad());
   const np = clone(S.project);
   np.settings.detail = Math.max(8, Math.min(160, parseInt($('#s-detail').value) || 48));
   np.settings.density = parseFloat($('#s-density').value) || 1.24;
@@ -1302,7 +1303,7 @@ async function boot() {
   mountChromeNow();
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
   viewportFx = mountViewport({ $ });
-  mountPanelStyle(); // last, so its id-weighted rules settle the panel and popover
+  mountVignette(); mountPanelStyle(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
   window.__af = { infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };

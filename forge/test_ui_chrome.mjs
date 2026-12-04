@@ -43,7 +43,7 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   assert.ok(strip.h >= (touch ? 50 : 40) && strip.h <= (touch ? 64 : 48), T + ': bar height ' + strip.h);
   assert.ok(tabs.l < edge + 16 && tabs.b <= strip.b, T + ': tabs at the bottom left');
   if (!phone) assert.ok(tabs.r < W / 2, T + ': tabs do not span the width');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#botstrip')).backdropFilter !== 'none'), true, T + ': the bar is glass');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('vignette') ? getComputedStyle(document.querySelector('#botstrip')).backgroundColor === 'rgba(0, 0, 0, 0)' : getComputedStyle(document.querySelector('#botstrip')).backdropFilter !== 'none'), true, T + ': the bar is glass, or bare on the vignette');
   const tb = await page.evaluate(() => [...document.querySelectorAll('#ptabs [role=tab]')].map((b) => { const r = b.getBoundingClientRect(), cs = getComputedStyle(b); return { l: r.left, r: r.right, rad: cs.borderTopLeftRadius + '/' + cs.borderBottomRightRadius, bg: cs.backgroundColor, fw: +cs.fontWeight, clip: getComputedStyle(b, '::before').clipPath }; }));
   assert.ok(tb.every((t) => t.rad === tb[0].rad && parseFloat(t.rad) >= 12 && parseFloat(t.rad) <= 14.5), T + ': equal radii of 12-14 px ' + JSON.stringify(tb.map((t) => t.rad)));
   for (let i = 1; i < tb.length; i++) assert.ok(tb[i].l - tb[i - 1].r >= 8 - 0.5, T + ': gap between tabs >= 8 px ' + (tb[i].l - tb[i - 1].r));
@@ -91,7 +91,8 @@ for (const [size, opts, kind] of SIZES.filter((z) => !process.env.ONLY || z[0] =
   const nav = await rect(page, '#rail'); assert.ok(Math.abs(W - nav.r - edge) <= 1, T + ': navigation bar ends at --edge ' + JSON.stringify(nav));
   const hc = await rect(page, '#topbar'); assert.ok(Math.abs(hc.r - nav.r) <= 1, T + ': header cluster and navigation bar share a right edge ' + hc.r + ' vs ' + nav.r);
   const vkb = await rect(page, '#viewkit'); assert.ok(Math.abs(vkb.r - nav.r) <= 1, T + ': view toolkit shares the right edge ' + vkb.r + ' vs ' + nav.r);
-  assert.ok(vkb.b <= nav.t + 1 && vkb.t > H / 6, T + ': toolkit sits directly above the navigation bar ' + JSON.stringify([vkb, nav]));
+  assert.ok(vkb.t >= nav.b - 1 && vkb.b <= strip.t, T + ': the orientation toolkit sits at the bottom, below the navigation bar ' + JSON.stringify([vkb, nav]));
+  if (!phone && H > 520) assert.ok(Math.abs((nav.t + nav.b) / 2 - H / 2) <= 4, T + ': the navigation bar is centred on the right edge ' + JSON.stringify(nav));
   assert.ok(nav.b <= strip.t - 1, T + ': navigation bar clears the bar');
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rail > button')].map((b) => b.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], T + ': Orbit, Pan, Zoom and one Centre');
   assert.equal(await page.evaluate(() => document.querySelectorAll('#view-face,#viewpop,#vk-home,#vk-proj,#v-fit').length), 0, T + ': the duplicate controls are gone');
