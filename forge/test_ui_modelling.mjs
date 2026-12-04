@@ -31,15 +31,16 @@ const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFram
 const built = () => page.waitForFunction(() => window.__af.S.result && !window.__af.buildGate.isBuilding(), null, { timeout: 120000 });
 const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, n + '.png') }); };
 
-// ── the Add menu is grouped, in order
-const groups = await page.evaluate(() => [...document.querySelectorAll('#addf optgroup:not([data-organic])')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.value)]));
-assert.deepEqual(groups.map((g) => g[0]), ['Sketch', 'Solids', 'Modify', 'Combine', 'Pattern']);
-const by = Object.fromEntries(groups);
-assert.deepEqual(by.Sketch, ['sketch']); assert.ok(by.Solids.includes('box') && by.Solids.includes('extrude') && by.Solids.includes('loft'));
-assert.ok(['fillet', 'hollow', 'offset_body', 'align', 'transform'].every((t) => by.Modify.includes(t))); assert.deepEqual(by.Combine, ['combine']); assert.deepEqual(by.Pattern, ['mirror_body', 'pattern_body']);
+// ── the three creation menus: Draw holds the sketch and primitives, Modify the operations on a selection, Feature the things added to a surface
+const menu = async (tool) => { await page.click('#t-' + tool); const r = await page.$$eval(`#pop-${tool} [data-tool-item]`, (b) => b.map((x) => x.dataset.toolItem)); await page.keyboard.press('Escape'); return r; };
+const draw = await menu('draw'), modify = await menu('modify');
+assert.ok(draw.includes('sketch') && ['box', 'sphere', 'cylinder'].every((t) => draw.includes(t)), 'Draw: ' + draw);
+assert.ok(['extrude', 'revolve', 'sweep', 'loft', 'fillet', 'hollow', 'offset_body', 'align', 'combine', 'mirror_body', 'pattern_body', 'move', 'rotate', 'scale'].every((t) => modify.includes(t)), 'Modify: ' + modify);
+const addVia = async (tool, v) => { await page.click('#t-' + tool); await page.click(`#pop-${tool} [data-tool-item="${v}"]`); };
+const drawSketch = async () => { await addVia('draw', 'sketch'); const [gx, gy] = await page.evaluate(() => window.__af.view.toScreen([0, 0, 0])); await page.mouse.move(gx - 4, gy); await page.mouse.move(gx, gy); await page.waitForFunction(() => window.__af.view.ghostCount() > 0); await page.mouse.click(gx, gy); }; // a sketch is placed on the ground plane
 
 // ── sketch -> point table -> extrude
-await page.selectOption('#addf', 'sketch'); await settle();
+await drawSketch(); await settle();
 assert.equal(await page.locator('#insp .ihead b').textContent(), 'Sketch');
 await page.selectOption('#insp [data-f=shape]', 'points'); await settle();
 assert.equal(await page.locator('#insp .ptrow').count(), 4, 'the point table has the four default points');
@@ -50,7 +51,7 @@ assert.equal(await page.locator('#insp .ptrow').count(), 5, 'Add point adds a ro
 await page.click('#insp [data-pt-del="4"]'); await settle();
 assert.equal(await page.locator('#insp .ptrow').count(), 4);
 await shot('01-point-table');
-await page.selectOption('#addf', 'extrude'); await settle(); await built();
+await addVia('modify', 'extrude'); await settle(); await built();
 let st = await page.evaluate(() => { const A = window.__af, f = A.S.project.features; return { profile: f[1].profile, n: A.S.result.bodies.length, vol: A.S.result.bodies[0]?.volume, ok: Object.values(A.S.result.status).every((s) => s.ok), refs: A.S.result.refs.length }; });
 assert.equal(st.profile, 'Sketch'); assert.ok(st.ok, 'extrude builds'); assert.ok(st.vol > 1000); assert.equal(st.refs, 1, 'the sketch draws a ghost plate');
 assert.equal(await page.locator('#insp select[data-f=profile]').count(), 1, 'the sketch is picked from a list');
@@ -59,7 +60,7 @@ assert.equal(await page.locator('#insp select[data-f=profile]').count(), 1, 'the
 await page.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); P.features.push(A.applyOps(A.S.project, [{ op: 'add_feature', feature: { type: 'box', name: 'Block', body: 'Block', size: ['10', '10', '10'], pos: ['5', '5', '5'] } }], { actor: 'user' }).project.features.pop()); A.commit(P); });
 await built();
 await page.evaluate(() => { window.__af.S.selBody = 'Body'; });
-await page.selectOption('#addf', 'combine'); await settle(); await built();
+await addVia('modify', 'combine'); await settle(); await built();
 assert.equal(await page.locator('#insp select[data-f=tool]').count(), 1, 'the tool body is picked from a list');
 assert.equal(await page.inputValue('#insp select[data-f=tool]'), 'Block');
 await page.selectOption('#insp select[data-f=mode]', 'subtract'); await settle(); await built();

@@ -482,3 +482,21 @@ test('runFocusPrompt: the reply says which thing it used; undo and a Heat run af
   const e2 = env(mk()); e2.S.focus = partFocus(e2.S.project, 'USB_DATA'); assert.equal(await runFocusPrompt(e2, 'undo that'), 'said'); assert.match(e2.said.at(-1), /Nothing to undo/);
     const e3 = env(mk()); e3.S.focus = partFocus(e3.S.project, 'USB_DATA'); e3.runAnalysis = async (k) => ran.push(k); await runFocusPrompt(e3, 'how hot is this'); assert.deepEqual(ran, ['thermal', 'thermal']);
 });
+
+// ───────────────────────── holes: round, rectangular, slot (src/hole-types.js)
+test('no model: "add a rectangular hole here 6 by 3", "make the hole 4 mm", "make it a slot", "make the rectangular hole 6 by 3"', () => {
+  const P = mk(), plan = (t, p = P, f = pointFocus()) => planFocus(t, f, p, ctxOf(p));
+  const add = plan('add a rectangular hole here 6 by 3'); assert.equal(add.handled, true);
+  assert.deepEqual([add.ops[0].op, add.ops[0].feature.type, add.ops[0].feature.w, add.ops[0].feature.h, add.ops[0].feature.op], ['add_feature', 'rect_hole', '6', '3', 'cut']);
+  assert.equal(add.ops[0].feature.dir, '-z', 'drilled into the wall'); assert.match(add.say, /rectangular hole.*6 by 3/);
+  const P1 = apply(P, add.ops).project; assert.equal(P1.features.at(-1).type, 'rect_hole');
+  // resize it, then turn it into a slot, then into a round hole
+  const rz = plan('make the rectangular hole 8 by 4', P1); assert.deepEqual(rz.ops.map((o) => o.op), ['update_feature']); assert.deepEqual([rz.ops[0].set.w, rz.ops[0].set.h], ['8', '4']);
+  const sl = plan('make it a slot', P1); assert.deepEqual(sl.ops.map((o) => [o.op, o.type]), [['retype_feature', 'slot_hole']]);
+  const P2 = apply(P1, sl.ops).project; assert.equal(P2.features.at(-1).type, 'slot_hole');
+  const rd = plan('make it a round hole', P2); const P3 = apply(P2, rd.ops).project; assert.equal(P3.features.at(-1).type, 'hole');
+  const four = plan('make the hole 4 mm', P3); assert.deepEqual(four.ops, [{ op: 'update_feature', id: P3.features.at(-1).id, set: { d: '4' } }]);
+  const P4 = apply(P3, four.ops).project; assert.equal(P4.features.at(-1).d, '4');
+  const sl2 = plan('add a slot here 12 by 3', P); assert.equal(sl2.ops[0].feature.type, 'slot_hole'); assert.equal(sl2.ops[0].feature.length, '12');
+  apply(P, sl2.ops);
+});

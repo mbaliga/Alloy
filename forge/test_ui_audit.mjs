@@ -39,7 +39,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   const man = await (await page.request.get(url + 'manifest.webmanifest')).json(); assert.equal(man.name, 'Alloy Forge'); assert.ok(man.icons.length >= 3 && man.theme_color === '#0e1215');
 
   // top bar: Add labelled, icons with tooltips, no PCB STEP button, kernel is a chip
-  assert.match(await page.textContent('#addwrap'), /Add/);
+  assert.deepEqual(await page.$$eval('#dock .d-add button', (b) => b.map((x) => x.textContent.trim())), ['Feature', 'Draw', 'Modify']); // three creation tools, each labelled
   assert.equal(await page.locator('text=PCB STEP').count(), 0); assert.equal(await page.locator('header >> text=MANIFOLD').count(), 0);
   for (const id of ['undo', 'redo', 'new', 'tmpl', 'imp', 'exp', 'theme', 'gear', 'kchip']) { const t = (await page.getAttribute('#' + id, 'title')) || (await page.getAttribute('#' + id, 'data-ltip')) /* status bar items show the shared hover / long-press bubble instead of a native title */, a = await page.getAttribute('#' + id, 'aria-label'); assert.ok(t && t === a, id + ' has a tooltip and aria-label'); }
   assert.match(await page.getAttribute('#undo', 'title'), /Nothing to undo|Undo/); assert.match(await page.getAttribute('#undo', 'title'), /Ctrl\+Z|⌘Z/);
@@ -140,12 +140,12 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   await page.click('#secctl [data-axis=x]'); assert.match(await page.textContent('#sec-val'), /^X /);
   await page.fill('#sec-pos', '0').catch(() => {}); await page.click('#sec-btn'); assert.ok(await page.isHidden('#secctl'));
   // the tool bar (icons only: Select, Measure, Move, Rotate, Add) and the view rail on the right
-  for (const g of ['Modes', 'Transform', 'Add']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
+  for (const g of ['Modes', 'Transform', 'Create']) assert.ok(await page.$(`#dock [aria-label="${g}"]`), g);
   // the toolbar is being reworked (the Probe button may come or go), so check what matters: Select, Measure, Move, Rotate and Add are all there and each is named; Probe is optional.
   { const tb = await page.$$eval('#dock [data-mode], #dock [data-gz]:not([data-gz=snap])', (b) => b.map((x) => (x.dataset.lbl || x.getAttribute('aria-label') || x.title || '').trim()));
     for (const n of ['Select', 'Measure', 'Move', 'Rotate']) assert.ok(tb.some((t) => t.startsWith(n)), n + ' is a named tool: ' + JSON.stringify(tb));
     assert.ok(tb.length === 4 || tb.length === 5, 'Select, Measure, Move, Rotate and an optional Probe: ' + JSON.stringify(tb)); }
-  assert.ok(await page.isVisible('#addwrap'));
+  assert.ok(await page.isVisible('#t-feature') && await page.isVisible('#t-draw') && await page.isVisible('#t-modify'));
   const rail = await page.$eval('#rail', (e) => { const r = e.getBoundingClientRect(); return { right: innerWidth - r.right, w: r.width, hh: r.height }; });
   assert.ok(rail.right < 24 && rail.w < 70 && rail.hh > rail.w * 3, 'the navigation bar is a vertical strip at the right edge: ' + JSON.stringify(rail));
   assert.deepEqual(await page.$$eval('#rail > button', (b) => b.map((x) => x.id)), ['nav-orbit', 'nav-pan', 'nav-zoom', 'fit-btn'], 'the navigation bar: Orbit, Pan, Zoom, Centre');
@@ -227,7 +227,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   const inView = async (sel) => (await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, clipped: e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && !getComputedStyle(e).textOverflow.includes('ellipsis'), id: e.id || e.className }; })));
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
-  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#addwrap button', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
+  for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#t-feature', '#t-draw', '#t-modify', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
   const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Design', 'Analysis', 'Loops']);
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);

@@ -48,7 +48,7 @@ assert.equal(await page.evaluate((id) => window.__af.S.project.extensions.find((
 
 // ── 2. a package feature type: add it, the kernel builds the built-in features it expands to
 const before = await page.evaluate(() => window.__af.S.result.bodies.reduce((a, b) => a + b.volume, 0));
-await page.selectOption('#addf', `${RIB}/rib`);
+await page.click('#t-feature'); await page.click(`#pop-feature [data-tool-item="${RIB}/rib"]`); // package types sit under Packages in the Feature menu
 await page.waitForFunction(() => { const A = window.__af; return A.S.prep && A.S.prep.derived && A.S.result && A.S.project.features.some((f) => f.ext) && A.S.result.status[A.S.project.features.at(-1).id]?.ok; });
 const ribId = await page.evaluate(() => window.__af.S.project.features.at(-1).id);
 assert.equal(await page.evaluate(() => window.__af.S.project.features.at(-1).type), `${RIB}/rib`);

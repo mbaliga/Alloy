@@ -23,10 +23,11 @@ const settle = (page) => page.evaluate(() => new Promise((r) => { const t = setI
 const feats = (page) => page.evaluate(() => window.__af.S.project.features.map((f) => ({ id: f.id, type: f.type, name: f.name, body: f.body })));
 const status = (page) => page.evaluate(() => Object.values(window.__af.S.result.status).filter((s) => !s.ok).map((s) => s.error));
 
+const addOrg = async (page, v, tool = 'draw') => { await page.click('#t-' + tool); await page.click(`#pop-${tool} [data-tool-item="${v}"]`); }; // the Draw menu holds the organic shapes and recipes; Modify holds the warp
 let page = await open();
 // 1. every block from the Add menu: the Organic group is there and each entry adds a feature that builds
-const groups = await page.$$eval('#addf optgroup', (g) => g.map((x) => x.label)); assert.deepEqual(groups.slice(-2), ['Organic', 'Recipes']); // after the modelling groups (Sketch ... Pattern)
-await page.evaluate(() => { document.querySelector('#addf').value = 'org:skin'; document.querySelector('#addf').dispatchEvent(new Event('change')); }); await settle(page);
+await page.click('#t-draw'); const groups = await page.$$eval('#pop-draw .mh', (g) => g.map((x) => x.textContent.trim().toLowerCase())); assert.deepEqual(groups.slice(-2), ['organic', 'recipes']); // the Draw menu: shapes, then the organic blocks and the recipes
+await page.click('#pop-draw [data-tool-item="org:skin"]'); await settle(page);
 assert.equal((await feats(page))[0].type, 'skin'); assert.deepEqual(await status(page), []);
 assert.ok(await page.isVisible('[data-org=skin] [data-ring="1"]'), 'the ring table is in the inspector');
 // edit a ring from the table: a typed op, validated, one undo step
@@ -39,11 +40,11 @@ assert.equal(await page.evaluate(() => window.__af.S.project.features[0].section
 // the slider writes the simple expression
 await page.$eval('[data-slider=twist]', (el) => { el.value = '45'; el.dispatchEvent(new Event('change')); }); await settle(page);
 assert.equal(await page.evaluate(() => window.__af.S.project.features[0].twist), '45*t');
-for (const t of ['org:ribbon', 'org:blend']) { await page.evaluate((v) => { const s = document.querySelector('#addf'); s.value = v; s.dispatchEvent(new Event('change')); }, t); await settle(page); }
+for (const t of ['org:ribbon', 'org:blend']) { await addOrg(page, t); await settle(page); }
 assert.deepEqual((await feats(page)).map((f) => f.type), ['skin', 'ribbon', 'blend']); assert.deepEqual(await status(page), [], 'all three build');
 assert.ok(await page.isVisible('[data-org=blend] [data-prim="0"]'));
 await page.click('[data-act=prim-add-capsule]'); await settle(page); assert.equal(await page.evaluate(() => window.__af.S.project.features[2].prims.list.length), 4);
-await page.evaluate(() => { const s = document.querySelector('#addf'); s.value = 'org:warp'; s.dispatchEvent(new Event('change')); }); await settle(page);
+await page.evaluate(() => { const A = window.__af; A.S.selBody = A.S.result.bodies[0].name; A.S.sel = null; A.refreshSel(); }); await addOrg(page, 'org:warp', 'modify'); await settle(page);
 assert.equal((await feats(page)).at(-1).type, 'warp'); assert.deepEqual(await status(page), []);
 if (shots) await page.screenshot({ path: path.join(shots, 'ui-blocks.png') });
 
@@ -64,17 +65,18 @@ await page.context().close();
 
 // 4. each recipe from the chooser and from the Add menu builds; no network
 page = await open();
-await page.evaluate(() => { const s = document.querySelector('#addf'); s.value = 'org:recipes'; s.dispatchEvent(new Event('change')); });
+await addOrg(page, 'org:recipes');
 await page.waitForSelector('#orgdlg[open] [data-recipe]');
 const ids = await page.$$eval('#orgdlg [data-recipe]', (b) => b.map((x) => x.dataset.recipe)); assert.equal(ids.length, 8);
+await page.evaluate(() => document.getElementById('orgdlg').close()); // the chooser is modal: close it, then each recipe comes from the Draw menu
 for (const id of ids) {
-  await page.evaluate((i) => { const s = document.querySelector('#addf'); s.value = 'org:r:' + i; s.dispatchEvent(new Event('change')); }, id);
+  await addOrg(page, 'org:r:' + id);
   await settle(page); assert.deepEqual(await status(page), [], id + ' builds');
 }
 await page.keyboard.press('Escape');
 assert.equal(await page.evaluate(() => window.__af.S.result.bodies.length), 8, 'one body per recipe');
 await page.evaluate(() => window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }));
-await page.evaluate(() => { const s = document.querySelector('#addf'); s.value = 'org:recipes'; s.dispatchEvent(new Event('change')); });
+await addOrg(page, 'org:recipes');
 await page.click('#orgdlg [data-recipe=wave_canopy]'); await settle(page);
 assert.equal((await feats(page))[0].type, 'ribbon', 'a recipe picked in the chooser lands as features');
 await page.evaluate(() => window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }));
@@ -106,7 +108,7 @@ await page.context().close();
 
 // 7. phone: the Add menu has the groups, the inspector tables fit the screen
 page = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-await page.evaluate(() => { const s = document.querySelector('#addf'); s.value = 'org:r:twisting_tower'; s.dispatchEvent(new Event('change')); }); await settle(page);
+await addOrg(page, 'org:r:twisting_tower'); await settle(page);
 await page.evaluate(() => { const f = window.__af.S.project.features[0]; window.__af.S.sel = f.id; window.__af.refreshSel(); });
 const w = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: innerWidth })); assert.ok(w.doc <= w.win + 1, 'no horizontal page scroll on a phone: ' + JSON.stringify(w));
 if (shots) await page.screenshot({ path: path.join(shots, 'ui-phone.png') });

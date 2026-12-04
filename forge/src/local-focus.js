@@ -158,14 +158,14 @@ const help = (project, f, ctx, label, opt) => plan([], helpFor(project, f, label
 
 // ───────────────────────── features this planner adds, and finding them again
 const NAMES = { vents: 'Vents here', hole: 'Hole here', boss: 'Boss here', pad: 'Thicker here', rib: 'Rib here', label: 'Label here' };
-const NAME_RE = /^(Vents|Hole|Boss|Thicker|Rib|Label) here/;
+const NAME_RE = /^(Vents|Hole|Boss|Thicker|Rib|Label) here|^(Hole|Rect hole|Slot|Counterbore|Countersink|Boss|Rib|Vents|Label recess)( \d+)?$/; // this planner's names and the Feature tool's
 const num = (s) => { const n = Number(s); return Number.isFinite(n) ? n : null; };
 /** Where a feature of this planner (or an auto vent row) sits: the points it covers, as [x,y,z] lists, and a reach in mm. */
 function footprint(f) {
   const p = (f.pos || []).map(num); if (p.length !== 3 || p.some((v) => v == null)) return null;
   const pts = [p];
   if (f.pat === 'linear') { const d = (f.patD || []).map(num), n = Math.max(1, Math.round(num(f.patN) || 1)); if (d.length === 3 && d.every((v) => v != null)) for (let i = 1; i < n; i++) pts.push(p.map((v, k) => v + d[k] * i)); }
-  const reach = f.type === 'slot' ? (num(f.length) || 10) / 2 : f.type === 'hole' || f.type === 'standoff' ? (num(f.d) || 4) / 2 : f.type === 'box' ? Math.max(...(f.size || []).map(num).filter((v) => v != null), 4) / 2 : 4;
+  const reach = f.type === 'slot_hole' ? (num(f.length) || 10) / 2 : f.type === 'rect_hole' ? Math.max(num(f.w) || 6, num(f.h) || 3) / 2 : f.type === 'slot' ? (num(f.length) || 10) / 2 : f.type === 'hole' || f.type === 'standoff' ? (num(f.d) || 4) / 2 : f.type === 'box' ? Math.max(...(f.size || []).map(num).filter((v) => v != null), 4) / 2 : 4;
   return { pts, reach };
 }
 function nearFeature(x, pt) {
@@ -174,7 +174,39 @@ function nearFeature(x, pt) {
 }
 /** Vents (slot rows), holes and bosses of the focused body near the point, including the auto vents of design_enclosure. */
 function removable(project, f) {
-  return project.features.filter((x) => x.body === f.body && ['slot', 'hole', 'standoff', 'box'].includes(x.type) && (NAME_RE.test(x.name || '') || /^Vents/.test(x.name || '')) && nearFeature(x, f.point));
+  return project.features.filter((x) => x.body === f.body && ['slot', 'hole', 'rect_hole', 'slot_hole', 'standoff', 'box'].includes(x.type) && (NAME_RE.test(x.name || '') || /^Vents/.test(x.name || '')) && nearFeature(x, f.point));
+}
+
+
+// ───────────────────────── holes: round, rectangular, slot (src/hole-types.js). "add a rectangular hole here 6 by 3", "make the hole 4 mm", "make it a slot".
+const BY = /(\d+(?:\.\d+)?)\s*(?:mm)?\s*(?:by|x|×)\s*(\d+(?:\.\d+)?)/;
+const RECTW = /\b(rect(?:angular|angle)?|square|oblong)\b/;
+const HKIND = { hole: 'a round hole', rect_hole: 'a rectangular hole', slot_hole: 'a slot' };
+function holeWords(t, amt, near, f, project) {
+  const at = (outward) => { const p = [...f.point], i = AXI[f.face[1]]; p[i] += (f.face[0] === '+' ? 1 : -1) * outward; return p.map(S2); };
+  const fam = near.filter((x) => ['hole', 'rect_hole', 'slot_hole'].includes(x.type)), by = t.match(BY);
+  const wantsKind = RECTW.test(t) && /\bholes?\b/.test(t) ? 'rect_hole' : /\bslot\b/.test(t) && !/\bslots\b|\bvent/.test(t) ? 'slot_hole' : /\b(round|circular)\b/.test(t) ? 'hole' : null;
+  const change = /\b(make|turn|change|convert|set|resize)\b/.test(t);
+  if (fam.length && change && /\b(holes?|slots?|rect\w*|round|square|oblong)\b/.test(t) && (by || amt != null || wantsKind)) {
+    const x = (wantsKind && fam.find((y) => y.type === wantsKind)) || fam[0];
+    const ops = [];
+    let type = x.type; const set = {};
+    if (wantsKind && wantsKind !== x.type && !(by && x.type === wantsKind)) { type = wantsKind; ops.push({ op: 'retype_feature', id: x.id, type }); }
+    else if (by && x.type === 'hole') { type = 'rect_hole'; ops.push({ op: 'retype_feature', id: x.id, type }); }
+    if (by) { if (type === 'slot_hole') { set.length = by[1]; set.width = by[2]; } else if (type === 'rect_hole') { set.w = by[1]; set.h = by[2]; } else set.d = by[2] < by[1] ? by[2] : by[1]; }
+    else if (amt != null) { if (type === 'hole') set.d = String(amt); else if (type === 'rect_hole') set.w = String(amt); else set.length = String(amt); }
+    if (!ops.length && !Object.keys(set).length) return null;
+    for (const k of Object.keys(set)) set[k] = String(set[k]);
+    if (Object.keys(set).length) ops.push({ op: 'update_feature', id: x.id, set });
+    const size = Object.entries(set).map(([k, v]) => `${k} ${v}`).join(', ');
+    return plan(ops, `${ops[0].op === 'retype_feature' ? `Made it ${HKIND[type]}${size ? ': ' : '.'}` : 'Resized: '}${size}${size ? ' mm.' : ''}`);
+  }
+  if (!change && /\b(add|put|cut|drill|make)\b/.test(t) && wantsKind && wantsKind !== 'hole' && (wantsKind === 'rect_hole' || /\ba slot\b/.test(t))) {
+    const dep = S2(wallOf(project) + 0.8), spec = { name: wantsKind === 'rect_hole' ? 'Rect hole' : 'Slot', body: f.body, op: 'cut', depth: dep, dir: flip(f.face), pos: at(0.2) };
+    if (wantsKind === 'rect_hole') { spec.type = 'rect_hole'; spec.w = by ? by[1] : '6'; spec.h = by ? by[2] : '3'; } else { spec.type = 'slot_hole'; spec.length = by ? by[1] : '10'; spec.width = by ? by[2] : '3'; }
+    return plan([{ op: 'add_feature', feature: spec }], `Added ${HKIND[wantsKind]} on the ${faceWord(f.face)} of ${f.body}, ${wantsKind === 'rect_hole' ? `${spec.w} by ${spec.h}` : `${spec.length} by ${spec.width}`} mm.`);
+  }
+  return null;
 }
 
 // ───────────────────────── geometry of a row of vents, found by search so the rotation matches the kernels' (X, then Y, then Z) convention
@@ -484,6 +516,8 @@ function planPointOwn(t, f, project, ctx) {
     if (d1 === d0) return nothing(`the ${x.type} is already ${d0} mm.`);
     return plan([{ op: 'update_feature', id: x.id, set: { d: String(d1) } }], `${x.type === 'hole' ? 'Hole' : 'Boss'} diameter ${d0} -> ${d1} mm.`);
   }
+  const holey = holeWords(t, amt, near, f, project);
+  if (holey) return holey;
   if (/\bvent|\bgrille|\bventilat|\bslots?\b|\bair ?holes?\b/.test(t)) return ventsAt(project, ctx, body, f.point, face, cnt ? +cnt : 5, label);
   const ai = AXI[face[1]], s = face[0] === '+' ? 1 : -1, wall = wallOf(project), bb = bodyBox(ctx, body);
   const at = (outward) => { const p = [...f.point]; p[ai] = f.point[ai] + s * outward; return p.map(S2); };

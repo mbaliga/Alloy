@@ -248,6 +248,19 @@ body.kbusy #kstate{color:var(--acc)}
 #hsec{display:contents}
 #hmore{display:none}
 .hdesk{display:inline-flex;align-items:center;gap:2px}
+/* the creation tools: Feature, Draw, Modify (src/tools.js) */
+#toolbar{display:flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;align-self:center;max-width:100%;box-sizing:border-box;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim)}#toolbar[hidden]{display:none}
+#toolbar .tb-n{color:var(--acc);text-transform:uppercase;letter-spacing:.1em;font-weight:600}#toolbar .tb-i{display:inline-flex;color:var(--acc)}#toolbar .tb-h{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}#toolbar .chip{min-height:28px}#toolbar .chip:disabled{opacity:.45}
+@media(max-width:899px),(pointer:coarse){#toolbar .chip{min-height:44px;min-width:44px}#toolbar{flex-wrap:wrap;justify-content:center;border-radius:22px}}
+#toolwhy{position:fixed;z-index:30;padding:5px 10px;border-radius:999px;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--ink);pointer-events:none;white-space:nowrap}#toolwhy[hidden]{display:none}
+.toolpop{max-height:70vh;overflow-y:auto;min-width:230px;padding:6px 6px 8px}
+.toolpop .mi{min-height:34px}.toolpop .mrow{display:flex;flex-wrap:wrap;align-items:center}.toolpop .mrow>.mi{flex:1;min-width:0}.toolpop .mic{display:inline-flex;color:var(--acc)}.toolpop .mtx{flex:1;text-align:left}
+.toolpop .mwhy{font-family:var(--mono);font-size:9.5px;letter-spacing:.04em;color:var(--faint)}.toolpop .mi:disabled{opacity:.5;cursor:not-allowed}.toolpop .mi:disabled .mic{color:var(--faint)}
+.toolpop .mtip{width:28px;height:28px;border-radius:50%;font-family:var(--mono);font-size:11px;color:var(--faint);flex:none}.toolpop .mtip:hover,.toolpop .mtip[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
+.toolpop .mdesc{flex:1 0 100%;padding:0 10px 6px 38px;font-size:12px;color:var(--dim);line-height:1.35}.toolpop .mdesc[hidden]{display:none}
+@media(pointer:coarse){.toolpop .mtip{width:44px;height:44px}}
+.holekind{display:flex;gap:4px;margin:2px 0 8px}.holekind .chip{flex:1;min-height:30px}.holekind .chip.on{background:var(--acc);color:#0b1a14}body.light .holekind .chip.on{color:#fff}@media(pointer:coarse){.holekind .chip{min-height:44px}}
+body.placing #dock [aria-pressed=true]{outline:2px solid var(--acc);outline-offset:1px}
 /* the tool dock */
 #dock{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 2px;padding:4px 8px;border-radius:22px;position:relative}
 .dg{display:flex;align-items:center;gap:1px}.dg+.dg{margin-left:10px}
@@ -800,8 +813,10 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
       <button class="ib" data-gz="translate" data-ic="move" data-tip="Move gizmo" data-key="move" data-lbl="Move"></button>
       <button class="ib" data-gz="rotate" data-ic="rotate-3d" data-tip="Rotate gizmo" data-key="rotate" data-lbl="Rotate"></button>
     </div>
-    <div class="dg d-add" role="group" aria-label="Add">
-      <span class="btn-add" id="addwrap" title="Add a feature"><span data-ic="plus" data-ic-size="18"></span><span class="lb">Add</span><select id="addf" aria-label="Add a feature" title="Add a feature"><option value="">Add a feature</option></select></span>
+    <div class="dg d-add" role="group" aria-label="Create">
+      <button class="btn-add" id="t-feature" type="button" data-ic="plus" data-ic-size="18" data-tip="Feature: hole, slot, boss, rib" data-key="t-feature" data-lbl="Feature" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"></button>
+      <button class="ib" id="t-draw" type="button" data-ic="tool-draw" data-ic-size="18" data-tip="Draw: box, sphere, cylinder" data-key="t-draw" data-lbl="Draw" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"></button>
+      <button class="ib" id="t-modify" type="button" data-ic="tool-modify" data-ic-size="18" data-tip="Modify: extrude, fillet, mirror" data-key="t-modify" data-lbl="Modify" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"></button>
     </div>
   </div>
   <div id="promptbar" class="glass">
