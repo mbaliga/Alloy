@@ -155,6 +155,7 @@ function renderKState() {
   }
 }
 function applyResult(res) {
+  predicted = null; // the build has landed: gizmos read the real geometry again
   if (S.result) S.result.dispose();
   S.result = res; if (analyzeUi) analyzeUi.invalidate();
   syncAssemblies(false); if (askFocus) askFocus.validate();
@@ -640,25 +641,52 @@ function onContext(hit, x, y) {
   openCtxMenu($('#ctxmenu'), withImprove(hit && hit.asm ? [] : selectionActions(selCtx()), hit), x, y, h); S.ctxAt = performance.now(); blip(700);
 }
 
+// Every selectable thing either gets a gizmo in both modes or says, in one line near the selection bar, why not (and offers the one tap that fixes it).
+let predicted = null; // the centre a body gizmo should sit at while the build of its last drag is still running (cleared when the build lands)
+const gzVerb = () => (S.gizmo === 'rotate' ? 'rotate' : 'move');
+function gzHint(r) {
+  let el = $('#gzhint');
+  if (!r || !r.why) { if (el) el.hidden = true; return; }
+  if (!el) { el = h('div', { id: 'gzhint', class: 'glass', role: 'status' }); const sb = $('#selbar'); sb.parentNode.insertBefore(el, sb); }
+  el.textContent = ''; el.append(h('span', {}, r.why));
+  if (r.act) el.append(h('button', { class: 'chip', type: 'button', 'data-gzact': '1', onclick: (e) => { e.stopPropagation(); r.act.run(); blip(700); } }, r.act.label));
+  el.hidden = false;
+}
+const setFeat = (f, patch) => { const np = clone(S.project); Object.assign(np.features.find((x) => x.id === f.id), patch); commit(np); };
+function lockWhy(f) { // the reason a feature cannot be moved, with the one tap that lifts the user's own lock
+  if (f.locked) return { why: `Locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setFeat(f, { locked: false }) } };
+  return { why: `Body ${f.body} is locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setBodyMeta(f.body, { locked: false }) } };
+}
+// Returns null when a gizmo is attached (or an info note when it moves something other than the selection), else { why, act } and nothing attached.
+function gizmoPlan(f) {
+  view.detachGizmo();
+  if (f) {
+    if (featureLocked(S.project, f)) return lockWhy(f);
+    if (f.suppressed) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setFeat(f, { suppressed: false }) } };
+    if (f.body !== '*' && S.project.bodies?.[f.body]?.hidden) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setBodyMeta(f.body, { hidden: false }) } };
+    const tf = f.type === 'transform' && (f.mode === 'move' || f.mode === 'rotate');
+    if (tf && ((f.mode === 'move') === (S.gizmo !== 'rotate'))) return transformGizmo(f);
+    if (!tf && Array.isArray(f.pos) && (S.gizmo !== 'rotate' || Array.isArray(f.rot))) return featureGizmo(f);
+    // no placement of its own (or none for this mode): the gizmo works on the whole body, as a typed transform step
+    if (f.body === '*') return { why: `Applies to every body: pick one body to ${gzVerb()}` };
+    return bodyGizmo(f.body, `${S.gizmo === 'rotate' ? 'Rotates' : 'Moves'} body ${f.body}`);
+  }
+  if (S.selBody) return bodyGizmo(S.selBody);
+  if (S.asmSel) return attachPartGizmo({ S, view, snapOpts });
+  return null;
+}
 function updateGizmo() {
   const f = selFeature();
   document.querySelectorAll('[data-gz]').forEach((b) => { if (b.dataset.gz === 'snap') b.checked = S.snap; else b.classList.toggle('on', b.dataset.gz === S.gizmo); });
   // The gizmo works in every mode: Pick and Measure still take clicks, the gizmo takes drags.
-  if (S.gizmo === 'off') return view.detachGizmo();
-  if (f) {
-    if (featureLocked(S.project, f) || f.suppressed) return view.detachGizmo();
-    if (f.type === 'transform' && (f.mode === 'move' || f.mode === 'rotate')) return transformGizmo(f);
-    if (!Array.isArray(f.pos)) return view.detachGizmo();
-    return featureGizmo(f);
-  }
-  if (S.selBody) return bodyGizmo(S.selBody);
-  if (S.asmSel && attachPartGizmo({ S, view, snapOpts })) return; // drag the chosen part of an imported assembly (src/parts-panel.js)
-  view.detachGizmo();
+  if (S.gizmo === 'off') { view.detachGizmo(); return gzHint(null); }
+  const r = gizmoPlan(f);
+  gzHint(r);
 }
 const snapOpts = () => (S.snap ? { t: 0.5, r: 15 } : null);
-const gizmoCbs = (apply) => ({
+const gizmoCbs = (apply, after) => ({
   change: (v) => preview(apply(v, clone(S.project))),
-  end: (v) => { clearTimeout(previewT); commit(apply(v, clone(S.project))); blip(820); },
+  end: (v) => { clearTimeout(previewT); commit(apply(v, clone(S.project))); blip(820); if (after) after(v); updateGizmo(); }, // the gizmo is re-based on what was just written, so a second drag before the build lands adds to the first
 });
 const bboxCentre = (bb) => bb.max.map((v, i) => r3((v + bb.min[i]) / 2));
 const findBody = (name) => [...(S.result?.bodies || []), ...(S.result?.refs || [])].find((b) => b.name === name);
@@ -666,39 +694,45 @@ function featureGizmo(f) {
   const hasRot = Array.isArray(f.rot);
   const mode = S.gizmo === 'rotate' && hasRot ? 'rotate' : 'translate';
   let pos0, rot0;
-  try { const sc = makeScope(S.project.params); pos0 = f.pos.map(sc.ev); rot0 = hasRot ? f.rot.map(sc.ev) : [0, 0, 0]; } catch (_) { return view.detachGizmo(); }
+  try { const sc = makeScope(S.project.params); pos0 = f.pos.map(sc.ev); rot0 = hasRot ? f.rot.map(sc.ev) : [0, 0, 0]; } catch (_) { return { why: 'Placement is an expression that cannot be read: edit it in the inspector' }; }
   view.attachGizmo(pos0, rot0, mode, snapOpts(), gizmoCbs((v, p) => {
     const g = p.features.find((x) => x.id === f.id);
     if (mode === 'translate') g.pos = f.pos.map((e, i) => writeDelta(e, pos0[i], v.pos[i]));
     else g.rot = f.rot.map((e, i) => writeDelta(e, rot0[i], v.rot[i]));
     return p;
   }));
+  return null;
 }
 // A selected move/rotate transform: drag its offset or angles directly.
 function transformGizmo(f) {
-  const b = findBody(f.body); if (!b) return view.detachGizmo();
-  let sc; try { sc = makeScope(S.project.params); } catch (_) { return view.detachGizmo(); }
+  const b = findBody(f.body); if (!b) return noBody(f.body);
+  let sc; try { sc = makeScope(S.project.params); } catch (_) { return { why: 'A parameter cannot be read: fix it in Params' }; }
+  const pc = predicted && predicted.key === f.id ? predicted.c : null;
   if (f.mode === 'move') {
-    if (S.gizmo === 'rotate') return view.detachGizmo();
-    let off0; try { off0 = f.offset.map(sc.ev); } catch (_) { return view.detachGizmo(); }
-    const c0 = bboxCentre(b.bbox);
-    return view.attachGizmo(c0, [0, 0, 0], 'translate', snapOpts(), gizmoCbs((v, p) => {
+    let off0; try { off0 = f.offset.map(sc.ev); } catch (_) { return { why: 'The offset is an expression that cannot be read' }; }
+    const c0 = pc || bboxCentre(b.bbox);
+    view.attachGizmo(c0, [0, 0, 0], 'translate', snapOpts(), gizmoCbs((v, p) => {
       p.features.find((x) => x.id === f.id).offset = f.offset.map((e, i) => writeDelta(e, off0[i], off0[i] + v.pos[i] - c0[i])); return p;
-    }));
+    }, (v) => { predicted = { key: f.id, c: v.pos.slice() }; }));
+    return null;
   }
-  if (S.gizmo !== 'rotate') return view.detachGizmo();
-  let ctr, ang0; try { ctr = f.center.map(sc.ev); ang0 = f.angles.map(sc.ev); } catch (_) { return view.detachGizmo(); }
+  let ctr, ang0; try { ctr = f.center.map(sc.ev); ang0 = f.angles.map(sc.ev); } catch (_) { return { why: 'The centre or angles are expressions that cannot be read' }; }
   view.attachGizmo(ctr, ang0, 'rotate', snapOpts(), gizmoCbs((v, p) => {
     p.features.find((x) => x.id === f.id).angles = f.angles.map((e, i) => writeDelta(e, ang0[i], v.rot[i])); return p;
   }));
+  return null;
 }
+const noBody = (name) => ({ why: buildGate.isBuilding() ? 'Building…' : `${name || 'This'} has no solid yet: nothing to ${gzVerb()}` });
 // A selected body: dragging writes a move (or rotate) transform at the end of that body's history,
 // reusing the last one if it is already the body's final step. Nothing is added until you drag.
-function bodyGizmo(name) {
+function bodyGizmo(name, note) {
   const b = findBody(name);
-  if (!b || b.ghost || bodyLocked(S.project, name)) return view.detachGizmo();
+  if (!b) return noBody(name);
+  if (b.ghost) return { why: 'Reference only: pick the part or feature behind it' };
+  if (bodyLocked(S.project, name)) return { why: `Locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setBodyMeta(name, { locked: false }) } };
+  if (S.project.bodies?.[name]?.hidden) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setBodyMeta(name, { hidden: false }) } };
   const mode = S.gizmo === 'rotate' ? 'rotate' : 'translate';
-  const c0 = bboxCentre(b.bbox);
+  const c0 = predicted && predicted.key === 'body:' + name ? predicted.c : bboxCentre(b.bbox);
   const sc = makeScope(S.project.params);
   const newId = defaultFeature('box').id;
   view.attachGizmo(c0, [0, 0, 0], mode, snapOpts(), gizmoCbs((v, p) => {
@@ -718,7 +752,8 @@ function bodyGizmo(name) {
       p.features.push(defaultFeature('transform', { id: newId, name: 'Rotate ' + name, body: name, mode: 'rotate', center: c0.map(String), angles: v.rot.map((x) => String(r3(x))) }));
     }
     return p;
-  }));
+  }, (v) => { predicted = { key: 'body:' + name, c: mode === 'translate' ? v.pos.map(r3) : c0 }; }));
+  return note ? { why: note, info: true } : null;
 }
 function setGizmo(m) {
   if (m === 'snap') S.snap = !S.snap; else S.gizmo = S.gizmo === m ? 'off' : m;
@@ -1306,7 +1341,7 @@ async function boot() {
   mountVignette(); mountPanelStyle(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
-  window.__af = { infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

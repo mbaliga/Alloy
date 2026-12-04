@@ -39,6 +39,16 @@ export function orientBox(bb, m) {
   }
   return { min: mn.map((v) => v + 0), max: mx.map((v) => v + 0) };
 }
+/** The rotation of a part turned by euler angles in degrees (x, y, z), applied as the viewport's gizmo reads them (three.js order 'ZYX': Rz Ry Rx). */
+export function eulerZYX(deg) {
+  const [x, y, z] = deg.map((d) => (d * Math.PI) / 180), cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  return mul3([cz, -sz, 0, sz, cz, 0, 0, 0, 1], mul3([cy, 0, sy, 0, 1, 0, -sy, 0, cy], [1, 0, 0, 0, cx, -sx, 0, sx, cx]));
+}
+/** A rotation made in the oriented frame (what the person sees) as the same turn in the STEP's own frame: M^T R M. */
+export function rotInFile(orient, deg) {
+  const M = orient, Mt = [M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8]];
+  return mul3(Mt, mul3(eulerZYX(deg), M));
+}
 /** Axis and angle (degrees) of a rotation matrix, for kernels that rotate by axis-angle (replicad's shape.rotate). */
 export function axisAngle(m) {
   const tr = m[0] + m[4] + m[8], c = Math.max(-1, Math.min(1, (tr - 1) / 2)), th = Math.acos(c);

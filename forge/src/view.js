@@ -3,7 +3,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
-import { orientBox, tintFor } from './assembly.js';
+import { orientBox, tintFor, rotInFile } from './assembly.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
 
 const THEMES = {
@@ -194,7 +194,7 @@ export function createView(el, cb) {
     const obj = new THREE.Group(); obj.matrixAutoUpdate = false; obj.add(fill, lines); obj.userData.asm = id;
     asmGroup.add(obj);
     const box = new THREE.Box3(); for (const p of pv.parts) box.union(new THREE.Box3(new THREE.Vector3(...p.box.min), new THREE.Vector3(...p.box.max)));
-    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3(), pos, lineBase: lp.slice(), boxes: pv.parts.map((p) => ({ min: [...p.box.min], max: [...p.box.max] })), off: pv.parts.map(() => null) };
+    return { pv, obj, fill, lines, lineRanges, box, st: null, wbox: new THREE.Box3(), pos, lineBase: lp.slice(), boxes: pv.parts.map((p) => ({ min: [...p.box.min], max: [...p.box.max] })), off: pv.parts.map(() => null), rot: pv.parts.map(() => null) };
   }
   function asmDispose(a) { asmGroup.remove(a.obj); a.fill.geometry.dispose(); a.fill.material.dispose(); a.lines.geometry.dispose(); a.lines.material.dispose(); }
   const rgb = (hex) => { const c = new THREE.Color(hex); return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]; };
@@ -222,13 +222,24 @@ export function createView(el, cb) {
   }
   // A part moved by an offset in the oriented frame (mm): the same shift in the file's frame is written into the part's own vertices
   // and edge lines (from the unmoved copies), its pick box and the assembly's box. `off` = [x,y,z] or null.
-  function asmMove(a, i, off, o9) {
+  function asmMove(a, i, off, o9, rot) {
     const m = o9 || a.orient9, d = off ? [m[0] * off[0] + m[3] * off[1] + m[6] * off[2], m[1] * off[0] + m[4] * off[1] + m[7] * off[2], m[2] * off[0] + m[5] * off[1] + m[8] * off[2]] : [0, 0, 0]; // transpose: oriented -> file frame
     const p = a.pv.parts[i], [l0, ln] = a.lineRanges[i], B = a.pv.pos, P = a.pos, LB = a.lineBase, LP = a.lines.geometry.getAttribute('position').array;
-    for (let v = p.v0 * 3; v < (p.v0 + p.vn) * 3; v += 3) { P[v] = B[v] + d[0]; P[v + 1] = B[v + 1] + d[1]; P[v + 2] = B[v + 2] + d[2]; }
-    for (let v = l0 * 3; v < (l0 + ln) * 3; v += 3) { LP[v] = LB[v] + d[0]; LP[v + 1] = LB[v + 1] + d[1]; LP[v + 2] = LB[v + 2] + d[2]; }
-    a.boxes[i] = { min: p.box.min.map((v, k) => v + d[k]), max: p.box.max.map((v, k) => v + d[k]) };
-    a.off[i] = off ? [...off] : null;
+    // a turned part: rot (degrees, oriented frame, the gizmo's order) about the middle of its own box, written into the file-frame vertices
+    const turned = rot && rot.some((x) => x), R = turned ? rotInFile(m, rot) : null, c = [0, 1, 2].map((k) => (p.box.min[k] + p.box.max[k]) / 2);
+    const put = (dst, src, v) => {
+      if (!R) { dst[v] = src[v] + d[0]; dst[v + 1] = src[v + 1] + d[1]; dst[v + 2] = src[v + 2] + d[2]; return; }
+      const x = src[v] - c[0], y = src[v + 1] - c[1], z = src[v + 2] - c[2];
+      dst[v] = c[0] + R[0] * x + R[1] * y + R[2] * z + d[0]; dst[v + 1] = c[1] + R[3] * x + R[4] * y + R[5] * z + d[1]; dst[v + 2] = c[2] + R[6] * x + R[7] * y + R[8] * z + d[2];
+    };
+    for (let v = p.v0 * 3; v < (p.v0 + p.vn) * 3; v += 3) put(P, B, v);
+    for (let v = l0 * 3; v < (l0 + ln) * 3; v += 3) put(LP, LB, v);
+    if (R) {
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (let q = 0; q < 8; q++) { const t = [q & 1 ? p.box.max[0] : p.box.min[0], q & 2 ? p.box.max[1] : p.box.min[1], q & 4 ? p.box.max[2] : p.box.min[2]], o = [0, 1, 2].map((k) => t[k] - c[k]); for (let k = 0; k < 3; k++) { const w = c[k] + R[k * 3] * o[0] + R[k * 3 + 1] * o[1] + R[k * 3 + 2] * o[2] + d[k]; if (w < mn[k]) mn[k] = w; if (w > mx[k]) mx[k] = w; } }
+      a.boxes[i] = { min: mn, max: mx };
+    } else a.boxes[i] = { min: p.box.min.map((v, k) => v + d[k]), max: p.box.max.map((v, k) => v + d[k]) };
+    a.off[i] = off ? [...off] : null; a.rot[i] = turned ? [...rot] : null;
     a.fill.geometry.getAttribute('position').needsUpdate = true; a.lines.geometry.getAttribute('position').needsUpdate = true;
   }
   function asmRebox(a) {
@@ -237,7 +248,7 @@ export function createView(el, cb) {
     const ob = orientBox({ min: a.box.min.toArray(), max: a.box.max.toArray() }, a.orient9); a.wbox.set(new THREE.Vector3(...ob.min), new THREE.Vector3(...ob.max));
   }
   /** Live preview while a part is dragged: the part's offset (oriented frame, mm) without a new list. */
-  function setPartOffset(id, i, off) { const a = asms.get(id); if (!a || !a.pv.parts[i]) return; asmMove(a, i, off); asmRebox(a); }
+  function setPartOffset(id, i, off, rot) { const a = asms.get(id); if (!a || !a.pv.parts[i]) return; asmMove(a, i, off, null, rot || a.rot[i]); asmRebox(a); }
   /** list: [{ id, preview, orient (9 ints), tags: [tag per part], hid: [bool per part], offsets: [[x,y,z] | null per part], hidden, onlyUntagged, sel (part index or null) }] */
   function setAssemblies(list) {
     const keep = new Set(list.map((x) => x.id));
@@ -248,8 +259,8 @@ export function createView(el, cb) {
       if (!a) { a = asmBuild(it.id, it.preview); asms.set(it.id, a); }
       const m = it.orient || [1, 0, 0, 0, 1, 0, 0, 0, 1];
       a.obj.matrix.set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1); a.obj.matrixWorldNeedsUpdate = true;
-      a.orient9 = m; const offs = it.offsets || [];
-      for (let i = 0; i < a.pv.parts.length; i++) { const o = offs[i] || null, c = a.off[i]; if ((o || c) && JSON.stringify(o) !== JSON.stringify(c)) asmMove(a, i, o, m); }
+      a.orient9 = m; const offs = it.offsets || [], rots = it.rots || [];
+      for (let i = 0; i < a.pv.parts.length; i++) { const o = offs[i] || null, c = a.off[i], r = rots[i] || null, cr = a.rot[i]; if ((o || c || r || cr) && (JSON.stringify(o) !== JSON.stringify(c) || JSON.stringify(r) !== JSON.stringify(cr))) asmMove(a, i, o, m, r); }
       a.st = { tags: it.tags || [], hid: it.hid || null, onlyUntagged: !!it.onlyUntagged, sel: it.sel ?? null };
       asmRebox(a);
       a.obj.visible = !it.hidden;
