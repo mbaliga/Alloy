@@ -51,7 +51,7 @@ async function runChip(page, kind, label, { timeout = 600000 } = {}) {
   await page.waitForFunction(() => !!document.querySelector('#an-result #an-verdict') || !!document.querySelector('#an-error'), null, { timeout, polling: 250 });
   const wall = (Date.now() - t0) / 1000;
   assert.equal(await page.locator('#an-error').count(), 0, `${label}: no error (${await page.locator('#an-error').textContent().catch(() => '')})`);
-  const v = await page.evaluate(() => ({ text: document.querySelector('#an-verdict-text').textContent, level: document.querySelector('#an-verdict').dataset.level, reported: window.__af.analyze.state.result.seconds, failed: document.querySelectorAll('#an-result .verdict.fail').length, passed: document.querySelectorAll('#an-result .verdict.pass').length, invalid: window.__af.analyze.state.result.invalid || '' }));
+  const v = await page.evaluate(() => ({ text: document.querySelector('#an-verdict-text').textContent, level: document.querySelector('#an-verdict').dataset.level, reported: window.__af.analyze.state.result.seconds, failed: document.querySelectorAll('#an-result .verdict.fail').length, passed: document.querySelectorAll('#an-result .verdict.pass').length, invalid: window.__af.analyze.state.result.invalid || '', label: (document.querySelector('#an-verdict-label') || {}).textContent || '', also: document.querySelector('#an-verdict-also') ? document.querySelector('#an-verdict-also').textContent : '' }));
   times[label] = { wall: +wall.toFixed(1), reported: +v.reported.toFixed(1) };
   console.log(`  ${label}: ${wall.toFixed(1)} s wall, ${v.reported.toFixed(1)} s reported · ${v.level} · ${v.text.slice(0, 150)}`);
   return { ...v, wall };
@@ -86,11 +86,13 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   // Heat 3D at its default resolution
   const d3 = await runChip(page, 'thermal3d', T + ' heat 3D');
   assert.match(d3.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + d3.text); assert.ok(d3.wall < 60, T + ': Heat 3D under a minute here, took ' + d3.wall);
-  // the two heat answers on one design: ONE verdict (the same words on both pages), the agreement or the difference said, and which one to trust
+  // the two heat answers on one design: each card its own verdict, the other labelled, the agreement or the difference said, and which one to trust
   const again = await runChip(page, 'thermal', T + ' heat (after heat 3D)');
   const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value; const e = m(A.state.result, 'max_component_temp'), d = m(A.state.recent['thermal-3d'].result, 'max_temp'), o1 = m(A.state.result, 'max_outer_surface_temp'), o3 = m(A.state.recent['thermal-3d'].result, 'max_outer_surface_temp'); return Math.max(Math.abs(e - d), Math.abs(o1 - o3)); });
   const d3b = await runChip(page, 'thermal3d', T + ' heat 3D (after heat)'); // the cached Heat 3D result, now beside a Heat result of the same design
-  assert.equal(again.level, d3b.level, T + ': the same level on both pages'); assert.equal(again.text.replace(/\s+/g, ' '), d3b.text.replace(/\s+/g, ' '), T + ': the same words on both pages');
+  // deliberate change (was: one merged verdict, the same words on both pages): each card is ONE named analysis with its own verdict and its own rows, and the other heat analysis is shown labelled under it
+  assert.equal(again.label, 'Heat (estimate)'); assert.equal(d3b.label, 'Heat 3D'); assert.match(again.also || '', /^\W*Heat 3D/, T + ': Heat card shows Heat 3D labelled'); assert.match(d3b.also || '', /^\W*Heat \(estimate\)/, T + ': Heat 3D card shows Heat labelled');
+  for (const c of [again, d3b]) { if (c.level === 'ok') assert.equal(c.failed, 0, T + ': ' + c.label + ': a fine headline has no failed row'); if (c.level === 'bad') assert.ok(c.failed > 0, T + ': ' + c.label + ': a too-hot headline has a row over its limit'); }
   if (gap > 5.5) { assert.match(again.text, /Heat and Heat 3D differ by \d+ K/); assert.match(again.text, /Trust Heat 3D for hot spots/); } else if (gap < 4.5) assert.match(again.text, /Heat and Heat 3D agree within \d+ K/);
   console.log(`  ${T}: heat vs heat 3D differ by ${gap.toFixed(1)} K: ${again.level}`);
   // Airflow: natural convection, a passive case: never a failed forced-flow check
@@ -142,8 +144,8 @@ console.log('synthetic assembly');
   await page.click('#an-assume-btn'); await page.fill('#an-assume-w', '3'); await page.click('#an-assume-set');
   await page.waitForFunction(() => /reaches about/.test(document.querySelector('#an-verdict-text')?.textContent || '') && !/Assuming/.test(document.querySelector('#an-verdict-text').textContent) && window.__af.S.project.analysis.conditions.heat[0].power_W === 3, null, { timeout: 60000 });
   assert.equal(await page.evaluate(() => window.__af.S.project.analysis.conditions.heat[0].assumed), undefined, 'a number a person typed is not an assumption'); assert.ok((await metric(page, 'board_temp')) > t1 + 5, 'three times the power is clearly hotter');
-  // remove all power: the result says it is meaningless and shows no green tick
-  await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'remove_condition', list: 'heat', id: 'board' }], { actor: 'user' }).project); });
+  // set the power to 0 W: the result says it is meaningless and shows no green tick
+  await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'set_condition', list: 'heat', item: { id: 'board', target: { pcb: A.S.project.pcb.components.find((c) => c.role === 'board').name }, power_W: 0 } }], { actor: 'user' }).project); }); // 0 W typed by the person (an empty list is "nothing set" and gets the assumed 1 W: test_ui_analyses_defaults.mjs)
   await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   const z = await runChip(page, 'thermal', 'assembly heat (no power)');
   assert.equal(z.level, 'invalid'); assert.match(z.text, /^No heat source: result is meaningless/); assert.equal(z.passed, 0, 'no green ticks'); assert.equal(await page.locator('#an-result .verdict').count(), 0);

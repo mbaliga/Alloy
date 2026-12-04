@@ -111,6 +111,24 @@ const score = (html.match(/<section id="r-score">[\s\S]*?<\/section>/) || [''])[
 const nr = [...score.matchAll(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*?<\/tr>/g)].map((m) => m[0]).filter((r) => /mark n">NOT RUN/.test(r));
 for (const r of nr) assert.ok(!/Hottest part|Outer surface|Heat/i.test(r), 'a heat row is not NOT RUN when Heat or Heat 3D has a result: ' + r.replace(/<[^>]+>/g, ' ').slice(0, 120));
 assert.match(score, /Heat 3D|Hottest/, 'the heat rows are in the scorecard');
+// Fatigue FIRST on another fresh template: Strength is switched on and run first with the same assumed defaults, so the risks show margins
+{
+  const c2 = await browser.newContext({ viewport: { width: 1280, height: 860 } }); await c2.addInitScript(() => { try { localStorage.setItem('alloy.an.settings', '1'); } catch (_) {} });
+  const p2 = await c2.newPage(); p2.on('pageerror', (e) => errors.push(e.message)); p2.on('dialog', (d) => d.accept());
+  await p2.goto(url + 'index.html?start=box'); await p2.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await p2.click('#tmpl'); await p2.click('#tmplm [data-tmpl="pcb-enclosure"]');
+  await p2.waitForSelector('dialog.confirm[open]', { timeout: 5000 }).then(() => p2.click('dialog.confirm [data-act=confirm]')).catch(() => {});
+  await p2.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 300000 });
+  await p2.waitForFunction(() => !window.__af.S.busy, null, { timeout: 300000 });
+  assert.equal(await p2.evaluate(() => (window.__af.S.project.extensions || []).some((e) => e.id === 'xyz.mdhv.structural')), false, 'Strength is not on yet');
+  await p2.evaluate(() => window.__af.openAnalysis('fatigue', { run: true }));
+  await p2.waitForFunction(() => !!document.querySelector('#an-result #an-verdict') || !!document.querySelector('#an-error'), null, { timeout: 600000, polling: 250 });
+  assert.equal(await p2.locator('#an-error').count(), 0, 'fatigue first: no error');
+  const f2 = await p2.evaluate(() => ({ text: document.querySelector('#an-verdict-text').textContent, on: (window.__af.S.project.extensions || []).some((e) => e.id === 'xyz.mdhv.structural' && e.enabled !== false), gaps: [...document.querySelectorAll('.rflag')].map((e) => e.dataset.flag) }));
+  assert.ok(f2.on, 'Strength was switched on for it'); assert.match(f2.text, /^(Likely to last the target life|At risk: )/, f2.text); assert.ok(!f2.gaps.includes('gap:structural-missing') && !f2.gaps.includes('gap:duty'), 'no missing-Strength or missing-duty gap: ' + f2.gaps.join(', ')); assert.ok(f2.gaps.some((g) => /^fatigue:/.test(g)), 'a fatigue risk with a margin');
+  console.log('  fatigue first: ' + f2.text.slice(0, 120));
+  await c2.close();
+}
 assert.deepEqual(nets, [], 'no network requests: ' + nets.join(', ')); assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 console.log('ok: test_ui_analyses_defaults', JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, +v.wall.toFixed(1)]))));
 await browser.close(); srv.close();
