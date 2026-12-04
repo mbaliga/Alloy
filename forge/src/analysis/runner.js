@@ -39,7 +39,10 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
       if (!res) continue;
       const probes = [];
       for (const j of P.joints || []) for (const f of res.fields) if (f.kind === 'voxel' && f.grid) { const v = probeVoxel({ data: f.data, grid: f.grid }, j.where); if (v !== null) probes.push({ joint: j.id, field: f.name, value: +v.toFixed(3), unit: f.unit }); }
-      out[id] = { validity: res.validity, summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes };
+      // with `upstreamFields: true` in the manifest the surface fields come too (one Float32Array per body vertex, the body's own order): the fatigue
+      // analysis (A6b) reads the stress and temperature of the results it builds on. `hash` is the upstream result's inputs hash, so the answer changes with it.
+      const fields = item.upstreamFields ? res.fields.filter((f) => f.kind === 'surface').map((f) => ({ name: f.name, unit: f.unit, body: f.body, data: f.data })) : undefined;
+      out[id] = { validity: res.validity, hash: res.inputsHash, summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}) };
     }
     return out;
   }
@@ -49,7 +52,8 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     const input = prepareInput(P, build);
     const item = (((pkg.manifest.contributes || {}).analyses) || []).find((a) => a.id === analysisId) || {};
     if (!noUpstream && (item.upstream || []).length) input.upstream = await upstreamOf(P, build, item);
-    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, conditions: { ...input.setup.conditions, limits: undefined }, upstream: input.upstream || null }, bodies: input.bodies, extData: (P && P.ext && P.ext[ext]) || null });
+    // the duty profile and the joints belong to the durability analyses (item.flags): editing them must not throw away a Strength or Thermal result they build on
+    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, ...(item.flags ? {} : { joints: undefined }), conditions: { ...input.setup.conditions, limits: undefined, ...(item.flags ? {} : { duty: undefined }) }, upstream: input.upstream || null }, bodies: input.bodies, extData: (P && P.ext && P.ext[ext]) || null });
     return { pkg, input, hash };
   }
 

@@ -1,6 +1,6 @@
 {
  "$comment": "Material properties for the analysis framework (docs/EXTENSIONS_SPEC.md section 3.1). SI units. Every property has a quality (datasheet, handbook, estimate, typical, measured, n/a; \"typical\" is a value for the material class recalled without a specific datasheet, and caps the confidence of a durability flag at low) and the sources it comes from; \"checked\" on a source is the date it was last read against the value. Typical values, not measurements of your material: override per material in the Analyze pane.",
- "schema": 2,
+ "schema": 3,
  "units": {
   "k": "W/(m·K)",
   "rho": "kg/m³",
@@ -112,6 +112,22 @@
   },
   "typical-plastic": {
    "citation": "Typical value for the material class (rigid thermoplastic, printed or moulded): the order of magnitude and the shape of the curve seen across supplier datasheets. NOT taken from one datasheet and NOT measured. Replace with your supplier's datasheet or your own test.",
+   "url": null
+  },
+  "basquin-1910": {
+   "citation": "Basquin, O. H., The exponential law of endurance tests, Proc. ASTM 10 (1910) 625-630: the power-law form of the S-N curve, sigma_a = A N^b. Gives the form only; the numbers are not taken from it. Recalled, not re-checked in this repository.",
+   "url": null
+  },
+  "goodman-1899": {
+   "citation": "Goodman, J., Mechanics Applied to Engineering, Longmans 1899: the linear mean-stress correction sigma_a / S_a + sigma_m / S_u = 1. Gerber (Z. Bayer. Arch. Ing. Ver. 6, 1874) gives the parabola with the square. Recalled, not re-checked.",
+   "url": null
+  },
+  "miner-1945": {
+   "citation": "Miner, M. A., Cumulative damage in fatigue, J. Appl. Mech. 12 (1945) A159-A164, after Palmgren, A., Z. VDI 68 (1924) 339-341: linear damage summation, D = sum n_i / N_i. Recalled, not re-checked.",
+   "url": null
+  },
+  "typical-fatigue": {
+   "citation": "Typical fatigue strength of rigid thermoplastics for the material class (stress amplitude at 1e3 and 1e7 cycles, and the factor for stress across printed layers): these numbers were NOT looked up in, and NOT checked against, any reference; a general place to look for polymer fatigue data is Lampman, Characterization and Failure Analysis of Plastics, ASM International 2003, named only as that and not as the source of these values. NOT taken from a specific datasheet or test and NOT measured: fatigue data is scarce and grade, print and process specific. Replace with your own S-N data; a flag that uses it is capped at low confidence.",
    "url": null
   },
   "typical-creep": {
@@ -287,6 +303,15 @@
       "typical-plastic"
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
+    },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 30], [10000000, 10]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.5, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
     },
     "creep": {
      "model": "findley",
@@ -513,6 +538,15 @@
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
     },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 25], [10000000, 9]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.6, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
+    },
     "creep": {
      "model": "findley",
      "time_unit": "h",
@@ -733,6 +767,15 @@
       "typical-plastic"
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
+    },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 22], [10000000, 7]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.6, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
     },
     "creep": {
      "model": "findley",
@@ -956,6 +999,15 @@
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
     },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 22], [10000000, 7]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.6, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
+    },
     "creep": {
      "model": "findley",
      "time_unit": "h",
@@ -1177,6 +1229,15 @@
       "typical-plastic"
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
+    },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 28], [10000000, 10]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.6, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
     },
     "creep": {
      "model": "findley",
@@ -1417,6 +1478,15 @@
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
     },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 45], [10000000, 15]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.4, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
+    },
     "creep": {
      "model": "findley",
      "time_unit": "h",
@@ -1654,6 +1724,15 @@
       "typical-plastic"
      ],
      "note": "Factor on the yield strength at 23 °C; linear between points, flat outside."
+    },
+    "fatigue": {
+     "model": "sn_points",
+     "R": -1,
+     "points": [[1000, 32], [10000000, 11]],
+     "quality": "typical",
+     "sources": ["basquin-1910", "typical-fatigue"],
+     "interlayer": { "value": 0.5, "quality": "typical", "sources": ["typical-fatigue"] },
+     "note": "Stress amplitude (MPa) against cycles to failure for fully reversed loading (stress ratio R = -1), unnotched, 23 degC, dry as moulded or printed, stress in the layers; log-log linear between the points and continued with the last slope beyond 1e7 cycles (no endurance limit is assumed, which is conservative for a polymer). The 1e7 point is the last tabulated point, not an endurance limit: the curve is continued past it, and a life is capped at 1e12 cycles only to keep the number finite. Temperature and moisture scale it with the strength factors (yield_T, wet); the inter-layer item is a factor on it for stress across the printed layers."
     },
     "creep": {
      "model": "findley",

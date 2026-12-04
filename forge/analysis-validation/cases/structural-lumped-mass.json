@@ -1,0 +1,176 @@
+{
+ "analysis": "xyz.mdhv.structural/structural",
+ "package": "examples/ext/structural",
+ "cases": [
+  {
+   "id": "cantilever-lumped-mass",
+   "title": "Cantilever under 100 g toward -z with a 20 g PCB part resting on it at mid-span (mass_g, a lumped mass on the faces it bears on)",
+   "reference": "Superposition of two textbook cantilever cases (Gere and Goodno, table of beam deflections; closed form, self-consistency reference): the body force alone gives delta = w L^4 / (8 E I) = 0.023498 mm (w = rho A a = 0.76492 N/mm, as in cantilever-acceleration-load), and the part's inertial force P = m a = 0.020 kg x 980.665 m/s2 = 19.6133 N at x = 40 mm gives delta = P a^2 (3 L - a) / (6 E I) = 0.006276 mm. Total 0.029775 mm within 3 %; the applied force is 80.8068 N (exact) and the lumped mass 20 g.",
+   "setup": {
+    "features": [
+     {
+      "type": "box",
+      "body": "Beam",
+      "size": [
+       80,
+       10,
+       10
+      ],
+      "anchor": "min",
+      "pos": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "customMaterials": [
+     {
+      "id": "t-steel",
+      "name": "Test steel",
+      "class": "custom",
+      "notes": "Validation test material.",
+      "properties": {
+       "k": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "rho": {
+        "value": 7800,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "cp": {
+        "value": 500,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "emissivity": {
+        "value": 0.9,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "E": {
+        "value": 200000000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "nu": {
+        "value": 0.3,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "yield_strength": {
+        "value": 250000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "tensile_strength": {
+        "value": 400000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "interlayer_factor": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       }
+      }
+     }
+    ],
+    "customAssign": {
+     "Beam": "t-steel"
+    },
+    "pcb": {
+     "components": [
+      {
+       "name": "part",
+       "kind": "box",
+       "role": "component",
+       "box": [
+        39,
+        41,
+        4,
+        6,
+        10,
+        12
+       ],
+       "mass_g": 20
+      }
+     ]
+    },
+    "conditions": {
+     "mounts": [
+      {
+       "id": "wall",
+       "kind": "fixed",
+       "body": "Beam",
+       "face": "-x"
+      }
+     ],
+     "loads": [
+      {
+       "id": "a",
+       "kind": "acceleration",
+       "accel_ms2": 980.665,
+       "direction": "-z"
+      }
+     ]
+    },
+    "ext": {
+     "xyz.mdhv.structural": {
+      "settings": {
+       "backend": "cpu",
+       "h_mm": 1.25
+      }
+     }
+    }
+   },
+   "expect": [
+    {
+     "metric": "max_displacement",
+     "unit": "mm",
+     "value": 0.029774558463999998,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "metric": "applied_force",
+     "unit": "N",
+     "value": 80.80679599999999,
+     "tol": {
+      "rel": 1e-9
+     }
+    },
+    {
+     "metric": "lumped_mass",
+     "unit": "g",
+     "value": 20,
+     "tol": {
+      "rel": 1e-9
+     }
+    }
+   ]
+  }
+ ]
+}

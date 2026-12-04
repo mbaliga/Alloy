@@ -187,7 +187,7 @@ export function mountDurability(env, api) {
     });
     // a pin under a panel (the phone sheet, the legend, the detail card) is hidden rather than drawn on top of it: close the sheet to see it
     const place = () => {
-      const covers = ['.sec.show', '#legend:not([hidden])', '#pincard:not([hidden])', 'dialog[open]'].flatMap((q) => [...document.querySelectorAll(q)]).map((e) => e.getBoundingClientRect());
+      const covers = ['.sec.show', '#legend:not([hidden])', '#pincard:not([hidden])', 'dialog[open]', '#bottom .glass'].flatMap((q) => [...document.querySelectorAll(q)]).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
       for (const { el, g } of els) {
         const p = view.screenPoint(...g.where), under = covers.some((r) => p.x > r.left - 14 && p.x < r.right + 14 && p.y > r.top - 14 && p.y < r.bottom + 14);
         const show = p.visible && !under; el.style.display = show ? '' : 'none'; el.dataset.hidden = show ? '' : (under ? 'under-panel' : 'off-screen');
