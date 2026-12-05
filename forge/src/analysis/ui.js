@@ -7,6 +7,9 @@ import { units, FACES, ACCEL_ASSUMPTION, G0 } from './conditions.js';
 import { VALIDITY_TEXT, compare } from './result.js';
 import { resolveSetup } from './setup.js';
 import { buildReport } from './report.js';
+import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
+import { buildTestPlan } from './testplan.js';
+import { docHash } from './risk-history.js';
 import { gridText, vectorFieldSamples } from '../ext/overlay.js';
 import { writeZip } from '../ext/zip.js';
 import { mountDurability } from './durability-ui.js';
@@ -30,7 +33,24 @@ export function mountAnalyze(env) {
   const { h, S, tip, say, blip, runner, extUi, client } = env;
   const st = { sel: '', running: false, userRun: false, jobs: null, jobsError: '', jobsBusy: false, progress: 0, result: null, rows: [], error: '', ac: null, shown: new Set(), slice: { axis: 'z', frac: 0.5 }, setup: null, recent: {} };
   let box = null, bar = null, remEl = null;
-  const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render() });
+  const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render(), repaintRegister: () => paintRegister() });
+  // ───────── the risk register (A6e): the flags of every durability result that matches this design (read from the cache; nothing is run for it)
+  let regBox = null, regBusy = false;
+  const regKeyNow = () => `${docHash(S.project)}|${S.result ? S.result.bodies.map((b) => b.name + (b.volume || 0)).join(',') : ''}|${st.regTick || 0}`;
+  function paintRegister() { if (!regBox) return; regBox.textContent = ''; try { regBox.append(dur.registerBlock(st.regEntries || [], S.project.risk || null)); } catch (e) { regBox.append(h('div', { class: 'errbox warn' }, `The risk register could not be drawn: ${e.message}`)); } }
+  async function refreshRegister(force = false) {
+    if (regBusy) { st.regAgain = true; return; }
+    const k = regKeyNow(); if (!force && st.regKey === k && st.regEntries) return;
+    regBusy = true;
+    try { st.regEntries = S.result ? await runner.flagEntries(S.project, S.result) : []; st.regKey = k; } catch (_) { st.regEntries = []; }
+    regBusy = false; paintRegister(); if (st.regAgain) { st.regAgain = false; refreshRegister(); }
+  }
+  // A run the user started is recorded in the project's per-flag history under the state hash it ran on (typed op, quiet: it joins no undo step of its own and is restored by undo with the document).
+  function recordRun(d, r, h0) {
+    if (!env.recordRisk || !Array.isArray(r.flags) || r.invalid || docHash(S.project) !== h0) return;
+    const fix = dur.fixNote(), after = fix && fix.hash === h0 ? `fix: ${fix.label}` : (env.lastChange ? env.lastChange() : null);
+    try { env.recordRisk([{ op: 'record_risk_revision', revision: { hash: h0, t: Date.now(), after, analysis: { key: `${d.ext}/${d.item.id}`, validity: r.validity }, flags: r.flags } }]); } catch (e) { say(`The risk history could not record this run: ${e.message}`); }
+  }
 
   const list = () => runner.declared(S.project);
   const current = () => { const l = list(); return l.find((d) => `${d.ext}/${d.item.id}` === st.sel) || l[0] || null; };
@@ -100,16 +120,17 @@ export function mountAnalyze(env) {
     const d = current(); if (!d || st.running) return;
     st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
+    const h0 = docHash(S.project);
     try {
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
-      refreshOverlays(); dur.setResult(r);
+      refreshOverlays(); dur.setResult(r); recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
       const vb0 = r.invalid ? null : verdictBlock(r), vtext = vb0 && vb0.querySelector('#an-verdict-text') ? vb0.querySelector('#an-verdict-text').textContent.trim() : '';
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
     } catch (e) { st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
-    st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
+    st.running = false; st.userRun = false; st.ac = null; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
@@ -205,8 +226,14 @@ export function mountAnalyze(env) {
     const rows = await runner.rows(S.project, S.result, { run: false });
     const { md, json } = buildReport({ result: st.result, setup: st.setup || resolveSetup(S.project, S.result), project: S.project, analysis: d.item, rows });
     const png = Uint8Array.from(atob(env.snapshot().split(',')[1]), (c) => c.charCodeAt(0));
-    const zip = await writeZip({ 'report.md': md, 'report.json': JSON.stringify(json, null, 1), 'report.png': png });
-    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved (PNG, JSON and markdown in one zip).');
+    const files = { 'report.md': md, 'report.json': JSON.stringify(json, null, 1), 'report.png': png };
+    // the durability register and the test plan ride along when any durability result matches this design (suggestions for a qualified lab, not a certification)
+    try {
+      const entries = await runner.flagEntries(S.project, S.result);
+      if (entries.length) { const reg = buildRegister(entries, S.project.risk || null), ctx = registerContext(S.project, entries); files['risk-register.csv'] = registerToCsv(reg, ctx); files['risk-register.md'] = registerToMarkdown(reg, ctx, { project: S.project.name }); files['test-plan.md'] = buildTestPlan({ project: S.project, entries, reg }).md; }
+    } catch (_) { /* the report is still useful without the register */ }
+    const zip = await writeZip(files);
+    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved (PNG, JSON and markdown in one zip; with the risk register and the test plan when durability results exist).');
   }
 
   // ───────── sections
@@ -451,7 +478,7 @@ export function mountAnalyze(env) {
     const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, loads, materials and limits' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
     if (st.moreOpen) more.open = true;
     more.addEventListener('toggle', () => { st.moreOpen = more.open; try { localStorage.setItem(moreKey, more.open ? '1' : '0'); } catch (_) {} });
-    box.append(main, more);
+    regBox = h('div', { id: 'risk-register-wrap' }); box.append(main, regBox, more); paintRegister(); refreshRegister();
     const cd = current(); if (cd && needsRemote(cd) && client && runnerUrl() && st.jobs === null && !st.jobsError && !st.jobsBusy) setTimeout(refreshJobs, 0);
   }
 
@@ -460,7 +487,7 @@ export function mountAnalyze(env) {
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
     select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; refreshOverlays(); },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
-    invalidate() { if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
+    invalidate() { refreshRegister(); if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
     state: st, run, cancel, requestConsent, refreshJobs,
   };
 }

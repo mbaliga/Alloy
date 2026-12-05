@@ -14,6 +14,7 @@ import { build as kernelBuild } from './kernel.js';
 import { withImages } from './model-images.js';
 import { callModel as defaultCallModel, systemPrompt, extractJSON } from './ai.js';
 import { runChecks } from './checks.js';
+import { registerDigest, riskFindingLines } from './analysis/register.js';
 
 export const LOOP_DEFINITION = designLoop;
 export const DEFAULT_THRESHOLD = 7;
@@ -71,7 +72,8 @@ export function runDesignLoop(o) {
     ext: o.ext || null, renderImages: o.renderImages || null, analysisSeconds: o.analysisSeconds ?? 120, minWall: o.minWall ?? 1.2, maxRounds: Math.max(1, o.maxRounds ?? 4), prices: o.prices || null,
   };
   const params = { goal: o.goal || 'Improve this enclosure.', styleBrief: o.styleBrief || '', threshold: o.threshold ?? DEFAULT_THRESHOLD, hint: o.hint || 'none' };
-  const S = { analysisBudget: { left: o.analysisSeconds ?? 120 }, base: clone(o.project), current: clone(o.project), rounds: [], lastBuild: null, best: null, exported: null, feedback: null, reviewNotes: [], reviewBlocked: false, tokens: 0, cost: 0 };
+  const riskIn = (entries) => { try { return entries && entries.length ? registerDigest(entries) : null; } catch (_) { return null; } }; // the register digest of the A6 flags: bounded, no geometry, no key (src/analysis/register.js)
+  const S = { risk: riskIn(o.riskEntries), analysisBudget: { left: o.analysisSeconds ?? 120 }, base: clone(o.project), current: clone(o.project), rounds: [], lastBuild: null, best: null, exported: null, feedback: null, reviewNotes: [], reviewBlocked: false, tokens: 0, cost: 0 };
   const round = () => S.rounds[S.rounds.length - 1];
   const tick = () => o.onRound && o.onRound(S.rounds);
   const disposeBuild = () => { try { S.lastBuild?.dispose(); } catch (_) { /* already freed */ } S.lastBuild = null; };
@@ -99,6 +101,7 @@ export function runDesignLoop(o) {
       if (b && b.error) findings.push(`Your last ops were rejected: ${b.error}`);
       if (c && !c.passed) for (const x of c.checks.filter((x) => !x.pass)) findings.push(`FAILED CHECK ${x.id} — ${x.label}: ${x.detail}`);
       if (k && !k.skipped && k.score < k.threshold) findings.push(`Critic scored ${k.score}/10 (need ${k.threshold}): ${(k.notes || []).join('; ')}`);
+      const rk = (c && c.risk) || S.risk; if (rk) findings.push(...riskFindingLines(rk)); // A6e: the designer is told the mechanism, the why and the suggested fix of the durability flags; a fix still goes through applyOps, validation, locks and undo
       for (const rn of S.reviewNotes) findings.push(rn); S.reviewNotes = []; S.reviewBlocked = false;
       if (S.feedback) { findings.push(`The person reviewing rejected the last result: ${S.feedback}`); S.feedback = null; }
       const user = 'CURRENT STATE (JSON):\n' + JSON.stringify({ project: projectForAI(S.current) })
@@ -163,13 +166,14 @@ export function runDesignLoop(o) {
         res = env.ext.mergeChecks(res, await env.ext.checkRows(P, { build: S.lastBuild, runAnalyses: true, budget: S.analysisBudget, signal: ctx.signal }));
         const sums = await env.ext.analysisSummaries(P, S.lastBuild); // the critic gets summary rows, never fields
         if (sums.length) res = { ...res, metrics: { ...(res.metrics || {}), analysis: sums } };
+        try { const entries = env.ext.analysisFlags ? await env.ext.analysisFlags(P, S.lastBuild) : []; S.risk = riskIn(entries); } catch (_) { S.risk = null; } // the flags of the results that now match the built design (cached or just run); nothing is run for this
       }
       if (rd.opsError) { // surface a rejected round as a hard failure so the gateway iterates
         res.checks.unshift({ id: 'ops_valid', label: 'Proposed ops were valid and respected locks', severity: 'hard', pass: false, detail: rd.opsError });
         res.passed = false; res.failed.unshift('ops_valid');
       }
-      rd.checks = summariseChecks(res); rd.metrics = res.metrics; rd.hardPassed = res.passed; tick();
-      return { passed: res.passed, failed: res.failed, checks: summariseChecks(res), metrics: res.metrics };
+      rd.checks = summariseChecks(res); rd.metrics = res.metrics; rd.hardPassed = res.passed; rd.risk = S.risk || null; tick();
+      return { passed: res.passed, failed: res.failed, checks: summariseChecks(res), metrics: res.metrics, risk: S.risk || null };
     },
 
     'forge-critic': async (node, input, ctx) => {
@@ -180,7 +184,7 @@ export function runDesignLoop(o) {
       else if (!chk.passed) { out.skipped = true; out.notes = ['hard checks failed; critic skipped']; }
       else {
         try {
-          const content = 'DESIGN (JSON):\n' + JSON.stringify({ project: projectForAI(S.current), metrics: chk.metrics, checks: chk.checks }) + '\n\nScore it now.';
+          const content = 'DESIGN (JSON):\n' + JSON.stringify({ project: projectForAI(S.current), metrics: chk.metrics, checks: chk.checks, ...(chk.risk ? { risk_register: { ...chk.risk, flags: chk.risk.flags.map(({ proposal, ...f }) => f) } } : {}) }) + (chk.risk ? '\n\nrisk_register is the digest of the durability flags (estimates, never certifications): weigh unresolved high or medium flags against the style and the goal.' : '') + '\n\nScore it now.';
           const text = await call(ctx, input.system, content + (S.images && S.images.length ? '\n\nPictures of this build are attached: judge proportion, style and fit against the original case (the faint outline) from them as well as from the numbers.' : ''), S.images);
           const j = extractJSON(text);
           const s = Number(j.score);

@@ -130,5 +130,21 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     return out;
   }
 
-  return { run, rows, summaries, declared, lastResult: (ext, id) => last.get(`${ext}/${id}`) || null };
+  /**
+   * The flag results that match the current design, for the risk register and the design loop: one entry per analysis that carries risk flags and has a cached
+   * result for these very inputs. Nothing is run (the register never starts an analysis behind the user's back); no fields, only the flags and the warnings.
+   */
+  async function flagEntries(P, build) {
+    const out = [];
+    for (const { ext, item } of declared(P)) {
+      if (!item.flags) continue;
+      try {
+        const { hash } = await prepare(P, build, ext, item.id); const res = await cache.get(hash);
+        if (res && !res.invalid && Array.isArray(res.flags)) out.push({ ext, analysis: item.id, key: `${ext}/${item.id}`, label: item.label, validity: res.validity, flags: res.flags, warnings: res.warnings || [] });
+      } catch (_) { /* no build yet */ }
+    }
+    return out;
+  }
+
+  return { run, rows, summaries, flagEntries, declared, lastResult: (ext, id) => last.get(`${ext}/${id}`) || null };
 }
