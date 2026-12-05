@@ -111,6 +111,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   // rename on double-click
   await page.dblclick(rowOf('Lid plate') + ' .nm'); await page.fill('#p-layers input.rn', 'Lid top'); await page.keyboard.press('Enter');
   assert.ok((await feats(page)).some((f) => f.name === 'Lid top')); await page.keyboard.press('Control+z');
+  assert.ok((await feats(page)).some((f) => f.name === 'Lid plate') && !(await feats(page)).some((f) => f.name === 'Lid top'), 'Ctrl+Z straight after Enter undoes the rename (focus leaves the rename box at once)');
   // multi-select: click then shift-click a range, cmd/ctrl-click adds
   await page.click(rowOf('Base shell') + ' .nm'); await page.click(rowOf('Lid plate') + ' .nm', { modifiers: ['Shift'] });
   assert.ok((await page.$$('#p-layers .row.multi')).length >= 3, 'shift selects a range'); assert.match(await page.textContent('#p-layers .lhd'), /selected/);
