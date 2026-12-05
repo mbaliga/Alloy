@@ -64,30 +64,41 @@ export function compareRegister(stored, entries) {
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * Build the reference design and run the A6 analyses on it headless through the real runner and package Workers. Returns { entries, project, seconds }.
- * `deps` carries what the caller already loaded (Manifold is not needed: the demo template builds on OCCT): { R, oc, makeOps, createSession, nodeWorker, packDir, classes... }.
- */
-export async function runReference(deps) {
-  const { createSession, makeOps, R, oc, nodeWorker, packDir, applyOps, pcbEnclosureProject, templateJoints, makeDuty, ExtRegistry, memoryStore, ExtHost, ExtApi, createAnalysisRunner, createResultCache, memResults, hosts = [] } = deps;
-  const ID = { str: 'xyz.mdhv.structural', jc: 'xyz.mdhv.joint-creep', mod: 'xyz.mdhv.modal', shk: 'xyz.mdhv.shock', fat: 'xyz.mdhv.fatigue' };
+/** The reference design (no build, no run): the demo template with a rail clamp cross-bolt, PETG, the placeholder duty, draft CPU settings. */
+export function referenceProject(deps) {
+  const { applyOps, pcbEnclosureProject, templateJoints, makeDuty } = deps;
   let P = pcbEnclosureProject(); const f = P.features[0], spec = JSON.parse(JSON.stringify(f.spec));
   spec.clamp = { crossBolt: { where: [-10, 0, 14], axis: '+z', size: 'M3', grade: '8.8', length_mm: 16, thickness_mm: 6, rail: { name: 'rail', material: 'steel-carbon', thickness_mm: 3 } } };
   P.joints = templateJoints(f, spec, P.pcb);
   const draft = { quality: 'draft', backend: 'cpu' };
-  P = applyOps(P, [{ op: 'set_body_material', body: 'Shell', material: 'petg' }, { op: 'set_body_material', body: 'Cap', material: 'petg' }, { op: 'set_duty', duty: makeDuty('handheld-light') },
+  return applyOps(P, [{ op: 'set_body_material', body: 'Shell', material: 'petg' }, { op: 'set_body_material', body: 'Cap', material: 'petg' }, { op: 'set_duty', duty: makeDuty('handheld-light') },
     { op: 'set_condition', list: 'mounts', item: { id: 'rail', kind: 'fixed', body: 'Shell', face: '-y' } }, { op: 'set_condition', list: 'mounts', item: { id: 'railcap', kind: 'fixed', body: 'Cap', face: '-y' } },
     { op: 'ext_set', id: ID.str, key: 'settings', value: { ...draft, preset: 'recoil', preset_g: 500, preset_dir: '-x' } },
     { op: 'ext_set', id: ID.mod, key: 'settings', value: draft }, { op: 'ext_set', id: ID.shk, key: 'settings', value: draft }, { op: 'ext_set', id: ID.fat, key: 'settings', value: draft }], { actor: 'user' }).project;
+}
+const ID = { str: 'xyz.mdhv.structural', jc: 'xyz.mdhv.joint-creep', mod: 'xyz.mdhv.modal', shk: 'xyz.mdhv.shock', fat: 'xyz.mdhv.fatigue' };
+
+/**
+ * A runner with the A6 packages installed on a project (the real runner and package Workers). Returns { runner, build, box, run(project, key) , entries(project) }; `box.P` is the project the runner reads.
+ * `deps` carries what the caller loaded (see register-benchmark-deps.mjs).
+ */
+export async function makeRig(deps, P, packages = ['structural', 'joint-creep', 'modal', 'shock', 'fatigue']) {
+  const { createSession, makeOps, R, oc, nodeWorker, packDir, ExtRegistry, memoryStore, ExtHost, ExtApi, createAnalysisRunner, createResultCache, memResults, hosts = [] } = deps;
   const S = createSession(makeOps(R, oc)), B = await S.build(P);
   const registry = new ExtRegistry({ store: memoryStore() }), box = { P: null, build: B };
   const api = new ExtApi({ getProject: () => box.P, getBuild: () => box.build, isEnabled: () => true, userStore: { get() {}, set() {} }, commitOps: async () => ({}) });
   const host = new ExtHost({ createWorker: nodeWorker, api }); hosts.push(host);
-  for (const d of ['structural', 'joint-creep', 'modal', 'shock', 'fatigue']) await registry.install(await packDir('examples/ext/' + d));
+  for (const d of packages) await registry.install(await packDir('examples/ext/' + d));
   const runner = createAnalysisRunner({ registry, host, cache: createResultCache({ store: memResults() }) });
-  box.P = { ...P, extensions: Object.values(ID).map((id) => ({ id, enabled: true, name: id, version: '0.1.0' })) };
-  const t0 = Date.now();
-  for (const key of ORDER) { const [ext, id] = key.split('/'); await runner.run(box.P, B, ext, id, { timeoutMs: 900000 }); }
-  const entries = (await runner.flagEntries(box.P, B)).sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
-  return { entries, project: box.P, seconds: (Date.now() - t0) / 1000 };
+  const ids = { structural: ID.str, 'joint-creep': ID.jc, modal: ID.mod, shock: ID.shk, fatigue: ID.fat };
+  const setProject = (Q) => { box.P = { ...Q, extensions: packages.map((d) => ({ id: ids[d], enabled: true, name: ids[d], version: '0.1.0' })) }; };
+  setProject(P);
+  return { runner, build: B, box, setProject, run: (key, o = {}) => { const [ext, id] = key.split('/'); return runner.run(box.P, B, ext, id, { timeoutMs: 900000, ...o }); }, entries: async () => (await runner.flagEntries(box.P, B)).sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key)) };
+}
+
+/** Build the reference design and run every A6 analysis on it headless through the real runner and package Workers. Returns { entries, project, seconds }. */
+export async function runReference(deps) {
+  const P = referenceProject(deps), rig = await makeRig(deps, P), t0 = Date.now();
+  for (const key of ORDER) await rig.run(key);
+  return { entries: await rig.entries(), project: rig.box.P, seconds: (Date.now() - t0) / 1000 };
 }

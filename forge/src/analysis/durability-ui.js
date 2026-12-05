@@ -5,6 +5,9 @@
 import { allMaterials, materialOf } from './materials.js';
 import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from './durability.js';
 import { SEVERITIES, sortFlags, flagsToCsv, flagsToMarkdown } from './risk.js';
+import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
+import { statusText, docHash } from './risk-history.js';
+import { buildTestPlan } from './testplan.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };
 const CONF_TEXT = {
@@ -17,7 +20,7 @@ const r4 = (x) => (x === null || x === undefined ? 'n/a' : Math.abs(x) >= 1000 |
 
 export function mountDurability(env, api) {
   const { h, S, tip, say, blip, view } = env;
-  const st = { open: null, sel: null, pins: true, flags: [], validity: 'estimate', cardAt: null, applied: '' };
+  const st = { open: null, sel: null, pins: true, flags: [], validity: 'estimate', cardAt: null, applied: '', reg: { view: 'all', resolved: true, sel: null }, fix: null };
   const conds = () => S.project.analysis.conditions;
   const sel = (opts, value, fn, label, extra = {}) => h('select', { 'aria-label': label, ...extra, onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
   const num = (v, fn, label, o = {}) => h('input', { type: 'number', step: 'any', value: v ?? '', 'aria-label': label, style: o.style || 'width:84px', min: o.min, max: o.max, ...(o.attrs || {}), onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) fn(x); else if (o.optional && e.target.value === '') fn(null); } });
@@ -150,7 +153,7 @@ export function mountDurability(env, api) {
   }
   function applyFix(f, p) {
     const ok = api.ops(p.ops);
-    if (ok) { st.applied = `${f.id}|${p.id}`; say(`Applied: ${p.label} (one undo step).`); blip(880); hideCard(); }
+    if (ok) { st.applied = `${f.id}|${p.id}`; st.fix = { label: p.label, hash: docHash(S.project) }; /* the register history names the fix that preceded the next run */ say(`Applied: ${p.label} (one undo step).`); blip(880); hideCard(); }
   }
   function riskBlock(result, item) {
     const flags = (result && result.flags) || null; if (!flags) return null;
@@ -183,6 +186,60 @@ export function mountDurability(env, api) {
     d.append(h('div', { class: 'hint' }, `${c.name}: ${r4(c.ys[0])} N at assembly, ${r4(c.ys[c.ys.length - 1])} N after ${r4(c.xs[c.xs.length - 1])} h (${c.y}; time axis logarithmic)`));
     const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = svg; d.append(s);
     return d;
+  }
+
+
+  // ───────── the risk register (A6e): every durability package's flags in one ranked list, with history status and the exports
+  const STATUS_GLYPH = { new: '✦', open: '=', worsened: '↓', improved: '↑', resolved: '✓' };
+  const REG_VIEWS = [['all', 'all flags'], ['ranked', 'ranked flags only'], ['gaps', 'data gaps only'], ['new', 'new'], ['worsened', 'worsened'], ['improved', 'improved'], ['open', 'open (unchanged)'], ['resolved', 'resolved only']];
+  const fileBase = () => String(S.project.name || 'design').replace(/[^\w-]+/g, '_');
+  function registerBlock(entries, log) {
+    const reg = buildRegister(entries, log), ctx = registerContext(S.project, entries), V = st.reg;
+    st.regData = { reg, ctx, entries };
+    const wrap = h('div', { class: 'asec areg', id: 'risk-register', 'data-flags': String(reg.items.length), 'data-resolved': String(reg.resolved.length) });
+    const [ib, it] = tip('The flags of every durability analysis that has run on this design, merged and ranked: severity, then margin, with data gaps (missing inputs) grouped and marked. Nothing is run for you: a package that has not run is not in it. Each flag shows how it changed since the previous run of its analysis (new, open, worsened, improved, resolved); resolved flags stay listed. Every number is an estimate, not a certification.');
+    wrap.append(h('div', { class: 'sub' }, 'Risk register', ib), it, h('div', { class: 'hint', id: 'reg-counts' }, `${SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${reg.counts[s]} ${s}`).join('  ')} · ${reg.gaps} data gap${reg.gaps === 1 ? '' : 's'} · ${reg.resolved.length} resolved`));
+    if (!entries.length) {
+      wrap.append(h('div', { class: 'hint', id: 'reg-none' }, reg.revisions ? `No durability result matches this design yet (history: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}). Run a durability analysis from the list above; nothing is run for you.` : 'No durability result for this design yet. Run Joint and creep, Fatigue, Modes or Shock from the list above; the register merges the flags of every one that has run. Nothing is run for you.'));
+      if (reg.resolved.length || reg.earlier.length) { /* history of earlier designs still shows below */ } else return wrap;
+    } else wrap.append(h('div', { class: 'hint', id: 'reg-sources' }, `From ${reg.sources.map((x) => `${x.label} (${x.flags}, ${x.validity})`).join('; ')}. History: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}${reg.latest ? `, latest ${reg.latest}` : ''}.`));
+    wrap.append(h('div', { class: 'chips' },
+      sel(REG_VIEWS.map(([value, label]) => ({ value, label })), V.view, (v) => { V.view = v; api.repaintRegister(); }, 'Register view', { id: 'reg-view' }),
+      h('button', { class: 'chip' + (V.resolved ? ' on' : ''), id: 'reg-resolved', 'aria-pressed': String(V.resolved), onclick: () => { V.resolved = !V.resolved; api.repaintRegister(); } }, V.resolved ? 'resolved shown' : 'resolved hidden')));
+    const down = (text, type, name, msg) => { env.download(new Blob([text], { type }), `${fileBase()}_${name}`); say(msg); };
+    wrap.append(h('div', { class: 'chips' },
+      h('button', { class: 'chip', id: 'reg-csv', onclick: () => down(registerToCsv(reg, ctx), 'text/csv', 'risk_register.csv', 'Risk register saved as CSV.') }, 'register (csv)'),
+      h('button', { class: 'chip', id: 'reg-md', onclick: () => down(registerToMarkdown(reg, ctx, { project: S.project.name }), 'text/markdown', 'risk_register.md', 'Risk register saved as markdown.') }, 'register (md)'),
+      h('button', { class: 'chip', id: 'reg-plan', title: 'Suggestions for a qualified lab, not a certification', onclick: () => down(buildTestPlan({ project: S.project, entries, reg }).md, 'text/markdown', 'test_plan.md', 'Test plan saved (suggestions for a qualified lab).') }, 'test plan (md)'),
+      log && log.revisions && log.revisions.length ? h('button', { class: 'chip', id: 'reg-clear', title: 'Forget the recorded revisions (one undo step)', onclick: () => { if (api.ops([{ op: 'clear_risk_history' }])) say('Risk history cleared (undo brings it back).'); } }, 'clear history') : null));
+    const want = (x) => {
+      const gap = x.group === 'data_gap';
+      switch (V.view) { case 'ranked': return !gap; case 'gaps': return gap; case 'new': case 'worsened': case 'improved': case 'open': return x.status === V.view; case 'resolved': return false; default: return true; }
+    };
+    const row = (x) => {
+      const f = x.flag, open = V.sel === `${x.analysis}|${f.id}`, gap = x.group === 'data_gap';
+      const out = [h('div', { class: 'row crow regflag ' + f.severity + (open ? ' sel' : ''), 'data-reg-flag': f.id, 'data-source': x.analysis, 'data-severity': f.severity, 'data-group': x.group, 'data-status': x.status || '', 'data-rank': String(x.rank), onclick: () => { V.sel = open ? null : `${x.analysis}|${f.id}`; api.repaintRegister(); } },
+        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, `${gap ? 'DATA GAP · ' : ''}${f.severity} · ${f.mechanism.replace('_', ' ')}${f.body ? ' · ' + f.body : ''}`),
+        h('span', { class: 'tag' }, `${gap ? 'no margin' : 'margin ' + r4(f.margin)} · ${confWord(f.confidence)}${x.status ? ` · ${STATUS_GLYPH[x.status]} ${x.status}` : ''}`))];
+      if (open) { const d = flagDetail(f); d.prepend(h('div', { class: 'hint', 'data-reg-source': '' }, `${x.source}${x.hist ? ' · ' + statusText(x.hist) : ' · not recorded yet (it is recorded when you run the analysis)'}`)); out.push(d); }
+      return out;
+    };
+    const items = reg.items.filter(want);
+    const ranked = items.filter((x) => x.group === 'ranked'), gaps = items.filter((x) => x.group === 'data_gap');
+    for (const x of ranked) wrap.append(...row(x));
+    if (gaps.length) { wrap.append(h('div', { class: 'sub', id: 'reg-gaps' }, `Data gaps (${gaps.length})`, h('span', { class: 'tag', style: 'margin-left:8px;text-transform:none' }, 'missing inputs, not margins')), ...gaps.flatMap(row)); }
+    if ((V.view === 'all' || V.view === 'resolved') && V.resolved || V.view === 'resolved') {
+      if (reg.resolved.length) wrap.append(h('div', { class: 'sub', id: 'reg-resolved-head' }, `Resolved (${reg.resolved.length})`));
+      for (const x of reg.resolved) {
+        const s = x.slim, open = V.sel === x.key;
+        wrap.append(h('div', { class: 'row crow regflag resolved' + (open ? ' sel' : ''), 'data-reg-flag': s.id, 'data-source': x.analysis, 'data-severity': s.sev, 'data-group': 'resolved', 'data-status': 'resolved', style: 'opacity:.78', onclick: () => { V.sel = open ? null : x.key; api.repaintRegister(); } },
+          h('span', { class: 'ico', title: 'resolved' }, STATUS_GLYPH.resolved), h('span', { class: 'nm' }, `resolved · ${s.mech.replace('_', ' ')}${s.body ? ' · ' + s.body : ''}`), h('span', { class: 'tag' }, `was ${s.sev}${s.m != null ? ' · margin ' + r4(s.m) : ''}`)));
+        if (open) wrap.append(h('div', { class: 'rdetail' }, h('div', { class: 'rwhy' }, `${statusText(x.hist)}. The analysis ran again on a later design and no longer raises it. The text and fix are not kept in the history.`)));
+      }
+    }
+    if (V.view === 'resolved' && !reg.resolved.length) wrap.append(h('div', { class: 'hint' }, 'Nothing resolved yet: a flag shows here once a later run of its analysis no longer raises it.'));
+    if (reg.earlier.length) wrap.append(h('div', { class: 'hint', id: 'reg-earlier' }, `${reg.earlier.length} flag${reg.earlier.length === 1 ? '' : 's'} in the history belong to an analysis with no result for this design (run it again to compare).`));
+    return wrap;
   }
 
   // pins: one per location (a joint has several flags), worst severity wins; small, a 36 px hit area, and they never sit on a panel
@@ -226,7 +283,7 @@ export function mountDurability(env, api) {
   function hideCard() { card = card || document.getElementById('pincard'); if (card) { card.hidden = true; card.textContent = ''; } st.cardAt = null; }
 
   return {
-    dutySection, jointsSection, riskBlock,
+    dutySection, jointsSection, riskBlock, registerBlock, fixNote: () => st.fix,
     setResult(result) { st.flags = (result && result.flags) || []; st.validity = result ? result.validity : 'estimate'; drawPins(); },
     clear() { st.flags = []; st.sel = null; drawPins(); },
     hideCard, drawPins, state: st,

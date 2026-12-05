@@ -3,6 +3,7 @@ import { checkSyntax } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
+import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
@@ -271,6 +272,7 @@ export function migrate(p) {
   if (!out.ext || typeof out.ext !== 'object' || Array.isArray(out.ext)) out.ext = {};
   const an = out.analysis && typeof out.analysis === 'object' && !Array.isArray(out.analysis) ? out.analysis : {};
   out.joints = Array.isArray(out.joints) ? out.joints : [];
+  if (out.risk !== undefined) { try { validateRiskLog(out.risk); } catch (_) { delete out.risk; } } // the A6e per-flag history: kept only when it is valid, never repaired
   out.analysis = { materials: Array.isArray(an.materials) ? an.materials : [], conditions: Object.assign(defaultConditions(), an.conditions || {}) };
   out.analysis.conditions.ambient = Object.assign(defaultConditions().ambient, out.analysis.conditions.ambient || {});
   out.v = DOC_VERSION;
@@ -595,6 +597,15 @@ export function applyOps(project, ops, opts = {}) {
         if (P.joints[i].locked) throw new Error(`joint "${op.id}" is locked by the user — cannot remove it`);
         for (const b of jointBodies(P.joints[i])) if (bodyLocked(P, b)) throw new Error(`body "${b}" is locked by the user — cannot remove a joint that clamps or anchors in it`);
         P.joints.splice(i, 1); log.push(`− joint ${op.id}`); break;
+      }
+      case 'record_risk_revision': {
+        // A6e: one analysis run is recorded in the per-flag history (src/analysis/risk-history.js). Only the user's own run does this; the AI never writes the history.
+        if (actor !== 'user') throw new Error('only the user can record the risk history');
+        P.risk = recordRevision(P.risk, op.revision); log.push(`~ risk history (revision ${P.risk.revisions[P.risk.revisions.length - 1].n})`); break;
+      }
+      case 'clear_risk_history': {
+        if (actor !== 'user') throw new Error('only the user can clear the risk history');
+        delete P.risk; log.push('− risk history'); break;
       }
       case 'set_extension': {
         if (actor !== 'user') throw new Error('only the user can install, enable or disable extensions');

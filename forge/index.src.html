@@ -541,9 +541,9 @@ dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;lette
 #pincard{position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:9;width:min(340px,calc(100vw - 20px));max-height:34vh;overflow:auto;padding:10px 12px;border-radius:18px}#pincard[hidden]{display:none}
 .pcnav{display:flex;align-items:center;gap:8px}.pcnav b{font-family:var(--mono);font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;flex:1}
 .rdetail{padding:6px 4px 8px 24px;font-size:12.5px}#pincard .rdetail{padding-left:2px}.rwhy{margin-bottom:4px}.rfix{margin:6px 0;color:var(--dim)}.rfix b{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
-.rflag.high .ico{color:var(--bad)}.rflag.medium .ico{color:var(--warn)}.rflag.low .ico{color:var(--acc)}
+.rflag.high .ico,.regflag.high .ico{color:var(--bad)}.rflag.medium .ico,.regflag.medium .ico{color:var(--warn)}.rflag.low .ico,.regflag.low .ico{color:var(--acc)}.areg .chips{margin:6px 0}.areg select{max-width:100%}
 .arisk{margin:10px 0}.rspark svg{display:block}.jedit{padding:4px 6px 8px 14px;border-left:1px solid var(--glass2);margin:2px 0 8px}.jedit .fld,#duty-sec .fld{grid-template-columns:96px minmax(0,1fr)}.fld .xrow{min-width:0}.fld .xrow input,.fld .xrow select{flex:0 1 auto;min-width:0}.fld .xrow input[aria-label="Joint name"]{flex:1 1 100px}.fld .xrow input[type=checkbox]{flex:none}
-@media(max-width:899px){#pincard{bottom:132px}#pincard .g,#pincard .chip,#p-analyze .rflag,#p-analyze .row{min-height:40px}#pincard .g{min-width:40px}}
+@media(max-width:899px){#pincard{bottom:132px}#pincard .g,#pincard .chip,#p-analyze .rflag,#p-analyze .regflag,#p-analyze .row{min-height:40px}#pincard .g{min-width:40px}}
 /* imported PCB assembly (Layers): the name truncates, the count never collides; swatch = tag tint, hollow when untagged (shape, not hue alone) */
 .asmhd{gap:8px}.asmhd .asmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.asmhd .asmcount{flex:none}
 .asmctl{align-items:center;margin:4px 0;flex-wrap:wrap}.asmctl .i{margin-right:0}.asmctl .tag{margin-right:2px}.chip.tg.on{color:var(--acc)}.chip.turn{min-width:40px}.chip:disabled{opacity:.4;cursor:default}
