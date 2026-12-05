@@ -235,7 +235,7 @@ test('A6b integration: with a Shock result upstream the recoil stress is scaled 
   assert.equal(sm(none, 'shock_amplification'), undefined); assert.ok(none.warnings.some((w) => /Quasi-static: the dynamic amplification/.test(w)), 'the old wording is kept without Shock');
   assert.equal(sm(one, 'shock_amplification'), 1); assert.ok(Math.abs(sm(one, 'shot_scale_factor') - sm(none, 'shot_scale_factor')) < 1e-9, 'amplification 1 changes nothing'); assert.equal(sm(one, 'damage_recoil.Part'), sm(none, 'damage_recoil.Part'));
   assert.ok(Math.abs(sm(two, 'shot_scale_factor') / sm(none, 'shot_scale_factor') - 2) < 1e-9); assert.ok(sm(two, 'damage_recoil.Part') > sm(none, 'damage_recoil.Part') * 2, 'a power law in the stress: more than twice the damage');
-  assert.ok(sm(half, 'damage_recoil.Part') < sm(none, 'damage_recoil.Part')); assert.ok(two.warnings.some((w) => /dynamic amplification found by Shock \(A6d\)/.test(w))); two.flags.forEach(validateFlag);
+  assert.equal(sm(half, 'shot_scale_factor'), sm(none, 'shot_scale_factor'), 'a ratio below 1 never lowers the shot stress'); assert.equal(sm(half, 'damage_recoil.Part'), sm(none, 'damage_recoil.Part')); assert.ok(half.flags.some((f) => f.mechanism === 'data_gap' && /shock-daf-below-one/.test(f.id)), 'and a data_gap flag says so'); assert.ok(two.warnings.some((w) => /dynamic amplification found by Shock \(A6d\)/.test(w))); two.flags.forEach(validateFlag);
 });
 
 // ───────── the real runner with Workers ─────────
@@ -259,7 +259,7 @@ test('chain: Strength (recoil preset), then Fatigue with and without Shock throu
   const progress = []; const sh = await s.runner.run(s.box.P, s.box.build, SHK, 'shock', { timeoutMs: 300000, onProgress: (p) => progress.push(p) });
   assert.equal(sh.validity, 'estimate'); assert.ok(progress.length > 3 && progress[progress.length - 1] >= progress[0], 'progress is reported'); sh.flags.forEach(validateFlag);
   const f1 = await s.runner.run(s.box.P, s.box.build, FAT, 'fatigue', { timeoutMs: 300000 }); const sm = (r, m) => (r.summary.find((x) => x.metric === m) || {}).value;
-  assert.ok(sm(f1, 'shock_amplification') > 0 && Math.abs(sm(f1, 'shock_amplification') - sm(sh, 'dynamic_amplification_recoil')) < 1e-3, 'Fatigue read the amplification of Shock');
+  const dafSh = sm(sh, 'dynamic_amplification_recoil'); assert.ok(dafSh > 0 && Math.abs(sm(f1, 'shock_amplification') - Math.max(1, dafSh)) < 1e-3, 'Fatigue read the amplification of Shock, never below 1'); assert.ok(sm(sh, 'shock_recoil_mass_capture') > 0 && [0, 1].includes(sm(sh, 'shock_recoil_converged')), 'capture and convergence are handed on');
   assert.ok(Math.abs(sm(f1, 'shot_scale_factor') / sm(f0, 'shot_scale_factor') - sm(f1, 'shock_amplification')) < 1e-3);
 }, { timeout: 900000 });
 
@@ -291,3 +291,21 @@ test('worked example: the demo board (invented parts, PETG, placeholder duty) on
   const bf = r.flags.find((f) => f.metric === 'part_acceleration_margin'); assert.ok(bf, r.flags.map((f) => f.id).join(' ')); validateFlag(bf); assert.equal(bf.confidence, 'low'); assert.ok(bf.value > bf.limit * 0.3);
   assert.ok(r.series.length === 2 && r.pulses.every((p) => p.parts.length >= 1));
 }, { timeout: 600000 });
+
+// ───────── review fixes: no amplification on an axis that carries no mass, strength gap, long ids ─────────
+test('review fixes: an axis with no participating mass states no amplification, a body without strength gives a data_gap, long flag ids stay unique', async () => {
+  const s = await rig(bar({ duty: dutyOf({ peak_g: 50, pulse_ms: 4 }, null), settings: { h_mm: 3, modes: 3, axis: 'x' } }), [SHK]);
+  const r = await s.runner.run(s.box.P, s.box.build, SHK, 'shock', { timeoutMs: 300000 }); r.flags.forEach(validateFlag);
+  assert.equal(r.summary.find((x) => x.metric === 'dynamic_amplification_recoil'), undefined, 'withheld');
+  assert.ok(!r.flags.some((f) => f.metric === 'dynamic_amplification'), 'no amplification flag from noise'); assert.ok(r.flags.some((f) => /no-response/.test(f.id)), 'the gap is stated');
+  const a = core.cleanIdS('shock:accel:recoil:' + 'A'.repeat(90) + '1'), b = core.cleanIdS('shock:accel:recoil:' + 'A'.repeat(90) + '2');
+  assert.ok(a.length <= 80 && b.length <= 80 && a !== b, 'long ids are cut and still distinct');
+}, { timeout: 300000 });
+
+test('review fixes: a body whose material has no yield or tensile strength gets a data_gap flag, not a silent missing margin', async () => {
+  const { PROPS } = await import('./src/analysis/materials.js');
+  const val = { E: 2e9, nu: 0.38, rho: 1200 }, mat = { id: 'nostrength', name: 'No strength', class: 'custom', notes: '', properties: Object.fromEntries(PROPS.map((p) => [p.k, val[p.k] ? { value: val[p.k], quality: 'datasheet', sources: ['case'] } : { value: null, quality: 'n/a', sources: [] }])) };
+  const P = applyOps(bar({ duty: dutyOf({ peak_g: 50, pulse_ms: 4 }, null), settings: { h_mm: 3, modes: 3 } }), [{ op: 'set_material', material: mat }, { op: 'set_body_material', body: 'Beam', material: 'nostrength' }], { actor: 'user' }).project;
+  const s = await rig(P, [SHK]), r = await s.runner.run(s.box.P, s.box.build, SHK, 'shock', { timeoutMs: 300000 }); r.flags.forEach(validateFlag);
+  assert.ok(r.flags.some((f) => f.mechanism === 'data_gap' && /strength/.test(f.id) && f.body === 'Beam'), 'strength gap flagged'); assert.ok(!r.flags.some((f) => f.metric === 'shock_stress_margin'));
+}, { timeout: 300000 });
