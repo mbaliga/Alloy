@@ -38,7 +38,7 @@ export function createLayersPanel(env) {
     const inp = h('input', { class: 'rn', value: current, spellcheck: 'false', 'aria-label': 'Rename' });
     nmEl.replaceWith(inp); inp.focus(); inp.select();
     let done = false;
-    const fin = (ok) => { if (done) return; done = true; if (ok && inp.value.trim() && inp.value.trim() !== current) commit(inp.value.trim()); else render(); };
+    const fin = (ok) => { if (done) return; done = true; if (document.activeElement === inp) inp.blur(); /* focus leaves the box now, not at the next render: a Ctrl+Z right after Enter is the app's undo, not the box's */ if (ok && inp.value.trim() && inp.value.trim() !== current) commit(inp.value.trim()); else render(); };
     inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') fin(true); else if (e.key === 'Escape') fin(false); });
     inp.addEventListener('blur', () => fin(true)); inp.addEventListener('click', (e) => e.stopPropagation()); inp.addEventListener('dblclick', (e) => e.stopPropagation());
   }

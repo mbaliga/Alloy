@@ -131,6 +131,23 @@ for (const [name, vp, touch] of VIEWS) {
     assert.equal((await R(page, '#ask')).vis, false, 'no prompt box while picking'); assert.equal((await R(page, '#pf-sel')).vis, false, 'no Selected button while picking');
     assert.ok((await R(page, '#pf-pick')).vis && (await R(page, '#pf-pick')).w <= 48, 'Point stays as a pressed icon (tap again to cancel) beside the close button');
     assert.deepEqual(await grid5(page), {}, `${name}: picking, the 5x5 grid over the central 50 % x 50 % is all canvas`);
+    // the right-hand view toolkit (ISO corner, the axes triad) is not canvas: using it must not break the pick state
+    await tap('#vk-iso'); await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.__af.S.focusPick), true, name + ': ISO in the toolkit leaves the pick on');
+    { const tip = await page.evaluate(() => { const v = window.__vk.tips().find((t) => t.view === 'top'), r = document.querySelector('#vk-cv').getBoundingClientRect(), k = r.width / 176; return [r.left + v.x * k, r.top + v.y * k]; });
+      if (touch) await page.touchscreen.tap(tip[0], tip[1]); else await page.mouse.click(tip[0], tip[1]); }
+    await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => window.__af.S.focusPick), true, name + ': a triad tip in the toolkit leaves the pick on');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), true, name + ': body.focuspick still on after the toolkit');
+    await tap('#vk-iso'); await page.waitForTimeout(500); assert.equal(await page.evaluate(() => window.__af.S.focusPick), true, name + ': pick on after ISO again');
+    assert.equal(await page.getAttribute('#pf-pick', 'aria-pressed'), 'true', name + ': Point still shows pressed');
+    // a tap on empty canvas (30 % x 20 % of the viewport) cancels the pick
+    { const pt = [vp.width * 0.3, vp.height * 0.2];
+      assert.equal(await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), pt), null, name + ': 30 % x 20 % is empty canvas');
+      if (touch) await page.touchscreen.tap(pt[0], pt[1]); else await page.mouse.click(pt[0], pt[1]);
+      await page.waitForFunction(() => !window.__af.S.focusPick, null, { timeout: 5000 });
+      assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), false, name + ': a tap at 30 % x 20 % cancelled the pick');
+      await page.waitForTimeout(300); await tap('#pf-pick'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), true); }
     // an empty-canvas click or tap cancels the pick and leaves the focus alone
     const empty = await page.evaluate(() => { const v = window.__af.view; for (let y = 0.3; y < 0.75; y += 0.05) for (let x = 0.3; x < 0.75; x += 0.05) { const px = innerWidth * x, py = innerHeight * y; if (!v.pickAt(px, py)) return [px, py]; } return null; });
     assert.ok(empty, 'there is empty canvas to click');
@@ -212,6 +229,53 @@ for (const [name, vp, touch] of VIEWS) {
   const sh = await R(page, '#reply'); assert.ok(sh.vis && sh.b <= bar.t + 0.5 && sh.h > 44.5, `${name}: the sheet sits just above the bar and is taller than the line: ${JSON.stringify(sh)}`);
   await tap('#reply .txt'); await page.waitForTimeout(300);
   assert.equal(await page.getAttribute('#reply', 'data-sheet'), '', name + ': a second tap closes it'); assert.ok((await R(page, '#reply')).h <= 44.5, name + ': back to one line');
+  await ctx.close();
+}
+// ── (4c) a pick on the top of Base, the top of Lid and the side of Base; a draft in the box; a focus together with a reply
+for (const [name, vp, touch] of VIEWS) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  const tap = (sel) => (touch ? page.tap(sel) : page.click(sel));
+  const H = vp.height, W = vp.width;
+  await page.goto(base + '?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+  const pickOn = async (bn, view) => {
+    await page.evaluate((v) => { window.__af.S.focus = null; window.__af.view.setView(v); }, view); await page.waitForTimeout(500);
+    if (!(await page.evaluate(() => window.__af.S.focusPick))) { if (!(await R(page, '#pf-pick')).vis) await tap('#spark'); await page.waitForSelector('#promptbar.open'); await tap('#pf-pick'); }
+    const pr = await R(page, '#promptbar'); assert.ok(pr.t >= H * 0.82, `${name}: the prompt panel while picking starts below 82 %: ${JSON.stringify(pr)}`);
+    const at = await page.evaluate(([n, v]) => { const b = window.__af.S.result.bodies.find((x) => x.name === n), m = b.bbox.min.map((q, i) => (q + b.bbox.max[i]) / 2); return window.__af.view.toScreen(v === 'top' ? [m[0], m[1], b.bbox.max[2]] : [m[0], b.bbox.min[1], m[2]]); }, [bn, view]);
+    assert.ok(await page.evaluate((a) => !!window.__af.view.pickAt(a[0], a[1]), at), `${bn} ${view}: the view picks a body there`);
+    if (touch) await page.touchscreen.tap(at[0], at[1]); else await page.mouse.click(at[0], at[1]);
+    await page.waitForFunction(() => !!window.__af.S.focus && !window.__af.S.focusPick, null, { timeout: 10000 }); await page.waitForTimeout(500);
+    return at;
+  };
+  const checkRow = async (label, at) => {
+    const acts = await R(page, '#pf-acts'), chip = await R(page, '#pf-chip');
+    assert.ok(acts.vis && chip.vis, `${label}: the chip and the actions are visible`);
+    assert.ok(acts.t >= H * 0.75 && chip.t >= H * 0.75, `${label}: the chip and the action row start below 75 %: ${JSON.stringify({ acts, chip })}`);
+    assert.deepEqual(await grid5(page), {}, `${label}: the 5x5 grid over the central 50 % x 50 % is all canvas`);
+    if (at) assert.equal(await page.evaluate((a) => document.elementFromPoint(a[0], a[1]).tagName, at), 'CANVAS', `${label}: the picked point is the canvas`);
+    const bs = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => { const r = x.getBoundingClientRect(); return { l: r.left, r: r.right, h: r.height }; }));
+    assert.ok(bs.slice(0, 2).every((r) => r.l >= 0 && r.r <= W), `${label}: the first two actions are fully on screen: ${JSON.stringify(bs.slice(0, 2))}`);
+    if (touch) assert.ok(bs.every((r) => r.h >= 43.5), `${label}: actions are >= 44 px on touch`);
+    assert.equal(await page.$$eval('#pf-acts .pact', (b) => new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size), 1, `${label}: one row`);
+  };
+  for (const [bn, view] of [['Base', 'top'], ['Lid', 'top'], ['Base', 'front']]) { const at = await pickOn(bn, view); await checkRow(`${name} ${bn} ${view}`, at); }
+  // a draft left in the box: the folded bar stays one line (the box scrolls), the stack does not grow upward
+  await page.fill('#ask', 'make the walls thicker and add vents on the lid and a bigger usb opening please, and then check the fit');
+  await page.waitForTimeout(300);
+  const ak = await R(page, '#ask'); assert.ok(ak.h <= 45, `${name}: a draft is clamped to one line: ${JSON.stringify(ak)}`);
+  await checkRow(`${name} draft`, null);
+  await page.fill('#ask', ''); await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  // a focus held with a reply: the reply shares the action row, the stack stays below 75 %
+  await tap('#pf-acts .pact:has-text("thicker here")');
+  await page.waitForFunction(() => /Thickened/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); await page.waitForTimeout(600);
+  { const rp = await R(page, '#reply'), acts = await R(page, '#pf-acts'), bt = await R(page, '#bottom');
+    assert.ok(rp.vis && acts.vis, `${name}: the reply and the actions both show`);
+    assert.ok(bt.t >= H * 0.75 && rp.t >= H * 0.75 && acts.t >= H * 0.75, `${name}: reply + focus stack starts below 75 %: ${JSON.stringify({ bt, rp, acts })}`);
+    assert.ok(rp.r <= acts.l + 1 && Math.abs(rp.b - acts.b) <= 1, `${name}: the reply and the actions are one row: ${JSON.stringify({ rp, acts })}`);
+    assert.deepEqual(await grid5(page), {}, `${name}: reply + focus, the 5x5 grid is all canvas`);
+    await tap('#pf-acts .pact:has-text("add a rib here")'); await page.waitForTimeout(500); // an action past the reply is reachable by scrolling
+    await page.waitForFunction(() => /rib/i.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); }
   await ctx.close();
 }
 assert.deepEqual(errors, [], errors.join('\n'));

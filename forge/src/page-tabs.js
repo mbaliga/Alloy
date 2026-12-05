@@ -274,7 +274,18 @@ html body.focuspick #pfocus #pclose{order:2;flex:none;height:var(--hint-h);min-w
 /* a folded bar with a chip is tight: the chip row and the prompt row, no slack, so the action row above it stays below the middle of a phone's view */
 html body #barrow #promptbar.hasfocus:not(.open){padding-top:2px}
 html body #promptbar.hasfocus:not(.open) .pfocus{padding:0}
-@media(pointer:coarse){html body #bottom>#pf-acts{margin-bottom:-2px}}
+@media(pointer:coarse){html body #bottom>#pf-acts{margin-bottom:-6px}
+ html body #barrow #promptbar.hasfocus:not(.open){padding-bottom:2px}
+ html body #promptbar.hasfocus:not(.open) #pfocus{height:40px;min-height:0}
+ html body #promptbar.hasfocus:not(.open) #pf-clear{margin:-2px 0;align-self:center}} /* the chip row is 40 px, its close stays a 44 px target (it overlaps the prompt row by 2 px): the action row above ends up clear of the middle of a phone's view */
+/* a folded bar is ONE line, whatever draft is left in the box (it scrolls inside); only the open panel grows the box */
+html body #barrow #promptbar:not(.open) .ask-row #ask{height:var(--ctl)!important;max-height:var(--ctl)!important;overflow-y:auto;resize:none}
+/* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it), so the stack is the same height as with the actions alone and stays below 75 % of the view */
+html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"])){display:grid;grid-template-columns:fit-content(55%) minmax(0,1fr);column-gap:var(--gap);row-gap:var(--gap);align-items:end}
+html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>*{grid-column:1 / -1}
+html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1;grid-row:1;max-height:none;height:var(--hint-h);min-height:0;overflow:hidden}
+html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:2;grid-row:1}
+@media(pointer:coarse){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{margin-bottom:-6px}}
 /* a reply is ONE slim line above the bar (words, chips that scroll sideways, close); a tap on its words opens it as a bottom sheet over the model, only on demand */
 html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:translateX(-50%);width:min(640px,calc(100vw - 16px));bottom:calc(var(--vh,100vh) - var(--bot-top,0px) + 8px);max-height:min(40vh,420px);overflow:auto;z-index:40;display:flex;flex-direction:column}
 html body #bottom>#reply[data-slim="1"] .rc-det{flex:none;order:2;min-height:var(--hint-h)}
