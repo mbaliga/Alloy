@@ -101,6 +101,25 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await page.click('#pw-loops .pw-in'); await page.waitForSelector('#pw-loops', { state: 'hidden' });
   assert.equal(await popped(page, 'pt-loops'), 'false', T + ': pop in makes it a normal tab'); assert.equal(await page.evaluate(() => document.querySelector('#loopsurf').parentNode === document.body), true); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf')).display), 'none');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'pt-loops', T + ': focus returns to the tab');
+  // DRAG BACK IN: dragging a window's bar over its tab highlights the tab as a drop target; letting go there docks it; Escape cancels; elsewhere it just moves
+  { const grab = async () => { const b = await box(page, '#pw-analysis .pw-bar'); await page.mouse.move(b.x + 40, b.y + 18); await page.mouse.down(); return b; };
+    const tb = await box(page, '#t-an'), tx = tb.x + tb.w / 2, ty = tb.y + tb.h / 2, r0 = await box(page, '#pw-analysis');
+    await grab(); await page.mouse.move(700, 400, { steps: 4 }); assert.equal(await page.getAttribute('#t-an', 'data-drop'), null, T + ': no drop target away from the bar');
+    await page.mouse.move(tx, ty, { steps: 8 }); assert.equal(await page.getAttribute('#t-an', 'data-drop'), 'true', T + ': the matching tab highlights over the bar');
+    await page.keyboard.press('Escape'); await page.mouse.up(); assert.equal(await page.getAttribute('#t-an', 'data-drop'), null); assert.deepEqual(await out(page), ['analysis'], T + ': Escape cancels the drag');
+    { const r1 = await box(page, '#pw-analysis'); assert.ok(Math.abs(r1.x - r0.x) < 2 && Math.abs(r1.y - r0.y) < 2, T + ': Escape returns the window to where the drag began ' + JSON.stringify([r0, r1])); assert.equal(await popped(page, 't-an'), 'true'); }
+    // release elsewhere: moves only
+    await grab(); await page.mouse.move(600, 300, { steps: 5 }); await page.mouse.up(); assert.deepEqual(await out(page), ['analysis']); assert.equal(await popped(page, 't-an'), 'true');
+    // overlapping a second window, then dock the lower one by drag
+    await dragOut(page, 'loops', { x: 600, y: 330 }); await page.waitForSelector('#pw-loops:not([hidden])'); assert.deepEqual((await out(page)).sort(), ['analysis', 'loops']);
+    { const a = await box(page, '#pw-analysis'), l = await box(page, '#pw-loops'); assert.ok(a.x < l.r && l.x < a.r && a.y < l.b && l.y < a.b, T + ': the windows overlap'); }
+    { const b = await box(page, '#pw-analysis .pw-bar'), l = await box(page, '#pt-loops'); await page.evaluate(() => window.__af.popout.raise('analysis'));
+      const bb = await box(page, '#pw-analysis .pw-bar'); await page.mouse.move(bb.x + 40, bb.y + 18); await page.mouse.down(); await page.mouse.move(tx, ty, { steps: 8 }); await page.mouse.up(); void b; void l; }
+    assert.deepEqual(await out(page), ['loops'], T + ': dragging the Analysis window onto its tab docks it, over an overlapping window'); assert.equal(await popped(page, 't-an'), 'false'); assert.equal(await pageOf(page), 'design', T + ': the page is unchanged');
+    assert.equal(await page.evaluate(() => !!document.querySelector('#left #p-analyze')), true, T + ': the pane is back in its panel'); assert.equal(await page.$('.pw-docking'), null);
+    await page.click('#pw-loops .pw-in'); assert.deepEqual(await out(page), []);
+    // the selected tab can still not be dragged out; analysis out again for the rest
+    await dragOut(page, 'analysis', { x: 900, y: 400 }); await page.waitForSelector('#pw-analysis:not([hidden])'); assert.deepEqual(await out(page), ['analysis']); }
   // move and resize: dragging far outside stays clamped; size and place are remembered
   { const bar = await box(page, '#pw-analysis .pw-bar'), a0 = await box(page, '#pw-analysis');
     await page.mouse.move(bar.x + 40, bar.y + 18); await page.mouse.down(); await page.mouse.move(-300, -300, { steps: 6 }); await page.mouse.up();
@@ -171,7 +190,20 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   // one sheet at a time: popping Loops out brings Analysis back into the bar
   await touchDrag(page, 'loops', { x: 195, y: 420 }); await page.waitForSelector('#pw-loops:not([hidden])');
   assert.deepEqual(await out(page), ['loops'], 'phone: one sheet at a time'); assert.equal(await popped(page, 't-an'), 'false'); await noSide('loops sheet'); await shot(page, 'popout-phone-loops-sheet');
-  await page.tap('#pw-loops .pw-in'); assert.deepEqual(await out(page), []); assert.equal(await popped(page, 'pt-loops'), 'false');
+  // DRAG BACK IN (touch): the sheet bar drags down; a short drag springs back, 48 px or more docks it, as does dropping it on the page bar
+  { const cdp = await ctx.newCDPSession(page);
+    const fing = async (from, to, steps = 6) => { const pt = (x, y) => [{ x, y, id: 1 }]; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(from.x, from.y) }); for (let i = 1; i <= steps; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps) }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); };
+    const barPt = async () => { const b = await box(page, '#pw-loops .pw-title'); return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
+    let s0 = await box(page, '#pw-loops'), c = await barPt(); await fing(c, { x: c.x, y: c.y + 20 });
+    assert.deepEqual(await out(page), ['loops'], 'phone: a 20 px drag does not dock'); { const s1 = await box(page, '#pw-loops'); assert.ok(Math.abs(s1.y - s0.y) < 2, 'phone: the sheet springs back ' + JSON.stringify([s0, s1])); }
+    await fing(c, { x: c.x, y: c.y - 80 }); assert.deepEqual(await out(page), ['loops'], 'phone: dragging up does nothing');
+    await fing(c, { x: c.x, y: c.y + 70 }); assert.deepEqual(await out(page), [], 'phone: dragging down 70 px docks the sheet'); assert.equal(await popped(page, 'pt-loops'), 'false'); assert.equal(await page.$eval('#pw-loops', (e) => e.hidden), true);
+    // onto the page bar
+    await touchDrag(page, 'loops', { x: 195, y: 420 }); await page.waitForSelector('#pw-loops:not([hidden])'); c = await barPt(); const tb = await box(page, '#pt-loops');
+    await fing(c, { x: tb.x + tb.w / 2, y: tb.y + tb.h / 2 }, 8); assert.deepEqual(await out(page), [], 'phone: dropping the sheet on the page bar docks it'); assert.equal(await popped(page, 'pt-loops'), 'false');
+    // the Model sheet drags down too, with the viewport inside it
+    await touchDrag(page, 'loops', { x: 195, y: 420 }); await page.waitForSelector('#pw-loops:not([hidden])'); }
+  await page.waitForTimeout(300); await page.tap('#pw-loops .pw-in'); assert.deepEqual(await out(page), []); assert.equal(await popped(page, 'pt-loops'), 'false');
   // the Model tab as a sheet over Loops: the viewport is in the sheet
   await page.tap('#pt-loops'); await page.waitForSelector('#pw-design:not([hidden])'); await page.waitForTimeout(300);
   { const w = await box(page, '#pw-design .pw-body'), v = await box(page, '#vp'); assert.ok(inside(v, w, 2.5) && v.h > 100, 'phone: the viewport is in the Model sheet ' + JSON.stringify({ v, w })); assert.ok(await page.evaluate(() => document.querySelector('#pw-design').classList.contains('sheet'))); }

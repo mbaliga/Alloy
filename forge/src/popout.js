@@ -67,7 +67,10 @@ export const POPOUT_CSS = `
 .pw.min .pw-body,.pw.min .pw-foot,.pw.min .pw-grip{display:none}
 .pw.min{height:auto!important}
 .pw.sheet{left:var(--edge,10px)!important;right:var(--edge,10px)!important;top:auto!important;width:auto!important;bottom:calc(var(--tabs-h,0px) + var(--gap,6px));z-index:10;border-radius:var(--bar-r,18px)}
-.pw.sheet .pw-bar{cursor:default}.pw.sheet .pw-grip{display:none}
+.pw.sheet .pw-bar{cursor:grab}.pw.sheet .pw-grip{display:none}
+/* a window dragged over the page bar: its tab is the drop target */
+.pgtabs button[data-drop=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 22%,transparent);box-shadow:inset 0 0 0 2px var(--acc)}
+body.pw-docking #ptabs{outline:1px dashed color-mix(in srgb,var(--acc) 50%,transparent);outline-offset:3px;border-radius:var(--bar-r,20px)}
 body.light .pw{--pw-bg:rgba(250,252,253,.96)}
 /* the page bar: a popped tab keeps its place, with a ring and a dot (the window is the tab, popped out) */
 .pgtabs button[data-popped=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 55%,transparent)}
@@ -110,10 +113,33 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     const w = { page, el, title, extra, foot, bar, body, grip, min, pin, custom: null };
     // drag by the title bar, resize by the grip, or from the keyboard
     let d = null;
-    bar.addEventListener('pointerdown', (e) => { raise(page); if (sheet() || e.target.closest('button,select')) return; d = { x: e.clientX, y: e.clientY, r: { ...st.rect[page] }, kind: 'move' }; try { bar.setPointerCapture(e.pointerId); } catch (_) { /* the drag still follows the pointer over the bar */ } });
-    grip.addEventListener('pointerdown', (e) => { raise(page); if (sheet()) return; e.stopPropagation(); d = { x: e.clientX, y: e.clientY, r: { ...st.rect[page] }, kind: 'size' }; try { grip.setPointerCapture(e.pointerId); } catch (_) { /* as above */ } });
-    const mv = (e) => { if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; st.rect[page] = { ...st.rect[page], ...(d.kind === 'move' ? { x: d.r.x + dx, y: d.r.y + dy } : { w: d.r.w + dx, h: d.r.h + dy }) }; place(page); };
-    const up = () => { if (d) { d = null; save(); } };
+    // Dragging the bar over the page tab strip makes the matching tab a drop target; letting go there docks the window (pop in). Phone: the sheet follows the finger downward;
+    // 48 px down or over the strip docks it. Escape during a drag puts everything back.
+    const strip = () => $('#ptabs'), tabEl = () => $('#' + tabId(page));
+    const overStrip = (e) => { const s = strip(); if (!s) return false; const r = s.getBoundingClientRect(); return e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6; };
+    const mark = (on) => { const t = tabEl(); if (t) { if (on) t.setAttribute('data-drop', 'true'); else t.removeAttribute('data-drop'); } document.body.classList.toggle('pw-docking', !!on); };
+    const endDrag = () => { d = null; mark(false); document.removeEventListener('keydown', esc, true); el.style.transform = ''; };
+    const esc = (e) => { if (e.key !== 'Escape' || !d) return; e.stopPropagation(); e.preventDefault(); if (d.kind === 'move') st.rect[page] = d.r; try { bar.releasePointerCapture(d.id); } catch (_) { /* gone */ } endDrag(); place(page); save(); };
+    bar.addEventListener('pointerdown', (e) => {
+      raise(page); if (e.target.closest('button,select') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      d = { x: e.clientX, y: e.clientY, r: { ...st.rect[page] }, kind: sheet() ? 'sheet' : 'move', id: e.pointerId, over: false, dy: 0 }; document.addEventListener('keydown', esc, true);
+      try { bar.setPointerCapture(e.pointerId); } catch (_) { /* the drag still follows the pointer over the bar */ }
+    });
+    grip.addEventListener('pointerdown', (e) => { raise(page); if (sheet()) return; e.stopPropagation(); d = { x: e.clientX, y: e.clientY, r: { ...st.rect[page] }, kind: 'size', id: e.pointerId }; try { grip.setPointerCapture(e.pointerId); } catch (_) { /* as above */ } });
+    const mv = (e) => {
+      if (!d || e.pointerId !== d.id) return; const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (d.kind === 'sheet') { d.dy = Math.max(0, dy); el.style.transform = d.dy ? `translateY(${d.dy}px)` : ''; d.over = overStrip(e); mark(d.over || d.dy >= 48); if (page === 'design') seat(); return; }
+      st.rect[page] = { ...st.rect[page], ...(d.kind === 'move' ? { x: d.r.x + dx, y: d.r.y + dy } : { w: d.r.w + dx, h: d.r.h + dy }) }; place(page);
+      if (d.kind === 'move') { d.over = overStrip(e); mark(d.over); }
+    };
+    const up = (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      const dock = d.kind === 'sheet' ? (overStrip(e) || d.dy >= 48) : d.kind === 'move' && overStrip(e), cancelled = e.type === 'pointercancel';
+      if (cancelled && d.kind === 'move') st.rect[page] = d.r;
+      endDrag();
+      if (dock && !cancelled) { popIn(page); const t = tabEl(); if (t) t.focus({ preventScroll: true }); return; }
+      place(page); save();
+    };
     for (const t of [bar, grip]) { t.addEventListener('pointermove', mv); t.addEventListener('pointerup', up); t.addEventListener('pointercancel', up); }
     el.addEventListener('pointerdown', () => raise(page), true);
     bar.addEventListener('keydown', (e) => {
