@@ -7,7 +7,7 @@ import { validateFlag } from './risk.js';
 
 export const VALIDITY = ['estimate', 'validated', 'experimental'];
 export const FIELD_KINDS = ['surface', 'voxel', 'vector'];
-export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 * 1024 * 1024, flags: 200, series: 16, seriesPoints: 256, modes: 24, blocks: 16 };
+export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 * 1024 * 1024, flags: 200, series: 16, seriesPoints: 256, modes: 24, blocks: 16, pulses: 8, marks: 24 };
 
 export const VALIDITY_TEXT = {
   validated: 'Validated: agrees with reference cases within the stated tolerance (analysis-validation/).',
@@ -57,6 +57,9 @@ export function validateResult(r, meshes = {}) {
     if (!Array.isArray(r.series) || r.series.length > LIMITS.series) bad(`series must be an array of at most ${LIMITS.series} curves`);
     for (const c of r.series) {
       if (!c || typeof c.name !== 'string' || typeof c.x !== 'string' || typeof c.y !== 'string') bad('a series needs name, x and y labels');
+      // optional drawing hints: `scale` 'loglog' | 'logx' (default 'logx': the preload curve) and `marks` [{ x, label }] (the natural frequencies on a shock response spectrum)
+      if (c.scale !== undefined && !['logx', 'loglog', 'linear'].includes(c.scale)) bad(`series "${c.name}": scale must be logx, loglog or linear`);
+      if (c.marks !== undefined && !(Array.isArray(c.marks) && c.marks.length <= LIMITS.marks && c.marks.every((m) => m && Number.isFinite(m.x) && typeof m.label === 'string' && m.label.length <= 40))) bad(`series "${c.name}": marks must be at most ${LIMITS.marks} of { x, label }`);
       if (!(Array.isArray(c.xs) && Array.isArray(c.ys) && c.xs.length === c.ys.length && c.xs.length >= 2 && c.xs.length <= LIMITS.seriesPoints && [...c.xs, ...c.ys].every(Number.isFinite))) bad(`series "${c.name}": xs and ys must be equal-length arrays of 2 to ${LIMITS.seriesPoints} finite numbers`);
     }
   }
@@ -65,6 +68,11 @@ export function validateResult(r, meshes = {}) {
   if (r.modes !== undefined) {
     if (!Array.isArray(r.modes) || r.modes.length > LIMITS.modes) bad(`modes must be an array of at most ${LIMITS.modes} entries`);
     for (const m of r.modes) if (!m || !Number.isInteger(m.index) || !Number.isFinite(m.frequency_hz) || !m.eff_mass || ![m.eff_mass.x, m.eff_mass.y, m.eff_mass.z].every(Number.isFinite)) bad('a mode needs index, frequency_hz and eff_mass { x, y, z }');
+  }
+  // pulses (A6d): one row per shock pulse for the table of the pane: { id, label, shape, peak_g, pulse_ms, axis, stress_mpa, safety_factor, daf, ... }; free-form numbers and strings, capped
+  if (r.pulses !== undefined) {
+    if (!Array.isArray(r.pulses) || r.pulses.length > LIMITS.pulses) bad(`pulses must be an array of at most ${LIMITS.pulses} entries`);
+    for (const p of r.pulses) if (!p || typeof p.id !== 'string' || !p.id || typeof p.label !== 'string' || !(p.peak_g >= 0) || !(p.pulse_ms > 0)) bad('a pulse needs id, label, peak_g and pulse_ms');
   }
   if (r.blocks !== undefined) {
     if (!Array.isArray(r.blocks) || r.blocks.length > LIMITS.blocks) bad(`blocks must be an array of at most ${LIMITS.blocks} load blocks`);
@@ -106,7 +114,7 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
     id, version, inputsHash: hash,
     summary: Array.isArray(r.summary) ? r.summary : [], fields: Array.isArray(r.fields) ? r.fields : [],
     warnings: [...warnings, ...(Array.isArray(r.warnings) ? r.warnings : [])],
-    ...(Array.isArray(r.flags) ? { flags: r.flags } : {}), ...(Array.isArray(r.series) ? { series: r.series } : {}), ...(Array.isArray(r.modes) ? { modes: r.modes } : {}), ...(Array.isArray(r.blocks) ? { blocks: r.blocks } : {}),
+    ...(Array.isArray(r.flags) ? { flags: r.flags } : {}), ...(Array.isArray(r.series) ? { series: r.series } : {}), ...(Array.isArray(r.modes) ? { modes: r.modes } : {}), ...(Array.isArray(r.blocks) ? { blocks: r.blocks } : {}), ...(Array.isArray(r.pulses) ? { pulses: r.pulses } : {}),
     ...(typeof r.invalid === 'string' && r.invalid ? { invalid: r.invalid.slice(0, 400) } : {}), // the numbers must not be read as an answer (no heat, a grid that cannot see the vents): shown first, checks do not pass on it
     ...(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings) ? { fix: { label: r.fix.label.slice(0, 60), settings: r.fix.settings, ...(Number.isFinite(r.fix.seconds) ? { seconds: r.fix.seconds } : {}) } } : {}), // one tap that makes an invalid result valid: settings to apply to this analysis, then run again
     ...(Array.isArray(r.na) ? { na: r.na.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // ids of checks that do not apply to this run (a passive case has no forced-flow criteria)

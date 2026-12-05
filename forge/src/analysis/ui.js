@@ -289,6 +289,7 @@ export function mountAnalyze(env) {
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const mb = modesBlock(r); if (mb) wrap.append(mb);
+    const sb = shockBlock(r); if (sb) wrap.append(sb);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
     for (const w of [...new Set(r.warnings)]) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     wrap.append(nums);
@@ -323,6 +324,34 @@ export function mountAnalyze(env) {
         h('span', { class: 'tag' }, `${(100 * mx).toFixed(0)} % of mass along ${ax}${m.part ? ` · ${m.part} on its cradle` : ''}`)));
     }
     return wrap;
+  }
+
+  // The pulse table and the shock response spectra of Shock (A6d): one row per pulse (peak stress, safety factor, amplification against quasi-static), one curve per pulse with the natural frequencies marked.
+  function shockBlock(r) {
+    const ps = r.pulses || [], cs = (r.series || []).filter((c) => c.scale); if (!ps.length && !cs.length) return null;
+    const wrap = h('div', { class: 'ashock', id: 'shock-pane' });
+    const [ib, it] = tip('Each row is one shock pulse applied to the natural modes of the design (A6c) and summed mode by mode: peak stress, the safety factor against the material strength, and the amplification against the same pulse applied slowly (1 means the design rides it rigidly; larger means a mode is excited). The curve is the shock response spectrum: how hard a single-mode part of that frequency is driven by the pulse; the numbered ticks are the natural modes of this design. Pulse shapes, lengths, damping and drop pulses are placeholders until you measure them.');
+    wrap.append(h('div', { class: 'sub' }, 'Shock pulses', ib), it);
+    for (const p of ps) {
+      wrap.append(h('div', { class: 'row crow', 'data-pulse': p.id, 'data-stress': String(p.stress_mpa), 'data-sf': p.safety_factor == null ? '' : String(p.safety_factor), 'data-daf': String(p.daf) },
+        h('span', { class: 'ico' }, p.placeholder ? '△' : '·'), h('span', { class: 'nm', title: p.source }, p.label),
+        h('span', { class: 'tag' }, `${p.axis} · ${+p.stress_mpa.toPrecision(3)} MPa · ${p.safety_factor == null ? 'no strength' : 'SF ' + +p.safety_factor.toPrecision(3)} · amplification ${+p.daf.toPrecision(3)}${p.placeholder ? ' · placeholder' : ''}`)));
+      for (const q of (p.parts || [])) wrap.append(h('div', { class: 'row crow sub2', 'data-pulse-part': `${p.id}:${q.name}` }, h('span', { class: 'ico' }, '·'), h('span', { class: 'nm' }, q.name), h('span', { class: 'tag' }, `${Math.round(q.accel_g)} g${q.limit_g ? ' of ' + q.limit_g + ' g' : ''}`)));
+    }
+    for (const c of cs) wrap.append(srsChart(c));
+    return wrap;
+  }
+  function srsChart(c) {
+    // log frequency axis (and log response when scale is loglog); the marks are vertical ticks with their mode number
+    const W = 260, H = 84, lg = (v) => Math.log10(Math.max(v, 1e-9)), X = c.xs.map(lg), x0 = X[0], x1 = X[X.length - 1], loglog = c.scale === 'loglog';
+    const Y = c.ys.map((v) => (loglog ? lg(v) : v)), y0 = loglog ? Math.min(...Y) : 0, y1 = Math.max(...Y, y0 + 1e-9);
+    const px = (x) => ((x - x0) / Math.max(x1 - x0, 1e-9)) * W, py = (y) => H - ((y - y0) / Math.max(y1 - y0, 1e-9)) * H;
+    const pts = X.map((x, i) => `${px(x).toFixed(1)},${py(Y[i]).toFixed(1)}`).join(' ');
+    const ticks = (c.marks || []).map((m) => `<line x1="${px(lg(m.x)).toFixed(1)}" x2="${px(lg(m.x)).toFixed(1)}" y1="0" y2="${H}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 2"/><text x="${(px(lg(m.x)) + 2).toFixed(1)}" y="9" font-size="8" fill="currentColor">${m.label}</text>`).join('');
+    const d = h('div', { class: 'rseries', 'data-series': c.name });
+    d.append(h('div', { class: 'hint' }, `${c.name}. Peak ${+Math.max(...c.ys).toPrecision(3)} (${c.y}) between ${+c.xs[0].toPrecision(3)} and ${+c.xs[c.xs.length - 1].toPrecision(3)} Hz; log frequency axis, numbered ticks are the natural modes.`));
+    const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = `<svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" role="img" aria-label="${String(c.name).replace(/"/g, '')}"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${pts}"/>${ticks}</svg>`; d.append(s);
+    return d;
   }
 
   function checksBlock(d) {

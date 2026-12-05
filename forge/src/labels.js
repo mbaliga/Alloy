@@ -22,6 +22,7 @@ const METRICS = {
   peak_on_boundary: 'Peak on the surface', total_mass: 'Total mass', carried_mass_g: 'Mass carried', total_volume: 'Total volume', solid_volume: 'Solid volume', max_density: 'Highest density',
   solver_residual: 'Solver residual', solver_iterations: 'Solver steps', solve_seconds: 'Solve time', dofs: 'Unknowns solved', voxel_size: 'Grid cell size', voxel_budget: 'Grid cell budget',
   active_voxels: 'Grid cells used', thread_engagement_mm: 'Screw thread engagement', material_assumed: 'Material (assumed)', material_data: 'Material data', duty_profile: 'Duty cycle', joints: 'Joints',
+  modes_found: 'Modes found', q_factor: 'Damping (Q, assumed)', pulses_evaluated: 'Pulses evaluated', dynamic_amplification_recoil: 'Dynamic amplification, recoil', dynamic_amplification_drop: 'Dynamic amplification, drop', shock_recoil_over_a3_static: 'Shock stress over the Structural stress',
   plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
 };
 /** "max_component_temp" -> "Hottest part". Unknown ids are humanised, never printed raw. */

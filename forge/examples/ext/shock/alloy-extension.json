@@ -1,0 +1,195 @@
+{
+  "id": "xyz.mdhv.shock",
+  "name": "Shock (recoil and drop)",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "PolyForm-Noncommercial-1.0.0",
+  "description": "Shock response spectrum of the recoil and drop pulses applied to the natural modes of the design (mode superposition, SRSS or NRL): peak stress and safety factor per pulse, the dynamic amplification over the quasi-static constant-g stress, and the peak acceleration at each part against its rating. Estimates only; the pulses, Q and the drop surfaces are stated assumptions.",
+  "main": "main.js",
+  "permissions": [
+    "doc.read",
+    "geometry.read",
+    "storage",
+    "agent.tools",
+    "compute.gpu"
+  ],
+  "contributes": {
+    "analyses": [
+      {
+        "id": "shock",
+        "label": "Shock (recoil and drop)",
+        "validity": "estimate",
+        "flags": true,
+        "upstream": [
+          "xyz.mdhv.structural/structural"
+        ],
+        "description": "Needs a fixed mount, part masses, a duty profile with a recoil pulse and a drop. Finds the modes, applies the pulses by mode superposition: peak stress, safety factor, amplification over the quasi-static stress, acceleration at each part. Run Strength (recoil preset) first to compare. Pulses, Q and drop surfaces are placeholders.",
+        "fields": [
+          "shock_stress"
+        ],
+        "settings": [
+          {
+            "key": "quality",
+            "label": "Resolution",
+            "kind": "enum",
+            "opts": [
+              "draft",
+              "normal",
+              "fine"
+            ],
+            "def": "normal",
+            "tip": "Sets the voxel size so the grid has about this many solid voxels (the same budgets as Structural: draft 150 000, normal 600 000, fine 1 500 000 on a laptop GPU; 40 000, 120 000 and 250 000 on a phone or without WebGPU). A thin wall needs several voxels through it for its frequency to be right; the voxel size is shown in the result."
+          },
+          {
+            "key": "backend",
+            "label": "Compute",
+            "kind": "enum",
+            "opts": [
+              "auto",
+              "gpu",
+              "cpu"
+            ],
+            "def": "auto",
+            "tip": "Auto uses WebGPU for the stiffness products when the browser offers it and the grid is big enough to benefit; the CPU solver is the fallback and uses smaller grids. Both give the same frequencies to about 1e-3 (the GPU works in single precision)."
+          },
+          {
+            "key": "modes",
+            "label": "Modes",
+            "kind": "num",
+            "def": 8,
+            "min": 1,
+            "max": 12,
+            "tip": "How many of the lowest modes take part in the superposition. The result reports the share of the mass they hold along the pulse axis; below 80 % a data-gap flag says the stress is probably low. More modes cost more time."
+          },
+          {
+            "key": "q_factor",
+            "label": "Q (amplification)",
+            "kind": "num",
+            "def": 10,
+            "min": 1,
+            "max": 200,
+            "tip": "The amplification at resonance, 1 / (2 x damping ratio). 10 is a stated assumption for printed plastic parts, not a measurement: the random response scales with its square root. Measure it on your part (a tap or sine-sweep test) and then set Q source to measured."
+          },
+          {
+            "key": "q_source",
+            "label": "Q source",
+            "kind": "enum",
+            "opts": [
+              "assumed",
+              "measured"
+            ],
+            "def": "assumed",
+            "tip": "Assumed keeps the confidence of every flag at low and says so; measured lets it rise (still an estimate)."
+          },
+          {
+            "key": "axis",
+            "label": "Pulse axis",
+            "kind": "enum",
+            "opts": [
+              "worst",
+              "x",
+              "y",
+              "z"
+            ],
+            "def": "worst",
+            "tip": "The direction the pulse acts in, one axis at a time (the direction of the recoil or of the landing is not known to the model). Worst takes the axis with the highest peak stress and says which; the acceleration at each part is the worst of the three axes."
+          },
+          {
+            "key": "combine",
+            "label": "Mode combination",
+            "kind": "enum",
+            "opts": [
+              "srss",
+              "nrl"
+            ],
+            "def": "srss",
+            "tip": "How the modal peaks are added: SRSS is the root of the sum of squares (modes assumed independent); NRL takes the largest mode plus the SRSS of the rest (more conservative). The exact time-history sum at the critical node is shown next to it, and the larger of the two sets the safety factor."
+          },
+          {
+            "key": "daf_limit",
+            "label": "Amplification limit",
+            "kind": "num",
+            "def": 1.5,
+            "min": 1.05,
+            "max": 10,
+            "tip": "The dynamic amplification factor (shock stress over the quasi-static stress of the same modes) above which a flag is raised; it is flagged from 1.2 on a limit of 1.5. A half-sine pulse cannot amplify by much more than 1.7, so 1.5 is near resonance. A placeholder threshold of this tool, not a standard."
+          }
+        ]
+      }
+    ],
+    "agentTools": [
+      {
+        "id": "set-shock",
+        "label": "Shock settings",
+        "description": "Set the Shock settings in the project: quality (draft|normal|fine), backend (auto|gpu|cpu), modes (1 to 12), q_factor, q_source (assumed|measured), axis (worst|x|y|z), combine (srss|nrl), daf_limit, voxelizer, h_mm, smooth_voxels. Only keys given change. Does not run it.",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "quality": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "normal",
+                "fine"
+              ]
+            },
+            "backend": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "gpu",
+                "cpu"
+              ]
+            },
+            "modes": {
+              "type": "number"
+            },
+            "q_factor": {
+              "type": "number"
+            },
+            "q_source": {
+              "type": "string",
+              "enum": [
+                "assumed",
+                "measured"
+              ]
+            },
+            "axis": {
+              "type": "string",
+              "enum": [
+                "worst",
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "combine": {
+              "type": "string",
+              "enum": [
+                "srss",
+                "nrl"
+              ]
+            },
+            "daf_limit": {
+              "type": "number"
+            },
+            "voxelizer": {
+              "type": "string",
+              "enum": [
+                "conservative",
+                "centre"
+              ]
+            },
+            "h_mm": {
+              "type": "number"
+            },
+            "smooth_voxels": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

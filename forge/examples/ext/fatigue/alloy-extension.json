@@ -21,9 +21,10 @@
         "upstream": [
           "xyz.mdhv.structural/structural",
           "xyz.mdhv.thermal-3d/thermal-3d",
-          "xyz.mdhv.modal/modal"
+          "xyz.mdhv.modal/modal",
+          "xyz.mdhv.shock/shock"
         ],
-        "description": "Run Strength first with the recoil preset (and Heat 3D for temperature), set the duty profile and materials, then run this. It scales the Structural stress to the duty recoil g, adds the thermal-cycling stress at joints on a rail, and sums the damage. Without a Structural result only thermal cycling is evaluated. Run Modes and vibration first to add its 1, 2 and 3 sigma blocks.",
+        "description": "Run Strength first with the recoil preset (and Heat 3D for temperature), set the duty profile and materials, then run this. It scales the Structural stress to the duty recoil g, adds thermal-cycling stress at joints on a rail, and sums the damage. Run Modes and vibration first to add its sigma blocks, Shock first to apply the pulse's amplification.",
         "fields": [
           "fatigue_life_years"
         ],

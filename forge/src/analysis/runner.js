@@ -34,7 +34,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     for (const id of item.upstream || []) {
       const [uext, uid] = id.split('/'), hit = find(P, uext, uid);
       if (!hit) continue;
-      const { hash } = await prepare(P, build, uext, uid, { noUpstream: true });
+      const { hash } = await prepare(P, build, uext, uid); // with its own upstream results, so the hash is the one the result was cached under (A6d: Shock builds on Structural, Fatigue on Shock)
       const res = await cache.get(hash);
       if (!res) continue;
       const probes = [];
