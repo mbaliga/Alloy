@@ -33,3 +33,24 @@ test('Step 3 waits for "ports open"; step 2 names the Replace project confirmati
   assert.ok(main.includes(', ports open') && /wait for the "ports open" text/.test(doc));
   assert.doesNotMatch(doc, /VOXEL <size> MM|= <n> CELLS/);
 });
+
+test('claims re-checked against two driven passes (desktop and phone) on the generated file', () => {
+  const kr = rd('./src/keep-region-ui.js');
+  // step 4: the chip boxes the stand-off feature wherever it sits; the old "end carrying the clamp" wording is gone
+  assert.ok(kr.includes('export function clampBox') && /presetKeepBox[\s\S]{0,400}clampBox\(/.test(kr), 'the chip uses clampBox');
+  assert.match(doc, /boxes the clamp-like feature[\s\S]*wherever it sits/);
+  assert.doesNotMatch(doc, /picks the end of the part carrying the clamp-like feature/);
+  // step 0 has no throwaway prompt; step 2 says the confirmation needs a real edit
+  assert.doesNotMatch(doc, /throwaway prompt/);
+  assert.match(doc, /it takes a real edit; Settings changes do not count/);
+  // step 7: no sampled-failure claim, the verdict is stated for the generated file only
+  assert.doesNotMatch(doc, /sampled rows about the USB connector fail/);
+  assert.match(doc, /reads "1 failing": the outer-surface row/);
+  assert.match(doc, /\\"incomplete: 2 not run yet\\"|"incomplete: 2 not run yet"/);
+  // the "Assuming 1.0 W: change" line is conditional on Board heat being blank
+  assert.match(doc, /shows only while Board heat \(step 3\) is blank/);
+  // the left card is not claimed to be one fixed size; the reply drops the file extension
+  assert.doesNotMatch(doc, /one fixed size/);
+  assert.match(doc, /Read <file name without its extension>/);
+  assert.ok(main.includes('`Read ${') || /Read \$\{/.test(main + rd('./src/pcb-ui.js')), 'the reply wording exists in the sources');
+});
