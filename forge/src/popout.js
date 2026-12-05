@@ -198,7 +198,9 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     if (adapters.design && adapters.design.leave) adapters.design.leave();
     dispatchEvent(new Event('resize')); // the Model page works out its own insets again
     // a layout pass after leaving can leave an empty style="" behind; the viewport is given back with no inline style at all, as it was
-    if (vpStyle == null) { const clean = () => { if (!seated && vp.getAttribute('style') === '') vp.removeAttribute('style'); }; clean(); requestAnimationFrame(() => { clean(); requestAnimationFrame(clean); }); }
+    if (vpStyle == null) { const clean = () => { if (!seated && vp.getAttribute('style') === '') vp.removeAttribute('style'); }; clean(); requestAnimationFrame(() => { clean(); requestAnimationFrame(clean); });
+      // other code (the resize pass above, view insets) may write then clear a style property later; whenever that leaves style="" behind, drop it, for as long as the viewport is not seated and for a short grace period
+      if (typeof MutationObserver === 'function') { const mo = new MutationObserver(() => { if (seated) mo.disconnect(); else clean(); }); mo.observe(vp, { attributes: true, attributeFilter: ['style'] }); setTimeout(() => mo.disconnect(), 1500); } }
   }
 
   // ---- pop out / in
