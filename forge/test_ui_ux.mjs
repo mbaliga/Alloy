@@ -186,7 +186,7 @@ for (const [name, vp] of VPS.filter((v) => v[2])) {
   await page.tap('#reply .rc-det'); assert.equal(await page.isVisible('#reply .rc-body'), true, 'details open');
   assert.ok((await page.innerText('#reply .rc-body')).includes('~ one') && /Cell pattern, wall 1\.2 mm/.test(await page.innerText('#reply .rc-body')) && /no AI model was used/.test(await page.innerText('#reply .rc-body')));
   assert.equal(await page.isVisible('#reply [data-an=airflow]'), true, 'the other next steps are in the details');
-  const dh = await page.evaluate(() => document.querySelector('#reply').getBoundingClientRect().height); assert.ok(dh <= 844 * 0.22 + 1, 'even open the card stays within 22%: ' + dh);
+  const dh = await page.evaluate(() => document.querySelector('#reply').getBoundingClientRect().height); assert.ok(dh <= 844 * 0.4 + 1, 'open on demand the reply is a bottom sheet of at most 40% (it was a 22% inline card; the resting card is now one slim line): ' + dh); // changed on purpose: details open as a bottom sheet, src/reply-card.js
   await page.tap('#reply .rc-x'); assert.equal(await page.isVisible('#reply'), false, 'the card can be dismissed');
   await page.evaluate(() => { const l = document.createElement('div'); l.className = 'log'; const s = document.createElement('div'); s.className = 'nextstrip'; s.innerHTML = '<span class="tag">next</span><button class="chip" data-an="thermal">heat</button><button class="chip" data-an="airflow">airflow</button>'; l.append(s); window.__af.replyCard.show('Enclosure designed.', l); });
   await page.tap('#reply [data-act=point]');

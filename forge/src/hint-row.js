@@ -20,7 +20,7 @@ export function mountHintRow({ $, nokey, ms = HINT_MS }) {
   const away = (e) => { if (passive() && !box.contains(e.target) && !(e.target.closest && e.target.closest('#nokey'))) collapse(); };
   document.addEventListener('pointerdown', away, true);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Tab' && e.key !== 'Shift') away(e); }, true);
-  box.addEventListener('click', (e) => { if (passive() && e.target.closest('.txt')) { box.dataset.passive = ''; clearTimeout(timer); sync(); } }, true);
+  box.addEventListener('click', (e) => { if (passive() && e.target.closest('.txt')) { box.dataset.passive = ''; box.dataset.slim = '1'; clearTimeout(timer); sync(); } }, true);
   sync();
   return { sync, collapse };
 }

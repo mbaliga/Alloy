@@ -32,6 +32,15 @@ const centre = (page) => page.evaluate(() => {
   }
   return out;
 });
+/** The 5x5 grid over the central 50 % x 50 % (25 %..75 % on both axes): ids of everything that is not the canvas. Desktop's docked left panel is allowed left of x = 25 %, which the grid never samples. */
+const grid5 = (page) => page.evaluate(() => {
+  const W = innerWidth, H = innerHeight, out = {};
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+    const e = document.elementFromPoint(W * (0.25 + 0.5 * i / 4), H * (0.25 + 0.5 * j / 4)); if (!e || e.tagName === 'CANVAS') continue;
+    const k = (e.closest('[id]') || e).id || e.tagName; out[k] = (out[k] || 0) + 1;
+  }
+  return out;
+});
 const DOCKED = new Set(['left', 'inspsec', 'p-layers', 'p-params', 'p-check', 'p-analyze', 'insp']); // the docked side panels of a desktop window (they are not floating cards); a phone has none open
 const CARDS = ['#nokey', '#reply', '#selbar', '#pf-acts', '#promptbar', '#dock', '#botstrip'];
 const cardsOutOfCentre = async (page, label) => {
@@ -61,6 +70,8 @@ for (const [name, vp, touch] of VIEWS) {
   assert.deepEqual(floating, [], `${name}: first load, only the canvas (and the docked side panels) in the middle: ${JSON.stringify(c)}`);
   if (name === 'phone') assert.deepEqual(c, {}, 'phone: the middle is the canvas and nothing else');
   await cardsOutOfCentre(page, name + ' first load');
+  assert.deepEqual(await grid5(page), {}, name + ': first load, the 5x5 grid over the central 50 % x 50 % is all canvas');
+  { const { H } = await page.evaluate(() => ({ H: innerHeight })); for (const q of ['#reply', '#nokey']) { const r = await R(page, q); if (r.vis) { assert.ok(r.t >= H * 0.75, `${name}: ${q} starts below 75 % of the height: ${JSON.stringify(r)}`); assert.ok(r.h <= 44.5, `${q} is one slim line`); } } }
   const nk = await R(page, '#nokey'), rp = await R(page, '#reply'), bar = await R(page, '#barrow');
   assert.ok(nk.vis && rp.vis, 'the no-key note and the hint are on the first screen');
   assert.ok(await page.evaluate(() => !!document.querySelector('#reply #nokey')), 'the no-key note is a chip inside the hint row, not a second card');
@@ -113,6 +124,24 @@ for (const [name, vp, touch] of VIEWS) {
   // ── (4) point at a part: the pick folds the panel; the actions are one row above the bar
   await tap('#pf-pick'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), true);
   assert.equal((await R(page, '#nokey')).vis, false, 'the no-key note is hidden while a pick is in progress');
+  { // while picking, the panel is the slim hint line only, docked just above the bar; the middle is all canvas
+    const H = vp.height, pr = await R(page, '#promptbar'), pfr = await R(page, '#pfocus'), hint = await R(page, '#pf-hint'), cancel = await R(page, '#pclose');
+    for (const [q, r] of [['#promptbar', pr], ['#pfocus', pfr]]) assert.ok(r.t >= H * 0.82, `${name}: ${q} stays below 82 % of the height while picking: ${JSON.stringify(r)}`);
+    assert.ok(pr.h <= 48 && hint.vis && cancel.vis, `${name}: the panel is one slim line (hint + cancel): ${JSON.stringify({ pr, hint, cancel })}`);
+    assert.equal((await R(page, '#ask')).vis, false, 'no prompt box while picking'); assert.equal((await R(page, '#pf-sel')).vis, false, 'no Selected button while picking');
+    assert.ok((await R(page, '#pf-pick')).vis && (await R(page, '#pf-pick')).w <= 48, 'Point stays as a pressed icon (tap again to cancel) beside the close button');
+    assert.deepEqual(await grid5(page), {}, `${name}: picking, the 5x5 grid over the central 50 % x 50 % is all canvas`);
+    // an empty-canvas click or tap cancels the pick and leaves the focus alone
+    const empty = await page.evaluate(() => { const v = window.__af.view; for (let y = 0.3; y < 0.75; y += 0.05) for (let x = 0.3; x < 0.75; x += 0.05) { const px = innerWidth * x, py = innerHeight * y; if (!v.pickAt(px, py)) return [px, py]; } return null; });
+    assert.ok(empty, 'there is empty canvas to click');
+    const prev = await page.evaluate(() => window.__af.S.focus);
+    if (touch) await page.touchscreen.tap(empty[0], empty[1]); else await page.mouse.click(empty[0], empty[1]);
+    await page.waitForFunction(() => !window.__af.S.focusPick, null, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.body.classList.contains('focuspick')), false, 'body.focuspick is off');
+    assert.equal((await R(page, '#pf-hint')).vis, false, '#pf-hint is hidden'); assert.equal(await page.getAttribute('#pf-pick', 'aria-pressed'), 'false');
+    assert.deepEqual(await page.evaluate(() => window.__af.S.focus), prev, 'the previous focus is unchanged');
+    await page.waitForTimeout(300); await tap('#pf-pick'); assert.equal(await page.evaluate(() => window.__af.S.focusPick), true);
+  }
   const at = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Base'); const m = b.bbox.min.map((v, i) => (v + b.bbox.max[i]) / 2); return window.__af.view.toScreen([m[0], m[1] - 20, b.bbox.max[2]]); });
   const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at); assert.ok(hit && hit.body, 'the view picks a body at that spot');
   if (touch) await page.touchscreen.tap(at[0], at[1]); else await page.mouse.click(at[0], at[1]);
@@ -131,6 +160,7 @@ for (const [name, vp, touch] of VIEWS) {
   if (touch) { const pa = await page.$$eval('#pf-acts .pact', (b) => b.map((x) => x.getBoundingClientRect().height)); assert.ok(pa.every((h) => h >= 43.5), 'actions are 44 px on touch'); }
   const top = await page.evaluate((a) => { const e = document.elementFromPoint(a[0], a[1]); return e && e.tagName; }, at);
   assert.equal(top, 'CANVAS', `${name}: the picked point is still the canvas (got ${top})`);
+  assert.deepEqual(await grid5(page), {}, `${name}: after a pick, the 5x5 grid over the central 50 % x 50 % is all canvas`);
   await shot('picked');
   // clearing the chip hides the row
   await tap('#pf-clear');
@@ -143,13 +173,18 @@ for (const [name, vp, touch] of VIEWS) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
   page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
   await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(800);
-  await page.evaluate(() => document.querySelector('#tmplm [data-tmpl="pcb-enclosure"]').click());
-  await page.waitForSelector('dialog.confirm[open]'); await page.click('dialog.confirm [data-act=confirm]');
+  if (touch) { // a phone reaches Templates by touch: the header "..." first, then Template, then the item
+    await page.tap('#hmore'); await page.waitForSelector('#hsec.open #tmpl', { state: 'visible' }); await page.tap('#tmpl');
+    await page.waitForSelector('#tmplm:not([hidden]) [data-tmpl="pcb-enclosure"]', { state: 'visible' }); await page.tap('#tmplm [data-tmpl="pcb-enclosure"]');
+  } else await page.evaluate(() => document.querySelector('#tmplm [data-tmpl="pcb-enclosure"]').click());
+  await page.waitForSelector('dialog.confirm[open]'); await (touch ? page.tap('dialog.confirm [data-act=confirm]') : page.click('dialog.confirm [data-act=confirm]'));
   await page.waitForFunction(() => /PCB enclosure template/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); await page.waitForTimeout(600);
   const c = await centre(page);
   assert.deepEqual(Object.keys(c).filter((k) => !DOCKED.has(k)), [], `${name}: after the template only the canvas (and docked panels) in the middle: ${JSON.stringify(c)}`);
   if (name === 'phone') assert.deepEqual(c, {}, 'phone: after the template the middle is the canvas');
   await cardsOutOfCentre(page, name + ' template');
+  assert.deepEqual(await grid5(page), {}, name + ': after the template, the 5x5 grid over the central 50 % x 50 % is all canvas');
+  for (const q of ['#reply', '#nokey']) { const r = await R(page, q); if (r.vis) assert.ok(r.t >= vp.height * 0.75 && r.h <= 44.5, `${name}: ${q} below 75 % and one slim line: ${JSON.stringify(r)}`); }
   const rp = await R(page, '#reply'), bar = await R(page, '#barrow'); assert.ok(rp.vis && rp.h <= 44 && rp.b <= bar.t, name + ': one slim row above the bar: ' + JSON.stringify(rp));
   const cards = await page.evaluate(() => ['#nokey', '#reply'].filter((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none'; }).map((q) => q + (document.querySelector(q).parentElement.id || document.querySelector(q).parentElement.className)));
   assert.ok(cards.length <= 2 && !(await page.evaluate(() => { const a = document.querySelector('#nokey').getBoundingClientRect(), b = document.querySelector('#reply').getBoundingClientRect(); return !document.querySelector('#reply #nokey') && a.width > 0 && b.width > 0; })), name + ': never two stacked cards: ' + cards);
@@ -158,6 +193,25 @@ for (const [name, vp, touch] of VIEWS) {
   assert.equal((await R(page, '#reply')).vis, false, name + ': the hint collapsed after an interaction: ' + await page.evaluate(() => document.querySelector('#reply').dataset.passive + '/' + document.querySelector('#reply').textContent.slice(0, 80)));
   const nk = await R(page, '#nokey'); assert.ok(nk.vis && nk.h <= 44 && nk.b <= (await R(page, '#barrow')).t, name + ': the no-key note is the one slim row: ' + JSON.stringify(nk));
   await cardsOutOfCentre(page, name + ' collapsed');
+  await ctx.close();
+}
+// ── (4b) a reply longer than one line is the slim line; a tap on its words opens a bottom sheet over the model, only on demand
+for (const [name, vp, touch] of VIEWS) {
+  const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  const tap = (sel) => (touch ? page.tap(sel) : page.click(sel));
+  await page.goto(base + '?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1000);
+  await page.fill('#ask', 'make the walls 3 mm thick'); await tap('#send');
+  await page.waitForFunction(() => { const r = document.querySelector('#reply'); return !r.hidden && /\S/.test(r.textContent) && !/^(Thinking|Reading)/.test(r.textContent.trim()); }, null, { timeout: 30000 }); await page.waitForTimeout(500);
+  await page.evaluate(() => document.activeElement && document.activeElement.blur()); await page.fill('#ask', ''); await page.evaluate(() => document.activeElement && document.activeElement.blur()); await page.waitForTimeout(400); // a sentence left in the box would grow the bar
+  const rp = await R(page, '#reply'), bar = await R(page, '#barrow');
+  assert.ok(rp.vis && rp.h <= 44.5 && rp.b <= bar.t + 0.5 && rp.t >= vp.height * 0.75, `${name}: a reply is one slim line below 75 %: ${JSON.stringify({ rp, bar })}`);
+  assert.deepEqual(await grid5(page), {}, `${name}: with a reply showing, the 5x5 grid is all canvas`);
+  await tap('#reply .txt'); await page.waitForTimeout(300);
+  assert.equal(await page.getAttribute('#reply', 'data-sheet'), '1', name + ': a tap on the words opens the sheet');
+  const sh = await R(page, '#reply'); assert.ok(sh.vis && sh.b <= bar.t + 0.5 && sh.h > 44.5, `${name}: the sheet sits just above the bar and is taller than the line: ${JSON.stringify(sh)}`);
+  await tap('#reply .txt'); await page.waitForTimeout(300);
+  assert.equal(await page.getAttribute('#reply', 'data-sheet'), '', name + ': a second tap closes it'); assert.ok((await R(page, '#reply')).h <= 44.5, name + ': back to one line');
   await ctx.close();
 }
 assert.deepEqual(errors, [], errors.join('\n'));
