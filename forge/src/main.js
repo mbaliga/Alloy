@@ -1160,6 +1160,7 @@ function startPick() { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#
 async function sendPrompt() {
   const inp = $('#ask'); const prompt = inp.value.trim();
   if (!prompt) return;
+  if (matchMedia('(max-width:899px)').matches && $('#left').classList.contains('show') && pageOf(S.pane) === 'design') showSheet('none'); // a phone: sending steps the sheet aside
   if (S.busy) { say('Still working on your last request. Your text is kept: send it again in a moment.'); return; } // never a silent nothing
   if (isUndoText(prompt)) { inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); if (!S.undo.length) say('Nothing to undo yet: no change has been made in this session.'); else { undo(); say('Undid the last change.'); } return; }
   // a part or body selected since the focus was last set is what "this" means: adopt it (a stale selection that was already used or cleared is not brought back)

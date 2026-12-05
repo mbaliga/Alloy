@@ -131,7 +131,7 @@ export function mountChrome(env) {
 
   // ── prompt: disabled until there is text; Enter sends, Shift+Enter a new line
   const ask = $('#ask'), send = $('#send'), bar = $('#promptbar'), spark = $('#spark');
-  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') ? 240 : 110) + 'px'; };
+  const sync = () => { send.disabled = !ask.value.trim(); ask.style.height = 'auto'; ask.style.height = Math.min(ask.scrollHeight, bar.classList.contains('open') && !bar.classList.contains('idle') ? 240 : 110) + 'px'; };
   ask.addEventListener('input', sync);
   ask.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ask.value.trim()) env.send(); }
@@ -144,6 +144,14 @@ export function mountChrome(env) {
     if (on) { env.askFocus && env.askFocus.onOpen(); ask.focus(); } else env.askFocus && env.askFocus.onClose();
     sync();
   };
+  // a phone: an open panel is tall only while the person types. Left alone (nothing focused for a moment) it folds to one line below 75 % of the view; the draft stays
+  { let idleT = 0; const phone = matchMedia('(max-width:899px)');
+    const wake = () => { clearTimeout(idleT); if (bar.classList.contains('idle')) bar.classList.remove('idle'); };
+    const rest = () => { clearTimeout(idleT); idleT = setTimeout(() => { if (phone.matches && bar.classList.contains('open') && !bar.contains(document.activeElement) && !bar.matches(':active') && ask.value.trim()) { bar.classList.add('idle'); sync(); } }, 300); };
+    bar.addEventListener('focusin', () => { const was = bar.classList.contains('idle'); wake(); if (was) sync(); });
+    bar.addEventListener('focusout', rest); bar.addEventListener('pointerdown', () => clearTimeout(idleT), true);
+    new MutationObserver(() => { if (!bar.classList.contains('open')) wake(); }).observe(bar, { attributes: true, attributeFilter: ['class'] });
+    ask.addEventListener('input', wake); }
   spark.onclick = () => { setOpen(!bar.classList.contains('open')); blip(740); };
   $('#pclose').onclick = () => { setOpen(false); blip(400); };
   env.foldAsk = () => { if (bar.classList.contains('open')) setOpen(false); };

@@ -77,6 +77,18 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   // drag the selected tab: nothing happens (only unselected tabs come out)
   { const b = await box(page, '#pt-design'); await page.mouse.move(b.x + 20, b.y + 20); await page.mouse.down(); await page.mouse.move(b.x + 20, b.y - 200, { steps: 6 }); await page.mouse.up(); assert.deepEqual(await out(page), [], T + ': the selected tab does not pop out'); }
 
+  // Escape (and a lost window) during a tab drag-out cancels it: nothing pops out, the ghost goes, the tab is normal
+  for (const p of ['loops', 'analysis']) {
+    for (const how of ['escape', 'blur']) {
+      const b = await box(page, '#' + TAB[p]); await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2); await page.mouse.down();
+      await page.mouse.move(b.x + b.w / 2 + 6, b.y + b.h / 2 - 30, { steps: 3 }); assert.ok(await page.$('.pt-ghost'), T + ': ghost for ' + p);
+      await page.mouse.move(800, 300, { steps: 6 });
+      if (how === 'escape') await page.keyboard.press('Escape'); else await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      assert.equal(await page.$('.pt-ghost'), null, T + ': ' + how + ' removes the ghost'); assert.equal(await page.evaluate(() => document.body.classList.contains('pt-dragging')), false);
+      await page.mouse.move(820, 310, { steps: 3 }); assert.equal(await page.$('.pt-ghost'), null, T + ': the ghost does not come back'); await page.mouse.up();
+      assert.deepEqual(await out(page), [], T + ': ' + how + ' on ' + p + ' pops nothing out'); assert.equal(await popped(page, TAB[p]), 'false'); assert.equal(await pageOf(page), 'design');
+    }
+  }
   // ANALYSIS dragged out: a window with the analysis pane inside, the tab popped, the page unchanged
   await dragOut(page, 'analysis', { x: 900, y: 300 });
   await page.waitForSelector('#pw-analysis:not([hidden])'); assert.deepEqual(await out(page), ['analysis']);

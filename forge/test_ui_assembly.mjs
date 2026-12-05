@@ -211,6 +211,16 @@ for (const r of lay.rows) { assert.ok(r.h >= 40 && r.selH >= 40, 'tap targets â‰
 for (const hgt of lay.chips) assert.ok(hgt >= 40, 'control chips â‰¥ 40 px');
 await page.tap('#p-layers .asmrow[data-part="3"] .nm');
 assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap lights the solid on a phone');
+// the Layers sheet that opened by itself never blocks the prompt: import, type, send, without touching the sheet
+{
+  await page.close(); page = await open(phone);
+  await importAsm(page); await page.waitForSelector('#left.show');
+  const probe = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { rect: [r.left, r.top, r.right, r.bottom].map(Math.round), hit: e ? (e.id || e.className || e.tagName) + ' in ' + (e.closest('#left') ? 'left' : '-') : null, ok: !!(e && (e === document.querySelector(s) || document.querySelector(s).contains(e))) }; }, sel);
+  for (const sel of ['#ask', '#send']) assert.ok((await probe(sel)).ok, sel + ' is not covered by the sheet that opened after the import: ' + JSON.stringify(await probe(sel)));
+  await page.tap('#ask'); await page.fill('#ask', 'make the walls 2 mm');
+  await page.tap('#send'); // not intercepted: the sheet was never touched
+  await page.waitForFunction(() => !document.querySelector('#left.show') && document.querySelector('#ask').value === '', null, { timeout: 10000 });
+}
 if (shots) await page.screenshot({ path: path.join(shots, 'assembly-phone.png') });
 await page.close();
 

@@ -161,6 +161,7 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header .hgrp.hl{flex:1 1 0}
  html body header #topbar{flex:none}
  html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
+ html body:not([data-page=analysis]):not([data-page=loops]) #left.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
 }
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
@@ -278,6 +279,11 @@ html body #promptbar.hasfocus:not(.open) .pfocus{padding:0}
  html body #barrow #promptbar.hasfocus:not(.open){padding-bottom:2px}
  html body #promptbar.hasfocus:not(.open) #pfocus{height:40px;min-height:0}
  html body #promptbar.hasfocus:not(.open) #pf-clear{margin:-2px 0;align-self:center}} /* the chip row is 40 px, its close stays a 44 px target (it overlaps the prompt row by 2 px): the action row above ends up clear of the middle of a phone's view */
+/* a phone: an open panel left alone with a draft folds to one line (the draft scrolls inside); it grows again when the box is focused */
+@media(max-width:899px){
+ html body:not(.focuspick) #barrow #promptbar.open.idle>:not(.ask-row){display:none!important}
+ html body:not(.focuspick) #barrow #promptbar.open.idle .ask-row #ask{height:var(--ctl)!important;max-height:var(--ctl)!important;min-height:var(--ctl);padding:0 12px;line-height:var(--ctl);overflow-y:auto;resize:none}
+}
 /* a folded bar is ONE line, whatever draft is left in the box (it scrolls inside); only the open panel grows the box */
 html body #barrow #promptbar:not(.open) .ask-row #ask{height:var(--ctl)!important;max-height:var(--ctl)!important;overflow-y:auto;resize:none}
 /* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it), so the stack is the same height as with the actions alone and stays below 75 % of the view */
@@ -363,13 +369,15 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
   // drag an unselected tab up out of the bar: a ghost follows the pointer, and letting go outside the bar pops it out where it was dropped (a sheet on a phone)
   if (pop) {
     let st = null, ghost = null, swallow = false;
+    const drop = () => { if (ghost) ghost.remove(); ghost = null; document.body.classList.remove('pt-dragging'); };
+    const abort = () => { if (st) { st.dead = true; drop(); } }; // Escape, a lost window: the drag is over, nothing pops out
     const clear = () => { if (ghost) ghost.remove(); ghost = null; st = null; document.body.classList.remove('pt-dragging'); };
     strip.addEventListener('pointerdown', (e) => {
       const t = e.target.closest && e.target.closest('[role=tab]'); if (!t || (e.pointerType === 'mouse' && e.button !== 0) || t.getAttribute('aria-selected') === 'true') return;
       st = { t, id: e.pointerId, x: e.clientX, y: e.clientY };
     });
     strip.addEventListener('pointermove', (e) => {
-      if (!st || e.pointerId !== st.id) return;
+      if (!st || st.dead || e.pointerId !== st.id) return;
       if (!ghost) {
         if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 10) return;
         ghost = document.createElement('div'); ghost.className = 'pt-ghost'; ghost.setAttribute('aria-hidden', 'true'); ghost.textContent = NM[st.t.dataset.page]; document.body.append(ghost); document.body.classList.add('pt-dragging');
@@ -379,10 +387,11 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
     });
     const end = (e, cancel) => {
       if (!st || e.pointerId !== st.id) return;
-      const was = ghost, page = st.t.dataset.page, bar = $('#botstrip').getBoundingClientRect(), out = !cancel && e.clientY < bar.top - 8;
+      const was = ghost || (st.dead ? st : null), page = st.t.dataset.page, bar = $('#botstrip').getBoundingClientRect(), out = !cancel && !st.dead && e.clientY < bar.top - 8;
       clear();
       if (was) { swallow = true; setTimeout(() => { swallow = false; }, 0); if (out && pop.popOut(page, { at: { x: e.clientX, y: e.clientY } })) { const w = pop.win(page); if (w) w.bar.focus({ preventScroll: true }); } }
     };
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st && ghost) { abort(); e.stopPropagation(); } }, true); window.addEventListener('blur', abort);
     strip.addEventListener('pointerup', (e) => end(e, false)); strip.addEventListener('pointercancel', (e) => end(e, true));
     strip.addEventListener('click', (e) => { if (swallow) { e.stopPropagation(); e.preventDefault(); } }, true); // the click that ends a drag is not a selection
     // keyboard: Shift+Enter, the context-menu key or Shift+F10 pops an unselected tab out (and a popped one back in); a mouse right-click does the same

@@ -201,6 +201,17 @@ test('clearance: 0.2 mm and 0 mm are kept (the cap is sized from wall + clearanc
   }
 });
 
+test('the feature agrees with the reply: a push-fit cap says push-fit, with screws it says plug-screws', () => {
+  for (const level of [1, 2]) {
+    const r = design(starterProject('a1'), { compact: level }), a = r.project;
+    assert.equal(enc(a).spec.cap.screwPositions.length, 0); assert.equal(enc(a).cap, 'push-fit', 'level ' + level + ': no screw bosses are built, so the feature is not plug-screws');
+    assert.ok(r.log.some((l) => /push fit, no screw bosses/.test(l)), 'the reply says push fit');
+    const b = design(a, { compact: level, screws: true }).project; assert.equal(enc(b).cap, 'plug-screws'); assert.equal(enc(b).spec.cap.screwPositions.length, 2);
+    assert.equal(design(b, { compact: level, screws: false }).project.features.find((f) => f.type === 'enclosure').cap, 'push-fit' , 'back to no screws');
+  }
+  const n = design(starterProject('a1'), {}).project; assert.equal(enc(n).cap, 'plug-screws'); assert.equal(design(starterProject('a1'), { compact: 1, cap: 'none' }).project.features.find((f) => f.type === 'enclosure').cap, 'none');
+});
+
 test('screws: asked for at a compact level the floor under the board grows to hold the pilots, and it passes', async () => {
   const a = design(starterProject('a1'), { compact: 2 }).project, b = design(starterProject('a1'), { compact: 2, screws: true }).project;
   assert.equal(enc(a).spec.cap.screwPositions.length, 0); assert.equal(enc(b).spec.cap.screwPositions.length, 2);
