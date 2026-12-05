@@ -278,6 +278,23 @@ for (const [name, vp, touch] of VIEWS) {
     await page.waitForFunction(() => /rib/i.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); }
   await ctx.close();
 }
+// ── (5) phone: an open prompt panel with a draft is tall only while the person types; blurred, it is one line below 75 %
+{
+  const vp = { width: 390, height: 844 }, ctx = await browser.newContext({ viewport: vp, hasTouch: true, isMobile: true }); const page = await ctx.newPage();
+  page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
+  await page.goto(base + '?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1000);
+  await page.tap('#spark'); await page.waitForTimeout(300);
+  await page.fill('#ask', 'make the walls thicker\nand add a rib\nand round the corners\nand a lid'); await page.waitForTimeout(300);
+  assert.ok(await page.evaluate(() => document.querySelector('#promptbar').classList.contains('open')), 'the panel is open');
+  const typing = await R(page, '#promptbar'); assert.ok(typing.h > 60, 'typing: the open panel is tall: ' + JSON.stringify(typing));
+  await page.evaluate(() => document.activeElement && document.activeElement.blur()); await page.waitForTimeout(400);
+  const idle = await R(page, '#promptbar');
+  assert.ok(await page.evaluate(() => document.querySelector('#promptbar').classList.contains('open')), 'the panel stays open and the draft stays');
+  assert.equal(await page.inputValue('#ask').then((v) => v.split('\n').length), 4, 'the draft is kept');
+  assert.ok(idle.t >= vp.height * 0.75 && idle.h <= 60, 'not typing: one line below 75 %: ' + JSON.stringify(idle));
+  await page.tap('#ask'); await page.waitForTimeout(300); assert.ok((await R(page, '#promptbar')).h > 60, 'focusing it again grows the panel');
+  await ctx.close();
+}
 assert.deepEqual(errors, [], errors.join('\n'));
 await browser.close(); srv.close();
 console.log('ok test_ui_prompt');
