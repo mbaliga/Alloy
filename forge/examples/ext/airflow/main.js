@@ -1019,7 +1019,7 @@ function listedVentArea(input) {
   const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
   return ventAccount(d && d.vents).designed_mm2; // the one function Heat uses too (analysis/shared/vent-account.js)
 }
-/** Lattice updates per second per cell count: measured on the CPU (natural convection carries the temperature lattice too); the GPU figure is an assumption, not measured here. */
+/** Lattice updates per second per cell count: measured once on the CPU (natural convection carries the temperature lattice too); the GPU figure is an assumption, not measured here. */
 const LBM_RATE = { cpuNatural: 3.9e6, cpuForced: 8e6, gpu: 2e8 };
 const lbmSteps = (settings, nMax, natural, free) => Math.round(settings.flow_throughs * nMax / (0.04 * (natural ? 0.5 : free ? 1 : 0.7)));
 /**
@@ -1052,18 +1052,6 @@ function autoPlan(input, settings, { natural, gpu, device }) {
  * closed by the wall layers, so the vent openings are taken from a probe voxelisation at half the narrowest vent and opened in the coarse grid by AREA
  * (the same total opening area, to within a voxel). Fewer flow-throughs are run and the average starts earlier; the result says it is coarse and gives the voxel.
  */
-/**
- * A short measured calibration of the CPU solver on THIS machine (a periodic 24^3 box, best of three timed bursts, about 0.15 s): lattice updates per second.
- * The planner takes the lower of this (with a margin for the cache advantage of a small box) and the assumed rate, so a slow machine gets a coarser voxel that still settles in the limit.
- */
-function measureCpuRate(natural) {
-  const n = 24, N = n * n * n, flags = new Uint8Array(N).fill(LBM_FLUID);
-  const spec = { dims: [n, n, n], flags, nu: 0.02, cs: 0.1, periodic: [true, true, true], u0: [0.02, 0, 0] };
-  if (natural) spec.thermal = { alpha: new Float32Array(N).fill(0.03), q: new Float32Array(N), T0: 0, Tref: 0, Tamb: 0, gbeta: 1e-4, up: [0, 0, 1] };
-  const S = createLbm(spec); lbmAdvance(S, 2); let best = 0;
-  for (let r = 0; r < 3; r++) { const t = performance.now(); lbmAdvance(S, 8); const dt = (performance.now() - t) / 1000; if (dt > 0) best = Math.max(best, N * 8 / dt); }
-  return best * 0.75;
-}
 const FAST_FLOW_THROUGHS = 6, FAST_SHARE = 0.6, FAST_MAX_COARSEN = 1.25;
 function fastPlan(input, settings, { natural, gpu, device, rate: measured }) {
   const bb = bboxOfBodies(input.bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]), maxDim = Math.max(...size), vi = ventInfo(input), free = settings.freeSpeed > 0;
@@ -1138,7 +1126,6 @@ function buildDomain(input, settings, ctx) {
   if (!vm) throw new Error('could not fit the model into the lattice limit');
   const { grid, mat } = vm, [nx, ny, nz] = grid.dims, N = grid.total, flags = new Uint8Array(N);
   const opened = settings.openVents ? openVentsFromProbe({ grid, mat, bb, meshes, nBodies: bodies.length, hProbe: settings.openVentsH }) : null;
-  if (opened && opened.fineArea_mm2 > 0) warnings.push(`Wall openings opened by area: ${opened.components} opening${opened.components === 1 ? '' : 's'} of ${opened.fineArea_mm2.toFixed(0)} mm² in total in the model became ${opened.cells} voxel columns of ${opened.coarseArea_mm2.toFixed(0)} mm² at ${grid.h.toFixed(2)} mm.`);
   let solid = 0, fluid = 0;
   for (let c = 0; c < N; c++) { if (mat[c] !== 0 && mat[c] !== CAVITY) { flags[c] = LBM_SOLID; solid++; } else fluid++; }
   // body box in cell indices: the wall layer sits at floor(lo) .. ceil(hi) - 1
@@ -1357,8 +1344,12 @@ function ventsBalanced(D, M, sc) {
   const vs = findVents(D, { ux: M.ux, uy: M.uy, uz: M.uz }, sc), a = vs.reduce((t, v) => t + v.in_m3s, 0), b = vs.reduce((t, v) => t + v.out_m3s, 0);
   return !(a + b > 0) || Math.abs(a - b) / (0.5 * (a + b)) <= MASS_BALANCE_TOL;
 }
-async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan }) {
-  const t0 = Date.now(), N = D.N, fluidIdx = [];
+// The run stops by a work budget, not by the clock: max_seconds is converted to lattice-cell updates at the ASSUMED rate of the backend (LBM_RATE, or rate_override), and the
+// steps done are converted back at the same rate. The same input therefore stops on the same step with the same flags on any machine and any load. The wall clock only guards a
+// machine that is many times slower than assumed (WALL_GUARD x the limit), and says so.
+const WALL_GUARD = 3;
+async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan, work }) {
+  const t0 = Date.now(), N = D.N, fluidIdx = [], workBase = work.done;
   for (let c = 0; c < N; c++) if ((D.flags[c] & 7) === LBM_FLUID) fluidIdx.push(c);
   const nf = fluidIdx.length, stride = Math.max(1, Math.floor(nf / 200000));
   const keOf = (M) => { let e = 0, n = 0, mx = 0; for (let q = 0; q < nf; q += stride) { const c = fluidIdx[q], m = M.ux[c] * M.ux[c] + M.uy[c] * M.uy[c] + M.uz[c] * M.uz[c]; e += m; n++; if (m > mx) mx = m; if (!(m < 1)) return { ke: NaN, umax: Math.sqrt(mx) }; } return { ke: e / n, umax: Math.sqrt(mx) }; };
@@ -1369,7 +1360,7 @@ async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan }) {
     if (ctx.signal && ctx.signal.aborted) throw new Error('cancelled');
     let k = Math.min(chunk, checkEvery - (steps % checkEvery) || checkEvery); await dev.step(k); steps += k;
     if (dev.kind === 'cpu') await yieldNow();
-    const secs = (Date.now() - t0) / 1000; ctx.progress(Math.min(0.97, 0.12 + 0.82 * Math.max(Math.min(1, steps / plan.steps), secs / settings.max_seconds)));
+    work.done = workBase + steps * N; const secs = work.done / work.rate, wallOut = (Date.now() - t0) / 1000 > WALL_GUARD * settings.max_seconds + 20; ctx.progress(Math.min(0.97, 0.12 + 0.82 * Math.max(Math.min(1, steps / plan.steps), secs / settings.max_seconds)));
     if (steps % checkEvery !== 0) continue;
     M = await dev.macro(); const { ke, umax } = keOf(M); umaxSeen = Math.max(umaxSeen, umax);
     if (!Number.isFinite(ke) || umax > 0.5) throw Object.assign(new Error(`the flow became unstable at step ${steps} (lattice speed ${Number.isFinite(umax) ? umax.toFixed(2) : 'NaN'}): use a finer resolution, a lower speed or a larger smagorinsky constant`), { unstable: true });
@@ -1391,12 +1382,12 @@ async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan }) {
       if (avgN >= avgNeeded) { // enough samples: the AVERAGED flow must also balance (in = out within 10 %) or the window keeps filling until the time limit
         const avg = { ux: new Float32Array(N), uy: new Float32Array(N), uz: new Float32Array(N) }; for (let c = 0; c < N; c++) { avg.ux[c] = sums.ux[c] / avgN; avg.uy[c] = sums.uy[c] / avgN; avg.uz[c] = sums.uz[c] / avgN; }
         const bal = ventsBalanced(D, avg, sc);
-        if (bal || secs > settings.max_seconds) { converged = steady >= 2 && bal; if (!converged && (timeAvg || !bal)) capped = true; break; }
+        if (bal || secs > settings.max_seconds || wallOut) { converged = steady >= 2 && bal; if (!converged && (timeAvg || !bal)) capped = true; break; }
       }
     }
-    if (secs > settings.max_seconds) { capped = true; break; }
+    if (secs > settings.max_seconds || wallOut) { capped = true; break; }
   }
-  if (!converged && !capped && (Date.now() - t0) / 1000 > settings.max_seconds) capped = true; // out of time whichever line ended the loop
+  if (!converged && !capped && work.done / work.rate > settings.max_seconds) capped = true; // out of budget whichever line ended the loop
   if (!sums) { M = M || await dev.macro(); sums = { ux: Float64Array.from(M.ux), uy: Float64Array.from(M.uy), uz: Float64Array.from(M.uz), rho: Float64Array.from(M.rho), T: th ? Float64Array.from(th.T) : null }; avgN = 1; }
   const mean = { ux: new Float32Array(N), uy: new Float32Array(N), uz: new Float32Array(N), rho: new Float32Array(N), T: th ? new Float32Array(N) : null };
   for (let c = 0; c < N; c++) { mean.ux[c] = sums.ux[c] / avgN; mean.uy[c] = sums.uy[c] / avgN; mean.uz[c] = sums.uz[c] / avgN; mean.rho[c] = sums.rho[c] / avgN; if (th) mean.T[c] = sums.T[c] / avgN; }
@@ -1431,7 +1422,7 @@ async function runAirflow(input, ctx) {
   if (natural && settings.backend === 'gpu') warnings.push('Natural convection runs on the CPU only (the thermal lattice is not on the GPU); the CPU solver is used.');
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
   if (settings.quality === 'auto' && settings.detail === 'fast') {
-    let rate = settings.rate_override > 0 ? settings.rate_override : 0; if (!gpu && !(rate > 0)) { try { rate = measureCpuRate(natural); } catch (_) { rate = 0; } }
+    const rate = settings.rate_override > 0 ? settings.rate_override : 0; // never measured: the plan and the stop must not depend on the machine's speed this second
     const pl = fastPlan(input, settings, { natural, gpu: !!gpu, device, rate });
     settings.quality = pl.quality; settings.flow_throughs = pl.flow_throughs; if (!(settings.h_mm > 0)) settings.h_mm = pl.h; if (!(settings.margin_mm > 0)) settings.margin_mm = +pl.margin.toFixed(2);
     settings.openVents = pl.openVents; settings.openVentsH = pl.hNeed; settings.fast = { rate: pl.rate, assumed: pl.assumed, coarse: !pl.resolved, predicted_s: pl.secs, hNeed: pl.hNeed, minWidth: pl.minWidth };
@@ -1442,6 +1433,7 @@ async function runAirflow(input, ctx) {
     settings.quality = pl.quality; if (pl.h > 0 && !(settings.h_mm > 0)) settings.h_mm = pl.h; if (pl.margin > 0 && !(settings.margin_mm > 0)) settings.margin_mm = +pl.margin.toFixed(2);
     warnings.push(pl.note);
   } else if (natural && settings.quality === 'fine') { settings.max_seconds = Math.max(settings.max_seconds, 240); warnings.push('Fine resolution: the time limit is raised to at least 4 minutes so the run can settle.'); }
+  const work = { done: 0, get rate() { return settings.rate_override > 0 ? settings.rate_override : gpu ? LBM_RATE.gpu : natural ? LBM_RATE.cpuNatural : LBM_RATE.cpuForced; } }; // the work budget's clock (see drive)
   // everything that depends on the lattice, so it can be redone for the CPU when the GPU cannot take the grid
   const prepare = (backendKind, settings = settingsAll) => {
     const D = buildDomain(input, settings, { backendKind, device }), hM = D.h * 1e-3, g = G_STD, up = FACE_VEC[cond.ambient.gravity].map((v) => -v), w = [...D.warnings];
@@ -1488,7 +1480,7 @@ async function runAirflow(input, ctx) {
     }
     if (!gpu) { sim = createLbm({ ...P.spec, thermal: P.thSpec ? { ...P.thSpec } : undefined }); th = sim.thermal; dev = cpuDevice(sim); }
     ctx.progress(0.12);
-    try { run = await drive({ D: P.D, sim, dev, sc: P.sc, air, fans: P.fans, th, settings: { ...settings, max_seconds: Math.max(5, settings.max_seconds - (Date.now() - t0) / 1000) }, ctx, plan: P.plan }); dev.destroy(); break; }
+    try { run = await drive({ D: P.D, sim, dev, sc: P.sc, air, fans: P.fans, th, settings: { ...settings, max_seconds: Math.max(5, settings.max_seconds - work.done / work.rate) }, ctx, plan: P.plan, work }); dev.destroy(); break; }
     catch (e) { dev.destroy(); if (!e.unstable || attempt >= taus.length) throw e; warnings.push(`The flow became unstable with a relaxation time floor of ${tau}; the run was repeated with ${taus[attempt]} (a higher viscosity: the simulated Reynolds number is lower). The repeat shares the time limit, so the total stays within it.`); }
   }
   warnings.push(...P.w);
@@ -1537,7 +1529,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   add('voxel_size', h, 'mm'); add('lattice_cells', N, ''); add('lattice_budget', D.budget, ''); add('steps', run.steps, ''); add('converged', settled ? 1 : 0, '');
   add('solve_seconds', +run.seconds.toFixed(2), 's');
   const fastInfo = settings.fast || null, coarse = !!(fastInfo && fastInfo.coarse);
-  if (fastInfo) { add('coarse', coarse ? 1 : 0, ''); if (D.opened && D.opened.components) { add('vent_area_design', D.opened.fineArea_mm2, 'mm2'); add('vent_area_grid', D.opened.coarseArea_mm2, 'mm2'); } }
+  if (fastInfo) { add('coarse', coarse ? 1 : 0, ''); if (D.opened && D.opened.components) { add('vent_count_design', D.opened.components, ''); add('vent_area_design', D.opened.fineArea_mm2, 'mm2'); add('vent_area_grid', D.opened.coarseArea_mm2, 'mm2'); } }
   const fields = [];
   const gridInfo = { origin: grid.origin, h, dims: D.dims, active: N, budget: D.budget };
   fields.push({ name: 'speed', unit: 'm/s', kind: 'voxel', data: speed, grid: gridInfo }, { name: 'velocity', unit: 'm/s', kind: 'vector', data: vel, grid: gridInfo },
@@ -1564,7 +1556,10 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   warnings.push(`Scaling: lattice speed ${sc.uLat} stands for ${uRef.toFixed(2)} m/s; time step ${(sc.dt * 1e6).toFixed(2)} µs; lattice viscosity ${sc.nuLat.toFixed(5)} (tau ${(3 * sc.nuLat + 0.5).toFixed(3)})${sc.raised ? `; the real viscosity would give ${sc.nuPhysLat.toFixed(5)}, below the stable limit, so the viscosity is RAISED to the limit and the simulated Reynolds number is lower than the real one (the Smagorinsky term models the missing turbulence only in part)` : ''}. Largest lattice Mach number ${(run.umaxSeen * Math.sqrt(3)).toFixed(2)}.`);
   warnings.push(`Dead zone: interior air slower than ${(settings.dead_frac * 100).toFixed(1)} % of ${refNote} (${ref.toFixed(3)} m/s) = ${(settings.dead_frac * ref).toFixed(3)} m/s; ${nIn} interior cells, ${nDead} dead${settled ? '' : ' (flow not settled: a snapshot)'}.`);
   if (!vents.length) warnings.push('No vents were found: the body box has no opening in its wall layers at this voxel size (vents narrower than a voxel are closed by the conservative voxelizer). The air inside moves only when a fan or a heat source drives it.');
-  else warnings.push(`Vents: ${vents.length} found (largest ${(vents[0].area_m2 * 1e6).toFixed(0)} mm² on ${vents[0].face}); the in and out rows are the air entering and leaving the box through each, positive and separate so a vent that does both is visible.`);
+  { // ONE account of the opening counts and areas, so no two numbers read as the same quantity: the model's openings, the grid's resolved ones, and the area the coarse grid was opened to
+    const fa = vents.reduce((t, v) => t + v.area_m2 * 1e6, 0), o = D.opened && D.opened.fineArea_mm2 > 0 ? D.opened : null, pl = (n) => `${n} opening${n === 1 ? '' : 's'}`;
+    warnings.push(`Openings: ${o ? `the model lists ${pl(o.components)}, ${o.fineArea_mm2.toFixed(0)} mm²; the grid resolves ${pl(vents.length)}, ${fa.toFixed(0)} mm² (small ones merge or fall under the ${h.toFixed(2)} mm cell size); the grid was opened to ${o.coarseArea_mm2.toFixed(0)} mm² (${o.cells} voxel columns) to match the model` : `the grid resolves ${pl(vents.length)}, ${fa.toFixed(0)} mm²`}.${vents.length ? ` Vent rows: the air entering and leaving through each, positive and separate so a vent that does both is visible (largest ${(vents[0].area_m2 * 1e6).toFixed(0)} mm² on ${vents[0].face}).` : ''}`);
+  }
   { // one source for vents: the same account Heat states (designed vents), plus the other openings this grid found in the wall
     const found = vents.reduce((t, v) => t + v.area_m2 * 1e6, 0);
     if (vents.length || listed.area_mm2 > 0) warnings.push(ventAccount(((input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate']) || {}).vents, { count: vents.length, area_mm2: found }).clause);
@@ -1595,7 +1590,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
     fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
   } else if (!invalid && natural && !settled) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
     const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
-    invalid = `The flow had not settled when the run ended (${run.converged ? `the mass balance is ${(massErr * 100).toFixed(0)} % apart` : run.capped ? `the ${Math.round(settings.max_seconds)} s time limit was reached on this machine` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
+    invalid = `The flow had not settled when the run ended (${run.converged ? `the mass balance is ${(massErr * 100).toFixed(0)} % apart` : run.capped ? `the ${Math.round(settings.max_seconds)} s time limit was used up (counted in lattice updates, not by the clock)` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
     fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
   } else if (!invalid && natural && !quick && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) {
     invalid = `The air inside settled without moving: every part of the inside reads as dead air and the flow through the vents is ${through < 1e-9 ? 'zero' : +(through * 1e6).toPrecision(2) + ' mL/s'}. That is what a grid that closes the slots gives, not what the design does, so it is not shown as an answer. ${snap}. Use a finer resolution, or Heat for the vent flow.`;

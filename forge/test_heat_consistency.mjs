@@ -14,6 +14,7 @@ import { packDir } from './tools/pack-ext.mjs';
 import { seedOps, withDefaults, assumedOf, assumedFor, boardPart, holdingBody } from './src/analysis/defaults.js';
 import { verdictFor } from './src/analysis/verdict.js';
 import { fillNotRun } from './src/analysis/scorecard.js';
+import { flagLabels, flagKind } from './src/analysis/risk.js';
 
 const X = { heat: 'xyz.mdhv.thermal-estimate', heat3d: 'xyz.mdhv.thermal-3d', air: 'xyz.mdhv.airflow', str: 'xyz.mdhv.structural', fat: 'xyz.mdhv.fatigue' };
 const DIR = { [X.heat]: 'thermal-estimate', [X.heat3d]: 'thermal-3d', [X.air]: 'airflow', [X.str]: 'structural', [X.fat]: 'fatigue' };
@@ -48,7 +49,7 @@ test('template: Heat and Airflow read the same vent list (0 mm2: the template ha
   assert.ok(val(air, 'vents') > 0 && val(air, 'vent_area_found') > 0, 'the grid finds openings (ports, holes, seams)');
   assert.ok(air.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents \(this grid found \d+ of them, \d+ mm²\)\.$/.test(w)), air.warnings.filter((w) => /Vent/.test(w)).join(' | '));
   assert.ok(heat.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents/.test(w)));
-  assert.equal(rowLabel('airflow', 'vents'), 'Wall openings found');
+  assert.equal(rowLabel('airflow', 'vents'), 'Openings resolved by the grid (count)');
   for (const [id, r] of [['thermal-estimate', heat], ['thermal-3d', h3], ['airflow', air]]) assert.deepEqual(dupes(id, r), [], `${id} repeats a row label`);
   assert.notEqual(rowLabel('thermal-3d', 'heat_out_contact'), rowLabel('thermal-3d', 'heat_out_fixed_temp'));
   assert.match(rowLabel('thermal-3d', 'max_component_temp'), /board excluded/); assert.match(rowLabel('thermal-3d', 'max_temp'), /board included/); assert.match(rowLabel('thermal-estimate', 'max_component_temp'), /board included/);
@@ -104,4 +105,39 @@ test('Heat 3D verdict names the quantity of the row it quotes (point, board incl
   assert.notEqual(+m[2], Math.round(val(h3, 'max_component_temp')), 'not the board-excluded part row');
   const hv = verdictFor({ id: 'thermal-estimate', result: heat, setup: {}, limits: {} }), hm = /^The (hottest part|board) reaches about (\d+) °C/.exec(hv.text);
   assert.ok(hm, hv.text); assert.equal(+hm[2], Math.round(val(heat, 'max_component_temp'))); assert.match(rowLabel('thermal-estimate', 'max_component_temp'), /^Hottest part/);
+});
+
+// ───────── card clarity: risk rows tell themselves apart, one opening account, a deterministic run, n/a for a snapshot ─────────
+const visibleRows = (id, r) => r.summary.filter((x) => !/^part_(mean|peak)\./.test(x.metric)).map((x) => `${rowLabel(id, x.metric)} ${fmtValue(x.metric, x.value, x.unit || '')}`);
+const noTwins = (rows, what) => { const seen = new Map(); for (const t of rows) seen.set(t, (seen.get(t) || 0) + 1); assert.deepEqual([...seen].filter(([, n]) => n > 1).map(([t]) => t), [], `${what}: rows with identical visible text`); };
+
+test('risk list: rows that differ only by flag id read differently (joint 1 / joint 2 / material / moisture); a true repeat is told apart by its id tail', () => {
+  const g = (id, body, severity) => ({ id, mechanism: 'data_gap', severity, body, where: [0, 0, 0], metric: 'data', value: null, limit: null, margin: null, why: 'x', fix: { text: 'y', proposals: [] }, confidence: 'low' });
+  const flags = [g('gap:joint:CAP1', 'Cap', 'medium'), g('gap:joint:CAP2', 'Cap', 'medium'), g('gap:material:Cap', 'Cap', 'low'), g('gap:wet:Cap', 'Cap', 'low'), g('gap:material:Shell', 'Shell', 'low'), g('gap:wet:Shell', 'Shell', 'low')];
+  const L = flagLabels(flags); noTwins([...L.values()], 'fatigue risk list');
+  assert.equal(L.get('gap:joint:CAP1'), 'medium · data gap · joint CAP1 · Cap'); assert.equal(L.get('gap:wet:Shell'), 'low · data gap · moisture data · Shell'); assert.equal(L.get('gap:material:Cap'), 'low · data gap · material assumed · Cap');
+  assert.equal(flagKind({ id: 'joint:J1:clamp-gap', mechanism: 'thermal_cycling' }), 'clamp gap');
+  const twin = flagLabels([g('gap:zzz:a', 'B', 'low'), g('gap:zzz:b', 'B', 'low')]); noTwins([...twin.values()], 'true repeats');
+});
+
+test('airflow: one opening account (model lists vs grid resolves), labelled rows, a headline that quotes the grid-resolved figure; no two rows share their visible text', async () => {
+  const { runner, box } = await template(), air = await runner.run(box.P, box.build, X.air, DIR[X.air], { timeoutMs: 600000 });
+  noTwins(visibleRows('airflow', air), 'airflow ALL NUMBERS');
+  const labels = ['vents', 'vent_area_found', 'vent_count_design', 'vent_area_design', 'vent_area_grid', 'vent_area_listed'].filter((m) => val(air, m) !== null).map((m) => rowLabel('airflow', m)); assert.equal(new Set(labels).size, labels.length);
+  const acc = air.warnings.filter((w) => /^Openings: /.test(w)); assert.equal(acc.length, 1, 'said once: ' + air.warnings.join(' | '));
+  assert.match(acc[0], new RegExp(`the grid resolves ${val(air, 'vents')} opening`));
+  if (val(air, 'vent_count_design') != null) assert.match(acc[0], new RegExp(`the model lists ${val(air, 'vent_count_design')} opening.*small ones merge or fall under the`));
+  assert.ok(!air.warnings.some((w) => /^Wall openings opened by area|^Vents: \d+ found/.test(w)), 'the older counts are gone');
+  const v = verdictFor({ id: 'airflow', result: { ...air, summary: [...air.summary.filter((x) => x.metric !== 'converged' && x.metric !== 'dead_zone_fraction'), { metric: 'converged', value: 1, unit: '' }, { metric: 'max_air_temperature_rise', value: 5, unit: 'K' }] }, setup: {}, limits: {}, settings: { mode: 'natural' } });
+  if (val(air, 'through_flow') != null) assert.match(v.headline, new RegExp(`${val(air, 'vents')} grid-resolved opening`));
+  const unsettled = verdictFor({ id: 'airflow', result: { summary: [{ metric: 'through_flow', value: 0.5, unit: 'L/s' }, { metric: 'dead_zone_fraction', value: 1, unit: '' }, { metric: 'converged', value: 0, unit: '' }], warnings: [], fields: [], validity: 'estimate' }, setup: {}, limits: {}, settings: {} });
+  assert.doesNotMatch(unsettled.text, /still air/, 'no dead-air share on a snapshot'); assert.match(unsettled.text, /^NOT CONVERGED/);
+});
+
+test('airflow: the same input gives the same flags and numbers on two runs (stop by work budget, not the clock); only the timing row may differ', async () => {
+  const go = async () => { const { runner, box } = await rig(pcbEnclosureProject()); return runner.run(box.P, box.build, X.air, DIR[X.air], { timeoutMs: 600000 }); }; // a fresh rig, so a fresh cache: the second run is computed, not read
+  const a = await go(), b = await go(), strip = (r) => JSON.stringify({ s: r.summary.filter((x) => x.metric !== 'solve_seconds'), w: r.warnings.map((w) => w.replace(/ in \d+\.\d s;/, ' in T s;')), i: r.invalid || null, na: r.na || null });
+  assert.equal(val(a, 'converged'), val(b, 'converged')); assert.equal(val(a, 'steps'), val(b, 'steps'));
+  assert.equal(strip(a), strip(b), 'two runs of one input are identical');
+  const src = fs.readFileSync('examples/ext/airflow/main.js', 'utf8'); assert.ok(!/measureCpuRate/.test(src), 'the plan no longer depends on a timed calibration');
 });

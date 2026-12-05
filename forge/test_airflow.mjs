@@ -346,7 +346,7 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     const r = await core.runAirflow(i, ctxOf()), secs = (Date.now() - t0) / 1000;
     assert.ok(secs < (r.invalid ? 120 : 40), `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s`);
     if (r.invalid) { // a slower machine than the planner's calibration may still run out of time: then it must say so, correctly, with the one tap that gives more
-      assert.match(r.invalid, /the 30 s time limit was reached on this machine/, 'the honest alternative is the time limit, not a mislabelled step limit: ' + r.invalid);
+      assert.match(r.invalid, /the 30 s time limit was used up \(counted in lattice updates, not by the clock\)/, 'the honest alternative is the time limit, not a mislabelled step limit: ' + r.invalid);
       assert.ok(r.fix && r.fix.settings.max_seconds > 30, 'with a More time fix'); assert.equal(rowOf(r, 'converged'), 0, 'never settled and valid at once'); return;
     }
     assert.equal(rowOf(r, 'coarse'), 1); assert.ok(rowOf(r, 'voxel_size') > 1.2, 'coarser than the half-vent voxel'); assert.equal(rowOf(r, 'converged'), 1, 'never presented as settled unless it is');
@@ -369,7 +369,7 @@ test('fast planner is deterministic given a rate: a slower measured rate gives a
 test('time limit vs step limit: a run that ends because the time ran out says "time limit" (never "step limit"), is not valid, offers More time, and the calibration reaches the plan', async () => {
   const { input } = await occtInput(starterEnclosure());
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 5, backend: 'cpu', streamlines: 0 }), ctxOf());
-  if (r.invalid) { assert.ok(!/step limit/.test(r.invalid) || rowOf(r, 'converged') === 0, r.invalid); assert.match(r.invalid, /time limit was reached on this machine|its step limit|too coarse|dead air/); if (/time limit was reached|step limit/.test(r.invalid)) assert.ok(r.fix && r.fix.seconds > 5, 'a fix: ' + r.invalid + JSON.stringify(r.fix)); else assert.match(r.invalid, /finer resolution|Heat/, 'the dead-air outcome of an impossible 5 s budget says what to do instead: ' + r.invalid); }
+  if (r.invalid) { assert.ok(!/step limit/.test(r.invalid) || rowOf(r, 'converged') === 0, r.invalid); assert.match(r.invalid, /time limit was used up \(counted in lattice updates, not by the clock\)|its step limit|too coarse|dead air/); if (/time limit was used up|step limit/.test(r.invalid)) assert.ok(r.fix && r.fix.seconds > 5, 'a fix: ' + r.invalid + JSON.stringify(r.fix)); else assert.match(r.invalid, /finer resolution|Heat/, 'the dead-air outcome of an impossible 5 s budget says what to do instead: ' + r.invalid); }
   else assert.equal(rowOf(r, 'converged'), 1, 'valid only when settled: ' + r.warnings.slice(0, 6).join(' | '));
   assert.ok(r.warnings.some((w) => /Resolution: (COARSE|fast)/.test(w)));
   const slow = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 0.5e6 }), ctxOf());

@@ -77,6 +77,7 @@ async function flow(page, { phone }) {
   assert.ok(rows.length >= 3, `flags listed: ${rows.length}`); assert.deepEqual(rows, rows.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)), 'flags are listed by severity');
   assert.ok(await page.$(`.rflag[data-flag="fatigue:${b0}"]`), `the fatigue:${b0} flag is in the list`);
   for (const el of await page.$$('.rflag .ico')) assert.ok((await el.textContent()).trim().length >= 1, 'each flag has a shape as well as a word');
+  { const vis = await page.$$eval('.rflag', (els) => els.map((e) => e.textContent.trim().replace(/\s+/g, ' '))); assert.equal(new Set(vis).size, vis.length, 'no two risk rows with the same visible text: ' + vis.join(' | ')); }
   // the life overlay: a field per body, drawn with a legend in years, listed in the Layers sheet
   const fieldNames = await page.$$eval('#an-result [data-field]', (b) => b.map((x) => x.getAttribute('data-field')));
   assert.ok(fieldNames.includes(`fatigue_life_years:${b0}`), 'the life field is offered: ' + fieldNames);

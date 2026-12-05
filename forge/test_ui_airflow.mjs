@@ -89,6 +89,13 @@ await page.waitForFunction(() => window.__af.S.project.analysis.conditions.ambie
 await page.evaluate(() => { const v = window.__af.view, o = v.setOverlays; v.setOverlays = (l) => { window.__drawn = l.map((x) => ({ key: x.key, kind: x.ov.kind, lines: x.ov.lines ? x.ov.lines.length : 0, samples: x.ov.values ? x.ov.values.length : 0 })); return o(l); }; });
 const cpuF = await runOnce();
 assert.match(await page.textContent('#an-validity'), /estimate/); assert.match(await page.textContent('#an-result'), /Solver: CPU/);
+{ // a run that has not settled shows its dead-zone rows as n/a, a settled one as a number; the openings are accounted once and no two rows read alike
+  const rows = await page.$$eval('#an-numbers .facts > div', (els) => els.map((e) => ({ m: e.dataset.metric, v: e.dataset.value, t: e.textContent.trim() })));
+  const settledRun = rows.find((r) => r.m === 'converged').v === '1', dz = rows.find((r) => r.m === 'dead_zone_fraction');
+  if (settledRun) assert.notEqual(dz.v, 'n/a'); else { assert.equal(dz.v, 'n/a'); assert.match(dz.t, /n\/a \(not settled\)/); }
+  assert.equal(new Set(rows.map((r) => r.t)).size, rows.length, 'no two ALL NUMBERS rows with the same visible text');
+  assert.equal((await page.$$eval('#an-numbers [data-warning]', (els) => els.filter((e) => /^Openings: /.test(e.textContent)).length)), 1, 'one opening account');
+}
 assert.ok(num(cpuF.voxel_size) > 0 && num(cpuF.lattice_cells) > 1000 && num(cpuF.max_speed) > 0, 'the result states a voxel size, the lattice and a speed: ' + JSON.stringify(cpuF));
 await page.waitForSelector('#legend:not([hidden])'); const legend = await page.textContent('#legend'); assert.match(legend, /m\/s/); assert.match(legend, /voxel [\d.]+ mm/);
 assert.match(await page.textContent('#an-result'), /Lattice: [\d×]+ = [\d,]+ cells of [\d.]+ mm \(budget [\d,]+ for draft on the CPU; hard limit 2,200,000\)/);

@@ -98,7 +98,7 @@ test('strength: one plain sentence (survives ... with a wide margin / at risk at
 test('airflow: natural convection is informational (no pass or fail words) and says "not converged" with what to do; an invalid result shows its reason', () => {
   const nat = { summary: rows({ max_air_temperature_rise: 12, max_temperature: 37.4, through_flow: 0.00069, vents: 11, converged: 0 }), warnings: [], fields: [], validity: 'experimental' };
   let v = verdictFor({ id: 'airflow', result: nat, setup: setup(), settings: { mode: 'natural' }, limits: {} });
-  assert.match(v.text, /^NOT CONVERGED\. Natural convection \(experimental, informational\)/); assert.match(v.headline, /^NOT CONVERGED\. /); assert.match(v.text, /not conduction-resolved: trust Heat 3D/); assert.match(v.text, /11 wall openings/); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
+  assert.match(v.text, /^NOT CONVERGED\. Natural convection \(experimental, informational\)/); assert.match(v.headline, /^NOT CONVERGED\. /); assert.match(v.text, /not conduction-resolved: trust Heat 3D/); assert.match(v.text, /11 grid-resolved openings/); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
   assert.equal(v.level, 'warn');
   v = verdictFor({ id: 'airflow', result: { ...nat, invalid: 'The grid is too coarse to see the vents: try Fine.' }, setup: setup(), settings: { mode: 'natural' } });
   assert.equal(v.level, 'invalid'); assert.match(v.text, /too coarse to see the vents/);
