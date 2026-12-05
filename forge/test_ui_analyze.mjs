@@ -30,7 +30,8 @@ await page.waitForSelector('#p-layers .row', { timeout: 30000 });
 
 // the Analyze tab is always there; with nothing installed the pane offers the built-in analyses
 assert.equal(await page.isVisible('#t-an'), true);
-await page.click('#t-an'); await page.waitForSelector('#an-builtin [data-an=thermal]'); await page.click('[data-pane=layers]');
+await page.click('#t-an'); await page.waitForSelector('#an-builtin [data-an=thermal]'); // the Layers tab is hidden on the Analysis page: go back to the Model page with its page tab
+await page.click('#pt-design');
 await page.click('#gear'); await page.click('#s-ext'); await page.waitForSelector('#extdlg[open]');
 await page.click('button[data-sample="sample-mass.alloyext"]'); await page.waitForSelector('#extconsent[open]'); await page.click('#extc-ok');
 await page.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await page.click('#extclose');
@@ -94,7 +95,8 @@ await page.click('#t-an'); await page.selectOption('#p-analyze select[aria-label
 await page.fill('#heat-w', '1.5'); await page.click('#heat-add');
 await page.click('#an-run'); await page.waitForSelector('#an-validity', { timeout: 60000 });
 assert.match(await page.textContent('#an-validity'), /estimate/);
-assert.match(await page.textContent('#an-result'), /internal air temp/); assert.match(await page.textContent('#an-result'), /°C/);
+// the result row is labelled in plain words ("Air inside the case"), not "internal air temp" (copy pass)
+assert.match(await page.textContent('#an-result'), /air inside the case/i); assert.match(await page.textContent('#an-result'), /°C/);
 assert.ok(await page.$('#an-result .errbox.warn[data-warning]'), 'assumptions are shown as warnings');
 await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /°C/);
 
@@ -107,7 +109,7 @@ await page.click('#mat-add'); await page.waitForSelector('[data-material="my-res
 const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const pp = await pctx.newPage(); pp.on('pageerror', (e) => errors.push(e.message)); pp.on('dialog', (d) => d.accept());
 await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
-await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
+if (!(await pp.isVisible('#gear'))) await pp.click('#sb-more'); /* phone: the gear is in the status-bar sheet (the status bar collapsed into the ... button) */ await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-mass.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok');
 await pp.waitForSelector(`.xpkg[data-ext="${MASS}"].on`); await pp.click('#extclose');
 await pp.click('#t-an'); await pp.waitForSelector('#an-run');

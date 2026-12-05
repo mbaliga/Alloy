@@ -37,6 +37,9 @@ async function runChip(kind) {
 
 // ───── Airflow: said before it runs, then the same in the result, one tap each
 await page.evaluate(() => window.__af.openAnalysis('airflow')); await page.waitForSelector('#an-run');
+// the quick default is Resolution fast (coarse, labelled); the strict vent preflight belongs to a run the person set up with Resolution 'Normal (slower)' (detail 'more'), so set that as a person's edit
+await page.evaluate((id) => { const A = window.__af, cur = (((A.S.project.ext || {})[id] || {}).settings) || {}; const { assumed_mode, ...rest } = cur; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { ...rest, detail: 'more' } }], { actor: 'user' }).project); }, AFX);
+await page.waitForSelector('#an-run');
 await page.waitForSelector('#an-preflight', { timeout: 10000 });
 const pre = await page.textContent('#an-preflight'); assert.match(pre, /Airflow would not run: the 2\.4 mm vents need 1\.20 mm voxels/); assert.match(pre, /a coarser grid would close the slots/);
 assert.match(await page.textContent('#an-preflight-fix'), /^Allow \d+ (min|s) and run$/); assert.match(await page.textContent('#an-eta'), /^~\d+(\.\d)? (s|min|h)( est\.)?$/);
@@ -47,27 +50,30 @@ assert.equal(await page.locator('#an-result .facts [data-metric="through_flow"]'
 // the tap raises the time limit and starts the run; the time left is said while it works; cancel it (a real run is minutes)
 await page.click('#an-fix'); await page.waitForSelector('#an-cancel', { timeout: 20000 });
 assert.ok(await page.evaluate((id) => window.__af.S.project.ext[id].settings.max_seconds > 100, AFX), 'the time limit was raised');
-await page.waitForSelector('#an-remaining'); assert.match(await page.textContent('#an-remaining'), /^(about \d+ (s|min|h) left|working…|almost done)$/);
+// the pane now says the stage and the time left ("Solving the airflow (12 %) · ~40 s left")
+await page.waitForSelector('#an-remaining'); assert.match(await page.textContent('#an-remaining'), /^(.+ · )?(about \d+ (s|min|h) left|~\d+ (s|min|h) left|working…|almost done)$/);
 await page.click('#an-cancel'); await page.waitForSelector('#an-run'); assert.equal(await page.locator('#an-preflight').count(), 0, 'with the time it needs there is nothing to warn about');
 
 // ───── Strength: one plain sentence, quick, the caveats behind an i tip
 {
   const t0 = Date.now(); await page.evaluate(() => window.__af.openAnalysis('structural', { run: true }));
-  await page.waitForSelector('#an-remaining', { timeout: 20000 }); const left = await page.textContent('#an-remaining'); assert.match(left, /^(about \d+ (s|min|h) left|working…|almost done)$/, left);
+  await page.waitForSelector('#an-remaining', { timeout: 20000 }); const left = await page.textContent('#an-remaining'); assert.match(left, /^(.+ · )?(about \d+ (s|min|h) left|~\d+ (s|min|h) left|working…|almost done)$/, left);
   await page.waitForFunction(() => !!document.querySelector('#an-result #an-verdict') || !!document.querySelector('#an-error'), null, { timeout: 300000, polling: 250 });
   const wall = (Date.now() - t0) / 1000, v = await verdict();
   assert.match(v.text, /^Strength: it survives a 1 m drop onto its flat side with (a wide|a good|a small) margin\.$/, v.text); assert.ok(!/MPa|voxel|screening/.test(v.text), 'no technical words in the sentence');
   assert.ok(wall < 60, `strength took ${wall.toFixed(0)} s`); console.log(`  strength: ${wall.toFixed(1)} s, ${v.text}`);
   await page.click('#an-verdict button.i'); const tip = await page.locator('.averdict-wrap .tip').textContent(); assert.match(tip, /not a drop test/); assert.match(tip, /MPa against/);
   assert.match(await page.textContent('#an-result'), /Resolution is automatic: draft/);
-  assert.equal(await page.locator('#an-result details#an-assumptions').count(), 1, 'the long list of assumptions is folded');
+  // the assumptions are folded behind "All numbers" (one details element for every number, assumption and note), no longer a separate #an-assumptions
+  assert.equal(await page.locator('#an-result details#an-numbers').count(), 1, 'the long list of assumptions is folded'); assert.equal(await page.locator('#an-result details#an-numbers').evaluate((d) => d.open), false, 'folded, not open');
 }
 
 // ───── Heat and Heat 3D: one verdict
 {
   const h = await runChip('thermal'), d3 = await runChip('thermal3d'), again = await runChip('thermal');
   console.log(`  heat: ${h.text}\n  heat 3D: ${d3.text}`);
-  assert.equal(again.text.replace(/\s+/g, ' '), d3.text.replace(/\s+/g, ' '), 'the same words on both pages'); assert.equal(again.level, d3.level);
+  // each Heat card is one named analysis with its own verdict (np-analyses): Heat talks about the board, Heat 3D about the hottest part, and both name the other reading and say whether they agree
+  assert.match(again.text, /^The board reaches/); assert.match(d3.text, /^The hottest part reaches/); assert.match(again.text, /Heat and Heat 3D (agree within \d+(\.\d)? K|differ by \d+(\.\d)? K)/); assert.ok(again.level && d3.level);
   assert.match(d3.text, /Heat and Heat 3D (agree within \d+ K|differ by \d+ K)/); assert.ok(d3.wall < 90, `heat 3D took ${d3.wall.toFixed(0)} s`);
   const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value, a = A.state.result, b = A.state.recent['thermal-3d'].result; return Math.max(Math.abs(m(a, 'max_component_temp') - m(b, 'max_temp')), Math.abs(m(a, 'max_outer_surface_temp') - m(b, 'max_outer_surface_temp'))); });
   assert.ok(gap < 6, `Heat and Heat 3D within 6 K on the starter, ${gap.toFixed(1)} K`);

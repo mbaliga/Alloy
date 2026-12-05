@@ -60,10 +60,12 @@ async function visit(vp, touch, full) {
   assert.equal(await page.evaluate(() => window.__af.S.project.pcb.cutouts.length), 3, T + ': openings for the three connectors');
   // the heat chip under the reply does something: it opens the analysis and runs it
   await page.click('#reply [data-an=thermal]');
-  await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
+  // the result card is the verdict first; the numbers sit behind "All numbers" (a folded details), so wait for the verdict
+  await page.waitForSelector('#an-result #an-verdict', { timeout: 60000 });
   // the heat analysis: real numbers, not 25 °C everywhere
   await page.evaluate(() => window.__af.openAnalysis('thermal', { run: true }));
-  await page.waitForFunction(() => /BOARD TEMP/i.test(document.querySelector('#p-analyze')?.innerText || ''), null, { timeout: 60000 });
+  await page.waitForSelector('#an-result #an-verdict', { timeout: 60000 });
+  await page.evaluate(() => { document.querySelector('#an-numbers').open = true; }); // All numbers holds the board temperature and the vent area
   const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
   const board = +/BOARD TEMPERATURE\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA NOW\s*\n?\s*([\d.]+)/i.exec(txt)[1]; // the plain names of board_temp and vent_area_installed (src/labels.js)
   assert.ok(board > 35 && board < 120, T + ': the board runs warm, ' + board + ' °C'); assert.ok(vents > 100, T + ': the vents are counted, ' + vents + ' mm²');

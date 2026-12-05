@@ -78,9 +78,9 @@ await page.click('#remote-no'); await page.waitForSelector('#an-error'); assert.
 assert.ok(!log.slice(before).some((l) => l.method === 'POST'), 'Cancel sent nothing'); assert.equal(R.store.list().length, 0);
 // now confirm
 const b2 = log.length; await page.click('#an-run'); await page.waitForSelector('#remotedlg[open]'); await page.click('#remote-ok');
-await page.waitForSelector('#an-result, #an-error', { timeout: 120000 }); assert.equal(await page.$('#an-error'), null, 'the run failed: ' + (await page.textContent('#an-error').catch(() => '')));
+await page.waitForSelector('#an-result, #an-error', { timeout: 120000 }); assert.ok((await page.$('#an-error')) === null, 'the run failed: ' + (await page.textContent('#an-error').catch(() => '')));
 const posts = log.slice(b2).filter((l) => l.method === 'POST'); assert.equal(posts.length, 1, 'exactly one upload'); assert.equal(posts[0].path, '/v1/jobs'); assert.equal(posts[0].dialogOpen, false, 'the POST happens after the dialog closed on Send (the answer was given)'); assert.ok(posts[0].body > 1000);
-assert.match(await page.textContent('#an-validity'), /experimental/); const rt = await page.textContent('#an-result'); assert.match(rt, /SIMULATED/); assert.match(rt, /Validity experimental/); assert.match(rt, /max_displacement/);
+assert.match(await page.textContent('#an-validity'), /experimental/); const rt = await page.textContent('#an-result'); assert.match(rt, /SIMULATED/); assert.match(rt, /Validity experimental/); assert.match(rt, /Largest movement/); /* the row is named in plain words (labels.js), not by the raw metric id */
 const fieldNames = await page.$$eval('#an-result [data-field]', (b) => b.map((x) => x.getAttribute('data-field'))); assert.ok(fieldNames.includes(`runner_von_mises:${bodies[0]}`) && fieldNames.includes(`runner_displacement:${bodies[0]}`) && fieldNames.includes(`runner_safety_factor:${bodies[0]}`));
 await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /MPa/);
 await page.click('#layers-btn'); await page.waitForSelector('#layersdlg[open]'); assert.match(await page.textContent('#layersbody'), /runner_von_mises/); await page.click('#layersbody [data-act=close]');
@@ -114,7 +114,7 @@ await page.waitForSelector('#rjobs .empty', { timeout: 15000 }); assert.equal(R.
 const plog = []; const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' });
 const pp = await newPage(pctx, plog);
 await pp.evaluate(({ u, t }) => localStorage.setItem('af.runner', JSON.stringify({ url: u, token: t })), { u: runnerUrl, t: TOKEN }); await pp.reload(); await pp.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 });
-await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]'); await pp.click('button[data-sample="runner.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${EXT}"].on`);
+if (!(await pp.isVisible('#gear'))) await pp.click('#sb-more'); /* phone: the gear is in the status-bar sheet */ await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]'); await pp.click('button[data-sample="runner.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${EXT}"].on`);
 await pp.click('#runner-test'); await pp.waitForFunction(() => /token is accepted/.test(document.querySelector('#runner-status').textContent), null, { timeout: 15000 });
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll in Settings with the runner status'); await pp.click('#extclose');
 await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${EXT}/runner-structural`);

@@ -134,7 +134,8 @@ for (const [size, opts, touch] of [['desktop', SIZES[0][1], false], ['phone', SI
   assert.equal(await page.locator('#p-analyze .sub').count(), 0, T + ': no second ANALYZE heading');
   const hints = await page.$$eval('#p-analyze .hint', (e) => e.map((x) => x.textContent)); assert.equal(hints.length, 1, T + ': one short line: ' + hints);
   assert.ok(!/Heat|Airflow|Strength/.test(hints[0]), T + ': the line does not repeat the chip names: ' + hints[0]);
-  assert.deepEqual(await page.$$eval('#an-builtin .chip', (c) => c.map((x) => x.textContent)), ['Heat (estimate)', 'Heat 3D', 'Airflow', 'Strength']);
+  // Fatigue is the fifth built-in analysis (np-analyses), so the empty state offers five chips
+  assert.deepEqual(await page.$$eval('#an-builtin .chip', (c) => c.map((x) => x.textContent)), ['Heat (estimate)', 'Heat 3D', 'Airflow', 'Strength', 'Fatigue']);
   if (touch) { assert.equal(await page.isVisible('#ask'), false, T + ': no prompt behind the Analysis sheet'); assert.equal(await page.isVisible('#dock'), false, T + ': no dock behind the Analysis sheet'); }
   // the reply chips only switch to the Analysis tab (no second panel)
   await page.click('#pt-design');

@@ -125,7 +125,7 @@ const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, 
 const pp = await phone.newPage(); const perr = []; pp.on('pageerror', (e) => perr.push(e.message));
 await pp.goto(url + 'index.html?start=box'); await pp.waitForSelector('body.ready', { timeout: 30000 });
 // (the header is wider than a 390 px screen on main too, so the gear is reached by scrolling the header)
-await pp.$eval('#gear', (e) => e.scrollIntoView({ inline: 'center' })); await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
+if (!(await pp.isVisible('#gear'))) await pp.click('#sb-more'); /* phone: the gear is in the status-bar sheet */ await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="sample-rib.alloyext"]'); await pp.waitForSelector('#extconsent[open]');
 const sheet = await pp.$eval('#extconsent', (d) => { const r = d.getBoundingClientRect(); return { w: r.width, bottom: r.bottom, vh: innerHeight, radius: getComputedStyle(d).borderBottomLeftRadius }; });
 assert.ok(sheet.w >= 385 && Math.abs(sheet.bottom - sheet.vh) <= 2, `consent is a bottom sheet: ${JSON.stringify(sheet)}`);

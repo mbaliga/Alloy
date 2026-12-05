@@ -90,7 +90,7 @@ await page.waitForSelector('#an-run'); await page.click('#an-run'); await page.w
 await addMount('fixed', bodies[1], '-z', 2);
 // the pane redraws once the document has been rebuilt after the mounts: set the form and press add in one step so a redraw cannot reset it between the two
 await page.waitForTimeout(1500);
-await page.evaluate(() => { const q = (s) => document.querySelector('#p-analyze ' + s); q('select[aria-label="Load kind"]').value = 'acceleration'; q('input[aria-label="Acceleration g, force N or pressure Pa"]').value = '500'; q('select[aria-label="Direction or face"]').value = '+y'; q('#load-add').click(); });
+await page.evaluate(() => { const q = (s) => document.querySelector('#p-analyze ' + s); q('select[aria-label="Load kind"]').value = 'acceleration'; q('input[aria-label="Load value (g, N or Pa)"]').value = '500'; q('select[aria-label="Direction or face"]').value = '+y'; q('#load-add').click(); });
 await page.waitForFunction(() => document.querySelectorAll('#p-analyze [data-load]').length === 1);
 assert.match(await page.textContent('#p-analyze'), /500 g toward \+y/);
 
@@ -137,7 +137,7 @@ const t0 = Date.now(); await page.click('#an-cancel'); await page.waitForSelecto
 // ───── 5. phone viewport
 const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' });
 const pp = await newPage(pctx);
-await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
+if (!(await pp.isVisible('#gear'))) await pp.click('#sb-more'); /* phone: the gear is in the status-bar sheet */ await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="structural.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${STR}"].on`); await pp.click('#extclose');
 await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${STR}/structural`);
 const pbodies = await pp.evaluate(() => window.__af.S.result.bodies.map((b) => b.name));

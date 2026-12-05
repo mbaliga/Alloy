@@ -125,7 +125,7 @@ const t0 = Date.now(); await page.click('#an-cancel'); await page.waitForSelecto
 // ───── 5. phone viewport
 const pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' });
 const pp = await newPage(pctx);
-await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
+if (!(await pp.isVisible('#gear'))) await pp.click('#sb-more'); /* phone: the gear is in the status-bar sheet (the status bar collapsed into the ... button) */ await pp.click('#gear'); await pp.click('#s-ext'); await pp.waitForSelector('#extdlg[open]');
 await pp.click('button[data-sample="airflow.alloyext"]'); await pp.waitForSelector('#extconsent[open]'); await pp.click('#extc-ok'); await pp.waitForSelector(`.xpkg[data-ext="${AF}"].on`); await pp.click('#extclose');
 await pp.click('#t-an'); await pp.waitForSelector('#an-run'); await pp.selectOption('#p-analyze select[aria-label="Analysis"]', `${AF}/airflow`);
 await pp.evaluate(({ id }) => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id, key: 'settings', value: { quality: 'draft', backend: 'cpu', max_seconds: 30, flow_throughs: 3, streamlines: 40 } }, { op: 'set_ambient', ambient: { airspeed_ms: 2 } }], { actor: 'user' }).project); }, { id: AF });

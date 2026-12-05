@@ -52,7 +52,7 @@ export function seedOps(P, build, kinds = null) {
   // 4 strength: fixed on the body that holds the board, the 1 m drop preset
   if (hold && !(cond.mounts || []).some((m) => m.kind === 'fixed' || m.kind === 'slider')) {
     const used = new Set((cond.mounts || []).map((m) => m.id)); let id = 'base'; for (let n = 2; used.has(id); n++) id = `base${n}`;
-    add('mount', { op: 'set_condition', list: 'mounts', item: { id, kind: 'fixed', body: hold.body, face: hold.face, assumed: true } }, `fixed mount on ${hold.body} ${hold.face}: the body that holds the board (its base) is held (remove it or add your own mount under Analyze > Conditions > Mounts)`);
+    add('mount', { op: 'set_condition', list: 'mounts', item: { id, kind: 'fixed', body: hold.body, face: hold.face, assumed: true } }, `fixed mount on ${hold.body} ${hold.face}: the board base is held (edit under Conditions > Mounts)`);
   }
   const stSet = ((P.ext || {})[ST] || {}).settings;
   if (!(cond.loads || []).length && !(stSet && stSet.preset !== undefined)) add('preset', { op: 'ext_set', id: ST, key: 'settings', value: { ...(stSet || {}), preset: 'drop', drop_m: (stSet && stSet.drop_m) || 1, preset_dir: down, assumed_preset: true } }, `1 m drop onto the ${down} face (quasi-static; change the preset under Analyze > Settings)`);
@@ -85,7 +85,7 @@ export function withDefaults(P, build, kinds = null) {
 export function assumedOf(P) {
   const out = [], c = (P && P.analysis && P.analysis.conditions) || {}, ext = (P && P.ext) || {};
   for (const h of c.heat || []) if (h.assumed) out.push({ kind: 'heat', text: `${h.power_W} W of heat in ${h.target && h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + (h.target && h.target.body)}: nothing was set (change it under Analyze > Conditions > Heat sources)` });
-  for (const m of c.mounts || []) if (m.assumed) out.push({ kind: 'mount', text: `fixed mount on ${m.body} ${m.face}: the body that holds the board (its base) is held (remove it or add your own mount under Analyze > Conditions > Mounts)` });
+  for (const m of c.mounts || []) if (m.assumed) out.push({ kind: 'mount', text: `fixed mount on ${m.body} ${m.face}: the board base is held (edit under Conditions > Mounts)` });
   const st = (ext[ST] || {}).settings; if (st && st.assumed_preset && st.preset === 'drop') out.push({ kind: 'preset', text: `${st.drop_m || 1} m drop onto the ${st.preset_dir || '-z'} face (quasi-static; change the preset under Analyze > Settings)` });
   const af = (ext[AF] || {}).settings; if (af && af.assumed_mode && af.mode === 'natural') out.push({ kind: 'airflow', text: 'natural convection: no air speed or fan is set (change the mode under Analyze > Settings)' });
   if (c.duty && c.duty.assumed) out.push({ kind: 'duty', text: `duty profile "${c.duty.label || c.duty.preset}": a placeholder preset (set your own under Analyze > Duty profile)` });
