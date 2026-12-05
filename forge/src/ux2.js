@@ -42,6 +42,7 @@ body.light #toast{--pop-bg:rgba(250,252,253,.97)}
 #p-layers .row.grp{height:auto;min-height:36px;padding-top:4px;padding-bottom:4px}
 #p-layers .asmhd{flex-wrap:wrap}
 #p-layers .asmname{white-space:normal;overflow-wrap:anywhere;flex:1 1 60%;min-width:0;overflow:visible;text-overflow:clip}
+#p-layers .row{flex-shrink:0} /* rows sit in a flex column: a wrapped row (long part name, flags) must keep its height, not shrink onto the next row */
 #p-layers .row.asmrow{flex-wrap:wrap;row-gap:2px}
 #p-layers .row.asmrow .nm:not(#_){flex:1 1 calc(100% - 30px);max-width:none;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 #p-layers .row.asmrow select{flex:1 1 130px;min-width:0;max-width:100%}

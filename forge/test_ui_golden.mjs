@@ -49,6 +49,9 @@ async function golden(label, vp, phone) {
   await page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false) && !A.S.busy; }, null, { timeout: 240000 });
   const top0 = await page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').bbox.max[1]);
   await shot('2-designed');
+  // nothing in a Layers row spills out of it (a long part name or flag line wraps; the row must grow, not let its text sit on the next row)
+  const overlaps = await page.evaluate(() => { const bad = []; for (const r of document.querySelectorAll('#p-layers .row')) { if (!r.offsetParent) continue; const rb = r.getBoundingClientRect(); for (const c of r.children) { const cb = c.getBoundingClientRect(); if (cb.height && cb.bottom > rb.bottom + 1) bad.push(r.innerText.slice(0, 30).replace(/\n/g, ' ')); } } return bad; });
+  assert.deepEqual(overlaps, [], label + ': Layers rows do not overlap');
   // 3. keep the old case's clamp: the typed op (the box in the enclosure frame, as the AI or the keep panel would send it)
   const box = await page.evaluate((k) => { const A = window.__af, M = Object.values(A.S.project.assets)[0].orient; return { M, id: Object.keys(A.S.project.assets)[0] }; }, KEEP_BOX_STEP);
   const o = orientBox({ min: [KEEP_BOX_STEP[0], KEEP_BOX_STEP[2], KEEP_BOX_STEP[4]], max: [KEEP_BOX_STEP[1], KEEP_BOX_STEP[3], KEEP_BOX_STEP[5]] }, box.M);
