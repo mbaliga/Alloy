@@ -161,7 +161,7 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header .hgrp.hl{flex:1 1 0}
  html body header #topbar{flex:none}
  html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
- html body:not([data-page=analysis]):not([data-page=loops]) #left.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
+ html body:not([data-page=analysis]):not([data-page=loops]) #left.sec.show,html body:not([data-page=analysis]):not([data-page=loops]) #inspsec.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
 }
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
