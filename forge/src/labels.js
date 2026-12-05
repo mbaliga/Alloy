@@ -13,9 +13,9 @@ export function humanize(id) {
 // metric id -> [name, unit hint]. The unit hint only decides the number format when the package gives no unit.
 const METRICS = {
   max_component_temp: 'Hottest part', max_outer_surface_temp: 'Outer surface (touch)', board_temp: 'Board temperature', internal_air_temp: 'Air inside the case',
-  total_heat: 'Heat produced', heat_out_convection: 'Heat lost to the air', heat_out_radiation: 'Heat radiated', heat_out_contact: 'Heat into the mount',
-  heat_out_fixed_temp: 'Heat into the mount', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Vent area now', vent_area_needed: 'Vent area needed',
-  vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
+  total_heat: 'Heat produced', heat_out_convection: 'Heat lost to the air', heat_out_radiation: 'Heat radiated', heat_out_contact: 'Heat into the mount (contact)',
+  heat_out_fixed_temp: 'Heat into the fixed-temperature face', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Vent area now', vent_area_needed: 'Vent area needed', vent_area_listed: 'Vent area in the design', vent_area_found: 'Wall openings found (area)',
+  vents: 'Wall openings found', vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
   limit_reached: 'Limit reached', run_time: 'Run time', energy_balance_error: 'Heat balance residual', equilibrium_error: 'Force balance residual',
   max_von_mises: 'Peak stress', max_von_mises_unsmoothed: 'Peak stress (raw)', min_safety_factor: 'Lowest safety factor', max_displacement: 'Largest movement',
   stiffness: 'Stiffness', strain_energy: 'Strain energy', applied_force: 'Applied force', reaction_force: 'Support force', stress_over_linear_limit: 'Stress over the linear limit',
@@ -24,6 +24,13 @@ const METRICS = {
   active_voxels: 'Grid cells used', thread_engagement_mm: 'Screw thread engagement', material_assumed: 'Material (assumed)', material_data: 'Material data', duty_profile: 'Duty cycle', joints: 'Joints',
   plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
 };
+// The same metric id can mean a slightly different thing in each analysis: say which, in one clause, on the card that shows it.
+const BY_ANALYSIS = {
+  'thermal-3d': { max_component_temp: 'Hottest part (board excluded)', max_temp: 'Hottest point (board included)' },
+  'thermal-estimate': { max_component_temp: 'Hottest part (board included)' },
+};
+/** The label of a result row on one analysis's card. */
+export function rowLabel(analysisId, id) { const o = BY_ANALYSIS[String(analysisId || '').split('.').pop()]; return (o && o[String(id).toLowerCase()]) || metricLabel(id); }
 /** "max_component_temp" -> "Hottest part". Unknown ids are humanised, never printed raw. */
 export function metricLabel(id) {
   const raw = String(id || ''), k = raw.toLowerCase();

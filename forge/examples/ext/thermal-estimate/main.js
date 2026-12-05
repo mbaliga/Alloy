@@ -402,6 +402,7 @@ if (typeof forge !== 'undefined') {
         if (need.reachable) rows.push({ metric: 'vent_area_needed', value: need.area_mm2, unit: 'mm²' });
         else warnings.push(`Even vents of ${Math.round(need.maxArea)} mm² (half the wall area) leave the hottest part at ${need.atArea.toFixed(1)} °C, above the ${tC} °C target; vents alone cannot meet it.`);
       }
+      if (!vents.some((v) => v.area_mm2 > 0)) warnings.push('The design lists no vent features, so no vent flow is counted here; ports, holes and seams are not vents. Airflow lists every opening it finds in the wall.');
       rows.push({ metric: 'vent_area_installed', value: vents.reduce((a, v) => a + (v.area_mm2 || 0), 0), unit: 'mm²' });
       if (r.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));

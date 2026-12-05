@@ -15,7 +15,7 @@ import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
 import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from './defaults.js';
-import { detailLabel, metricLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
+import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
 // The analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
@@ -315,7 +315,7 @@ export function mountAnalyze(env) {
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
     const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
-    nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, metricLabel(s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
+    nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, rowLabel((current() || { item: {} }).item.id, s.metric)), h('b', {}, fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
     const allW = [...new Set(r.warnings)], asmW = allW.filter((w) => /^ASSUMED: /.test(w));

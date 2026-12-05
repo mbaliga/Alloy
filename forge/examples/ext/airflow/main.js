@@ -999,6 +999,11 @@ function ventInfo(input) {
   const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'], vs = d && Array.isArray(d.vents) ? d.vents : [], w = vs.map((v) => v.width_mm).filter((x) => x > 0);
   return { count: vs.reduce((t, v) => t + (v.n || 1), 0), minWidth: w.length ? Math.min(...w) : null };
 }
+/** Total open area of the vents the design lists (the same list Heat reads). */
+function listedVentArea(input) {
+  const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
+  return d && Array.isArray(d.vents) ? d.vents.reduce((t, v) => t + (v.area_mm2 || 0), 0) : 0;
+}
 /** Lattice updates per second per cell count: measured on the CPU (natural convection carries the temperature lattice too); the GPU figure is an assumption, not measured here. */
 const LBM_RATE = { cpuNatural: 3.9e6, cpuForced: 8e6, gpu: 2e8 };
 const lbmSteps = (settings, nMax, natural, free) => Math.round(settings.flow_throughs * nMax / (0.04 * (natural ? 0.5 : free ? 1 : 0.7)));
@@ -1496,6 +1501,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   add('dead_zone_fraction', nIn ? nDead / nIn : 0, ''); add('dead_zone_volume', nDead * hM ** 3 * 1e6, 'cm3');
   add('interior_volume', nIn * hM ** 3 * 1e6, 'cm3');
   add('vents', vents.length, '');
+  const listed = { area_mm2: listedVentArea(input) }; add('vent_area_listed', listed.area_mm2, 'mm²'); add('vent_area_found', vents.reduce((t, v) => t + v.area_m2 * 1e6, 0), 'mm²');
   vents.slice(0, 8).forEach((v, i) => { add(`vent_${i + 1}_in`, v.in_m3s * 1000, 'L/s', v.centre); add(`vent_${i + 1}_out`, v.out_m3s * 1000, 'L/s', v.centre); });
   fans.fans.forEach((f, i) => { add(`fan_${i + 1}_flow`, (f.q || 0) * 1000, 'L/s', f.center); add(`fan_${i + 1}_pressure_rise`, f.dp, 'Pa', f.center); });
   const Lc = D.maxDim * 1e-3; add('reynolds', ref * Lc / air.nu, '');
@@ -1531,6 +1537,12 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   warnings.push(`Dead zone: interior air slower than ${(settings.dead_frac * 100).toFixed(1)} % of ${refNote} (${ref.toFixed(3)} m/s) = ${(settings.dead_frac * ref).toFixed(3)} m/s; ${nIn} interior cells, ${nDead} dead.`);
   if (!vents.length) warnings.push('No vents were found: the body box has no opening in its wall layers at this voxel size (vents narrower than a voxel are closed by the conservative voxelizer). The air inside moves only when a fan or a heat source drives it.');
   else warnings.push(`Vents: ${vents.length} found (largest ${(vents[0].area_m2 * 1e6).toFixed(0)} mm² on ${vents[0].face}); the in and out rows are the air entering and leaving the box through each, positive and separate so a vent that does both is visible.`);
+  { // one source for vents: the design's list (what Heat reads) against every opening this grid found in the wall
+    const found = vents.reduce((t, v) => t + v.area_m2 * 1e6, 0), A = (x) => `${Math.round(x)} mm²`;
+    if (vents.length || listed.area_mm2 > 0) warnings.push(listed.area_mm2 > 0
+      ? `Vent area: the design lists ${A(listed.area_mm2)} of vents (the figure Heat reads); this grid found ${vents.length} opening${vents.length === 1 ? '' : 's'} in the wall, ${A(found)} in all, which also counts ports, holes and seams.`
+      : `Vent area: the design lists no vent features, so Heat counts 0 mm² of vents. This grid found ${vents.length} opening${vents.length === 1 ? '' : 's'} in the wall, ${A(found)} in all: ports, holes and seams, not designed vents.`);
+  }
   if (interior.length < 8) warnings.push('The model has almost no air inside its bounding box, so the dead-zone numbers mean little.');
   if (streamNote) warnings.push(streamNote);
   if (inflow + outflow > 0 && Math.abs(inflow - outflow) > 0.1 * 0.5 * (inflow + outflow)) warnings.push(`Mass balance: vents bring in ${(inflow * 1000).toFixed(2)} L/s and take out ${(outflow * 1000).toFixed(2)} L/s (${(100 * Math.abs(inflow - outflow) / (0.5 * (inflow + outflow))).toFixed(0)} % apart): the flow has not settled, or leaks through cells that are not in a wall layer.`);
