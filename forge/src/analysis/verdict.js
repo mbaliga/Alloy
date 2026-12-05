@@ -84,11 +84,11 @@ function airflowVerdict({ result: r, settings }) {
     const bits = [];
     if (rise !== null) bits.push(`the air inside rises about ${Math.round(rise)} K above the room`);
     if (maxT !== null) bits.push(`the hottest solid reaches about ${deg(maxT)} (not conduction-resolved: trust Heat 3D for part temperatures)`);
-    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? `${vents} wall opening${vents === 1 ? '' : 's'}` : 'the openings'}${rowOf(r, 'vent_area_listed') === 0 ? ' (no designed vents)' : ''}`);
+    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? `${vents} grid-resolved opening${vents === 1 ? '' : 's'}${rowOf(r, 'vent_area_found') !== null ? ` (${sig(rowOf(r, 'vent_area_found'))} mm²)` : ''}` : 'the openings'}${rowOf(r, 'vent_area_listed') === 0 ? ' (no designed vents)' : ''}`);
     const body = bits.length ? bits.join(', ') : 'the air moves slowly';
     return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}`, notes, assumed: null };
   }
-  const dead = rowOf(r, 'dead_zone_fraction');
+  const dead = conv === 0 ? null : rowOf(r, 'dead_zone_fraction'); // not settled: no share of dead air is quoted
   const body = `${q !== null ? `${sig(q)} L/s of air goes through the vents` : 'the airflow is computed'}${dead !== null ? `, and ${Math.round(dead * 100)} % of the inside is still air` : ''}`;
   return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Airflow (estimate): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Airflow (estimate): ${body}.${sure}`, notes, assumed: null };
 }

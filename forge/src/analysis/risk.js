@@ -96,3 +96,25 @@ export function flagRows(res, { ext, analysis, label }) {
       detail: `${f.severity} · ${f.why} (margin ${f.margin === null ? 'n/a' : r(f.margin)}, confidence ${f.confidence}${hard ? '' : f.severity === 'high' ? ', advisory' : ''}) · ${res.validity}`, items: [{ where: f.where, flag: f.id }] };
   });
 }
+
+const GAP_KIND = { duty: 'no duty profile', 'structural-missing': 'Strength not run', 'structural-preset': 'Strength preset', 'structural-g': 'Strength g', 'structural-extra-loads': 'extra loads', 'component-mass': 'part masses',
+  material: 'material assumed', fatigue: 'fatigue data', tensile: 'tensile data', interlayer: 'inter-layer data', yieldT: 'temperature data', wet: 'moisture data', fields: 'stress field' };
+const JOINT_KIND = { joint: '', 'joint-cte': ' expansion', 'joint-creep': ' creep', 'thermal-rail': ' rail data', 'thermal-assembly': ' assembly temp', 'thermal-data': ' expansion data' };
+const TAIL_KIND = { 'thermal-fatigue': 'thermal fatigue', 'preload-change': 'preload change', 'clamp-gap': 'clamp gap' };
+/** The short kind clause of a flag, from its id: "joint CAP1", "material assumed", "moisture data". '' when the id says nothing more than the mechanism. */
+export function flagKind(f) {
+  const p = String(f.id).split(':'), k = p[1] || '';
+  if (f.mechanism === 'data_gap') return k in JOINT_KIND ? `joint ${p[2] || ''}${JOINT_KIND[k]}`.replace(/ +/g, ' ').trim() : GAP_KIND[k] || k.replace(/-/g, ' ');
+  for (const t of Object.keys(TAIL_KIND)) if (String(f.id).endsWith(t)) return TAIL_KIND[t];
+  return '';
+}
+/** One visible line per flag, "severity · mechanism · kind · body"; no two flags of a list read the same (a true repeat gets the id tail). Returns Map id -> text. */
+export function flagLabels(flags) {
+  const out = new Map(), seen = new Map();
+  for (const f of flags) {
+    const kind = flagKind(f), t = [f.severity, f.mechanism.replace('_', ' '), kind, f.body].filter(Boolean).join(' · ');
+    out.set(f.id, t); seen.set(t, (seen.get(t) || []).concat(f));
+  }
+  for (const [t, fs] of seen) if (fs.length > 1) fs.forEach((f) => out.set(f.id, `${t} · ${String(f.id).split(':').slice(1).join(' ')}`));
+  return out;
+}

@@ -4,7 +4,7 @@
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
 import { allMaterials, materialOf } from './materials.js';
 import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey } from './durability.js';
-import { SEVERITIES, sortFlags, flagsToCsv, flagsToMarkdown } from './risk.js';
+import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown } from './risk.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };
 const CONF_TEXT = {
@@ -147,10 +147,11 @@ export function mountDurability(env, api) {
       env.closeSheet ? h('button', { class: 'chip', id: 'risk-view', title: 'Close panel to see pins', onclick: () => env.closeSheet() }, 'view pins') : null,
       h('button', { class: 'chip', id: 'risk-csv', onclick: () => { env.download(new Blob([flagsToCsv(flags)], { type: 'text/csv' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.csv`); say('Risk flags saved as CSV.'); } }, 'export table (csv)'),
       h('button', { class: 'chip', id: 'risk-md', onclick: () => { env.download(new Blob([flagsToMarkdown(flags, { validity: result.validity })], { type: 'text/markdown' }), `${String(S.project.name || 'design').replace(/[^\w-]+/g, '_')}_risk_flags.md`); say('Risk flags saved as markdown.'); } }, 'export table (md)')));
+    const labels = flagLabels(flags);
     for (const f of sortFlags(flags)) {
       const open = st.sel === f.id;
       wrap.append(h('div', { class: 'row crow rflag ' + f.severity + (open ? ' sel' : ''), 'data-flag': f.id, 'data-severity': f.severity, onclick: () => { st.sel = open ? null : f.id; api.rerender(); } },
-        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, `${f.severity} · ${f.mechanism.replace('_', ' ')}${f.body ? ' · ' + f.body : ''}`),
+        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, labels.get(f.id)),
         h('span', { class: 'tag' }, `margin ${r4(f.margin)} · ${confWord(f.confidence)}`)));
       if (open) wrap.append(flagDetail(f));
     }
