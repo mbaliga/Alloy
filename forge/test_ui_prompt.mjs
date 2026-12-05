@@ -41,6 +41,11 @@ const grid5 = (page) => page.evaluate(() => {
   }
   return out;
 });
+/** Floating result/view overlays (the compass, the colour legend, the probe) must lie entirely outside the central 50 % x 50 % when shown (rectangles, not just samples). */
+const outsideCentral = async (page, label) => {
+  const bad = await page.evaluate(() => { const W = innerWidth, H = innerHeight, out = []; for (const q of ['#viewkit', '#vk-cv', '#legend', '#probe', '#rail']) { const e = document.querySelector(q); if (!e) continue; const cs = getComputedStyle(e); if (e.hidden || cs.display === 'none' || cs.visibility === 'hidden') continue; const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; if (r.right > W * 0.25 + 0.5 && r.left < W * 0.75 - 0.5 && r.bottom > H * 0.25 + 0.5 && r.top < H * 0.75 - 0.5) out.push([q, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]); } return out; });
+  assert.deepEqual(bad, [], label + ': the compass, rail, legend and probe lie outside the central region');
+};
 const DOCKED = new Set(['left', 'inspsec', 'p-layers', 'p-params', 'p-check', 'p-analyze', 'insp']); // the docked side panels of a desktop window (they are not floating cards); a phone has none open
 const CARDS = ['#nokey', '#reply', '#selbar', '#pf-acts', '#promptbar', '#dock', '#botstrip'];
 const cardsOutOfCentre = async (page, label) => {
@@ -71,6 +76,7 @@ for (const [name, vp, touch] of VIEWS) {
   if (name === 'phone') assert.deepEqual(c, {}, 'phone: the middle is the canvas and nothing else');
   await cardsOutOfCentre(page, name + ' first load');
   assert.deepEqual(await grid5(page), {}, name + ': first load, the 5x5 grid over the central 50 % x 50 % is all canvas');
+  await outsideCentral(page, name + ' first load');
   { const { H } = await page.evaluate(() => ({ H: innerHeight })); for (const q of ['#reply', '#nokey']) { const r = await R(page, q); if (r.vis) { assert.ok(r.t >= H * 0.75, `${name}: ${q} starts below 75 % of the height: ${JSON.stringify(r)}`); assert.ok(r.h <= 44.5, `${q} is one slim line`); } } }
   const nk = await R(page, '#nokey'), rp = await R(page, '#reply'), bar = await R(page, '#barrow');
   assert.ok(nk.vis && rp.vis, 'the no-key note and the hint are on the first screen');
@@ -201,6 +207,7 @@ for (const [name, vp, touch] of VIEWS) {
   if (name === 'phone') assert.deepEqual(c, {}, 'phone: after the template the middle is the canvas');
   await cardsOutOfCentre(page, name + ' template');
   assert.deepEqual(await grid5(page), {}, name + ': after the template, the 5x5 grid over the central 50 % x 50 % is all canvas');
+  await outsideCentral(page, name + ' template');
   for (const q of ['#reply', '#nokey']) { const r = await R(page, q); if (r.vis) assert.ok(r.t >= vp.height * 0.75 && r.h <= 44.5, `${name}: ${q} below 75 % and one slim line: ${JSON.stringify(r)}`); }
   const rp = await R(page, '#reply'), bar = await R(page, '#barrow'); assert.ok(rp.vis && rp.h <= 44 && rp.b <= bar.t, name + ': one slim row above the bar: ' + JSON.stringify(rp));
   const cards = await page.evaluate(() => ['#nokey', '#reply'].filter((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none'; }).map((q) => q + (document.querySelector(q).parentElement.id || document.querySelector(q).parentElement.className)));

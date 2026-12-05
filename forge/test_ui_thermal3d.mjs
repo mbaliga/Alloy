@@ -35,6 +35,11 @@ const newPage = async (ctx) => {
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
   await page.goto(url + 'index.html?start=box'); await page.waitForSelector('#p-layers .row', { state: 'attached', timeout: 30000 }); return page;
 };
+/** The result legend lies entirely outside the central 50 % x 50 % (25 %..75 % on both axes) and no point of the 5x5 grid over it hits the legend. */
+const legendClear = async (pg, label) => {
+  const r = await pg.evaluate(() => { const W = innerWidth, H = innerHeight, e = document.querySelector('#legend'); if (!e || e.hidden) return null; const b = e.getBoundingClientRect(); const hits = []; for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const x = W * (0.25 + 0.5 * i / 4), y = H * (0.25 + 0.5 * j / 4), t = document.elementFromPoint(x, y); if (t && t.closest('#legend')) hits.push([Math.round(x), Math.round(y)]); } return { b: [b.left, b.top, b.right, b.bottom].map(Math.round), inside: b.right > W * 0.25 + 0.5 && b.left < W * 0.75 - 0.5 && b.bottom > H * 0.25 + 0.5 && b.top < H * 0.75 - 0.5, hits, wide: b.width > 0 && b.height > 0 }; });
+  assert.ok(r && r.wide, label + ': the legend is shown'); assert.equal(r.inside, false, label + ': the legend lies outside the central region ' + JSON.stringify(r.b)); assert.deepEqual(r.hits, [], label + ': no central sample hits the legend');
+};
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await newPage(ctx);
 
@@ -88,6 +93,9 @@ assert.match(await page.textContent('#an-validity'), /estimate/); assert.match(a
 assert.equal(num(cpuF.voxel_size), 3); assert.ok(num(cpuF.active_voxels) > 100);
 await page.waitForSelector('#legend:not([hidden])'); const legendCpu = await page.textContent('#legend');
 assert.match(legendCpu, /voxel 3 mm/); assert.match(legendCpu, /active/); assert.match(legendCpu, /budget/); assert.match(legendCpu, /limit 8 000 000/);
+await legendClear(page, 'desktop, Analysis page, after Heat 3D');
+for (const [sel, name] of [['#pt-design', 'Model'], ['#left .ptabs [data-pane=check]', 'Check'], ['#left .ptabs [data-pane=layers]', 'Layers']]) { if (await page.isVisible(sel)) { await page.click(sel); await page.waitForTimeout(250); await legendClear(page, 'desktop, ' + name + ' page, after Heat 3D'); } }
+await page.click('#t-an'); await page.waitForSelector('#an-run', { state: 'attached' }); // back to the Analysis page for the rest
 if (gpuOk) {
   await setSettings({ quality: 'draft', h_mm: 3, backend: 'gpu' }); await page.waitForSelector('#an-result', { state: 'detached' }); await page.waitForSelector('#an-run');
   const gpuF = await runOnce(); const text = await page.textContent('#an-result');
@@ -133,6 +141,7 @@ assert.deepEqual(small, [], 'touch targets are at least 36 px tall');
 await pp.click('#an-run'); await pp.waitForSelector('#an-result', { timeout: 180000 });
 const pt = await pp.textContent('#an-result'); assert.match(pt, /budget 40,000/, 'a phone gets the phone budget for draft (the CPU path has the same 40 000 budget; the GPU phone budget is checked in test_voxel_core)'); assert.match(pt, /estimate/);
 await pp.waitForSelector('#legend:not([hidden])'); assert.match(await pp.textContent('#legend'), /voxel [\d.]+ mm/);
+await legendClear(pp, 'phone, after Heat 3D');
 assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll with a result on screen');
 
 assert.deepEqual(errors, [], 'no page errors'); assert.deepEqual(nets, [], 'no request leaves the origin');

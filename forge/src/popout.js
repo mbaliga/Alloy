@@ -65,8 +65,10 @@ export const POPOUT_CSS = `
 .pw-foot:empty,.pw-foot[hidden],.pw-x[hidden]{display:none}
 .pw-grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:2;background:linear-gradient(135deg,transparent 55%,color-mix(in srgb,var(--faint) 80%,transparent) 55% 62%,transparent 62% 72%,color-mix(in srgb,var(--faint) 80%,transparent) 72% 79%,transparent 79%)}
 .pw.min .pw-body,.pw.min .pw-foot,.pw.min .pw-grip{display:none}
+/* on the Model page the sheet ends above the prompt and dock row, as the docked Model sheet does (--bot-top is that row's top edge), however it was opened */
+body:not([data-page=analysis]):not([data-page=loops]) .pw.sheet{bottom:calc(var(--vh,100vh) - var(--bot-top,100vh) + var(--gap,6px));max-height:calc(var(--bot-top,100vh) - var(--hdr-b,56px) - 2 * var(--gap,6px))}
 .pw.min{height:auto!important}
-.pw.sheet{left:var(--edge,10px)!important;right:var(--edge,10px)!important;top:auto!important;width:auto!important;bottom:calc(var(--tabs-h,0px) + var(--gap,6px));z-index:10;border-radius:var(--bar-r,18px)}
+.pw.sheet{left:var(--edge,10px)!important;right:var(--edge,10px)!important;top:auto!important;width:auto!important;bottom:calc(var(--tabs-h,0px) + var(--gap,6px));max-height:calc(var(--vh,100vh) - var(--hdr-b,56px) - var(--tabs-h,0px) - 2 * var(--gap,6px));z-index:10;border-radius:var(--bar-r,18px)}
 .pw.sheet .pw-bar{cursor:grab}.pw.sheet .pw-grip{display:none}
 /* a window dragged over the page bar: its tab is the drop target */
 .pgtabs button[data-drop=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 22%,transparent);box-shadow:inset 0 0 0 2px var(--acc)}
