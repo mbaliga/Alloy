@@ -70,10 +70,59 @@ export function clampEnd(asset, i, preview) {
   return { k, side: sum[1] > sum[0] ? 1 : 0 };
 }
 
-/** The two one-tap presets: 'whole' keeps the part's whole box; 'end' keeps a quarter (at most 20 mm) of its longest direction at the clamp end (see clampEnd; without a mesh, the end nearer a wall of the new shell). */
+/**
+ * The clamp-like feature itself, in the case axes: the surface that stands off the part's main slab along its thinnest direction (a hook, lip or
+ * post), wherever it sits (an end, the middle, an edge). The slab is bounded by the lowest and highest levels carrying a real share of the part's
+ * flat faces facing along that direction; what lies beyond one of them, on the side with more area (over 1 % of the part's surface), is the
+ * stand-off. Returns { box: [x0,x1,y0,y1,z0,z1] (its extent, no margin), th, dir (+1 above the slab, -1 below), base (the slab level it stands on) }
+ * or null (no mesh, no stand-off, or one spread over most of the part, which is not a clamp but the shape of the part).
+ */
+export function clampFeature(asset, i, preview) {
+  const pt = preview && preview.parts && preview.parts[i];
+  if (!pt || !pt.tn) return null;
+  const m = orientOf(asset), pb = partBox(asset, i), size = [pb[1] - pb[0], pb[3] - pb[2], pb[5] - pb[4]];
+  const k = size.indexOf(Math.max(...size)), th = size.indexOf(Math.min(...size));
+  if (k === th) return null;
+  const v = (n) => apply3(m, [preview.pos[3 * n], preview.pos[3 * n + 1], preview.pos[3 * n + 2]]);
+  const tris = [], flat = new Map();
+  for (let t = pt.t0; t < pt.t0 + pt.tn; t++) {
+    const P3 = [v(preview.idx[3 * t]), v(preview.idx[3 * t + 1]), v(preview.idx[3 * t + 2])], [a, b, c] = P3;
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], nv = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const area = Math.hypot(...nv) / 2; if (!(area > 0)) continue;
+    const lvl = (a[th] + b[th] + c[th]) / 3; tris.push({ area, lvl, P3 });
+    if (Math.abs(nv[th]) / (2 * area) > 0.98 && Math.abs(a[th] - b[th]) < 1e-6 && Math.abs(a[th] - c[th]) < 1e-6) { const key = Math.round(lvl * 20) / 20; flat.set(key, (flat.get(key) || 0) + area); }
+  }
+  if (!flat.size) return null;
+  const total = tris.reduce((s, x) => s + x.area, 0), big = Math.max(...flat.values()), main = [...flat].filter(([, ar]) => ar >= 0.1 * big).map(([l]) => l);
+  const lo = Math.min(...main), hi = Math.max(...main), eps = 0.25;
+  const above = tris.filter((x) => x.lvl > hi + eps), below = tris.filter((x) => x.lvl < lo - eps), sum = (xs) => xs.reduce((s, x) => s + x.area, 0);
+  const dir = sum(above) >= sum(below) ? 1 : -1, sel = dir > 0 ? above : below;
+  if (!(sum(sel) > 0.01 * total)) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const x of sel) for (const p of x.P3) for (let q = 0; q < 3; q++) { mn[q] = Math.min(mn[q], p[q]); mx[q] = Math.max(mx[q], p[q]); }
+  const ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+  if (ext[k] > 0.6 * size[k]) return null; // spread along most of the part: the part's shape, not a clamp
+  return { box: [mn[0], mx[0], mn[1], mx[1], mn[2], mx[2]], th, dir, base: dir > 0 ? hi : lo };
+}
+
+/**
+ * The box around that stand-off for the "Keep just the clamp end" chip: its extent plus 1 mm sideways and 0.5 mm beyond its tip, grown back
+ * through the slab by the wall plus 1 mm so it overlaps the new wall and fuses to it (never past the part's own box).
+ */
+export function clampBox(asset, i, preview, wall) {
+  const f = clampFeature(asset, i, preview); if (!f) return null;
+  const pb = partBox(asset, i), band = (Number.isFinite(+wall) && +wall > 0 ? +wall : 2) + 1, out = f.box.slice();
+  for (let q = 0; q < 3; q++) { const d = q === f.th ? 0.5 : 1; out[2 * q] -= d; out[2 * q + 1] += d; }
+  const t = f.th; if (f.dir > 0) out[2 * t] = f.base - band; else out[2 * t + 1] = f.base + band;
+  for (let q = 0; q < 3; q++) { out[2 * q] = Math.max(out[2 * q], pb[2 * q]); out[2 * q + 1] = Math.min(out[2 * q + 1], pb[2 * q + 1]); }
+  return out.map(r1);
+}
+
+/** The two one-tap presets: 'whole' keeps the part's whole box; 'end' keeps a box around the clamp-like stand-off wherever it sits (clampBox), else a quarter (at most 20 mm) of its longest direction at the clamp end (see clampEnd; without a mesh, the end nearer a wall of the new shell). */
 export function presetKeepBox(asset, i, kind, ctx, preview) {
   const pb = partBox(asset, i);
   if (kind === 'whole') return pb.map(r1);
+  const cb = clampBox(asset, i, preview, ctx && ctx.wall); if (cb) return cb;
   const size = [pb[1] - pb[0], pb[3] - pb[2], pb[5] - pb[4]], k = size.indexOf(Math.max(...size)), len = Math.min(20, Math.max(size[k] / 4, Math.min(size[k], 5)));
   const sh = ctx && ctx.shell && ctx.shell.min && ctx.shell.max ? ctx.shell : null, ce = clampEnd(asset, i, preview);
   const dMin = sh ? Math.abs(pb[2 * k] - sh.min[k]) : 1, dMax = sh ? Math.abs(pb[2 * k + 1] - sh.max[k]) : 0, out = pb.slice();

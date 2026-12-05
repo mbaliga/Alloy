@@ -146,9 +146,55 @@ test('"Keep just the clamp end" picks the end of the part that holds the clamp, 
     assert.ok(sign > 0 ? right[0] > 10 : right[1] < -10, 'with the mesh the clamp end: ' + right);
     // the kept end box really contains the clamp block
     const hb = sign > 0 ? [28, 36] : [-36, -28]; assert.ok(right[0] <= hb[0] + 1e-6 && right[1] >= hb[1] - 1e-6, `box ${right} holds the clamp ${hb}`);
-    assert.ok(right[3] >= 13.9, 'and reaches the top of the clamp: ' + right);
+    // the box now wraps the clamp (z 4..14, y -6..6) instead of taking the whole end, so check the clamp's top on its own axis (z, index 5) and its width in y; the old index 3 (y1) only passed because the whole end was kept
+    assert.ok(right[5] >= 13.9, 'and reaches the top of the clamp: ' + right); assert.ok(right[2] <= -6 && right[3] >= 6, 'and its width: ' + right);
   }
   // a feature in the middle gives no clear end: the wall rule decides as before
   const mid = await stepOf([{ shape: lid.fuse(box([-6, 6, -6, 6, 4, 14])), name: 'LID' }]);
   const r2 = occt.ReadStepFile(mid, null); const m2 = assemblyFromMeshes(r2.meshes, null, 'm'); assert.equal(clampEnd(m2.asset, 0, m2.preview), null);
+});
+
+// "Keep just the clamp end" on the generated old case (tools/synth-case.mjs): the hook sits mid-lid, so the chip must find the stand-off
+// feature itself (not an end of the longest direction), and the Shell must then grow to carry it. Variants: as generated, the hook at the
+// high-x end, and that file turned 90 degrees about z.
+const rotZ90 = (b) => [-b[3], -b[2], b[0], b[1], b[4], b[5]]; // x0,x1,y0,y1,z0,z1 under (x,y) -> (-y,x)
+for (const [label, opts] of [['as generated', {}], ['hook at the high-x end', { hookX: 18 }], ['hook at the low-x end, turned 90 degrees about z', { hookX: -18, rotZ: 90 }]]) {
+  test(`clamp chip on the generated case (${label}): the box covers the hook with a margin and the Shell grows to carry it`, async () => {
+    const { presetKeepBox, clampBox } = await import('./src/keep-region-ui.js');
+    const { synthLayout } = await import('./tools/synth-case.mjs');
+    const rd = readAssembly(await occtimportjs(), await syntheticCaseWithHookStep(R, opts), 'synthetic case');
+    const P0 = emptyProject(); P0.assets.asm1 = JSON.parse(JSON.stringify(rd.asset));
+    const P1 = applyOps(P0, [{ op: 'design_enclosure', style: 'monolith', clearance: 0.5, wall: 1.6 }]).project, a = P1.assets.asm1;
+    const lid = a.parts.findIndex((p) => p.name === 'CASE_TOP');
+    let hook = synthLayout(opts).hook.stem.slice(); const lip = synthLayout(opts).hook.lip;
+    hook = [hook[0], hook[1], Math.min(hook[2], lip[2]), hook[3], hook[4], hook[5]];
+    if (opts.rotZ) hook = rotZ90(hook);
+    const hk = boxInFrame(P1, hook); // the hook, in the enclosure frame
+    assert.ok(clampBox(a, lid, rd.preview, 1.6), 'a stand-off feature is detected');
+    const plain = await S.build(P1), s0 = shellOf(plain);
+    const box = presetKeepBox(a, lid, 'end', { shell: { min: s0.bbox.min, max: s0.bbox.max }, wall: 1.6 }, rd.preview);
+    S.dispose(plain.id);
+    // a margin of at least 0.5 mm wherever the old part has material to give (its own box ends at the hook's tip, so the top has none)
+    const lb = a.parts[lid].bbox, pbx = boxInFrame(P1, [lb.min[0], lb.max[0], lb.min[1], lb.max[1], lb.min[2], lb.max[2]]);
+    for (const q of [0, 2, 4]) assert.ok(box[q] <= Math.max(pbx[q], hk[q] - 0.5) + 1e-6 && box[q + 1] >= Math.min(pbx[q + 1], hk[q + 1] + 0.5) - 1e-6 && box[q] <= hk[q] && box[q + 1] >= hk[q + 1], `box ${box} covers the hook ${hk} with a margin on axis ${q / 2}`);
+    assert.ok(box[1] - box[0] < 20 && box[5] - box[4] < 20, 'a box around the hook, not a whole end: ' + box);
+    const P2 = applyOps(P1, [{ op: 'keep_from', part: 'CASE_TOP', box }]).project, r = await S.build(P2);
+    try {
+      const f = P2.features.find((x) => x.type === 'keep_from'), s1 = shellOf(r);
+      assert.equal(r.status[f.id].ok, true, JSON.stringify(r.status[f.id]));
+      assert.ok(s1.valid && s1.solids === 1, 'valid single solid');
+      for (const q of [0, 2, 4]) assert.ok(s1.bbox.min[q / 2] <= hk[q] + 0.05 && s1.bbox.max[q / 2] >= hk[q + 1] - 0.05, `the Shell ${JSON.stringify(s1.bbox)} reaches the hook ${hk} on axis ${q / 2}`);
+      assert.ok(s1.bbox.max[1] > s0.bbox.max[1] + 3 || s1.bbox.max[0] > s0.bbox.max[0] + 3 || s1.bbox.max[2] > s0.bbox.max[2] + 3 || s1.bbox.min[0] < s0.bbox.min[0] - 3 || s1.bbox.min[2] < s0.bbox.min[2] - 3, 'the Shell grew');
+    } finally { S.dispose(r.id); }
+  });
+}
+
+test('a part with no stand-off feature keeps the old rule (the end nearer the new wall)', async () => {
+  const { presetKeepBox, clampBox } = await import('./src/keep-region-ui.js');
+  const rd = readAssembly(await occtimportjs(), await syntheticCaseWithHookStep(R), 'synthetic case');
+  const bot = rd.asset.parts.findIndex((p) => p.name === 'CASE_BOTTOM');
+  assert.equal(clampBox(rd.asset, bot, rd.preview, 2), null, 'the plain bottom half has none');
+  assert.equal(clampBox(rd.asset, bot, null, 2), null, 'and nothing without a mesh');
+  const b = presetKeepBox(rd.asset, bot, 'end', null, rd.preview), pb = rd.asset.parts[bot].bbox;
+  assert.ok(b[1] - b[0] <= 20.001 || b[3] - b[2] <= 20.001 || b[5] - b[4] <= 20.001, 'a short end piece: ' + b);
 });
