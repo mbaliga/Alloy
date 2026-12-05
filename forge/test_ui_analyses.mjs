@@ -85,7 +85,7 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   await edit(page, function () { P.features.forEach((f) => { if (f.type === 'slot') f.width = '2.4'; }); }); await page.waitForFunction(() => !window.__af.analyze.state.result, null, { timeout: 30000 });
   // Heat 3D at its default resolution
   const d3 = await runChip(page, 'thermal3d', T + ' heat 3D');
-  assert.match(d3.text, /^The (board|hottest part) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + d3.text); assert.ok(d3.wall < 60, T + ': Heat 3D under a minute here, took ' + d3.wall);
+  assert.match(d3.text, /^The (board|hottest point) reaches about \d+ °C \(limit 85 °C\)/, T + ': ' + d3.text); assert.ok(d3.wall < 60, T + ': Heat 3D under a minute here, took ' + d3.wall);
   // the two heat answers on one design: each card its own verdict, the other labelled, the agreement or the difference said, and which one to trust
   const again = await runChip(page, 'thermal', T + ' heat (after heat 3D)');
   const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value; const e = m(A.state.result, 'max_component_temp'), d = m(A.state.recent['thermal-3d'].result, 'max_temp'), o1 = m(A.state.result, 'max_outer_surface_temp'), o3 = m(A.state.recent['thermal-3d'].result, 'max_outer_surface_temp'); return Math.max(Math.abs(e - d), Math.abs(o1 - o3)); });
@@ -101,7 +101,7 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   // the starter's 2.4 mm vents need a 1.2 mm grid: too slow on a CPU, so it says so; the small assembly case fits the time limit and is solved
   // whether the grid the time allows can see the 2.4 mm vents depends on the speed measured on this device (a fast device or a GPU solves it): either way the result is honest
   airflowRefused = af.level === 'invalid';
-  if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
+  if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^(NOT CONVERGED\. )?Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
   else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents|had not settled when the run ended/); /* two honest reasons for an invalid result */ assert.match(af.text, /Allow \d+ (min|s)/); if (/grid is too coarse/.test(af.text)) assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); else assert.match(af.text, /snapshot, not an answer/, T + ': an unsettled run says it is a snapshot'); }
   assert.ok(await page.locator('#an-result [data-warning]').first().textContent().then((t) => t.length > 20), T + ': the reason is stated');
   // Strength: a screening estimate with the board's weight

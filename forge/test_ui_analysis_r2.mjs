@@ -73,7 +73,7 @@ await page.click('#an-cancel'); await page.waitForSelector('#an-run'); assert.eq
   const h = await runChip('thermal'), d3 = await runChip('thermal3d'), again = await runChip('thermal');
   console.log(`  heat: ${h.text}\n  heat 3D: ${d3.text}`);
   // each Heat card is one named analysis with its own verdict (np-analyses): Heat talks about the board, Heat 3D about the hottest part, and both name the other reading and say whether they agree
-  assert.match(again.text, /^The board reaches/); assert.match(d3.text, /^The hottest part reaches/); assert.match(again.text, /Heat and Heat 3D (agree within \d+(\.\d)? K|differ by \d+(\.\d)? K)/); assert.ok(again.level && d3.level);
+  assert.match(again.text, /^The board reaches/); assert.match(d3.text, /^The hottest point reaches/); assert.match(again.text, /Heat and Heat 3D (agree within \d+(\.\d)? K|differ by \d+(\.\d)? K)/); assert.ok(again.level && d3.level);
   assert.match(d3.text, /Heat and Heat 3D (agree within \d+ K|differ by \d+ K)/); assert.ok(d3.wall < 90, `heat 3D took ${d3.wall.toFixed(0)} s`);
   const gap = await page.evaluate(() => { const A = window.__af.analyze, m = (r, n) => r.summary.find((x) => x.metric === n).value, a = A.state.result, b = A.state.recent['thermal-3d'].result; return Math.max(Math.abs(m(a, 'max_component_temp') - m(b, 'max_temp')), Math.abs(m(a, 'max_outer_surface_temp') - m(b, 'max_outer_surface_temp'))); });
   assert.ok(gap < 6, `Heat and Heat 3D within 6 K on the starter, ${gap.toFixed(1)} K`);

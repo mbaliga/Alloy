@@ -52,7 +52,7 @@ test('heat and heat 3D on one design: each card is ONE analysis, named, with its
   const b = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } });
   assert.equal(a.label, 'Heat (estimate)'); assert.equal(b.label, 'Heat 3D');
   assert.equal(a.notes.length, 1); assert.match(a.text, /Heat and Heat 3D differ by 14 K/); assert.match(a.text, /Trust Heat 3D for hot spots on the outside/); assert.doesNotMatch(a.text, /uses the higher reading|One verdict/);
-  assert.match(a.text, /^The board reaches about 60 °C \(limit 85 °C\) and the outside about 38 °C/, 'its own readings'); assert.match(b.text, /^The hottest part reaches about 46 °C \(limit 85 °C\) and the outside about 46 °C/, 'its own readings');
+  assert.match(a.text, /^The board reaches about 60 °C \(limit 85 °C\) and the outside about 38 °C/, 'its own readings'); assert.match(b.text, /^The hottest point reaches about 46 °C \(limit 85 °C\) and the outside about 46 °C/, 'its own readings');
   assert.equal(a.also.label, 'Heat 3D'); assert.match(a.also.text, /outside about 46 °C/); assert.equal(b.also.label, 'Heat (estimate)'); assert.match(b.also.text, /about 60 °C/);
   // the case that used to give opposite touch verdicts: 39 against 49 degrees on the outside, 48 limit. Each says its own thing, and the other one is named.
   const lo = heat({ board_temp: 62, max_component_temp: 62, max_outer_surface_temp: 39.2 }), hi = heat({ max_temp: 50, max_component_temp: 50, max_outer_surface_temp: 49 });
@@ -98,7 +98,7 @@ test('strength: one plain sentence (survives ... with a wide margin / at risk at
 test('airflow: natural convection is informational (no pass or fail words) and says "not converged" with what to do; an invalid result shows its reason', () => {
   const nat = { summary: rows({ max_air_temperature_rise: 12, max_temperature: 37.4, through_flow: 0.00069, vents: 11, converged: 0 }), warnings: [], fields: [], validity: 'experimental' };
   let v = verdictFor({ id: 'airflow', result: nat, setup: setup(), settings: { mode: 'natural' }, limits: {} });
-  assert.match(v.text, /^Natural convection \(experimental, informational\)/); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
+  assert.match(v.text, /^NOT CONVERGED\. Natural convection \(experimental, informational\)/); assert.match(v.headline, /^NOT CONVERGED\. /); assert.match(v.text, /not conduction-resolved: trust Heat 3D/); assert.match(v.text, /11 wall openings/); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
   assert.equal(v.level, 'warn');
   v = verdictFor({ id: 'airflow', result: { ...nat, invalid: 'The grid is too coarse to see the vents: try Fine.' }, setup: setup(), settings: { mode: 'natural' } });
   assert.equal(v.level, 'invalid'); assert.match(v.text, /too coarse to see the vents/);

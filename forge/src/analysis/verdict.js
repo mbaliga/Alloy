@@ -34,7 +34,8 @@ function heatOwn(kind, { result: r, setup, limits }) {
   const hotLim = lim(limits, hotId, 85), outLim = lim(limits, 'max-outer-temp', 48);
   if (r.invalid || (total !== null && !(total > 0))) return { level: 'invalid', headline: 'No heat source: result is meaningless.', text: 'No heat source: result is meaningless. Set the board power under Conditions.', assumed: null, hot, out };
   if (hot === null) return { level: 'info', headline: 'No temperature in this result.', text: 'This run gave no temperature.', assumed, hot, out };
-  const subject = board !== null && Math.abs(board - hot) < 1.5 ? 'The board' : 'The hottest part';
+  // the sentence names the quantity of the row it quotes: Heat's max_component_temp is 'Hottest part (board included)'; Heat 3D's max_temp is 'Hottest point (board included)'
+  const subject = board !== null && Math.abs(board - hot) < 1.5 ? 'The board' : est ? 'The hottest part' : 'The hottest point';
   // The model's own stated uncertainty (K): a value inside it of a limit is never a pass and never a fail, it is "close to the limit".
   const unc = est ? HEAT_UNCERTAINTY_K : HEAT3D_UNCERTAINTY_K;
   const state = (v, L) => (v === null ? 'ok' : v > L + unc ? 'over' : v >= L - unc ? 'close' : 'ok');
@@ -82,14 +83,14 @@ function airflowVerdict({ result: r, settings }) {
   if (natural) {
     const bits = [];
     if (rise !== null) bits.push(`the air inside rises about ${Math.round(rise)} K above the room`);
-    if (maxT !== null) bits.push(`the hottest solid reaches about ${deg(maxT)}`);
-    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? vents : 'the'} vent${vents === 1 ? '' : 's'}`);
+    if (maxT !== null) bits.push(`the hottest solid reaches about ${deg(maxT)} (not conduction-resolved: trust Heat 3D for part temperatures)`);
+    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? `${vents} wall opening${vents === 1 ? '' : 's'}` : 'the openings'}${rowOf(r, 'vent_area_listed') === 0 ? ' (no designed vents)' : ''}`);
     const body = bits.length ? bits.join(', ') : 'the air moves slowly';
-    return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `Natural convection (experimental): ${body}.`, text: `Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}`, notes, assumed: null };
+    return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}`, notes, assumed: null };
   }
   const dead = rowOf(r, 'dead_zone_fraction');
   const body = `${q !== null ? `${sig(q)} L/s of air goes through the vents` : 'the airflow is computed'}${dead !== null ? `, and ${Math.round(dead * 100)} % of the inside is still air` : ''}`;
-  return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `Airflow (estimate): ${body}.`, text: `Airflow (estimate): ${body}.${sure}`, notes, assumed: null };
+  return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Airflow (estimate): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Airflow (estimate): ${body}.${sure}`, notes, assumed: null };
 }
 
 /** Where a point is on a body, in words a person would use: "at the top", "at the right end". `bb` is { min:[x,y,z], max:[x,y,z] } of the design. */

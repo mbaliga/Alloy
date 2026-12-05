@@ -14,8 +14,8 @@ export function humanize(id) {
 const METRICS = {
   max_component_temp: 'Hottest part', max_outer_surface_temp: 'Outer surface (touch)', board_temp: 'Board temperature', internal_air_temp: 'Air inside the case',
   total_heat: 'Heat produced', heat_out_convection: 'Heat lost to the air', heat_out_radiation: 'Heat radiated', heat_out_contact: 'Heat into the mount (contact)',
-  heat_out_fixed_temp: 'Heat into the fixed-temperature face', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Vent area now', vent_area_needed: 'Vent area needed', vent_area_listed: 'Vent area in the design', vent_area_found: 'Wall openings found (area)',
-  vents: 'Wall openings found', vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
+  heat_out_fixed_temp: 'Heat into the fixed-temperature face', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Designed vent area', vent_area_needed: 'Vent area needed', vent_area_listed: 'Designed vent area', vent_area_found: 'Wall openings found (area)',
+  vents: 'Wall openings found', vent_area_design: 'Openings opened by area (model)', vent_area_grid: 'Openings opened by area (grid)', max_temperature: 'Hottest solid (not conduction-resolved)', vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
   limit_reached: 'Limit reached', run_time: 'Run time', energy_balance_error: 'Heat balance residual', equilibrium_error: 'Force balance residual',
   max_von_mises: 'Peak stress', max_von_mises_unsmoothed: 'Peak stress (raw)', min_safety_factor: 'Lowest safety factor', max_displacement: 'Largest movement',
   stiffness: 'Stiffness', strain_energy: 'Strain energy', applied_force: 'Applied force', reaction_force: 'Support force', stress_over_linear_limit: 'Stress over the linear limit',
@@ -28,6 +28,7 @@ const METRICS = {
 const BY_ANALYSIS = {
   'thermal-3d': { max_component_temp: 'Hottest part (board excluded)', max_temp: 'Hottest point (board included)' },
   'thermal-estimate': { max_component_temp: 'Hottest part (board included)' },
+  airflow: { max_temperature: 'Hottest solid (not conduction-resolved)' },
 };
 /** The label of a result row on one analysis's card. */
 export function rowLabel(analysisId, id) { const o = BY_ANALYSIS[String(analysisId || '').split('.').pop()]; return (o && o[String(id).toLowerCase()]) || metricLabel(id); }
@@ -136,9 +137,11 @@ export const TERMS = {
 
 const DEC = { '°C': 1, '°': 1, K: 1, W: 2, mW: 1, 'W/m²K': 0, 'mm²': 0, mm: 2, 'mm³': 0, cm3: 1, 'cm³': 1, g: 1, N: 1, MPa: 1, Pa: 0, '%': 0, s: 1, 'm/s': 2, 'm³/s': 4 };
 /** A number at the precision a person reads: 60.144 °C -> "60.1 °C"; a residual like 4.4e-7 W -> "about 0 W". */
+const YESNO = new Set(['converged', 'coarse', 'limit_reached', 'peak_on_boundary']);
 export function fmtValue(metric, value, unit) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '' : String(value);
   const u = unit ? ' ' + unit : '';
+  if (YESNO.has(String(metric).toLowerCase()) && (value === 0 || value === 1)) return value ? 'yes' : 'no'; // a flag reads as a word, never as 1 or 0
   if (/(error|residual)/i.test(String(metric)) && Math.abs(value) < 1e-3) return 'about 0' + u;
   const d = unit in DEC ? DEC[unit] : null;
   let s;

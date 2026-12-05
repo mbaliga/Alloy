@@ -17,6 +17,7 @@ import { airflowPreflight } from './airflow-plan.js';
 import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from './defaults.js';
 import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
 
+const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0 && !r.invalid; // a run that has not settled says so on its badge
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
 // The analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
 export const BUILT_IN = [
@@ -304,7 +305,7 @@ export function mountAnalyze(env) {
   function resultBlock() {
     const r = st.result, wrap = h('div', { class: 'ares', id: 'an-result' });
     const [vb, vt] = tip(VALIDITY_TEXT[r.validity]);
-    wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto', title: resultTiming(r).tip }, resultTiming(r).text)), vt);
+    wrap.append(h('div', { class: 'sub' }, 'Result', h('span', { class: `vbadge ${r.validity}`, id: 'an-validity' }, notConverged(r) ? `${BADGE[r.validity]} · NOT CONVERGED` : BADGE[r.validity]), vb, h('span', { class: 'tag', style: 'margin-left:auto', title: resultTiming(r).tip }, resultTiming(r).text)), vt);
     const vdb = verdictBlock(r); if (vdb) wrap.append(vdb);
     const imp = improveStrip(r, current()); if (imp) { imp.id = 'an-improve'; wrap.append(imp); } // what to do about it, right under the sentence
     // then each declared check against its limit, in words and a mark (not colour alone), whether or not the check is switched on for the scorecard; none when the result is not valid or the check does not apply to this run
