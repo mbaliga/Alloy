@@ -943,6 +943,21 @@ async function lbmGpuBackend() {
   } catch (e) { lbmGpuBackend.lastError = String((e && e.message) || e); return null; }
 }
 
+// ───────── shared source: vent-account.js ─────────
+// ONE account of vent area, shared by Heat (estimate) and Airflow (bundled into both by tools/bundle-ext.mjs, so neither can drift).
+// "Vents" are the designed vent features (the list src/vents.js measures from the document and stores with the heat estimate).
+// "Other openings" are everything else a grid finds in the wall (ports, holes, seams): only Airflow can see them, and they are never counted as vents.
+// ventAccount(list, found?) -> { designed_mm2, designed_count, found_count, found_mm2, other_mm2, clause }
+//   list: [{ area_mm2 }] the designed vents; found: { count, area_mm2 } the wall openings a grid found (optional).
+function ventAccount(list, found) {
+  const vs = (Array.isArray(list) ? list : []).filter((v) => v && v.area_mm2 > 0), designed = vs.reduce((t, v) => t + v.area_mm2, 0);
+  const f = found && Number.isFinite(found.count) && Number.isFinite(found.area_mm2) ? found : null, A = (x) => `${Math.round(x)} mm²`;
+  const clause = designed > 0
+    ? `Vent area: ${A(designed)} of designed vents${f ? `; the wall has ${f.count} opening${f.count === 1 ? '' : 's'}, ${A(f.area_mm2)} in all, which also counts ports, holes and seams` : ''}.`
+    : `Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents${f ? ` (this grid found ${f.count} of them, ${A(f.area_mm2)})` : ' (Airflow lists them)'}.`;
+  return { designed_mm2: designed, designed_count: vs.length, found_count: f ? f.count : null, found_mm2: f ? f.area_mm2 : null, other_mm2: f ? Math.max(0, f.area_mm2 - designed) : null, clause };
+}
+
 // ───────── package: package-main.js ─────────
 // Airflow (A5): lattice Boltzmann flow (D3Q19, Smagorinsky large-eddy closure) on the voxel grid of the design, on WebGPU with a CPU
 // fallback. This file is concatenated after the core files (grid.js, lbm.js, gpu-lbm.js) by tools/bundle-ext.mjs into
@@ -1002,7 +1017,7 @@ function ventInfo(input) {
 /** Total open area of the vents the design lists (the same list Heat reads). */
 function listedVentArea(input) {
   const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
-  return d && Array.isArray(d.vents) ? d.vents.reduce((t, v) => t + (v.area_mm2 || 0), 0) : 0;
+  return ventAccount(d && d.vents).designed_mm2; // the one function Heat uses too (analysis/shared/vent-account.js)
 }
 /** Lattice updates per second per cell count: measured on the CPU (natural convection carries the temperature lattice too); the GPU figure is an assumption, not measured here. */
 const LBM_RATE = { cpuNatural: 3.9e6, cpuForced: 8e6, gpu: 2e8 };
@@ -1123,7 +1138,7 @@ function buildDomain(input, settings, ctx) {
   if (!vm) throw new Error('could not fit the model into the lattice limit');
   const { grid, mat } = vm, [nx, ny, nz] = grid.dims, N = grid.total, flags = new Uint8Array(N);
   const opened = settings.openVents ? openVentsFromProbe({ grid, mat, bb, meshes, nBodies: bodies.length, hProbe: settings.openVentsH }) : null;
-  if (opened && opened.fineArea_mm2 > 0) warnings.push(`Vents opened by area: ${opened.components} opening${opened.components === 1 ? '' : 's'} of ${opened.fineArea_mm2.toFixed(0)} mm² in total in the design became ${opened.cells} voxel columns of ${opened.coarseArea_mm2.toFixed(0)} mm² at ${grid.h.toFixed(2)} mm.`);
+  if (opened && opened.fineArea_mm2 > 0) warnings.push(`Wall openings opened by area: ${opened.components} opening${opened.components === 1 ? '' : 's'} of ${opened.fineArea_mm2.toFixed(0)} mm² in total in the model became ${opened.cells} voxel columns of ${opened.coarseArea_mm2.toFixed(0)} mm² at ${grid.h.toFixed(2)} mm.`);
   let solid = 0, fluid = 0;
   for (let c = 0; c < N; c++) { if (mat[c] !== 0 && mat[c] !== CAVITY) { flags[c] = LBM_SOLID; solid++; } else fluid++; }
   // body box in cell indices: the wall layer sits at floor(lo) .. ceil(hi) - 1
@@ -1336,6 +1351,12 @@ function cpuDevice(S) { return { kind: 'cpu', S, async step(k) { lbmAdvance(S, k
  * Build the lattice, run it to a steady state (or the time cap) and average the last samples. Returns everything the result needs.
  * plan: { uRef (m/s), uLat, mode, ... } is computed by the caller; ctx: { progress(f), signal }.
  */
+/** What goes in through the openings equals what comes out, within 10 %: one test, used to open the averaging window and again on the averaged flow, so "settled" means the same thing everywhere. */
+const MASS_BALANCE_TOL = 0.1;
+function ventsBalanced(D, M, sc) {
+  const vs = findVents(D, { ux: M.ux, uy: M.uy, uz: M.uz }, sc), a = vs.reduce((t, v) => t + v.in_m3s, 0), b = vs.reduce((t, v) => t + v.out_m3s, 0);
+  return !(a + b > 0) || Math.abs(a - b) / (0.5 * (a + b)) <= MASS_BALANCE_TOL;
+}
 async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan }) {
   const t0 = Date.now(), N = D.N, fluidIdx = [];
   for (let c = 0; c < N; c++) if ((D.flags[c] & 7) === LBM_FLUID) fluidIdx.push(c);
@@ -1362,11 +1383,16 @@ async function drive({ D, sim, dev, sc, air, fans, th, settings, ctx, plan }) {
     const tRel = th && tHist.length > 1 ? Math.abs(tHist[tHist.length - 1] - tHist[tHist.length - 2]) / Math.max(1e-9, Math.abs(tmax)) : 0;
     if (plan.windowed && th) { const W = 12, mean = (a0, a1) => { let t = 0; for (let q = a0; q < a1; q++) t += tHist[q]; return t / (a1 - a0); }; tRelW = tHist.length >= 2 * W ? Math.abs(mean(tHist.length - W, tHist.length) - mean(tHist.length - 2 * W, tHist.length - W)) / Math.max(1e-9, Math.abs(mean(tHist.length - W, tHist.length))) : 1; }
     if (steady < 3 && steps >= plan.earlyFrac * plan.steps && rel < tolKe && (!th || (plan.windowed ? tRelW : tRel) < tolT)) steady++; else if (rel >= tolKe || (th && (plan.windowed ? tRelW : tRel) >= tolT)) steady = 0;
-    if (steps >= plan.earlyFrac * plan.steps && (steady >= 2 || (!plan.windowed && steps >= 0.7 * plan.steps) || secs > (plan.windowed ? 0.62 : 0.7) * settings.max_seconds)) { // averaging window
+    if (steps >= plan.earlyFrac * plan.steps && ((steady >= 2 && (avgN > 0 || ventsBalanced(D, M, sc))) || (!plan.windowed && steps >= 0.7 * plan.steps) || secs > (plan.windowed ? 0.62 : 0.7) * settings.max_seconds)) { // averaging window
       if (steady < 2 && secs > (plan.windowed ? 0.62 : 0.7) * settings.max_seconds) timeAvg = true; // the time limit, not the flow, opened the window
       if (!sums) sums = { ux: new Float64Array(N), uy: new Float64Array(N), uz: new Float64Array(N), rho: new Float64Array(N), T: th ? new Float64Array(N) : null };
       for (let c = 0; c < N; c++) { sums.ux[c] += M.ux[c]; sums.uy[c] += M.uy[c]; sums.uz[c] += M.uz[c]; sums.rho[c] += M.rho[c]; if (th) sums.T[c] += th.T[c]; }
-      avgN++; if (avgN >= avgNeeded) { converged = steady >= 2; if (!converged && timeAvg) capped = true; break; }
+      avgN++;
+      if (avgN >= avgNeeded) { // enough samples: the AVERAGED flow must also balance (in = out within 10 %) or the window keeps filling until the time limit
+        const avg = { ux: new Float32Array(N), uy: new Float32Array(N), uz: new Float32Array(N) }; for (let c = 0; c < N; c++) { avg.ux[c] = sums.ux[c] / avgN; avg.uy[c] = sums.uy[c] / avgN; avg.uz[c] = sums.uz[c] / avgN; }
+        const bal = ventsBalanced(D, avg, sc);
+        if (bal || secs > settings.max_seconds) { converged = steady >= 2 && bal; if (!converged && (timeAvg || !bal)) capped = true; break; }
+      }
     }
     if (secs > settings.max_seconds) { capped = true; break; }
   }
@@ -1486,6 +1512,8 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   for (let kk = D.bi0[2] + 1; kk < D.bi1[2] - 1; kk++) for (let j = D.bi0[1] + 1; j < D.bi1[1] - 1; j++) for (let i = D.bi0[0] + 1; i < D.bi1[0] - 1; i++) { const c = i + nx * (j + ny * kk); if ((D.flags[c] & 7) === LBM_FLUID) { interior.push(c); sumSp += speed[c]; } }
   nIn = interior.length;
   const inflow = vents.reduce((a, v) => a + v.in_m3s, 0), outflow = vents.reduce((a, v) => a + v.out_m3s, 0), through = Math.min(inflow, outflow);
+  // "settled" is ONE fact: the kinetic energy stopped changing AND what comes in equals what goes out (within 10 %). Every row, sentence and badge reads this.
+  const massErr = inflow + outflow > 0 ? Math.abs(inflow - outflow) / (0.5 * (inflow + outflow)) : 0, unbalanced = massErr > MASS_BALANCE_TOL, settled = !!run.converged && !unbalanced;
   let ref = settings.freeSpeed > 0 ? settings.freeSpeed : 0, refNote = settings.freeSpeed > 0 ? 'the free-stream speed' : '';
   if (!(ref > 0)) { let s = 0, n = 0; for (const v of vents) for (const c of v.cells) { const a = FACE_LIST.indexOf(v.face) >> 1, o = v.face[0] === '+' ? 1 : -1; if ([M.ux, M.uy, M.uz][a][c] * o < 0) { s += speed[c]; n++; } } if (n) { ref = s / n; refNote = 'the mean speed through the inflow vents'; } }
   if (!(ref > 0) && fans.fans.length) { ref = Math.sqrt(2 * Math.max(...fans.fans.map((f) => f.dp0)) / air.rho) * 0.5; refNote = 'half the speed a fan pressure rise would give'; }
@@ -1497,7 +1525,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   add('max_speed', maxSp, 'm/s', posOf(maxAt)); add('reference_speed', ref, 'm/s');
   add('mean_speed_interior', nIn ? sumSp / nIn : 0, 'm/s');
   add('through_flow', through * 1000, 'L/s'); add('through_flow_cfm', through * 1000 * L_PER_S_TO_CFM, 'cfm');
-  add('mass_balance_error', inflow + outflow > 0 ? Math.abs(inflow - outflow) / (0.5 * (inflow + outflow)) : 0, '');
+  add('mass_balance_error', massErr, '');
   add('dead_zone_fraction', nIn ? nDead / nIn : 0, ''); add('dead_zone_volume', nDead * hM ** 3 * 1e6, 'cm3');
   add('interior_volume', nIn * hM ** 3 * 1e6, 'cm3');
   add('vents', vents.length, '');
@@ -1506,7 +1534,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   fans.fans.forEach((f, i) => { add(`fan_${i + 1}_flow`, (f.q || 0) * 1000, 'L/s', f.center); add(`fan_${i + 1}_pressure_rise`, f.dp, 'Pa', f.center); });
   const Lc = D.maxDim * 1e-3; add('reynolds', ref * Lc / air.nu, '');
   add('cell_reynolds', maxSp * hM / air.nu, ''); add('lattice_mach', run.umaxSeen * Math.sqrt(3), '');
-  add('voxel_size', h, 'mm'); add('lattice_cells', N, ''); add('lattice_budget', D.budget, ''); add('steps', run.steps, ''); add('converged', run.converged ? 1 : 0, '');
+  add('voxel_size', h, 'mm'); add('lattice_cells', N, ''); add('lattice_budget', D.budget, ''); add('steps', run.steps, ''); add('converged', settled ? 1 : 0, '');
   add('solve_seconds', +run.seconds.toFixed(2), 's');
   const fastInfo = settings.fast || null, coarse = !!(fastInfo && fastInfo.coarse);
   if (fastInfo) { add('coarse', coarse ? 1 : 0, ''); if (D.opened && D.opened.components) { add('vent_area_design', D.opened.fineArea_mm2, 'mm2'); add('vent_area_grid', D.opened.coarseArea_mm2, 'mm2'); } }
@@ -1532,20 +1560,18 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   // honest statements
   warnings.push(`Lattice: ${D.dims.join('×')} = ${N.toLocaleString('en')} cells of ${h.toFixed(3)} mm (budget ${D.budget.toLocaleString('en')} for ${settings.quality} on ${gpu ? (device === 'phone' ? 'a phone GPU' : 'a laptop GPU') : settings.backend === 'cpu' ? 'the CPU' : 'the CPU fallback'}; hard limit ${LBM_HARD_LIMIT.toLocaleString('en')}). Margin ${D.margin.toFixed(1)} mm around the model; ${D.solid.toLocaleString('en')} solid cells.`);
   if (device === 'phone' && gpu) warnings.push('Phone: the lattice is limited to about 64³ cells, so vents and walls are coarse; treat the result as a first look.');
-  warnings.push(`Solver: ${gpu ? 'WebGPU' : 'CPU'}, ${run.steps.toLocaleString('en')} steps (${run.avgN} averaged samples) in ${run.seconds.toFixed(1)} s; ${run.converged ? 'the kinetic energy settled (relative change under 0.2 % per interval)' : run.capped ? `stopped at the time limit (${settings.max_seconds} s): NOT converged, treat the numbers as a snapshot` : 'did not fully settle in the planned number of steps: treat the numbers as approximate'}.`);
+  warnings.push(`Solver: ${gpu ? 'WebGPU' : 'CPU'}, ${run.steps.toLocaleString('en')} steps (${run.avgN} averaged samples) in ${run.seconds.toFixed(1)} s; ${settled ? 'the kinetic energy settled (relative change under 0.2 % per interval) and the mass balance closed' : run.converged && unbalanced ? `the kinetic energy settled but the mass balance did not close (${(massErr * 100).toFixed(0)} % apart): NOT converged, treat the numbers as a snapshot` : run.capped ? `stopped at the time limit (${settings.max_seconds} s): NOT converged, treat the numbers as a snapshot` : 'did not fully settle in the planned number of steps: treat the numbers as approximate'}.`);
   warnings.push(`Scaling: lattice speed ${sc.uLat} stands for ${uRef.toFixed(2)} m/s; time step ${(sc.dt * 1e6).toFixed(2)} µs; lattice viscosity ${sc.nuLat.toFixed(5)} (tau ${(3 * sc.nuLat + 0.5).toFixed(3)})${sc.raised ? `; the real viscosity would give ${sc.nuPhysLat.toFixed(5)}, below the stable limit, so the viscosity is RAISED to the limit and the simulated Reynolds number is lower than the real one (the Smagorinsky term models the missing turbulence only in part)` : ''}. Largest lattice Mach number ${(run.umaxSeen * Math.sqrt(3)).toFixed(2)}.`);
-  warnings.push(`Dead zone: interior air slower than ${(settings.dead_frac * 100).toFixed(1)} % of ${refNote} (${ref.toFixed(3)} m/s) = ${(settings.dead_frac * ref).toFixed(3)} m/s; ${nIn} interior cells, ${nDead} dead.`);
+  warnings.push(`Dead zone: interior air slower than ${(settings.dead_frac * 100).toFixed(1)} % of ${refNote} (${ref.toFixed(3)} m/s) = ${(settings.dead_frac * ref).toFixed(3)} m/s; ${nIn} interior cells, ${nDead} dead${settled ? '' : ' (flow not settled: a snapshot)'}.`);
   if (!vents.length) warnings.push('No vents were found: the body box has no opening in its wall layers at this voxel size (vents narrower than a voxel are closed by the conservative voxelizer). The air inside moves only when a fan or a heat source drives it.');
   else warnings.push(`Vents: ${vents.length} found (largest ${(vents[0].area_m2 * 1e6).toFixed(0)} mm² on ${vents[0].face}); the in and out rows are the air entering and leaving the box through each, positive and separate so a vent that does both is visible.`);
-  { // one source for vents: the design's list (what Heat reads) against every opening this grid found in the wall
-    const found = vents.reduce((t, v) => t + v.area_m2 * 1e6, 0), A = (x) => `${Math.round(x)} mm²`;
-    if (vents.length || listed.area_mm2 > 0) warnings.push(listed.area_mm2 > 0
-      ? `Vent area: the design lists ${A(listed.area_mm2)} of vents (the figure Heat reads); this grid found ${vents.length} opening${vents.length === 1 ? '' : 's'} in the wall, ${A(found)} in all, which also counts ports, holes and seams.`
-      : `Vent area: the design lists no vent features, so Heat counts 0 mm² of vents. This grid found ${vents.length} opening${vents.length === 1 ? '' : 's'} in the wall, ${A(found)} in all: ports, holes and seams, not designed vents.`);
+  { // one source for vents: the same account Heat states (designed vents), plus the other openings this grid found in the wall
+    const found = vents.reduce((t, v) => t + v.area_m2 * 1e6, 0);
+    if (vents.length || listed.area_mm2 > 0) warnings.push(ventAccount(((input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate']) || {}).vents, { count: vents.length, area_mm2: found }).clause);
   }
   if (interior.length < 8) warnings.push('The model has almost no air inside its bounding box, so the dead-zone numbers mean little.');
   if (streamNote) warnings.push(streamNote);
-  if (inflow + outflow > 0 && Math.abs(inflow - outflow) > 0.1 * 0.5 * (inflow + outflow)) warnings.push(`Mass balance: vents bring in ${(inflow * 1000).toFixed(2)} L/s and take out ${(outflow * 1000).toFixed(2)} L/s (${(100 * Math.abs(inflow - outflow) / (0.5 * (inflow + outflow))).toFixed(0)} % apart): the flow has not settled, or leaks through cells that are not in a wall layer.`);
+  if (unbalanced) warnings.push(`Mass balance: vents bring in ${(inflow * 1000).toFixed(2)} L/s and take out ${(outflow * 1000).toFixed(2)} L/s (${(massErr * 100).toFixed(0)} % apart): the flow has not settled, or leaks through cells that are not in a wall layer.`);
   for (const o of D.owners.slice(1)) if (o.assumed) warnings.push(`Body "${o.name}" has no material: ${o.material} is assumed.`);
   if (natural) {
     warnings.push(`Natural convection is EXPERIMENTAL: the temperature lattice (D3Q7, Boussinesq buoyancy, conducting solids in the same lattice) reproduces the de Vahl Davis cavity within 2 %, but the enclosure case against OpenFOAM has not been run (skipped), so this result never drives a pass or fail. Conduction in the solids is solved with a pseudo heat capacity (the steady state is right, the time it takes is not physical). Radiation is not modelled: surface temperatures are overstated where radiation matters. The temperature at the open faces is ambient where air comes in and zero gradient where it leaves. Estimated temperature rise used to set the time step: ${dT.toFixed(0)} K.`);
@@ -1564,12 +1590,12 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   // The out-of-the-box run (natural convection nobody asked for, grid sized to the time limit) keeps its numbers when time runs out: they are labelled NOT CONVERGED and the one tap that allows more time is offered.
   // A run the person set up (their mode, resolution or grid) keeps the stricter rule: numbers that change with the time limit are not an answer.
   const quick = !!fastInfo && !!settings.assumedNatural;
-  if (quick && natural && !invalid && !run.converged) {
+  if (quick && natural && !invalid && !settled) {
     const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
     fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
-  } else if (!invalid && natural && !run.converged) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
+  } else if (!invalid && natural && !settled) { // a snapshot of a flow that was still developing (or an impulsive start): numbers that change with the time limit are not an answer
     const more = Math.min(900, Math.max(30, Math.ceil(settings.max_seconds * 2.5 / 5) * 5));
-    invalid = `The flow had not settled when the run ended (${run.capped ? `the ${Math.round(settings.max_seconds)} s time limit was reached on this machine` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
+    invalid = `The flow had not settled when the run ended (${run.converged ? `the mass balance is ${(massErr * 100).toFixed(0)} % apart` : run.capped ? `the ${Math.round(settings.max_seconds)} s time limit was reached on this machine` : 'its step limit'}), so these numbers are a snapshot, not an answer. ${snap}. Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run it again.`;
     fix = { label: `Allow ${more >= 90 ? Math.round(more / 60) + ' min' : more + ' s'} and run`, settings: { max_seconds: more }, seconds: more };
   } else if (!invalid && natural && !quick && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) {
     invalid = `The air inside settled without moving: every part of the inside reads as dead air and the flow through the vents is ${through < 1e-9 ? 'zero' : +(through * 1e6).toPrecision(2) + ' mL/s'}. That is what a grid that closes the slots gives, not what the design does, so it is not shown as an answer. ${snap}. Use a finer resolution, or Heat for the vent flow.`;
@@ -1579,9 +1605,9 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
     const need = ap && ap.refuse && ap.capNeed > 0 && ap.capNeed <= 900 ? ap.capNeed : null;
     if (need) { fix = { label: `More detail (slower): ${need >= 90 ? Math.round(need / 60) + ' min' : need + ' s'}`, settings: { detail: 'more', max_seconds: need }, seconds: need }; invalid += ` The quick run is coarse (${h.toFixed(2)} mm voxels); More detail (slower) uses ${ap.hNeed.toFixed(2)} mm voxels and takes about ${need >= 90 ? Math.round(need / 60) + ' min' : need + ' s'} here.`; }
   }
-  if (coarse) warnings.unshift(`COARSE RESULT, lower confidence: ${h.toFixed(2)} mm voxels (fast mode)${D.opened && D.opened.components ? `; the vents${fastInfo.minWidth ? ` (narrowest ${fastInfo.minWidth.toFixed(1)} mm)` : ""} are not resolved at this voxel size, so they were opened by area (${D.opened.fineArea_mm2.toFixed(0)} mm² in the design, ${D.opened.coarseArea_mm2.toFixed(0)} mm² in the grid)` : ''}. ${run.converged ? 'The averaged kinetic energy and temperature settled (the mean over twelve checks moved under 3 % and 1 %; the coarse lattice rocks between states, so an instant is not compared)' : 'It did not settle'}. Use it to see where air goes and how large the flow is, not as a number to design to; "More detail (slower)" runs the fine grid.`);
+  if (coarse) warnings.unshift(`COARSE RESULT, lower confidence: ${h.toFixed(2)} mm voxels (fast mode)${D.opened && D.opened.components ? `; the vents${fastInfo.minWidth ? ` (narrowest ${fastInfo.minWidth.toFixed(1)} mm)` : ""} are not resolved at this voxel size, so the wall openings were opened by area (${D.opened.fineArea_mm2.toFixed(0)} mm² in the model, ${D.opened.coarseArea_mm2.toFixed(0)} mm² in the grid)` : ''}. ${settled ? 'The averaged kinetic energy and temperature settled (the mean over twelve checks moved under 3 % and 1 %; the coarse lattice rocks between states, so an instant is not compared)' : 'It did not settle'}. Use it to see where air goes and how large the flow is, not as a number to design to; "More detail (slower)" runs the fine grid.`);
   if (quick && natural && !invalid && ((nIn > 0 && nDead / nIn > 0.98) || through < 1e-9)) warnings.unshift(`Almost all of the inside reads as slow air at this ${h.toFixed(2)} mm voxel (${+(through * 1e6).toPrecision(2)} mL/s through the vents): at a coarse grid that is as likely to be the slots closing as the design, so read it as "little air movement", not a measured zero. More detail (slower) uses a finer grid.`);
-  if (natural && !run.converged) warnings.unshift(`NOT CONVERGED: the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
+  if (natural && !settled) warnings.unshift(`NOT CONVERGED: ${run.converged ? `the kinetic energy settled but the mass balance is ${(massErr * 100).toFixed(0)} % apart, so the flow has not settled` : `the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled`}; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
   if (invalid) warnings.unshift(invalid);
   ctx.progress(1);
   return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(fix ? { fix } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
@@ -1706,4 +1732,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { autoPlan, fastPlan, openVentsFromProbe, ventInfo, refusedResult, parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });
+if (typeof __core !== 'undefined') Object.assign(__core, { ventAccount, autoPlan, fastPlan, openVentsFromProbe, ventInfo, refusedResult, parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });
