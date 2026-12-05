@@ -302,6 +302,39 @@ for (const [name, vp, touch] of VIEWS) {
   await page.tap('#ask'); await page.waitForTimeout(300); assert.ok((await R(page, '#promptbar')).h > 60, 'focusing it again grows the panel');
   await ctx.close();
 }
+// (5) phone reply card: the words may be cut, the buttons are not. After "Designed a fitted enclosure." the slim row holds the words, Undo, the chips and the close button: Undo is whole
+//     (its text fits its button, and the button lies inside the row of actions) from 390 down to 320 px wide.
+for (const [w, hh] of [[390, 844], [360, 740], [320, 640]]) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: hh }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.fill('#ask', 'compact enclosure for this board, 1.5 W'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
+  await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2 && window.__af.S.project.features.some((f) => f.type === 'enclosure') && document.querySelector('#reply .rc-acts .lnk'), null, { timeout: 120000 }); await page.waitForTimeout(600);
+  const m = await page.evaluate(() => { const u = document.querySelector('#reply .rc-acts .lnk'), a = document.querySelector('#reply .rc-acts'), r = document.querySelector('#reply'), x = document.querySelector('#reply .rc-x'), ub = u.getBoundingClientRect(), ab = a.getBoundingClientRect(), xb = x.getBoundingClientRect(), t = document.querySelector('#reply .txt').getBoundingClientRect(), hit = document.elementFromPoint(ub.left + ub.width / 2, ub.top + ub.height / 2);
+    return { text: u.textContent, sw: u.scrollWidth, cw: u.clientWidth, l: ub.left, r: ub.right, aL: ab.left, aR: ab.right, xL: xb.left, tR: t.right, slim: r.dataset.slim, hit: hit === u || u.contains(hit) }; });
+  assert.equal(m.slim, '1', `${w}: the reply is the slim row`); assert.equal(m.text, 'Undo', `${w}: the action reads Undo, whole`);
+  assert.ok(m.sw <= m.cw, `${w}: the Undo button is not truncated ${JSON.stringify(m)}`);
+  assert.ok(m.l >= m.aL - 0.5 && m.r <= m.aR + 0.5 && m.r <= m.xL + 0.5 && m.l >= m.tR - 0.5, `${w}: Undo lies fully inside the action row, between the words and the close button ${JSON.stringify(m)}`);
+  assert.ok(m.hit, `${w}: Undo is what a tap at its centre reaches`);
+  await ctx.close();
+}
+// (6) the no-key line: shortened with an ellipsis, the whole text in the tooltip (hover, desktop); on a phone a tap on the words shows all of it (wrapped), a second tap shortens it again.
+{
+  const FULL = 'No AI key: working offline with simple rules. Add one in Settings.';
+  for (const [vp, touch] of [[{ width: 1440, height: 900 }, false], [{ width: 390, height: 844 }, true]]) {
+    const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }), page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+    const nk = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e.querySelector('.nk-t'), b = e.getBoundingClientRect(); return { title: t.title, text: t.textContent, sw: t.scrollWidth, cw: t.clientWidth, exp: t.getAttribute('aria-expanded'), r: b.right, l: b.left, b: b.bottom, W: innerWidth }; });
+    const T = (touch ? 'phone' : 'desktop') + ' no-key line';
+    let m = await nk(); assert.equal(m.title, FULL, T + ': the whole text is in the tooltip'); assert.ok(m.sw > m.cw, T + ': shortened with an ellipsis ' + JSON.stringify(m));
+    if (touch) {
+      await page.tap('#nokey .nk-t'); await page.waitForTimeout(400); m = await nk();
+      assert.equal(m.exp, 'true', T + ': a tap opens it'); assert.ok(m.sw <= m.cw, T + ': all of the text is shown ' + JSON.stringify(m)); assert.ok(m.l >= 0 && m.r <= m.W, T + ': inside the screen');
+      assert.equal(await page.evaluate(() => { const r = document.querySelector('#nokey').getBoundingClientRect(), p = document.querySelector('#promptbar').getBoundingClientRect(); return r.bottom <= p.top + 0.5; }), true, T + ': above the prompt row');
+      await page.tap('#nokey .nk-t'); await page.waitForTimeout(300); m = await nk(); assert.equal(m.exp, 'false', T + ': a second tap shortens it'); assert.ok(m.sw > m.cw);
+    }
+    await ctx.close();
+  }
+}
 assert.deepEqual(errors, [], errors.join('\n'));
 await browser.close(); srv.close();
 console.log('ok test_ui_prompt');

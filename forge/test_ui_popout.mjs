@@ -225,6 +225,34 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await page.tap('#pt-design'); await page.waitForTimeout(300); assert.deepEqual(await out(page), []); assert.equal(await page.evaluate(() => document.querySelector('#vp').getAttribute('style') || ''), '', 'phone: the viewport is as it was');
   await ctx.close();
 }
+{ // ───────── phone: every path to a popped sheet ends it above the prompt and dock row (last round's claim, now checked on each path, incl. rotate and reload)
+  const { ctx, page } = await open({ width: 390, height: 844 }, true);
+  const reach = (P) => page.evaluate(() => ['#dock-more', '#ask', '#send'].map((q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); if (!r.width) return [q, window.innerWidth > 700]; /* not drawn in a landscape phone */ const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return [q, !!t && (t === e || e.contains(t) || t.closest(q) !== null)]; }));
+  const clear = async (id, P) => { const w = await box(page, '#' + id), row = await box(page, '#bottom'); assert.ok(w && w.h > 80, P + ': the sheet is up'); assert.ok(w.b <= row.y + 0.5, P + ': ends above the prompt row ' + JSON.stringify([w, row])); assert.deepEqual((await reach(P)).filter((h) => !h[1]), [], P + ': dock and prompt reachable'); };
+  const modelPage = async () => { await page.tap('#pt-design'); await page.waitForFunction(() => document.body.dataset.page === 'design'); await page.waitForTimeout(250); };
+  for (const p of ['analysis', 'loops']) {
+    const id = 'pw-' + p, P = 'phone/' + p;
+    await touchDrag(page, p, { x: 195, y: 400 }); await page.waitForSelector('#' + id + ':not([hidden])'); await clear(id, P + ' dragged out');
+    await page.evaluate(() => window.__af.popout.popIn(window.__af.popout.out()[0])); await page.waitForFunction(() => !window.__af.popout.out().length);
+    await page.evaluate((p) => window.__af.popout.popOut(p), p); await clear(id, P + ' popOut() call');
+    await page.tap('#' + id + ' .pw-min'); await page.tap('#' + id + ' .pw-min'); await clear(id, P + ' minimise and restore');
+    await page.setViewportSize({ width: 844, height: 390 }); await page.waitForTimeout(400); { const w = await box(page, '#' + id), row = await box(page, '#bottom'); assert.ok(w.b <= row.y + 0.5 && w.y >= 40, P + ': landscape, ends above the prompt row ' + JSON.stringify([w, row])); assert.deepEqual((await reach(P)).filter((h) => !h[1]), [], P + ': landscape, dock and prompt reachable'); }
+    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400); await clear(id, P + ' back in portrait');
+    await page.reload(); await page.waitForFunction(() => document.body.classList.contains('ready')); await page.waitForTimeout(600); await clear(id, P + ' after a reload');
+    // through the other pages and back: the sheet moves with the page, never over the row
+    const other = p === 'analysis' ? 'pt-loops' : 't-an';
+    await page.tap('#' + other); await page.waitForTimeout(500); { const w = await box(page, '#' + id); if (w && w.h > 0) { const m = await page.evaluate(() => { const t = document.querySelector('#botstrip').getBoundingClientRect().top; return t; }); assert.ok(w.b <= m + 0.5, P + ': on another page it still clears the page bar'); } }
+    await modelPage(); if (await page.evaluate((id) => !document.getElementById(id).hidden, id)) await clear(id, P + ' back on the Model page');
+    await page.evaluate(() => { for (const q of window.__af.popout.out()) window.__af.popout.popIn(q); });
+    if (p === 'analysis') { // popped while the Analysis page is selected (the Loops tab): the sheet is placed as on the Model page and stays clear when the Model page returns
+    await page.tap('#t-an'); await page.waitForFunction(() => document.body.dataset.page === 'analysis'); await page.waitForTimeout(250);
+    await touchDrag(page, 'loops', { x: 195, y: 400 }); await page.waitForTimeout(300);
+    { const w = await box(page, '#pw-loops'); assert.ok(w && w.b <= (await box(page, '#botstrip')).y + 0.5, P + ': popped from the Analysis page, it ends above the page bar ' + JSON.stringify(w)); }
+    await modelPage(); await clear('pw-loops', P + ' popped on the Analysis page, then Model');
+    await page.evaluate(() => { for (const q of window.__af.popout.out()) window.__af.popout.popIn(q); }); }
+  }
+  await ctx.close();
+}
 await browser.close(); srv.close();
 assert.deepEqual(nets, [], 'no requests leave the origin'); assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 console.log('test_ui_popout: ok');

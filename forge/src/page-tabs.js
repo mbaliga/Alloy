@@ -255,6 +255,9 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts>*{flex:
 @media(max-width:599px){html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
+/* the words give way, the buttons do not: Undo comes first in the row and keeps its whole width; the chips after it scroll sideways */
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{min-width:calc(var(--ctl) + 4px)}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .lnk{order:-1;flex:none;white-space:nowrap;overflow:visible}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
 /* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
 html body #bottom>#pf-acts{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:44px;gap:6px;padding:0;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
@@ -305,8 +308,8 @@ html body .pgtabs .pt-i svg{width:18px;height:18px}
 @media(min-width:600px) and (max-width:1100px){html body .pgtabs>button{padding-left:12px;padding-right:12px;gap:6px}}
 /* phone: the compass stacks over its ISO button at the right edge, so none of it reaches the central region (25 %..75 % of the width) and its bottom stays clear of the prompt row */
 @media(max-width:899px) and (min-height:521px){html body #rcol #viewkit{flex-direction:column;align-items:flex-end;gap:0}}
-/* result legend: always outside the central 50 % x 50 %. Desktop: right of 75 % of the width (narrower on a narrower window); a wide phone: left of 25 %; a narrow phone: a slim card under the header, above 25 % of the height */
-@media(min-width:900px){html body #legend{width:clamp(132px,calc(25vw - 92px),280px);box-sizing:border-box}}
+/* result legend: always outside the central 50 % x 50 %. Desktop: right of 76 % of the width (narrower on a narrower window); a wide phone: left of 25 %; a narrow phone: a slim card under the header, above 25 % of the height */
+@media(min-width:900px){html body #legend{right:calc(84px + var(--sar,0px));left:auto;width:clamp(132px,calc(24vw - 86px - var(--sar,0px)),280px);box-sizing:border-box}} /* its left edge is at or past 76 % of the width: clear of the 25-75 % centre with a margin, at any desktop width */
 @media(max-width:899px) and (min-width:600px){html body #legend{width:min(250px,calc(25vw - 16px));box-sizing:border-box}}
 @media(max-width:599px){html body #legend{top:calc(var(--top) + 4px);bottom:auto;left:8px;width:min(250px,calc(100vw - 76px));max-height:max(56px,calc(var(--vh) * .25 - var(--top) - 12px))}}
 `;

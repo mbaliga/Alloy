@@ -6,9 +6,11 @@ export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   const bottom = $('#bottom'); if (!bottom) return { refresh() {}, dismiss() {} };
   let dismissed = false;
   const el = h('div', { id: 'nokey', class: 'glass', role: 'note', hidden: true },
-    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t', title: TEXT }, TEXT),
+    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t', title: TEXT, role: 'button', tabindex: '0', 'aria-expanded': 'false', 'aria-label': TEXT, onclick: () => expand(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); } } }, TEXT),
     h('button', { type: 'button', class: 'nk-b', id: 'nokey-set', onclick: () => openSettings() }, 'Settings'),
     h('button', { type: 'button', class: 'nk-x', id: 'nokey-x', 'aria-label': 'Dismiss this note', onclick: () => { dismissed = true; refresh(); } }, '×'));
+  // a tap on the words shows the whole line (a hover tooltip is no use on a phone): it wraps over as many lines as it needs (the hint row, if it holds the line, folds away first)
+  function expand(on) { const t = el.querySelector('.nk-t'), o = on == null ? !el.classList.contains('xp') : !!on; if (o) document.dispatchEvent(new CustomEvent('nokey-expand')); el.classList.toggle('xp', o); t.setAttribute('aria-expanded', String(o)); }
   const reply = $('#reply'); if (reply) reply.after(el); else bottom.append(el); // below the reply in the DOM: a visible reply hides it (one row at a time), src/hint-row.js
   const st = document.createElement('style'); st.textContent = `
 #nokey{background:var(--pop-bg,rgba(13,18,21,.94))!important;display:flex;align-items:center;gap:var(--gap,8px);padding:var(--bar-pad,4px);box-sizing:border-box;min-height:var(--bar-h,48px);border-radius:var(--bar-r,20px);font-size:12px;line-height:1.35;color:var(--dim)}
@@ -20,7 +22,9 @@ body.light #nokey{--pop-bg:rgba(250,252,253,.97)}
 html body #bottom>#nokey{min-height:0;height:var(--hint-h,40px);padding:0 var(--bar-pad,4px);gap:6px}
 html body #nokey .nk-i{width:var(--hint-h,40px);height:var(--hint-h,40px)}
 #nokey.inrow .nk-i{display:none}
-#nokey .nk-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nokey .nk-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding-block:14px;margin-block:-14px} /* a 44 px touch target without a taller row */
+#nokey.xp .nk-t{white-space:normal;overflow:visible;text-overflow:clip}
+html body #bottom>#nokey.xp:not(.inrow){height:auto;min-height:var(--hint-h,40px);padding-top:4px;padding-bottom:4px}
 #nokey .nk-x{flex:none}
 #nokey .nk-b{flex:none}
 /* inside the hint row it is a chip: no box of its own, the words capped, and it scrolls with the starter chips */

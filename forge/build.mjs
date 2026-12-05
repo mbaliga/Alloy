@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import fs from 'fs';
-fs.rmSync('dist', { recursive: true, force: true }); fs.mkdirSync('dist');
+fs.rmSync('dist', { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); fs.mkdirSync('dist', { recursive: true }); // recursive: no error if dist came back between the two (a watcher, an editor or a parallel build)
 const stub={name:'node-stub',setup(b){b.onResolve({filter:/^node:/},a=>({path:a.path,namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const createRequire=()=>()=>{};export default {};',loader:'js'}));}};
 await build({plugins:[stub],
   entryPoints: ['src/main.js'], bundle: true, format: 'iife', outfile: 'dist/app.js', minify: true,

@@ -52,6 +52,8 @@ async function runChip(page, kind, label, { timeout = 600000 } = {}) {
   const wall = (Date.now() - t0) / 1000;
   assert.equal(await page.locator('#an-error').count(), 0, `${label}: no error (${await page.locator('#an-error').textContent().catch(() => '')})`);
   const v = await page.evaluate(() => ({ text: document.querySelector('#an-verdict-text').textContent, level: document.querySelector('#an-verdict').dataset.level, reported: window.__af.analyze.state.result.seconds, failed: document.querySelectorAll('#an-result .verdict.fail').length, passed: document.querySelectorAll('#an-result .verdict.pass').length, invalid: window.__af.analyze.state.result.invalid || '', label: (document.querySelector('#an-verdict-label') || {}).textContent || '', also: document.querySelector('#an-verdict-also') ? document.querySelector('#an-verdict-also').textContent : '' }));
+  { const lg = await page.evaluate(() => { const e = document.querySelector('#legend'); if (!e || e.hidden) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, r: b.right, b: b.bottom, W: innerWidth, H: innerHeight }; });
+    if (lg) assert.ok(lg.x >= lg.W * 0.76 - 1.5 && lg.r <= lg.W + 0.5 || lg.y >= lg.H * 0.76 - 1.5 || lg.b <= lg.H * 0.25 + 0.5, `${label}: the result legend stays outside the central 25-75 % box ` + JSON.stringify(lg)); }
   times[label] = { wall: +wall.toFixed(1), reported: +v.reported.toFixed(1) };
   console.log(`  ${label}: ${wall.toFixed(1)} s wall, ${v.reported.toFixed(1)} s reported · ${v.level} · ${v.text.slice(0, 150)}`);
   return { ...v, wall };
