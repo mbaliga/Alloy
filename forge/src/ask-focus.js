@@ -112,7 +112,8 @@ export function mountAskFocus({ S, $, say, blip, run, mark, fold }) {
     consume(hit) {
       if (!S.focusPick) return false;
       const f = focusFromHit(S, hit);
-      if (f) { setFocus(f); pickedAt = performance.now(); blip(740); if (fold) fold(); } // a pick folds the panel to the compact bar: the chip stays, the actions run along one row above it else { S.focusPick = false; render(); } // a click on empty space cancels the pick
+      if (f) { setFocus(f); pickedAt = performance.now(); blip(740); if (fold) fold(); } // a pick folds the panel to the compact bar: the chip stays, the actions run along one row above it
+      else { S.focusPick = false; render(); } // a click on empty space cancels the pick
       return true;
     },
     /** A focus that no longer exists (body renamed or removed, step deleted) is dropped. */

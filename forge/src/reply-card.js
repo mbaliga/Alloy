@@ -101,15 +101,24 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     timer = setTimeout(() => {
       if (box.hidden || box.dataset.problem === '1') return;
       if (matchMedia('(hover:hover)').matches && box.matches(':hover')) return arm(2000); // a mouse resting on the card keeps it; on touch :hover sticks after a tap, so it is ignored
-      box.classList.remove('open'); box.classList.add('mini');
+      box.classList.remove('open'); box.classList.add('mini'); closeSheet();
       const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false');
     }, ms);
+  }
+  // a reply is one slim line (src/page-tabs.js); a tap on its words opens it as a bottom sheet, a second tap, the timer or a new reply closes it
+  function closeSheet() { if (box.dataset.sheet !== '1') return; box.dataset.sheet = ''; box.dataset.slim = '1'; const b = box.querySelector('.rc-body'); if (b) b.hidden = true; box.classList.remove('open'); const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false'); }
+  function toggleSheet() {
+    const body = box.querySelector('.rc-body'), det = box.querySelector('.rc-det');
+    if (box.dataset.sheet === '1') { closeSheet(); arm(timing.compactMs); return; }
+    box.dataset.sheet = '1'; box.dataset.slim = ''; box.classList.remove('mini');
+    if (body && det) { body.hidden = false; box.classList.add('open'); det.setAttribute('aria-expanded', 'true'); }
+    arm(timing.openMs);
   }
   function show(text, extra, opts) {
     clearTimeout(timer); // a queued next step is not tied to this card: a newer message must not drop it
     rid++; box.dataset.rid = String(rid); // a late note (addNote) belongs to the reply it was made for, not to whichever card is showing then
     box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open', 'full');
-    box.dataset.passive = text && opts && opts.passive ? '1' : ''; // a hint (first screen, a template loaded): one slim line above the bar, src/hint-row.js
+    box.dataset.passive = text && opts && opts.passive ? '1' : ''; box.dataset.slim = text && !box.dataset.passive ? '1' : ''; box.dataset.sheet = ''; // a hint (first screen, a template loaded): one slim line above the bar, src/hint-row.js
     if (!text) { box.dispatchEvent(new CustomEvent('replyshown')); return; }
     const { summary, rest, note, problem } = splitReply(text);
     box.dataset.problem = problem ? '1' : '';
@@ -152,7 +161,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (problem && !rest && !note) body.append(h('p', { class: 'rc-rest' }, 'Nothing was changed. Try the same thing in other words, or point at the part you mean.'));
     if (nDetails) {
       const det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, String(codes.length || nDetails)));
-      det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
+      det.addEventListener('click', () => { if (box.dataset.slim === '1' || box.dataset.sheet === '1') return toggleSheet(); const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       top.append(det);
     }
     const x = h('button', { class: 'rc-x', type: 'button', 'aria-label': 'Dismiss', title: 'Dismiss' }, '×');
@@ -163,7 +172,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
       top.append(more);
     }
     top.append(x);
-    const toggleMini = () => { box.classList.toggle('mini'); if (!box.classList.contains('mini')) arm(timing.compactMs); };
+    const toggleMini = () => toggleSheet();
     txt.addEventListener('click', toggleMini);
     txt.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleMini(); } });
     box.append(top); if (row) box.append(row); box.append(body);
@@ -183,7 +192,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (!det) { // no details toggle yet: make one
       const top = box.querySelector('.rc-top'), x = box.querySelector('.rc-x');
       det = h('button', { class: 'rc-det', type: 'button', 'aria-expanded': 'false', title: 'Show notes and next steps' }, 'details', h('span', { class: 'rc-n' }, '0'));
-      det.addEventListener('click', () => { const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
+      det.addEventListener('click', () => { if (box.dataset.slim === '1' || box.dataset.sheet === '1') return toggleSheet(); const on = body.hidden; body.hidden = !on; box.classList.toggle('open', on); det.setAttribute('aria-expanded', String(on)); box.classList.remove('mini'); arm(on ? timing.openMs : timing.compactMs); });
       if (top) top.insertBefore(det, x || null);
     }
     const n = det.querySelector('.rc-n'); if (n) n.textContent = String((+n.textContent || 0) + 1);

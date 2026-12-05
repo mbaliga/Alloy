@@ -244,25 +244,42 @@ html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:n
 :root{--hint-h:40px}
 @media(pointer:coarse){:root{--hint-h:44px}html body #bottom>#reply[data-passive="1"],html body #bottom>#nokey{margin-bottom:-2px}} /* 44 px targets; the row rests 4 px above the bar so it ends above the middle 60 % of a phone */
 html body #bottom>#reply[hidden]{display:none!important}
-html body #bottom>#reply[data-passive="1"]{display:flex;flex-direction:row;align-items:center;gap:var(--gap);height:var(--hint-h);min-height:0;max-height:var(--hint-h);padding:0 var(--bar-pad) 0 var(--pad-x);overflow:hidden}
-html body #bottom>#reply[data-passive="1"] .rc-top{display:contents}
-html body #bottom>#reply[data-passive="1"] .rc-top::before,html body #bottom>#reply[data-passive="1"] .rc-det,html body #bottom>#reply[data-passive="1"] .rc-more-btn,html body #bottom>#reply[data-passive="1"] .rc-body{display:none}
-html body #bottom>#reply[data-passive="1"] .txt{align-self:stretch;display:flex;align-items:center;flex:0 1 auto;min-width:0;min-height:0;max-width:46%;order:1}
-html body #bottom>#reply[data-passive="1"] .txt>span{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html body #bottom>#reply[data-passive="1"] .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
-html body #bottom>#reply[data-passive="1"] .rc-acts>*{flex:none}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]){display:flex;flex-direction:row;align-items:center;gap:var(--gap);height:var(--hint-h);min-height:0;max-height:var(--hint-h);padding:0 var(--bar-pad) 0 var(--pad-x);overflow:hidden}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-top{display:contents}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-top::before,html body #bottom>#reply[data-passive="1"] .rc-det,html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-more-btn,html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-body{display:none}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt{align-self:stretch;display:flex;align-items:center;flex:0 1 auto;min-width:0;min-height:0;max-width:46%;order:1}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt>span{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts>*{flex:none}
 @media(max-width:599px){html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
-html body #bottom>#reply[data-passive="1"] .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
-html body #bottom>#reply[data-passive="1"] .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
-html body #bottom>#reply[data-passive="1"] .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
 /* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
 html body #bottom>#pf-acts{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:44px;gap:6px;padding:0;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 html body #bottom>#pf-acts::-webkit-scrollbar{display:none}
 html body.hasfocus:not(.focuspick) #bottom>#pf-acts:not([hidden]){display:flex}
 html body #bottom>#pf-acts .pact{flex:none;white-space:nowrap;max-height:44px}
-html body.hasfocus:not(.pbopen) #bottom>#reply.rc:not([data-passive="1"]){max-height:min(112px,16vh)} /* a line and its chips, no more */
+html body.hasfocus:not(.pbopen) #bottom>#reply.rc:not([data-passive="1"],[data-slim="1"]){max-height:min(112px,16vh)} /* a line and its chips, no more */
 html body.hasfocus:not(.pbopen) #bottom>#reply.rc .rc-body,html body.hasfocus:not(.pbopen) #bottom>#reply.rc .rc-det{display:none}
 html body.hasfocus:not(.pbopen) #bottom>#reply.rc .txt>span{-webkit-line-clamp:1}
+/* picking: the prompt panel is reduced to the slim hint line (the words and Cancel), docked just above the bar row, so the whole view can be tapped */
+html body.focuspick #barrow #promptbar.open{flex:1 1 0;min-height:var(--hint-h);height:var(--hint-h);padding:0 var(--bar-pad);border-radius:var(--bar-r);justify-content:center}
+html body.focuspick #promptbar>:not(#pfocus),html body.focuspick #dock,html body.focuspick #pf-acts,html body.focuspick #promptbar #pfocus>:not(#pf-hint):not(#pf-pick):not(#pclose){display:none!important}
+html body.focuspick #promptbar #pfocus{display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:6px;padding:0;min-width:0;height:var(--hint-h)}
+html body.focuspick #pfocus #pf-hint{display:block!important;flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;order:0;padding-left:12px}
+html body.focuspick #pfocus #pf-pick{order:1;flex:none;height:var(--hint-h);min-width:var(--hint-h);padding:0}
+html body.focuspick #pfocus #pf-pick .pfl{display:none}
+html body.focuspick #pfocus #pclose{order:2;flex:none;height:var(--hint-h);min-width:var(--hint-h);margin:0}
+/* a folded bar with a chip is tight: the chip row and the prompt row, no slack, so the action row above it stays below the middle of a phone's view */
+html body #barrow #promptbar.hasfocus:not(.open){padding-top:2px}
+html body #promptbar.hasfocus:not(.open) .pfocus{padding:0}
+@media(pointer:coarse){html body #bottom>#pf-acts{margin-bottom:-2px}}
+/* a reply is ONE slim line above the bar (words, chips that scroll sideways, close); a tap on its words opens it as a bottom sheet over the model, only on demand */
+html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:translateX(-50%);width:min(640px,calc(100vw - 16px));bottom:calc(var(--vh,100vh) - var(--bot-top,0px) + 8px);max-height:min(40vh,420px);overflow:auto;z-index:40;display:flex;flex-direction:column}
+html body #bottom>#reply[data-slim="1"] .rc-det{flex:none;order:2;min-height:var(--hint-h)}
+html body.focuspick #bottom>#reply{display:none!important}
+html body #bottom>#reply[data-sheet="1"] .rc-body:not([hidden]){display:block}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
 html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
 html body .pgtabs .pt-i{display:inline-flex;flex:none}
