@@ -329,9 +329,9 @@ def main() -> None:
         raise SystemExit(f"{gles_viewport_path}: two-finger horizontal pan must apply exactly once")
     for token in (
         'android:allowBackup="false"',
-        'android:icon="@drawable/ic_alloy_launcher"',
+        'android:icon="@mipmap/ic_launcher"',
         'android:label="@string/app_name"',
-        'android:roundIcon="@drawable/ic_alloy_launcher"',
+        'android:roundIcon="@mipmap/ic_launcher_round"',
         'android:usesCleartextTraffic="false"',
         'android:exported="true"',
         'android:name=".PrinterJobService"',
