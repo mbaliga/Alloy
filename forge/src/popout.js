@@ -175,7 +175,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     const w = wins.design, on = isOut('design');
     if (!vp) return;
     if (!on) { if (seated) unseat(); return; }
-    if (!seated) { vpStyle = vp.getAttribute('style'); seated = true; document.body.classList.add('vp-popped'); }
+    if (!seated) { vpStyle = vp.getAttribute('style') || null; seated = true; document.body.classList.add('vp-popped'); }
     const shown = !st.min.design && !hidden.design, r = w.body.getBoundingClientRect();
     Object.assign(vp.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: Math.max(1, r.width) + 'px', height: Math.max(1, r.height) + 'px', right: 'auto', bottom: 'auto', zIndex: w.el.style.zIndex || '8', visibility: shown ? '' : 'hidden', borderRadius: '0', pointerEvents: shown ? '' : 'none' });
     if (view && view.setInset) { view.setInset(0); view.setSideInset && view.setSideInset(0); }
@@ -186,7 +186,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     if (adapters.design && adapters.design.leave) adapters.design.leave();
     dispatchEvent(new Event('resize')); // the Model page works out its own insets again
     // a layout pass after leaving can leave an empty style="" behind; the viewport is given back with no inline style at all, as it was
-    if (vpStyle == null) requestAnimationFrame(() => requestAnimationFrame(() => { if (!seated && vp.getAttribute('style') === '') vp.removeAttribute('style'); }));
+    if (vpStyle == null) { const clean = () => { if (!seated && vp.getAttribute('style') === '') vp.removeAttribute('style'); }; clean(); requestAnimationFrame(() => { clean(); requestAnimationFrame(clean); }); }
   }
 
   // ---- pop out / in
