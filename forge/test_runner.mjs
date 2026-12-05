@@ -68,7 +68,7 @@ const dispose = (s) => s.box.build.dispose();
 
 test('bundle: the package main.js is generated from the shared runner parsers and the package source and is current', () => {
   assert.equal(fs.readFileSync(TARGETS.runner.out, 'utf8'), bundle('runner'), 'run npm run build:ext');
-  const text = fs.readFileSync('examples/ext/runner/main.js', 'utf8'); assert.match(text, /shared with the runner: stl\.js/); assert.match(text, /shared with the runner: vtu\.js/);
+  const text = fs.readFileSync('examples/ext/runner/main.js', 'utf8'); assert.match(text, /shared source: stl\.js/); assert.match(text, /shared source: vtu\.js/);
   assert.ok(!/hexMatrices|buildVoxelModel/.test(text), 'no voxel core in the runner client');
 });
 

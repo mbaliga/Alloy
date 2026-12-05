@@ -67,7 +67,7 @@ async function visit(vp, touch, full) {
   await page.waitForSelector('#an-result #an-verdict', { timeout: 60000 });
   await page.evaluate(() => { document.querySelector('#an-numbers').open = true; }); // All numbers holds the board temperature and the vent area
   const txt = await page.evaluate(() => document.querySelector('#p-analyze').innerText);
-  const board = +/BOARD TEMPERATURE\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/VENT AREA NOW\s*\n?\s*([\d.]+)/i.exec(txt)[1]; // the plain names of board_temp and vent_area_installed (src/labels.js)
+  const board = +/BOARD TEMPERATURE\s*\n?\s*([\d.]+)/i.exec(txt)[1], vents = +/DESIGNED VENT AREA\s*\n?\s*([\d.]+)/i.exec(txt)[1]; // the plain names of board_temp and vent_area_installed (src/labels.js)
   assert.ok(board > 35 && board < 120, T + ': the board runs warm, ' + board + ' °C'); assert.ok(vents > 100, T + ': the vents are counted, ' + vents + ' mm²');
   if (full) {
     // the other three analyses are runnable without anything set up by hand (not run to the end here: they are slow)

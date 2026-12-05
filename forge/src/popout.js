@@ -185,6 +185,8 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     if (vpStyle == null) vp.removeAttribute('style'); else vp.setAttribute('style', vpStyle);
     if (adapters.design && adapters.design.leave) adapters.design.leave();
     dispatchEvent(new Event('resize')); // the Model page works out its own insets again
+    // a layout pass after leaving can leave an empty style="" behind; the viewport is given back with no inline style at all, as it was
+    if (vpStyle == null) requestAnimationFrame(() => requestAnimationFrame(() => { if (!seated && vp.getAttribute('style') === '') vp.removeAttribute('style'); }));
   }
 
   // ---- pop out / in
