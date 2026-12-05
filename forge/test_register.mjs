@@ -9,7 +9,7 @@ import { validateFlag, flagRows, gates } from './src/analysis/risk.js';
 import { makeDuty } from './src/analysis/durability.js';
 import { buildRegister, registerToCsv, registerToMarkdown, registerTable, registerContext, registerDigest, riskFindingLines, parseCsv, csvCell, REGISTER_COLUMNS, FLAG_SHAPE_COLUMNS } from './src/analysis/register.js';
 import { docHash, flagKey, slimFlags, recordRevision, validateRiskLog, historyOf, emptyRiskLog, MAX_REVISIONS, MAX_FLAGS_PER_REVISION, MAX_BYTES, statusText } from './src/analysis/risk-history.js';
-import { buildTestPlan, selectMethods, auditSchedule, METHODS, THRESHOLDS } from './src/analysis/testplan.js';
+import { buildTestPlan, jointCriterion, selectMethods, auditSchedule, METHODS, THRESHOLDS } from './src/analysis/testplan.js';
 import { runDesignLoop } from './src/design-loop.js';
 
 let wasm; before(async () => { wasm = await Module(); wasm.setup(); });
@@ -251,10 +251,67 @@ test('test plan: markdown content, suggestions for a qualified lab, placeholders
   const { md, json } = buildTestPlan({ project: P, entries: [entry(JC, fl.slice(0, 1)), entry(SHK, fl.slice(1, 3)), entry(MOD, fl.slice(3))] });
   assert.match(md, /^# Test plan \(suggestions for a qualified lab\)/); assert.match(md, /suggestions to discuss with a qualified test laboratory/); assert.match(md, /not a certification/); assert.match(md, /not a pass or a fail/); assert.match(md, /placeholder/);
   for (const id of METHODS.map((m) => m.id)) assert.ok(md.includes(`MIL-STD-810H method ${id}`), id);
-  assert.match(md, /## How the methods were selected/); assert.match(md, /Total shots from the duty profile: \*\*\d+\*\* \[placeholder duty\]/); assert.match(md, /Clamp bolt \(J1\)/); assert.match(md, /at least 200 % of the installed value/, 'the preload criterion is the model limit over the installed minimum: 1000 / 500');
+  assert.match(md, /## How the methods were selected/); assert.match(md, /Total shots from the duty profile: \*\*\d+\*\* \[placeholder duty\]/); assert.match(md, /Clamp bolt \(J1\)/); assert.match(md, /NO CRITERION YET/, 'a joint whose required clamp (1000 N) is above the installed minimum (500 N) gets no percentage'); assert.ok(!/at least 200 %/.test(md), 'never a criterion above 100 % of the installed value');
   assert.match(md, /flag joint:J1:preload/); assert.match(md, /joint:J1:preload \| /); assert.match(md, /shock:accel:recoil:Battery/); assert.ok(!md.includes('resonance:mode1 |'), 'info flags are not given criteria'); assert.match(md, /gap:rating[^\n]*DATA GAP/);
   assert.ok(!/MIL-STD-810H[^\n]*\b\d+(\.\d+)? ?(g rms|grms|dB)\b/i.test(md), 'no standard levels are quoted'); assert.match(md, /not reproduced/);
   assert.equal(json.methods.length, 6); assert.deepEqual(json.rounds_fired.audit_at, auditSchedule(P.analysis.conditions.duty.shots.total)); assert.equal(json.placeholder_duty, true); assert.ok(json.acceptance.some((a) => a.flag === 'joint:J1:preload'));
   const empty = buildTestPlan({ project: emptyProject(), entries: [] }).md; assert.match(empty, /no shot count in the duty profile/); assert.match(empty, /nothing to tie criteria to/); assert.match(empty, /no duty profile and no flags/);
   const own = demoProject(); own.analysis.conditions.duty.placeholder = false; assert.ok(!/\[placeholder duty\]/.test(buildTestPlan({ project: own, entries: [] }).md), 'the label is only for placeholder duty');
+});
+
+// ───────── review fixes ─────────
+test('csv: formula injection is defused, numbers stay numbers, the parse undoes it exactly', () => {
+  for (const t of ['=1+1', '+x', '-x', '@SUM(A1)', '\tx', "'=x", "''-x"]) { const c = csvCell(t); assert.ok(c.startsWith("'") || c.startsWith('"\'') , t); assert.deepEqual(parseCsv(c + '\r\n'), [[t]], `round trip of ${JSON.stringify(t)}`); }
+  assert.equal(csvCell('-0.5'), '-0.5'); assert.equal(csvCell('1e-7'), '1e-7'); assert.equal(csvCell('0.827'), '0.827'); assert.equal(csvCell("it's"), "it's");
+  const e = entry(JC, [flag({ id: 'joint:J1:creep', mechanism: 'creep', body: '@SUM(A1)', why: '+x', margin: -0.25, fix: { text: '=cmd', proposals: [] } })]), reg = buildRegister([e]), ctx = registerContext(emptyProject(), [e]);
+  const rows = registerToCsv(reg, ctx).split('\r\n'); const row = rows.find((r) => r.includes('creep'));
+  assert.ok(row.includes(",'=cmd,") && row.includes(",'@SUM(A1),") && row.includes(",'+x,") && row.includes(',-0.25,'), row);
+  assert.deepEqual(parseCsv(registerToCsv(reg, ctx)).slice(1), registerTable(reg, ctx).rows);
+});
+test('markdown: raw HTML, code, emphasis, links and headings in user text are escaped', () => {
+  const e = entry(FAT, [flag({ id: 'fatigue:x', body: '<img src=x onerror=alert(1)>', why: '<script>x</script> `c` *b* [l](u) & _x_ a_b' })]);
+  const md = registerToMarkdown(buildRegister([e]), registerContext(emptyProject(), [e]), { project: '# x' });
+  assert.ok(!md.includes('<img') && !md.includes('<script'), 'no raw html'); assert.match(md, /&lt;img src=x onerror=alert\(1\)&gt;/); assert.ok(md.includes('\\`c\\`') && md.includes('\\*b\\*') && md.includes('\\[l\\]') && md.includes('a_b'));
+  assert.match(md.split('\n')[0], /^# Risk register: \\# x$/);
+  const tp = buildTestPlan({ project: { ...emptyProject(), name: '<b>n</b>' }, entries: [e] }).md; assert.ok(!tp.includes('<b>'));
+});
+test('rank: deterministic, a NaN or missing margin sorts last, ids compare by code unit', () => {
+  const fs = ['z', 'a', 'm', 'B'].map((id, i) => flag({ id, severity: 'medium', margin: [1.5, 0.3, 0.3, 0.3][i] }));
+  const r = buildRegister([entry(FAT, [...fs, { ...flag({ id: 'n', severity: 'medium' }), margin: NaN }, { ...flag({ id: 'q', severity: 'medium' }), margin: null }])]);
+  assert.deepEqual(r.items.map((x) => x.flag.id), ['B', 'a', 'm', 'z', 'n', 'q']);
+});
+test('history: a cut revision never calls a still-raised flag resolved nor an earlier cut flag new; trimmed logs say unknown', () => {
+  const many = (demote) => Array.from({ length: 170 }, (_, i) => flag({ id: `f${i}`, severity: i === 5 && demote ? 'info' : i < 165 ? 'high' : 'info', body: 'S' }));
+  let L = recordRevision(null, { hash: '0'.repeat(14), analysis: { key: FAT, validity: 'estimate' }, flags: many(false) });
+  assert.equal(L.revisions[0].cut, true);
+  L = recordRevision(L, { hash: '1'.repeat(14), analysis: { key: FAT, validity: 'estimate' }, flags: many(true) });
+  const h = historyOf(L), st = (id) => h.items.find((i) => i.id === id).status;
+  assert.notEqual(st('f5'), 'resolved'); assert.equal(st('f5'), 'unknown'); assert.equal(st('f160'), 'unknown', 'cut from revision 1, so it cannot be called new'); assert.ok(!h.items.some((i) => i.status === 'resolved'));
+  assert.match(statusText(h.items.find((i) => i.id === 'f5')), /not recorded/);
+  // size trimming: the first run left in a trimmed log is not "new"
+  let T = emptyRiskLog(); for (let i = 0; i < MAX_REVISIONS + 2; i++) T = recordRevision(T, { hash: String(i).padStart(14, '0'), analysis: { key: FAT, validity: 'estimate' }, flags: [flag({ id: 'fatigue:A' })] });
+  assert.equal(T.trimmed, true); validateRiskLog(T);
+  let U = recordRevision(T, { hash: 'a'.repeat(14), analysis: { key: MOD, validity: 'estimate' }, flags: [flag({ id: 'gap:x', mechanism: 'data_gap', severity: 'low', metric: 'data', value: null, limit: null, margin: null })] });
+  assert.equal(historyOf(U).items.find((i) => i.id === 'gap:x').status, 'new', 'a second analysis later than the oldest kept run is genuinely new');
+});
+test('history: a flag with no valid where is never given a default; it is left out and the revision says so', () => {
+  const ok = flag({ id: 'good' }), bad1 = { ...flag({ id: 'b1' }), where: undefined }, bad2 = { ...flag({ id: 'b2' }), where: [1, 'a', NaN] };
+  const L = recordRevision(null, { hash: 'b'.repeat(14), analysis: { key: FAT, validity: 'estimate' }, flags: [ok, bad1, bad2] });
+  assert.deepEqual(L.revisions[0].flags.map((f) => f.id), ['good']); assert.equal(L.revisions[0].cut, true); validateRiskLog(L);
+});
+test('test plan: criteria are chosen by metric; a short clamp gets no percentage, an end-of-life flag is labelled as such', () => {
+  const J = (m, v, l) => flag({ id: 'joint:J1:' + m, mechanism: 'preload_loss', severity: 'high', metric: m, value: v, limit: l, margin: v / l });
+  assert.match(jointCriterion([J('installed_preload_min_N', 200, 277)], 'J1'), /NO CRITERION YET.*277 N.*200 N/);
+  assert.match(jointCriterion([J('preload_end_of_life_min_N', 100, 277)], 'J1'), /NO CRITERION YET.*end-of-life clamp \(100 N\).*277/);
+  assert.match(jointCriterion([J('installed_preload_min_N', 500, 200)], 'J1'), /at least 40 % of the installed value, at most 100 %/);
+  assert.match(jointCriterion([J('preload_end_of_life_min_N', 500, 200)], 'J1'), /clamp kept after the life test.*at least the required 200 N.*no installed-value percentage/);
+  const both = [J('preload_end_of_life_min_N', 100, 277), J('installed_preload_min_N', 500, 200)];
+  assert.match(jointCriterion(both, 'J1'), /40 % of the installed value/, 'the installed flag is preferred whatever the order');
+  assert.match(jointCriterion([], 'J1'), /no preload flag/);
+});
+test('digest gating follows risk.gates', () => {
+  for (const [sev, c, v] of [['high', 'low', 'estimate'], ['high', 'medium', 'estimate'], ['high', 'medium', 'experimental'], ['medium', 'high', 'estimate']]) {
+    const e = { ...entry(FAT, [flag({ severity: sev, confidence: c, margin: 0.5 })]), validity: v };
+    assert.equal(registerDigest([e]).flags[0].gates, gates(e.flags[0], v));
+  }
 });

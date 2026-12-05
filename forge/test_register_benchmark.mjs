@@ -44,6 +44,10 @@ test('the comparison: the stored register matches itself; a flag that appears, d
   r = mut((s) => { s[FAT].flags.find((f) => f.id === 'gap:wet:Cap').mechanism = 'fatigue'; }); assert.match(r.problems.join('\n'), /mechanism data_gap -> fatigue/);
   r = mut((s) => { delete s[FAT]; }); assert.match(r.problems.join('\n'), /no result in the run/);
   r = mut((s) => { s['x.y/z'] = { validity: 'estimate', flags: [] }; }); assert.match(r.problems.join('\n'), /does not know/);
+  r = mut((s) => { s[SH].flags.push({ ...s[SH].flags[0] }); }); assert.equal(r.ok, false, 'a duplicated id is a different set'); assert.match(r.problems.join('\n'), /flags in the run|APPEARED/);
+  r = mut((s) => { s[SH].flags[1] = { ...s[SH].flags[0] }; }); assert.equal(r.ok, false, 'a duplicate that replaces another flag fails');
+  { const loose = { ...stored, tolerances: { ...stored.tolerances, margin: Object.fromEntries(Object.keys(stored.tolerances.margin).map((k) => [k, { rel: 9, abs: 9 }])) } }, snap = clone(stored.analyses); snap[SH].flags.find((f) => f.id === 'shock:accel:drop:battery').margin *= 1.25;
+    assert.equal(compareRegister(loose, asEntries(snap)).ok, false, 'editing the tolerances in the JSON loosens nothing: the code constant decides'); }
   assert.deepEqual(snapshotOf(asEntries(stored.analyses)), stored.analyses, 'snapshot of the stored form is the stored form');
 });
 

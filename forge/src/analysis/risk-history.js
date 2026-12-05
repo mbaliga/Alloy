@@ -24,7 +24,7 @@ export const MAX_REVISIONS = 24;
 export const MAX_FLAGS_PER_REVISION = 160;
 export const MAX_ANALYSES_PER_REVISION = 16;
 export const MAX_BYTES = 200000;
-export const STATUSES = ['new', 'open', 'worsened', 'improved', 'resolved'];
+export const STATUSES = ['new', 'open', 'worsened', 'improved', 'resolved', 'unknown']; // unknown: a revision was cut or older runs were dropped, so the history cannot say
 export const TREND_TOLERANCE = 0.05; // a margin that moves by more than 5 % (relative) is improved or worsened; inside it the flag is open
 const SEV = ['high', 'medium', 'low', 'info'];
 const MECH = ['preload_loss', 'self_loosening', 'creep', 'fatigue', 'resonance', 'shock', 'thermal_cycling', 'moisture', 'data_gap'];
@@ -63,7 +63,7 @@ export function flagKey(analysis, f) {
 /** The part of a flag the history keeps. */
 export function slimFlag(analysis, f, key = flagKey(analysis, f)) {
   const m = Number.isFinite(f.margin) ? +Number(f.margin).toPrecision(5) : null;
-  return { k: key, a: analysis, id: clean(f.id, 80), mech: f.mechanism, sev: f.severity, body: clean(f.body, 60), m, c: f.confidence, w: (f.where || [0, 0, 0]).map((v) => +Number(v).toFixed(2)) };
+  return { k: key, a: analysis, id: clean(f.id, 80), mech: f.mechanism, sev: f.severity, body: clean(f.body, 60), m, c: f.confidence, w: Array.isArray(f.where) ? f.where.map((v) => +Number(v).toFixed(2)) : null };
 }
 export function slimFlags(analysis, flags) {
   const seen = new Map();
@@ -77,6 +77,7 @@ export function validateRiskLog(log) {
   if (!log || typeof log !== 'object' || Array.isArray(log)) bad('not an object');
   if (log.v !== RISK_LOG_VERSION) bad(`v must be ${RISK_LOG_VERSION}`);
   if (!Number.isInteger(log.next) || log.next < 1) bad('next');
+  if (log.trimmed !== undefined && log.trimmed !== true) bad('trimmed');
   if (!Array.isArray(log.revisions) || log.revisions.length > MAX_REVISIONS) bad(`revisions must be a list of at most ${MAX_REVISIONS}`);
   let last = 0;
   for (const r of log.revisions) {
@@ -114,7 +115,8 @@ export function recordRevision(log, rec) {
   const a = rec.analysis; if (!a || typeof a.key !== 'string' || !/^[\w.:/-]{1,120}$/.test(a.key) || !['validated', 'estimate', 'experimental'].includes(a.validity)) bad('analysis needs { key, validity }');
   if (!Array.isArray(rec.flags)) bad('flags must be a list');
   for (const f of rec.flags) if (!f || typeof f.id !== 'string' || !MECH.includes(f.mechanism) || !SEV.includes(f.severity) || !['low', 'medium', 'high'].includes(f.confidence)) bad('each flag needs id, mechanism, severity and confidence');
-  const slim = slimFlags(a.key, rec.flags);
+  // A flag with no valid location is never given a default one: it is left out of the record and the revision is marked cut, so its absence is "not recorded", never "resolved".
+  const slimAll = slimFlags(a.key, rec.flags), slim = slimAll.filter((s) => Array.isArray(s.w) && s.w.length === 3 && s.w.every(Number.isFinite)), skipped = slimAll.length - slim.length;
   let rev = L.revisions[L.revisions.length - 1];
   if (rev && rev.hash === rec.hash) {
     rev.analyses = rev.analyses.filter((x) => x.key !== a.key); rev.flags = rev.flags.filter((f) => f.a !== a.key);
@@ -123,13 +125,13 @@ export function recordRevision(log, rec) {
     rev = { n: L.next++, hash: rec.hash, t: rec.t != null ? rec.t : null, after: rec.after ? clean(rec.after, 120) : null, analyses: [], flags: [] };
     L.revisions.push(rev);
   }
-  rev.analyses.push({ key: a.key, validity: a.validity }); rev.flags.push(...slim);
+  rev.analyses.push({ key: a.key, validity: a.validity }); rev.flags.push(...slim); if (skipped) rev.cut = true;
   if (rev.analyses.length > MAX_ANALYSES_PER_REVISION) bad('too many analyses in one revision');
   if (rev.flags.length > MAX_FLAGS_PER_REVISION) { // keep the most serious; the revision says it was cut
     const rank = (f) => SEV.indexOf(f.sev); rev.flags = rev.flags.map((f, i) => ({ f, i })).sort((x, y) => rank(x.f) - rank(y.f) || x.i - y.i).slice(0, MAX_FLAGS_PER_REVISION).sort((x, y) => x.i - y.i).map((x) => x.f); rev.cut = true;
   }
-  while (L.revisions.length > MAX_REVISIONS) L.revisions.shift();
-  while (L.revisions.length > 1 && JSON.stringify(L).length > MAX_BYTES) L.revisions.shift();
+  while (L.revisions.length > MAX_REVISIONS) { L.revisions.shift(); L.trimmed = true; }
+  while (L.revisions.length > 1 && JSON.stringify(L).length > MAX_BYTES) { L.revisions.shift(); L.trimmed = true; } // older runs were dropped: a flag first seen now may not be new
   return validateRiskLog(L);
 }
 
@@ -155,7 +157,11 @@ export function historyOf(log) {
     const idx = ar.findIndex((r) => r.n === latest.n), prevRun = idx > 0 ? ar[idx - 1] : null;
     const before = ar.filter((r) => r.n < latest.n && present.has(r.n)), gapBefore = flagged && before.length && prevRun && !present.has(prevRun.n);
     const reopened = flagged && !!gapBefore;
-    if (!flagged) {
+    const earliestKept = !prevRun && log.trimmed && ar[0].n === revs[0].n; // older runs of this analysis may have been dropped for size
+    if (!flagged && latest.cut) status = 'unknown'; // the latest run's record was cut: its silence on this flag proves nothing
+    else if (flagged && prevRun && !present.has(prevRun.n) && prevRun.cut) status = 'unknown'; // the earlier run's record was cut: this flag may have been in it
+    else if (flagged && earliestKept) status = 'unknown';
+    else if (!flagged) {
       status = 'resolved'; const after = ar.find((r) => r.n > lastSeen.n); resolved_n = after ? after.n : null; resolved_after = after && after.after ? after.after : null;
     } else if (!prevRun || !present.has(prevRun.n)) status = 'new';
     else {
@@ -175,7 +181,8 @@ export function historyOf(log) {
 export function statusText(it) {
   const t = (it.trend || []).filter((x) => x.margin != null).map((x) => x.margin);
   const tr = t.length > 1 ? ` (margin ${t.map((v) => +v.toPrecision(3)).join(' → ')})` : '';
-  if (it.status === 'resolved') return `resolved${it.resolved_n ? ` at revision ${it.resolved_n}` : ''}${it.resolved_after ? ` after "${it.resolved_after}"` : ''}`;
+  if (it.status === 'unknown') return 'not recorded (a revision was cut or older runs were dropped, so the history cannot say whether this flag is new or resolved)';
+  if (it.status === 'resolved') return `resolved${it.resolved_n ? ` at revision ${it.resolved_n}` : ''}${it.resolved_after ? ` after "${it.resolved_after}"` : ''}${String(it.key).includes('@') ? ' (a mode flag is identified by its location: it may have moved to another location rather than been fixed)' : ''}`;
   const sv = (it.trend || []).slice(-2), sevChange = sv.length === 2 && sv[0].severity !== sv[1].severity ? `, severity ${sv[0].severity} → ${sv[1].severity}` : '';
   return `${it.status}${it.reopened ? ' (came back)' : ''}${tr}${sevChange}`;
 }

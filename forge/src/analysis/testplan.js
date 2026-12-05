@@ -3,7 +3,7 @@
 // text from MIL-STD-810H: only the method names and numbers are cited, the levels come from the lab and the programme's requirement. Every number
 // that comes from a placeholder duty profile (or an invented drop table) is labelled as such in the text.
 import { dropPulse, DROP_SURFACES } from './durability.js';
-import { buildRegister, registerContext } from './register.js';
+import { buildRegister, registerContext, mdEsc } from './register.js';
 
 /** The environmental methods this plan can name (names and numbers only). */
 export const METHODS = [
@@ -60,7 +60,25 @@ export function auditSchedule(total) {
   return [...new Set(pts)].sort((a, b) => a - b);
 }
 
-const PRELOAD_METRICS = ['installed_preload_min_N', 'preload_end_of_life_min_N'];
+const INSTALLED = 'installed_preload_min_N', EOL = 'preload_end_of_life_min_N';
+/**
+ * The acceptance wording for one joint, from ITS flags, each labelled by its own metric. Installed-preload flag first (value = installed minimum clamp, limit =
+ * required clamp); the end-of-life flag only when there is no installed one, and then worded as the end-of-life clamp, never as a share of the installed value.
+ * When the model's value is below the required one (margin below 1) no percentage is printed: a joint cannot be tightened to more than it is installed at, so the
+ * model says the design must change first. Never a certification or a pass criterion.
+ */
+export function jointCriterion(flags, jointId, tag = '') {
+  const ok = (m) => flags.find((f) => jointOfFlag(f) === jointId && f.metric === m && Number.isFinite(f.value) && f.value > 0 && Number.isFinite(f.limit) && f.limit > 0);
+  const inst = ok(INSTALLED), eol = ok(EOL), jf = inst || eol;
+  if (!jf) return 'no preload flag for this joint in the register: criterion from your programme';
+  const short = jf.value < jf.limit, ref = `flag ${jf.id}, margin ${sig(jf.margin, 3)}${tag}`;
+  if (inst) {
+    if (short) return `NO CRITERION YET: the model finds the clamp the joint needs (${sig(inst.limit, 3)} N) above the installed minimum (${sig(inst.value, 3)} N) (${ref}). Change the design first (see the fix of the flag); then measure the clamp or breakaway torque against the corrected requirement`;
+    return `measured clamp or breakaway torque at least ${sig(100 * inst.limit / inst.value, 2)} % of the installed value, at most 100 % (model: required ${sig(inst.limit, 3)} N, installed minimum ${sig(inst.value, 3)} N, ${ref})`;
+  }
+  if (short) return `NO CRITERION YET: the model finds the end-of-life clamp (${sig(eol.value, 3)} N) below the required ${sig(eol.limit, 3)} N (${ref}). Change the design first; the criterion is the clamp kept after the life test, against the corrected requirement`;
+  return `clamp kept after the life test (end-of-life value) at least the required ${sig(eol.limit, 3)} N; the model's end-of-life estimate is ${sig(eol.value, 3)} N (${ref}); no installed-value percentage is given because this flag does not carry it`;
+}
 const jointOfFlag = (f) => { const m = /^joint:([^:]+):/.exec(f.id); return m ? m[1] : null; };
 /** The measurement behind each mechanism, in plain words. */
 const MEASURE = {
@@ -84,7 +102,7 @@ export function buildTestPlan({ project, entries, reg = null, when = null }) {
   const R = reg || buildRegister(entries || [], P.risk || null), ctx = registerContext(P, entries || []);
   const ph = !!(d && d.placeholder), tag = ph ? ' [placeholder duty]' : '';
   const methods = selectMethods(d, flags);
-  const L = [`# Test plan (suggestions for a qualified lab): ${P.name || 'Untitled'}`, ''];
+  const L = [`# Test plan (suggestions for a qualified lab): ${mdEsc(P.name || 'Untitled')}`, ''];
   L.push('> **These are suggestions to discuss with a qualified test laboratory. They are not a certification, not a qualification, not a pass or a fail, and not a MIL-STD-810H test report.** The method names and numbers below are cited only so the lab knows which methods to look at; the standard\'s text, levels and durations are not reproduced and none is stated here. Test levels, durations, tolerances and pass criteria come from the lab and from your programme\'s requirement.');
   if (ph) L.push('>', '> **The duty profile is a placeholder** (invented round numbers). Every number below that comes from it is marked [placeholder duty]. Replace it with measured duty before using the plan.');
   if (when) L.push('', `Generated ${when}.`);
@@ -99,7 +117,7 @@ export function buildTestPlan({ project, entries, reg = null, when = null }) {
     if (m.id === '503.7') return `${d.temperature.min_C} to ${d.temperature.max_C} C, ${d.temperature.cycles_per_day} cycle(s)/day, about ${Math.round(d.temperature.cycles_per_day * 365 * d.life.target_years)} over the target life${tag}`;
     return `humidity ${d.humidity}${tag}`;
   };
-  const mdc = (s) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const mdc = mdEsc;
   for (const m of methods) L.push(`| MIL-STD-810H method ${m.id} (${m.name}) | ${m.selected ? 'yes' : 'no'} | ${mdc([...new Set(m.because)].slice(0, 6).join('; '))} | ${m.selected ? mdc(inputOf(m)) : ''} |`);
   L.push('');
   // rounds fired
@@ -114,8 +132,7 @@ export function buildTestPlan({ project, entries, reg = null, when = null }) {
       L.push('| Joint | Bolt | Installed | Audit | Acceptance (model estimate) |', '| --- | --- | --- | --- | --- |');
       for (const j of joints) {
         const t = j.tightening, inst = t.mode === 'preload' ? `${t.preload_N} N preload` : `${t.torque_Nm} N·m`;
-        const jf = flags.find((f) => jointOfFlag(f) === j.id && PRELOAD_METRICS.includes(f.metric) && Number.isFinite(f.value) && f.value > 0 && Number.isFinite(f.limit));
-        const crit = jf ? `measured clamp or breakaway torque at least ${sig(100 * jf.limit / jf.value, 2)} % of the installed value (model: required ${sig(jf.limit, 3)} N over ${sig(jf.value, 3)} N installed minimum, flag ${jf.id}, margin ${sig(jf.margin, 3)}${tag})` : 'no preload flag for this joint in the register: criterion from your programme';
+        const crit = jointCriterion(flags, j.id, tag);
         L.push(`| ${mdc(j.name)} (${j.id}) | ${j.bolt.size} ${j.bolt.grade}, ${j.insert}${j.thread_locker ? ', thread locker' : ''} | ${inst} | at each checkpoint: breakaway or retorque, mark and photograph, note any movement | ${mdc(crit)} |`);
       }
       L.push('');

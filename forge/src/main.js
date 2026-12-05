@@ -129,8 +129,11 @@ function commit(np) {
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = JSON.parse(S.undo.pop()); scheduleRebuild(); renderTop(); blip(440); }
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = JSON.parse(S.redo.pop()); scheduleRebuild(); renderTop(); blip(520); }
+// The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
+// CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
+function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = carryRisk(JSON.parse(S.undo.pop())); scheduleRebuild(); renderTop(); blip(440); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = carryRisk(JSON.parse(S.redo.pop())); scheduleRebuild(); renderTop(); blip(520); }
 function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};

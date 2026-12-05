@@ -45,12 +45,15 @@ export function snapshotOf(entries) {
 
 /** Compare a run (entries from the register) with the stored file. Returns { ok, problems: [string] }. */
 export function compareRegister(stored, entries) {
-  const problems = [], got = snapshotOf(entries), tol = (stored.tolerances && stored.tolerances.margin) || TOLERANCES.margin;
+  const problems = [], got = snapshotOf(entries), tol = TOLERANCES.margin; // the code constant only: the copy in the JSON is informational and editing it loosens nothing
   for (const key of Object.keys(stored.analyses)) if (!got[key]) problems.push(`${key}: no result in the run (the analysis did not produce one)`);
   for (const key of Object.keys(got)) if (!stored.analyses[key]) problems.push(`${key}: the run has results the stored register does not know`);
   for (const key of Object.keys(stored.analyses)) {
     if (!got[key]) continue;
-    const want = new Map(stored.analyses[key].flags.map((f) => [f.id, f])), have = new Map(got[key].flags.map((f) => [f.id, f]));
+    // keyed by id and occurrence (#2, #3 ...) so a duplicated or missing duplicate id changes the set; the counts are compared first
+    const keyed = (flags) => { const seen = new Map(); return new Map(flags.map((f) => { const n = (seen.get(f.id) || 0) + 1; seen.set(f.id, n); return [n === 1 ? f.id : `${f.id}#${n}`, f]; })); };
+    if (stored.analyses[key].flags.length !== got[key].flags.length) problems.push(`${key}: ${got[key].flags.length} flags in the run, ${stored.analyses[key].flags.length} stored`);
+    const want = keyed(stored.analyses[key].flags), have = keyed(got[key].flags);
     for (const id of have.keys()) if (!want.has(id)) problems.push(`${key}: flag "${id}" APPEARED (${have.get(id).severity}, margin ${have.get(id).margin})`);
     for (const id of want.keys()) if (!have.has(id)) problems.push(`${key}: flag "${id}" DISAPPEARED (was ${want.get(id).severity}, margin ${want.get(id).margin})`);
     for (const [id, w] of want) {

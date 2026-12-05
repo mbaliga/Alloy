@@ -6,7 +6,7 @@
 // RANK. Flags that are not data gaps first: severity (high, medium, low, info), then margin (smallest first), then id. Data-gap flags are a
 // separate group after them, severity then id, marked as a data gap in every export: a gap is a missing input, not a measured margin.
 // RESOLVED. Flags the history says an analysis no longer raises (see risk-history.js) come last as their own group, from the slim history record.
-import { SEVERITIES, FLAG_COLUMNS } from './risk.js';
+import { SEVERITIES, FLAG_COLUMNS, gates } from './risk.js';
 import { flagKey, slimFlags, historyOf, statusText } from './risk-history.js';
 import { materialOf, LOW_QUALITIES } from './materials.js';
 import { dropPulse, DUTY_NOTE, DROP_SURFACES } from './durability.js';
@@ -27,13 +27,15 @@ export function buildRegister(entries, log = null) {
       live.push({ key, source: e.label || e.key, analysis: e.key, validity: e.validity, flag: f, group: f.mechanism === 'data_gap' ? 'data_gap' : 'ranked', status: h ? h.status : null, hist: h });
     });
   }
-  const cmp = (a, b) => sevRank(a.flag.severity) - sevRank(b.flag.severity) || (a.flag.margin ?? Infinity) - (b.flag.margin ?? Infinity) || a.flag.id.localeCompare(b.flag.id) || a.analysis.localeCompare(b.analysis);
-  const ranked = live.filter((x) => x.group === 'ranked').sort(cmp), gaps = live.filter((x) => x.group === 'data_gap').sort((a, b) => sevRank(a.flag.severity) - sevRank(b.flag.severity) || a.flag.id.localeCompare(b.flag.id) || a.analysis.localeCompare(b.analysis));
+  // Deterministic in every environment: ids compare by code unit (never localeCompare, which follows the ICU locale); a missing or non-finite margin sorts last.
+  const cu = (a, b) => (a < b ? -1 : a > b ? 1 : 0), mg = (f) => (Number.isFinite(f.margin) ? f.margin : Infinity);
+  const cmp = (a, b) => sevRank(a.flag.severity) - sevRank(b.flag.severity) || cu(mg(a.flag), mg(b.flag)) || cu(a.flag.id, b.flag.id) || cu(a.analysis, b.analysis);
+  const ranked = live.filter((x) => x.group === 'ranked').sort(cmp), gaps = live.filter((x) => x.group === 'data_gap').sort((a, b) => sevRank(a.flag.severity) - sevRank(b.flag.severity) || cu(a.flag.id, b.flag.id) || cu(a.analysis, b.analysis));
   const liveKeys = new Set(live.map((x) => x.key));
   const have = new Set((entries || []).map((e) => e.key));
   // resolved: flags the history says were fixed. Flags of an analysis with no result for this design are not claimed either way: they are "from an earlier design".
   const resolved = hist.items.filter((i) => i.status === 'resolved' && !liveKeys.has(i.key)).map((i) => ({ key: i.key, source: i.analysis, analysis: i.analysis, validity: null, flag: null, group: 'resolved', status: 'resolved', hist: i, slim: i.slim }))
-    .sort((a, b) => (b.hist.resolved_n || 0) - (a.hist.resolved_n || 0) || a.key.localeCompare(b.key));
+    .sort((a, b) => (b.hist.resolved_n || 0) - (a.hist.resolved_n || 0) || cu(a.key, b.key));
   const earlier = hist.items.filter((i) => i.status !== 'resolved' && !liveKeys.has(i.key) && !have.has(i.analysis)).map((i) => ({ key: i.key, source: i.analysis, analysis: i.analysis, validity: null, flag: null, group: 'earlier', status: i.status, hist: i, slim: i.slim }));
   const items = [...ranked, ...gaps].map((x, i) => ({ ...x, rank: i + 1 }));
   const counts = Object.fromEntries(SEVERITIES.map((s) => [s, ranked.filter((x) => x.flag.severity === s).length]));
@@ -44,7 +46,10 @@ export function buildRegister(entries, log = null) {
 
 const num = (x) => (x === null || x === undefined || !Number.isFinite(x) ? '' : String(+Number(x).toPrecision(6)));
 /** RFC 4180: a cell with a comma, a quote, a CR or an LF is quoted and its quotes doubled; rows end with CRLF. */
-export const csvCell = (s) => { const t = String(s == null ? '' : s); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+// Formula injection: a text cell that starts with = + - @ TAB or CR (after any leading quotes) gets a leading single quote so a spreadsheet reads it as text; a plain
+// number (a negative margin) is left as it is. parseCsv removes exactly one such quote, so csv -> table round-trips.
+const NUMERIC = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i, GUARD = /^'*[=+\-@\t\r]/, GUARDED = /^'+[=+\-@\t\r]/;
+export const csvCell = (s) => { let t = String(s == null ? '' : s); if (GUARD.test(t) && !NUMERIC.test(t)) t = `'${t}`; return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 export const csvLine = (cells) => cells.map(csvCell).join(',');
 /** The inverse (for tests and for reading an export back): a quoted-field parser. Returns rows of strings. */
 export function parseCsv(text) {
@@ -59,7 +64,7 @@ export function parseCsv(text) {
     cell += c; i++;
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  return rows;
+  return rows.map((r) => r.map((c) => (GUARDED.test(c) ? c.slice(1) : c)));
 }
 
 const fmtT = (x) => (x === null || x === undefined ? 'n/a' : `${+Number(x).toPrecision(4)}`);
@@ -113,7 +118,8 @@ export function registerTable(reg, ctx, { includeResolved = true } = {}) {
 }
 export function registerToCsv(reg, ctx, opts) { const t = registerTable(reg, ctx, opts); return [t.columns, ...t.rows].map(csvLine).join('\r\n') + '\r\n'; }
 
-const mdEsc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+/** Markdown-safe text for a table cell, a list item or a heading: no raw HTML, no code spans, emphasis, links, headings or table breaks. */
+export const mdEsc = (s) => String(s).replace(/\\/g, '\\\\').replace(/[|`*<>&[\]]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] || '\\' + c)).replace(/(^|\s)_|_(?=\s|$)/g, (m) => m.replace('_', '\\_')).replace(/^(\s*)#/, '$1\\#').replace(/\r?\n/g, ' ');
 export function registerToMarkdown(reg, ctx, { title = 'Risk register', project = '', includeResolved = true } = {}) {
   const L = [`# ${title}${project ? `: ${mdEsc(project)}` : ''}`, '', `Every result is an **estimate** at most. This register ranks the flags of the durability analyses; it is not a certification and not a pass or fail. Confidence is capped by the quality of the material data used.`, ''];
   L.push(`**${reg.items.length - reg.gaps} ranked flags** (${SEVERITIES.map((s) => `${reg.counts[s]} ${s}`).join(', ')}), **${reg.gaps} data gaps**, ${reg.resolved.length} resolved. History: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}.`, '');
@@ -153,7 +159,7 @@ export function registerDigest(entries, { max = 10, maxGaps = 5, opsChars = 700,
   const items = reg.items.filter((x) => x.group === 'ranked' && x.flag.severity !== 'info').slice(0, max).map((x) => {
     const f = x.flag, p = (f.fix.proposals || [])[0];
     return { id: f.id, source: cut(x.source, 40), mechanism: f.mechanism, severity: f.severity, confidence: f.confidence, body: cut(f.body, 40), where_mm: f.where.map((v) => Math.round(v)), margin: Number.isFinite(f.margin) ? +f.margin.toPrecision(3) : null, why: cut(f.why, 200), fix: cut(f.fix.text, 200),
-      proposal: p && withOps ? { id: p.id, label: cut(p.label, 100), ...(JSON.stringify(p.ops).length <= opsChars ? { ops: p.ops } : { ops: null, note: 'the typed ops are too long to list; propose your own from the fix text' }) } : null, gates: f.severity === 'high' && f.confidence !== 'low' && x.validity !== 'experimental' };
+      proposal: p && withOps ? { id: p.id, label: cut(p.label, 100), ...(JSON.stringify(p.ops).length <= opsChars ? { ops: p.ops } : { ops: null, note: 'the typed ops are too long to list; propose your own from the fix text' }) } : null, gates: gates(f, x.validity) };
   });
   const gaps = reg.items.filter((x) => x.group === 'data_gap').slice(0, maxGaps).map((x) => ({ id: x.flag.id, severity: x.flag.severity, why: cut(x.flag.why, 160) }));
   return { counts: reg.counts, flags: items, omitted: Math.max(0, reg.items.filter((x) => x.group === 'ranked' && x.flag.severity !== 'info').length - items.length), data_gaps: gaps, data_gap_total: reg.gaps, validity: 'estimate at most' };
