@@ -75,7 +75,7 @@ body.light #left #p-layers .row.asmrow.sel{background:rgba(11,122,88,.12)}
 #left #p-params .prow .pe{grid-column:2;width:100%;flex:none;min-width:0;box-sizing:border-box;height:var(--lp-hit);min-height:var(--lp-hit)}
 #left #p-params .prow .pv{grid-column:3}#left #p-params .prow .pv:empty{display:none}
 /* a row with a computed value (an expression) gives the label room on a phone: a narrower field and a smaller value, so the label wraps to two lines at most and the row stays 44 px */
-@media(pointer:coarse){#left #p-params .prow:has(.pv:not(:empty)){grid-template-columns:minmax(0,1fr) 72px auto auto auto;gap:4px}#left #p-params .prow .pv{min-width:0;font-size:10px}}
+@media(pointer:coarse) and (max-width:600px){#left #p-params .prow:has(.pv:not(:empty)){grid-template-columns:minmax(0,1fr) 72px auto auto auto;gap:4px}#left #p-params .prow .pv{min-width:0;font-size:10px}}
 #left #p-params .prow.add{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:6px}
 #left #p-params .prow.add .pn-in{grid-column:1;width:100%;box-sizing:border-box;height:var(--lp-hit);flex:none}
 #left #p-params .prow.add .pe{grid-column:2;min-width:0}
