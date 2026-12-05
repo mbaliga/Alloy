@@ -104,6 +104,11 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   if (!airflowRefused) { assert.notEqual(af.level, 'invalid', T + ': ' + af.text); assert.match(af.text, /^(NOT CONVERGED\. )?Natural convection \(experimental/); assert.ok(await metric(page, 'vents') >= 1, T + ': the vents are found'); }
   else { assert.equal(af.level, 'invalid'); assert.match(af.text, /grid is too coarse to see the vents|had not settled when the run ended/); /* two honest reasons for an invalid result */ assert.match(af.text, /Allow \d+ (min|s)/); if (/grid is too coarse/.test(af.text)) assert.equal(await metric(page, 'max_speed'), null, T + ': no normal-looking zero row'); else assert.match(af.text, /snapshot, not an answer/, T + ': an unsettled run says it is a snapshot'); }
   assert.ok(await page.locator('#an-result [data-warning]').first().textContent().then((t) => t.length > 20), T + ': the reason is stated');
+  { // one "no material" note per body on the card, and the airflow card discloses the gap to the Heat and Heat 3D numbers it has just been next to
+    const notes = await page.locator('#an-result [data-warning]').allTextContents(), mats = notes.filter((t) => /has no material/.test(t)).map((t) => /Body "(.*?)"/.exec(t)[1]);
+    assert.equal(new Set(mats).size, mats.length, T + ': one material note per body: ' + notes.filter((t) => /has no material/.test(t)).join(' | '));
+    if (!airflowRefused && (await metric(page, 'max_temperature')) !== null) { assert.match(af.text, /Heat gives \d+ °C for the hottest point; Airflow and Heat (differ by|agree within) \d+ K/, T + ': ' + af.text); assert.match(af.text, /Heat 3D gives \d+ °C for the hottest point; Airflow and Heat 3D (differ by|agree within) \d+ K/, T + ': ' + af.text); }
+  }
   // Strength: a screening estimate with the board's weight
   const st = await runChip(page, 'structural', T + ' strength');
   assert.match(st.text, /^Strength: (it survives a 1 m drop onto its flat side with (a wide|a good|a small) margin|at risk)/, T + ': ' + st.text); assert.ok(await page.locator('#an-verdict button.i').count() > 0, T + ': the technical caveats sit behind an i tip'); assert.ok(st.wall < 45, T + ': strength under 45 s here, took ' + st.wall);

@@ -127,7 +127,7 @@ export function mountOffline(env) {
   function firstRun(s, d) {
     if (seen || s.update || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
     const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
-    toast.replaceChildren(h('span', { class: 'ot-t', title: msg }, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK'));
+    toast.replaceChildren(...[h('span', { class: 'ot-t', title: msg }, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK')].filter(Boolean)); // a null child would be written as the text "null"
     toast.dataset.mode = 'first'; toast.hidden = false;
     clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000);
   }

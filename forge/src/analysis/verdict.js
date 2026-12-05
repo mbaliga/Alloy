@@ -54,13 +54,41 @@ function heatOwn(kind, { result: r, setup, limits }) {
   return { level, headline: text, text: text + assumedText(assumed), assumed, hot, out };
 }
 
+
+/** The latest results of the other temperature analyses on this design: { heat, heat3d, airflow } (any may be missing). `other` (one heat result) is still accepted. */
+function siblingResults(o) {
+  const out = { ...(o.siblings || {}) };
+  if (o.other && o.other.result && o.other.kind && !out[o.other.kind]) out[o.other.kind] = o.other.result;
+  return out;
+}
+/** Hottest-solid temperature of a sibling, read the way its own card reads it; null when it has none (or its result is invalid). */
+function siblingHot(kind, o, res) {
+  if (!res || res.invalid) return null;
+  if (kind === 'airflow') return rowOf(res, 'max_temperature');
+  const v = heatOwn(kind, { ...o, result: res });
+  return v.level === 'invalid' ? null : v.hot;
+}
+const SIB_NAME = { heat: 'Heat', heat3d: 'Heat 3D', airflow: 'Airflow' };
+/** One terse note per sibling that has a temperature, for the kinds the caller has not already covered: "Airflow's hottest solid is 36 °C; it and Heat differ by 28 K." */
+function gapNotes(kind, own, o, skip = []) {
+  const sib = siblingResults(o), notes = [];
+  if (own === null) return notes;
+  for (const k of ['heat', 'heat3d', 'airflow']) {
+    if (k === kind || skip.includes(k)) continue;
+    const t = siblingHot(k, o, sib[k]); if (t === null) continue;
+    const gap = Math.abs(own - t);
+    notes.push(`${SIB_NAME[k]} gives ${deg(t)} for the hottest ${k === 'airflow' ? 'solid' : 'point'}; ${SIB_NAME[kind]} and ${SIB_NAME[k]} ${gap <= 5 ? `agree within ${Math.max(1, Math.round(gap))} K` : `differ by ${Math.round(gap)} K`}.`);
+  }
+  return notes;
+}
+
 /**
  * The sentence of a heat analysis. A result card is ONE analysis, named, with its own verdict: the rows under it are that analysis's own checks,
  * so the sentence never borrows the other analysis's reading. When the other heat analysis has a result for this design it comes back as `also`
  * (its own label and verdict), and `notes` says whether the two agree.
  */
 function heatVerdict(kind, o) {
-  const { other } = o, own = heatOwn(kind, o), notes = [], label = HEAT_LABEL[kind];
+  const sib = siblingResults(o), other = sib.heat3d && kind === 'heat' ? { kind: 'heat3d', result: sib.heat3d } : sib.heat && kind === 'heat3d' ? { kind: 'heat', result: sib.heat } : null, own = heatOwn(kind, o), notes = [], label = HEAT_LABEL[kind];
   let also = null;
   if (other && other.result && !other.result.invalid && other.kind !== kind) {
     const ov = heatOwn(other.kind, { ...o, result: other.result });
@@ -72,10 +100,12 @@ function heatVerdict(kind, o) {
       else notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K on this design. Each is shown with its own verdict. Heat 3D is more detailed; Heat is a quick estimate. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
     }
   }
+  if (own.level !== 'invalid') notes.push(...gapNotes(kind, own.hot, o, ['heat', 'heat3d']));
   return { level: own.level, label, headline: own.headline, text: own.text + (notes.length ? ' ' + notes.join(' ') : ''), notes, assumed: own.assumed, also };
 }
 
-function airflowVerdict({ result: r, settings }) {
+function airflowVerdict(o) {
+  const { result: r, settings } = o;
   const natural = (settings && settings.mode) === 'natural' || rowOf(r, 'max_air_temperature_rise') !== null, conv = rowOf(r, 'converged'), notes = [];
   if (r.invalid) return { level: 'invalid', headline: r.invalid, text: r.invalid, notes, assumed: null };
   const q = rowOf(r, 'through_flow'), rise = rowOf(r, 'max_air_temperature_rise'), maxT = rowOf(r, 'max_temperature'), vents = rowOf(r, 'vents');
@@ -86,7 +116,8 @@ function airflowVerdict({ result: r, settings }) {
     if (maxT !== null) bits.push(`the hottest solid reaches about ${deg(maxT)} (not conduction-resolved: trust Heat 3D for part temperatures)`);
     if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? `${vents} grid-resolved opening${vents === 1 ? '' : 's'}${rowOf(r, 'vent_area_found') !== null ? ` (${sig(rowOf(r, 'vent_area_found'))} mm²)` : ''}` : 'the openings'}${rowOf(r, 'vent_area_listed') === 0 ? ' (no designed vents)' : ''}`);
     const body = bits.length ? bits.join(', ') : 'the air moves slowly';
-    return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}`, notes, assumed: null };
+    notes.push(...gapNotes('airflow', maxT, o));
+    return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}${notes.length ? ' ' + notes.join(' ') : ''}`, notes, assumed: null };
   }
   const dead = conv === 0 ? null : rowOf(r, 'dead_zone_fraction'); // not settled: no share of dead air is quoted
   const body = `${q !== null ? `${sig(q)} L/s of air goes through the vents` : 'the airflow is computed'}${dead !== null ? `, and ${Math.round(dead * 100)} % of the inside is still air` : ''}`;

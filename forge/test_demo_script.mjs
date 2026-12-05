@@ -54,3 +54,11 @@ test('claims re-checked against two driven passes (desktop and phone) on the gen
   assert.match(doc, /Read <file name without its extension>/);
   assert.ok(main.includes('`Read ${') || /Read \$\{/.test(main + rd('./src/pcb-ui.js')), 'the reply wording exists in the sources');
 });
+
+test('Check step: the wall row threshold follows Space around parts (clearance + part extra + 1.0), as occt/checks.js computes it, and the script says so', () => {
+  const occt = rd('./src/occt/checks.js');
+  assert.match(occt, /const need = enc\.clearance \+ partExtra\(pcb, c\) \+ \(c\.wall\.extra \?\? 1\.0\)/);
+  assert.doesNotMatch(doc, /the number follows the Wall field/);
+  assert.match(doc, /follows Space around parts, not Wall/);
+  assert.match(doc, /limit 48 °C/);
+});

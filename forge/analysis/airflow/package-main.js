@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
 };
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
+/** A flow in m3/s as litres per second, or millilitres per second below 0.01 L/s, so a note reads like the headline. */
+const flowText = (m3s) => { const L = m3s * 1000; return Math.abs(L) < 0.01 ? `${+(L * 1000).toPrecision(2)} mL/s` : `${+L.toPrecision(2)} L/s`; };
 function parseSettings(raw) {
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
@@ -605,8 +607,8 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   }
   if (interior.length < 8) warnings.push('The model has almost no air inside its bounding box, so the dead-zone numbers mean little.');
   if (streamNote) warnings.push(streamNote);
-  if (unbalanced) warnings.push(`Mass balance: vents bring in ${(inflow * 1000).toFixed(2)} L/s and take out ${(outflow * 1000).toFixed(2)} L/s (${(massErr * 100).toFixed(0)} % apart): the flow has not settled, or leaks through cells that are not in a wall layer.`);
-  for (const o of D.owners.slice(1)) if (o.assumed) warnings.push(`Body "${o.name}" has no material: ${o.material} is assumed.`);
+  if (unbalanced) warnings.push(`Mass balance: vents bring in ${flowText(inflow)} and take out ${flowText(outflow)} (${(massErr * 100).toFixed(0)} % apart): the flow has not settled, or leaks through cells that are not in a wall layer.`);
+  // a body with no material is announced once, by the setup ("Body ... has no material; PLA is assumed.")
   if (natural) {
     warnings.push(`Natural convection is EXPERIMENTAL: the temperature lattice (D3Q7, Boussinesq buoyancy, conducting solids in the same lattice) reproduces the de Vahl Davis cavity within 2 %, but the enclosure case against OpenFOAM has not been run (skipped), so this result never drives a pass or fail. Conduction in the solids is solved with a pseudo heat capacity (the steady state is right, the time it takes is not physical). Radiation is not modelled: surface temperatures are overstated where radiation matters. The temperature at the open faces is ambient where air comes in and zero gradient where it leaves. Estimated temperature rise used to set the time step: ${dT.toFixed(0)} K.`);
     if (qInfo && qInfo.Qin > 0) warnings.push(`Heat in ${qInfo.Qin.toFixed(2)} W. No heat balance is checked in this phase.`);
