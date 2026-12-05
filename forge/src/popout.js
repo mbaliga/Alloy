@@ -88,7 +88,7 @@ body.pt-dragging #ptabs{outline:1px dashed color-mix(in srgb,var(--acc) 50%,tran
 export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChange }) {
   if (!document.getElementById('popout-style')) { const st = document.createElement('style'); st.id = 'popout-style'; st.textContent = POPOUT_CSS; document.head.append(st); }
   const st = parseState(store.get('popout'), store.get('loopwin'));
-  const sheet = () => matchMedia('(max-width:699px)').matches;
+  const sheet = () => matchMedia('(max-width:699px)').matches || matchMedia('(pointer:coarse) and (max-height:520px)').matches; // a phone, held either way, gets the docked sheet
   const wide = () => matchMedia('(min-width:900px)').matches;
   const root = document.documentElement, cssPx = (n, d) => parseFloat(getComputedStyle(root).getPropertyValue(n)) || d;
   let padTopFn = () => 8, selected = () => 'design', zTop = 8, vpStyle = null, seated = false;
@@ -162,13 +162,23 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
 
   // ---- geometry: kept in surface coordinates, clamped inside the page
   function fit(p) { const { W, H } = area(), o = opts(); st.rect[p] = clampRect(st.rect[p] || firstRect(p, W, H, o), W, H, o); }
+  /** Distance from the window bottom to the sheet's bottom edge: above the prompt and dock row while that row is drawn (the Model page), else above the page bar (Analysis and Loops draw no row). */
+  function sheetBottom(g) {
+    const bt = $('#bottom'), tabs = cssPx('--tabs-h', 0); let lim = 0;
+    if (bt && getComputedStyle(bt).display !== 'none' && bt.getClientRects().length) { const r = bt.getBoundingClientRect(); if (r.height > 0 && r.top > innerHeight * 0.3) lim = Math.round(innerHeight - r.top); }
+    return Math.max(tabs, lim) + g;
+  }
   function place(p) {
     const w = wins[p]; if (!isOut(p)) return;
     const ph = sheet(), a = area();
     w.el.classList.toggle('sheet', ph); w.el.classList.toggle('min', !!st.min[p]);
     w.el.hidden = !!hidden[p];
-    if (ph) { w.el.style.left = w.el.style.top = w.el.style.width = ''; w.el.style.height = st.min[p] ? '' : Math.round(a.H * 0.5) + 'px'; }
-    else { fit(p); const r = st.rect[p]; Object.assign(w.el.style, { left: r.x + 'px', top: a.top + r.y + 'px', width: r.w + 'px', height: st.min[p] ? '' : r.h + 'px' }); }
+    if (ph) { // the sheet always ends above the prompt and dock row when that row is on screen (else above the page bar), whatever page is selected or how the sheet got here
+      const g = cssPx('--gap', 6), lim = sheetBottom(g), maxH = Math.max(80, innerHeight - lim - cssPx('--hdr-b', 56) - g);
+      w.el.style.left = w.el.style.top = w.el.style.width = ''; w.el.style.bottom = lim + 'px'; w.el.style.maxHeight = maxH + 'px';
+      w.el.style.height = st.min[p] ? '' : Math.round(Math.min(a.H * 0.5, maxH)) + 'px';
+    }
+    else { w.el.style.bottom = w.el.style.maxHeight = ''; fit(p); const r = st.rect[p]; Object.assign(w.el.style, { left: r.x + 'px', top: a.top + r.y + 'px', width: r.w + 'px', height: st.min[p] ? '' : r.h + 'px' }); }
     w.min.setAttribute('aria-expanded', String(!st.min[p])); w.min.textContent = st.min[p] ? '+' : '–'; w.min.setAttribute('aria-label', `${st.min[p] ? 'Restore' : 'Minimise'} the ${NAME[p]} window`); w.min.title = st.min[p] ? 'Restore' : 'Minimise (Esc)';
     seat();
   }
@@ -204,7 +214,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     const { W, H } = area();
     if (at && !sheet()) { const o = opts(), r0 = st.rect[p] || firstRect(p, W, H, o); st.rect[p] = clampRect({ ...r0, x: at.x - r0.w / 2, y: at.y - area().top - 20 }, W, H, o); }
     if (p === 'design') st.auto = !!auto; // the Loops page's own Model window belongs to that page; one the user popped out stays over every page
-    st.out.push(p); hidden[p] = false; st.min[p] = false; wins[p].el.style.zIndex = String(++zTop); wins[p].el.hidden = false; wins[p].el.classList.remove('min');
+    if (!st.out.includes(p)) st.out.push(p); hidden[p] = false; st.min[p] = false; wins[p].el.style.zIndex = String(++zTop); wins[p].el.hidden = false; wins[p].el.classList.remove('min');
     paintTitle(p); enter(p); place(p); save(); changed(p, true);
     if (focus) wins[p].bar.focus();
     blip && blip(700, 0.04); return true;
@@ -233,7 +243,9 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     for (const q of st.out) place(q);
   }
   const relayout = () => { for (const p of st.out) place(p); };
-  addEventListener('resize', relayout);
+  if (typeof MutationObserver === 'function') new MutationObserver(() => { if (st.out.length && sheet()) requestAnimationFrame(relayout); }).observe(document.body, { attributes: true, attributeFilter: ['data-page'] }); // whichever way the page changes, a sheet is placed again
+  addEventListener('resize', relayout); addEventListener('orientationchange', () => { relayout(); setTimeout(relayout, 250); });
+  if (typeof ResizeObserver === 'function' && $('#bottom')) new ResizeObserver(() => { if (st.out.length && sheet()) relayout(); }).observe($('#bottom')); // the prompt row grows (a reply, a long prompt): the sheet keeps clear of it
   if (typeof ResizeObserver === 'function') for (const p of PAGES) new ResizeObserver(() => { if (isOut(p) && p === 'design') seat(); }).observe(wins[p].body);
   // the page keeps no window that is popped out of a page that was reset by a reload: restore what was stored
   function restore(page) {

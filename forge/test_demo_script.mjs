@@ -62,3 +62,19 @@ test('Check step: the wall row threshold follows Space around parts (clearance +
   assert.match(doc, /follows Space around parts, not Wall/);
   assert.match(doc, /limit 48 °C/);
 });
+
+test('step 4 row buttons and the step 1 no-key line are described as the app builds them', () => {
+  const kr = rd('./src/keep-region-ui.js'), lp = rd('./src/layers-panel.js'), nk = rd('./src/nokey.js');
+  // the KEEP A REGION list row: a lock button and a × (Remove) that is disabled while locked
+  assert.ok(/title: 'Remove', disabled: !!f\.locked/.test(kr) && /'Unlock to edit'/.test(kr), 'the keep row: lock and a disabled-while-locked ×');
+  assert.match(doc, /KEEP A REGION list the row has a lock button.*and a × button.*and × is disabled while the row is locked/s);
+  // the Layers feature row: Hide, lock, More actions; Delete lives in the More tray
+  assert.ok(/'More actions'/.test(lp) && /'lock'/.test(lp), 'the Layers row has a lock and More actions');
+  assert.match(doc, /Layers list the row shows only Hide, Unlock \(the lock\) and More actions/);
+  assert.match(doc, /Delete is not a row button: it is in the More tray/); assert.match(doc, /Delete, Move, Rotate and Hide disabled while the row is locked/);
+  assert.doesNotMatch(doc, /\(lock and × buttons; × is disabled while locked\)/);
+  // step 1: the line is shortened with an ellipsis; the tooltip holds the whole text; a tap opens it (so the script may say so), no long-press claim
+  assert.ok(/text-overflow:ellipsis/.test(nk) && /title: TEXT/.test(nk) && /onclick: \(\) => expand\(\)/.test(nk), 'nokey.js: ellipsis, tooltip and tap-to-open');
+  const step1 = doc.slice(doc.indexOf('\n1. '), doc.indexOf('\n2. '));
+  assert.doesNotMatch(step1, /long-press/); assert.match(step1, /hover it for the whole text/); assert.match(step1, /on a phone tap the words/);
+});

@@ -21,6 +21,7 @@ export function mountHintRow({ $, nokey, ms = HINT_MS }) {
   document.addEventListener('pointerdown', away, true);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Tab' && e.key !== 'Shift') away(e); }, true);
   box.addEventListener('click', (e) => { if (passive() && e.target.closest('.txt')) { box.dataset.passive = ''; box.dataset.slim = '1'; clearTimeout(timer); sync(); } }, true);
+  document.addEventListener('nokey-expand', collapse); // the no-key words were opened: the hint row folds away and the line has the room
   sync();
   return { sync, collapse };
 }
