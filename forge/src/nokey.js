@@ -6,7 +6,7 @@ export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   const bottom = $('#bottom'); if (!bottom) return { refresh() {}, dismiss() {} };
   let dismissed = false;
   const el = h('div', { id: 'nokey', class: 'glass', role: 'note', hidden: true },
-    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t' }, TEXT),
+    h('span', { class: 'nk-i', 'aria-hidden': 'true' }, 'i'), h('span', { class: 'nk-t', title: TEXT }, TEXT),
     h('button', { type: 'button', class: 'nk-b', id: 'nokey-set', onclick: () => openSettings() }, 'Settings'),
     h('button', { type: 'button', class: 'nk-x', id: 'nokey-x', 'aria-label': 'Dismiss this note', onclick: () => { dismissed = true; refresh(); } }, '×'));
   const reply = $('#reply'); if (reply) reply.after(el); else bottom.append(el); // below the reply in the DOM: a visible reply hides it (one row at a time), src/hint-row.js

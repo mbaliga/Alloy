@@ -83,13 +83,22 @@ export function validateResult(r, meshes = {}) {
   return r;
 }
 
+/** The "Body X has no material" notice appears once per body: when several are present, the longest (richest) one stays, in the place of the first. */
+const MATERIAL_NOTE = /^Body "(.*?)" has no material\b/;
+export function oneMaterialNote(list) {
+  const best = new Map();
+  for (const w of list) { const m = typeof w === 'string' && MATERIAL_NOTE.exec(w); if (m && (!best.has(m[1]) || w.length > best.get(m[1]).length)) best.set(m[1], w); }
+  const done = new Set();
+  return list.flatMap((w) => { const m = typeof w === 'string' && MATERIAL_NOTE.exec(w); if (!m) return [w]; if (done.has(m[1])) return []; done.add(m[1]); return [best.get(m[1])]; });
+}
+
 /** Fill in what the runner owns. A package that does not state a validity gets 'experimental', the most cautious reading. */
 export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = [] }) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     id, version, inputsHash: hash,
     summary: Array.isArray(r.summary) ? r.summary : [], fields: Array.isArray(r.fields) ? r.fields : [],
-    warnings: [...warnings, ...(Array.isArray(r.warnings) ? r.warnings : [])],
+    warnings: oneMaterialNote([...warnings, ...(Array.isArray(r.warnings) ? r.warnings : [])]),
     ...(Array.isArray(r.flags) ? { flags: r.flags } : {}), ...(Array.isArray(r.series) ? { series: r.series } : {}),
     ...(typeof r.invalid === 'string' && r.invalid ? { invalid: r.invalid.slice(0, 400) } : {}), // the numbers must not be read as an answer (no heat, a grid that cannot see the vents): shown first, checks do not pass on it
     ...(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings) ? { fix: { label: r.fix.label.slice(0, 60), settings: r.fix.settings, ...(Number.isFinite(r.fix.seconds) ? { seconds: r.fix.seconds } : {}) } } : {}), // one tap that makes an invalid result valid: settings to apply to this analysis, then run again
@@ -102,6 +111,11 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
 export const summaryOf = (r) => ({ id: r.id, validity: r.validity, summary: r.summary.map((s) => ({ metric: s.metric, value: s.value, unit: s.unit })), warnings: r.warnings.slice(0, 5) });
 
 /** Does a check threshold hold? */
+/** A check's outcome in words, with the limit named: "max_outer_surface_temp 53.56 °C, limit 48 °C" (never "53.56 °C <= 48 °C" next to a fail). */
+export function limitDetail(metric, value, unit, op, limit, limUnit) {
+  const rule = { '<=': 'limit', '<': 'limit, under', '>=': 'at least', '>': 'over' }[op] || op;
+  return `${metric} ${+value.toPrecision(4)} ${unit || ''}, ${rule} ${limit} ${limUnit || unit || ''}`.replace(/\s+/g, ' ').trim();
+}
 export function compare(value, op, limit) {
   switch (op) { case '<=': return value <= limit; case '<': return value < limit; case '>=': return value >= limit; case '>': return value > limit; default: throw new Error(`unknown comparison "${op}"`); }
 }

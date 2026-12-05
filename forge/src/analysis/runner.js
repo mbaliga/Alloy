@@ -8,7 +8,7 @@
 import { enabledIn } from '../ext/registry.js';
 import { ExtError } from '../ext/host.js';
 import { prepareInput } from './setup.js';
-import { inputsHash, finalizeResult, validateResult, summaryOf, compare } from './result.js';
+import { inputsHash, finalizeResult, validateResult, summaryOf, compare, limitDetail } from './result.js';
 import { flagRows } from './risk.js';
 import { assumedFor } from './defaults.js';
 import { sampleVoxel } from '../ext/overlay.js';
@@ -124,7 +124,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
         if (!m) { out.push(row(c, { severity: 'hard', pass: false, detail: `the result has no metric "${c.metric}"`, validity: res.validity })); continue; }
         const pass = compare(m.value, c.op, limit);
         out.push(row(c, { severity: res.validity === 'experimental' ? 'advisory' : 'hard', pass, validity: res.validity,
-          detail: `${c.metric} ${+m.value.toPrecision(4)} ${m.unit} ${c.op} ${limit} ${c.unit || m.unit} · ${res.validity}${res.validity === 'experimental' ? ' (does not decide the verdict)' : ''}` }));
+          detail: `${limitDetail(c.metric, m.value, m.unit, c.op, limit, c.unit)} · ${res.validity}${res.validity === 'experimental' ? ' (does not decide the verdict)' : ''}` }));
       }
     }
     return out;

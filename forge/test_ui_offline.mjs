@@ -56,10 +56,12 @@ const download = async (page, label) => {
 
 // ───── 1. first visit, online: it saves itself and says so
 let { ctx, page } = await open({ width: 1280, height: 860 });
+await page.addInitScript(() => { window.__toastSeen = []; new MutationObserver(() => { const t = document.querySelector('#offtoast'); if (t && t.textContent) window.__toastSeen.push(t.textContent); }).observe(document, { subtree: true, childList: true, characterData: true }); });
 await page.goto(url + 'index.html'); await ready(page);
 assert.ok(await page.isVisible('#offl'), 'the offline icon is in the header');
 await page.waitForFunction(() => window.__af.offline.state.phase === 'saving' || window.__af.offline.state.phase === 'ready', null, { timeout: 60000 });
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
+{ const seen = await page.evaluate(() => window.__toastSeen); assert.ok(seen.length, 'the first-run note was shown'); assert.ok(seen.every((t) => !/null/.test(t)), 'no stray null in the first-run note: ' + seen.find((t) => /null/.test(t))); }
 const info = await page.evaluate(() => { const s = window.__af.offline.state; return { total: s.total, bytes: s.bytes, persisted: s.persisted }; });
 assert.ok(info.total >= 20 && info.bytes > 25e6, 'the whole app is on the device: ' + JSON.stringify(info));
 await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');

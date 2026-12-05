@@ -2,7 +2,7 @@
 // for the design as it is now; this fills those rows from the latest stored result of the same analysis (marked when the design changed since)
 // or, for the two heat analyses, from the other one, labelled by name (a Heat 3D result fills the Heat rows). "Not run yet" stays only when
 // neither exists. Pure; the report gathers `declared`, `lastResult` and `fresh` from the analysis runner.
-import { compare } from './result.js';
+import { compare, limitDetail } from './result.js';
 
 const NOT_RUN = /not run yet/i;
 const SIBLING = { 'thermal-estimate': 'thermal-3d', 'thermal-3d': 'thermal-estimate' };
@@ -21,7 +21,7 @@ export function fillNotRun(card, { declared, lastResult, fresh, limits = {} }) {
     const m = (res.summary || []).find((s) => s.metric === c.metric);
     if (!m || typeof m.value !== 'number' || res.invalid || (res.na || []).includes(c.id)) return null;
     const key = `${d.ext}:${d.item.id}:${c.id}`, limit = limits[key] ?? c.limit, pass = compare(m.value, c.op, limit), stale = !isFresh(d.ext, d.item.id);
-    const detail = `${c.metric} ${+m.value.toPrecision(4)} ${m.unit || ''} ${c.op} ${limit} ${c.unit || m.unit || ''} · ${res.validity}${how ? ` · from ${how}` : ''}${stale ? ' · an earlier run: the design changed since, run it again' : ''}`.replace(/\s+/g, ' ');
+    const detail = `${limitDetail(c.metric, m.value, m.unit, c.op, limit, c.unit)} · ${res.validity}${how ? ` · from ${how}` : ''}${stale ? ' · an earlier run: the design changed since, run it again' : ''}`.replace(/\s+/g, ' ');
     return { ...row, pass, severity: res.validity === 'experimental' || stale ? 'advisory' : 'hard', validity: res.validity, detail, ...(how ? { label: `${row.label} (${how})` } : {}), filled: how || 'last run' };
   };
   const checks = card.checks.map((row) => {

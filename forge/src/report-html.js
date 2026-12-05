@@ -4,6 +4,7 @@
 //   buildReportHtml({ name, when, kernel, images:[{id,label,src}], ghost, card, size, heat, conditions, analyses, warnings }) -> string
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { fmtLen, LEN } from './units.js';
+import { checkLabel, detailLabel } from './labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
 const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');
@@ -63,7 +64,7 @@ export function buildReportHtml(d) {
 
   // 2 scorecard
   out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Exact B-rep checks.' : 'Mesh checks: estimates, not exact.')}</p>`);
-  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(c.label) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(c.detail || ''))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
+  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(checkLabel(c.label, c.pass)) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
   else out.push('<p class="dim">The checks have not been run for this design. Open the Check pane and press run checks, then export again.</p>');
   out.push('</section>');
 
@@ -102,7 +103,7 @@ export function buildReportHtml(d) {
   // 5 warnings
   const warns = [...(d.warnings || [])];
   for (const c of notRun) warns.push(`Not run yet: ${c.label}. Run it under Analyze, then export again.`);
-  for (const c of fails) warns.push(`Check failing: ${c.label}${c.detail ? ' (' + c.detail + ')' : ''}`);
+  for (const c of fails) warns.push(`Check failing: ${checkLabel(c.label, c.pass)}${c.detail ? ' (' + detailLabel(c.detail) + ')' : ''}`);
   out.push('<section id="r-warnings"><h2>Warnings</h2>');
   out.push(warns.length ? `<ul>${warns.map((w) => `<li>${esc(plainText(w))}</li>`).join('')}</ul>` : '<p class="dim">None.</p>');
   out.push('</section>');
