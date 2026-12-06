@@ -304,11 +304,13 @@ html body #promptbar.hasfocus:not(.open) .pfocus{padding:0}
 }
 /* a folded bar is ONE line, whatever draft is left in the box (it scrolls inside); only the open panel grows the box */
 html body #barrow #promptbar:not(.open) .ask-row #ask{height:var(--ctl)!important;max-height:var(--ctl)!important;overflow-y:auto;resize:none}
-/* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it), so the stack is the same height as with the actions alone and stays below 75 % of the view */
+/* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it) where there is room; on a phone the reply sits on a row of its own above the actions, so no action is pushed past the screen edge (a new pick drops a stale reply, src/ask-focus.js) */
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"])){display:grid;grid-template-columns:fit-content(55%) minmax(0,1fr);column-gap:var(--gap);row-gap:var(--gap);align-items:end}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>*{grid-column:1 / -1}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1;grid-row:1;max-height:none;height:var(--hint-h);min-height:0;overflow:hidden}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:2;grid-row:1}
+@media(max-width:899px){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1 / -1;justify-self:start;max-width:100%;box-sizing:border-box}
+ html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:1 / -1;grid-row:2}}
 @media(pointer:coarse){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{margin-bottom:-6px}}
 /* a reply is ONE slim line above the bar (words, chips that scroll sideways, close); a tap on its words opens it as a bottom sheet over the model, only on demand */
 html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:translateX(-50%);width:min(640px,calc(100vw - 16px));bottom:calc(var(--vh,100vh) - var(--bot-top,0px) + 8px);max-height:min(40vh,420px);overflow:auto;z-index:40;display:flex;flex-direction:column}

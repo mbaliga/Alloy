@@ -233,6 +233,8 @@ export function designEnclosure(project, assetId, opts = {}) {
   else if (prevDepth) set.textureDepth = '0.7';
   if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
+  // the feature says what is built: a push-fit cap has no screws, so it carries no fastener size (it comes back when screws do)
+  if (f.cap === 'push-fit') delete f.fastener; else if (f.cap !== 'none' && !f.fastener) f.fastener = fastener;
   P.settings.kernel = 'occt';
   // 4. heat for the analyses
   const board = (P.pcb.components || []).find((c) => c.role === 'board' && c.source === id);
