@@ -19,6 +19,17 @@ export function plainText(t) {
     .trim();
 }
 const NOT_RUN = /not run yet/i;
+const SOURCE = { 'thermal-estimate': 'Heat', 'thermal-3d': 'Heat 3D', airflow: 'Airflow', structural: 'Strength', fatigue: 'Fatigue' };
+/** The scorecard labels, one per row. Two rows that would read the same (the Heat and the Heat 3D outer-surface checks) name the analysis they come from. Pure. */
+export function scoreLabels(checks) {
+  const base = checks.map((c) => checkLabel(c.label, c.pass)), seen = {};
+  for (const l of base) seen[l] = (seen[l] || 0) + 1;
+  return base.map((l, i) => {
+    if (seen[l] < 2) return l;
+    const aid = String(checks[i].id || '').split(':')[1], src = SOURCE[aid];
+    return src ? `${l} (${src})` : l;
+  });
+}
 const VALIDITY_SHORT = { estimate: 'Estimate: a simplified model for comparing designs and catching gross errors, not a sign-off.', validated: 'Validated on reference test cases within the stated tolerance.', experimental: 'Experimental: not validated; never decides a pass or fail.' };
 
 const CSS = `
@@ -64,7 +75,8 @@ export function buildReportHtml(d) {
 
   // 2 scorecard
   out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Exact B-rep checks.' : 'Mesh checks: estimates, not exact.')}</p>`);
-  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(checkLabel(c.label, c.pass)) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
+  const labels = card && card.checks.length ? scoreLabels(card.checks) : [];
+  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
   else out.push('<p class="dim">The checks have not been run for this design. Open the Check pane and press run checks, then export again.</p>');
   out.push('</section>');
 

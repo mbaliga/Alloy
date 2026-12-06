@@ -1282,6 +1282,7 @@ async function boot() {
   };
   // the click that ends a long-press must not close the menu it just opened
   document.addEventListener('click', () => { exp.hidden = true; if (performance.now() - (S.ctxAt || 0) > 600) $('#ctxmenu').hidden = true; });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') exp.hidden = true; }); // Escape closes the desktop Export list, so the next click on Export opens it (it used to toggle it closed)
   addEventListener('wheel', () => { $('#ctxmenu').hidden = true; }, { passive: true });
   $('#send').onclick = sendPrompt;
   document.querySelectorAll('[data-pane]').forEach((b) => b.onclick = () => { if (pageOf(b.dataset.pane) !== 'design') showSheet(b.dataset.pane); else { S.pane = b.dataset.pane; renderPanes(); } blip(700); });

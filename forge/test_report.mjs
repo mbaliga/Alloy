@@ -3,7 +3,7 @@
 // pass/fail rows, the comparison with the original case, validity labels, escaping, and the gathering code on a fake app state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReportHtml } from './src/report-html.js';
+import { buildReportHtml, scoreLabels } from './src/report-html.js';
 import { sizeFacts, analysisSections } from './src/export-ui.js';
 
 const PX = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
@@ -41,6 +41,18 @@ test('report: scorecard rows pass/fail, comparison with the original case, valid
   assert.match(html, /Cap is not a valid solid/); assert.match(html, /Check failing: Wall around parts/);
   const set = base(); set.heat = [{ target: 'board part BOARD', power_W: 2.5, assumed: false }];
   const h2 = buildReportHtml(set); assert.match(h2, /2\.5 W <span class="tag">set by you<\/span>/); assert.doesNotMatch(h2, /BOARD 2\.5 W <span class="tag assumed"/);
+});
+
+test('report: two scorecard rows with the same words name the analysis they come from (Heat, Heat 3D)', () => {
+  const d = base(); d.card = { passed: false, failed: ['xyz.heat:thermal-3d:max-outer-temp'], checks: [
+    { id: 'xyz.heat:thermal-estimate:max-outer-temp', label: 'Outer surface within limit (touch)', pass: true, detail: '43.3 °C, limit 48 °C' },
+    { id: 'xyz.heat:thermal-3d:max-outer-temp', label: 'Outer surface within limit (touch)', pass: false, detail: '55.4 °C, limit 48 °C' },
+    { id: 'wall', label: 'Wall around parts', pass: true, detail: 'ok' }] };
+  const html = buildReportHtml(d);
+  assert.match(html, /Outer surface within limit \(touch\) \(Heat\)/); assert.match(html, /Outer surface within limit \(touch\) \(Heat 3D\)/);
+  assert.equal((html.match(/Outer surface within limit \(touch\)(?! \()/g) || []).length, 0, 'no row is left with the bare, identical text');
+  assert.match(html, /<td>Wall around parts<\/td>/, 'a label that is not repeated is left as it is');
+  assert.deepEqual(scoreLabels([{ id: 'a:b:c', label: 'X', pass: true }, { id: 'a:b:d', label: 'Y', pass: true }]), ['X', 'Y']);
 });
 
 test('report: honest when there is nothing: no checks, no analyses, no images, no original case', () => {

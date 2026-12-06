@@ -310,10 +310,10 @@ for (const [w, hh] of [[390, 844], [360, 740], [320, 640]]) {
   await page.fill('#ask', 'compact enclosure for this board, 1.5 W'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2 && window.__af.S.project.features.some((f) => f.type === 'enclosure') && document.querySelector('#reply .rc-acts .lnk'), null, { timeout: 120000 }); await page.waitForTimeout(600);
   const m = await page.evaluate(() => { const u = document.querySelector('#reply .rc-acts .lnk'), a = document.querySelector('#reply .rc-acts'), r = document.querySelector('#reply'), x = document.querySelector('#reply .rc-x'), ub = u.getBoundingClientRect(), ab = a.getBoundingClientRect(), xb = x.getBoundingClientRect(), t = document.querySelector('#reply .txt').getBoundingClientRect(), hit = document.elementFromPoint(ub.left + ub.width / 2, ub.top + ub.height / 2);
-    return { text: u.textContent, sw: u.scrollWidth, cw: u.clientWidth, l: ub.left, r: ub.right, aL: ab.left, aR: ab.right, xL: xb.left, tR: t.right, slim: r.dataset.slim, hit: hit === u || u.contains(hit) }; });
+    return { text: u.textContent, sw: u.scrollWidth, cw: u.clientWidth, l: ub.left, r: ub.right, aL: ab.left, aR: ab.right, xL: xb.left, tR: t.right, aT: ab.top, tB: t.bottom, xB: xb.bottom, slim: r.dataset.slim, hit: hit === u || u.contains(hit) }; });
   assert.equal(m.slim, '1', `${w}: the reply is the slim row`); assert.equal(m.text, 'Undo', `${w}: the action reads Undo, whole`);
   assert.ok(m.sw <= m.cw, `${w}: the Undo button is not truncated ${JSON.stringify(m)}`);
-  assert.ok(m.l >= m.aL - 0.5 && m.r <= m.aR + 0.5 && m.r <= m.xL + 0.5 && m.l >= m.tR - 0.5, `${w}: Undo lies fully inside the action row, between the words and the close button ${JSON.stringify(m)}`);
+  assert.ok(m.l >= m.aL - 0.5 && m.r <= m.aR + 0.5 && (m.r <= m.xL + 0.5 || m.aT >= m.xB - 0.5) && (m.l >= m.tR - 0.5 || m.aT >= m.tB - 0.5), `${w}: Undo lies fully inside the action row, clear of the words and the close button (beside them, or on the second row the chips share since the phone layout stacks them) ${JSON.stringify(m)}`);
   assert.ok(m.hit, `${w}: Undo is what a tap at its centre reaches`);
   await ctx.close();
 }
