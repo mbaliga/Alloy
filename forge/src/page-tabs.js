@@ -163,6 +163,7 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header #topbar{flex:none}
  html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
  html body:not([data-page=analysis]):not([data-page=loops]) #left.sec.show,html body:not([data-page=analysis]):not([data-page=loops]) #inspsec.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
+ html body:not([data-page=analysis]):not([data-page=loops]) #layersdlg{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));max-height:min(56vh,calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap)));padding-bottom:14px;border-radius:24px} /* the Layers (overlays) sheet always ends above the prompt row, whatever opened it or what it holds */
 }
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
@@ -318,6 +319,8 @@ html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:trans
 html body #bottom>#reply[data-slim="1"] .rc-det{flex:none;order:2;min-height:var(--hint-h)}
 html body.focuspick #bottom>#reply{display:none!important}
 html body #bottom>#reply[data-sheet="1"] .rc-body:not([hidden]){display:block}
+/* desktop: the opened card (details, the whole sentence) is a column at the right edge, entirely right of 75% of the width, so it never lies over the middle of the model; it scrolls inside */
+@media(min-width:900px){html body #bottom>#reply[data-sheet="1"]{--rc-w:clamp(220px,calc(25vw - var(--edge) - var(--sar) - var(--rcol-w) - 2 * var(--gap)),420px);right:auto;transform:none;width:var(--rc-w);left:calc(100vw - var(--edge) - var(--sar) - var(--rcol-w) - var(--gap) - var(--rc-w) - var(--bot-left,0px));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap))}}
 /* an expanded reply (details, the whole sentence) is read above any open sheet (Layers, Analysis, a popped window): the row that holds it rises over them */
 html body #bottom:has(>#reply[data-sheet="1"]:not([hidden])){z-index:70}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */

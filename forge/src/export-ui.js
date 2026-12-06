@@ -10,7 +10,7 @@ import { resolveSetup } from './analysis/setup.js';
 import { verdictFor } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
 import { assumedFor } from './analysis/defaults.js';
-import { metricLabel, rowLabel, fmtValue } from './labels.js';
+import { metricLabel, rowLabel, fmtValue, canonAnalysis } from './labels.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {
@@ -71,7 +71,7 @@ export async function analysisSections(S, runner) {
     for (const m of c.mounts || []) assumptions.push({ text: `${m.kind === 'contact' ? 'Contact' : m.kind === 'slider' ? 'Slider' : 'Fixed'} mount: ${m.body} ${m.face}${m.box ? ' within ' + m.box.join(', ') + ' mm' : ''}` });
     for (const a of assumedFor(d.item.id, setup.assumed || [])) if (!(a.kind === 'heat')) assumptions.push({ text: a.text, assumed: true });
     for (const b of setup.bodies) if (b.assumed) assumptions.push({ text: `${b.name}: no material chosen, ${b.material.name} assumed`, assumed: true });
-    out.push({ id: `${d.ext}/${d.item.id}`, label: d.item.label || d.item.id, validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
+    out.push({ id: `${d.ext}/${d.item.id}`, label: canonAnalysis(d.item.label || d.item.id), validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
       summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: rowLabel(d.item.id, s.metric), value: fmtValue(s.metric, s.value, s.unit || '') })), assumptions, warnings: r.warnings || [] });
   }
   return out;

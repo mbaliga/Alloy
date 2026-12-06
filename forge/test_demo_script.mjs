@@ -70,13 +70,13 @@ test('step 4 row buttons and the step 1 no-key line are described as the app bui
   assert.match(doc, /KEEP A REGION list the row has a lock button.*and a × button.*and × is disabled while the row is locked/s);
   // the Layers feature row: Hide, lock, More actions; Delete lives in the More tray
   assert.ok(/'More actions'/.test(lp) && /'lock'/.test(lp), 'the Layers row has a lock and More actions');
-  assert.match(doc, /Layers list the row shows only Hide, Unlock \(the lock\) and More actions/);
+  assert.match(doc, /Layers list the row shows only three buttons, \*\*Hide \(H\)\*\*, \*\*Unlock \(L\)\*\* \(the lock\) and \*\*More actions\*\*/); // the wording follows the app's button titles (checked in the driven pass below)
   assert.match(doc, /Delete is not a row button: it is in the More tray/); assert.match(doc, /Delete, Move, Rotate and Hide disabled while the row is locked/);
   assert.doesNotMatch(doc, /\(lock and × buttons; × is disabled while locked\)/);
   // step 1: the line is shortened with an ellipsis; the tooltip holds the whole text; a tap opens it (so the script may say so), no long-press claim
   assert.ok(/text-overflow:ellipsis/.test(nk) && /title: TEXT/.test(nk) && /onclick: \(\) => expand\(\)/.test(nk), 'nokey.js: ellipsis, tooltip and tap-to-open');
   const step1 = doc.slice(doc.indexOf('\n1. '), doc.indexOf('\n2. '));
-  assert.doesNotMatch(step1, /long-press/); assert.match(step1, /hover it for the whole text/); assert.match(step1, /on a phone tap the words/);
+  assert.doesNotMatch(step1, /long-press/); assert.match(step1, /hover it for the whole text/); assert.match(step1, /tap it once and the hint row folds away for good while the line opens on its own row/); assert.match(step1, /tap it again to shorten it to one line/);
 });
 
 test('step 1 quotes the offline banner as offline.js words it; the phone sheet closes at the press; the phone Keep step says to tap Model', () => {
@@ -86,11 +86,79 @@ test('step 1 quotes the offline banner as offline.js words it; the phone sheet c
   assert.ok(msg.includes("line: 'Not ready yet: stay online until this finishes'") && /Ready offline: \$\{done \|\| total\} files, \$\{mb\(st\.bytes\)\} MB/.test(msg));
   const step1 = doc.slice(doc.indexOf('\n1. '), doc.indexOf('\n2. '));
   assert.match(step1, /"Not ready yet: stay online until this finishes\. The first visit has to be online\. N of M files saved\."/);
-  assert.match(step1, /"Ready offline: N files, 34 MB\."/);
+  assert.match(step1, /"Ready offline: N files, M MB\. The first visit has to be online, and a browser may clear stored data \(Safari after about 7 days unused\)\."/);
   assert.doesNotMatch(doc, /Saved N of M files/);
   // the design button on a phone closes the sheet first, then does the work after the next paint
   assert.ok(/showSheet\('none'\); requestAnimationFrame\(\(\) => setTimeout\(go, 0\)\)/.test(main), 'design: the sheet closes at the press');
   assert.match(doc, /closes at once when you press \*\*design enclosure\*\*/); assert.doesNotMatch(doc, /about a second after you press/);
   // step 4 on a phone: the sheet hides the model, so the presenter taps Model to see the box, then reopens it for Keep it
   assert.match(doc, /On a phone the sheet hides the model: tap \*\*Model\*\* to close it and check the cyan box sits on the clamp \(Keep mode stays on\), then tap \*\*Model\*\* again to reopen the sheet\. Press \*\*Keep it\*\*/);
+});
+
+// ── The script is checked against the built app, mechanically. Every phrase the script puts in "double quotes" or **bold** must occur in what a real
+// browser shows (visible text, accessible names, titles, placeholders) at the states the script visits. If the app's words change and the script does not
+// follow, this test fails and names the phrase. The pass drives the whole script (desktop and phone, through the UI, on a STEP built in code): tools/demo-drive.mjs.
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import { scriptPhrases, phraseRegex, driveScript, serveDist } from './tools/demo-drive.mjs';
+
+// Quoted text that is not UI text, each with its reason. Anything else the script quotes must be in the app.
+const NOT_UI = {
+  'make it smaller': 'what the presenter types in step 6 (a model key is needed; there is no such chip)',
+  'No AI key: …': 'the visible chip of the no-key line is cut with an ellipsis; its whole sentence is checked as the hover text',
+};
+
+test('phrase extraction: quotes and bold, placeholders, ellipses; a changed word is a miss', () => {
+  const ph = scriptPhrases('## A\nSay "Read <file>: N solids." and **Keep it** then "x".\n## B\n"y"');
+  assert.deepEqual(ph.map((p) => [p.phrase, p.section]), [['Read <file>: N solids.', 'A'], ['Keep it', 'A'], ['x', 'A'], ['y', 'B']]);
+  assert.ok(phraseRegex('Read <file>: N solids.').test('Read board-in-case: 6 solids.'));
+  assert.ok(phraseRegex('rear insertion path clear (...)').test('rear insertion path clear (BOARD, M3)'));
+  assert.ok(phraseRegex('Keep it').test('KEEP IT') && !phraseRegex('Keep it').test('Keep them'));
+  assert.ok(!phraseRegex('Hottest point ≤ limit').test('Hottest point within limit'), 'the old wording is not accepted for the new');
+  assert.ok(scriptPhrases(doc).length > 100, 'the script quotes many labels');
+});
+
+let chromium = null; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { /* no browser here */ }
+test('every UI phrase the script quotes is in the built app (desktop and phone, driven through the UI)', { skip: !chromium && 'Playwright is not available', timeout: 3600000 }, async () => {
+  if (!process.env.LAYERS_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore', cwd: path.dirname(new URL(import.meta.url).pathname) });
+  const { srv, url } = serveDist();
+  const os = await import('node:os'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-script-')), stepFile = path.join(tmp, 'board-in-case.step'); // the script's own example file name: the reply quotes it
+  const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs'); R.setOC(await initOC());
+  const { syntheticCaseWithHookStep } = await import('./tools/synth-case.mjs');
+  fs.writeFileSync(stepFile, Buffer.from(await syntheticCaseWithHookStep(R)));
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  try {
+    const desktop = await driveScript({ browser, url, phone: false, stepFile });
+    const phone = await driveScript({ browser, url, phone: true, stepFile });
+    const small = await driveScript({ browser, url, phone: true, quick: true, vp: { width: 360, height: 740 }, stepFile });
+    // the layout and text rules the demo depends on (the drive reports each break as a finding)
+    assert.deepEqual([...desktop.findings, ...phone.findings, ...small.findings], [], 'no layout or text rule is broken while the script runs');
+    assert.deepEqual([...desktop.errors, ...phone.errors, ...small.errors], [], 'no page errors');
+    // phrases
+    const join = (r) => r.corpus.join('\n');
+    const all = join(desktop) + '\n' + join(phone) + '\n' + join(small), phoneOnly = join(phone) + '\n' + join(small);
+    const missing = [];
+    for (const { phrase, section } of scriptPhrases(doc)) {
+      if (phrase in NOT_UI) continue;
+      if (!phraseRegex(phrase).test(/^Phone variant/.test(section) ? phoneOnly : all)) missing.push(`${phrase}   [${section}]`);
+    }
+    assert.deepEqual(missing, [], 'every phrase the script quotes is shown by the app:\n  ' + missing.join('\n  '));
+    // the app's words about the offline banner at its three states, with no null/undefined/NaN (the drive records every text the banner held)
+    for (const r of [desktop, phone]) {
+      assert.ok(r.offerBands.length && Object.values(r.offerBands[0]).every(Boolean), 'the banner showed not-ready, partial and ready states');
+      assert.ok(r.banner.every((b) => !/\b(null|undefined|NaN)\b/.test(b)) && r.banner.every((b) => !/[a-z.)]OK$|finishesSaved/.test(b)), 'banner words are separated: ' + r.banner.slice(-1));
+    }
+    // step 1: both the no-key line and the banner are gone once Settings has been opened and closed (the script says so)
+    for (const r of [desktop, phone]) assert.deepEqual(r.facts.afterSettings, { nokey: false, banner: false, hint: false });
+    // numbers the script quotes (generated file, default Design settings)
+    for (const r of [desktop, phone]) {
+      assert.deepEqual(r.facts.keepBox, [-7, 7, 5.4, 13, -13.5, -7], 'step 4: the clamp-end box');
+      assert.equal(r.facts.shellTop0, 8.4); assert.equal(r.facts.shellTop1, 13);
+      assert.equal(r.facts.verdict.verdict, '1 failing'); assert.equal(r.facts.verdict.gap, 0.85);
+      assert.ok(r.facts.voxelNormal < r.facts.voxelCoarse && r.facts.normalMs > r.facts.coarseMs, `step 5: Normal has a smaller voxel and takes longer (${r.facts.voxelNormal} vs ${r.facts.voxelCoarse} mm, ${r.facts.normalMs} vs ${r.facts.coarseMs} ms)`);
+      assert.deepEqual(r.trayOrder.map((t) => t.replace(/[A-Z⌘⌫+]+$/, '').replace(/^(Move|Rotate|Duplicate|Copy|Hide|Unlock|Frame|Delete)\b.*/, '$1')), ['Move', 'Rotate', 'Duplicate', 'Copy', 'Hide', 'Unlock', 'Frame', 'Delete', 'Improve this…'], 'the Layers More tray order the script lists');
+      assert.deepEqual(r.keptRowButtons, ['Hide (H)', 'Unlock (L)', 'More actions']);
+    }
+    for (const t of ['x -7..7, y 5.4..13, z -13.5..-7', 'from 8.4 to 13.0 mm', 'smallest gap 0.85 mm', 'reads "1 failing"']) assert.ok(doc.includes(t), 'the script still says: ' + t);
+  } finally { await browser.close(); srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} }
 });
