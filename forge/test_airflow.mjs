@@ -376,6 +376,41 @@ test('time limit vs step limit: a run that ends because the time ran out says "t
   assert.ok(rowOf(slow, 'voxel_size') > 2.5, 'an injected slow rate gives a coarse voxel: ' + rowOf(slow, 'voxel_size'));
 });
 
+test('wall-clock guard: a run on a machine slower than assumed stops at 1.6 x the limit (the whole run, repeats included), says NOT SETTLED with the reason, and the budget stays the primary stop', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  let fake = 0; const ctx = { progress() { fake += 2000; }, signal: { aborted: false }, now: () => fake }; // a fake clock: every progress call (one solver chunk) is 2 s of wall time, the work budget never trips (rate_override huge)
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 1e10 }), ctx);
+  assert.equal(core.WALL_GUARD, 1.6, 'the emergency guard is 1.6 x the limit, no fixed extra');
+  const ns = r.warnings.find((w) => /^NOT SETTLED/.test(w)); assert.ok(ns, 'a NOT SETTLED line');
+  assert.match(ns, /^NOT SETTLED: the run was stopped by the wall-clock guard after .* \(1\.6x the 30 s limit\), before the flow settled: this machine is slower than the time limit assumes/);
+  { const at = +/after (\d+) s/.exec(ns)[1]; assert.ok(at >= 48 && at <= 48 + 6, `the run ended at the guard: ${at} s of (fake) wall time for a 30 s limit, 1.6 x = 48 s`); }
+  assert.equal(rowOf(r, 'converged'), 0, 'never presented as settled'); assert.ok(r.warnings.some((w) => /stopped by the wall-clock guard \(48 s\): NOT settled/.test(w)), 'the Solver line says the same');
+  if (r.invalid) assert.match(r.invalid, /the wall-clock guard stopped it/);
+  // the budget is the primary stop: at the assumed rate the same run ends by the lattice-update budget long before the guard, with the old wording and no guard text
+  let fake2 = 0; const ctx2 = { progress() { fake2 += 10; }, signal: { aborted: false }, now: () => fake2 };
+  const b = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 8, backend: 'cpu', streamlines: 0 }), ctx2);
+  assert.ok(!b.warnings.some((w) => /wall-clock guard/.test(w)), 'no guard text when the budget stopped it');
+});
+
+test('airflow estimate: the note says the time limit (the one estimate the run button also shows), never a second "predicted" number', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 12, backend: 'cpu', streamlines: 0 }), ctxOf());
+  const note = r.warnings.find((w) => /^Resolution: /.test(w));
+  assert.match(note, /about 12 s: the time limit, counted in lattice updates/); assert.ok(!/predicted about/.test(note));
+});
+
+test('the opening account is said once: no two different areas share the word grid, the COARSE line points to the Openings line, the Vent area line carries no grid count', async () => {
+  const { input } = await occtInput(starterEnclosure());
+  const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), ctxOf());
+  const coarse = r.warnings.find((w) => /^COARSE RESULT/.test(w)), open = r.warnings.filter((w) => /^Openings: /.test(w)), vent = r.warnings.find((w) => /^Vent area: /.test(w));
+  assert.equal(open.length, 1);
+  if (coarse) { assert.ok(!/mm² in the (grid|model)/.test(coarse), 'the COARSE line carries no areas: ' + coarse); assert.match(coarse, /the Openings line has the areas/); }
+  assert.match(open[0], /the grid resolves \d+ openings?, \d+ mm² \(small ones merge or fall under the/); assert.ok(!/the grid was opened to/.test(open[0]));
+  if (/opened in the coarse grid/.test(open[0])) assert.match(open[0], /area opened in the coarse grid to match the model: \d+ mm² \(\d+ voxel columns\)/);
+  assert.ok(vent && !/grid/.test(vent), 'the Vent area line says nothing about the grid: ' + vent);
+  const withGrid = open[0].match(/\d+ mm²/g); assert.ok(new Set(withGrid).size === withGrid.length || withGrid.length < 3, 'each area figure is named once');
+});
+
 test('sealed enclosure (a closed box, no vents, no ports): the result says in plain words that there are no openings and what to do, not a bare invalid', async () => {
   const P = enclosure({ vents: false, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', streamlines: 0 } }), input = inputOf(P);
   assert.equal(core.ventInfo(input).count, 0, 'no vents in the design');

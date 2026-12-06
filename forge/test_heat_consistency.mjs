@@ -47,7 +47,7 @@ test('template: Heat and Airflow read the same vent list (0 mm2: the template ha
   assert.equal(val(heat, 'vent_area_installed'), listed); assert.equal(val(air, 'vent_area_listed'), listed); assert.equal(val(heat, 'vent_area_installed'), val(air, 'vent_area_listed'));
   assert.equal(val(heat, 'heat_through_vents'), 0);
   assert.ok(val(air, 'vents') > 0 && val(air, 'vent_area_found') > 0, 'the grid finds openings (ports, holes, seams)');
-  assert.ok(air.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents \(this grid found \d+ of them, \d+ mm²\)\.$/.test(w)), air.warnings.filter((w) => /Vent/.test(w)).join(' | '));
+  assert.ok(air.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents \(Airflow lists them\)\.$/.test(w)), air.warnings.filter((w) => /Vent/.test(w)).join(' | '));
   assert.ok(heat.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents/.test(w)));
   assert.equal(rowLabel('airflow', 'vents'), 'Openings resolved by the grid (count)');
   for (const [id, r] of [['thermal-estimate', heat], ['thermal-3d', h3], ['airflow', air]]) assert.deepEqual(dupes(id, r), [], `${id} repeats a row label`);
@@ -64,7 +64,7 @@ test('starter enclosure with vent features: Heat and Airflow read the same non-z
   const P = starterEnclosure(), r = await rig(P), run = (k) => r.runner.run(r.box.P, r.box.build, X[k], DIR[X[k]], { timeoutMs: 600000 });
   const heat = await run('heat'), air = await run('air'), listed = ventsFromFeatures(r.box.P, r.box.build).total_mm2;
   assert.ok(listed > 400, 'two rows of slots'); assert.equal(val(heat, 'vent_area_installed'), listed); assert.equal(val(air, 'vent_area_listed'), listed);
-  assert.ok(air.warnings.some((w) => new RegExp(`^Vent area: ${Math.round(listed)} mm² of designed vents; the wall has \\d+ openings?`).test(w)));
+  assert.ok(air.warnings.some((w) => new RegExp(`^Vent area: ${Math.round(listed)} mm² of designed vents\\.$`).test(w)));  // the wall's opening count and area live in the one Openings line, not repeated here
 });
 
 test('one vent function: Heat and Airflow bundles share it and give equal numbers; the template cards state the same vent area and one clause', async () => {

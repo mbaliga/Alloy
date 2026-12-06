@@ -304,19 +304,22 @@ html body #promptbar.hasfocus:not(.open) .pfocus{padding:0}
 }
 /* a folded bar is ONE line, whatever draft is left in the box (it scrolls inside); only the open panel grows the box */
 html body #barrow #promptbar:not(.open) .ask-row #ask{height:var(--ctl)!important;max-height:var(--ctl)!important;overflow-y:auto;resize:none}
-/* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it) where there is room; on a phone the reply sits on a row of its own above the actions, so no action is pushed past the screen edge (a new pick drops a stale reply, src/ask-focus.js) */
+/* a focus held together with a reply: the slim reply and the one-tap actions share ONE row (the reply first, the actions scroll beside it) where there is room; on a phone a reply that reports a change (it has Undo) takes the row of the actions while it shows, so the stack stays below 76 % and no action is pushed past the screen edge (a new pick drops a stale reply, src/ask-focus.js) */
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"])){display:grid;grid-template-columns:fit-content(55%) minmax(0,1fr);column-gap:var(--gap);row-gap:var(--gap);align-items:end}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>*{grid-column:1 / -1}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1;grid-row:1;max-height:none;height:var(--hint-h);min-height:0;overflow:hidden}
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:2;grid-row:1}
 @media(max-width:899px){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1 / -1;justify-self:start;max-width:100%;box-sizing:border-box}
- html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:1 / -1;grid-row:2}}
+ html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:1 / -1;grid-row:2}
+ html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"])[data-undo="1"])>#pf-acts{display:none}} /* phone: the reply takes the actions' row while it shows (they return when it is dismissed or settles), so the stack never starts above 76 % and the central grid stays clear */
 @media(pointer:coarse){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{margin-bottom:-6px}}
 /* a reply is ONE slim line above the bar (words, chips that scroll sideways, close); a tap on its words opens it as a bottom sheet over the model, only on demand */
 html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:translateX(-50%);width:min(640px,calc(100vw - 16px));bottom:calc(var(--vh,100vh) - var(--bot-top,0px) + 8px);max-height:min(40vh,420px);overflow:auto;z-index:40;display:flex;flex-direction:column}
 html body #bottom>#reply[data-slim="1"] .rc-det{flex:none;order:2;min-height:var(--hint-h)}
 html body.focuspick #bottom>#reply{display:none!important}
 html body #bottom>#reply[data-sheet="1"] .rc-body:not([hidden]){display:block}
+/* an expanded reply (details, the whole sentence) is read above any open sheet (Layers, Analysis, a popped window): the row that holds it rises over them */
+html body #bottom:has(>#reply[data-sheet="1"]:not([hidden])){z-index:70}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
 html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
 html body .pgtabs .pt-i{display:inline-flex;flex:none}

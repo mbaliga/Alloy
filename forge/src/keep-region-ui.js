@@ -175,6 +175,7 @@ export function renderKeepRegions(box, host) {
   }
 
   // the draft: which solid, the box, optional gizmo, keep / cancel
+  const draftFrom = box.lastChild; // everything appended after this is the draft's controls: gone the moment it is kept
   const a2 = P.assets[draft.asset];
   const sync = () => { show(); if (draft.gizmo && view && view.attachGizmo) attach(); };
   const attach = () => {
@@ -205,7 +206,7 @@ export function renderKeepRegions(box, host) {
       const op = { op: 'keep_from', asset: draft.asset, part: a2.parts[draft.part].name, box: draft.box };
       resolveParts(a2, op.part);
       const np = applyOps(S.project, [op], { actor: 'user' }).project;
-      S.keepDraft = null; commit(np); blip(900); say(`Kept the region of ${op.part}. It is locked; unlock it in the list to move the box.`);
+      S.keepDraft = null; for (let n = draftFrom ? draftFrom.nextSibling : box.firstChild; n;) { const nx = n.nextSibling; n.remove(); n = nx; } commit(np); blip(900); say(`Kept the region of ${op.part}. It is locked; unlock it in the list to move the box.`);
     } catch (e) { say(String(e.message || e)); blip(180, 0.08); }
   };
   box.append(h('div', { class: 'chips' },

@@ -101,6 +101,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     timer = setTimeout(() => {
       if (box.hidden || box.dataset.problem === '1') return;
       if (matchMedia('(hover:hover)').matches && box.matches(':hover')) return arm(2000); // a mouse resting on the card keeps it; on touch :hover sticks after a tap, so it is ignored
+      if (matchMedia('(max-width:899px)').matches && document.body.classList.contains('hasfocus') && box.dataset.undo === '1') { box.hidden = true; closeSheet(); return; } // phone with a spot held: the reply gave the actions' row up while it showed; now they return
       box.classList.remove('open'); box.classList.add('mini'); closeSheet();
       const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false');
     }, ms);
