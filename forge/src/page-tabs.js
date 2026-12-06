@@ -252,12 +252,26 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt{align-self:
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .txt>span{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chips{display:flex;flex-wrap:nowrap;gap:8px;margin:0}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts>*{flex:none}
-@media(max-width:599px){html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
+@media(max-width:599px){html body #bottom>#reply[data-slim="1"] .txt{max-width:30%}html body #bottom>#reply[data-passive="1"] .txt{max-width:34%}html body #nokey.inrow .nk-t{max-width:72px}}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{flex:1 1 0;min-width:0;padding:0;order:2;align-items:center}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .chip{min-height:var(--hint-h);white-space:nowrap}
 /* the words give way, the buttons do not: Undo comes first in the row and keeps its whole width; the chips after it scroll sideways */
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{min-width:calc(var(--ctl) + 4px)}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .lnk{order:-1;flex:none;white-space:nowrap;overflow:visible}
+/* the chips scroll sideways inside their own slot (never wrap and clip, never run under the close button): the close button is the last item of the row and keeps its own 44 px */
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;align-self:stretch}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts::-webkit-scrollbar{display:none}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip{flex:none;flex-wrap:nowrap;align-items:center;gap:6px;margin:0}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip .chip{flex:none;white-space:nowrap}
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip .nsb{flex:none}
+/* a phone: the words, details and the close button are the first line; Undo and the next steps are a second line of their own (they scroll sideways), so no chip is ever narrower than its slot or under the close button */
+@media(max-width:599px){
+ html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip):not(.hx){flex-wrap:wrap;height:auto;max-height:none;padding-top:0;padding-bottom:0;row-gap:0;align-content:flex-start}
+ html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .txt{flex:1 1 0;max-width:none;order:1}
+ html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-det{order:2}
+ html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-x{order:3}
+ html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-acts{order:4;flex:1 1 100%;min-width:100%;margin-left:0;padding-right:var(--hint-h)}
+}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
 /* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
 html body #bottom>#pf-acts{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:44px;gap:6px;padding:0;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}

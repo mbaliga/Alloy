@@ -22,6 +22,7 @@ html body #left.sec>.pane[hidden]{display:none}
 @media(max-width:899px) and (min-height:521px){
  html body${NOT_WIDE} #left.sec.show,html body #inspsec.sec.show{display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;overflow:clip;height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--tabs-h,0px) - 72px));max-height:none;padding:var(--lp-pad) var(--lp-pad) 8px}
  html body.kbd #left.sec.show,html body.kbd #inspsec.sec.show{height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--kb,0px) - 80px))}
+ html body[data-page=analysis] #left.sec.show{height:auto} /* Analysis is a full-height sheet (top bar to page bar, scrolling inside): its results are not cut at half the view; the prompt and dock are hidden behind it */
 }
 html body #inspsec.sec.show>.sbody{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 html body #inspsec.sec.show>.ptabs{flex:none}
