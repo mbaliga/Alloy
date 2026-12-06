@@ -106,6 +106,8 @@ export function mountOffline(env) {
   const toast = h('div', { id: 'offtoast', class: 'glass', role: 'status', hidden: true });
   document.body.append(pop, toast);
   let toastShown = false;
+  // one space between sibling blocks, so the panel read as plain text (a screen reader, a copy, textContent) never runs words together ("finishesSaved"); an absent child (null) is dropped, never written as "null"
+  const spaced = (kids) => kids.filter((k) => k != null && k !== false && k !== '').flatMap((k, i) => (i ? [' ', k] : [k]));
   const mbOf = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB');
   const extra = (s) => {
     const bits = [];
@@ -127,7 +129,7 @@ export function mountOffline(env) {
   function firstRun(s, d) {
     if (seen || s.update || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
     const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
-    toast.replaceChildren(...[h('span', { class: 'ot-t', title: msg }, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK')].filter(Boolean)); // a null child would be written as the text "null"
+    toast.replaceChildren(...spaced([h('span', { class: 'ot-t', title: msg }, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK')])); // a null child would be written as the text "null"
     toast.dataset.mode = 'first'; toast.hidden = false;
     clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000);
   }
@@ -139,11 +141,11 @@ export function mountOffline(env) {
       setTip(btn, d.line + (s.update ? '. Update ready.' : ''));
       const lb = btn.querySelector('.lb'); if (lb) lb.textContent = s.phase === 'ready' || s.phase === 'native' ? 'Offline: ready' : s.phase === 'saving' ? 'Offline: not ready' : 'Offline';
     }
-    const body = (kids) => kids.filter(Boolean);
+    const body = (kids) => spaced(kids);
     pop.replaceChildren(...body([
       h('div', { class: 'mh' }, 'Works offline'),
       h('div', { class: 'offline-line' }, d.line), bar(s),
-      h('div', { class: 'offline-detail' }, d.detail, ...extra(s).map((t) => h('div', {}, t))),
+      h('div', { class: 'offline-detail' }, ...spaced([d.detail, ...extra(s).map((t) => h('div', {}, t))])),
       s.update ? updBtn('mi') : null, d.check ? checkBtn('mi') : null, d.save ? saveBtn('mi', s) : null,
     ]));
     if (row) {
@@ -151,14 +153,14 @@ export function mountOffline(env) {
       row.replaceChildren(...body([
         h('span', { class: 'l' }, 'Offline use', ib), it,
         h('div', { class: 'offline-line', 'data-offline-line': s.phase }, d.line), bar(s),
-        h('div', { class: 'offline-detail' }, d.detail, ...extra(s).map((t) => h('div', {}, t))),
-        h('div', { class: 'offline-acts' }, s.update ? updBtn('chip') : null, d.check ? checkBtn('chip') : null, d.save ? saveBtn('chip', s) : null),
+        h('div', { class: 'offline-detail' }, ...spaced([d.detail, ...extra(s).map((t) => h('div', {}, t))])),
+        h('div', { class: 'offline-acts' }, ...spaced([s.update ? updBtn('chip') : null, d.check ? checkBtn('chip') : null, d.save ? saveBtn('chip', s) : null])),
       ]));
     }
     firstRun(s, d);
     if (s.update && !toastShown) {
       toastShown = true;
-      toast.replaceChildren(h('span', {}, 'A new version of Forge is saved on this device.'), updBtn('chip'), h('button', { type: 'button', class: 'chip', onclick: () => { toast.hidden = true; } }, 'Later'));
+      toast.replaceChildren(...spaced([h('span', {}, 'A new version of Forge is saved on this device.'), updBtn('chip'), h('button', { type: 'button', class: 'chip', onclick: () => { toast.hidden = true; } }, 'Later')]));
       toast.hidden = false;
       toast.dataset.mode = 'update';
     } else if (!s.update && toast.dataset.mode !== 'first') toast.hidden = true;

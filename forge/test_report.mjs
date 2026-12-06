@@ -94,3 +94,32 @@ test('report: rows that have not run are "not run" (neutral) and the header says
   assert.match(buildReportHtml(real), /1 check failing/, 'a real failure still shows as failing next to a not-run row');
   const ok = base(); ok.card = { passed: true, failed: [], checks: [{ label: 'a', pass: true, detail: '' }] }; assert.match(buildReportHtml(ok), /all checks pass/);
 });
+
+test('the report scorecard labels are the pane labels: one source (labels.js checkLabel), old wordings never reach the page, duplicates get their source', async () => {
+  const { checkLabel } = await import('./src/labels.js');
+  // the labels an extension manifest or the exact checks carry, as stored, and what the Check pane shows (pcb-ui.js uses checkLabel on them)
+  const rows = [
+    { id: 'features', label: 'No failing features', pass: true, detail: '4 features built' },
+    { id: 'xyz.mdhv.thermal-3d:thermal-3d:max-temp', label: 'Hottest point ≤ limit', pass: true, detail: 'max_temp 74.96 °C <= 85 °C · estimate', validity: 'estimate' },
+    { id: 'xyz.mdhv.thermal-3d:thermal-3d:max-outer-temp', label: 'Outer surface ≤ limit (touch)', pass: false, detail: 'max_outer_surface_temp 53.56 °C <= 48 °C', validity: 'estimate' },
+  ];
+  const pane = rows.map((r) => checkLabel(r.label, r.pass));
+  assert.deepEqual(pane, ['All features built', 'Hottest point within limit', 'Outer surface within limit (touch)']);
+  assert.deepEqual(scoreLabels(rows), pane, 'the report row labels equal the pane labels');
+  const d = base(); d.card = { passed: false, failed: ['x'], checks: rows };
+  const html = buildReportHtml(d);
+  assert.doesNotMatch(html, /No failing features|≤ limit|max_temp|max_outer_surface_temp/, 'no old wording or raw metric id reaches the report');
+  assert.match(html, /All features built/); assert.match(html, /Outer surface \(touch\) 53\.56 °C ≤ 48 °C|53\.56 °C ≤ 48 °C/);
+  // a failing features row reads the same in both places
+  assert.equal(checkLabel('No failing features', false), 'Some features did not build'); assert.deepEqual(scoreLabels([{ id: 'features', label: 'No failing features', pass: false }]), ['Some features did not build']);
+  // two rows that would read the same keep their source
+  const dup = [{ id: 'xyz.heat:thermal-estimate:outer', label: 'Outer surface ≤ limit (touch)', pass: true }, { id: 'xyz.mdhv.thermal-3d:thermal-3d:max-outer-temp', label: 'Outer surface ≤ limit (touch)', pass: false }];
+  assert.deepEqual(scoreLabels(dup), ['Outer surface within limit (touch) (Heat)', 'Outer surface within limit (touch) (Heat 3D)']);
+});
+
+test('the analysis section heading in the report uses the app\'s analysis names (Heat 3D, not Thermal 3D)', async () => {
+  const { canonAnalysis } = await import('./src/labels.js');
+  assert.equal(canonAnalysis('Thermal 3D'), 'Heat 3D'); assert.equal(canonAnalysis('Thermal estimate'), 'Heat');
+  const src = (await import('node:fs')).readFileSync(new URL('./src/export-ui.js', import.meta.url), 'utf8');
+  assert.match(src, /label: canonAnalysis\(d\.item\.label \|\| d\.item\.id\)/);
+});

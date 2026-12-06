@@ -36,7 +36,7 @@ export function mountViewport({ $ }) {
   function place() { fly(sec, sbtn); }
 
   function measure() {
-    if (bottom) set('--bot-top', px(bottom.getBoundingClientRect().top));
+    if (bottom) { const br = bottom.getBoundingClientRect(); set('--bot-top', px(br.top)); set('--bot-left', px(br.left)); } // --bot-left: where #bottom starts, because a fixed child of it is placed from there (its own transform makes it the containing block)
     let th = 0; // --tabs-h is taken from the window edge, because the bar floats inside it
     if (tabs) { const cs = getComputedStyle(tabs); if (cs.display !== 'none') { const r = tabs.getBoundingClientRect(); if (r.top > innerHeight / 2) th = innerHeight - r.top; } }
     set('--tabs-h', px(th));
