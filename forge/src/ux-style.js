@@ -126,7 +126,9 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 @media(pointer:coarse) and (min-width:900px){#left{width:372px}}
 /* a phone sheet's close button */
 .sheet-close{display:none}
-@media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:6px;top:14px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:24px;line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}}
+@media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:6px;top:14px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:24px;line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}
+ body[data-page=analysis] #left.show #p-analyze{margin-top:48px} /* the close button has a row of its own: a result's heading and timing scroll below it, never under it */
+}
 /* labels under the panel tabs wherever tips cannot be hovered (touch) or the person asked for labels */
 .ptabs button::after{content:attr(data-name);display:none;font-size:10px;letter-spacing:.04em;line-height:1}
 @media(pointer:coarse){.ptabs button{flex-direction:column;gap:2px}.ptabs button::after{display:block}}

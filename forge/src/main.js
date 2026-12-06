@@ -674,7 +674,7 @@ const gzVerb = () => (S.gizmo === 'rotate' ? 'rotate' : 'move');
 function gzHint(r) {
   let el = $('#gzhint');
   if (!r || !r.why) { if (el) el.hidden = true; return; }
-  if (!el) { el = h('div', { id: 'gzhint', class: 'glass', role: 'status' }); const sb = $('#selbar'); sb.parentNode.insertBefore(el, sb); }
+  if (!el) { el = h('div', { id: 'gzhint', class: 'glass', role: 'status' }); document.body.append(el); } // outside #bottom: it floats just above the central 50 % of the view, not in the stack over the model
   el.textContent = ''; el.append(h('span', {}, r.why));
   if (r.act) el.append(h('button', { class: 'chip', type: 'button', 'data-gzact': '1', onclick: (e) => { e.stopPropagation(); r.act.run(); blip(700); } }, r.act.label));
   el.hidden = false;
@@ -1402,7 +1402,8 @@ async function boot() {
   loopsPage.sync();
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
-      design: (id, opts) => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); if (matchMedia('(max-width:899px)').matches) showSheet('none'); /* on a phone the sheet would hide the result and the next steps */ blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } },
+      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
+        if (matchMedia('(max-width:899px)').matches) { showSheet('none'); requestAnimationFrame(() => setTimeout(go, 0)); } else go(); /* on a phone the sheet would hide the result and the next steps: it closes at the press, the work starts after the next paint, however long it takes */ },
       reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; } }) });
   askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });

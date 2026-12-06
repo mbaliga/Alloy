@@ -78,3 +78,19 @@ test('step 4 row buttons and the step 1 no-key line are described as the app bui
   const step1 = doc.slice(doc.indexOf('\n1. '), doc.indexOf('\n2. '));
   assert.doesNotMatch(step1, /long-press/); assert.match(step1, /hover it for the whole text/); assert.match(step1, /on a phone tap the words/);
 });
+
+test('step 1 quotes the offline banner as offline.js words it; the phone sheet closes at the press; the phone Keep step says to tap Model', () => {
+  const off = rd('./src/offline.js'), msg = rd('./src/offline-msg.js');
+  // the banner: "<line>. The first visit has to be online. N of M files saved." and "Ready offline: N files, X MB"
+  assert.ok(/`\$\{d\.line\}\. The first visit has to be online\. \$\{s\.done\} of \$\{s\.total \|\| '…'\} files saved\.`/.test(off), 'offline.js builds the saving banner');
+  assert.ok(msg.includes("line: 'Not ready yet: stay online until this finishes'") && /Ready offline: \$\{done \|\| total\} files, \$\{mb\(st\.bytes\)\} MB/.test(msg));
+  const step1 = doc.slice(doc.indexOf('\n1. '), doc.indexOf('\n2. '));
+  assert.match(step1, /"Not ready yet: stay online until this finishes\. The first visit has to be online\. N of M files saved\."/);
+  assert.match(step1, /"Ready offline: N files, 34 MB\."/);
+  assert.doesNotMatch(doc, /Saved N of M files/);
+  // the design button on a phone closes the sheet first, then does the work after the next paint
+  assert.ok(/showSheet\('none'\); requestAnimationFrame\(\(\) => setTimeout\(go, 0\)\)/.test(main), 'design: the sheet closes at the press');
+  assert.match(doc, /closes at once when you press \*\*design enclosure\*\*/); assert.doesNotMatch(doc, /about a second after you press/);
+  // step 4 on a phone: the sheet hides the model, so the presenter taps Model to see the box, then reopens it for Keep it
+  assert.match(doc, /On a phone the sheet hides the model: tap \*\*Model\*\* to close it and check the cyan box sits on the clamp \(Keep mode stays on\), then tap \*\*Model\*\* again to reopen the sheet\. Press \*\*Keep it\*\*/);
+});

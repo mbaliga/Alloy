@@ -278,9 +278,14 @@ for (const [name, vp, touch] of VIEWS) {
   await page.waitForFunction(() => /Thickened/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); await page.waitForTimeout(600);
   { const rp = await R(page, '#reply'), acts = await R(page, '#pf-acts'), bt = await R(page, '#bottom');
     assert.ok(rp.vis && acts.vis, `${name}: the reply and the actions both show`);
-    assert.ok(bt.t >= H * 0.75 && rp.t >= H * 0.75 && acts.t >= H * 0.75, `${name}: reply + focus stack starts below 75 %: ${JSON.stringify({ bt, rp, acts })}`);
-    assert.ok(rp.r <= acts.l + 1 && Math.abs(rp.b - acts.b) <= 1, `${name}: the reply and the actions are one row: ${JSON.stringify({ rp, acts })}`);
-    assert.deepEqual(await grid5(page), {}, `${name}: reply + focus, the 5x5 grid is all canvas`);
+    if (!touch) { // desktop: the reply and the actions share one row; the stack stays below 75 %
+      assert.ok(bt.t >= H * 0.75 && rp.t >= H * 0.75 && acts.t >= H * 0.75, `${name}: reply + focus stack starts below 75 %: ${JSON.stringify({ bt, rp, acts })}`);
+      assert.ok(rp.r <= acts.l + 1 && Math.abs(rp.b - acts.b) <= 1, `${name}: the reply and the actions are one row: ${JSON.stringify({ rp, acts })}`);
+      assert.deepEqual(await grid5(page), {}, `${name}: reply + focus, the 5x5 grid is all canvas`);
+    } else { // phone (deliberate change): a row of its own for the reply above the actions, so the actions are never pushed past the edge (test_ui_final.mjs); the actions stay below 75 %, the slim reply row may start a little above it; a new pick drops it
+      assert.ok(acts.t >= H * 0.75 && rp.b <= acts.t + 1 && rp.t >= H * 0.65, `${name}: the reply is its own row above the actions (acts from 75 %): ${JSON.stringify({ rp, acts })}`);
+      assert.deepEqual(Object.keys(await grid5(page)).filter((k) => k !== 'reply'), [], `${name}: reply + focus, the 5x5 grid is all canvas but the slim reply row`);
+    }
     await tap('#pf-acts .pact:has-text("add a rib here")'); await page.waitForTimeout(500); // an action past the reply is reachable by scrolling
     await page.waitForFunction(() => /rib/i.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }); }
   await ctx.close();

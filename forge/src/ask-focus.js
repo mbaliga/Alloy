@@ -97,7 +97,8 @@ export function mountAskFocus({ S, $, say, blip, run, mark, fold }) {
   // a tap that picks reveals the focus chip under the finger; the click that follows the tap must not press it (it would clear what was just picked)
   let pickedAt = -1e9;
   document.addEventListener('click', (e) => { if (performance.now() - pickedAt < 450 && !e.target.closest('#vp')) { e.stopPropagation(); e.preventDefault(); } }, true);
-  const setFocus = (f) => { S.focus = f; S.focusSelKey = selectionKey(S); S.focusPick = false; render(); if (mark) mark(f && f.point ? [f.point] : []); };
+  const dropReply = () => { const r = $('#reply'); if (r && !r.hidden && r.dataset.passive !== '1') { r.hidden = true; r.dispatchEvent(new CustomEvent('replyshown')); } }; // a new pick or focus: the answer to the last one is stale
+  const setFocus = (f) => { if (f) dropReply(); S.focus = f; S.focusSelKey = selectionKey(S); S.focusPick = false; render(); if (mark) mark(f && f.point ? [f.point] : []); };
   $('#pf-sel').onclick = () => { const f = focusFromSelection(S); if (!f) { say('Nothing is selected. Select a part, a body or a step (a row in Layers, or a tap in the view), or use "Point at a part" and tap one.'); blip(200, 0.08); return; } setFocus(f); blip(740); };
   pick.onclick = () => { S.focusPick = !S.focusPick; if (S.focusPick) S.mode = 'orbit'; render(); blip(700); };
   $('#pf-clear').onclick = () => { setFocus(null); blip(400); };
