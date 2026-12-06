@@ -3,8 +3,11 @@
 // "Apply fix" commits a flag's proposal as one op list, i.e. one undo step. Same style as the rest of the editor (docs/STYLE.md): glass,
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
 import { allMaterials, materialOf } from './materials.js';
-import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey } from './durability.js';
+import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from './durability.js';
 import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown } from './risk.js';
+import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
+import { statusText, docHash } from './risk-history.js';
+import { buildTestPlan } from './testplan.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };
 const CONF_TEXT = {
@@ -17,7 +20,7 @@ const r4 = (x) => (x === null || x === undefined ? 'n/a' : Math.abs(x) >= 1000 |
 
 export function mountDurability(env, api) {
   const { h, S, tip, say, blip, view } = env;
-  const st = { open: null, sel: null, pins: true, flags: [], validity: 'estimate', cardAt: null, applied: '' };
+  const st = { open: null, sel: null, pins: true, flags: [], validity: 'estimate', cardAt: null, applied: '', reg: { view: 'all', resolved: true, sel: null }, fix: null };
   const conds = () => S.project.analysis.conditions;
   const sel = (opts, value, fn, label, extra = {}) => h('select', { 'aria-label': label, ...extra, onchange: (e) => fn(e.target.value) }, opts.map((o) => h('option', { value: o.value ?? o, selected: (o.value ?? o) === value }, o.label ?? o)));
   const num = (v, fn, label, o = {}) => h('input', { type: 'number', step: 'any', value: v ?? '', 'aria-label': label, style: o.style || 'width:84px', min: o.min, max: o.max, ...(o.attrs || {}), onchange: (e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) fn(x); else if (o.optional && e.target.value === '') fn(null); } });
@@ -37,13 +40,29 @@ export function mountDurability(env, api) {
     sec.append(fld('life years', num(d.life.years, (v) => set('life.years', v), 'Service life in years', { min: 0.01 })), fld('hours/day', num(d.life.hours_per_day, (v) => set('life.hours_per_day', v), 'Hours of use per day', { min: 0, max: 24 })),
       fld('target years', num(d.life.target_years, (v) => set('life.target_years', v), 'Target life in years', { min: 0.01 })),
       fld('shots/day', num(d.shots.per_day, (v) => set('shots.per_day', v), 'Shots per day', { min: 0 })), fld('shots total', num(d.shots.total, (v) => set('shots.total', v), 'Total shots', { min: 0, style: 'width:100px' })),
-      fld('recoil peak g', num(d.shots.peak_g, (v) => set('shots.peak_g', v), 'Recoil peak in g', { min: 0 })), fld('pulse ms', num(d.shots.pulse_ms, (v) => set('shots.pulse_ms', v), 'Recoil pulse in milliseconds, half sine', { min: 0.01 })),
+      fld('recoil peak g', num(d.shots.peak_g, (v) => set('shots.peak_g', v), 'Recoil peak in g', { min: 0 })), fld('pulse ms', num(d.shots.pulse_ms, (v) => set('shots.pulse_ms', v), 'Recoil pulse in milliseconds', { min: 0.01 })),
+      fld('pulse shape', sel(PULSE_SHAPES.map((x) => ({ value: x, label: PULSE_LABEL[x] })), d.shots.shape || 'half_sine', (v) => set('shots.shape', v), 'Recoil pulse shape', { id: 'duty-shape' })),
+      ...dropFields(d, set),
       fld('temp min °C', num(d.temperature.min_C, (v) => set('temperature.min_C', v), 'Minimum temperature °C')), fld('temp max °C', num(d.temperature.max_C, (v) => set('temperature.max_C', v), 'Maximum temperature °C')),
       fld('cycles/day', num(d.temperature.cycles_per_day, (v) => set('temperature.cycles_per_day', v), 'Temperature cycles per day', { min: 0 })),
       fld('humidity', sel(HUMIDITY.map((x) => ({ value: x, label: { dry: 'dry as moulded', conditioned: 'conditioned 50 % RH', wet: 'wet' }[x] })), d.humidity, (v) => set('humidity', v), 'Humidity')),
       fld('vibration', sel(['handheld', 'vehicle', 'custom'], d.vibration.preset, (v) => { const nd = JSON.parse(JSON.stringify(d)); nd.vibration.preset = v; if (v === 'handheld' || v === 'vehicle') nd.vibration.psd = makeDuty(v === 'handheld' ? 'handheld-light' : 'vehicle').vibration.psd; api.ops([{ op: 'set_duty', duty: nd }]); }, 'Vibration preset'), num(d.vibration.hours, (v) => set('vibration.hours', v), 'Vibration exposure hours', { min: 0 }), h('span', { class: 'tag' }, 'h')),
+      fld('excitation Hz', num((d.vibration.excitation_hz || [])[0], (v) => set('vibration.excitation_hz', v == null ? null : [v]), 'Excitation frequency in hertz, optional', { optional: true, min: 0.1, attrs: { id: 'duty-excitation', placeholder: 'none' } }), h('span', { class: 'tag' }, 'Hz · a mode within 15 % is flagged')),
       fld('life safety factor', num(d.safety_factor, (v) => set('safety_factor', v), 'Safety factor on life', { min: 1 })));
     return sec;
+  }
+
+  // the drop (A6d): a height and a surface give a pulse (invented surface table: placeholders); the pulse length can be overridden
+  function dropFields(d, set) {
+    if (!d.drop) return [h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-add', title: 'Add a drop for Shock', onclick: () => set('drop', { height_m: 1.2, surface: 'concrete' }) }, '+ add a drop'), h('span', { class: 'tag' }, 'no drop: Shock reports a data gap for it'))];
+    const p = dropPulse(d.drop), dr = d.drop;
+    return [
+      fld('drop height m', num(dr.height_m, (v) => set('drop.height_m', v), 'Drop height in metres', { min: 0.01, attrs: { id: 'duty-drop-h' } })),
+      fld('drop surface', sel(Object.keys(DROP_SURFACES).map((k) => ({ value: k, label: DROP_SURFACES[k].label })), dr.surface, (v) => set('drop.surface', v), 'Drop surface', { id: 'duty-drop-surface' })),
+      fld('drop pulse ms', num(dr.pulse_ms, (v) => set('drop.pulse_ms', v), 'Drop pulse in milliseconds, optional (overrides the surface)', { optional: true, min: 0.05, attrs: { id: 'duty-drop-ms', placeholder: DROP_SURFACES[dr.surface] && DROP_SURFACES[dr.surface].pulse_ms ? String(DROP_SURFACES[dr.surface].pulse_ms) : 'ms' } })),
+      h('div', { class: 'hint', id: 'duty-drop-note' }, p ? `${dr.height_m} m onto ${DROP_SURFACES[dr.surface].label}: ${p.v_ms.toFixed(2)} m/s, rebound ${p.restitution}, a ${p.pulse_ms} ms ${PULSE_LABEL[p.shape]} of ${p.peak_g.toFixed(0)} g peak${p.placeholder ? '. The pulse length and rebound come from an invented surface table: a placeholder' : ''}.` : 'Give the pulse length (ms): a custom surface has none.'),
+      h('div', { class: 'xrow' }, h('button', { class: 'chip', id: 'duty-drop-remove', onclick: () => set('drop', null) }, 'remove the drop')),
+    ];
   }
 
   // ───────── joints
@@ -134,7 +153,7 @@ export function mountDurability(env, api) {
   }
   function applyFix(f, p) {
     const ok = api.ops(p.ops);
-    if (ok) { st.applied = `${f.id}|${p.id}`; say(`Applied: ${p.label} (one undo step).`); blip(880); hideCard(); }
+    if (ok) { st.applied = `${f.id}|${p.id}`; st.fix = { label: p.label, hash: docHash(S.project) }; /* the register history names the fix that preceded the next run */ say(`Applied: ${p.label} (one undo step).`); blip(880); hideCard(); }
   }
   function riskBlock(result, item) {
     const flags = (result && result.flags) || null; if (!flags) return null;
@@ -155,7 +174,7 @@ export function mountDurability(env, api) {
         h('span', { class: 'tag' }, `margin ${r4(f.margin)} · ${confWord(f.confidence)}`)));
       if (open) wrap.append(flagDetail(f));
     }
-    for (const c of (result.series || [])) wrap.append(seriesBlock(c));
+    for (const c of (result.series || [])) if (!c.scale) wrap.append(seriesBlock(c)); // curves with a drawing scale (the shock spectra) are drawn by the pulse block
     void item;
     return wrap;
   }
@@ -168,6 +187,60 @@ export function mountDurability(env, api) {
     d.append(h('div', { class: 'hint' }, `${c.name}: ${r4(c.ys[0])} N at assembly, ${r4(c.ys[c.ys.length - 1])} N after ${r4(c.xs[c.xs.length - 1])} h (${c.y}; time axis logarithmic)`));
     const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = svg; d.append(s);
     return d;
+  }
+
+
+  // ───────── the risk register (A6e): every durability package's flags in one ranked list, with history status and the exports
+  const STATUS_GLYPH = { new: '✦', open: '=', worsened: '↓', improved: '↑', resolved: '✓' };
+  const REG_VIEWS = [['all', 'all flags'], ['ranked', 'ranked flags only'], ['gaps', 'data gaps only'], ['new', 'new'], ['worsened', 'worsened'], ['improved', 'improved'], ['open', 'open (unchanged)'], ['resolved', 'resolved only']];
+  const fileBase = () => String(S.project.name || 'design').replace(/[^\w-]+/g, '_');
+  function registerBlock(entries, log) {
+    const reg = buildRegister(entries, log), ctx = registerContext(S.project, entries), V = st.reg;
+    st.regData = { reg, ctx, entries };
+    const wrap = h('div', { class: 'asec areg', id: 'risk-register', 'data-flags': String(reg.items.length), 'data-resolved': String(reg.resolved.length) });
+    const [ib, it] = tip('Flags of every durability analysis run on this design, ranked by severity then margin. Each shows how it changed since the last run; every number is an estimate.');
+    wrap.append(h('div', { class: 'sub' }, 'Risk register', ib), it, h('div', { class: 'hint', id: 'reg-counts' }, `${SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${reg.counts[s]} ${s}`).join('  ')} · ${reg.gaps} data gap${reg.gaps === 1 ? '' : 's'} · ${reg.resolved.length} resolved`));
+    if (!entries.length) {
+      wrap.append(h('div', { class: 'hint', id: 'reg-none' }, reg.revisions ? `No durability result matches this design yet (history: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}). Run a durability analysis from the list above; nothing is run for you.` : 'No durability result for this design yet. Run Joint and creep, Fatigue, Modes or Shock from the list above; the register merges the flags of every one that has run. Nothing is run for you.'));
+      if (reg.resolved.length || reg.earlier.length) { /* history of earlier designs still shows below */ } else return wrap;
+    } else wrap.append(h('div', { class: 'hint', id: 'reg-sources' }, `From ${reg.sources.map((x) => `${x.label} (${x.flags}, ${x.validity})`).join('; ')}. History: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}${reg.latest ? `, latest ${reg.latest}` : ''}.`));
+    wrap.append(h('div', { class: 'chips' },
+      sel(REG_VIEWS.map(([value, label]) => ({ value, label })), V.view, (v) => { V.view = v; api.repaintRegister(); }, 'Register view', { id: 'reg-view' }),
+      h('button', { class: 'chip' + (V.resolved ? ' on' : ''), id: 'reg-resolved', 'aria-pressed': String(V.resolved), onclick: () => { V.resolved = !V.resolved; api.repaintRegister(); } }, V.resolved ? 'resolved shown' : 'resolved hidden')));
+    const down = (text, type, name, msg) => { env.download(new Blob([text], { type }), `${fileBase()}_${name}`); say(msg); };
+    wrap.append(h('div', { class: 'chips' },
+      h('button', { class: 'chip', id: 'reg-csv', onclick: () => down(registerToCsv(reg, ctx), 'text/csv', 'risk_register.csv', 'Risk register saved as CSV.') }, 'register (csv)'),
+      h('button', { class: 'chip', id: 'reg-md', onclick: () => down(registerToMarkdown(reg, ctx, { project: S.project.name }), 'text/markdown', 'risk_register.md', 'Risk register saved as markdown.') }, 'register (md)'),
+      h('button', { class: 'chip', id: 'reg-plan', title: 'Suggestions for a lab', onclick: () => down(buildTestPlan({ project: S.project, entries, reg }).md, 'text/markdown', 'test_plan.md', 'Test plan saved (suggestions for a qualified lab).') }, 'test plan (md)'),
+      log && log.revisions && log.revisions.length ? h('button', { class: 'chip', id: 'reg-clear', title: 'Forget recorded revisions', onclick: () => { if (api.ops([{ op: 'clear_risk_history' }])) say('Risk history cleared (undo brings it back).'); } }, 'clear history') : null));
+    const want = (x) => {
+      const gap = x.group === 'data_gap';
+      switch (V.view) { case 'ranked': return !gap; case 'gaps': return gap; case 'new': case 'worsened': case 'improved': case 'open': return x.status === V.view; case 'resolved': return false; default: return true; }
+    };
+    const row = (x) => {
+      const f = x.flag, open = V.sel === `${x.analysis}|${f.id}`, gap = x.group === 'data_gap';
+      const out = [h('div', { class: 'row crow regflag ' + f.severity + (open ? ' sel' : ''), 'data-reg-flag': f.id, 'data-source': x.analysis, 'data-severity': f.severity, 'data-group': x.group, 'data-status': x.status || '', 'data-rank': String(x.rank), onclick: () => { V.sel = open ? null : `${x.analysis}|${f.id}`; api.repaintRegister(); } },
+        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, `${gap ? 'DATA GAP · ' : ''}${f.severity} · ${f.mechanism.replace('_', ' ')}${f.body ? ' · ' + f.body : ''}`),
+        h('span', { class: 'tag' }, `${gap ? 'no margin' : 'margin ' + r4(f.margin)} · ${confWord(f.confidence)}${x.status ? ` · ${STATUS_GLYPH[x.status]} ${x.status}` : ''}`))];
+      if (open) { const d = flagDetail(f); d.prepend(h('div', { class: 'hint', 'data-reg-source': '' }, `${x.source}${x.hist ? ' · ' + statusText(x.hist) : ' · not recorded yet (it is recorded when you run the analysis)'}`)); out.push(d); }
+      return out;
+    };
+    const items = reg.items.filter(want);
+    const ranked = items.filter((x) => x.group === 'ranked'), gaps = items.filter((x) => x.group === 'data_gap');
+    for (const x of ranked) wrap.append(...row(x));
+    if (gaps.length) { wrap.append(h('div', { class: 'sub', id: 'reg-gaps' }, `Data gaps (${gaps.length})`, h('span', { class: 'tag', style: 'margin-left:8px;text-transform:none' }, 'missing inputs, not margins')), ...gaps.flatMap(row)); }
+    if ((V.view === 'all' || V.view === 'resolved') && V.resolved || V.view === 'resolved') {
+      if (reg.resolved.length) wrap.append(h('div', { class: 'sub', id: 'reg-resolved-head' }, `Resolved (${reg.resolved.length})`));
+      for (const x of reg.resolved) {
+        const s = x.slim, open = V.sel === x.key;
+        wrap.append(h('div', { class: 'row crow regflag resolved' + (open ? ' sel' : ''), 'data-reg-flag': s.id, 'data-source': x.analysis, 'data-severity': s.sev, 'data-group': 'resolved', 'data-status': 'resolved', style: 'opacity:.78', onclick: () => { V.sel = open ? null : x.key; api.repaintRegister(); } },
+          h('span', { class: 'ico', title: 'resolved' }, STATUS_GLYPH.resolved), h('span', { class: 'nm' }, `resolved · ${s.mech.replace('_', ' ')}${s.body ? ' · ' + s.body : ''}`), h('span', { class: 'tag' }, `was ${s.sev}${s.m != null ? ' · margin ' + r4(s.m) : ''}`)));
+        if (open) wrap.append(h('div', { class: 'rdetail' }, h('div', { class: 'rwhy' }, `${statusText(x.hist)}. The analysis ran again on a later design and no longer raises it. The text and fix are not kept in the history.`)));
+      }
+    }
+    if (V.view === 'resolved' && !reg.resolved.length) wrap.append(h('div', { class: 'hint' }, 'Nothing resolved yet: a flag lands here when a later run clears it.'));
+    if (reg.earlier.length) wrap.append(h('div', { class: 'hint', id: 'reg-earlier' }, `${reg.earlier.length} flag${reg.earlier.length === 1 ? '' : 's'} in the history belong to an analysis with no result for this design (run it again to compare).`));
+    return wrap;
   }
 
   // pins: one per location (a joint has several flags), worst severity wins; small, a 36 px hit area, and they never sit on a panel
@@ -211,7 +284,7 @@ export function mountDurability(env, api) {
   function hideCard() { card = card || document.getElementById('pincard'); if (card) { card.hidden = true; card.textContent = ''; } st.cardAt = null; }
 
   return {
-    dutySection, jointsSection, riskBlock,
+    dutySection, jointsSection, riskBlock, registerBlock, fixNote: () => st.fix,
     setResult(result) { st.flags = (result && result.flags) || []; st.validity = result ? result.validity : 'estimate'; drawPins(); },
     clear() { st.flags = []; st.sel = null; drawPins(); },
     hideCard, drawPins, state: st,

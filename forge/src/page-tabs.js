@@ -116,6 +116,7 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  body:has(#left.show) #rcol,body:has(#inspsec.show) #rcol{display:none}
  body[data-page=analysis] #bottom{display:none} /* the Analysis sheet owns the screen: no prompt or dock behind it (as Loops) */
  body[data-page=analysis] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:20px 20px 0 0;z-index:10}
+  body[data-page=analysis] #layersdlg,body[data-page=loops] #layersdlg{z-index:11} /* the Layers sheet opens over the full-height analysis sheet, not under it */
  body[data-page=analysis] #left.show::before,body[data-page=loops] #left.show::before{display:none}
  body.kbd[data-page=analysis] #left.show,body.kbd[data-page=loops] #left.show{bottom:var(--kb)}
 }

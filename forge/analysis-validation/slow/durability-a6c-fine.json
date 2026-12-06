@@ -1,0 +1,194 @@
+{
+ "analysis": "xyz.mdhv.modal/modal",
+ "package": "examples/ext/modal",
+ "cases": [
+  {
+   "id": "cantilever-modes-fine",
+   "kind": "core",
+   "title": "Steel cantilever at the fine grid (h = 1 mm), run on demand",
+   "reference": "Euler-Bernoulli cantilever (Blevins, Formulas for Natural Frequency and Mode Shape, table 8-1; closed form, a self-consistency reference for an idealised thin beam, NOT a measurement and NOT a second FE solver): f_n = (bL)^2 / (2 pi L^2) sqrt(E I / (rho A)) with bL = 1.8751041, 4.6940911, 7.8547574, a steel bar 150 x 12 x 6 mm (E 200 GPa, rho 7800 kg/m3, clamped at x = 0), bending in the thin direction z: f = 218.13 Hz and 1367.00 Hz; bending in the wide direction y is w/t = 2 times the first: 436.26 Hz; the modes are ordered 218.1, 436.3, 1367.0 Hz (the first torsion mode, about 3.9 kHz by the thin-rectangle formula, and the second y bending mode, about 2.7 kHz, are above). Modal effective masses of the closed-form cantilever shapes: 0.6130 (first bending), 0.1884 (second). The voxel grid is h = 1 mm (6 voxels through the thickness, conservative voxelizer, the grid aligned to the bar); about 10 800 voxels (the cost is stated in docs/EXTENSIONS_SPEC.md, A6c done); it is not in the default run: npm run test:analysis:slow.",
+   "setup": {
+    "features": [
+     {
+      "type": "box",
+      "body": "Beam",
+      "size": [
+       150,
+       12,
+       6
+      ],
+      "anchor": "min",
+      "pos": [
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "customMaterials": [
+     {
+      "id": "t-steel",
+      "name": "Test steel",
+      "class": "custom",
+      "notes": "Validation test material.",
+      "properties": {
+       "k": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "rho": {
+        "value": 7800,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "cp": {
+        "value": 500,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "emissivity": {
+        "value": 0.9,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "E": {
+        "value": 200000000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "nu": {
+        "value": 0.3,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "yield_strength": {
+        "value": 250000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "tensile_strength": {
+        "value": 400000000,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       },
+       "interlayer_factor": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "validation case"
+        ]
+       }
+      }
+     }
+    ],
+    "customAssign": {
+     "Beam": "t-steel"
+    },
+    "conditions": {
+     "mounts": [
+      {
+       "id": "wall",
+       "kind": "fixed",
+       "body": "Beam",
+       "face": "-x"
+      }
+     ],
+     "loads": []
+    },
+    "ext": {
+     "xyz.mdhv.modal": {
+      "settings": {
+       "backend": "cpu",
+       "h_mm": 1,
+       "modes": 4
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "fn": "modalProbe.f.0",
+     "metric": "natural frequency of mode 1 (h 1 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 218.13065538457417,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.f.1",
+     "metric": "natural frequency of mode 2 (h 1 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 436.26131076914834,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.f.2",
+     "metric": "natural frequency of mode 3 (h 1 mm)",
+     "unit": "Hz",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 1367.0014181114104,
+     "tol": {
+      "rel": 0.03
+     }
+    },
+    {
+     "fn": "modalProbe.eff.0.2",
+     "metric": "effective mass fraction, mode 1 (z)",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 0.613,
+     "tol": {
+      "rel": 0.05
+     }
+    },
+    {
+     "fn": "modalProbe.eff.2.2",
+     "metric": "effective mass fraction, mode 3 (z, second bending)",
+     "unit": "",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 0.1884,
+     "tol": {
+      "rel": 0.05
+     }
+    }
+   ]
+  }
+ ]
+}

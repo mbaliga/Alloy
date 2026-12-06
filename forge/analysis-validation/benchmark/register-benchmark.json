@@ -1,0 +1,586 @@
+{
+ "schema": 1,
+ "reference": "generic PCB-enclosure demo template (invented board and parts) with a cross-bolt clamp onto a 3 mm steel rail, PETG, handheld-light placeholder duty, CPU draft quality. No rail-mount template exists in forge/templates, so the benchmark is built on the demo template. Every number is invented or typical; every result is an estimate.",
+ "tolerances": {
+  "set": "exact",
+  "mechanism": "exact",
+  "severity": "exact",
+  "confidence": "exact",
+  "margin": {
+   "xyz.mdhv.joint-creep/joint-creep": {
+    "rel": 0.02,
+    "abs": 0.005
+   },
+   "xyz.mdhv.fatigue/fatigue": {
+    "rel": 0.1,
+    "abs": 0.02
+   },
+   "xyz.mdhv.modal/modal": {
+    "rel": 0.1,
+    "abs": 0.02
+   },
+   "xyz.mdhv.shock/shock": {
+    "rel": 0.1,
+    "abs": 0.02
+   },
+   "xyz.mdhv.structural/structural": {
+    "rel": 0.1,
+    "abs": 0.02
+   }
+  }
+ },
+ "analyses": {
+  "xyz.mdhv.joint-creep/joint-creep": {
+   "validity": "estimate",
+   "flags": [
+    {
+     "id": "joint:CAP1:assembly",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "medium",
+     "body": "Cap",
+     "margin": 1.14034
+    },
+    {
+     "id": "joint:CAP1:bearing:head",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.191927
+    },
+    {
+     "id": "joint:CAP1:bolt-hot",
+     "mechanism": "thermal_cycling",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.5639
+    },
+    {
+     "id": "joint:CAP1:creep",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.13874
+    },
+    {
+     "id": "joint:CAP1:engage",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.5
+    },
+    {
+     "id": "joint:CAP1:gap:boss_od",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:gap:embedding",
+     "mechanism": "data_gap",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:gap:mass",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:gap:min_clamp",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:gap:mu_torsion",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:gap:petg:wet",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:linear:head",
+     "mechanism": "creep",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.0959635
+    },
+    {
+     "id": "joint:CAP1:preload",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.10221
+    },
+    {
+     "id": "joint:CAP1:pullout",
+     "mechanism": "preload_loss",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.885797
+    },
+    {
+     "id": "joint:CAP1:slip",
+     "mechanism": "self_loosening",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.13874
+    },
+    {
+     "id": "joint:CAP2:assembly",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "medium",
+     "body": "Cap",
+     "margin": 1.14034
+    },
+    {
+     "id": "joint:CAP2:bearing:head",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.191927
+    },
+    {
+     "id": "joint:CAP2:bolt-hot",
+     "mechanism": "thermal_cycling",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.5639
+    },
+    {
+     "id": "joint:CAP2:creep",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.13874
+    },
+    {
+     "id": "joint:CAP2:engage",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.5
+    },
+    {
+     "id": "joint:CAP2:gap:boss_od",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:gap:embedding",
+     "mechanism": "data_gap",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:gap:mass",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:gap:min_clamp",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:gap:mu_torsion",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:gap:petg:wet",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP2:linear:head",
+     "mechanism": "creep",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.0959635
+    },
+    {
+     "id": "joint:CAP2:preload",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1.10221
+    },
+    {
+     "id": "joint:CAP2:pullout",
+     "mechanism": "preload_loss",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.885797
+    },
+    {
+     "id": "joint:CAP2:slip",
+     "mechanism": "self_loosening",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 0.13874
+    },
+    {
+     "id": "joint:CLAMP1:assembly",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "medium",
+     "body": "Shell",
+     "margin": 1.34133
+    },
+    {
+     "id": "joint:CLAMP1:bearing:head",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.137754
+    },
+    {
+     "id": "joint:CLAMP1:bolt-hot",
+     "mechanism": "thermal_cycling",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 1.82217
+    },
+    {
+     "id": "joint:CLAMP1:creep",
+     "mechanism": "creep",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.362205
+    },
+    {
+     "id": "joint:CLAMP1:engage",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 2.91667
+    },
+    {
+     "id": "joint:CLAMP1:gap:embedding",
+     "mechanism": "data_gap",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CLAMP1:gap:mass",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CLAMP1:gap:min_clamp",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CLAMP1:gap:mu_torsion",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CLAMP1:gap:petg:wet",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CLAMP1:linear:head",
+     "mechanism": "creep",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.0688771
+    },
+    {
+     "id": "joint:CLAMP1:preload",
+     "mechanism": "preload_loss",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 2.39215
+    },
+    {
+     "id": "joint:CLAMP1:slip",
+     "mechanism": "self_loosening",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.362205
+    }
+   ]
+  },
+  "xyz.mdhv.modal/modal": {
+   "validity": "estimate",
+   "flags": [
+    {
+     "id": "gap:cradle-mode:pcb",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "loose-part:battery",
+     "mechanism": "resonance",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 1.209
+    }
+   ]
+  },
+  "xyz.mdhv.shock/shock": {
+   "validity": "estimate",
+   "flags": [
+    {
+     "id": "gap:mass-capture:drop",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "",
+     "margin": null
+    },
+    {
+     "id": "gap:mass-capture:recoil",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "",
+     "margin": null
+    },
+    {
+     "id": "shock:accel:drop:battery",
+     "mechanism": "shock",
+     "severity": "high",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 0.8807
+    },
+    {
+     "id": "shock:accel:drop:led",
+     "mechanism": "shock",
+     "severity": "low",
+     "confidence": "low",
+     "body": "",
+     "margin": 4.944
+    },
+    {
+     "id": "shock:accel:drop:pcb",
+     "mechanism": "shock",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 2.465
+    },
+    {
+     "id": "shock:accel:recoil:battery",
+     "mechanism": "shock",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 1.946
+    },
+    {
+     "id": "shock:accel:recoil:led",
+     "mechanism": "shock",
+     "severity": "low",
+     "confidence": "low",
+     "body": "",
+     "margin": 9.997
+    },
+    {
+     "id": "shock:accel:recoil:pcb",
+     "mechanism": "shock",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 4.995
+    },
+    {
+     "id": "shock:stress:drop",
+     "mechanism": "shock",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 6.487
+    }
+   ]
+  },
+  "xyz.mdhv.fatigue/fatigue": {
+   "validity": "estimate",
+   "flags": [
+    {
+     "id": "fatigue:Cap",
+     "mechanism": "fatigue",
+     "severity": "info",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 1000
+    },
+    {
+     "id": "fatigue:Shell",
+     "mechanism": "fatigue",
+     "severity": "info",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 1000
+    },
+    {
+     "id": "gap:thermal-assembly:CLAMP1:Shell",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "gap:wet:Cap",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": null
+    },
+    {
+     "id": "gap:wet:Shell",
+     "mechanism": "data_gap",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": null
+    },
+    {
+     "id": "joint:CAP1:clamp-gap",
+     "mechanism": "thermal_cycling",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 2.09551
+    },
+    {
+     "id": "joint:CAP1:preload-change",
+     "mechanism": "thermal_cycling",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 6.2415
+    },
+    {
+     "id": "joint:CAP2:clamp-gap",
+     "mechanism": "thermal_cycling",
+     "severity": "medium",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 2.09551
+    },
+    {
+     "id": "joint:CAP2:preload-change",
+     "mechanism": "thermal_cycling",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Cap",
+     "margin": 6.2415
+    },
+    {
+     "id": "joint:CLAMP1:clamp-gap",
+     "mechanism": "thermal_cycling",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 3.38245
+    },
+    {
+     "id": "joint:CLAMP1:preload-change",
+     "mechanism": "thermal_cycling",
+     "severity": "low",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 8.57978
+    },
+    {
+     "id": "joint:CLAMP1:thermal-fatigue",
+     "mechanism": "thermal_cycling",
+     "severity": "info",
+     "confidence": "low",
+     "body": "Shell",
+     "margin": 1000
+    }
+   ]
+  }
+ },
+ "generated": {
+  "by": "analysis-validation/gen-register-benchmark.mjs",
+  "note": "regenerated deliberately; the diff of this file is the review"
+ }
+}

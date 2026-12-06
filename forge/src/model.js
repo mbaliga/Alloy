@@ -3,6 +3,7 @@ import { checkSyntax } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
+import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
@@ -238,7 +239,7 @@ export const DOC_VERSION = 3;
  *   components[]  { name, kind:'box'|'cylinder', box:[x0,x1,y0,y1,z0,z1] | cyl:{axis,a0,a1,c:[u,v],r}, role, clearance:'tight'|'normal'|'loose',
  *                   sensitive, emitter:{direction:[x,y,z], beamR, reach}, insert:'rear'|'bottom'|null, cradle:{t,rear,downTo,upTo,zExtra},
  *                   edgeSlot:{y:[y0,y1],depth}, wall:{extra,minY}|null, exposed:{dir,label}, paddle:{shrink,label}, locked,
- *                   mass_g (grams, optional: A6 lumped mass), stiffness:'rigid'|'compliant'|'flexible' (optional) }
+ *                   mass_g (grams, optional: A6 lumped mass), stiffness:'rigid'|'compliant'|'flexible' (optional), shock_limit_g (optional: the part's rated shock, g; A6d) }
  *   cutouts[]     { name, shape:'box', box } | { name, shape:'cylinder', axis, center:[x,y,z], r, length }
  *   supports[]    { name, box }   solid ribs/blocks added to the cradles
  *   keep[]        { name, source:<asset id>, part:{bbox}, boxes:[[x0,x1,y0,y1,z0,z1]] }  regions kept from an imported original solid
@@ -271,6 +272,7 @@ export function migrate(p) {
   if (!out.ext || typeof out.ext !== 'object' || Array.isArray(out.ext)) out.ext = {};
   const an = out.analysis && typeof out.analysis === 'object' && !Array.isArray(out.analysis) ? out.analysis : {};
   out.joints = Array.isArray(out.joints) ? out.joints : [];
+  if (out.risk !== undefined) { try { validateRiskLog(out.risk); } catch (_) { delete out.risk; } } // the A6e per-flag history: kept only when it is valid, never repaired
   out.analysis = { materials: Array.isArray(an.materials) ? an.materials : [], conditions: Object.assign(defaultConditions(), an.conditions || {}) };
   out.analysis.conditions.ambient = Object.assign(defaultConditions().ambient, out.analysis.conditions.ambient || {});
   out.v = DOC_VERSION;
@@ -387,6 +389,8 @@ export function validateComponent(c) {
   // A6 shared pieces: the mass of the part (grams; Structural applies it as a lumped mass on the faces the part bears on) and an optional stiffness class
   if (c.mass_g != null && !(num(c.mass_g) && c.mass_g >= 0 && c.mass_g <= 1e5)) throw new Error(`pcb component "${c.name}": mass_g must be a number of grams from 0 to 100000`);
   if (c.stiffness != null && !COMPONENT_STIFFNESS.includes(c.stiffness)) throw new Error(`pcb component "${c.name}": stiffness must be one of ${COMPONENT_STIFFNESS.join(', ')}`);
+  // A6d: the part's own rated shock (g, from its datasheet): the Shock analysis compares the peak acceleration at the part with it; no value is a data-gap flag, never a default
+  if (c.shock_limit_g != null && !(num(c.shock_limit_g) && c.shock_limit_g > 0 && c.shock_limit_g <= 1e6)) throw new Error(`pcb component "${c.name}": shock_limit_g must be a number of g from above 0 to 1000000`);
 }
 /** Stiffness class of a part on the board: used by the modal analysis (A6c); Structural treats every part as a lumped mass with no stiffness. */
 export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];
@@ -593,6 +597,15 @@ export function applyOps(project, ops, opts = {}) {
         if (P.joints[i].locked) throw new Error(`joint "${op.id}" is locked by the user — cannot remove it`);
         for (const b of jointBodies(P.joints[i])) if (bodyLocked(P, b)) throw new Error(`body "${b}" is locked by the user — cannot remove a joint that clamps or anchors in it`);
         P.joints.splice(i, 1); log.push(`− joint ${op.id}`); break;
+      }
+      case 'record_risk_revision': {
+        // A6e: one analysis run is recorded in the per-flag history (src/analysis/risk-history.js). Only the user's own run does this; the AI never writes the history.
+        if (actor !== 'user') throw new Error('only the user can record the risk history');
+        P.risk = recordRevision(P.risk, op.revision); log.push(`~ risk history (revision ${P.risk.revisions[P.risk.revisions.length - 1].n})`); break;
+      }
+      case 'clear_risk_history': {
+        if (actor !== 'user') throw new Error('only the user can clear the risk history');
+        delete P.risk; log.push('− risk history'); break;
       }
       case 'set_extension': {
         if (actor !== 'user') throw new Error('only the user can install, enable or disable extensions');

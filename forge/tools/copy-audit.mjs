@@ -94,8 +94,8 @@ function kindOf(L) {
   if (/\b(?:error|message|msg|text|warn|warning|reason|why|summary|detail|body|note|hint|empty|help|desc|description|lede|intro)\s*:\s*$/.test(b)) return 'reply';
   return 'other';
 }
-// every UI source file; not the op schema and loop prompts written for the model (model.js, design-loop.js), the style sheet, the icon set, the service worker, the extension API reference (docs for package authors) or the model catalogue
-const SKIP = new Set(['model.js', 'design-loop.js', 'icons.js', 'sw.js', 'ux-style.js', 'ext/api-spec.js', 'models-catalogue.js']);
+// every UI source file; not the op schema and loop prompts written for the model (model.js, design-loop.js), the style sheet, the icon set, the service worker, the extension API reference (docs for package authors), the model catalogue or the test plan (a document exported for a lab, not screen copy)
+const SKIP = new Set(['model.js', 'design-loop.js', 'icons.js', 'sw.js', 'ux-style.js', 'ext/api-spec.js', 'models-catalogue.js', 'analysis/testplan.js']);
 const JS_FILES = fs.readdirSync(path.join(root, 'src'), { recursive: true }).map(String).filter((f) => /\.js$/.test(f) && !/^(loop|occt)\//.test(f) && !SKIP.has(f));
 function scanJs(rel) {
   const file = 'src/' + rel; if (!fs.existsSync(path.join(root, file))) return;

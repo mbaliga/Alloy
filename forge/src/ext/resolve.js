@@ -145,7 +145,8 @@ export function createResolver({ registry, host, analysis = null }) {
 
   /** Summary rows (never fields) of the analysis results that match the current design: what the critic is shown. */
   const analysisSummaries = (P, build) => (analysis ? analysis.summaries(P, build) : Promise.resolve([]));
+  const analysisFlags = (P, build) => (analysis && analysis.flagEntries ? analysis.flagEntries(P, build) : Promise.resolve([])); // the flags of the cached durability results for this design (A6e)
 
   const clear = () => cache.clear();
-  return { prepare, mergeStatus, checkRows, mergeChecks, agentTools, callAgentTool, loopSteps, callLoopStep, analysisSummaries, clear, sha: sha256Hex };
+  return { prepare, mergeStatus, checkRows, mergeChecks, agentTools, callAgentTool, loopSteps, callLoopStep, analysisSummaries, analysisFlags, clear, sha: sha256Hex };
 }

@@ -196,7 +196,8 @@ export function mountLoopPane(host) {
     runId = act ? act.start({ loopId: selId, name: nameOf(def), goal: st.form.goal.trim() || '(default goal)' }) : null; st.runId = runId;
     vbox.hidden = true; after.hidden = true; refresh(); renderTrace(); renderStatus(); host.blip(660); emit();
     const base = host.getProject();
-    const o = { ...common(def), signal: st.ac.signal };
+    let riskEntries; try { riskEntries = host.getRiskEntries ? await host.getRiskEntries() : undefined; } catch (_) { riskEntries = undefined; } // the durability flags of the current design, from the cache: the designer's first round sees them (src/analysis/register.js)
+    const o = { ...common(def), signal: st.ac.signal, riskEntries };
     try {
       if ((st.form.n || 1) > 1) await runMany(o, base);
       else await runOne(o, base);

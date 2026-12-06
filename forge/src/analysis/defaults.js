@@ -93,5 +93,5 @@ export function assumedOf(P) {
 }
 
 /** Which kinds of assumption each analysis uses (a result lists only its own). Unknown analyses list them all. */
-export const ASSUMED_FOR = { 'thermal-estimate': ['heat'], 'thermal-3d': ['heat'], airflow: ['heat', 'airflow'], structural: ['mount', 'preset'], fatigue: ['mount', 'preset', 'duty'] };
+export const ASSUMED_FOR = { 'thermal-estimate': ['heat'], 'thermal-3d': ['heat'], airflow: ['heat', 'airflow'], structural: ['mount', 'preset'], fatigue: ['mount', 'preset', 'duty'], modal: ['mount', 'duty'], shock: ['mount', 'preset', 'duty'] };
 export const assumedFor = (analysisId, list) => (list || []).filter((a) => !ASSUMED_FOR[analysisId] || ASSUMED_FOR[analysisId].includes(a.kind));

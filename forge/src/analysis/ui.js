@@ -7,6 +7,9 @@ import { units, FACES, ACCEL_ASSUMPTION, G0 } from './conditions.js';
 import { VALIDITY_TEXT, compare } from './result.js';
 import { resolveSetup } from './setup.js';
 import { buildReport } from './report.js';
+import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
+import { buildTestPlan } from './testplan.js';
+import { docHash } from './risk-history.js';
 import { gridText, vectorFieldSamples } from '../ext/overlay.js';
 import { writeZip } from '../ext/zip.js';
 import { mountDurability } from './durability-ui.js';
@@ -33,7 +36,24 @@ export function mountAnalyze(env) {
   const { h, S, tip, say, blip, runner, extUi, client } = env;
   const st = { sel: '', running: false, userRun: false, jobs: null, jobsError: '', jobsBusy: false, progress: 0, result: null, rows: [], error: '', ac: null, shown: new Set(), slice: { axis: 'z', frac: 0.5 }, setup: null, recent: {} };
   let box = null, bar = null, remEl = null;
-  const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render() });
+  const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render(), repaintRegister: () => paintRegister() });
+  // ───────── the risk register (A6e): the flags of every durability result that matches this design (read from the cache; nothing is run for it)
+  let regBox = null, regBusy = false;
+  const regKeyNow = () => `${docHash(S.project)}|${S.result ? S.result.bodies.map((b) => b.name + (b.volume || 0)).join(',') : ''}|${st.regTick || 0}`;
+  function paintRegister() { if (!regBox) return; regBox.textContent = ''; try { regBox.append(dur.registerBlock(st.regEntries || [], S.project.risk || null)); } catch (e) { regBox.append(h('div', { class: 'errbox warn' }, `The risk register could not be drawn: ${e.message}`)); } }
+  async function refreshRegister(force = false) {
+    if (regBusy) { st.regAgain = true; return; }
+    const k = regKeyNow(); if (!force && st.regKey === k && st.regEntries) return;
+    regBusy = true;
+    try { st.regEntries = S.result ? await runner.flagEntries(S.project, S.result) : []; st.regKey = k; } catch (_) { st.regEntries = []; }
+    regBusy = false; paintRegister(); if (st.regAgain) { st.regAgain = false; refreshRegister(); }
+  }
+  // A run the user started is recorded in the project's per-flag history under the state hash it ran on (typed op, quiet: it joins no undo step of its own and is restored by undo with the document).
+  function recordRun(d, r, h0) {
+    if (!env.recordRisk || !Array.isArray(r.flags) || r.invalid || docHash(S.project) !== h0) return;
+    const fix = dur.fixNote(), after = fix && fix.hash === h0 ? `fix: ${fix.label}` : (env.lastChange ? env.lastChange() : null);
+    try { env.recordRisk([{ op: 'record_risk_revision', revision: { hash: h0, t: Date.now(), after, analysis: { key: `${d.ext}/${d.item.id}`, validity: r.validity }, flags: r.flags } }]); } catch (e) { say(`The risk history could not record this run: ${e.message}`); }
+  }
 
   const list = () => runner.declared(S.project);
   const current = () => { const l = list(); return l.find((d) => `${d.ext}/${d.item.id}` === st.sel) || l[0] || null; };
@@ -128,19 +148,21 @@ export function mountAnalyze(env) {
     const seeded = materialize(); // what nothing was set for becomes visible, editable and marked ASSUMED before the run
     st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
+    const h0 = docHash(S.project);
     try {
       const chain = (d.item.upstream || []).includes(STR_UP) ? [STR_UP] : null; // Fatigue builds on Strength: use its stored result or run it first, with the same setup and defaults
       if (chain && env.ensureBuiltin) await env.ensureBuiltin('structural');
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, withUpstream: chain, onStage: () => { st.up = true; }, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
-      st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); refreshOverlays(); dur.setResult(r);
+      st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
+      refreshOverlays(); dur.setResult(r); recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
       const vd0 = r.invalid ? null : verdictData(r), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
       const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
       const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${asm.length ? ` Assumed: ${asm.join(', ')} (change under Analyze).` : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
     } catch (e) { st.errKey = inputKey(); st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
-    st.running = false; st.userRun = false; st.ac = null; render(); if (needsRemote(d)) refreshJobs();
+    st.running = false; st.userRun = false; st.ac = null; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
@@ -210,7 +232,7 @@ export function mountAnalyze(env) {
     if (f.kind === 'surface') {
       const b = S.result && S.result.bodies.find((x) => x.name === f.body); if (!b) return null;
       const m = b.mesh || b.view;
-      return { kind: 'surface', label: f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: null, note: f.grid ? gridText(f.grid) : null };
+      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null };
     }
     if (f.kind === 'voxel') {
       const n = f.grid.dims['xyz'.indexOf(st.slice.axis)];
@@ -236,8 +258,14 @@ export function mountAnalyze(env) {
     const rows = await runner.rows(S.project, S.result, { run: false });
     const { md, json } = buildReport({ result: st.result, setup: st.setup || resolveSetup(S.project, S.result), project: S.project, analysis: d.item, rows });
     const png = Uint8Array.from(atob(env.snapshot().split(',')[1]), (c) => c.charCodeAt(0));
-    const zip = await writeZip({ 'report.md': md, 'report.json': JSON.stringify(json, null, 1), 'report.png': png });
-    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved (PNG, JSON and markdown in one zip).');
+    const files = { 'report.md': md, 'report.json': JSON.stringify(json, null, 1), 'report.png': png };
+    // the durability register and the test plan ride along when any durability result matches this design (suggestions for a qualified lab, not a certification)
+    try {
+      const entries = await runner.flagEntries(S.project, S.result);
+      if (entries.length) { const reg = buildRegister(entries, S.project.risk || null), ctx = registerContext(S.project, entries); files['risk-register.csv'] = registerToCsv(reg, ctx); files['risk-register.md'] = registerToMarkdown(reg, ctx, { project: S.project.name }); files['test-plan.md'] = buildTestPlan({ project: S.project, entries, reg }).md; }
+    } catch (_) { /* the report is still useful without the register */ }
+    const zip = await writeZip(files);
+    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved as a zip (risk register and test plan included).');
   }
 
   // ───────── sections
@@ -322,6 +350,8 @@ export function mountAnalyze(env) {
     const unsettled = (r.summary.find((x) => x.metric === 'converged') || {}).value === 0, nAt = (s) => unsettled && /^dead_zone_/.test(s.metric); // a snapshot's dead-air share is not a number to quote
     nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': nAt(s) ? 'n/a' : typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, rowLabel((current() || { item: {} }).item.id, s.metric)), h('b', {}, nAt(s) ? 'n/a (not settled)' : fmtValue(s.metric, s.value, s.unit || ''))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
+    const mb = modesBlock(r); if (mb) wrap.append(mb);
+    const sb = shockBlock(r); if (sb) wrap.append(sb);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
     const allW = [...new Set(r.warnings)], asmW = allW.filter((w) => /^ASSUMED: /.test(w));
     for (const w of asmW) nums.append(h('div', { class: 'errbox warn assumed', 'data-warning': '', 'data-assumed': '' }, h('span', { class: 'tag' }, 'ASSUMED'), ' ', w.replace(/^ASSUMED: /, '')));
@@ -340,6 +370,52 @@ export function mountAnalyze(env) {
     }
     wrap.append(h('div', { class: 'chips' }, h('button', { class: 'chip', id: 'an-report', onclick: exportReport }, 'export report')));
     return wrap;
+  }
+
+  // The mode list of Modes and vibration (A6c): frequency, how much of the mass the mode moves along x, y and z, and a picker that draws one mode shape at a time
+  // (the colour is the displacement relative to its own largest value: one scale per field, the number in the legend; the shape is static, not animated).
+  function modesBlock(r) {
+    const ms = r.modes; if (!ms || !ms.length) return null;
+    const wrap = h('div', { class: 'amodes', id: 'modes-pane' });
+    const [ib, it] = tip('Each row is a natural mode: its frequency and mass share along x, y, z. Pick one to draw it; a named part is rattling on its cradle.');
+    wrap.append(h('div', { class: 'sub' }, 'Modes', ib), it);
+    for (const m of ms) {
+      const names = r.fields.filter((f) => m.field && f.name.startsWith(m.field + ':')).map((f) => f.name), on = names.length > 0 && names.every((n) => st.shown.has(n));
+      const mx = Math.max(m.eff_mass.x, m.eff_mass.y, m.eff_mass.z), ax = ['x', 'y', 'z'].find((a) => m.eff_mass[a] === mx);
+      const pick = () => { if (!names.length) return; for (const f of r.fields) if (/^mode_shape_\d+:/.test(f.name)) st.shown.delete(f.name); for (const n of names) st.shown.add(n); refreshOverlays(); render(); blip(700); };
+      wrap.append(h('div', { class: 'row crow' + (on ? ' sel' : ''), role: 'button', tabindex: names.length ? '0' : '-1', 'aria-pressed': String(on), 'aria-label': `Mode ${m.index}, ${m.frequency_hz.toFixed(1)} hertz${names.length ? '' : ', no shape returned'}`, 'data-mode': String(m.index), 'data-freq': String(m.frequency_hz), style: names.length ? '' : 'opacity:.6', onclick: pick, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } },
+        h('span', { class: 'ico' }, on ? '●' : '○'), h('span', { class: 'nm' }, `mode ${m.index} · ${m.frequency_hz < 100 ? m.frequency_hz.toFixed(1) : m.frequency_hz.toFixed(0)} Hz`),
+        h('span', { class: 'tag' }, `${(100 * mx).toFixed(0)} % of mass along ${ax}${m.part ? ` · ${m.part} on its cradle` : ''}`)));
+    }
+    return wrap;
+  }
+
+  // The pulse table and the shock response spectra of Shock (A6d): one row per pulse (peak stress, safety factor, amplification against quasi-static), one curve per pulse with the natural frequencies marked.
+  function shockBlock(r) {
+    const ps = r.pulses || [], cs = (r.series || []).filter((c) => c.scale); if (!ps.length && !cs.length) return null;
+    const wrap = h('div', { class: 'ashock', id: 'shock-pane' });
+    const [ib, it] = tip('Each row is one pulse: peak stress, safety factor, and amplification (1 means it rides rigidly). The curve is the shock response spectrum; ticks are modes.');
+    wrap.append(h('div', { class: 'sub' }, 'Shock pulses', ib), it);
+    for (const p of ps) {
+      wrap.append(h('div', { class: 'row crow', 'data-pulse': p.id, 'data-stress': String(p.stress_mpa), 'data-sf': p.safety_factor == null ? '' : String(p.safety_factor), 'data-daf': String(p.daf) },
+        h('span', { class: 'ico' }, p.placeholder ? '△' : '·'), h('span', { class: 'nm', title: p.source }, p.label),
+        h('span', { class: 'tag' }, `${p.axis} · ${+p.stress_mpa.toPrecision(3)} MPa · ${p.safety_factor == null ? 'no strength' : 'SF ' + +p.safety_factor.toPrecision(3)} · amplification ${+p.daf.toPrecision(3)}${p.placeholder ? ' · placeholder' : ''}`)));
+      for (const q of (p.parts || [])) wrap.append(h('div', { class: 'row crow sub2', 'data-pulse-part': `${p.id}:${q.name}` }, h('span', { class: 'ico' }, '·'), h('span', { class: 'nm' }, q.name), h('span', { class: 'tag' }, `${Math.round(q.accel_g)} g${q.limit_g ? ' of ' + q.limit_g + ' g' : ''}`)));
+    }
+    for (const c of cs) wrap.append(srsChart(c));
+    return wrap;
+  }
+  function srsChart(c) {
+    // log frequency axis (and log response when scale is loglog); the marks are vertical ticks with their mode number
+    const W = 260, H = 84, lg = (v) => Math.log10(Math.max(v, 1e-9)), X = c.xs.map(lg), x0 = X[0], x1 = X[X.length - 1], loglog = c.scale === 'loglog';
+    const Y = c.ys.map((v) => (loglog ? lg(v) : v)), y0 = loglog ? Math.min(...Y) : 0, y1 = Math.max(...Y, y0 + 1e-9);
+    const px = (x) => ((x - x0) / Math.max(x1 - x0, 1e-9)) * W, py = (y) => H - ((y - y0) / Math.max(y1 - y0, 1e-9)) * H;
+    const pts = X.map((x, i) => `${px(x).toFixed(1)},${py(Y[i]).toFixed(1)}`).join(' ');
+    const ticks = (c.marks || []).map((m) => `<line x1="${px(lg(m.x)).toFixed(1)}" x2="${px(lg(m.x)).toFixed(1)}" y1="0" y2="${H}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 2"/><text x="${(px(lg(m.x)) + 2).toFixed(1)}" y="9" font-size="8" fill="currentColor">${m.label}</text>`).join('');
+    const d = h('div', { class: 'rseries', 'data-series': c.name });
+    d.append(h('div', { class: 'hint' }, `${c.name}. Peak ${+Math.max(...c.ys).toPrecision(3)} (${c.y}) between ${+c.xs[0].toPrecision(3)} and ${+c.xs[c.xs.length - 1].toPrecision(3)} Hz; log frequency axis, numbered ticks are the natural modes.`));
+    const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = `<svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" role="img" aria-label="${String(c.name).replace(/"/g, '')}"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${pts}"/>${ticks}</svg>`; d.append(s);
+    return d;
   }
 
   function checksBlock(d) {
@@ -440,7 +516,7 @@ export function mountAnalyze(env) {
     const more = h('details', { class: 'xlog an-more', id: 'an-more' }, h('summary', { title: 'Conditions, loads, materials and limits' }, 'Settings'), ...parts.inner, conditionsSection(), dur.dutySection(), dur.jointsSection(), materialsSection());
     if (st.moreOpen) more.open = true;
     more.addEventListener('toggle', () => { st.moreOpen = more.open; try { localStorage.setItem(moreKey, more.open ? '1' : '0'); } catch (_) {} });
-    box.append(main, more);
+    regBox = h('div', { id: 'risk-register-wrap' }); box.append(main, regBox, more); paintRegister(); refreshRegister();
     const cd = current(); if (cd && needsRemote(cd) && client && runnerUrl() && st.jobs === null && !st.jobsError && !st.jobsBusy) setTimeout(refreshJobs, 0);
   }
 
@@ -449,7 +525,7 @@ export function mountAnalyze(env) {
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
     select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
     // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
-    invalidate() { if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
+    invalidate() { refreshRegister(); if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
     state: st, run, cancel, requestConsent, refreshJobs,
   };
 }

@@ -1,0 +1,205 @@
+{
+  "id": "xyz.mdhv.modal",
+  "name": "Modes and random vibration",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "PolyForm-Noncommercial-1.0.0",
+  "description": "Natural frequencies and mode shapes of the part, with random-vibration response. Flags resonance, loose parts and fatigue input; estimates only.",
+  "main": "main.js",
+  "permissions": [
+    "doc.read",
+    "geometry.read",
+    "storage",
+    "agent.tools",
+    "compute.gpu"
+  ],
+  "contributes": {
+    "analyses": [
+      {
+        "id": "modal",
+        "label": "Modes and vibration",
+        "validity": "estimate",
+        "flags": true,
+        "description": "Add a fixed mount, give PCB parts mass and stiffness, set the duty profile, run. Presets are placeholders.",
+        "fields": [
+          "mode_shape",
+          "vibration_stress_1sigma"
+        ],
+        "settings": [
+          {
+            "key": "quality",
+            "label": "Resolution",
+            "kind": "enum",
+            "opts": [
+              "draft",
+              "normal",
+              "fine"
+            ],
+            "def": "normal",
+            "tip": "Sets voxel size from a solid-voxel budget (as Structural). A thin wall needs several voxels through it."
+          },
+          {
+            "key": "backend",
+            "label": "Compute",
+            "kind": "enum",
+            "opts": [
+              "auto",
+              "gpu",
+              "cpu"
+            ],
+            "def": "auto",
+            "tip": "Auto uses WebGPU when offered and the grid is big enough; CPU is the fallback. Both agree to about 1e-3."
+          },
+          {
+            "key": "modes",
+            "label": "Modes",
+            "kind": "num",
+            "def": 6,
+            "min": 1,
+            "max": 12,
+            "tip": "How many of the lowest modes to find. More modes cost more time and memory."
+          },
+          {
+            "key": "q_factor",
+            "label": "Q (amplification)",
+            "kind": "num",
+            "def": 10,
+            "min": 1,
+            "max": 200,
+            "tip": "The amplification at resonance, 1 / (2 x damping ratio). 10 is an assumption, not a measurement."
+          },
+          {
+            "key": "q_source",
+            "label": "Q source",
+            "kind": "enum",
+            "opts": [
+              "assumed",
+              "measured"
+            ],
+            "def": "assumed",
+            "tip": "Assumed keeps every flag at low confidence; measured lets it rise (still an estimate)."
+          },
+          {
+            "key": "vib_axis",
+            "label": "Vibration axis",
+            "kind": "enum",
+            "opts": [
+              "worst",
+              "x",
+              "y",
+              "z"
+            ],
+            "def": "worst",
+            "tip": "The axis the base vibration acts along. Worst takes the highest peak stress; fatigue blocks use it."
+          },
+          {
+            "key": "psd_share_limit",
+            "label": "Energy share limit",
+            "kind": "num",
+            "def": 0.05,
+            "min": 0.001,
+            "max": 1,
+            "tip": "A mode is flagged when its half-power band holds more than this energy share. A placeholder."
+          },
+          {
+            "key": "band",
+            "label": "Excitation band",
+            "kind": "num",
+            "def": 0.15,
+            "min": 0.01,
+            "max": 0.9,
+            "tip": "A mode within this fraction of a stated excitation frequency is flagged (plus or minus 15 %)."
+          },
+          {
+            "key": "supports",
+            "label": "Supports",
+            "kind": "enum",
+            "opts": [
+              "clamped",
+              "free"
+            ],
+            "def": "clamped",
+            "tip": "Clamped holds the design at its mounts. Free ignores them; the first six modes are then rigid-body."
+          }
+        ]
+      }
+    ],
+    "agentTools": [
+      {
+        "id": "set-modal",
+        "label": "Modes and vibration settings",
+        "description": "Set the Modes and vibration settings in the project: quality (draft|normal|fine), backend (auto|gpu|cpu), modes (1 to 12), q_factor, q_source (assumed|measured), vib_axis (worst|x|y|z), psd_share_limit, band, supports (clamped|free), voxelizer, h_mm, smooth_voxels. Only keys given change. Does not run it.",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "quality": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "normal",
+                "fine"
+              ]
+            },
+            "backend": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "gpu",
+                "cpu"
+              ]
+            },
+            "modes": {
+              "type": "number"
+            },
+            "q_factor": {
+              "type": "number"
+            },
+            "q_source": {
+              "type": "string",
+              "enum": [
+                "assumed",
+                "measured"
+              ]
+            },
+            "vib_axis": {
+              "type": "string",
+              "enum": [
+                "worst",
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "psd_share_limit": {
+              "type": "number"
+            },
+            "band": {
+              "type": "number"
+            },
+            "supports": {
+              "type": "string",
+              "enum": [
+                "clamped",
+                "free"
+              ]
+            },
+            "voxelizer": {
+              "type": "string",
+              "enum": [
+                "conservative",
+                "centre"
+              ]
+            },
+            "h_mm": {
+              "type": "number"
+            },
+            "smooth_voxels": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

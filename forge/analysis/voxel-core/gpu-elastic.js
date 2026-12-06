@@ -164,7 +164,7 @@ export async function gpuElasticBackend() {
         const B = {
           params: buf(16, EU.UNIFORM | EU.COPY_DST), nodeElem: buf(32 * nn, EU.STORAGE | EU.COPY_DST), elemNodes: buf(32 * ne, EU.STORAGE | EU.COPY_DST), elemProp: buf(8 * ne, EU.STORAGE | EU.COPY_DST),
           Ke: buf(4 * 576 * Ks.length, EU.STORAGE | EU.COPY_DST), inv: buf(4 * n, EU.STORAGE | EU.COPY_DST),
-          x: buf(4 * n, EU.STORAGE | EU.COPY_DST | EU.COPY_SRC), r: buf(4 * n, EU.STORAGE), z: buf(4 * n, EU.STORAGE), p: buf(4 * n, EU.STORAGE), q: buf(4 * n, EU.STORAGE), b: buf(4 * n, EU.STORAGE | EU.COPY_DST),
+          x: buf(4 * n, EU.STORAGE | EU.COPY_DST | EU.COPY_SRC), r: buf(4 * n, EU.STORAGE), z: buf(4 * n, EU.STORAGE), p: buf(4 * n, EU.STORAGE), q: buf(4 * n, EU.STORAGE | EU.COPY_SRC), b: buf(4 * n, EU.STORAGE | EU.COPY_DST),
           part: buf(8 * wgs, EU.STORAGE), sc: buf(32, EU.STORAGE | EU.COPY_SRC | EU.COPY_DST), readX: buf(4 * n, EU.COPY_DST | EU.MAP_READ), readS: buf(32, EU.COPY_DST | EU.MAP_READ),
         };
         const order = [B.params, B.nodeElem, B.elemNodes, B.elemProp, B.Ke, B.inv, B.x, B.r, B.z, B.p, B.q, B.b, B.part, B.sc];
@@ -206,6 +206,13 @@ export async function gpuElasticBackend() {
             enc = device.createCommandEncoder(); enc.copyBufferToBuffer(B.x, 0, B.readX, 0, 4 * n); device.queue.submit([enc.finish()]);
             await B.readX.mapAsync(1); const x = Float64Array.from(new Float32Array(B.readX.getMappedRange().slice(0, 4 * n))); B.readX.unmap();
             return { x, iters: it, rel, converged: rel <= Math.max(tol, 1e-4) };
+          },
+          /** y = P K P x on the device (A6c: the modal solver applies the operator many times; one dispatch and one readback per call). Single precision. */
+          async apply(x) {
+            if (lost) throw new Error('the GPU device was lost');
+            device.queue.writeBuffer(B.x, 0, Float32Array.from(x));
+            const enc = device.createCommandEncoder(); encode(enc, ['matvec_x']); enc.copyBufferToBuffer(B.q, 0, B.readX, 0, 4 * n); device.queue.submit([enc.finish()]);
+            await B.readX.mapAsync(1); const y = Float64Array.from(new Float32Array(B.readX.getMappedRange().slice(0, 4 * n))); B.readX.unmap(); return y;
           },
           destroy() { for (const k of Object.keys(B)) B[k].destroy(); },
         };

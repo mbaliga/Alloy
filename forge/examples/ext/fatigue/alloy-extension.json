@@ -20,9 +20,11 @@
         "upstreamFields": true,
         "upstream": [
           "xyz.mdhv.structural/structural",
-          "xyz.mdhv.thermal-3d/thermal-3d"
+          "xyz.mdhv.thermal-3d/thermal-3d",
+          "xyz.mdhv.modal/modal",
+          "xyz.mdhv.shock/shock"
         ],
-        "description": "Run Strength first (recoil preset; Heat 3D for local temperature), then this. Without a Strength result only thermal cycling runs, and a flag says so.",
+        "description": "Run Strength first (recoil preset; Heat 3D for temperature), set duty and materials, then run. Run Modes and Shock first to add vibration and amplification.",
         "fields": [
           "fatigue_life_years"
         ],

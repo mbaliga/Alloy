@@ -24,7 +24,7 @@ export function renderPcbSection(box, host) {
   for (const [id, a] of Object.entries(P.assets || {})) if (a && a.kind === 'assembly') renderAssembly(box, host, id, a); // the parts of an imported assembly come first
   if (comps.length || (P.pcb && P.pcb.keep && P.pcb.keep.length)) {
     const PT = pcbPartsTitle(comps.length);
-    const [mb, mt] = host.tip ? host.tip('Mass (g) is the part weight. Strength loads it onto its bearing faces; stiffness class is optional.') : [];
+    const [mb, mt] = host.tip ? host.tip('Mass (g) loads the part onto its bearing faces. Stiffness class and shock limit (g) are optional: Modes and Shock use them.') : [];
     box.append(h('div', { class: 'sub' }, PT.title, mb, h('span', { class: 'tag', style: 'margin-left:auto', title: PT.tip }, PT.count)));
     if (mt) box.append(mt);
     const setPart = (name, patch) => {
@@ -43,7 +43,11 @@ export function renderPcbSection(box, host) {
           onchange: (e) => { const v = e.target.value.trim(); if (v === '') setPart(c.name, { mass_g: null }); else { const x = parseFloat(v); if (Number.isFinite(x)) setPart(c.name, { mass_g: x }); else host.renderPanes && host.renderPanes(); } } }),
         h('span', { class: 'tag' }, 'g'),
         h('select', { 'aria-label': `Stiffness class of ${c.name}`, style: 'min-height:36px', disabled: !!c.locked, onchange: (e) => setPart(c.name, { stiffness: e.target.value || null }) },
-          [['', 'stiffness: not set'], ...COMPONENT_STIFFNESS.map((k) => [k, k])].map(([v, t]) => h('option', { value: v, selected: (c.stiffness || '') === v }, t)))));
+          [['', 'stiffness: not set'], ...COMPONENT_STIFFNESS.map((k) => [k, k])].map(([v, t]) => h('option', { value: v, selected: (c.stiffness || '') === v }, t))),
+        h('span', { class: 'tag', title: 'Rated shock in g (datasheet)' }, 'shock limit'),
+        h('input', { type: 'number', step: 'any', min: '0', value: c.shock_limit_g == null ? '' : c.shock_limit_g, placeholder: 'g', 'aria-label': `Shock limit of ${c.name} in g`, style: 'width:72px;min-width:72px;flex:0 0 72px;min-height:36px', disabled: !!c.locked,
+          onchange: (e) => { const v = e.target.value.trim(); if (v === '') setPart(c.name, { shock_limit_g: null }); else { const x = parseFloat(v); if (Number.isFinite(x)) setPart(c.name, { shock_limit_g: x }); else host.renderPanes && host.renderPanes(); } } }),
+        h('span', { class: 'tag' }, 'g')));
     });
     for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag ref', title: tagLabel('keep').tip }, tagLabel('keep').text)));
   }
