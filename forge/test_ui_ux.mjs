@@ -217,7 +217,8 @@ for (const [name, vp, touch] of R2) {
   await page.waitForFunction(() => !window.__af.buildGate.isBuilding(), null, { timeout: 150000 });
   // (1) Heat: the card keeps Undo, offers honest next steps, and carries no note of an earlier reply
   await click('#reply .nextstrip [data-an=thermal]');
-  await page.waitForFunction(() => window.__af.analyze.state.result, null, { timeout: 150000 }); await page.waitForTimeout(500);
+  await page.waitForFunction(() => window.__af.analyze.state.result, null, { timeout: 150000 });
+  await page.waitForFunction(() => /: done/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 }); await page.waitForTimeout(500); // the analysis result is set a moment before its reply replaces the design reply: read the Heat reply, not the design one still showing
   const card = await page.evaluate(() => { const b = document.querySelector('#reply'); return { chips: [...b.querySelectorAll('.nextstrip .chip')].map((c) => c.textContent.replace(/ · waiting.*/, '')), undo: !!b.querySelector('.lnk'), notes: [...b.querySelectorAll('[data-note]')].map((n) => n.textContent), text: b.textContent }; });
   assert.ok(card.undo, T + ': the heat reply still has Undo');
   assert.ok(card.chips.includes('Make smaller') && card.chips.includes('Point'), T + ': next steps after heat: ' + card.chips);

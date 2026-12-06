@@ -95,9 +95,16 @@ assert.ok(proj.diff.r - proj.diff.l >= (B.r - B.l) - 2 * tol && proj.diff.b - pr
 await page.tap('#pt-design'); await page.waitForSelector('#left.show');
 await page.evaluate(() => document.querySelector('[data-act=keep-apply]').scrollIntoView({ block: 'center' }));
 await page.tap('[data-act=keep-apply]');
+// the moment it is kept the draft's controls are gone (not ~1.5 s later, while the reply already says kept)
+assert.deepEqual(await page.evaluate(() => ({ sliders: document.querySelectorAll('[data-keep-slider]').length, apply: document.querySelectorAll('[data-act=keep-apply]').length, cancel: document.querySelectorAll('[data-act=keep-cancel]').length })), { sliders: 0, apply: 0, cancel: 0 }, 'sliders, Keep it and cancel are hidden as soon as it is kept');
 await page.waitForFunction(() => window.__af.S.project.features.some((f) => f.type === 'keep_from'), null, { timeout: 10000 });
 await page.waitForFunction((h) => { const b = window.__af.S.result && window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return b && [0, 1, 2].every((q) => b.bbox.min[q] <= h[2 * q] + 0.05 && b.bbox.max[q] >= h[2 * q + 1] - 0.05); }, hk, { timeout: 150000 });
 assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), true, 'the sheet does not close after Keep it');
+// DETAILS with the Layers sheet open: the card grows upward, and what it says is what a tap at its text reaches (the sheet does not cover it)
+await page.waitForFunction(() => /Kept the region/.test(document.querySelector('#reply').textContent) && document.querySelector('#reply .rc-det'), null, { timeout: 20000 });
+await page.tap('#reply .rc-det'); await page.waitForTimeout(500);
+{ const m = await page.evaluate(() => { const r = document.querySelector('#reply'), t = r.querySelector('.rc-rest') || r.querySelector('.rc-body'), b = t.getBoundingClientRect(), hit = document.elementFromPoint(b.left + Math.min(40, b.width / 2), b.top + b.height / 2); const L = document.querySelector('#left').getBoundingClientRect(); return { sheet: r.dataset.sheet, hit: !!hit && r.contains(hit), body: [b.top, b.bottom], left: [L.top, L.bottom], sheetOpen: document.querySelector('#left').classList.contains('show') }; });
+  assert.equal(m.sheet, '1', 'DETAILS opens the card'); assert.ok(m.sheetOpen, 'the Layers sheet is open'); assert.ok(m.hit, 'the DETAILS text is what a tap reaches, above the open Layers sheet: ' + JSON.stringify(m)); }
 assert.deepEqual(errors, [], 'no page errors: ' + errors.join('; '));
 await browser.close(); srv.close();
 console.log('ok test_ui_keep_phone: the sheet closes at the press; Model closes it with Keep mode on; the box sits on the hook (projected and painted); Keep it works');

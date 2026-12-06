@@ -253,6 +253,25 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   }
   await ctx.close();
 }
+{ // ───────── phone, the verifier's exact gesture: a REAL touch drag (CDP touch events, like a finger) of the Analysis / Loops tab off the bar, at three phone sizes, then the mouse and popOut() routes;
+  // the sheet must end above #bottom and the prompt, send and dock-more must be what a tap hits, now and 2.5 s later
+  for (const vp of [{ width: 390, height: 844 }, { width: 360, height: 740 }, { width: 320, height: 568 }]) {
+    const { ctx, page } = await open(vp, true); const cdp = await ctx.newCDPSession(page);
+    const hits = (P) => page.evaluate(() => { const row = document.querySelector('#bottom').getBoundingClientRect(); const o = []; for (const q of ['#dock-more', '#ask', '#send']) { const e = document.querySelector(q), r = e.getBoundingClientRect(); if (!r.width) continue; const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); o.push([q, !!t && (t === e || e.contains(t))]); } const w = [...document.querySelectorAll('.pw')].find((x) => !x.hidden); return { o, wb: w ? w.getBoundingClientRect().bottom : null, rowTop: row.top }; });
+    const ok = async (P) => { for (const wait of [0, 2500]) { if (wait) await page.waitForTimeout(wait); const h = await hits(P); assert.ok(h.wb != null && h.wb <= h.rowTop + 0.5, P + ': sheet ends above #bottom ' + JSON.stringify(h)); assert.deepEqual(h.o.filter((x) => !x[1]), [], P + ': prompt, send and dock reachable ' + JSON.stringify(h)); } };
+    const pin = () => page.evaluate(() => { for (const q of window.__af.popout.out()) window.__af.popout.popIn(q); });
+    for (const p of ['analysis', 'loops']) {
+      const P = vp.width + '/' + p, b = await box(page, '#' + TAB[p]), x0 = b.x + b.w / 2, y0 = b.y + b.h / 2, x1 = vp.width / 2, y1 = Math.round(vp.height * 0.4);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
+      for (let i = 1; i <= 14; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / 14, y: y0 + (y1 - y0) * i / 14, id: 1 }] }); await page.waitForTimeout(16); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForSelector('#pw-' + p + ':not([hidden])'); await ok(P + ' real touch drag'); await pin();
+      await dragOut(page, p, { x: x1, y: y1 }); await page.waitForSelector('#pw-' + p + ':not([hidden])'); await ok(P + ' mouse drag'); await pin();
+      await page.evaluate((p) => window.__af.popout.popOut(p), p); await ok(P + ' popOut()'); await pin();
+      await page.focus('#' + TAB[p]); await page.keyboard.press('Shift+Enter'); await page.waitForSelector('#pw-' + p + ':not([hidden])'); await ok(P + ' keyboard'); await pin();
+    }
+    await ctx.close();
+  }
+}
 await browser.close(); srv.close();
 assert.deepEqual(nets, [], 'no requests leave the origin'); assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 console.log('test_ui_popout: ok');
