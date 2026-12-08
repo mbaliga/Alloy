@@ -329,12 +329,13 @@ test('geometry: vents added at a point on each face cut that face (rotation and 
   const P = mk(), a = await shellVol(P), box = { min: [-34.15, -3.65, -17.85], max: [34.15, 12.75, 17.85] }, c = [-4.6, 4.55, 0];
   const spots = { '+z': [-4.6, 4.55, 17.85], '-z': [-4.6, 4.55, -17.85], '+y': [-4.6, 12.75, 0], '-y': [-4.6, -3.65, 0], '+x': [34.15, 4.55, 0], '-x': [-34.15, 4.55, 0] };
   const nrm = { '+z': [0, 0, 1], '-z': [0, 0, -1], '+y': [0, 1, 0], '-y': [0, -1, 0], '+x': [1, 0, 0], '-x': [-1, 0, 0] };
+  // +x is the rear face, where the cap sits in its own pocket (the shell no longer has a floor block there), so a vent set on the shell cuts less there: 10 mm3, not 30
   for (const face of Object.keys(spots)) {
     const f = { kind: 'point', body: 'Shell', point: spots[face], normal: nrm[face], face };
     const r = planFocus('add vents here', f, P, { bodies: [{ name: 'Shell', bbox: box }] });
     assert.equal(r.ops.length, 1, face + ': ' + r.say);
     const b = await shellVol(apply(P, r.ops).project);
-    assert.ok(b.ok, face + ' built'); assert.ok(a.v - b.v > 30, `${face}: the vents cut the shell, ${a.v.toFixed(1)} -> ${b.v.toFixed(1)}`);
+    assert.ok(b.ok, face + ' built'); assert.ok(a.v - b.v > (face === '+x' ? 10 : 30), `${face}: the vents cut the shell, ${a.v.toFixed(1)} -> ${b.v.toFixed(1)}`);
   }
 });
 test('geometry: a hole, a boss, a thicker patch and a rib all build, and a boss adds material while a hole removes it', async () => {

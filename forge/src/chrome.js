@@ -1,5 +1,6 @@
 // Interface chrome: icons, tooltips with shortcuts, the tool dock (views split button with cube, projection, section),
 // popovers, the kernel chip, the import sheet, the shortcut sheet and the prompt box. Behaviour that edits the project stays in main.js.
+import { secLink } from './section-link.js';
 import { bloomOn } from './loop-activity.js';
 import { iconSvg } from './icons.js';
 import { keymap, keyLabel, tipText } from './shortcuts.js';
@@ -99,11 +100,20 @@ export function mountChrome(env) {
   const secBtn = $('#sec-btn'), secCtl = $('#secctl'), secPos = $('#sec-pos'), secVal = $('#sec-val');
   const applySec = (reset) => {
     secBtn.checked = S.sec.on; secCtl.hidden = !S.sec.on;
-    if (!S.sec.on) { view.setSection(null); return; }
+    if (!S.sec.on) { view.setSection(null); secLink.current = null; secLink.notify(null); return; }
     const bb = view.getBounds(), i = 'xyz'.indexOf(S.sec.axis);
     if (reset) { secPos.min = Math.floor(bb.min[i]); secPos.max = Math.ceil(bb.max[i]); secPos.value = (+secPos.min + +secPos.max) / 2; }
     secVal.textContent = `${S.sec.axis.toUpperCase()} ${(+secPos.value).toFixed(1)}`;
     view.setSection(S.sec.axis, +secPos.value);
+    secLink.current = { axis: S.sec.axis, at: +secPos.value }; secLink.notify(secLink.current); // a Heat 3D slice follows the plane
+  };
+  // the other way: a slice (analysis/ui.js) puts the section plane where its colours are drawn, so the two are one plane
+  secLink.set = (axis, at) => {
+    const bb = view.getBounds(), i = 'xyz'.indexOf(axis), lo = Math.floor(Math.min(bb.min[i], at)), hi = Math.ceil(Math.max(bb.max[i], at));
+    S.sec.on = true; S.sec.axis = axis;
+    secCtl.querySelectorAll('[data-axis]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.axis === axis)));
+    secPos.min = lo; secPos.max = hi; secPos.value = at;
+    applySec(false);
   };
   secBtn.addEventListener('click', () => { S.sec.on = secBtn.checked; applySec(true); blip(560); });
   secCtl.querySelectorAll('[data-axis]').forEach((b) => b.onclick = () => { S.sec.axis = b.dataset.axis; secCtl.querySelectorAll('[data-axis]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); applySec(true); blip(560); });

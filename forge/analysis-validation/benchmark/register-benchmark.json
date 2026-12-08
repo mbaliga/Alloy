@@ -63,7 +63,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Cap",
-     "margin": 0.13874
+     "margin": 0.142845
     },
     {
      "id": "joint:CAP1:engage",
@@ -135,7 +135,7 @@
      "severity": "medium",
      "confidence": "low",
      "body": "Cap",
-     "margin": 1.10221
+     "margin": 1.13482
     },
     {
      "id": "joint:CAP1:pullout",
@@ -151,7 +151,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Cap",
-     "margin": 0.13874
+     "margin": 0.142845
     },
     {
      "id": "joint:CAP2:assembly",
@@ -183,7 +183,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Cap",
-     "margin": 0.13874
+     "margin": 0.142845
     },
     {
      "id": "joint:CAP2:engage",
@@ -255,7 +255,7 @@
      "severity": "medium",
      "confidence": "low",
      "body": "Cap",
-     "margin": 1.10221
+     "margin": 1.13482
     },
     {
      "id": "joint:CAP2:pullout",
@@ -271,7 +271,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Cap",
-     "margin": 0.13874
+     "margin": 0.142845
     },
     {
      "id": "joint:CLAMP1:assembly",
@@ -303,7 +303,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Shell",
-     "margin": 0.362205
+     "margin": 0.372921
     },
     {
      "id": "joint:CLAMP1:engage",
@@ -367,7 +367,7 @@
      "severity": "medium",
      "confidence": "low",
      "body": "Shell",
-     "margin": 2.39215
+     "margin": 2.46292
     },
     {
      "id": "joint:CLAMP1:slip",
@@ -375,7 +375,7 @@
      "severity": "high",
      "confidence": "low",
      "body": "Shell",
-     "margin": 0.362205
+     "margin": 0.372921
     }
    ]
   },
@@ -396,7 +396,7 @@
      "severity": "medium",
      "confidence": "low",
      "body": "Shell",
-     "margin": 1.209
+     "margin": 1.208
     }
    ]
   },
@@ -433,7 +433,7 @@
      "severity": "low",
      "confidence": "low",
      "body": "",
-     "margin": 4.944
+     "margin": 4.943
     },
     {
      "id": "shock:accel:drop:pcb",
@@ -441,7 +441,7 @@
      "severity": "medium",
      "confidence": "low",
      "body": "Shell",
-     "margin": 2.465
+     "margin": 2.466
     },
     {
      "id": "shock:accel:recoil:battery",
@@ -473,7 +473,7 @@
      "severity": "low",
      "confidence": "low",
      "body": "Shell",
-     "margin": 6.487
+     "margin": 6.509
     }
    ]
   },

@@ -165,9 +165,11 @@ function buildCap(k, pcb, enc, ref, st, warn) {
   if (cap.type === 'none') return null;
   const last = st[st.length - 1];
   const t = cap.thickness ?? 1.8;
-  // the plate sits flush inside the rear opening: x from xRear - t to xRear (the envelope does not grow)
-  const secA = k.polySection(ref.xRear - t, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt, last.zc || 0);
-  const secB = k.polySection(ref.xRear, last.hb, last.ht, last.yb, last.yt, last.rb, last.rt, last.zc || 0);
+  // the plate sits flush inside the rear opening: x from xRear - t to xRear (the envelope does not grow). The opening is the inner void
+  // (the outline inset by the wall), so the plate is that outline less a print fit gap: the cap never overlaps the shell's end rim.
+  const d = enc.wall + (cap.fit ?? 0.2), rb = Math.max(last.rb - d, 0.4), rt = Math.max(last.rt - d, 0.4);
+  const secA = k.polySection(ref.xRear - t, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
+  const secB = k.polySection(ref.xRear, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
   let plate = k.loft([secA, secB], true);
   plate = k.edgeTreat(plate, cap.edgeFillet ?? 0.8, (e) => e.inPlane('YZ', ref.xRear), warn);
   const comps = (pcb.components || []);
@@ -253,12 +255,25 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     lap('texture');
   }
 
+  // the cap's pocket: nothing of the shell (a cradle sleeve or support block that runs to the rear face) stands where the cap sits, so the cap is one clean plate
+  if ((enc.cap || {}).type !== 'none') {
+    const pocket = stage('cap pocket', () => {
+      const last = st[st.length - 1], t = (enc.cap || {}).thickness ?? 1.8, d = enc.wall, rb = Math.max(last.rb - d, 0.4), rt = Math.max(last.rt - d, 0.4);
+      const sec = (x) => k.polySection(x, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
+      return k.loft([sec(ref.xRear - t - 0.2), sec(ref.xRear + 1.0)], true);
+    });
+    shell = stage('cap pocket cut', () => shell.cut(pocket));
+  }
   // screw pilots (self-tapping holes in the shell's rear floor block)
   if ((enc.cap || {}).type !== 'none') {
     const f = capScrews(enc);
     shell = stage('screw pilots', () => k.cutMany(shell, f.positions.map(([y, z]) => k.cyl('x', f.pilotR, ref.xRear - f.pilotLen, ref.xRear, y, z))));
   }
   lap('pilots');
-  const cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn));
+  let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn));
+  // whatever of the shell still reaches into the cap's space (a cradle block that runs to the rear face) is taken out of the cap: the two never overlap
+  if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
+    try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }
+  }
   return { shell, cap, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings };
 }

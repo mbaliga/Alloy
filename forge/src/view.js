@@ -135,9 +135,9 @@ export function createView(el, cb) {
       const sel = m.selBody === b.name;
       const mat = new THREE.MeshStandardMaterial({ color: fits ? b.color : theme.grey, roughness: 0.82, metalness: 0, clippingPlanes: clipArr(), emissive: sel ? 0x0c2a20 : 0x000000 });
       const mesh = new THREE.Mesh(g, mat); mesh.userData = { body: b.name };
-      const back = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff9d57, side: THREE.BackSide, clippingPlanes: clipArr() }));
+      const back = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff9d57, side: THREE.BackSide, clippingPlanes: clipArr() })); back.userData.body = b.name;
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 32), new THREE.LineBasicMaterial({ color: sel ? 0x8ff0c4 : theme.edge, transparent: true, opacity: sel ? 0.95 : 0.4, clippingPlanes: clipArr() }));
-      edges.userData.edge = true; edges.visible = edgesOn || sel;
+      edges.userData.edge = true; edges.userData.body = b.name; edges.visible = edgesOn || sel;
       modelGroup.add(mesh, back, edges); pickables.push(mesh);
       box.union(new THREE.Box3(new THREE.Vector3(...b.bbox.min), new THREE.Vector3(...b.bbox.max)));
     }
@@ -150,7 +150,24 @@ export function createView(el, cb) {
     for (const a of asms.values()) if (a.obj.visible) box.union(a.wbox);
     if (!box.isEmpty()) bounds = box;
     placeGrid();
+    applyBodyPreview();
   }
+  // A body that was just moved or turned shows at its new place at once, while the exact build (which can take seconds on the B-rep kernel) is still running.
+  // Purely a display: the meshes are shifted by a matrix; the real geometry replaces them when the build lands (clearBodyPreview).
+  const bodyPrev = new Map(); // body name -> { dpos:[x,y,z], rot:[rx,ry,rz] degrees ZYX, centre:[x,y,z] }
+  function applyBodyPreview() {
+    for (const o of modelGroup.children) {
+      const n = o.userData && o.userData.body; if (!n) continue;
+      const p = bodyPrev.get(n);
+      if (!p) { if (!o.matrixAutoUpdate) { o.matrixAutoUpdate = true; o.matrix.identity(); o.updateMatrix(); } continue; }
+      const c = new THREE.Vector3(...(p.centre || [0, 0, 0])), d = new THREE.Vector3(...(p.dpos || [0, 0, 0]));
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.rot || [0, 0, 0]).map((v) => v / D), 'ZYX'));
+      const m = new THREE.Matrix4().makeTranslation(c.x + d.x, c.y + d.y, c.z + d.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+      o.matrixAutoUpdate = false; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
+    }
+  }
+  function setBodyPreview(name, p) { if (p) bodyPrev.set(name, p); else bodyPrev.delete(name); applyBodyPreview(); }
+  function clearBodyPreview() { if (bodyPrev.size) { bodyPrev.clear(); applyBodyPreview(); } }
   function placeGrid() {
     // grid follows the model
     const c = bounds.getCenter(new THREE.Vector3()), s = bounds.getSize(new THREE.Vector3());
@@ -660,5 +677,5 @@ export function createView(el, cb) {
   }
 
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, setBodyPreview, clearBodyPreview, bodyPreviewCount: () => bodyPrev.size, bodyShift: (name) => { const o = modelGroup.children.find((c) => c.userData && c.userData.body === name && c.isMesh); return o && !o.matrixAutoUpdate ? o.matrix.elements.slice(12, 15) : null; }, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
 }

@@ -118,10 +118,16 @@ async function golden(label, phone) {
   assert.equal(await drag(page, [5, 0, 0], [0, 0, 0]), 'translate');
   assert.equal(await page.evaluate(() => window.__af.buildGate.isBuilding()), true, 'the build of the first drag is running');
   assert.equal(await page.evaluate(() => !!window.__gzLast && window.__af.S.project.features.filter((f) => f.type === 'transform' && f.body === 'Shell').length), 1);
+  // the body shows at its new place at once, while the exact build is still running (not only when it lands)
+  const sh1 = await page.evaluate(() => window.__af.view.bodyShift('Shell'));
+  assert.ok(sh1 && Math.abs(sh1[0] - 5) < 0.01 && Math.abs(sh1[1]) < 0.01, 'the Shell is drawn 5 mm along x straight after the drag: ' + JSON.stringify(sh1));
   await drag(page, [3, 0, 0], [0, 0, 0]);
+  const sh2 = await page.evaluate(() => window.__af.view.bodyShift('Shell'));
+  assert.ok(sh2 && Math.abs(sh2[0] - 8) < 0.01, 'a second drag before the build lands shows the total, 8 mm: ' + JSON.stringify(sh2));
   const tf = await page.evaluate(() => window.__af.S.project.features.filter((f) => f.type === 'transform' && f.body === 'Shell').map((f) => f.offset));
   assert.deepEqual(tf, [['8', '0', '0']], 'the second drag added to the first instead of being lost or double counted');
   await idle(page);
+  assert.equal(await page.evaluate(() => window.__af.view.bodyPreviewCount()), 0, 'the stand-in shift is dropped once the real build has landed');
   const b1 = await bodyBox(page, 'Shell'); assert.ok(Math.abs(b1.min[0] - b0.min[0] - 8) < 0.05, 'the Shell moved 8 mm: ' + (b1.min[0] - b0.min[0]));
   await undo(page); await undo(page); await idle(page);
   assert.equal(await page.evaluate(() => window.__af.S.project.features.length), n0, 'undo restores');

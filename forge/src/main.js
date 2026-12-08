@@ -167,6 +167,7 @@ function renderKState() {
 }
 function applyResult(res) {
   predicted = null; // the build has landed: gizmos read the real geometry again
+  view.clearBodyPreview(); // the shifted look of a just-moved body gives way to the real geometry
   if (S.result) S.result.dispose();
   S.result = res; if (analyzeUi) analyzeUi.invalidate();
   syncAssemblies(false); if (askFocus) askFocus.validate();
@@ -712,10 +713,14 @@ function updateGizmo() {
   gzHint(r);
 }
 const snapOpts = () => (S.snap ? { t: 0.5, r: 15 } : null);
-const gizmoCbs = (apply, after) => ({
-  change: (v) => preview(apply(v, clone(S.project))),
-  end: (v) => { clearTimeout(previewT); commit(apply(v, clone(S.project))); blip(820); if (after) after(v); updateGizmo(); }, // the gizmo is re-based on what was just written, so a second drag before the build lands adds to the first
+// `live(v)` shows a moved or turned body at its new place at once. It is only used where the exact build is slow (B-rep or extension features): on the mesh
+// kernel the drag preview already rebuilds live.
+const slowBuild = (p) => usesOcct(p) || hasExtFeatures(p);
+const gizmoCbs = (apply, after, live) => ({
+  change: (v) => { const p = apply(v, clone(S.project)); preview(p); if (live && slowBuild(p)) live(v); },
+  end: (v) => { clearTimeout(previewT); const p = apply(v, clone(S.project)); commit(p); if (live && slowBuild(p)) live(v); blip(820); if (after) after(v); updateGizmo(); }, // the gizmo is re-based on what was just written, so a second drag before the build lands adds to the first
 });
+const sub3 = (a, b) => a.map((x, i) => r3(x - b[i]));
 const bboxCentre = (bb) => bb.max.map((v, i) => r3((v + bb.min[i]) / 2));
 const findBody = (name) => [...(S.result?.bodies || []), ...(S.result?.refs || [])].find((b) => b.name === name);
 function featureGizmo(f) {
@@ -738,16 +743,16 @@ function transformGizmo(f) {
   const pc = predicted && predicted.key === f.id ? predicted.c : null;
   if (f.mode === 'move') {
     let off0; try { off0 = f.offset.map(sc.ev); } catch (_) { return { why: 'The offset is an expression that cannot be read' }; }
-    const c0 = pc || bboxCentre(b.bbox);
+    const base = bboxCentre(b.bbox), c0 = pc || base;
     view.attachGizmo(c0, [0, 0, 0], 'translate', snapOpts(), gizmoCbs((v, p) => {
       p.features.find((x) => x.id === f.id).offset = f.offset.map((e, i) => writeDelta(e, off0[i], off0[i] + v.pos[i] - c0[i])); return p;
-    }, (v) => { predicted = { key: f.id, c: v.pos.slice() }; }));
+    }, (v) => { predicted = { key: f.id, c: v.pos.slice() }; }, (v) => view.setBodyPreview(f.body, { dpos: sub3(v.pos, base) })));
     return null;
   }
   let ctr, ang0; try { ctr = f.center.map(sc.ev); ang0 = f.angles.map(sc.ev); } catch (_) { return { why: 'The centre or angles are expressions that cannot be read' }; }
   view.attachGizmo(ctr, ang0, 'rotate', snapOpts(), gizmoCbs((v, p) => {
     p.features.find((x) => x.id === f.id).angles = f.angles.map((e, i) => writeDelta(e, ang0[i], v.rot[i])); return p;
-  }));
+  }, null, (v) => view.setBodyPreview(f.body, { rot: sub3(v.rot, ang0), centre: ctr })));
   return null;
 }
 const noBody = (name) => ({ why: buildGate.isBuilding() ? 'Building…' : `${name || 'This'} has no solid yet: nothing to ${gzVerb()}` });
@@ -760,7 +765,7 @@ function bodyGizmo(name, note) {
   if (bodyLocked(S.project, name)) return { why: `Locked: unlock to ${gzVerb()}`, act: { label: 'Unlock', run: () => setBodyMeta(name, { locked: false }) } };
   if (S.project.bodies?.[name]?.hidden) return { why: `Hidden: show it to ${gzVerb()}`, act: { label: 'Show', run: () => setBodyMeta(name, { hidden: false }) } };
   const mode = S.gizmo === 'rotate' ? 'rotate' : 'translate';
-  const c0 = predicted && predicted.key === 'body:' + name ? predicted.c : bboxCentre(b.bbox);
+  const base = bboxCentre(b.bbox), c0 = predicted && predicted.key === 'body:' + name ? predicted.c : base;
   const sc = makeScope(S.project.params);
   const newId = defaultFeature('box').id;
   view.attachGizmo(c0, [0, 0, 0], mode, snapOpts(), gizmoCbs((v, p) => {
@@ -780,7 +785,8 @@ function bodyGizmo(name, note) {
       p.features.push(defaultFeature('transform', { id: newId, name: 'Rotate ' + name, body: name, mode: 'rotate', center: c0.map(String), angles: v.rot.map((x) => String(r3(x))) }));
     }
     return p;
-  }, (v) => { predicted = { key: 'body:' + name, c: mode === 'translate' ? v.pos.map(r3) : c0 }; }));
+  }, (v) => { predicted = { key: 'body:' + name, c: mode === 'translate' ? v.pos.map(r3) : c0 }; },
+  (v) => view.setBodyPreview(name, mode === 'translate' ? { dpos: sub3(v.pos, base) } : { rot: v.rot.map(r3), centre: c0 })));
   return note ? { why: note, info: true } : null;
 }
 function setGizmo(m) {

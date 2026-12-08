@@ -10,7 +10,8 @@ import { buildReport } from './report.js';
 import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
 import { buildTestPlan } from './testplan.js';
 import { docHash } from './risk-history.js';
-import { gridText, vectorFieldSamples } from '../ext/overlay.js';
+import { gridText, vectorFieldSamples, slicePlane } from '../ext/overlay.js';
+import { secLink, layerAt } from '../section-link.js';
 import { writeZip } from '../ext/zip.js';
 import { mountDurability } from './durability-ui.js';
 import { verdictFor } from './verdict.js';
@@ -237,7 +238,12 @@ export function mountAnalyze(env) {
     if (f.kind === 'voxel') {
       const n = f.grid.dims['xyz'.indexOf(st.slice.axis)];
       return { kind: 'slice', label: f.name, unit: f.unit, field: { data: f.data, grid: f.grid }, axis: st.slice.axis, index: Math.round(st.slice.frac * (n - 1)), validity: st.result.validity, range: null,
-        onSlice: (axis, frac) => { st.slice = { axis, frac }; refreshOverlays(); } };
+        // the slice IS the section plane: moving it moves the cut, and the section bar moves it (secLink)
+        onSlice: (axis, frac) => {
+          const g = { data: f.data, grid: f.grid }, idx = Math.round(frac * (sliceCountOf(f.grid, axis) - 1));
+          st.slice = { axis, frac }; if (secLink.set) secLink.set(axis, slicePlane(g, axis, idx).at);
+          refreshOverlays();
+        } };
     }
     if (f.kind === 'vector') {
       const v = vectorFieldSamples({ data: f.data, grid: f.grid });
@@ -246,9 +252,26 @@ export function mountAnalyze(env) {
     }
     return null;
   }
+  const sliceCountOf = (grid, axis) => grid.dims['xyz'.indexOf(axis)];
+  const voxelField = () => (st.result ? st.result.fields.find((f) => f.kind === 'voxel' && st.shown.has(f.name)) : null);
+  // the section bar moved: the slice follows it (same axis, the layer that holds the plane)
+  secLink.subscribe((sec) => {
+    const f = voxelField(); if (!f || !sec) return;
+    const idx = layerAt(f.grid, sec.axis, sec.at), n = sliceCountOf(f.grid, sec.axis), frac = idx / Math.max(1, n - 1);
+    if (st.slice.axis === sec.axis && Math.abs(st.slice.frac - frac) < 1e-9) return;
+    st.slice = { axis: sec.axis, frac }; refreshOverlays();
+  });
   function refreshOverlays() {
     extUi.clearOverlaysOf('analysis');
     if (!st.result) return;
+    { // a slice and the section tool are one plane: a new slice takes the section's if one is on, otherwise it switches the section on at its own place
+      const f = voxelField();
+      if (f && st.linked !== st.result) {
+        st.linked = st.result;
+        if (S.sec && S.sec.on && secLink.current) { const sc = secLink.current, idx = layerAt(f.grid, sc.axis, sc.at); st.slice = { axis: sc.axis, frac: idx / Math.max(1, sliceCountOf(f.grid, sc.axis) - 1) }; }
+        else if (secLink.set) { const idx = Math.round(st.slice.frac * (sliceCountOf(f.grid, st.slice.axis) - 1)); secLink.set(st.slice.axis, slicePlane({ data: f.data, grid: f.grid }, st.slice.axis, idx).at); }
+      }
+    }
     for (const f of st.result.fields) if (st.shown.has(f.name)) { const ov = overlayFor(f); if (ov) extUi.setOverlay('analysis', f.name, ov); }
   }
 
