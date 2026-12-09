@@ -214,7 +214,7 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const f of project.features) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
-      if (f.type === 'keep_from') { keeps.push(f); return; }
+      if (f.type === 'keep_from') { keeps.push(f); continue; }
       const before = new Map(bodies);
       try {
        (() => {
