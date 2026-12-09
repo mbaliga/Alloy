@@ -28,5 +28,7 @@ for (const f of ['occt-import-js.js', 'occt-import-js.wasm']) fs.copyFileSync('n
 fs.copyFileSync('node_modules/occt-import-js/dist/license.occt-import-js.txt', 'dist/LICENSE.occt-import-js.txt');
 // the service worker: every file above (and so everything the app loads lazily) is listed from dist/ itself, with a version hash
 { const { writeServiceWorker } = await import('./tools/offline-manifest.mjs'); const m = writeServiceWorker('dist', 'src/sw.js'); console.log(`sw.js: ${m.files.length} files, ${(m.bytes / 1048576).toFixed(1)} MB, version ${m.version}`); }
+// Cloudflare Workers static assets read _headers from the asset directory. It is copied last so the service worker's file list above does not include it.
+fs.copyFileSync('cloudflare/_headers', 'dist/_headers');
 const walk = (d) => fs.readdirSync(d).flatMap((f) => (fs.statSync(d + '/' + f).isDirectory() ? walk(d + '/' + f) : [d + '/' + f]));
 console.log(walk('dist').map((f) => f.slice(5) + ' ' + (fs.statSync(f).size / 1024).toFixed(0) + 'KB').join('\n'));

@@ -60,6 +60,15 @@ One Vercel project, pointed at this repo:
 
 Every push to `main` deploys; pull requests get preview URLs. The `.dev`/`.com` site projects are separate and unaffected.
 
+### Cloudflare (replacing Vercel)
+
+`wrangler.jsonc` deploys the same `dist/` to Cloudflare **Workers static assets** (Cloudflare's recommended target for new sites). Static files never run code. Only `/api/claude` runs a Worker (`cloudflare/worker.js`, the Fetch-API twin of `api/claude.js`, tested by `test_cloudflare_worker.mjs`). `cloudflare/_headers` carries the security headers from `vercel.json`; `build.mjs` copies it into `dist/` after the offline manifest is written. `vercel.json` and `api/claude.js` stay until the cutover is done.
+
+- Workers Builds: root directory `forge`, build command `npm ci && npm run build`, deploy command `npx wrangler deploy`.
+- Secrets (Worker → Settings → Variables and Secrets): `ANTHROPIC_API_KEY`, `ALLOY_ACCESS_CODES`; optional `ALLOY_MODELS`, `ALLOY_MAX_TOKENS`, `ALLOY_ALLOWED_ORIGINS`.
+- Free plan limits that matter: 10 ms CPU and 100,000 requests a day for the Worker (static files are not counted), 25 MiB per file (the largest, `occt/replicad_single.wasm`, is 22.9 MB).
+- Cloudflare Web Analytics is not enabled: Forge promises no telemetry.
+
 ### Alloy credits (invite-only AI, optional)
 
 `forge/api/claude.js` is a Vercel function at `/api/claude`. It lets invited people use Forge's AI on the owner's Anthropic credits without their own key:
