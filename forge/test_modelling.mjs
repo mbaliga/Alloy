@@ -153,6 +153,83 @@ test('the AI is told about the tools; a model-written op set builds', () => {
   assert.match(sp, /MODELLING TOOLS/); assert.match(sp, /ORGANIC SHAPES/);
 });
 
+// ── T1: no silent invalid solids. The four review cases from the build plan, plus the check that reads validity.
+const RAWKERNEL = /not type|is null|Standard_|BRep|StdFail|OCC|wasm/i;
+const boxP = (extra) => mk([['box', { name: 'a', body: 'A', size: [10, 10, 4] }], ...extra], 'occt');
+const runOne = async (P) => { const r = await S.build(P); const c = S.check(r.id); return { r, c }; };
+
+test('T1: fillet radius 2.5 and 3 on a 10 x 10 x 4 box fails cleanly and leaves the box', async () => {
+  for (const radius of [2.5, 3]) {
+    const { r, c } = await runOne(boxP([['fillet', { body: 'A', radius }]]));
+    const err = bad(r); assert.equal(err.length, 1, `radius ${radius}: the fillet fails`);
+    assert.match(err[0].error, /invalid solid|smaller radius/); assert.doesNotMatch(err[0].error, RAWKERNEL);
+    assert.equal(r.bodies[0].valid, true, 'the body that remains is valid'); near(vol(r, 'A'), 400, 1e-6, 'and is still the plain box');
+    assert.equal(c.checks.find((x) => x.id === 'features').pass, false, 'the project check fails loudly');
+    assert.equal(c.passed, false); S.dispose(r.id);
+  }
+  const { r } = await runOne(boxP([['fillet', { body: 'A', radius: 1.5 }]])); assert.equal(bad(r).length, 0, 'a radius that works still works'); assert.ok(r.bodies[0].valid); S.dispose(r.id);
+});
+
+test('T1: a sweep along a bulge-arc path is valid or fails with a plain message', async () => {
+  const P = mk([['sketch', { name: 'P', plane: 'xz', shape: 'points', closed: 'open', pts: [[0, 0], [0, 20, 0.5], [15, 30]] }], ['sketch', { name: 'S', shape: 'circle', w: 4 }], ['sweep', { profile: 'S', path: 'P' }]], 'occt');
+  const { r } = await runOne(P);
+  if (bad(r).length) { assert.match(bad(r)[0].error, /invalid solid|sweep/i); assert.doesNotMatch(bad(r)[0].error, RAWKERNEL); assert.equal(r.bodies.length, 0, 'no body is left behind'); }
+  else assert.ok(r.bodies.every((b) => b.valid), 'a sweep that builds is valid');
+  S.dispose(r.id);
+});
+
+test('T1: hollow on a ruled loft is valid or fails', async () => {
+  for (const open of ['none', '+z']) {
+    const P = mk([['sketch', { name: 'A', shape: 'rect', w: 20, h: 20 }], ['sketch', { name: 'B', shape: 'circle', w: 10, offset: 15 }], ['loft', { profiles: 'A|B', body: 'L' }], ['hollow', { body: 'L', wall: 1.5, open }]], 'occt');
+    const { r } = await runOne(P);
+    if (bad(r).length) assert.doesNotMatch(bad(r)[0].error, RAWKERNEL); else { assert.ok(r.bodies.every((b) => b.valid), `open ${open}`); assert.ok(vol(r, 'L') < 1900, 'it is hollow'); }
+    S.dispose(r.id);
+  }
+});
+
+test('T1: closed hollow on a filleted box works or gives a plain message, never raw kernel text', async () => {
+  for (const [fr, wall] of [[1.5, 1], [1, 1.5], [3, 1], [3, 3]]) {
+    const { r } = await runOne(mk([['box', { name: 'a', body: 'A', size: [20, 20, 12] }], ['fillet', { body: 'A', radius: fr, edges: 'all' }], ['hollow', { body: 'A', wall, open: 'none' }]], 'occt'));
+    for (const e of bad(r)) { assert.doesNotMatch(e.error, RAWKERNEL, e.error); assert.ok(e.error.length > 30); }
+    assert.ok(r.bodies.every((b) => b.valid), `fillet ${fr}, wall ${wall}: no invalid body survives`);
+    S.dispose(r.id);
+  }
+  const { r } = await runOne(mk([['box', { name: 'a', body: 'A', size: [20, 20, 12] }], ['fillet', { body: 'A', radius: 3, edges: 'all' }], ['hollow', { body: 'A', wall: 1, open: 'none' }]], 'occt'));
+  assert.equal(bad(r).length, 0, JSON.stringify(bad(r))); assert.ok(vol(r, 'A') < 0.5 * 20 * 20 * 12); S.dispose(r.id);
+});
+
+test('T1: a project holding an invalid body fails its check, and the solid-body row reads validity', async () => {
+  const r = await S.build(boxP([])); const rec = S.builds.get(r.id);
+  assert.equal(S.check(r.id).checks.find((x) => x.id === 'bodies').pass, true);
+  const bx = rec.bodies.get('A'); let invalid = null;
+  try { invalid = bx.fillet(3, (e) => e.inList(bx.edges)); } catch (_) { /* the kernel may refuse outright */ }
+  assert.ok(invalid, 'the invalid fillet result exists'); assert.equal(S.k.isValid(invalid), false, 'and the kernel says it is invalid');
+  rec.bodies.set('A', invalid);
+  const c = S.check(r.id), row = c.checks.find((x) => x.id === 'bodies');
+  assert.equal(row.pass, false); assert.match(row.detail, /invalid solid: A/); assert.equal(c.passed, false); assert.ok(c.failed.includes('bodies'));
+  rec.bodies.set('A', bx); S.dispose(r.id);
+});
+
+test('T1: a failed feature rolls back every body it touched and later features still build', async () => {
+  const P = mk([['box', { name: 'a', body: 'A', size: [10, 10, 4] }], ['fillet', { body: 'A', radius: 3 }], ['box', { name: 'c', body: 'C', size: [2, 2, 2], pos: [30, 0, 0] }]], 'occt');
+  const r = await S.build(P); assert.equal(bad(r).length, 1); assert.deepEqual(r.bodies.map((b) => b.name).sort(), ['A', 'C']); assert.ok(r.bodies.every((b) => b.valid)); S.dispose(r.id);
+});
+
+test('T1: the design-loop checker and the enclosure scorecard read validity too', async () => {
+  const { runChecks } = await import('./src/checks.js');
+  const mesh = { pos: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), idx: new Uint32Array([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]) };
+  const mkRes = (valid) => ({ bodies: [{ name: 'A', valid, mesh, bbox: { min: [0, 0, 0], max: [1, 1, 1] } }], refs: [], status: {} });
+  const P = emptyProject();
+  const row = (res) => runChecks(P, res, {}).checks.find((c) => c.id === 'bodies');
+  assert.equal(row(mkRes(true)).pass, true); assert.equal(row(mkRes(undefined)).pass, true, 'the mesh kernel leaves validity unset and is not penalised');
+  const b = row(mkRes(false)); assert.equal(b.pass, false); assert.match(b.detail, /invalid solid: A/);
+  const { enclosureScorecard } = await import('./src/occt/checks.js');
+  const k = S.k, box = k.box(0, 10, 0, 10, 0, 4); let bad3 = null; try { bad3 = box.fillet(3, (e) => e.inList(box.edges)); } catch (_) { /* refused */ }
+  const sc = (shell) => enclosureScorecard(k, { shell, cap: null, outer: box, keepouts: {}, xFront: 0, xRear: 10, stations: [] }, { components: [] }, { yBottom: 0, clearance: 0.5, style: 'x' }, {});
+  const ok = sc(box).checks.find((c) => c.check === 'solid bodies are valid'); assert.equal(ok.pass, true);
+  assert.ok(bad3); const no = sc(bad3).checks.find((c) => c.check === 'solid bodies are valid'); assert.equal(no.pass, false); assert.match(no.detail, /invalid solid: shell/);
+});
+
 test('build timings (ms, default detail 48: mesh kernel vs B-rep kernel in Node)', () => {
   console.log('\n  feature                          mesh ms   B-rep ms');
   for (const [n, a, b] of timings) console.log(`  ${n.padEnd(32)} ${String(a ?? '-').padStart(7)} ${String(b).padStart(10)}`);

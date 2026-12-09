@@ -182,6 +182,23 @@ export function createSession(k, { log = () => {} } = {}) {
   }
 
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
+  /** Kernel exceptions are C++ or wasm text. Anything that looks like it gets a plain sentence; our own messages pass through. */
+  const RAW = /not type|is null|Standard_|StdFail|BRep|Geom_|OCC|OpenCascade|wasm|unreachable|memory access|RuntimeError|Aborted|^\d+$/i;
+  function plainError(f, e) {
+    const m = String((e && e.message) || e);
+    if (!RAW.test(m)) return m;
+    return `"${f.name || f.type}" (${f.type}) could not be built: the kernel could not make a clean solid from it. The shape is probably too thin or too tightly curved for these numbers. Try a smaller radius, a thicker wall or a simpler path.`;
+  }
+  const HINT = { fillet: 'try a smaller radius or fewer edges', hollow: 'try a thinner wall or another open side', offset_body: 'try a smaller distance', sweep: 'try a gentler path or a smaller profile', loft: 'try profiles with the same number of edges', revolve: 'try a simpler profile', extrude: 'try a simpler profile or a smaller taper' };
+  /** After a B-rep feature, every body it wrote must be a valid solid. An invalid result fails the feature (the caller restores the bodies). */
+  function guardValid(f, before, bodies) {
+    for (const [name, shape] of bodies) {
+      if (before.get(name) === shape) continue;
+      if (!shape || !shape.solids || !shape.solids.length) continue; // an empty result is reported by the features that cannot be empty
+      if (k.isValid(shape) === false) throw new Error(`"${f.name || f.type}" made an invalid solid in body "${name}", so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`);
+    }
+  }
+
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
     const sc = makeScope(project.params);
@@ -197,8 +214,10 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const f of project.features) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
-      if (f.type === 'keep_from') { keeps.push(f); continue; }
+      if (f.type === 'keep_from') { keeps.push(f); return; }
+      const before = new Map(bodies);
       try {
+       (() => {
         if (f.type === 'enclosure') {
           const pcb = project.pcb || {};
           const enc = encParams(project, f, num);
@@ -211,7 +230,7 @@ export function createSession(k, { log = () => {} } = {}) {
           for (const c of pcb.components || []) if (gen.keepouts[c.name]) refs.push({ id: f.id + ':' + c.name, name: c.name, shape: gen.keepouts[c.name] });
           extra.enclosure = { feature: f, enc, gen, pcb };
           status[f.id].timings = gen.timings;
-          continue;
+          return;
         }
         if (f.type === 'transform') {
           const names = f.body === '*' ? [...bodies.keys()] : [f.body];
@@ -222,7 +241,7 @@ export function createSession(k, { log = () => {} } = {}) {
             else if (f.mode === 'rotate') { const a = vec(f.angles); let q = s.translate(-c[0], -c[1], -c[2]); q = rotXYZ(q, a); bodies.set(nm, q.translate(c[0], c[1], c[2])); }
             else throw new Error(`transform "${f.mode}" needs the Manifold kernel (OCCT supports move and rotate)`);
           }
-          continue;
+          return;
         }
         if (f.type === 'split') {
           const s = bodies.get(f.body); if (!s) throw new Error(`no body "${f.body}" to split`);
@@ -230,11 +249,11 @@ export function createSession(k, { log = () => {} } = {}) {
           const keepA = f.keep === 'above';
           bodies.set(f.body, keepA ? above : below);
           if (f.other) bodies.set(f.other, keepA ? below : above);
-          continue;
+          return;
         }
-        if (isModelling(f.type) && mod.step(f, mctx)) continue;
+        if (isModelling(f.type) && mod.step(f, mctx)) return;
         const m = placed(f, num, vec, PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
-        if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); continue; }
+        if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
         for (const t of targets) {
           const cur = bodies.get(t);
@@ -242,7 +261,12 @@ export function createSession(k, { log = () => {} } = {}) {
           else if (!cur) { if (f.body !== '*') throw new Error(`body "${t}" is empty — add something to it before ${f.op}`); }
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
-      } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
+       })();
+       if (f.type !== 'enclosure') guardValid(f, before, bodies);
+      } catch (e) {
+        bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
+        status[f.id] = { ok: false, error: plainError(f, e) };
+      }
     }
     for (const f of keeps) {
       try { applyKeep(f, project, src, bodies, extra, num, warnings, status); } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
@@ -272,7 +296,8 @@ export function createSession(k, { log = () => {} } = {}) {
     const nameOf = (fid) => P.features.find((x) => x.id === fid)?.name || fid;
     const failing = Object.entries(rec.status || {}).filter(([, v]) => v.ok === false).map(([fid, v]) => ({ feature: nameOf(fid), id: fid, error: v.error }));
     add({ id: 'features', label: 'No failing features', pass: failing.length === 0, detail: failing.length ? failing.map((f) => `"${f.feature}": ${f.error}`).join('; ') : `${P.features.length} features built`, items: failing });
-    add({ id: 'bodies', label: 'Produces a solid body', pass: rec.bodies.size > 0, detail: rec.bodies.size ? [...rec.bodies.keys()].join(', ') : 'the build produced no solid bodies' });
+    const invalid = [...rec.bodies].filter(([, sh]) => k.isValid(sh) === false).map(([n]) => n);
+    add({ id: 'bodies', label: 'Produces a valid solid body', pass: rec.bodies.size > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : rec.bodies.size ? [...rec.bodies.keys()].join(', ') + ' (valid)' : 'the build produced no solid bodies', items: invalid.map((body) => ({ body })) });
     const enc = rec.extra.enclosure;
     let scorecard = null;
     if (enc && failing.length === 0) {
