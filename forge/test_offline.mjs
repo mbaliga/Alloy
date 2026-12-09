@@ -41,7 +41,7 @@ test('manifest: the built dist/sw.js lists every file in dist', () => {
   const dist = path.resolve('dist');
   if (!fs.existsSync(path.join(dist, SW_NAME))) execSync('node build.mjs', { stdio: 'ignore' });
   const src = fs.readFileSync(path.join(dist, SW_NAME), 'utf8'), m = JSON.parse(src.match(/const MANIFEST = (\{.*\});/)[1]);
-  const listed = m.files.map((f) => f[0]).sort(), real = listFiles(dist).sort();
+  const listed = m.files.map((f) => f[0]).sort(), real = listFiles(dist).filter((f) => f !== '_headers').sort(); // _headers is a Cloudflare platform file (cloudflare/_headers), never served, so never cached
   assert.deepEqual(listed, real);
   for (const need of ['app.js', 'index.html', 'occt-worker.js', 'occt/replicad_single.js', 'occt/replicad_single.wasm', 'occt-import-js.js', 'occt-import-js.wasm', 'manifest.webmanifest', 'icon-192.png', 'alloy-logo.png', 'LICENSE.occt-import-js.txt']) assert.ok(listed.includes(need), need);
   assert.ok(listed.filter((p) => p.startsWith('ext-samples/') && p.endsWith('.alloyext')).length >= 9, 'every sample analysis package');
