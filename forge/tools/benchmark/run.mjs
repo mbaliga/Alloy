@@ -25,14 +25,16 @@ export function judge(board, sc) {
   for (const c of checks) if (!c.pass) why.push(`${c.label}: ${c.detail}`);
   if (e.passed && !sc.passed && !why.length) why.push('the check did not pass');
   for (const id of e.requiredChecks || []) {
-    const c = checks.find((x) => x.id === id || x.label === id || (x.label || '').toLowerCase().includes(id.toLowerCase()));
-    if (!c) why.push(`the check "${id}" did not run`);
-    else if (!c.pass) { /* already listed above */ }
+    const hit = checks.filter((x) => x.id === id || x.label === id); // exact id or exact label: a longer label that merely contains the word does not count
+    if (!hit.length) why.push(`the check "${id}" did not run`);
   }
   const wall = checks.filter((c) => /wall around/.test(c.label || '')).length;
   if (wall < (e.minWallRows || 0)) why.push(`only ${wall} wall checks ran, expected at least ${e.minWallRows}`);
   return why;
 }
+
+/** What a private board's row may say: counts and ids only, never a label or detail (they carry part names and sizes). */
+export const redact = (why, n) => (n ? [`${n} check${n > 1 ? 's' : ''} did not pass or did not run`] : []);
 
 export async function makeKernel() {
   const oc = await initOC(); R.setOC(oc);
@@ -42,40 +44,52 @@ export async function makeKernel() {
 
 /** The rules reader: one design_enclosure op, one build, one check. */
 export async function runRules(board, { client, compact = 0 }) {
-  const t0 = performance.now();
+  const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
   try {
     const P = applyOps(board.build(), [{ op: 'design_enclosure', asset: 'a1', ...(compact ? { compact } : {}) }], { actor: 'user' }).project;
     const b = await client.build(P);
     try {
-      const sc = await b.check({});
-      const why = judge(board, sc);
-      return { reader: 'rules', pass: why.length === 0, rounds: 1, tokens: 0, cost: 0, ms: Math.round(performance.now() - t0), why };
+      const why = judge(board, await b.check({}));
+      return { reader: 'rules', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
     } finally { b.dispose(); }
-  } catch (e) { return { reader: 'rules', pass: false, rounds: 1, tokens: 0, cost: 0, ms: Math.round(performance.now() - t0), why: ['the run threw: ' + String(e.message || e)] }; }
+  } catch (e) { return { reader: 'rules', pass: false, why: board.priv ? ['the run threw an error (details withheld for a private board)'] : ['the run threw: ' + String(e.message || e)], rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() }; }
 }
 
 export const modelKey = (env = process.env) => env.ALLOY_BENCH_KEY || env.ANTHROPIC_API_KEY || '';
 
-/** A real model through the design loop. `callModel` is injectable so the path can be tested without a key. */
+/** Prices are USD per million tokens. Both or neither; each a finite number of at least 0. Returns { prices } or { error }. */
+export function readPrices(env) {
+  const a = env.ALLOY_BENCH_PRICE_IN, b = env.ALLOY_BENCH_PRICE_OUT;
+  if (a == null && b == null) return { prices: null };
+  const pi = Number(a), po = Number(b);
+  if (a == null || b == null || a === '' || b === '' || !Number.isFinite(pi) || !Number.isFinite(po) || pi < 0 || po < 0) return { error: 'ALLOY_BENCH_PRICE_IN and ALLOY_BENCH_PRICE_OUT must both be set to numbers of 0 or more (USD per million tokens)' };
+  return { prices: { inPerM: pi, outPerM: po } };
+}
+
+const scrub = (text, key) => { let t = String(text); if (key) t = t.split(key).join('[key]'); return t.replace(/(sk-|x-api-key[:=]\s*)[A-Za-z0-9_-]{8,}/g, '$1[key]'); };
+
+/** A real model through the design loop, judged by the same rules as the rules reader. `callModel` is injectable so the path runs without a key. */
 export async function runModel(board, { client, key, env = process.env, callModel = null, runDesignLoop }) {
-  const t0 = performance.now();
-  const cfg = { provider: 'anthropic', key, model: env.ALLOY_BENCH_MODEL || undefined };
-  if (!cfg.model) delete cfg.model;
-  const prices = env.ALLOY_BENCH_PRICE_IN && env.ALLOY_BENCH_PRICE_OUT ? { inPerM: Number(env.ALLOY_BENCH_PRICE_IN), outPerM: Number(env.ALLOY_BENCH_PRICE_OUT) } : null;
+  const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
+  const fail = (why, extra = {}) => ({ reader: 'model', pass: false, why: board.priv ? ['the run failed (details withheld for a private board)'] : [scrub(why, key)], rounds: 0, tokens: 0, estimated: false, cost: null, ms: ms(), ...extra });
+  const pr = readPrices(env); if (pr.error) return fail(pr.error);
+  const cfg = { provider: 'anthropic', key }; if (env.ALLOY_BENCH_MODEL) cfg.model = env.ALLOY_BENCH_MODEL;
   try {
     const P = board.build(); P.settings.kernel = 'occt';
-    const r = await runDesignLoop({ project: P, occt: client, goal: board.brief, cfg, maxRounds: Number(env.ALLOY_BENCH_ROUNDS || 4), prices, ...(callModel ? { callModel } : {}) }).promise;
-    return { reader: 'model', pass: !!r.ok, rounds: r.rounds.length, tokens: r.usage.tokens, cost: prices ? r.usage.cost : null, ms: Math.round(performance.now() - t0), why: r.ok ? [] : [`${r.state}: ${r.reason}`] };
-  } catch (e) { return { reader: 'model', pass: false, rounds: 0, tokens: 0, cost: null, ms: Math.round(performance.now() - t0), why: ['the run threw: ' + String(e.message || e)] }; }
+    const r = await runDesignLoop({ project: P, occt: client, goal: board.brief, cfg, maxRounds: Number(env.ALLOY_BENCH_ROUNDS || 4), prices: pr.prices, ...(callModel ? { callModel } : {}) }).promise;
+    const why = r.ok ? judge(board, { passed: true, checks: r.checks || [] }) : [`${r.state}: ${r.reason}`]; // the loop says it succeeded; the same expectations still have to hold on its last check
+    return { reader: 'model', pass: r.ok && !why.length, why: board.priv ? redact(why, why.length) : why.map((w) => scrub(w, key)), rounds: r.rounds.length, tokens: r.usage.tokens, estimated: !!r.usage.estimated, cost: pr.prices ? r.usage.cost : null, ms: ms() };
+  } catch (e) { return fail('the run threw: ' + String(e.message || e)); }
 }
 
 export function summarise(rows, reader) {
   const mine = rows.filter((r) => r.reader === reader);
   if (!mine.length) return null;
-  const passed = mine.filter((r) => r.pass).length;
-  const costs = mine.map((r) => r.cost);
-  return { reader, boards: mine.length, passed, rate: r2((passed / mine.length) * 100), rounds: r2(mine.reduce((a, r) => a + r.rounds, 0) / mine.length), tokens: mine.reduce((a, r) => a + r.tokens, 0), cost: costs.some((c) => c == null) ? null : r2(costs.reduce((a, c) => a + c, 0)) };
+  const passed = mine.filter((r) => r.pass).length, costs = mine.map((r) => r.cost);
+  return { reader, boards: mine.length, passed, rate: r2((passed / mine.length) * 100), rounds: r2(mine.reduce((a, r) => a + r.rounds, 0) / mine.length), tokens: mine.reduce((a, r) => a + r.tokens, 0), estimated: mine.some((r) => r.estimated), cost: costs.some((c) => c == null) ? null : r2(costs.reduce((a, c) => a + c, 0)) };
 }
+
+const oneLine = (v, n) => String(v).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, n);
 
 export function formatTable(rows, { skippedModel = '' } = {}) {
   const pad = (s, n) => String(s).padEnd(n);
@@ -83,38 +97,46 @@ export function formatTable(rows, { skippedModel = '' } = {}) {
   for (const reader of ['rules', 'model']) {
     const mine = rows.filter((r) => r.reader === reader);
     if (!mine.length) continue;
-    lines.push('', `READER: ${reader === 'rules' ? 'rules (no model, $0)' : 'real model (design loop)'}`, `${pad('id', 4)} ${pad('board', 56)} ${pad('result', 6)} ${pad('rounds', 6)} ${pad('tokens', 8)} ${pad('spend', 9)} ${pad('ms', 6)} reason`);
-    for (const r of mine) lines.push(`${pad(r.id, 4)} ${pad(r.name.slice(0, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad(r.tokens, 8)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${r.why.slice(0, 1).join('')}`.trimEnd());
+    lines.push('', `READER: ${reader === 'rules' ? 'rules (no model, $0)' : 'real model (design loop)'}`, `${pad('id', 4)} ${pad('board', 56)} ${pad('result', 6)} ${pad('rounds', 6)} ${pad('tokens', 9)} ${pad('spend', 9)} ${pad('ms', 6)} reason`);
+    for (const r of mine) lines.push(`${pad(oneLine(r.id, 4), 4)} ${pad(oneLine(r.name, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad((r.estimated ? '~' : '') + r.tokens, 9)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${oneLine(r.why.join(' | '), 160)}`.trimEnd());
     const s = summarise(rows, reader);
-    lines.push(`${reader}: ${s.passed}/${s.boards} pass (${s.rate}%), ${s.rounds} rounds on average, ${s.tokens} tokens, spend ${s.cost == null ? 'n/a (set ALLOY_BENCH_PRICE_IN and ALLOY_BENCH_PRICE_OUT to price it)' : '$' + s.cost.toFixed(4)}`);
+    lines.push(`${reader}: ${s.passed}/${s.boards} pass (${s.rate}%), ${s.rounds} rounds on average, ${s.estimated ? '~' : ''}${s.tokens} tokens${s.estimated ? ' (~ = estimated from text length: the provider reported no usage)' : ''}, spend ${s.cost == null ? 'n/a (set ALLOY_BENCH_PRICE_IN and ALLOY_BENCH_PRICE_OUT to price it)' : '$' + s.cost.toFixed(4)}`);
   }
   if (skippedModel) lines.push('', `real-model run: SKIPPED. ${skippedModel}`);
   return lines.join('\n').replace(/^\n/, '');
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
+/** 0 when every row passed, 1 when any row failed (either reader), 2 when nothing ran or the arguments were wrong. */
+export const exitCode = (rows) => (!rows.length ? 2 : rows.some((r) => !r.pass) ? 1 : 0);
+
+export async function main(argv = process.argv.slice(2), env = process.env, deps = {}) {
+  const known = new Set(['--private', '--only', '--compact', '--json', '--no-real']);
+  for (const a of argv) if (a.startsWith('--') && !known.has(a)) throw new Error(`unknown flag ${a}`);
+  const arg = (n) => { const i = argv.indexOf(n); if (i < 0) return null; const v = argv[i + 1]; if (v == null || v.startsWith('--')) throw new Error(`${n} needs a value`); return v; };
   const priv = privateBoards(arg('--private') || env.ALLOY_BENCH_PRIVATE || '');
   let boards = [...syntheticBoards(), ...priv.boards];
-  const only = arg('--only'); if (only) boards = boards.filter((b) => only.split(',').includes(b.id));
-  const compact = Number(arg('--compact') || 0), { client } = await makeKernel();
+  const only = arg('--only');
+  if (only) { const ids = only.split(','), have = new Set(boards.map((b) => b.id)); for (const i of ids) if (!have.has(i)) throw new Error(`no board ${i} (have ${[...have].join(', ')})`); boards = boards.filter((b) => ids.includes(b.id)); }
+  const compact = Number(arg('--compact') || 0);
+  if (![0, 1, 2].includes(compact)) throw new Error('--compact is 0, 1 or 2');
+  const client = deps.client || (await makeKernel()).client;
   const rows = [];
   for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runRules(b, { client, compact })) });
   const key = argv.includes('--no-real') ? '' : modelKey(env);
   let skippedModel = '';
   if (key) {
-    const { runDesignLoop } = await import('../../src/design-loop.js');
-    for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runModel(b, { client, key, env, runDesignLoop })) });
+    const runDesignLoop = deps.runDesignLoop || (await import('../../src/design-loop.js')).runDesignLoop;
+    for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runModel(b, { client, key, env, callModel: deps.callModel || null, runDesignLoop })) });
   } else skippedModel = argv.includes('--no-real') ? 'Turned off with --no-real.' : 'No model key in the environment (set ALLOY_BENCH_KEY or ANTHROPIC_API_KEY). Only the rules reader ran.';
   if (argv.includes('--json')) console.log(JSON.stringify({ rows, summary: ['rules', 'model'].map((r) => summarise(rows, r)).filter(Boolean), skippedModel, privateSkipped: priv.skipped }, null, 2));
   else {
     console.log(formatTable(rows, { skippedModel }));
     if (priv.boards.length) console.log(`\nprivate boards read: ${priv.boards.length} (names and numbers only are printed)`);
-    for (const s of priv.skipped) console.log(`private board skipped: ${s.file}: ${s.why}`);
+    for (const s of priv.skipped) console.log(`private board skipped: ${oneLine(s.file, 60)}: ${s.why}`);
   }
   return rows;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().then((rows) => process.exit(rows.some((r) => !r.pass && r.reader === 'rules') ? 1 : 0)).catch((e) => { console.error(e); process.exit(2); });
+  main().then((rows) => process.exit(exitCode(rows))).catch((e) => { console.error('benchmark: ' + e.message); process.exit(2); });
 }
