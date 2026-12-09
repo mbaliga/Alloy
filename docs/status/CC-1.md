@@ -20,13 +20,10 @@ Branch `claude/awesome-rubin-w97sxz`. Draft PR: not ready to merge (see "Open").
 - `test_occt.mjs`: scorecard row count 14 to 15 (the new validity row). Not a tolerance change.
 
 ## Test state
-- `test_keep`, `test_modelling`, `test_occt`: 60 pass, 0 fail.
-- Full `npm test`: **NOT GREEN.** `test_compact.mjs` board "thin board, no tall parts (30 x 18)" fails at the tightest level: the rear Cap is an invalid solid. This is a pre-existing silent invalid solid that the new check exposes.
-  - Cause: the cap's default `edgeFillet` 0.8 mm is too large for that section (0.6 mm or smaller gives a valid cap).
-  - Fix is in `forge/templates/pcb-enclosure/generate.js` (`buildCap`), outside the CC-1 row paths. Not made. Proposed: retry with a smaller fillet when the filleted plate is invalid.
-  - Because that failure stops the chained `npm test`, the browser (`test_ui_*`) tests did not run on this branch.
+- Full `cd forge && npm test`: green (exit 0), including every `test_ui_*` browser test.
+- The thin-board tightest level exposed a pre-existing invalid rear Cap (edge fillet 0.8 mm too large for that section). Fixed in `forge/templates/pcb-enclosure/generate.js` (`buildCap` steps the radius down until the kernel accepts it, and warns). This file is outside the CC-1 row; the owner approved the edit.
+- `npm run test:analysis` was not run.
 
-## Open
-- The template fix above, then rerun the full suite including the UI tests.
-- The independent verify agent found one regression in my first commit (`keep_from` returned early); fixed in 89751cc7 and covered by `test_keep.mjs`.
-- Not done: validating the enclosure shell and cap as a feature (the scorecard row and the `bodies` check flag them after the fact instead).
+## Not done
+- The enclosure shell and cap are not validated as a feature with rollback; the scorecard row and the `bodies` check flag them after the fact.
+- The independent verify agent found one regression in my first commit (`keep_from` returned early); fixed in 89751cc7 and covered by `test_keep.mjs`. It also noted the sweep and loft tests are either/or; the sweep test now asserts the failure.
