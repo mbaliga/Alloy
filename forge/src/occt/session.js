@@ -183,7 +183,7 @@ export function createSession(k, { log = () => {} } = {}) {
 
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
   /** Kernel exceptions are C++ or wasm text. Anything that looks like it gets a plain sentence; our own messages pass through. */
-  const RAW = /not type|is null|Standard_|StdFail|BRep|Geom_|OCC|OpenCascade|wasm|unreachable|memory access|RuntimeError|Aborted|^\d+$/i;
+  const RAW = /not type|is null|Standard_|StdFail|BRep[A-Z_]|Geom_|TopoDS|OpenCascade|\bwasm\b|unreachable|memory access|RuntimeError|Aborted/;
   function plainError(f, e) {
     const m = String((e && e.message) || e);
     if (!RAW.test(m)) return m;
@@ -269,7 +269,11 @@ export function createSession(k, { log = () => {} } = {}) {
       }
     }
     for (const f of keeps) {
-      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); } catch (e) { status[f.id] = { ok: false, error: String(e.message || e) }; }
+      const before = new Map(bodies);
+      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); guardValid(f, before, bodies); } catch (e) {
+        bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh);
+        status[f.id] = { ok: false, error: plainError(f, e) };
+      }
     }
     const out = { id, kernel: 'occt', bodies: [], refs: [], status, params: sc.values(), warnings, fatal };
     const rec = { project, status, bodies: new Map(), refs: new Map(), extra };

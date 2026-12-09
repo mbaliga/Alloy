@@ -173,6 +173,8 @@ test('T1: fillet radius 2.5 and 3 on a 10 x 10 x 4 box fails cleanly and leaves 
 test('T1: a sweep along a bulge-arc path is valid or fails with a plain message', async () => {
   const P = mk([['sketch', { name: 'P', plane: 'xz', shape: 'points', closed: 'open', pts: [[0, 0], [0, 20, 0.5], [15, 30]] }], ['sketch', { name: 'S', shape: 'circle', w: 4 }], ['sweep', { profile: 'S', path: 'P' }]], 'occt');
   const { r } = await runOne(P);
+  assert.equal(bad(r).length, 1, 'the kernel builds an invalid solid for this path (reproduced), so the sweep must fail, not pass silently');
+  assert.match(bad(r)[0].error, /invalid solid/);
   if (bad(r).length) { assert.match(bad(r)[0].error, /invalid solid|sweep/i); assert.doesNotMatch(bad(r)[0].error, RAWKERNEL); assert.equal(r.bodies.length, 0, 'no body is left behind'); }
   else assert.ok(r.bodies.every((b) => b.valid), 'a sweep that builds is valid');
   S.dispose(r.id);
