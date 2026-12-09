@@ -66,7 +66,7 @@ export function readPrices(env) {
   return { prices: { inPerM: pi, outPerM: po } };
 }
 
-const scrub = (text, key) => { let t = String(text); if (key) t = t.split(key).join('[key]'); return t.replace(/(sk-|x-api-key[:=]\s*)[A-Za-z0-9_-]{8,}/g, '$1[key]'); };
+const scrub = (text, key) => { let t = String(text); if (key && key.length >= 8) t = t.split(key).join('[key]'); return t.replace(/(sk-|x-api-key[:=]\s*)[A-Za-z0-9_-]{8,}/g, '$1[key]'); };
 
 /** A real model through the design loop, judged by the same rules as the rules reader. `callModel` is injectable so the path runs without a key. */
 export async function runModel(board, { client, key, env = process.env, callModel = null, runDesignLoop }) {
@@ -76,9 +76,11 @@ export async function runModel(board, { client, key, env = process.env, callMode
   const cfg = { provider: 'anthropic', key }; if (env.ALLOY_BENCH_MODEL) cfg.model = env.ALLOY_BENCH_MODEL;
   try {
     const P = board.build(); P.settings.kernel = 'occt';
-    const r = await runDesignLoop({ project: P, occt: client, goal: board.brief, cfg, maxRounds: Number(env.ALLOY_BENCH_ROUNDS || 4), prices: pr.prices, ...(callModel ? { callModel } : {}) }).promise;
+    const base = callModel || (await import('../../src/ai.js')).callModel; let estimated = false;
+    const counting = async (c, messages, signal, system, meta) => { const m = meta || {}; const out = await base(c, messages, signal, system, m); if (!m.usage) estimated = true; if (meta && m.usage) meta.usage = m.usage; return out; }; // the loop's own flag only describes its last step: note any call that came back without usage
+    const r = await runDesignLoop({ project: P, occt: client, goal: board.brief, cfg, maxRounds: Number(env.ALLOY_BENCH_ROUNDS || 4), prices: pr.prices, callModel: counting }).promise;
     const why = r.ok ? judge(board, { passed: true, checks: r.checks || [] }) : [`${r.state}: ${r.reason}`]; // the loop says it succeeded; the same expectations still have to hold on its last check
-    return { reader: 'model', pass: r.ok && !why.length, why: board.priv ? redact(why, why.length) : why.map((w) => scrub(w, key)), rounds: r.rounds.length, tokens: r.usage.tokens, estimated: !!r.usage.estimated, cost: pr.prices ? r.usage.cost : null, ms: ms() };
+    return { reader: 'model', pass: r.ok && !why.length, why: board.priv ? redact(why, why.length) : why.map((w) => scrub(w, key)), rounds: r.rounds.length, tokens: r.usage.tokens, estimated, cost: pr.prices ? r.usage.cost : null, ms: ms() };
   } catch (e) { return fail('the run threw: ' + String(e.message || e)); }
 }
 

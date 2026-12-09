@@ -146,7 +146,7 @@ test('real-model path: the loop reaching SUCCEEDED is not enough; the same expec
   assert.equal(lax.pass, false, 'no required check ran in the last round');
   assert.match(lax.why.join('|'), /did not run/);
   assert.equal(seen.cfg.provider, 'anthropic'); assert.equal(seen.cfg.key, 'KEY1'); assert.equal(seen.cfg.model, 'm-x'); assert.equal(seen.maxRounds, 2); assert.equal(seen.occt, client); assert.equal(seen.project.settings.kernel, 'occt'); assert.equal(seen.goal, b.brief);
-  const real = await runModel(b, { client, key: 'k', env: {}, runDesignLoop: stub([{}], [...okChecks().checks]) });
+  const real = await runModel(b, { client, key: 'k', env: {}, runDesignLoop: stub([{}], [...okChecks().checks, { id: 'brep_9', label: 'wall around PAD >= 1.0 mm', pass: true }]) });
   assert.equal(real.pass, true, real.why.join('|'));
 });
 
