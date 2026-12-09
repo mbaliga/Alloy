@@ -15,6 +15,9 @@ Branch `claude/cc-2-benchmark`, stacked on `claude/awesome-rubin-w97sxz` (CC-1, 
 | ... and, when a key is present, for a real model | PARTLY | Code path and tests exist (`runModel`, test "main: ... with a key it adds the model rows", "the loop reaching SUCCEEDED is not enough ..."). Not run with a real key. |
 | The first real-model numbers are recorded in the roadmap, good or bad | NOT MET | No key, so no real-model numbers exist. Roadmap files were not edited (this is not a close-out session). `forge/tools/benchmark/RESULTS.md` says so. To close this: set `ALLOY_BENCH_KEY` and the two price variables, run `npm run benchmark`, record the table. |
 
+## Test state
+Full `cd forge && npm test` on this branch: green (exit 0), including `tools/benchmark/benchmark.test.mjs` (16 tests) and every `test_ui_*` browser test. `npm run test:analysis` was not run.
+
 ## What the numbers mean
 The rules reader is one deterministic op (`design_enclosure`). 9/9 at both sizes shows the template and the checks hold on these synthetic boards, including the CC-1 validity checks. It says nothing about whether a model can read a brief.
 
