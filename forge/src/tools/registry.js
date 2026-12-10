@@ -1,4 +1,5 @@
-// The tool registry (E2): ONE set of tools (read, apply ops, build, check, render, export) used by the in-app agent and by the command line.
+// The tool registry (E2): ONE set of tools (read, apply ops, build, check, render, export). The command line uses all of them; the in-app agent applies
+// its ops through apply_ops (the other tools are available to it but the agent does not call them yet; the app's own build/check/export UI keeps its code).
 // Environment-agnostic: no DOM, no fs, no network. The host supplies what it has through `env`:
 //
 //   const tools = createToolRegistry({ client, getProject, setProject, readStep })
