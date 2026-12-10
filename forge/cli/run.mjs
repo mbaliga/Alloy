@@ -19,6 +19,7 @@ import { createToolRegistry, TOOL_SPECS } from '../src/tools/registry.js';
 import { readAssembly } from '../src/assembly.js';
 import { previewCache } from '../src/assembly.js';
 import { emptyProject } from '../src/model.js';
+import { PROVIDERS } from '../src/ai.js';
 import { readCompact } from '../src/compact-words.js';
 
 export class UsageError extends Error {}
@@ -130,7 +131,7 @@ export async function runRun(o, { env = process.env, log = console.log, callMode
     reader = 'model';
     const P = base(); P.settings.kernel = 'occt';
     const rv = runVariants || (await import('../src/design-loop.js')).runVariants;
-    const cfg = { provider: 'anthropic', key }; if (env.ALLOY_FORGE_MODEL) cfg.model = env.ALLOY_FORGE_MODEL;
+    const cfg = { provider: 'anthropic', key, model: env.ALLOY_FORGE_MODEL || PROVIDERS.anthropic.model }; // the app's own default for the provider: the endpoint refuses a request with no model
     const list = await rv({ project: P, occt: client, goal: brief || 'Design an enclosure for this board.', cfg, n: o.variants, maxRounds: Number(env.ALLOY_FORGE_ROUNDS || 4), ...(callModel ? { callModel } : {}) });
     for (let i = 0; i < list.length; i++) {
       const v = list[i], tools = reg(v.project || base());
