@@ -78,7 +78,7 @@ The snapshot's last commit says it fixes four of these. The owner's acceptance r
 | Desktop design reply sentence cut with an ellipsis | NOT MET. Not fixed by the snapshot. |
 
 ## Repo hygiene
-`git grep -n -iE "new_circuit|alenge|thermalpin|prt0001" -- .` finds nothing (also checked over this branch's new commits). No `dist/` or `node_modules/`. `forge/src/loop/` identical to main.
+The owner's client-name scrub grep (the exact pattern is in the CR-1 session message and is deliberately not written here) finds nothing in the tree. No `dist/` or `node_modules/`. `forge/src/loop/` identical to main.
 
 ## Final gates
 Run on the final code (after merging main's CX-2 and CX-3 and the review fixes), each unpiped with its exit code:
