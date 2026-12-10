@@ -204,7 +204,7 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
 // ───────────── phone, touch, r17 Q4: the status bar's "..." panel never stays open over the tool tray
 // Reproduction from the report: Pi Zero example, tap "..." (#sb-more), tap Tools (#dock-more): the panel stayed open over the tray and a real tap on Draw hit the units readout.
 {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); const page = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); const page = await ctx.newPage(); // the report's route starts at the example on the empty start card
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   await page.goto(url.replace('?start=box', '')); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   await page.tap('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1 && !!window.__af.view.asmBox(), null, { timeout: 60000 }); await page.waitForTimeout(500);
