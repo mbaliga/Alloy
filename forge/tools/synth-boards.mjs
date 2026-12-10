@@ -25,11 +25,16 @@ export const BOARDS = {
   'thin board, no tall parts (30 x 18)': [centred(30, 18), ['CHIP', [-6, 6, -5, 5, 1.6, 2.6]], ['PAD', [11, 14.5, -6, 6, 1.6, 2.2]]],
 };
 
-/** A project holding one of the boards as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it. */
-export function boardProject(name, id = 'a1') {
-  const parts = BOARDS[name]; if (!parts) throw new Error('no board ' + name);
+/** A project holding a board given as parts, as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it. */
+export function projectFromParts(parts, name, id = 'a1') {
   const { asset, preview } = assemblyFromMeshes(parts.map(([n, b]) => boxMesh(b, n)), null, name);
   previewCache.put(id, asset, preview);
   const P = emptyProject(); P.name = name; P.assets[id] = asset;
   return P;
+}
+
+/** A project holding one of the boards as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it. */
+export function boardProject(name, id = 'a1') {
+  const parts = BOARDS[name]; if (!parts) throw new Error('no board ' + name);
+  return projectFromParts(parts, name, id);
 }
