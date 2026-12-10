@@ -17,6 +17,8 @@ The phone test used to sample the keyboard layout after 150 ms. A diagnostic obs
 
 The safe-area diagnostic also showed that the header and rail and the dock and tabs separated after Forge finished measuring the simulated insets. The approved test fix waits for Forge’s recorded header, tab-bar and bottom-bar measurements to match the rendered layout before checking geometry. All 29 assertion lines in the phone test match the base checkout.
 
+On GitHub Actions, the point-and-improve test timed out waiting for the vent reply after a viewport pick. Forge ignores clicks outside the viewport for 450 ms after picking so the same tap cannot activate the new controls. The test now waits for that guard before the subsequent vent and opening actions. The browser runner also annotates a failing script and its diagnostic in the GitHub check.
+
 ## Run in an agent environment
 
 Use a shell with Node 22, npm, and Google Chrome or Chromium on `PATH`. From the root of the existing Alloy checkout, run these commands. If Playwright 1.65.2 is already installed in the agent environment, point `PLAYWRIGHT` at its `index.mjs` and omit the temporary install.
