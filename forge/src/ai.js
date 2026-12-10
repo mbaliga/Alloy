@@ -154,7 +154,17 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
  * One assist turn with automatic repair: proposes ops, the caller's `tryApply` validates + builds them;
  * on failure the error is fed back to the model up to `retries` times.
  */
-export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, signal, retries = 2 }) {
+/**
+ * Ask the model for typed ops and apply them. With `tools` (the tool registry, src/tools/registry.js) the ops are applied by its apply_ops tool, the same
+ * path the command line uses; `afterApply(res, ops)` may then check the result (and throw to send the model back round). Without `tools`, `tryApply` does it all.
+ */
+export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2 }) {
+  const apply = async (ops) => {
+    if (!tools) return tryApply(ops);
+    const a = await tools.call('apply_ops', { ops });
+    if (!a.ok) throw new Error(a.error);
+    return afterApply ? (await afterApply(a.result, ops)) || a.result : a.result;
+  };
   const msgs = [...history, { role: 'user', content: userContext(project, summary, selection) + '\n\nREQUEST: ' + prompt }];
   let lastErr = null;
   for (let i = 0; i <= retries; i++) {
@@ -163,7 +173,7 @@ export async function assist({ cfg, history, prompt, project, summary, selection
     try {
       plan = extractJSON(text);
       if (!Array.isArray(plan.ops)) plan.ops = [];
-      const res = await tryApply(plan.ops);
+      const res = await apply(plan.ops);
       return { plan, res, assistantText: text, userText: msgs[history.length].content };
     } catch (e) {
       lastErr = e;

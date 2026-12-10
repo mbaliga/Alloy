@@ -34,6 +34,7 @@ import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from './hole-types.js'; // HOLES
 import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
 import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
 import { createOcctClient } from './occt/client.js';
+import { createToolRegistry } from './tools/registry.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
@@ -147,6 +148,9 @@ function runBuild(p) {
 }
 // The OCCT kernel (B-rep) lives in a Web Worker and is only loaded when a document uses it.
 let occt = null, buildTok = 0;
+// The tool registry the in-app agent applies its ops through (the command line uses the same one). The kernel client is a thin wrapper so the Worker loads only when a build is asked for.
+let toolReg = null;
+const agentTools = () => toolReg || (toolReg = createToolRegistry({ client: { build: (P, o) => getOcct().build(P, o) }, getProject: () => S.project }));
 function getOcct() {
   if (!occt) occt = createOcctClient({ workerUrl: 'occt-worker.js', onState: (st, detail) => { S.kstate = st; S.kdetail = detail; renderKState(); } });
   return occt;
@@ -1202,8 +1206,8 @@ async function sendPrompt() {
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
       selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
-      tryApply: (ops) => {
-        const r = applyOps(S.project, ops);
+      tools: agentTools(),
+      afterApply: (r) => {
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
         const res = build(r.project, wasm);
         const newBad = Object.entries(res.status).filter(([k, v]) => v.ok === false && !pre.includes(k));
