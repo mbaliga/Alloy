@@ -1,0 +1,168 @@
+// alloy-forge: the command line on top of the tool registry (src/tools/registry.js). No browser.
+//
+//   alloy-forge run --board b.step --brief brief.md --variants 3 --out out/
+//   alloy-forge tools            list the tools (what the in-app agent and this command share)
+//
+// Per variant it writes <out>/variant-N/ with the STEP, the 3MF plate, the scorecard (JSON) and the report (one HTML page), and <out>/summary.json.
+// Reader: with a model key in the environment (ALLOY_FORGE_KEY or ANTHROPIC_API_KEY) the design loop makes the variants; without one the rules
+// reader makes them at three sizes (normal, compact, tightest) and the summary says so. The key goes to the model endpoint and nowhere else.
+// Exit code: 0 when the best variant passes every hard check, 1 when none does, 2 for bad arguments or an unreadable board.
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { join, resolve, basename } from 'node:path';
+import * as R from 'replicad';
+import initOC from 'replicad-opencascadejs';
+import occtimportjs from 'occt-import-js';
+import { makeOps } from '../src/occt/ops.js';
+import { createSession } from '../src/occt/session.js';
+import { createLocalClient } from '../src/occt/client.js';
+import { createToolRegistry, TOOL_SPECS } from '../src/tools/registry.js';
+import { readAssembly } from '../src/assembly.js';
+import { previewCache } from '../src/assembly.js';
+import { emptyProject } from '../src/model.js';
+import { readCompact } from '../src/compact-words.js';
+
+export class UsageError extends Error {}
+const MAX_BOARD = 100 * 1024 * 1024, MAX_BRIEF = 64 * 1024, MAX_VARIANTS = 12;
+const FLAGS = { run: new Set(['--board', '--brief', '--variants', '--out']), tools: new Set(['--json']) };
+
+export function parseArgs(argv) {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === '--help' || cmd === '-h') return { cmd: 'help' };
+  if (!FLAGS[cmd]) throw new UsageError(`unknown command "${cmd}" (try: run, tools)`);
+  const o = { cmd };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (!FLAGS[cmd].has(a)) throw new UsageError(`unknown flag ${a} for "${cmd}"`);
+    if (a === '--json') { o.json = true; continue; }
+    const v = rest[++i]; if (v == null || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
+    o[a.slice(2)] = v;
+  }
+  if (cmd === 'run') {
+    for (const k of ['board', 'out']) if (!o[k]) throw new UsageError(`run needs --${k}`);
+    o.variants = o.variants === undefined ? 1 : Number(o.variants);
+    if (!Number.isInteger(o.variants) || o.variants < 1 || o.variants > MAX_VARIANTS) throw new UsageError(`--variants is a whole number from 1 to ${MAX_VARIANTS}`);
+  }
+  return o;
+}
+
+export const HELP = `alloy-forge: design an enclosure for a board with no browser.
+
+  alloy-forge run --board b.step [--brief brief.md] [--variants 3] --out out/
+  alloy-forge tools [--json]
+
+Writes STEP, 3MF, the scorecard and the report for each variant, and summary.json. With ANTHROPIC_API_KEY (or ALLOY_FORGE_KEY) set, a model
+makes the variants through the design loop; otherwise the rules reader makes up to three sizes. Exit 0: the best variant passes every hard check.
+`;
+
+export const modelKey = (env = process.env) => env.ALLOY_FORGE_KEY || env.ANTHROPIC_API_KEY || '';
+
+let kernel = null;
+async function getKernel() {
+  if (kernel) return kernel;
+  const oc = await initOC(); R.setOC(oc);
+  const occt = await occtimportjs();
+  kernel = { client: createLocalClient(createSession(makeOps(R, oc))), occt };
+  return kernel;
+}
+
+function readFileChecked(path, max, what, exts) {
+  if (!existsSync(path)) throw new UsageError(`${what} not found: ${path}`);
+  const st = statSync(path);
+  if (!st.isFile()) throw new UsageError(`${what} is not a file: ${path}`);
+  if (st.size > max) throw new UsageError(`${what} is too large (${Math.round(st.size / 1e6)} MB; the limit is ${Math.round(max / 1e6)} MB)`);
+  if (exts && !exts.test(path)) throw new UsageError(`${what} must be a ${exts.source.replace(/[\\$()]/g, '')} file`);
+  return readFileSync(path);
+}
+
+/** Variants from the rules reader: three sizes, the brief's own compact words first. */
+export function rulesLevels(brief, n) {
+  const rc = readCompact(brief || '', null), first = rc.words && Number.isInteger(rc.level) ? Math.max(0, Math.min(2, rc.level)) : null;
+  const order = first == null ? [0, 1, 2] : [first, ...[0, 1, 2].filter((l) => l !== first)];
+  return order.slice(0, n);
+}
+
+/** The STEP writer prints progress lines to stdout; keep them out of the command's own output. */
+async function quiet(fn) {
+  const w = process.stdout.write;
+  process.stdout.write = () => true;
+  try { return await fn(); } finally { process.stdout.write = w; }
+}
+
+/** One variant's outputs, written through the registry. Returns the row for summary.json. */
+async function deliver(tools, dir, label) {
+  mkdirSync(dir, { recursive: true });
+  const built = await quiet(() => tools.call('build', {}));
+  const row = { variant: label, built: built.ok && built.result.ok, files: [], failing: built.ok ? built.result.failing : [{ error: built.error }] };
+  if (!built.ok || !built.result.ok) return { ...row, passed: false, failed: ['build'], notes: ['the build did not produce a clean solid body'] };
+  const check = await tools.call('check', {});
+  row.passed = check.ok && check.result.passed; row.failed = check.ok ? check.result.failed : ['check'];
+  row.bodies = built.result.bodies;
+  for (const format of ['step', '3mf', 'scorecard', 'report']) {
+    const x = await quiet(() => tools.call('export', { format }));
+    if (!x.ok) { (row.notes ||= []).push(`${format}: ${x.error}`); continue; }
+    writeFileSync(join(dir, x.result.name), x.result.bytes || x.result.text);
+    row.files.push(x.result.name);
+    for (const n of x.result.notes || []) (row.notes ||= []).push(`${format}: ${n}`);
+  }
+  return row;
+}
+
+/** For tests: the shared kernel (so a test can wrap the client). */
+export const __kernelForTest = () => getKernel();
+
+export async function runRun(o, { env = process.env, log = console.log, callModel = null, runVariants = null, kernelOverride = null, now = () => 0 } = {}) {
+  const board = resolve(o.board), out = resolve(o.out);
+  const bytes = new Uint8Array(readFileChecked(board, MAX_BOARD, 'the board', /\.(step|stp)$/i));
+  const brief = o.brief ? readFileChecked(resolve(o.brief), MAX_BRIEF, 'the brief').toString('utf8') : '';
+  const { client, occt } = kernelOverride || await getKernel();
+  const name = basename(board).replace(/\.[^.]+$/, '');
+  let asset; try { const r = readAssembly(occt, bytes, name); asset = r.asset; previewCache.put('a1', asset, r.preview); } catch (e) { throw new UsageError(`could not read the board as STEP: ${String(e.message || e).slice(0, 200)}`); }
+  if (!asset.parts || !asset.parts.length) throw new UsageError('the board has no solid parts to design around');
+  mkdirSync(out, { recursive: true });
+  const base = () => { const P = emptyProject(); P.name = name; P.assets = { a1: asset }; return P; };
+  const key = modelKey(env), rows = [], notes = [];
+  const reg = (P) => { let cur = P; return createToolRegistry({ client, getProject: () => cur, setProject: (n) => { cur = n; }, now }); };
+  let reader;
+  if (key) {
+    reader = 'model';
+    const P = base(); P.settings.kernel = 'occt';
+    const rv = runVariants || (await import('../src/design-loop.js')).runVariants;
+    const cfg = { provider: 'anthropic', key }; if (env.ALLOY_FORGE_MODEL) cfg.model = env.ALLOY_FORGE_MODEL;
+    const list = await rv({ project: P, occt: client, goal: brief || 'Design an enclosure for this board.', cfg, n: o.variants, maxRounds: Number(env.ALLOY_FORGE_ROUNDS || 4), ...(callModel ? { callModel } : {}) });
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], tools = reg(v.project || base());
+      const row = await deliver(tools, join(out, `variant-${i + 1}`), i + 1);
+      rows.push({ ...row, loopOk: !!v.ok, rounds: (v.rounds || []).length, tokens: v.usage ? v.usage.tokens : 0 });
+      tools.dispose();
+    }
+  } else {
+    reader = 'rules';
+    notes.push('No model key in the environment (ALLOY_FORGE_KEY or ANTHROPIC_API_KEY): the variants are the rules reader at different sizes, not a model. The brief is used only for its size words.');
+    const levels = rulesLevels(brief, Math.min(o.variants, 3));
+    if (o.variants > 3) notes.push(`The rules reader makes 3 sizes at most, so ${o.variants} variants became ${levels.length}.`);
+    for (let i = 0; i < levels.length; i++) {
+      const tools = reg(base());
+      const ap = await tools.call('apply_ops', { ops: [{ op: 'design_enclosure', asset: 'a1', ...(levels[i] ? { compact: levels[i] } : {}) }], actor: 'user' });
+      const dir = join(out, `variant-${i + 1}`);
+      if (!ap.ok) { rows.push({ variant: i + 1, built: false, passed: false, failed: ['apply_ops'], files: [], notes: [ap.error], level: levels[i] }); tools.dispose(); continue; }
+      rows.push({ ...(await deliver(tools, dir, i + 1)), level: levels[i], rounds: 1, tokens: 0 });
+      tools.dispose();
+    }
+  }
+  const best = rows.findIndex((r) => r.passed);
+  const summary = { board: basename(board), brief: brief ? 'read' : 'none', reader, requested: o.variants, variants: rows, best: best < 0 ? null : best + 1, passed: best >= 0, notes };
+  writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+  log(`${reader} reader: ${rows.filter((r) => r.passed).length} of ${rows.length} variant${rows.length === 1 ? '' : 's'} pass every hard check; best: ${best < 0 ? 'none' : '#' + (best + 1)}. Wrote ${out}`);
+  for (const n of notes) log('note: ' + n);
+  for (const r of rows) log(`  #${r.variant} ${r.passed ? 'PASS' : 'FAIL'}${r.failed && r.failed.length ? ' (' + r.failed.join(', ') + ')' : ''}: ${r.files.join(', ') || 'no files'}`);
+  return { summary, code: best >= 0 ? 0 : 1 };
+}
+
+export async function main(argv, deps = {}) {
+  const log = deps.log || console.log;
+  let o;
+  try { o = parseArgs(argv); } catch (e) { if (e instanceof UsageError) { (deps.err || console.error)('alloy-forge: ' + e.message); return 2; } throw e; }
+  if (o.cmd === 'help') { log(HELP); return 0; }
+  if (o.cmd === 'tools') { log(o.json ? JSON.stringify(TOOL_SPECS.map((t) => ({ name: t.name, description: t.description, input: t.input })), null, 2) : TOOL_SPECS.map((t) => `${t.name.padEnd(13)} ${t.description}`).join('\n')); return 0; }
+  try { return (await runRun(o, deps)).code; } catch (e) { if (e instanceof UsageError) { (deps.err || console.error)('alloy-forge: ' + e.message); return 2; } throw e; }
+}
