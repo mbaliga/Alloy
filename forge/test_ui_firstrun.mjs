@@ -15,8 +15,9 @@ const { srv, url } = serveDist();
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 const overlap = (a, b) => !!a && !!b && a.width > 0 && b.width > 0 && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
-async function visit(vp, phone) {
+async function visit(vp, phone, empty = true) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 });
+  if (empty) await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the empty start (src/start-card.js START_EMPTY, owner decision pending); the default is the Pi Zero starter
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   return { ctx, page, T: `${vp.width}x${vp.height}` };
@@ -75,6 +76,15 @@ try {
       const card = await rect(page, '#reply'), stats = await rect(page, '#stats');
       assert.ok(card && stats, T + ': the card is open and the readout shows');
       assert.ok(!overlap(card, stats), `${T}: the opened card lies over the Shell / Cap readout: card ${JSON.stringify(card)}, readout ${JSON.stringify(stats)}`);
+    } finally { await ctx.close(); }
+  }
+  // the DEFAULT (START_EMPTY = false): a fresh visit opens the Pi Zero 2 W starter, as before the empty start; no start card, the starter's chips show
+  for (const [vp, phone] of [[{ width: 1440, height: 900 }, false], [{ width: 390, height: 844 }, true]]) {
+    const { ctx, page, T } = await visit(vp, phone, false);
+    try {
+      const st = await page.evaluate(() => { const A = window.__af, P = A.S.project; return { start: !!A.S.start, starter: Object.values(P.assets || {}).some((a) => a && a.starter), card: !!document.querySelector('#startcard') && !document.querySelector('#startcard').hidden, empty: document.body.classList.contains('emptystart') }; });
+      assert.deepEqual(st, { start: false, starter: true, card: false, empty: false }, T + ': the default fresh visit is the Pi Zero starter, no start card: ' + JSON.stringify(st));
+      await page.waitForSelector('#reply .chips.starter .chip', { timeout: 30000 });
     } finally { await ctx.close(); }
   }
   assert.deepEqual(errors, [], 'no page errors');

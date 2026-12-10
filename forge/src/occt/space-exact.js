@@ -8,6 +8,7 @@
 //   designed enclosure (outer given): the outer envelope minus the shell and the cap. Air in the openings through the walls counts.
 //   anything else: the box around the enclosure minus its solids; the pieces of air that do not reach the box's faces are the closed
 //   inside. When an opening joins the inside to the outside there is no closed piece, and the sampled value stays.
+import { plainMsg } from './plain.js';
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] }, { budgetMs = 20000, now = () => Date.now() } = {}) {
@@ -37,7 +38,7 @@ export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] 
         if (cav.length) out.cavity = { volume_mm3: cav.reduce((s, x) => s + k.volume(x), 0), method: 'closed air inside the case solids (B-rep)' };
         else out.cavity = { error: 'not closed (an opening joins inside and outside): the void is sampled' };
       }
-    } catch (e) { out.cavity = { error: 'the inside could not be cut exactly: ' + (e.message || e) }; cav = []; }
+    } catch (e) { out.cavity = { error: 'the inside could not be cut exactly: ' + plainMsg(e) }; cav = []; }
 
     // each part: its volume, its share inside the cavity, its distance to the walls
     let pv = 0, inC = 0, allIn = cav.length > 0, done = 0;
@@ -55,7 +56,7 @@ export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] 
         row.clearance_mm = row.status === 'clear' ? r3(d.value) : 0;
         if (row.status === 'clear' && d.p1 && d.p2) { const v3 = [d.p2[0] - d.p1[0], d.p2[1] - d.p1[1], d.p2[2] - d.p1[2]]; let a = 0; for (let q = 1; q < 3; q++) if (Math.abs(v3[q]) > Math.abs(v3[a])) a = q; row.side = (v3[a] < 0 ? '-' : '+') + 'xyz'[a]; }
         done++;
-      } catch (e) { warnings.push(`${p.name}: no exact distance (${e.message || e})`); allIn = false; }
+      } catch (e) { warnings.push(`${p.name}: no exact distance (${plainMsg(e)})`); allIn = false; }
       out.parts.push(row);
     }
     if (done === parts.length) out.parts_mm3 = pv;

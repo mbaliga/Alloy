@@ -52,7 +52,7 @@ import { localPlan } from './local-prompt.js';
 import { settle, stepText, compactState, reportParts, levelLabel } from './compact.js';
 import { withoutTallest, assumedTallText, chipLabel, nice } from './compact-lever.js';
 import { starterProject, ensureStarterPreview, STARTER } from './starter.js';
-import { mountStartCard, isEmptyProject, uploadKind, START_ACCEPT, START_COPY } from './start-card.js';
+import { mountStartCard, startEmpty, isEmptyProject, uploadKind, START_ACCEPT, START_COPY } from './start-card.js';
 import { renderPcbSection, renderCheckPane, KSTATE } from './pcb-ui.js';
 import { partActions, attachPartGizmo } from './parts-panel.js';
 import { previewState } from './part-ops.js';
@@ -74,7 +74,8 @@ import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
 import { mountPageTabs, mountAlign, pageOf } from './page-tabs.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
-import { mountRender, imageSettings } from './render/ui.js'; // the Render page: AI visualizations of the posed model (an image model the user sets)
+import { mountRender, imageSettings } from './render/ui.js';
+import { renderEnabled } from './render/flag.js'; // the Render page: AI visualizations of the posed model (an image model the user sets)
 import { mountReports } from './reports-page.js';
 import { afterRunStrip, afterEditStrip } from './next-steps.js';
 import { mountUx2 } from './ux2.js';
@@ -1431,8 +1432,8 @@ async function boot() {
   let proj = null;
   try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
   const startQ = new URLSearchParams(location.search).get('start');
-  // first visit (nothing saved): an empty project and the start card. ?start=box opens the plain box and lid and ?start=pizero the Pi Zero example (tests)
-  S.project = proj && proj.features ? migrate(proj) : startQ === 'box' ? wizardProject({ name: 'Enclosure' }) : startQ === 'pizero' ? starterProject() : emptyProject();
+  // first visit (nothing saved): the Pi Zero starter, or (START_EMPTY, owner decision pending) an empty project and the start card. ?start=box opens the plain box and lid and ?start=pizero the Pi Zero example (tests)
+  S.project = proj && proj.features ? migrate(proj) : startQ === 'box' ? wizardProject({ name: 'Enclosure' }) : startQ === 'pizero' ? starterProject() : startEmpty() ? emptyProject() : starterProject();
   S.start = isEmptyProject(S.project);
   S.project.bodies = S.project.bodies || {};
   if (S.project.settings && S.project.settings.units) setUnits(S.project.settings.units); // a project saved with units opens in them
@@ -1565,6 +1566,7 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
+  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // the Render tab is held back (src/render/flag.js): no tab, pane or image settings
   // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
   { const home = { p: null, next: null, r: null, rn: null }, homeR = { p: null, next: null };
     popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis' || p === 'loops' || p === 'reports' || p === 'render') renderPanes(); },
@@ -1617,8 +1619,8 @@ async function boot() {
   })();
   loopsPage = mountLoopsPage({ S, $, h, store, pop: popout, pane: loopPane, act: loopAct, preview: loopPreview, hist: () => (loopPane.library ? loopPane.library.history() : []), say, blip });
   loopsPage.sync();
-  imgSettings = imageSettings({ $, store }); imgSettings.wire();
-  renderUi = mountRender({ S, $, h, view, store, tip: tipToggle, blip, download, imgCfg: () => imgSettings.get(), textReady: () => !noModel(S.cfg), textName: () => PROV_NAME[S.cfg.provider] || S.cfg.provider,
+  if (renderEnabled()) imgSettings = imageSettings({ $, store }); if (imgSettings) imgSettings.wire();
+  if (renderEnabled()) renderUi = mountRender({ S, $, h, view, store, tip: tipToggle, blip, download, imgCfg: () => imgSettings.get(), textReady: () => !noModel(S.cfg), textName: () => PROV_NAME[S.cfg.provider] || S.cfg.provider,
     callText: (messages, signal, system) => callModel(S.cfg, messages, signal, system), openSettings, isPopped: (p) => !!(popout && popout.isOut(p)) });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,

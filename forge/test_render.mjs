@@ -1,13 +1,16 @@
 // Render tab, headless (node --test): the pixel functions (mask, provider masks, depth, edges, resampling, the composite that keeps object pixels exact),
 // the prompt builder and the text model's rewrite, the request builders per image provider against a mocked fetch (exact URLs, headers, body shape, and the
-// key never reaching another host), and the Alloy credits route api/image.js. Every picture here is made in code: a synthetic box seen from above.
+// key never reaching another host), (the Alloy credits route api/image.js is removed; the whole feature is behind src/render/flag.js, off by default). Every picture here is made in code: a synthetic box seen from above.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outSize, frameRect, alphaOf, withAlpha, grow, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, changedInside, coverage, b64ToBytes, bytesToB64 } from './src/render/pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, colourWord, REWRITE_SYSTEM } from './src/render/prompt.js';
 import { IMAGE_PROVIDERS, buildRequest, readImage, generateImage, comfyWorkflow, imageSet, explainImageError, openaiSize, GEMINI_REVISION } from './src/render/providers.js';
 import { memoryGallery } from './src/render/gallery.js';
-import imageHandler, { backend } from './api/image.js';
+import { setRenderEnabled, renderEnabled, RENDER_ENABLED } from './src/render/flag.js';
+
+// the feature is held back by default (src/render/flag.js); these tests exercise it with the flag on
+setRenderEnabled(true);
 
 // a synthetic layer set: W x H, a rectangle "object" with a soft (alpha 128) one-pixel rim, depth rising left to right on the object
 function synth(W = 32, H = 24) {
@@ -220,35 +223,15 @@ test('a cancelled call stops; an error becomes plain words', async () => {
 });
 test('the gallery in memory keeps newest first', async () => { const g = memoryGallery(); await g.put({ id: 'a', at: 1 }); await g.put({ id: 'b', at: 2 }); assert.deepEqual((await g.list()).map((x) => x.id), ['b', 'a']); await g.remove('b'); assert.equal((await g.list()).length, 1); });
 
-// ---- api/image.js: the same gate as api/claude.js, the key only in the server environment
-const ENV = { ALLOY_IMAGE_BACKEND: 'openai', OPENAI_API_KEY: 'sk-server-only', ALLOY_ACCESS_CODES: 'client:abcd-1234-efgh' };
-function run(body, headers = {}, env = ENV) {
-  const { f, calls } = mock([[/images\/edits$/, () => ({ json: { data: [{ b64_json: PNG }] } })]]);
-  const res = { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = JSON.parse(b); } };
-  const req = { method: 'POST', headers: { host: 'forge.example', origin: 'https://forge.example', 'x-alloy-access': 'abcd-1234-efgh', ...headers }, body };
-  return imageHandler(req, res, env, f).then(() => ({ res, calls }));
-}
-const BODY = { mode: 'faithful', prompt: 'A pod.', aspect: '1:1', image: JOB.image, maskKeep: JOB.maskKeep, maskEdit: JOB.maskEdit };
-test('api/image: a valid code gets a picture made with the server key; the code is never forwarded', async () => {
-  const { res, calls } = await run(BODY);
-  assert.equal(res.statusCode, 200); assert.equal(res.body.image, PNG); assert.equal(res.headers['cache-control'], 'no-store');
-  assert.equal(calls[0].url, 'https://api.openai.com/v1/images/edits'); assert.equal(calls[0].init.headers.authorization, 'Bearer sk-server-only');
-  assert.ok(!JSON.stringify(calls[0].init.headers).includes('abcd-1234-efgh') && !bodyText(calls[0].init.body).includes('abcd-1234-efgh'));
-  assert.equal(backend({ ALLOY_IMAGE_BACKEND: 'gemini', GEMINI_API_KEY: 'g' }).provider, 'gemini'); assert.equal(backend({ ALLOY_IMAGE_BACKEND: 'comfyui' }), null);
-});
-test('api/image refuses: no backend key, wrong code, other origin, bad fields, too large, GET; and rate-limits per code', async () => {
-  assert.equal((await run(BODY, {}, { ...ENV, OPENAI_API_KEY: '' })).res.statusCode, 503);
-  assert.equal((await run(BODY, { 'x-alloy-access': 'wrong-code-0000' })).res.statusCode, 401);
-  assert.equal((await run(BODY, { origin: 'https://evil.example' })).res.statusCode, 403);
-  assert.equal((await run({ ...BODY, prompt: '' })).res.statusCode, 400);
-  assert.equal((await run({ ...BODY, maskKeep: undefined })).res.statusCode, 400);
-  assert.equal((await run({ ...BODY, image: 'not base64!' })).res.statusCode, 400);
-  assert.equal((await run({ ...BODY, image: 'A'.repeat(4 * 1024 * 1024 + 10) })).res.statusCode, 413);
-  const r = { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = JSON.parse(b); } };
-  await imageHandler({ method: 'GET', headers: {} }, r, ENV); assert.equal(r.statusCode, 405);
-  const env = { ...ENV, ALLOY_ACCESS_CODES: 'rl:img-rate-limit-code' }; let last;
-  for (let i = 0; i < 21; i++) last = await run(BODY, { 'x-alloy-access': 'img-rate-limit-code' }, env);
-  assert.equal(last.res.statusCode, 429);
+// api/image.js (the Alloy credits route) is removed: no route is deployed while the Render tab is held back.
+test('flag OFF (the default): generateImage refuses and fetch is never called', async () => {
+  assert.equal(RENDER_ENABLED, false);
+  setRenderEnabled(null); assert.equal(renderEnabled(), false, 'default off');
+  let calls = 0; const f = async () => { calls++; return { ok: true, json: async () => ({}) }; };
+  for (const p of ['openai', 'gemini', 'fal', 'replicate', 'comfyui', 'alloy']) await assert.rejects(generateImage({ provider: p, key: KEY }, JOB, { fetch: f }), /switched off/);
+  const g = globalThis.fetch; let gc = 0; globalThis.fetch = () => { gc++; return Promise.reject(new Error('no')); };
+  try { await assert.rejects(generateImage({ provider: 'openai', key: KEY }, JOB), /switched off/); } finally { globalThis.fetch = g; setRenderEnabled(true); }
+  assert.equal(calls, 0); assert.equal(gc, 0); assert.equal(renderEnabled(), true);
 });
 test('every provider in the list has a label and a default base; keyed ones say so', () => {
   for (const [k, P] of Object.entries(IMAGE_PROVIDERS)) { assert.ok(P.label, k); if (k !== 'none') assert.ok(P.base, k); }

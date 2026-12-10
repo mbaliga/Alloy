@@ -17,6 +17,7 @@
 //  - ComfyUI (local): POST /upload/image (multipart image), POST /prompt {prompt, client_id} -> prompt_id, GET /history/{id}, GET /view, POST /interrupt (routes from
 //    the ComfyUI server docs; UNVERIFIED: exact field names, taken from server.py as known). A page on another origin needs ComfyUI started with --enable-cors-header.
 import { b64ToBytes, bytesToB64 } from './pixels.js';
+import { renderEnabled } from './flag.js';
 
 export const IMAGE_PROVIDERS = {
   none: { label: 'None', base: '', model: '', key: false },
@@ -143,6 +144,7 @@ const wait = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(re
  * o: { fetch, signal, onStatus(text), poll (ms), timeout (ms) }. The key is sent only with requests to the provider's base; a result URL elsewhere is fetched bare.
  */
 export async function generateImage(cfg, job, o = {}) {
+  if (!renderEnabled()) throw new Error('The Render tab is switched off in this build; nothing was sent.');
   const f = o.fetch || fetch, signal = o.signal, say = o.onStatus || (() => {}), poll = o.poll ?? 1500, deadline = Date.now() + (o.timeout ?? 180000);
   const who = providerName(cfg), base = baseOf(cfg);
   const call = async (url, init) => { const r = await f(url, { ...init, signal }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(errText(j, r)); return j; };

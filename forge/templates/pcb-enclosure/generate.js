@@ -14,6 +14,7 @@
 //   ctx  { sources: { id: Shape }, warn(msg) }
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
+import { plainMsg } from '../../src/occt/plain.js';
 
 export const FASTENERS = {
   M2: { pilotR: 0.8, clearR: 1.1, headR: 2.1 },
@@ -252,7 +253,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   for (const keep of pcb.keep || []) {
     const src = ctx.sources && ctx.sources[keep.source];
     if (!src) { warn(`keep "${keep.name}": source "${keep.source}" is not loaded; region skipped`); continue; }
-    const pieces = (keep.boxes || []).map((b) => { try { return src.intersect(k.box(...b.map((v) => coord(v, ref)))); } catch (e) { warn(`keep "${keep.name}" region failed: ${e.message}`); return null; } }).filter(Boolean);
+    const pieces = (keep.boxes || []).map((b) => { try { return src.intersect(k.box(...b.map((v) => coord(v, ref)))); } catch (e) { warn(`keep "${keep.name}" region failed: ${plainMsg(e)}`); return null; } }).filter(Boolean);
     for (const pc of pieces) { // one at a time: fusing the pieces first and then the body failed on OCCT for coplanar contact
       const next = shell.fuse(pc);
       if (next.solids.length) shell = next; else warn(`keep "${keep.name}": a region could not be merged`);
@@ -272,7 +273,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
     const prisms = [];
     const zc = (st[0] && st[0].zc) || 0; // the pattern follows the centre line of the shell
-    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
+    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + plainMsg(e)); } }
     lap('cellPrisms');
     if (prisms.length) {
       const keepClear = tx.keepClearHalfWidth ?? 10.2;
@@ -300,6 +301,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   }
   lap('pilots');
   let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn, bound));
+  if ((enc.cap || {}).type !== 'none' && (!cap || !cap.solids || !cap.solids.length)) throw new Error('rear cap: the kernel returned no solid for it'); // a missing cap is a failure, not an enclosure that happens to have none
   // whatever of the shell still reaches into the cap's space (a cradle block that runs to the rear face) is taken out of the cap: the two never overlap
   if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
     try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }

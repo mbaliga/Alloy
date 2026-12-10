@@ -19,6 +19,13 @@ const errors = [];
 
 async function visit(vp, touch, full) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
+  if (full) { // the DEFAULT (START_EMPTY = false): a fresh visit opens the Pi Zero 2 W starter and no start card
+    const dctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 }), dp = await dctx.newPage(); dp.on('pageerror', (e) => errors.push(e.message));
+    await dp.goto(url); await dp.waitForFunction(() => document.body.classList.contains('ready') && !!window.__af.view.asmBox(), null, { timeout: 60000 });
+    const d = await dp.evaluate(() => ({ a: Object.values(window.__af.S.project.assets).map((x) => [x.name, !!x.starter]), card: !document.querySelector('#startcard').hidden, start: !!window.__af.S.start }));
+    assert.deepEqual(d, { a: [['Raspberry Pi Zero 2 W', true]], card: false, start: false }, `${vp.width}x${vp.height}: the default fresh visit is the Pi Zero starter`); await dctx.close();
+  }
+  await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the rest of this test walks the empty start (src/start-card.js START_EMPTY, owner decision pending)
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   // a host that gates its files behind a login cookie (a preview deployment): the built-in analyses are fetched with that cookie or not at all
   await ctx.addCookies([{ name: 'gate', value: '1', url }]);

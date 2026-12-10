@@ -29,6 +29,7 @@ const DESK = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
 async function open(vp, touch, q = '') {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
+  await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the empty start (src/start-card.js START_EMPTY, owner decision pending); the default is the Pi Zero starter
   ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && new URL(r.url()).origin !== origin) foreign.push(r.url()); });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url + 'index.html' + q); await ready(page);

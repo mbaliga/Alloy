@@ -18,10 +18,14 @@ import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '..
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
 import { effAsset } from '../part-ops.js';
+import { RAW, plainMsg } from './plain.js';
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
+/** Do two boxes touch or overlap? a is { min, max } from k.bounds, b is [x0,x1,y0,y1,z0,z1]. */
+const boxesMeet = (a, b) => [0, 1, 2].every((q) => a.min[q] <= b[2 * q + 1] + 1e-6 && a.max[q] >= b[2 * q] - 1e-6);
+const flat6 = (bb) => [0, 1, 2].flatMap((q) => [bb.min[q], bb.max[q]]);
 const r2 = (v) => Math.round(v * 100) / 100;
 const b64ToBytes = (b64) => (typeof atob === 'function' ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(b64, 'base64')));
 
@@ -181,16 +185,18 @@ export function createSession(k, { log = () => {} } = {}) {
       const solid = pickPart(src[f.asset], a.parts[i]) || pickPart(src[f.asset], a.parts[i], 3); // a curved solid's B-rep box can be a little looser than the preview mesh box
       if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
       let piece;
-      try { piece = orientShape(solid, a).intersect(k.box(b[0], b[1], b[2], b[3], b[4], b[5])); } catch (_) { continue; } // disjoint
+      const os = orientShape(solid, a);
+      if (!boxesMeet(k.bounds(os), b)) continue; // disjoint: nothing of this part is in the box. A kernel failure past this point is not swallowed, it fails the feature.
+      piece = os.intersect(k.box(b[0], b[1], b[2], b[3], b[4], b[5]));
       if (!piece.solids.length) continue;
       region = region ? region.fuse(piece) : piece;
     }
     if (!region || !region.solids.length) throw new Error(`the box holds no material of ${idx.map((i) => '"' + a.parts[i].name + '"').join(', ')}: move or grow it over the part you want to keep`);
     const enc = extra.enclosure;
     if (enc) { // cavities still subtract inside the region, only where a part sits (and a connector opening stays open)
-      for (const ko of Object.values(enc.gen.keepouts || {})) { if (!ko) continue; try { region = region.cut(ko.clone()); } catch (_) { /* disjoint */ } }
+      for (const ko of Object.values(enc.gen.keepouts || {})) { if (!ko) continue; if (boxesMeet(k.bounds(region), flat6(k.bounds(ko)))) region = region.cut(ko.clone()); } // a keep-out that really overlaps and fails to cut fails the feature, it is not skipped
       let bound = null; try { const rb = k.bounds(region), gb = enc.gen.bound; bound = [0, 1, 2].flatMap((q) => [Math.min(rb.min[q], gb ? gb[2 * q] : Infinity), Math.max(rb.max[q], gb ? gb[2 * q + 1] : -Infinity)]); } catch (_) { bound = null; }
-      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { try { region = region.cut(k.box(...throughBox(c, enc.pcb, bound))); } catch (_) { /* disjoint */ } } // an opening is a channel through the kept region too
+      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { const tb = throughBox(c, enc.pcb, bound); if (boxesMeet(k.bounds(region), tb)) region = region.cut(k.box(...tb)); } // an opening is a channel through the kept region too
     }
     if (!region.solids.length) throw new Error('nothing is left of the region after the parts\' keep-outs are subtracted');
     const tn = f.body || KEEP_DEFAULT_BODY, cur = bodies.get(tn);
@@ -203,18 +209,18 @@ export function createSession(k, { log = () => {} } = {}) {
 
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
   /** Kernel exceptions are C++ or wasm text. Anything that looks like it gets a plain sentence; our own messages pass through. */
-  const RAW = /not type|is null|Standard_|StdFail|BRep[A-Z_]|Geom_|TopoDS|OpenCascade|\bwasm\b|unreachable|memory access|RuntimeError|Aborted/;
   function plainError(f, e) {
     const m = String((e && e.message) || e);
     if (!RAW.test(m)) return m;
     return `"${f.name || f.type}" (${f.type}) could not be built: the kernel could not make a clean solid from it. The shape is probably too thin or too tightly curved for these numbers. Try a smaller radius, a thicker wall or a simpler path.`;
   }
-  const HINT = { fillet: 'try a smaller radius or fewer edges', hollow: 'try a thinner wall or another open side', offset_body: 'try a smaller distance', sweep: 'try a gentler path or a smaller profile', loft: 'try profiles with the same number of edges', revolve: 'try a simpler profile', extrude: 'try a simpler profile or a smaller taper' };
+  const HINT = { fillet: 'try a smaller radius or fewer edges', hollow: 'try a thinner wall or another open side', offset_body: 'try a smaller distance', sweep: 'try a gentler path or a smaller profile', loft: 'try profiles with the same number of edges', revolve: 'try a simpler profile', enclosure: 'try a thicker wall, a different clearance or another style', keep_from: 'try a smaller box or a box that does not end on a thin edge of the old case', extrude: 'try a simpler profile or a smaller taper' };
   /** After a B-rep feature, every body it wrote must be a valid solid. An invalid result fails the feature (the caller restores the bodies). */
   function guardValid(f, before, bodies) {
     for (const [name, shape] of bodies) {
       if (before.get(name) === shape) continue;
-      if (!shape || !shape.solids || !shape.solids.length) continue; // an empty result is reported by the features that cannot be empty
+      if (!shape) throw new Error(`"${f.name || f.type}" left no usable shape in body "${name}", so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`); // a null kernel result is a failure, never a body
+      if (!shape.solids || !shape.solids.length) continue; // an empty result is reported by the features that cannot be empty
       if (k.isValid(shape) === false) throw new Error(`"${f.name || f.type}" made an invalid solid in body "${name}", so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`);
     }
   }
@@ -227,7 +233,7 @@ export function createSession(k, { log = () => {} } = {}) {
     let fatal = null;
     const src = {};
     for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.kind === 'assembly' && a.stepB64) { // a model import's STEP bytes are only there to be read again as an assembly
-      try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${e.message || e}`); }
+      try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${plainMsg(e, 'the file is not a readable solid model')}`); }
     }
     const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
     const keeps = []; // keep_from features run after everything else so no cut (vents, ports, later edits) removes a kept region
@@ -282,14 +288,17 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
        })();
-       if (f.type !== 'enclosure') guardValid(f, before, bodies);
+       guardValid(f, before, bodies); // the enclosure's shell and cap too: a generated body is held to the same rule as a modelled one
       } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
+        if (f.type === 'enclosure') { for (let i = refs.length - 1; i >= 0; i--) if (String(refs[i].id).startsWith(f.id + ':')) refs.splice(i, 1); delete extra.enclosure; } // and no half-built enclosure is left for the checks or keep_from to read
         status[f.id] = { ok: false, error: plainError(f, e) };
       }
     }
+    const encFailed = project.features.some((g) => g.type === 'enclosure' && !g.suppressed && status[g.id] && status[g.id].ok === false);
     for (const f of keeps) {
       const before = new Map(bodies);
+      if (encFailed && !extra.enclosure) { status[f.id] = { ok: false, error: `"${f.name || f.type}" was not applied: the enclosure it is kept into did not build, so there is no shell to join the old case's region to. Fix the enclosure first.` }; continue; }
       try { applyKeep(f, project, src, bodies, extra, num, warnings, status); guardValid(f, before, bodies); } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh);
         status[f.id] = { ok: false, error: plainError(f, e) };

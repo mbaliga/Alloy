@@ -3,6 +3,7 @@
 // Any unselected tab can be dragged out of the bar (or popped out from the keyboard): it becomes a window over the current page (src/popout.js) and the tab shows a popped state.
 // Which tab is current is derived from the left panel's pane (S.pane), so every old way of opening Analyze or Loop (a chip, the header
 // flask, the bottom bar) lands on the right tab. The choice is remembered in this browser only.
+import { renderEnabled } from './render/flag.js';
 const KEY = 'forge.page';
 export const PAGE_OF = { analyze: 'analysis', loop: 'loops', reports: 'reports', render: 'render' };
 export const pageOf = (pane) => PAGE_OF[pane] || 'design';
@@ -448,7 +449,7 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
   const tabs = [...strip.querySelectorAll('[role=tab]')];
   let ready = false;
   const mobile = () => matchMedia('(max-width:899px)').matches;
-  const saved = () => { try { const v = localStorage.getItem(KEY); return v === 'analysis' || v === 'loops' || v === 'reports' || v === 'render' ? v : 'design'; } catch (_) { return 'design'; } };
+  const saved = () => { try { const v = localStorage.getItem(KEY); return v === 'analysis' || v === 'loops' || v === 'reports' || (v === 'render' && renderEnabled()) ? v : 'design'; } catch (_) { return 'design'; } };
   const save = (p) => { try { localStorage.setItem(KEY, p); } catch (_) { /* private mode: the tab just is not remembered */ } };
 
   function badge() {

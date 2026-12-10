@@ -4,6 +4,12 @@
 // The card exists only while the project is empty (the middle of the view is canvas once a model is loaded). It disappears as soon as there is
 // anything in the project and does not come back by itself: only "New project" asks for it again. Pure helpers are exported for tests.
 
+// OWNER DECISION PENDING: does a fresh visit (nothing saved) open this empty start, or the Pi Zero 2 W starter as before the snapshot?
+// START_EMPTY = false (the default) keeps the old behaviour: the Pi Zero starter. true opens the empty start card. Tests flip it with
+// window.__ALLOY_START_EMPTY__ = true before the page loads. "New project" and the card itself work either way.
+export const START_EMPTY = false;
+export const startEmpty = () => (typeof window !== 'undefined' && typeof window.__ALLOY_START_EMPTY__ === 'boolean') ? window.__ALLOY_START_EMPTY__ : START_EMPTY;
+
 /** True when the project has nothing in it: no steps and no imported board or model. */
 export const isEmptyProject = (P) => !!P && !(P.features || []).length && !Object.keys(P.assets || {}).length;
 

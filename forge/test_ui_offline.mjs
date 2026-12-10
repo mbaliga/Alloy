@@ -36,6 +36,7 @@ const errors = [], foreign = [], failed = [], seen = [];
 let recording = false;
 async function open(viewport, opts = {}) {
   const ctx = await browser.newContext({ viewport, ...opts });
+  await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the empty start (src/start-card.js START_EMPTY, owner decision pending); the default is the Pi Zero starter
   ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && new URL(r.url()).origin !== origin) foreign.push(r.url()); if (recording) seen.push(r.url()); });
   ctx.on('requestfailed', (r) => { if (recording) failed.push(r.url() + ' ' + (r.failure() || {}).errorText); });
   const page = await ctx.newPage();

@@ -5,7 +5,8 @@
 // Content moves, it is never copied: MODEL re-seats the one viewport (#vp, one WebGL context) over the window body, ANALYSIS moves #p-analyze, REPORTS moves #p-reports, LOOPS moves #loopsurf.
 // Pure helpers are exported for headless tests; everything that needs the DOM is inside mountPopout().
 import { iconSvg } from './icons.js';
-export const PAGES = ['design', 'loops', 'analysis', 'render', 'reports']; // the page bar's order (final): Model, Loops, Analysis, Render, Reports (Render next to Analysis)
+import { renderEnabled } from './render/flag.js';
+export const PAGES = ['design', 'loops', 'analysis', ...(renderEnabled() ? ['render'] : []), 'reports']; // the page bar's order (final): Model, Loops, Analysis, Render, Reports (Render next to Analysis)
 export const NAME = { design: 'Model', loops: 'Loops', analysis: 'Analysis', reports: 'Reports', render: 'Render' };
 export const WIN_MIN = { w: 280, h: 220 };
 
