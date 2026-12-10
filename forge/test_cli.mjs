@@ -104,3 +104,24 @@ test('exit 1 when no variant passes every hard check: a board whose enclosure ca
   assert.equal(r.code, 1); const sum = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8'));
   assert.equal(sum.passed, false); assert.equal(sum.best, null); assert.equal(sum.variants[0].built, false); assert.match(JSON.stringify(sum.variants[0].failing), /kernel out of memory/); assert.match(r.out, /best: none/);
 });
+
+test('a STEP export that fails fails the variant (the STEP is the main deliverable), and the console says so', async () => {
+  const out = join(work, 'outstep'); const { client, occt } = await (await import('./cli/run.mjs')).__kernelForTest();
+  const wrap = { build: async (...a) => { const b = await client.build(...a); return new Proxy(b, { get: (t, k) => (k === 'stepBlob' ? async () => { throw new Error('step writer failed'); } : t[k]) }); } };
+  const r = await run(['run', '--board', boardPath, '--out', out], { env: {}, kernelOverride: { client: wrap, occt } });
+  assert.equal(r.code, 1); const sum = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8'));
+  assert.equal(sum.variants[0].passed, false); assert.ok(sum.variants[0].failed.includes('step export')); assert.match(r.out, /FAIL \(.*step export/); assert.match(JSON.stringify(sum.variants[0].notes), /step writer failed/);
+});
+
+test('--out is cleaned of the last run\'s variant folders and summary, so stale files never pass for fresh ones; other files are left alone', async () => {
+  const out = join(work, 'outstale'); writeFileSync(join(work, 'keep.txt'), 'x');
+  await run(['run', '--board', boardPath, '--variants', '3', '--out', out], { env: {} }); writeFileSync(join(out, 'mine.txt'), 'keep me');
+  await run(['run', '--board', boardPath, '--variants', '1', '--out', out], { env: {} });
+  assert.deepEqual(readdirSync(out).sort(), ['mine.txt', 'summary.json', 'variant-1']);
+});
+
+test('with a key the provider rejects, the failure says why instead of "the build failed"', async () => {
+  const runVariants = async () => [{ index: 0, ok: false, error: 'the model endpoint answered 401: bad key', rounds: [{}], usage: { tokens: 0 }, project: null }];
+  const out = join(work, 'outkey'); const r = await run(['run', '--board', boardPath, '--out', out], { env: { ANTHROPIC_API_KEY: 'sk-test-0123456789' }, runVariants });
+  assert.equal(r.code, 1); const sum = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')); assert.match(JSON.stringify(sum.variants[0].notes), /model loop: the model endpoint answered 401/);
+});

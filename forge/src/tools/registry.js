@@ -3,7 +3,7 @@
 // Environment-agnostic: no DOM, no fs, no network. The host supplies what it has through `env`:
 //
 //   const tools = createToolRegistry({ client, getProject, setProject, readStep })
-//   await tools.call('apply_ops', { ops, actor })   -> { ok: true, result } | { ok: false, error }     (never throws)
+//   await tools.call('apply_ops', { ops })   -> { ok: true, result } | { ok: false, error }     (never throws)
 //   tools.list()                                    -> [{ name, description, input }]  (what a model is told)
 //
 // env.client       an OCCT build client (src/occt/client.js: createLocalClient in Node, the Worker client in the app)
@@ -25,7 +25,7 @@ const FORMATS = ['step', '3mf', 'stl', 'report', 'scorecard'];
 export const TOOL_SPECS = [
   { name: 'read_project', description: 'Read the current design: parameters, features, bodies and assets (without geometry).', input: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'read_board', description: 'Read a STEP assembly of a board into the design as an asset and list its parts with sizes. Parts are then tagged by a design_enclosure op.', input: { type: 'object', properties: { bytes: { type: 'object', description: 'the STEP file as a Uint8Array' }, name: { type: 'string' }, id: { type: 'string' } }, required: ['bytes'], additionalProperties: false } },
-  { name: 'apply_ops', description: 'Apply typed ops to the design. Validated; locks are enforced; nothing is applied if any op fails.', input: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, actor: { type: 'string', enum: ['ai', 'user', 'ext'] } }, required: ['ops'], additionalProperties: false } },
+  { name: 'apply_ops', description: 'Apply typed ops to the design. Validated; locks are enforced; nothing is applied if any op fails.', input: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, }, required: ['ops'], additionalProperties: false } },
   { name: 'build', description: 'Build the design on the B-rep kernel. Reports bodies, their validity and any failing feature.', input: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'check', description: 'Run the exact checks on the last build (building first if needed). Returns the scorecard.', input: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'render', description: 'Draw the last build from the standard views as SVG images (no browser needed).', input: { type: 'object', properties: { views: { type: 'array', items: { type: 'string', enum: Object.keys(VIEW_LABELS) } } }, additionalProperties: false } },
@@ -67,8 +67,8 @@ export function createToolRegistry(env) {
       return { id, name: asset.name, parts: (asset.parts || []).map((p) => ({ name: p.name, size_mm: p.bbox ? p.bbox.max.map((v, i) => r2(v - p.bbox.min[i])) : null })) };
     },
 
-    apply_ops({ ops, actor = 'ai' }) {
-      const r = applyOps(env.getProject(), ops, { actor }); // throws a plain message when an op is invalid or a lock stops it
+    apply_ops({ ops }) {
+      const r = applyOps(env.getProject(), ops, { actor: env.actor || 'ai' }); // the caller never chooses: a model driving the tools is 'ai' and cannot reach user-only ops; throws a plain message when an op is invalid or a lock stops it
       if (env.setProject) { env.setProject(r.project); dispose(); }
       return { log: r.log, project: r.project };
     },

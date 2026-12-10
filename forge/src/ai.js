@@ -161,7 +161,7 @@ export async function callModel(cfg, messages, signal, system = systemPrompt(), 
 export async function assist({ cfg, history, prompt, project, summary, selection, tryApply, tools = null, afterApply = null, signal, retries = 2 }) {
   const apply = async (ops) => {
     if (!tools) return tryApply(ops);
-    const a = await tools.call('apply_ops', { ops, actor: 'ai' });
+    const a = await tools.call('apply_ops', { ops });
     if (!a.ok) throw new Error(a.error);
     return afterApply ? (await afterApply(a.result, ops)) || a.result : a.result;
   };

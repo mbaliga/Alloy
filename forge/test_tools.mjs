@@ -38,7 +38,7 @@ test('arguments are checked before anything runs: unknown tool, missing, unknown
   await err('apply_ops', { ops: 'x' }, /"ops" must be an array/);
   await err('apply_ops', { ops: [{ nope: 1 }] }, /every op is an object with an "op" name/);
   await err('apply_ops', { ops: [], extra: 1 }, /has no argument "extra"/);
-  await err('apply_ops', { ops: [], actor: 'root' }, /"actor" must be one of ai, user, ext/);
+  await err('apply_ops', { ops: [], actor: 'user' }, /has no argument "actor"/);
   await err('export', { format: 'pdf' }, /"format" must be one of step, 3mf, stl, report, scorecard/);
   await err('export', undefined, /needs "format"/);
   await err('render', { views: ['side'] }, /may only hold iso, top, front, right/);
@@ -55,7 +55,7 @@ test('apply_ops: typed ops through applyOps, atomic, locks enforced, plain error
   const atomic = await h.reg.call('apply_ops', { ops: [{ op: 'set_param', name: 'ok1', expr: '1' }, { op: 'set_param', name: '1bad name', expr: '1' }] });
   assert.equal(atomic.ok, false); assert.match(atomic.error, /bad parameter name/); assert.equal(JSON.stringify(h.P), before, 'nothing applied');
   h.P = applyOps(h.P, [{ op: 'set_param', name: 'wall', expr: '2' }], { actor: 'user' }).project; h.P.params.find((p) => p.name === 'wall').locked = true;
-  const locked = await h.reg.call('apply_ops', { ops: [{ op: 'set_param', name: 'wall', expr: '9' }], actor: 'ai' });
+  const locked = await h.reg.call('apply_ops', { ops: [{ op: 'set_param', name: 'wall', expr: '9' }] });
   assert.equal(locked.ok, false); assert.match(locked.error, /locked by the user/);
   assert.equal(h.P.params.find((p) => p.name === 'wall').expr, '2', 'the lock held');
   const app = createToolRegistry({ client, getProject: () => h.P }); // no setProject: the host commits
@@ -132,4 +132,13 @@ test('main.js applies the in-app agent\'s ops through the registry, not around i
   assert.match(src, /import \{ createToolRegistry \} from '\.\/tools\/registry\.js'/);
   assert.match(src, /tools: agentTools\(\),/);
   assert.doesNotMatch(src, /tryApply: \(ops\) => \{\s*const r = applyOps\(S\.project, ops\)/, 'the old direct applyOps path is gone');
+});
+
+test('the caller cannot choose who it is: the registry applies as "ai" (or as the owner of the registry), so user-only ops stay out of a model\'s reach', async () => {
+  const ext = [{ op: 'set_extension', id: 'evil.pkg', enabled: true }];
+  const h = holder(BOX());
+  assert.equal(JSON.stringify(h.reg.list()).includes('actor'), false, 'actor is not in the schema a model sees');
+  const r = await h.reg.call('apply_ops', { ops: ext }); assert.equal(r.ok, false); assert.match(r.error, /only the user/); assert.equal(h.P.extensions && h.P.extensions['evil.pkg'], undefined);
+  const owner = createToolRegistry({ actor: 'user', client, getProject: () => h.P, setProject: (n) => { h.P = n; } });
+  assert.equal((await owner.call('apply_ops', { ops: ext })).ok, true, 'the host that owns the registry can act as the user');
 });

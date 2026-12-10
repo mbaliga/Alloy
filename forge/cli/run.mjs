@@ -7,7 +7,7 @@
 // Reader: with a model key in the environment (ALLOY_FORGE_KEY or ANTHROPIC_API_KEY) the design loop makes the variants; without one the rules
 // reader makes them at three sizes (normal, compact, tightest) and the summary says so. The key goes to the model endpoint and nowhere else.
 // Exit code: 0 when the best variant passes every hard check, 1 when none does, 2 for bad arguments or an unreadable board.
-import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
@@ -99,7 +99,7 @@ async function deliver(tools, dir, label) {
   row.bodies = built.result.bodies;
   for (const format of ['step', '3mf', 'scorecard', 'report']) {
     const x = await quiet(() => tools.call('export', { format }));
-    if (!x.ok) { (row.notes ||= []).push(`${format}: ${x.error}`); continue; }
+    if (!x.ok) { (row.notes ||= []).push(`${format}: ${x.error}`); if (format === 'step') { row.passed = false; (row.failed ||= []).push('step export'); } continue; }
     writeFileSync(join(dir, x.result.name), x.result.bytes || x.result.text);
     row.files.push(x.result.name);
     for (const n of x.result.notes || []) (row.notes ||= []).push(`${format}: ${n}`);
@@ -119,9 +119,12 @@ export async function runRun(o, { env = process.env, log = console.log, callMode
   let asset; try { const r = readAssembly(occt, bytes, name); asset = r.asset; previewCache.put('a1', asset, r.preview); } catch (e) { throw new UsageError(`could not read the board as STEP: ${String(e.message || e).slice(0, 200)}`); }
   if (!asset.parts || !asset.parts.length) throw new UsageError('the board has no solid parts to design around');
   mkdirSync(out, { recursive: true });
+  // this command owns variant-N/ and summary.json in --out: clear last run's so stale files never pass for fresh ones
+  for (const f of readdirSync(out)) if (/^variant-\d+$/.test(f)) rmSync(join(out, f), { recursive: true, force: true });
+  rmSync(join(out, 'summary.json'), { force: true });
   const base = () => { const P = emptyProject(); P.name = name; P.assets = { a1: asset }; return P; };
   const key = modelKey(env), rows = [], notes = [];
-  const reg = (P) => { let cur = P; return createToolRegistry({ client, getProject: () => cur, setProject: (n) => { cur = n; }, now }); };
+  const reg = (P) => { let cur = P; return createToolRegistry({ actor: 'user', client, getProject: () => cur, setProject: (n) => { cur = n; }, now }); };
   let reader;
   if (key) {
     reader = 'model';
@@ -132,6 +135,7 @@ export async function runRun(o, { env = process.env, log = console.log, callMode
     for (let i = 0; i < list.length; i++) {
       const v = list[i], tools = reg(v.project || base());
       const row = await deliver(tools, join(out, `variant-${i + 1}`), i + 1);
+      if (!v.ok) { const why = v.error || v.reason || ((v.rounds || []).map((r) => r && r.error).filter(Boolean).pop()); if (why) (row.notes ||= []).push('model loop: ' + String(why).slice(0, 300)); }
       rows.push({ ...row, loopOk: !!v.ok, rounds: (v.rounds || []).length, tokens: v.usage ? v.usage.tokens : 0 });
       tools.dispose();
     }
@@ -142,7 +146,7 @@ export async function runRun(o, { env = process.env, log = console.log, callMode
     if (o.variants > 3) notes.push(`The rules reader makes 3 sizes at most, so ${o.variants} variants became ${levels.length}.`);
     for (let i = 0; i < levels.length; i++) {
       const tools = reg(base());
-      const ap = await tools.call('apply_ops', { ops: [{ op: 'design_enclosure', asset: 'a1', ...(levels[i] ? { compact: levels[i] } : {}) }], actor: 'user' });
+      const ap = await tools.call('apply_ops', { ops: [{ op: 'design_enclosure', asset: 'a1', ...(levels[i] ? { compact: levels[i] } : {}) }] });
       const dir = join(out, `variant-${i + 1}`);
       if (!ap.ok) { rows.push({ variant: i + 1, built: false, passed: false, failed: ['apply_ops'], files: [], notes: [ap.error], level: levels[i] }); tools.dispose(); continue; }
       rows.push({ ...(await deliver(tools, dir, i + 1)), level: levels[i], rounds: 1, tokens: 0 });
