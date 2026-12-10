@@ -150,3 +150,22 @@ test('CSV and HTML: one row per part with units and method; the page has every s
   const many = { ...sp, clearances: Array.from({ length: 40 }, (_, i) => ({ ...sp.clearances[1], name: 'R' + i, family: 'R' })), families: [{ family: 'R', count: 40, worst: sp.clearances[1] }] };
   assert.match(spaceHtml(many), /grouped by family; the CSV lists every part/, 'many parts: grouped by family');
 });
+
+test('a kernel that cannot compute an overlap is not "no overlap": the exact row is left out, a warning says why, and the sampled value stays', async () => {
+  const sp = await spaceReport({ enclosure: [encMesh()], parts: [{ name: 'A', ...boxMesh(A) }, { name: 'B', ...boxMesh(B) }] }, { tick });
+  const boom = (s) => { const t = Object.create(s); t.intersect = () => { throw new Error('BRep_API: command not done'); }; return t; };
+  const enc = k.box(...OUT).cut(k.box(...IN));
+  // the part's intersection with the enclosure throws (A touches the floor, so the exact pass wants it)
+  const ex = exactSpace(k, { enclosure: [{ name: 'Box', shape: enc }], parts: [{ i: 0, name: 'A', shape: boom(k.box(...A)) }, { i: 1, name: 'B', shape: k.box(...B) }], pairs: [[0, 1]] });
+  const rowA = ex.parts.find((p) => p.name === 'A');
+  assert.equal(rowA.clearance_mm, null, 'no exact clearance is published for the part that could not be measured');
+  assert.equal(rowA.status, null);
+  assert.ok(ex.warnings.some((w) => /^A: no exact distance \(an overlap could not be measured/.test(w) && !/BRep_API/.test(w)), 'a plain warning names the part: ' + JSON.stringify(ex.warnings));
+  const m = mergeExact(sp, ex);
+  const cA = m.clearances.find((c) => c.name === 'A'), cB = m.clearances.find((c) => c.name === 'B');
+  assert.notEqual(cA.method, 'exact', 'A keeps its sampled value, labelled sampled'); assert.equal(cB.method, 'exact', 'B, which was measured, is exact');
+  assert.ok(!('inCavity_mm3' in ex) || ex.inCavity_mm3 == null, 'the parts-in-cavity total is not published when a part could not be measured');
+  // the same for a pair
+  const ex2 = exactSpace(k, { enclosure: [{ name: 'Box', shape: enc }], parts: [{ i: 0, name: 'A', shape: boom(k.box(...A)) }, { i: 1, name: 'B', shape: k.box(...A.map((v, i) => v + (i === 0 || i === 1 ? 2 : 0))) }], pairs: [[0, 1]] });
+  assert.equal((ex2.pairs || []).length, 0, 'an unmeasurable pair is left to the sampled gap');
+});

@@ -13,6 +13,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] }, { budgetMs = 20000, now = () => Date.now() } = {}) {
   const { R, oc } = k, t0 = now(), caps = [], warnings = [], tmp = [];
+  // The overlap of two solids in mm³. A kernel that cannot compute it must NOT read as 'no overlap': the part's exact row is then left out (with a warning) and the sampled value stays.
+  const inter = (a, b) => { let x; try { x = a.intersect(b); return x.solids && x.solids.length ? k.volume(x) : 0; } catch (e) { throw new Error('an overlap could not be measured (' + plainMsg(e) + ')'); } finally { try { if (x) k.dispose(x); } catch (_) { /* freed */ } } };
   const keep = (s) => { if (s) tmp.push(s); return s; };
   const solids = (s) => (s && s.solids ? s.solids : s ? [s] : []);
   const out = { plastic_mm3: 0, com: null, cavity: null, parts_mm3: null, inCavity_mm3: null, parts: [], pairs: [], caps, warnings };
@@ -47,10 +49,10 @@ export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] 
       const row = { i: p.i, name: p.name, clearance_mm: null, side: null, status: null, overlap_mm3: 0 };
       try {
         const v = k.volume(p.shape); pv += v;
-        if (cav.length) { let w = 0; for (const c of cav) { try { const x = p.shape.intersect(c); w += x.solids && x.solids.length ? k.volume(x) : 0; k.dispose(x); } catch (_) { /* disjoint */ } } inC += w; }
+        if (cav.length) { let w = 0; for (const c of cav) w += inter(p.shape, c); inC += w; }
         const d = distPts(oc, p.shape, encC);
         let over = 0;
-        if (d.value < 1e-4 || d.inner) { for (const e of enclosure) { try { const x = p.shape.intersect(e.shape); over += x.solids && x.solids.length ? k.volume(x) : 0; k.dispose(x); } catch (_) { /* disjoint */ } } }
+        if (d.value < 1e-4 || d.inner) { for (const e of enclosure) over += inter(p.shape, e.shape); }
         row.overlap_mm3 = r3(over);
         row.status = over > 1e-3 ? 'interferes' : d.value < 1e-3 ? 'touching' : 'clear';
         row.clearance_mm = row.status === 'clear' ? r3(d.value) : 0;
@@ -67,7 +69,7 @@ export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] 
       const A = parts.find((p) => p.i === a), B = parts.find((p) => p.i === b); if (!A || !B) continue;
       try {
         const d = distPts(oc, A.shape, B.shape); let over = 0;
-        if (d.value < 1e-4 || d.inner) { try { const x = A.shape.intersect(B.shape); over = x.solids && x.solids.length ? k.volume(x) : 0; k.dispose(x); } catch (_) { /* disjoint */ } }
+        if (d.value < 1e-4 || d.inner) over = inter(A.shape, B.shape);
         out.pairs.push({ a: A.name, b: B.name, ia: a, ib: b, gap_mm: over > 1e-3 ? 0 : r3(d.value), overlap_mm3: r3(over) });
       } catch (_) { /* the sampled gap stays */ }
     }
