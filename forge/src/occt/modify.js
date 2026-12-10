@@ -111,20 +111,25 @@ export function makeModify(k) {
       c.bodies.set(f.body, out);
     } catch (e) { throw new Error(`${f.mode || 'fillet'} of ${r} mm failed on ${edges.length} edge${edges.length > 1 ? 's' : ''}: the radius is too large for the faces next to them, or the corner cannot be rounded. Try a smaller radius.`); }
   }
+  /** An inward offset of a rounded body comes back as a bare shell; close it into a solid so it can be cut or fused. */
+  const asSolid = (sh) => (sh.solids && sh.solids.length ? sh : R.makeSolid([sh]));
   function hollow(f, c) {
     const shape = c.bodies.get(f.body); if (!shape) throw new Error(`body "${f.body}" has nothing built yet: add something to it before "${f.name}"`);
     const t = c.num(f.wall); if (!(t > 0)) throw new Error('wall must be above 0');
-    if (!f.open || f.open === 'none') { c.bodies.set(f.body, shape.cut(R.makeOffset(shape.clone(), -t))); return; }
+    if (!f.open || f.open === 'none') {
+      try { c.bodies.set(f.body, shape.cut(asSolid(R.makeOffset(shape.clone(), -t)))); } catch (e) { throw new Error(`closed hollow with a ${t} mm wall failed: the inner offset of "${f.body}" collapsed (rounded corners smaller than the wall cannot be offset inward). Use a thinner wall, a larger rounding radius, or open one side.`); }
+      return;
+    }
     const faces = facePick(shape, f.open);
     if (!faces.length) throw new Error(`no flat face on the ${f.open} side of "${f.body}" to open: pick another side or none`);
     const v0 = k.volume(shape);
     try {
       const sh = shape.clone().shell({ filter: new R.FaceFinder().inList(faces), thickness: t });
-      if (k.volume(sh) < v0 - 1e-6 * v0) { c.bodies.set(f.body, sh); return; }
+      if (k.volume(sh) < v0 - 1e-6 * v0 && k.isValid(sh) !== false) { c.bodies.set(f.body, sh); return; } // an invalid native shell falls through to the offset method
     } catch (_) { /* fall through to the offset method */ }
     // the native shell leaves rounded bodies unchanged: grow an inner offset body through the open face and cut it
     try {
-      const inner = R.makeOffset(shape.clone(), -t), fc = facePick(inner, f.open)[0];
+      const inner = asSolid(R.makeOffset(shape.clone(), -t)), fc = facePick(inner, f.open)[0];
       if (!fc) throw new Error('no open face on the offset body');
       const bb = k.bounds(shape), span = Math.max(...[0, 1, 2].map((i) => bb.max[i] - bb.min[i])) + 10, n = AXV[['x', 'y', 'z'][AXI[f.open[1]]]].map((v) => v * (f.open[0] === '+' ? 1 : -1) * span);
       c.bodies.set(f.body, shape.cut(inner.fuse(R.basicFaceExtrusion(fc, new R.Vector(n)))));

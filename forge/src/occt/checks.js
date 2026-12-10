@@ -181,6 +181,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   }
   R.metrics.shell_solids = shell.solids.length;
   R.metrics.shell_valid = k.isValid(shell);
+  const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
+  chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
   if (opts.minWallSamples > 0) {
     try {
       const m = k.meshOf(shell, 0.05, 0.3);

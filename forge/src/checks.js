@@ -110,7 +110,8 @@ export function runChecks(project, result, opts = {}) {
 
   // 2. bodies
   const bodies = result.bodies || [];
-  add({ id: 'bodies', label: 'Produces a solid body', pass: bodies.length > 0, detail: bodies.length ? bodies.map((b) => b.name).join(', ') : 'the build produced no solid bodies' });
+  const invalid = bodies.filter((b) => b.valid === false).map((b) => b.name); // the B-rep kernel reports validity per body; the mesh kernel leaves it unset
+  add({ id: 'bodies', label: invalid.length ? 'Produces a valid solid body' : 'Produces a solid body', pass: bodies.length > 0 && invalid.length === 0, detail: invalid.length ? `invalid solid${invalid.length > 1 ? 's' : ''}: ${invalid.join(', ')}` : bodies.length ? bodies.map((b) => b.name).join(', ') : 'the build produced no solid bodies' });
 
   // 3. interference (body vs reference / keep-out, and body vs body)
   const ignore = (o.ignorePairs || []).map((p) => p.join('|'));
