@@ -27,4 +27,4 @@ Alloy is a family of three tools on one shared core: **Alloy Forge** (web parame
 - Never force-push `main`. Merge, do not squash, when joining long-lived lines.
 
 ## Licence
-The repository root, `forge/` and `docs/` are PolyForm Noncommercial 1.0.0 (see `LICENSE`). `android/` is GNU AGPL-3.0 (`android/LICENSE`) because the slicer links AGPL engine code; engine code derived from OrcaSlicer/PrusaSlicer/SliceBeam keeps its AGPL notices. Keep third-party notices in each app's `THIRD_PARTY.md` (`forge/`, `android/`).
+Alloy-owned projects outside the Slicer use the [Alloy Paid Commercial Licence](LICENSE). The Android Slicer and its ports use GNU AGPL-3.0. Retain third-party notices, including the notices for OrcaSlicer, PrusaSlicer, and SliceBeam engine code. See [LICENSING.md](LICENSING.md).

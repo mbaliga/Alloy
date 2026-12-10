@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
-  "licence": "PolyForm-Noncommercial-1.0.0",
+  "licence": "Alloy Paid Commercial Licence",
   "description": "Fatigue life of printed parts under repeated shots, thermal cycling and humidity. Life overlay and ranked risk flags; an estimate, never a sign-off.",
   "main": "main.js",
   "permissions": [
