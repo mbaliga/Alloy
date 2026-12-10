@@ -71,6 +71,7 @@ export async function driveScript(opts) {
   const quick = !!opts.quick, vp = opts.vp || (phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   const corpus = new Set(), findings = [], steps = [], offerBands = [], byStep = {}; let trayOrder = [], keptRowButtons = []; const facts = {};
   const ctx = await browser.newContext({ viewport: vp, acceptDownloads: true, ...(phone ? { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}) });
+  await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the script starts on the empty start card; a fresh visit opens the Pi Zero starter until the owner decides (src/start-card.js START_EMPTY)
   const page = await ctx.newPage(); const errors = [];
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   const tag = phone ? 'phone' : 'desktop', bad = (what) => findings.push(`${tag}: ${what}`);

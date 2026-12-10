@@ -2,6 +2,8 @@
 
 Flow: import a PCB assembly STEP (with the old case) → see it → design the enclosure in a chosen style, keeping the old case's clamp → checks → heat with per-part temperatures → printable report → 3MF for a Bambu A1 mini. The same flow runs headless as `forge/test_ui_golden.mjs` (desktop and phone) on a file built in code; use your own STEP only on your own machine and never commit it.
 
+> Build note (CR-1): steps 1 and 2 describe the EMPTY start card. Until the owner decides, a fresh visit opens the Pi Zero 2 W starter instead (`START_EMPTY = false` in `src/start-card.js`); to see the card, press **New project…**. The driver (`tools/demo-drive.mjs`) sets the flag so it follows this script.
+
 ## Script (desktop)
 Steps 6 and 10 are manual: the presenter does them (6 needs the user's own key, 10 needs Bambu Studio). Every other step was driven in a real browser (desktop 1440x900, phone 390x844 touch) against a STEP built in code (`forge/tools/synth-case.mjs`); the expected result is what the app showed. Numbers that depend on the geometry are not quoted: read them off the screen. Phone differences are in the Phone variant section below. Step order matters: run Heat 3D (5) before Check (7), or Check has no heat rows, and any edit after step 5 makes the heat result stale (run it again, then press run checks again).
 
