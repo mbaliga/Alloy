@@ -79,23 +79,15 @@ Setup (owner):
    - Optional: `ALLOY_MODELS` (default `claude-sonnet-5-5,claude-haiku-5-5,claude-opus-5-5`), `ALLOY_MAX_TOKENS` (default 4096), `ALLOY_ALLOWED_ORIGINS` (extra origins, e.g. a preview URL).
 3. Redeploy. Without `ANTHROPIC_API_KEY` the function answers 503 and nothing is spent.
 
-### Alloy credits for pictures (Render tab, optional)
+### Pictures (Render tab): held back in this build
 
-`forge/api/image.js` is a Vercel function at `/api/image` for the **Render** tab. It has the same gate as `/api/claude` (the access codes of `ALLOY_ACCESS_CODES`, Forge's own origin only, a 4 MB body cap, best-effort 20 requests a minute per code, `cache-control: no-store`) and calls ONE image provider with a key that lives only in the function's environment. It never logs prompts or pictures; it logs the code's name, the backend and the status.
+There is no `/api/image` route in this build: `forge/api/` holds only `claude.js`, and nothing for pictures is deployed, so there are no image-provider environment variables to set. The Render tab and its image route are held back until the owner decides (see Render tab below). Do not add image keys to the deployment.
 
-- `ALLOY_IMAGE_BACKEND`: `openai` (default), `gemini`, `fal` or `replicate`.
-- The key for that backend: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `FAL_KEY` or `REPLICATE_API_TOKEN`. Optional `ALLOY_IMAGE_MODEL` (else the default in `src/render/providers.js`).
-- Without the backend's key the function answers 503 and nothing is spent. Set the provider's own spend limit: it is the hard cap.
-- In Forge, people choose **Settings → Image model → Alloy credits code**. This is also the way to use Replicate (which refuses browser calls) and fal.ai (which advises keys on a server).
+## Render tab (AI visualization): held back in this build
 
-## Render tab (AI visualization)
+The **Render** tab is switched off. The flag is `RENDER_ENABLED` in `src/render/flag.js` and its shipped value is `false`. With it off there is no Render tab, no pop-out window, no pane and no image section in Settings; `mountRender` is never called and `src/render/providers.js` refuses to send anything. The reason is that Render would add image-provider endpoints beyond the one model endpoint a user configures. The owner decision on whether to ship it is pending.
 
-The **Render** page tab lets a person pose the model in the live view, pick a colour and finish per body (matte, satin, gloss, metal, translucent), a scene and a prompt, and get a picture from an **image model they set** in Settings (OpenAI Images, Google Gemini image, fal.ai or Replicate Flux Kontext, a local ComfyUI, or Alloy credits). Claude models do not output images, so the text model only rewrites the prompt from the model context (bodies, sizes in mm, looks) when one is set; rules write it otherwise.
-
-- **Faithful** (default): Forge renders the object itself at the pose (PBR looks), the image model paints only the scene around it (inpainting with the object mask), and the composite puts every object pixel back. **Creative**: the render, a depth map and an edge map go to the model, which redraws the object; its shape may drift and the tab says so.
-- Every result carries the caption *AI visualization, not to scale or spec* (also on the downloaded PNG). The gallery is kept in this browser (IndexedDB), never in the project file.
-- Nothing is sent before **Generate**; the first send to a provider asks first and names it. Keys stay in the browser (kept for the visit, remembered only when asked). Offline, Render works and Generate says it needs a connection (except a local ComfyUI).
-- Code: `src/render/` (pixels, prompt, providers, gallery, ui), `view.captureLayers` in `src/view.js`. Tests: `test_render.mjs` (headless, mocked fetch) and `test_ui_render.mjs` (Playwright, a mocked image endpoint served by the test).
+The code is kept in `src/render/` (pixels, prompt, providers, gallery, ui) and `view.captureLayers` in `src/view.js`, so a later build can turn it on. Tests turn the flag on themselves: `test_render.mjs` (headless, mocked fetch) and `test_ui_render.mjs` (Playwright, a mocked image endpoint served by the test). Nothing in a shipped build reaches an image provider.
 
 ## Structural analysis (A3)
 

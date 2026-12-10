@@ -220,7 +220,11 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const [name, shape] of bodies) {
       if (before.get(name) === shape) continue;
       if (!shape) throw new Error(`"${f.name || f.type}" left no usable shape in body "${name}", so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`); // a null kernel result is a failure, never a body
-      if (!shape.solids || !shape.solids.length) continue; // an empty result is reported by the features that cannot be empty
+      if (!shape.solids || !shape.solids.length) { // an empty result: a body that existed (or an enclosure's own shell and cap) must not vanish and leave the build looking fine
+        const had = before.get(name), hadSolid = !!(had && had.solids && had.solids.length);
+        if (hadSolid || f.type === 'enclosure') throw new Error(`"${f.name || f.type}" left nothing of ${name}, so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`);
+        continue; // a new body that comes out empty (the far side of a split) is simply not made
+      }
       if (k.isValid(shape) === false) throw new Error(`"${f.name || f.type}" made an invalid solid in body "${name}", so it was not applied and the body is left as it was: ${HINT[f.type] || 'try different numbers'}.`);
     }
   }

@@ -214,3 +214,67 @@ test('T1 plain text: kernel wording never reaches a warning (asset read, space r
   assert.equal(plainMsg(new Error('the box is empty')), 'the box is empty');
   assert.equal(plainMsg('RuntimeError: unreachable'), 'the kernel could not do this operation on this shape'); assert.ok(RAW.test('memory access out of bounds'));
 });
+
+// ── CR-1 findings: WebAssembly exceptions read plain; a scorecard row whose measurement throws fails (it never passes)
+test('CR-1 plain text: a thrown WebAssembly exception is kernel text, so a degenerate feature fails with a plain sentence', async () => {
+  assert.ok(RAW.test('[object WebAssembly.Exception]')); assert.ok(RAW.test('WebAssembly.Exception'));
+  assert.equal(plainMsg('[object WebAssembly.Exception]'), 'the kernel could not do this operation on this shape');
+  assert.ok(!RAW.test('the box is empty'));
+  const S = plainS();
+  const cases = [
+    { type: 'cylinder', name: 'neg', body: 'A', d: '-5', h: '10' }, { type: 'box', name: 'flat', body: 'A', size: ['0', '5', '5'] },
+    { type: 'slot', name: 'slot0', body: 'A', length: '0', width: '0', h: '5' }, { type: 'cylinder', name: 'cone0', body: 'A', d: '10', d2: '0', h: '10' },
+  ];
+  for (const f of cases) {
+    let Q = emptyProject(); Q.settings.kernel = 'occt'; Q = applyOps(Q, [{ op: 'add_feature', feature: f }], { actor: 'user' }).project;
+    const r = await S.build(Q);
+    try {
+      const e = Object.values(r.status)[0]; assert.equal(e.ok, false, f.name);
+      assert.doesNotMatch(e.error, /WebAssembly|object /, e.error); assert.match(e.error, /could not be built/); assert.equal(r.bodies.length, 0);
+    } finally { S.dispose(r.id); }
+  }
+  const P0 = designed({ style: 'monolith' }), P = withKeep(P0, [-3.85, 13.14, 2.65, 7.8, -2.63, 19.76]);
+  P.features.find((x) => x.type === 'keep_from').part = 'M3_NUT_2';
+  const r = await S.build(P);
+  try { for (const e of bad(r)) { assert.doesNotMatch(e.error, /WebAssembly|object /, e.error); } } finally { S.dispose(r.id); }
+});
+
+test('CR-1 scorecard: a kernel exception while measuring makes that row fail with a plain detail, never pass', async () => {
+  const { enclosureScorecard } = await import('./src/occt/checks.js');
+  const boom = (s) => { const t = Object.assign(Object.create(Object.getPrototypeOf(s)), s); t.intersect = () => { throw new Error('[object WebAssembly.Exception]'); }; return t; };
+  const solid = k.box(0, 40, 0, 20, 0, 20), probe = k.box(5, 10, 5, 10, 5, 10);
+  const comps = [
+    { name: 'U1', box: [5, 10, 5, 10, 5, 10], exposed: { dir: '-y' }, paddle: {}, insert: 'rear', opening: '+x', stick: true, flushTip: true },
+    { name: 'BRD', role: 'board', box: [0, 40, 0, 1, 0, 20] },
+  ];
+  const kk = { ...k, box: (...a) => boom(k.box(...a)), cyl: (...a) => boom(k.cyl(...a)) }; // every measuring shape the checks build throws when intersected
+  const run = (shell, cap, kept) => enclosureScorecard(kk, { shell, cap, outer: solid, keepouts: { U1: boom(probe) }, xFront: 0, xRear: 40, stations: [] }, { components: comps }, { yBottom: 0, clearance: 0.5, style: 'x' }, { kept });
+  const keptShape = boom(k.box(6, 7, 6, 7, 6, 7)), kept = [{ name: 'KEEP1', shape: keptShape, box: [6, 7, 6, 7, 6, 7] }];
+  const okK = k.box(6, 7, 6, 7, 6, 7), control = enclosureScorecard(k, { shell: solid, cap: null, outer: solid, keepouts: { U1: probe }, xFront: 0, xRear: 40, stations: [] }, { components: comps }, { yBottom: 0, clearance: 0.5, style: 'x' }, { kept: [{ name: 'KEEP1', shape: okK, box: [6, 7, 6, 7, 6, 7] }] });
+  assert.ok(control.checks.every((c) => !/could not be measured/.test(c.detail)), 'control: nothing is unmeasured when the kernel works');
+  const t = run(boom(solid), boom(solid), kept);
+  const rows = t.checks.filter((c) => !/BRD/.test(c.check) && /no interference|opening through|exposed|paddle|rear insertion|Every kept part/.test(c.check));
+  assert.ok(rows.length >= 5, rows.map((c) => c.check).join(' | '));
+  for (const c of rows) { assert.equal(c.pass, false, c.check); assert.match(c.detail, /could not be measured: /, c.check); assert.doesNotMatch(c.detail, /WebAssembly|object /); }
+  assert.equal(t.pass, false);
+  // the Sticks-out tip loop: its own intersect throws, the row fails and says so
+  const comps2 = [{ name: 'PIN', box: [5, 10, 5, 10, 5, 10], opening: '+x', stick: true, flushTip: true }, { name: 'BRD', role: 'board', box: [0, 40, 0, 1, 0, 20] }];
+  const s2 = enclosureScorecard(k, { shell: boom(solid), cap: null, outer: solid, keepouts: { PIN: probe }, xFront: 0, xRear: 40, stations: [] }, { components: comps2 }, { yBottom: 0, clearance: 0.5, style: 'x' }, {});
+  const tip = s2.checks.find((c) => /Sticks-out tips/.test(c.check)); assert.ok(tip, 'the tip row exists'); assert.equal(tip.pass, false); assert.match(tip.detail, /could not be measured/);
+});
+
+test('CR-1 empty result: an enclosure whose shell comes out empty (clearance 20 mm) fails plainly through the AI registry instead of vanishing', async () => {
+  const { createToolRegistry } = await import('./src/tools/registry.js');
+  const { createLocalClient } = await import('./src/occt/client.js');
+  const S = plainS(); let P = designed({ style: 'monolith' });
+  const reg = createToolRegistry({ client: createLocalClient(S), getProject: () => P, setProject: (n) => { P = n; }, actor: 'ai' });
+  const f = encOf(P);
+  const ap = await reg.call('apply_ops', { ops: [{ op: 'update_feature', id: f.id, set: { clearance: '20' } }] }); assert.equal(ap.ok, true, ap.error);
+  const b = await reg.call('build', {}); assert.equal(b.ok, true);
+  try {
+    assert.equal(b.result.ok, false, 'the build is not ok'); assert.equal(b.result.failing.length, 1);
+    assert.match(b.result.failing[0].error, /left nothing of (Shell|Cap)/); assert.doesNotMatch(b.result.failing[0].error, RAWKERNEL);
+    assert.equal(b.result.bodies.length, 0, 'no lone Cap is left standing as if the case were fine');
+    const c = (await reg.call('check', {})).result; assert.equal(c.passed, false);
+  } finally { reg.dispose(); }
+});

@@ -80,6 +80,7 @@ test('families: pins, magnets, small parts group; one role per family in one op;
   assert.throws(() => applyOps(P, [{ op: 'set_part_role', part: 0, role: 'out' }], { actor: 'user' }), /the board/);
   assert.throws(() => applyOps(P, [{ op: 'set_part_role', family: 'nonsense', role: 'inside' }]), /no family/);
   assert.throws(() => applyOps(P, [{ op: 'set_part_role', family: 'magnet', role: 'huge' }]), /role must be one of/);
+  assert.throws(() => applyOps(P, [{ op: 'set_part_role', part: [], role: 'out' }], { actor: 'user' }), (e) => !(e instanceof TypeError) && /part is an empty list/.test(e.message), 'an empty part list is a plain validation error, not a TypeError');
   P.assets.asm1.parts[idx(P.assets.asm1, 'MAGNET1')].locked = true;
   const r = applyOps(P, [{ op: 'set_part_role', family: 'magnet', role: 'sticks' }]);
   assert.equal(r.project.assets.asm1.parts[idx(r.project.assets.asm1, 'MAGNET1')].role, 'inside', 'a locked part is left as it was'); assert.equal(roleOf(r.project.assets.asm1.parts[idx(r.project.assets.asm1, 'MAGNET2')]), 'sticks');

@@ -11,6 +11,7 @@ import { inwardDistance } from '../../templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../checks.js';
 import { partExtra, portOverride } from '../part-overrides.js';
 import { edgeConnectors } from '../port-edges.js';
+import { plainMsg } from './plain.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -18,10 +19,12 @@ export const MATERIALS = { pla: 1.24, petg: 1.27 };
 export const OVERLAP_TOL = 0.01; // mm^3 of shared volume that counts as interference (touching faces give 0)
 
 const vol = (k, s) => (s ? k.volume(s) : 0);
+// A kernel exception while measuring is NOT "no overlap": it throws, and the row that asked reports it as one that could not be measured.
 const overlapVol = (k, a, b) => {
   if (!a || !b) return 0;
-  try { const x = a.intersect(b); return x.solids.length ? k.volume(x) : 0; } catch (_) { return 0; }
+  const x = a.intersect(b); return x.solids.length ? k.volume(x) : 0;
 };
+const unmeasured = (e) => `could not be measured: ${plainMsg(e, 'the kernel could not measure this shape')}`;
 
 /** The bounding box of every face of a solid, measured once per solid. */
 const faceBoxes = new WeakMap();
@@ -124,8 +127,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
 
   for (const c of comps) {
     const ko = keepouts[c.name], th = Date.now();
-    const v = hit(ko); R.timings.hit = (R.timings.hit || 0) + Date.now() - th;
-    chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`);
+    try { const v = hit(ko); R.timings.hit = (R.timings.hit || 0) + Date.now() - th; chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`); } catch (e) { chk(`no interference: ${c.name}`, false, unmeasured(e)); }
     if (c.exposed || !c.wall || (c.stick && c.opening)) continue; // exposed contacts are flush with the outside by design, and a Sticks-out part protrudes through its opening: no wall rule
     const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
@@ -145,76 +147,75 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   // A port closed on request (set_port remove) is reported as closed, not as a fault.
   const edges = edgeConnectors(pcb);
   if (edges.length) {
-    const shut = [], asked = [];
+    const shut = [], asked = [], unm = [];
     const far = (() => { const bs = [shell, cap].filter(Boolean).map((s) => k.bounds(s)); return bs.length ? { min: [0, 1, 2].map((q) => Math.min(...bs.map((b) => b.min[q])) - 1), max: [0, 1, 2].map((q) => Math.max(...bs.map((b) => b.max[q])) + 1) } : null; })();
     for (const { comp, dir } of edges) {
       if ((portOverride(pcb, comp.name) || {}).remove) { asked.push(comp.name); continue; }
       const [x0, x1, y0, y1, z0, z1] = comp.box, s = 0.2, a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+';
       const tip = comp.box[2 * a + (hi ? 1 : 0)], end = far ? (hi ? Math.max(far.max[a], tip + 12) : Math.min(far.min[a], tip - 12)) : tip + (hi ? 12 : -12);
       const b = [x0 + s, x1 - s, y0 + s, y1 - s, z0 + s, z1 - s]; b[2 * a] = Math.min(tip, end); b[2 * a + 1] = Math.max(tip, end);
-      const v = hit(k.box(...b));
-      if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`);
+      try { const v = hit(k.box(...b)); if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`); } catch (e) { unm.push(`${comp.name} (${unmeasured(e)})`); }
     }
-    const open = edges.length - shut.length - asked.length;
-    chk('every part that sticks out has an opening through the wall', shut.length === 0,
-      shut.length ? `closed: ${shut.join('; ')}` : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
+    const open = edges.length - shut.length - asked.length - unm.length;
+    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0,
+      shut.length || unm.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
     // an opening that exits is not enough: a Sticks-out contact whose tip sits behind the outer surface does not stick out (round 19 Q9: pogo pins 1.6 mm
     // below the surface, behind holes, cannot reach a charger). Measured on the body: the outermost material in a column around the part's
     // cross-section (its opening plus the wall around it) against the tip. More than 0.5 mm below it fails, with the depth and what holds the face out.
     const sticks = edges.filter((e) => e.comp.stick && e.comp.flushTip && !(portOverride(pcb, e.comp.name) || {}).remove); // contacts and parts set to Sticks out by hand (assembly-design.js flushTip); a receptacle is reached through its opening
     if (sticks.length && far) {
-      const deep = new Map(); let worst = -Infinity;
+      const deep = new Map(), unmS = []; let worst = -Infinity;
       for (const { comp, dir } of sticks) {
         const a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+', tip = comp.box[2 * a + (hi ? 1 : 0)], m = 1.5, b = comp.box.slice();
         for (const q of [0, 1, 2]) if (q !== a) { b[2 * q] -= m; b[2 * q + 1] += m; }
         b[2 * a] = far.min[a]; b[2 * a + 1] = far.max[a];
         let face = null;
-        for (const body of [shell, cap]) { if (!body) continue; try { const x = body.intersect(k.box(...b)); if (!x.solids.length) continue; const bb = k.bounds(x), f = hi ? bb.max[a] : bb.min[a]; face = face == null ? f : hi ? Math.max(face, f) : Math.min(face, f); } catch (_) { /* no material there */ } }
+        for (const body of [shell, cap]) { if (!body) continue; try { const x = body.intersect(k.box(...b)); if (!x.solids.length) continue; const bb = k.bounds(x), f = hi ? bb.max[a] : bb.min[a]; face = face == null ? f : hi ? Math.max(face, f) : Math.min(face, f); } catch (e) { unmS.push(`${comp.name} (${unmeasured(e)})`); } }
         if (face == null) continue;
         const r = r1(hi ? face - tip : tip - face); worst = Math.max(worst, r);
         if (r > 0.5) { const key = `${dir}|${comp.recessBy || ''}`, g = deep.get(key) || { dir, r: 0, names: [], by: comp.recessBy, many: comp.recessN > 1, gap: comp.recessGap }; g.names.push(comp.name); g.r = Math.max(g.r, r); deep.set(key, g); }
       }
       const why = (g) => (!g.by ? 'the body there' : g.gap != null ? `${g.by} ${g.many ? 'end' : 'ends'} ${r1(g.gap)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by} ${g.many ? 'reach' : 'reaches'} as far`);
-      chk('Sticks-out tips flush or proud', deep.size === 0, deep.size
-        ? [...deep.values()].map((g) => `${g.names.sort((p, q) => p.localeCompare(q, undefined, { numeric: true })).join(', ')} ${g.r.toFixed(1)} mm below the outer surface on ${g.dir} (${why(g)})`).join('; ')
+      chk('Sticks-out tips flush or proud', deep.size === 0 && unmS.length === 0, deep.size || unmS.length
+        ? [...[...deep.values()].map((g) => `${g.names.sort((p, q) => p.localeCompare(q, undefined, { numeric: true })).join(', ')} ${g.r.toFixed(1)} mm below the outer surface on ${g.dir} (${why(g)})`), ...unmS].join('; ')
         : `${sticks.length} of ${sticks.length} at or past the outer surface${worst > 0 ? ` (deepest ${worst.toFixed(1)} mm in)` : ''}`);
     }
   }
 
   for (const c of comps) if (c.emitter) {
     const beam = beamShape(k, c, ref, c.emitter);
-    const v = beam ? hit(beam) : 0;
-    chk(`${c.name} aperture clear (r ${c.emitter.beamR ?? 2.2} beam)`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the beam path is blocked`);
+    const nm = `${c.name} aperture clear (r ${c.emitter.beamR ?? 2.2} beam)`;
+    try { const v = beam ? hit(beam) : 0; chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ of the beam path is blocked`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
   for (const c of comps) if (c.exposed) {
     const dir = c.exposed.dir || c.exposed || '-y';
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
     const probe = k.box(x0 + 0.01, x1 - 0.01, yB - 1.5, yB + 0.2, z0 + 0.01, z1 - 0.01);
-    const v = hit(probe);
-    chk(`${c.exposed.label || c.name + ' contacts'} exposed`, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked on the ${dir} face`);
+    const nm = `${c.exposed.label || c.name + ' contacts'} exposed`;
+    try { const v = hit(probe); chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked on the ${dir} face`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
   for (const c of comps) if (c.paddle) {
     const [x0, x1, , , z0, z1] = boxOf(c), s = c.paddle.shrink || [0.3, 0.5];
     const probe = k.box(x0 + s[0], x1 - s[0], yB - 0.5, (c.paddle.upTo ?? 0.0), z0 + s[1], z1 - s[1]);
-    const v = hit(probe);
-    chk(`${c.paddle.label || c.name + ' paddle slot'} free`, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`);
+    const nm = `${c.paddle.label || c.name + ' paddle slot'} free`;
+    try { const v = hit(probe); chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
   const rear = comps.filter((c) => c.insert === 'rear');
   if (rear.length) {
-    let tot = 0;
-    for (const c of rear) {
+    let tot = 0, unmR = null;
+    try { for (const c of rear) {
       const b = boxOf(c); const xe = ref.xRear - 0.05;
       const sweep = c.kind === 'cylinder' ? k.cyl(c.cyl.axis || 'x', c.cyl.r, b[0], xe, c.cyl.c[0], c.cyl.c[1]) : k.box(b[0], xe, b[2], b[3], b[4], b[5]);
       tot += overlapVol(k, sweep, shell);
-    }
-    chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, tot <= OVERLAP_TOL, `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
+    } } catch (e) { unmR = unmeasured(e); }
+    chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, !unmR && tot <= OVERLAP_TOL, unmR || `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
   }
 
   lap('openings');
   // every kept part is inside the shell: the exact interference of each wrapped solid (its real B-rep, not its box) with the shell, whose openings are already cut,
   // and the cap. Parts whose solid could not be matched are tested by their box and said so. A check that ran out of time says how far it got and does not pass the rest.
   if (opts.kept && opts.kept.length) {
-    const t0 = Date.now(), budget = opts.keptBudgetMs ?? 45000, bad = []; let done = 0, boxed = 0, fast = 0;
+    const t0 = Date.now(), budget = opts.keptBudgetMs ?? 45000, bad = [], unmK = []; let done = 0, boxed = 0, fast = 0;
     // A part whose box lies inside the inner surface of the loft at every station it spans, and inside a keep-out cavity (so no cradle sleeve or support
     // reaches it), cannot meet the wall: that is decided from the station table, no boolean. Every other part gets the exact boolean with the shell and the cap.
     let vst = null; const cavities = [];
@@ -230,15 +231,18 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     for (const kp of opts.kept) {
       if (Date.now() - t0 > budget) break;
       if (vst && !opts.keptExact && !kp.stick && kp.box && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
-      const v = hit(kp.shape); done++; if (kp.byBox) boxed++;
-      if (v > OVERLAP_TOL) { bad.push(`${kp.name} (${r2(v)} mm³ in the wall)`); continue; }
-      if (kp.stick) continue; // a part that sticks out reaches through its opening by design: clear of the material is what it must be
-      // not in the wall is not yet inside: the part must also lie within the closed outer body (a part moved clear of the shell touches no wall)
-      const pv = vol(k, kp.shape), inV = outer ? overlapVol(k, kp.shape, outer) : pv;
-      if (pv - inV > Math.max(OVERLAP_TOL, 1e-3 * pv)) bad.push(`${kp.name} (${r2(pv - inV)} mm³ outside the body)`);
+      done++; if (kp.byBox) boxed++;
+      try {
+        const v = hit(kp.shape);
+        if (v > OVERLAP_TOL) { bad.push(`${kp.name} (${r2(v)} mm³ in the wall)`); continue; }
+        if (kp.stick) continue; // a part that sticks out reaches through its opening by design: clear of the material is what it must be
+        // not in the wall is not yet inside: the part must also lie within the closed outer body (a part moved clear of the shell touches no wall)
+        const pv = vol(k, kp.shape), inV = outer ? overlapVol(k, kp.shape, outer) : pv;
+        if (pv - inV > Math.max(OVERLAP_TOL, 1e-3 * pv)) bad.push(`${kp.name} (${r2(pv - inV)} mm³ outside the body)`);
+      } catch (e) { unmK.push(`${kp.name} (${unmeasured(e)})`); }
     }
     const left = opts.kept.length - done, exact = done - fast;
-    chk('Every kept part is inside', bad.length === 0 && left === 0, bad.length ? `outside or in the wall: ${bad.slice(0, 8).join('; ')}${bad.length > 8 ? `; and ${bad.length - 8} more` : ''}` : left ? `${done} of ${opts.kept.length} kept parts checked before the time limit; the other ${left} were not checked` : `${done} kept parts checked: ${exact} exact (B-rep interference with the shell and cap)${fast ? `, ${fast} by the shell's inner surface (box corners at every station, 0.05 mm margin)` : ''}${boxed ? `; ${boxed} by their box (no solid to match)` : ''}`, { kept: opts.kept.length, checked: done, outside: bad.length, by_surface: fast });
+    chk('Every kept part is inside', bad.length === 0 && unmK.length === 0 && left === 0, bad.length || unmK.length ? [bad.length ? `outside or in the wall: ${bad.slice(0, 8).join('; ')}${bad.length > 8 ? `; and ${bad.length - 8} more` : ''}` : '', unmK.length ? unmK.slice(0, 8).join('; ') + (unmK.length > 8 ? `; and ${unmK.length - 8} more` : '') : ''].filter(Boolean).join('; ') : left ? `${done} of ${opts.kept.length} kept parts checked before the time limit; the other ${left} were not checked` : `${done} kept parts checked: ${exact} exact (B-rep interference with the shell and cap)${fast ? `, ${fast} by the shell's inner surface (box corners at every station, 0.05 mm margin)` : ''}${boxed ? `; ${boxed} by their box (no solid to match)` : ''}`, { kept: opts.kept.length, checked: done, outside: bad.length, unmeasured: unmK.length, by_surface: fast });
   }
 
   lap('kept');

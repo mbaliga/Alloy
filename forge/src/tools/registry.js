@@ -98,9 +98,13 @@ export function createToolRegistry(env) {
       if (!last) await impl.build();
       const P = last.project, bodies = last.build.bodies.filter((b) => !b.ghost), slug = (P.name || 'part').replace(/[^\w-]+/g, '_');
       if (!bodies.length) throw new Error('nothing to export: the build produced no solid body');
-      if (format === 'step') { const blob = await last.build.stepBlob(); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()) }; }
-      if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: plan.warnings || [] }; }
-      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(bodies).arrayBuffer()) };
+      // a file written from a build with failed features does not hold them: say so, one plain line each, so nobody ships it believing it is whole
+      const left = [];
+      for (const [id, v] of Object.entries(last.build.status || {})) if (v && v.ok === false) left.push(`${(P.features.find((f) => f.id === id) || {}).name || id} failed and is not in this file: ${v.error}`);
+      for (const b of bodies) if (b.valid === false) left.push(`${b.name} is not a valid solid and may not be usable in this file`);
+      if (format === 'step') { const blob = await last.build.stepBlob(); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()), notes: left }; }
+      if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: [...(plan.warnings || []), ...left] }; }
+      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(bodies).arrayBuffer()), notes: left };
       if (!last.card) await impl.check();
       if (format === 'scorecard') return { name: slug + '_scorecard.json', mime: 'application/json', text: JSON.stringify({ project: P.name || 'Untitled', passed: !!last.card.passed, failed: last.card.failed || [], checks: last.card.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail })), metrics: last.card.metrics || {} }, null, 2) };
       const warnings = [];

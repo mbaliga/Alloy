@@ -209,7 +209,7 @@ export function partOp(P, op, actor = 'ai') {
       if (face != null && r !== 'sticks') throw new Error('face goes with role "sticks" only');
       let idx, label;
       if (op.family != null) { const f = findFamily(a, op.family); idx = f.idx; label = `${f.count} ${f.label}${f.count > 1 && !/s$/.test(f.label) ? 's' : ''}`; }
-      else { const list = Array.isArray(op.part) ? op.part : [op.part]; idx = list.map((x) => resolvePart(P, { asset: id, part: x }).i); label = idx.length === 1 ? `"${a.parts[idx[0]].name}"` : `${idx.length} parts`; }
+      else { const list = Array.isArray(op.part) ? op.part : [op.part]; if (!list.length) throw new Error('part is an empty list: name at least one part (or give a family)'); idx = list.map((x) => resolvePart(P, { asset: id, part: x }).i); label = idx.length === 1 ? `"${a.parts[idx[0]].name}"` : `${idx.length} parts`; }
       const todo = idx.filter((i) => live(a.parts[i]) && a.parts[i].tag !== 'board'), boards = idx.length - todo.length;
       if (!todo.length) throw new Error(op.family != null ? `${label} are the board and keep their role. Tag another solid as the board to change that.` : `"${a.parts[idx[0]].name}" is the board and keeps its role. Tag another solid as the board to change that.`);
       const locked = todo.filter((i) => a.parts[i].locked);
