@@ -1,7 +1,6 @@
 name: Forge
 
-# Alloy Forge (forge/): headless tests and the production build. The browser smoke tests (npm run test:ui,
-# test:ext-ui) need Playwright and a browser and are run by hand; see forge/README.md.
+# Run the browser smoke check on every pull request so it can be a required check.
 on:
   push:
     branches: [main]
@@ -9,11 +8,8 @@ on:
       - 'forge/**'
       - 'runner/**'
       - '.github/workflows/forge.yml'
+      - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:
-    paths:
-      - 'forge/**'
-      - 'runner/**'
-      - '.github/workflows/forge.yml'
   workflow_dispatch:
 
 permissions:
@@ -54,6 +50,36 @@ jobs:
             test -s "$f" || { echo "missing build output: $f"; exit 1; }
           done
           ls -l dist | head -20
+
+  browser-smoke:
+    name: Forge browser smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Test smoke runner failure handling
+        run: node --test ../.github/workflows/forge-browser-smoke.test.mjs
+      - name: Install Forge dependencies
+        run: npm ci
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          chrome=$(command -v google-chrome)
+          "$chrome" --version
+          tools_dir="$RUNNER_TEMP/forge-browser"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$chrome" >> "$GITHUB_ENV"
+      - name: Build Forge
+        run: npm run build
+      - name: Run point-and-improve, modelling, assembly and phone smoke tests
+        env:
+          POINT_NO_BUILD: '1'
+          LAYERS_NO_BUILD: '1'
+        run: node ../.github/workflows/forge-browser-smoke.mjs
 
   # The Alloy Runner (runner/): its tests use the real gmsh from Ubuntu's archive for meshing and a simulated solver for the protocol.
   # No Elmer is installed here, so nothing in this job validates a solver result.
