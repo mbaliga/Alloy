@@ -85,7 +85,10 @@ function check(T, d, state) {
   if (E.left && E.hdrL && !compact) need(Math.abs(E.left.l - E.hdrL.l) <= TOL && Math.abs(E.left.r - E.hdrL.r) <= TOL, `left panel ${fmt('left')} vs logo group ${fmt('hdrL')}`);
   if (E.hdrL && E.hdrR) { need(Math.abs(E.hdrL.cy - E.hdrR.cy) <= TOL && Math.abs(E.hdrL.h - E.hdrR.h) <= TOL, `header groups share a row: ${E.hdrL.t}/${E.hdrL.h} vs ${E.hdrR.t}/${E.hdrR.h}`); }
   // 3. right column: stats, triad and navigation bar end at the window margin, like everything else on the right
-  for (const k of ['stats', 'triad', 'rail', 'hdrR', 'insp']) if (E[k] && !(sheet && k !== 'hdrR')) need(Math.abs(d.W - E[k].r - d.tok.edge) <= TOL, `${k} ends at the right margin: gap ${(d.W - E[k].r).toFixed(1)} vs ${d.tok.edge}`);
+  // r16 (changed on purpose): under 600 px the readout lives under the header at the left margin and ends one --gap left of the navigation bar (out of the middle of the view)
+  const statsTop = d.W < 600 && E.stats;
+  if (statsTop && !sheet) { need(Math.abs(E.stats.l - d.tok.edge) <= TOL, `stats starts at the left margin on a phone: ${E.stats.l.toFixed(1)} vs ${d.tok.edge}`); if (E.rail) need(Math.abs(E.rail.l - E.stats.r - d.tok.gap) <= TOL, `stats ends one --gap left of the navigation bar on a phone: ${(E.rail.l - E.stats.r).toFixed(1)} vs ${d.tok.gap}`); }
+  for (const k of ['stats', 'triad', 'rail', 'hdrR', 'insp']) if (E[k] && !(sheet && k !== 'hdrR') && !(k === 'stats' && statsTop)) need(Math.abs(d.W - E[k].r - d.tok.edge) <= TOL, `${k} ends at the right margin: gap ${(d.W - E[k].r).toFixed(1)} vs ${d.tok.edge}`);
   if (E.triad && E.bar && d.W >= 1200 && d.H >= 600) need(Math.abs(E.bar.t - E.triad.b - d.tok.gap) <= TOL, `the triad's bottom is one --gap above the page bar: bar top ${E.bar.t.toFixed(1)}, triad bottom ${E.triad.b.toFixed(1)}, gap ${d.tok.gap}`);
   for (const k of ['hdrL', 'left']) if (E[k] && !(sheet && k === 'left')) need(Math.abs(E[k].l - d.tok.edge) <= TOL, `${k} starts at the left margin: ${E[k].l.toFixed(1)} vs ${d.tok.edge}`);
   // 4. row heights and radii: one family

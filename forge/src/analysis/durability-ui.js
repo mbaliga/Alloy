@@ -4,8 +4,8 @@
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
 import { allMaterials, materialOf } from './materials.js';
 import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from './durability.js';
-import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown } from './risk.js';
-import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
+import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown, marginText } from './risk.js';
+import { buildRegister, registerLabels, registerContext, registerToCsv, registerToMarkdown } from './register.js';
 import { statusText, docHash } from './risk-history.js';
 import { buildTestPlan } from './testplan.js';
 
@@ -142,7 +142,7 @@ export function mountDurability(env, api) {
     const wrap = h('div', { class: 'rdetail', 'data-flag-detail': f.id });
     wrap.append(h('div', { class: 'rwhy' }, f.why));
     wrap.append(h('div', { class: 'facts' },
-      ...[['mechanism', f.mechanism.replace('_', ' ')], ['severity', `${SEV_GLYPH[f.severity]} ${f.severity}`], ['metric', f.metric], ['value', r4(f.value)], ['limit', r4(f.limit)], ['margin', r4(f.margin)],
+      ...[['mechanism', f.mechanism.replace('_', ' ')], ['severity', `${SEV_GLYPH[f.severity]} ${f.severity}`], ['metric', f.metric], ['value', r4(f.value)], ['limit', r4(f.limit)], ['margin', marginText(f.margin)],
         ['confidence', f.confidence], ['where', f.where.map((v) => +v.toFixed(1)).join(', ') + ' mm'], ['body', f.body || '-']].map(([k, v]) => h('div', {}, h('span', {}, k), String(v)))));
     wrap.append(h('div', { class: 'hint', 'data-conf-why': '' }, CONF_TEXT[f.confidence]));
     wrap.append(h('div', { class: 'rfix' }, h('b', {}, 'fix '), f.fix.text));
@@ -171,7 +171,7 @@ export function mountDurability(env, api) {
       const open = st.sel === f.id;
       wrap.append(h('div', { class: 'row crow rflag ' + f.severity + (open ? ' sel' : ''), 'data-flag': f.id, 'data-severity': f.severity, onclick: () => { st.sel = open ? null : f.id; api.rerender(); } },
         h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, labels.get(f.id)),
-        h('span', { class: 'tag' }, `margin ${r4(f.margin)} · ${confWord(f.confidence)}`)));
+        h('span', { class: 'tag' }, `margin ${marginText(f.margin)} · ${confWord(f.confidence)}`)));
       if (open) wrap.append(flagDetail(f));
     }
     for (const c of (result.series || [])) if (!c.scale) wrap.append(seriesBlock(c)); // curves with a drawing scale (the shock spectra) are drawn by the pulse block
@@ -199,7 +199,7 @@ export function mountDurability(env, api) {
     st.regData = { reg, ctx, entries };
     const wrap = h('div', { class: 'asec areg', id: 'risk-register', 'data-flags': String(reg.items.length), 'data-resolved': String(reg.resolved.length) });
     const [ib, it] = tip('Flags of every durability analysis run on this design, ranked by severity then margin. Each shows how it changed since the last run; every number is an estimate.');
-    wrap.append(h('div', { class: 'sub' }, 'Risk register', ib), it, h('div', { class: 'hint', id: 'reg-counts' }, `${SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${reg.counts[s]} ${s}`).join('  ')} · ${reg.gaps} data gap${reg.gaps === 1 ? '' : 's'} · ${reg.resolved.length} resolved`));
+    wrap.append(h('div', { class: 'sub' }, 'Risk register', ib), it, h('div', { class: 'hint', id: 'reg-counts' }, `${SEVERITIES.map((s) => `${SEV_GLYPH[s]} ${reg.listed[s]} ${s}`).join('  ')} · ${reg.gaps ? `${reg.gaps} of them data gap${reg.gaps === 1 ? '' : 's'}` : 'no data gaps'} · ${reg.resolved.length} resolved`));
     if (!entries.length) {
       wrap.append(h('div', { class: 'hint', id: 'reg-none' }, reg.revisions ? `No durability result matches this design yet (history: ${reg.revisions} revision${reg.revisions === 1 ? '' : 's'}). Run a durability analysis from the list above; nothing is run for you.` : 'No durability result for this design yet. Run Joint and creep, Fatigue, Modes or Shock from the list above; the register merges the flags of every one that has run. Nothing is run for you.'));
       if (reg.resolved.length || reg.earlier.length) { /* history of earlier designs still shows below */ } else return wrap;
@@ -217,11 +217,12 @@ export function mountDurability(env, api) {
       const gap = x.group === 'data_gap';
       switch (V.view) { case 'ranked': return !gap; case 'gaps': return gap; case 'new': case 'worsened': case 'improved': case 'open': return x.status === V.view; case 'resolved': return false; default: return true; }
     };
+    const regLabel = registerLabels(reg.items);
     const row = (x) => {
       const f = x.flag, open = V.sel === `${x.analysis}|${f.id}`, gap = x.group === 'data_gap';
       const out = [h('div', { class: 'row crow regflag ' + f.severity + (open ? ' sel' : ''), 'data-reg-flag': f.id, 'data-source': x.analysis, 'data-severity': f.severity, 'data-group': x.group, 'data-status': x.status || '', 'data-rank': String(x.rank), onclick: () => { V.sel = open ? null : `${x.analysis}|${f.id}`; api.repaintRegister(); } },
-        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, `${gap ? 'DATA GAP · ' : ''}${f.severity} · ${f.mechanism.replace('_', ' ')}${f.body ? ' · ' + f.body : ''}`),
-        h('span', { class: 'tag' }, `${gap ? 'no margin' : 'margin ' + r4(f.margin)} · ${confWord(f.confidence)}${x.status ? ` · ${STATUS_GLYPH[x.status]} ${x.status}` : ''}`))];
+        h('span', { class: 'ico', title: f.severity }, SEV_GLYPH[f.severity]), h('span', { class: 'nm' }, regLabel.get(x)),
+        h('span', { class: 'tag' }, `${gap ? 'no margin' : 'margin ' + marginText(f.margin)} · ${confWord(f.confidence)}${x.status ? ` · ${STATUS_GLYPH[x.status]} ${x.status}` : ''}`))];
       if (open) { const d = flagDetail(f); d.prepend(h('div', { class: 'hint', 'data-reg-source': '' }, `${x.source}${x.hist ? ' · ' + statusText(x.hist) : ' · not recorded yet (it is recorded when you run the analysis)'}`)); out.push(d); }
       return out;
     };
@@ -234,7 +235,7 @@ export function mountDurability(env, api) {
       for (const x of reg.resolved) {
         const s = x.slim, open = V.sel === x.key;
         wrap.append(h('div', { class: 'row crow regflag resolved' + (open ? ' sel' : ''), 'data-reg-flag': s.id, 'data-source': x.analysis, 'data-severity': s.sev, 'data-group': 'resolved', 'data-status': 'resolved', style: 'opacity:.78', onclick: () => { V.sel = open ? null : x.key; api.repaintRegister(); } },
-          h('span', { class: 'ico', title: 'resolved' }, STATUS_GLYPH.resolved), h('span', { class: 'nm' }, `resolved · ${s.mech.replace('_', ' ')}${s.body ? ' · ' + s.body : ''}`), h('span', { class: 'tag' }, `was ${s.sev}${s.m != null ? ' · margin ' + r4(s.m) : ''}`)));
+          h('span', { class: 'ico', title: 'resolved' }, STATUS_GLYPH.resolved), h('span', { class: 'nm' }, `resolved · ${s.mech.replace('_', ' ')}${s.body ? ' · ' + s.body : ''}`), h('span', { class: 'tag' }, `was ${s.sev}${s.m != null ? ' · margin ' + marginText(s.m) : ''}`)));
         if (open) wrap.append(h('div', { class: 'rdetail' }, h('div', { class: 'rwhy' }, `${statusText(x.hist)}. The analysis ran again on a later design and no longer raises it. The text and fix are not kept in the history.`)));
       }
     }

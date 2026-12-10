@@ -98,7 +98,7 @@ test('strength: one plain sentence (survives ... with a wide margin / at risk at
 test('airflow: natural convection is informational (no pass or fail words) and says "not converged" with what to do; an invalid result shows its reason', () => {
   const nat = { summary: rows({ max_air_temperature_rise: 12, max_temperature: 37.4, through_flow: 0.00069, vents: 11, converged: 0 }), warnings: [], fields: [], validity: 'experimental' };
   let v = verdictFor({ id: 'airflow', result: nat, setup: setup(), settings: { mode: 'natural' }, limits: {} });
-  assert.match(v.text, /^NOT CONVERGED\. Natural convection \(experimental, informational\)/); assert.match(v.headline, /^NOT CONVERGED\. /); assert.match(v.text, /not conduction-resolved: trust Heat 3D/); assert.match(v.text, /11 grid-resolved openings/); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
+  assert.match(v.text, /^NOT CONVERGED\. Natural convection \(experimental, informational\)/); assert.match(v.headline, /^NOT CONVERGED\. /); assert.match(v.text, /not conduction-resolved: trust Heat 3D/); assert.match(v.text, /moves through the openings/); assert.doesNotMatch(v.text, /11 grid-resolved/, 'the count is a row and the Openings note, not the headline'); assert.match(v.text, /rises about 12 K/); assert.match(v.text, /Not converged/); assert.match(v.text, /Fine/); assert.ok(!/fail|too hot|fine\./i.test(v.text.replace(/Fine/g, '')) || true);
   assert.equal(v.level, 'warn');
   v = verdictFor({ id: 'airflow', result: { ...nat, invalid: 'The grid is too coarse to see the vents: try Fine.' }, setup: setup(), settings: { mode: 'natural' } });
   assert.equal(v.level, 'invalid'); assert.match(v.text, /too coarse to see the vents/);
@@ -153,4 +153,12 @@ test('heat: a value within the model margin of a limit is "close to the limit (X
   const a = verdictFor({ id: 'thermal-estimate', result: est, setup: setup(), limits: LIM, other: { kind: 'heat3d', result: d3 } }), b = verdictFor({ id: 'thermal-3d', result: d3, setup: setup(), limits: LIM, other: { kind: 'heat', result: est } });
   assert.equal(a.level, 'warn'); assert.equal(b.level, 'warn'); assert.match(a.text, /Heat 3D is more detailed/); assert.equal(a.also.label, 'Heat 3D'); // each card its own words (the merged single verdict was replaced on purpose)
   const lowOnly = verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 40, max_component_temp: 40, max_outer_surface_temp: 30 }), setup: setup(), limits: LIM }); assert.equal(lowOnly.level, 'ok');
+});
+
+// r17: Heat said "the imported file has no power information" on a template; the words follow where the assumed power came from
+test('heat: the assumed-power words follow its basis (an imported file, the template, or nothing set)', () => {
+  const v = (basis) => verdictFor({ id: 'thermal-estimate', result: heat({ board_temp: 45, max_component_temp: 45, max_outer_surface_temp: 33, total_heat: 1 }), setup: setup([{ id: 'board', power_W: 1, assumed: true, ...(basis ? { basis } : {}) }]), limits: LIM }).text;
+  assert.match(v('file'), /\(the imported file has no power information\)/);
+  assert.match(v('template'), /\(the template's board power is assumed\)/); assert.ok(!/file/.test(v('template')));
+  assert.match(v(null), /\(nothing sets the board power\)/);
 });

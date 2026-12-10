@@ -11,6 +11,7 @@ import { live, offOf, rotOf, partBox, splitCheck } from './part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
 import { tagLabel } from './labels.js';
+import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);
 // 'W x H x D mm' in the current unit (plain x, so it reads the same everywhere); the unit is appended by fmtLens
@@ -158,16 +159,29 @@ export function renderParts(box, host, id, a) {
     box.append(h('div', { class: 'psingle', id: 'parts-single' }, h('span', {}, 'This file is one solid, so there is nothing separate to tag or move.'),
       h('button', { class: 'chip', type: 'button', id: 'parts-split-one', title: 'Cut into separate pieces', onclick: () => splitSolid(host, id, k) }, 'Split into separate solids')));
   }
+  if (host.review && lv.length > 1) box.append(h('div', { class: 'chips asmrev' }, // the review card on demand: the model's (one call) or the rules'; Sort parts = the roles alone
+    h('button', { class: 'chip', type: 'button', id: 'asm-review', title: 'Compare, suggest, quick-links', onclick: () => host.review('review') }, 'Review this model'),
+    h('button', { class: 'chip', type: 'button', id: 'asm-sort', title: 'Suggest a role per family', onclick: () => host.review('sort') }, 'Sort parts')));
+  if (lv.length > FAMILIES_FROM) renderFamilies(box, host, id, a); // one role per family, in one tap (src/families-panel.js)
   const nTagged = lv.filter((p) => p.tag).length;
   box.append(h('div', { class: 'legend asmlegend' }, ['board', 'component', 'keepout', 'keep', ''].map((t) => h('span', {}, h('i', { class: 'sw t-' + (t || 'none') }), t ? tagLabel(t).text : 'untagged')),
     h('span', { class: 'tag', style: 'margin-left:auto' }, `${nTagged}/${lv.length} tagged`)));
   const list = h('div', { class: 'asmlist', 'data-asm': id });
-  if (lv.length >= 4) {
+  const filter = lv.length >= 4 ? (() => {
     const inp = h('input', { type: 'search', class: 'asmfilter', placeholder: 'Filter parts', 'aria-label': 'Filter parts by name', value: S.asmFilter || '', spellcheck: 'false',
       oninput: (e) => { S.asmFilter = e.target.value; fillList(list, host, id, a); } });
     inp.addEventListener('keydown', (e) => e.stopPropagation()); // typing here never triggers editor shortcuts
-    box.append(inp);
+    return inp;
+  })() : null;
+  if (lv.length > LIST_COLLAPSE) {
+    // a big assembly: the per-solid list is drawn when it is opened (and in windows of 80 rows), so the panel stays fast with hundreds of solids
+    const det = h('details', { class: 'asmdet', id: 'asm-all', ontoggle: (e) => { S.asmAllOpen = e.target.open; if (e.target.open && !list.childElementCount) fillList(list, host, id, a); } }, h('summary', {}, `All ${lv.length} solids, one by one`));
+    if (filter) det.append(filter);
+    det.append(list); box.append(det);
+    if (S.asmAllOpen) { det.open = true; fillList(list, host, id, a); }
+    return;
   }
+  if (filter) box.append(filter);
   fillList(list, host, id, a);
   box.append(list);
 }
@@ -176,14 +190,15 @@ function fillList(list, host, id, a) {
   const { h, S, commit, blip, view, syncAssemblies } = host;
   list.textContent = '';
   const v = S.asmView[id] || {}, q = (S.asmFilter || '').trim().toLowerCase();
-  const groups = groupsOf(a.parts);
-  let shown = 0;
+  const groups = groupsOf(a.parts), LIMIT = S.asmLimit || 80;
+  let shown = 0, hidden = 0;
   const ui = S.partUi && S.partUi.id === id ? S.partUi : null;
   a.parts.forEach((p, i) => {
     if (p.deleted) return;
     if (q && !p.name.toLowerCase().includes(q)) return;
     if (v.onlyUntagged && p.tag) return;
     shown++;
+    if (shown > LIMIT) { hidden++; return; }
     const base = baseName(p.name), grp = (groups.get(base) || [i]).filter((k) => live(a.parts[k]));
     const sel = h('select', { 'aria-label': `Tag for ${p.name}`, title: 'Role in the enclosure', 'data-part': i, class: p.tag ? '' : 'untagged',
       onchange: (e) => { commit(setTag(S.project, id, i, e.target.value)); blip(700); } },
@@ -214,6 +229,7 @@ function fillList(list, host, id, a) {
     list.append(row);
     if (ui && ui.i === i && ui.open && isSel) list.append(tray(host, id, a, i));
   });
+  if (hidden) list.append(h('button', { class: 'chip', type: 'button', id: 'asm-more', onclick: () => { S.asmLimit = LIMIT + 80; fillList(list, host, id, a); } }, `Show ${Math.min(80, hidden)} more of ${hidden}`));
   if (!shown) list.append(h('div', { class: 'empty' }, q ? 'No part matches the filter' : 'Every solid is tagged'));
   const gone = a.parts.map((p, k) => k).filter((k) => a.parts[k].deleted);
   if (gone.length) list.append(h('details', { class: 'pdel', id: 'parts-deleted' }, h('summary', {}, `${gone.length} deleted part${gone.length === 1 ? '' : 's'}`),

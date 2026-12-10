@@ -1,10 +1,11 @@
-// Page-level tabs: MODEL, LOOPS, ANALYSIS (the Model page's internal id is 'design'), as rounded glass pills at the left of the bottom bar (the status items sit at its right). The page is the design (viewport, Layers/Params/Check, Inspector,
-// prompt) or one of two work areas that get real room: a wide panel beside the viewport on a desktop, a full-screen sheet on a phone.
+// Page-level tabs: MODEL, LOOPS, ANALYSIS, RENDER, REPORTS (the Model page's internal id is 'design'), as rounded glass pills at the left of the bottom bar (the status items sit at its right). The page is the design (viewport, Layers/Params/Check, Inspector,
+// prompt) or one of four work areas that get real room: a wide panel beside the viewport on a desktop, a full-screen sheet on a phone.
 // Any unselected tab can be dragged out of the bar (or popped out from the keyboard): it becomes a window over the current page (src/popout.js) and the tab shows a popped state.
 // Which tab is current is derived from the left panel's pane (S.pane), so every old way of opening Analyze or Loop (a chip, the header
 // flask, the bottom bar) lands on the right tab. The choice is remembered in this browser only.
+import { renderEnabled } from './render/flag.js';
 const KEY = 'forge.page';
-export const PAGE_OF = { analyze: 'analysis', loop: 'loops' };
+export const PAGE_OF = { analyze: 'analysis', loop: 'loops', reports: 'reports', render: 'render' };
 export const pageOf = (pane) => PAGE_OF[pane] || 'design';
 
 export const PAGE_CSS = `
@@ -17,6 +18,8 @@ export const PAGE_CSS = `
 :root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--ctl:40px;--bar-pad:4px;--bar-h:calc(var(--ctl) + 2 * var(--bar-pad));--pad-x:calc(var(--bar-pad) + 8px);--bar-r:20px;--rw:364px;--rcol-w:var(--bar-h);--rcol-h:0px;--bar-bottom:var(--edge);--tab-r:14px;--item-r:12px;--tab-h:var(--ctl);--sbh:var(--bar-h);--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
 body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shadow:0 2px 8px rgba(30,50,60,.18)}
 @media(pointer:coarse){:root{--ctl:44px;--rw:400px}} /* 44 px targets on touch, 40 px with a mouse: every bar is --ctl + 2 * --bar-pad high */
+/* with a mouse the Inspector (and the header cluster, one width) stays right of 75 % of the width, 4 px clear, so a selection never puts it over the middle of the model */
+@media(min-width:900px) and (pointer:fine){:root{--rw:clamp(300px,calc(25vw - var(--edge) - var(--sar,0px) - 4px),364px)}}
 @media(max-width:899px){:root{--edge:10px;--gap:6px;--vk:72px}}
 .phone-only{display:none!important}
 /* ONE continuous rounded glass bar along the bottom: layout tabs at the left, status items at the right, inset from the window by --edge */
@@ -51,6 +54,7 @@ body.kbd #botstrip{display:none}
 #statusbar #sb-more{display:none}
 #statusbar .rwrap{position:relative;display:inline-flex;align-self:stretch;align-items:stretch}
 #statusbar .secctl{position:absolute;right:0;left:auto;top:auto;bottom:calc(100% + 14px);transform:none;z-index:12}
+body>#secctl.flyout{z-index:12;margin:0;flex-basis:auto} /* placed under the header by src/viewport.js on every screen: never over the prompt or the dock row */
 #unitpop{width:244px;padding:10px;z-index:20}
 #unitpop .ufld{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
 #unitpop .ul{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
@@ -67,6 +71,8 @@ body.kbd #botstrip{display:none}
 #rcol>*{pointer-events:auto}
 #rcol #stats{position:static;right:auto;bottom:auto;top:auto;max-width:min(260px,calc(100vw - 2 * var(--edge)));max-height:96px;overflow:hidden;align-items:flex-end;pointer-events:none}
 #rcol #stats:empty{display:none}
+#stats [data-act=drop-to-bed]{pointer-events:auto;cursor:pointer} /* the readout lets clicks through to the model; its one button does not */
+@media(pointer:coarse){#stats [data-act=drop-to-bed]{min-height:44px;min-width:44px}#rcol #stats:has([data-act=drop-to-bed]){max-height:none}}
 #rcol #viewkit{position:relative;left:auto;bottom:auto;display:flex;flex-direction:row;align-items:flex-start;gap:4px;pointer-events:none}
 #rcol #viewkit>*{pointer-events:auto}
 #vk-cv{width:var(--vk);height:var(--vk);touch-action:manipulation;-webkit-touch-callout:none}
@@ -91,8 +97,8 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  #inspsec{right:calc(var(--edge) + var(--sar));max-height:max(120px,calc(var(--vh) - var(--top) - var(--tabs-h) - 3 * var(--gap) - var(--rcol-h)))}
  #rcol #legend{position:static;left:auto;right:auto;bottom:auto;width:min(280px,calc(100vw - 2 * var(--edge)))}
  #layersdlg{right:calc(var(--edge) + var(--sar) + var(--rcol-w) + var(--gap))}
- body[data-page=analysis] #left,body[data-page=loops] #left{width:clamp(320px,calc(100vw - 324px - 96px),700px);max-height:calc(var(--vh) - var(--top) - var(--tabs-h) - 2 * var(--gap))}
- body[data-page=analysis] #bottom,body[data-page=loops] #bottom{opacity:.0;pointer-events:none}
+ body[data-page=analysis] #left,body[data-page=reports] #left,body[data-page=loops] #left{width:clamp(320px,calc(100vw - 324px - 96px),700px);max-height:calc(var(--vh) - var(--top) - var(--tabs-h) - 2 * var(--gap))}
+ body[data-page=analysis] #bottom,body[data-page=reports] #bottom,body[data-page=loops] #bottom{opacity:.0;pointer-events:none}
 }
 @media(max-width:899px){
  header{z-index:12;top:calc(var(--sat) + var(--edge) * .8)}
@@ -114,16 +120,16 @@ header{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar))}
  #expm{bottom:calc(var(--tabs-h) + var(--gap) + 6px)}
  #rcol{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))}
  body:has(#left.show) #rcol,body:has(#inspsec.show) #rcol{display:none}
- body[data-page=analysis] #bottom{display:none} /* the Analysis sheet owns the screen: no prompt or dock behind it (as Loops) */
- body[data-page=analysis] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:20px 20px 0 0;z-index:10}
-  body[data-page=analysis] #layersdlg,body[data-page=loops] #layersdlg{z-index:11} /* the Layers sheet opens over the full-height analysis sheet, not under it */
- body[data-page=analysis] #left.show::before,body[data-page=loops] #left.show::before{display:none}
- body.kbd[data-page=analysis] #left.show,body.kbd[data-page=loops] #left.show{bottom:var(--kb)}
+ body[data-page=analysis] #bottom,body[data-page=reports] #bottom{display:none} /* the Analysis sheet owns the screen: no prompt or dock behind it (as Loops) */
+ body[data-page=analysis] #left.show,body[data-page=reports] #left.show,body[data-page=loops] #left.show{top:var(--top);bottom:var(--tabs-h);max-height:none;border-radius:20px 20px 0 0;z-index:10}
+  body[data-page=analysis] #layersdlg,body[data-page=reports] #layersdlg,body[data-page=loops] #layersdlg{z-index:11} /* the Layers sheet opens over the full-height analysis sheet, not under it */
+ body[data-page=analysis] #left.show::before,body[data-page=reports] #left.show::before,body[data-page=loops] #left.show::before{display:none}
+ body.kbd[data-page=analysis] #left.show,body.kbd[data-page=reports] #left.show,body.kbd[data-page=loops] #left.show{bottom:var(--kb)}
 }
 @media(pointer:coarse){#p-analyze summary,#p-analyze button.g,#p-analyze .chip{min-height:44px}}
 @media(max-width:899px) and (max-height:520px){
  .sec.show{left:calc(8px + var(--sal));width:min(420px,60vw);bottom:var(--tabs-h);top:var(--top)}
- body[data-page=analysis] #left.show,body[data-page=loops] #left.show{left:calc(8px + var(--sal));right:calc(8px + var(--sar));width:auto;top:var(--top);bottom:var(--tabs-h)}
+ body[data-page=analysis] #left.show,body[data-page=reports] #left.show,body[data-page=loops] #left.show{left:calc(8px + var(--sal));right:calc(8px + var(--sar));width:auto;top:var(--top);bottom:var(--tabs-h)}
  #bottom{left:calc(8px + var(--sal));right:calc(var(--edge) + var(--rcol-reserve) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap))}
  #moremenu{left:calc(8px + var(--sal));right:auto;bottom:calc(var(--tabs-h) + var(--gap))}
  #vk-cv{width:56px;height:56px}
@@ -153,7 +159,7 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header #topbar .gapx{display:none}
  html body header #hsec{display:contents}
  html body #left.sec{left:calc(var(--edge) + var(--sal))}
- html body:not([data-page=analysis]):not([data-page=loops]) #left.sec{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));top:var(--top)}
+ html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #left.sec{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));top:var(--top)}
  html body #left.sec,html body #inspsec.sec{border-radius:var(--bar-r)}
  html body #inspsec.sec{right:calc(var(--edge) + var(--sar));top:var(--top);width:var(--rw);box-sizing:border-box;padding-left:var(--pad-x);padding-right:var(--pad-x);max-height:max(96px,calc(var(--rail-top) - var(--gap) - var(--top)))}
  html body #left.sec{padding-left:var(--pad-x);padding-right:var(--pad-x)}
@@ -162,8 +168,8 @@ html body header #pname{flex:1 1 0;width:auto;min-width:0}
  html body header .hgrp.hl{flex:1 1 0}
  html body header #topbar{flex:none}
  html body #left.sec.show,html body #inspsec.sec.show{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;bottom:calc(var(--tabs-h) + var(--gap));border-radius:var(--bar-r)}
- html body:not([data-page=analysis]):not([data-page=loops]) #left.sec.show,html body:not([data-page=analysis]):not([data-page=loops]) #inspsec.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
- html body:not([data-page=analysis]):not([data-page=loops]) #layersdlg{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));max-height:min(56vh,calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap)));padding-bottom:14px;border-radius:24px} /* the Layers (overlays) sheet always ends above the prompt row, whatever opened it or what it holds */
+ html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #left.sec.show,html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #inspsec.sec.show{bottom:calc(var(--vh) - var(--bot-top) + var(--gap))} /* the Model sheet ends above the prompt row: it never covers the prompt or send */
+ html body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) #layersdlg{bottom:calc(var(--vh) - var(--bot-top) + var(--gap));max-height:min(56vh,calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap)));padding-bottom:14px;border-radius:24px} /* the Layers (overlays) sheet always ends above the prompt row, whatever opened it or what it holds */
 }
 /* the bottom stack: one column, edge to edge; every row is as wide as the page bar below it */
 html body #bottom:not(#_){left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));width:auto;transform:none;align-items:stretch;gap:var(--gap);bottom:calc(var(--tabs-h) + var(--gap))}
@@ -198,14 +204,22 @@ html body #dock #dock-more{display:none}
  html body #dock #dock-more{display:inline-flex;align-items:center;justify-content:center}
  html body #dock #dock-more[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
  html body #dock .dfly{display:none}
+ html body.toolsopen #sbitems.open{display:none!important} /* the tool tray is always on top: the status panel never stays open under it */
  html body #dock.tools-open .dfly{display:flex;align-items:center;position:absolute;left:0;bottom:calc(100% + var(--gap));z-index:41;padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);box-sizing:border-box;max-width:calc(100vw - 2 * var(--edge));background:var(--pop-bg,rgba(13,18,21,.96));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.35)}
  html body.light #dock.tools-open .dfly{--pop-bg:rgba(250,252,253,.97)}
  html body #dock .dg+.dg{margin-left:4px;padding-left:4px}
  html body #barrow #dock .dg{flex:none}
 }
-@media(max-width:899px){
- html body #bottom>#selbar{flex-wrap:wrap;overflow:visible;justify-content:flex-start}
-}
+/* the selection bar is ONE row in the bottom band, below 75 % of the height, on every window: on a narrow one its buttons scroll sideways, never wrap to a second row */
+html body #bottom>#selbar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+html body #bottom>#selbar::-webkit-scrollbar{display:none}
+html body #bottom>#selbar>*{flex:none;white-space:nowrap}
+html body #bottom>#selbar .sb.x{position:sticky;right:0;background:var(--sb-x-bg,rgba(13,18,21,.92));border-radius:999px}
+html body.light #bottom>#selbar .sb.x{--sb-x-bg:rgba(250,252,253,.94)}
+/* the selection bar and the reply share that ONE row: whichever came last holds it. A reply holds it (the bar steps aside) until a NEWER selection, which makes the reply
+   yield (src/main.js refreshBar, reply-card.js settle); a new reply or its measured sentence takes the row back. A passive hint always gives way */
+html body #bottom:has(>#selbar:not([hidden]))>#reply:is([data-yield="1"],[data-passive="1"]):not([data-sheet="1"]){display:none!important}
+html body #bottom:has(>#reply:not([hidden]):not([data-yield="1"]):not([data-passive="1"]))>#selbar{display:none!important}
 /* the page bar: tabs and status items share one centre line, evenly spaced; the separators are one height */
 html body #botstrip{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));bottom:calc(var(--bar-bottom) + var(--sab));height:var(--bar-h);padding:var(--bar-pad);border-radius:var(--bar-r);box-sizing:border-box}
 html body .pgtabs{gap:8px}
@@ -242,7 +256,12 @@ html body #offtoast{border-radius:var(--bar-r);box-sizing:border-box;transform:n
  html body #barrow #dock{order:-1}
 }
 /* the first-run offline note is one line on a phone (the whole sentence is its title): its box ends above the middle of the view */
-@media(max-width:899px){html body #offtoast[data-mode=first]{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:var(--bar-h);padding:0 var(--bar-pad) 0 var(--pad-x)}html body #offtoast[data-mode=first] .ot-t{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html body #offtoast[data-mode=first] .chip{flex:none}}
+@media(max-width:899px){html body #offtoast[data-mode=first]{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:var(--bar-h);padding:0 var(--bar-pad) 0 var(--pad-x)}html body #offtoast[data-mode=first] .ot-t{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html body #offtoast[data-mode=first] .chip{flex:none}html body #offtoast[data-mode=first] .ot-t{pointer-events:auto;cursor:pointer;align-self:stretch;display:block;line-height:var(--bar-h)}html body #offtoast[data-mode=first][data-open="1"]{height:auto;min-height:var(--bar-h);max-height:max(var(--bar-h),calc(var(--vh,100vh) * .25 - var(--top) - 4px));overflow-y:auto;align-items:flex-start;padding-top:6px;padding-bottom:6px}html body #offtoast[data-mode=first][data-open="1"] .ot-t{white-space:normal;overflow:visible;text-overflow:clip;display:block;align-self:auto;line-height:1.4}} /* the one-line words are a block (line-height centres them): text-overflow draws its ellipsis only on a block, never on a flex box (r17) */
+/* the opened first-run note (a tap on its words, phone) is the whole sentence: the readout under it gives way while it is open */
+@media(max-width:899px){html body:has(#offtoast[data-mode=first][data-open="1"]:not([hidden])) #rcol #stats{display:none}}
+/* a phone's band under the header is short: while a result legend or the section bar holds it, the first-run note (now tappable) gives way so the legend's slice row stays under the finger */
+@media(max-width:899px){html body:has(#legend:not([hidden])) #offtoast[data-mode=first]{display:none}}
+html body:has(#secctl:not([hidden])) #offtoast[data-mode=first],html body:has(#hsec.open) #offtoast[data-mode=first],html body:has(>.pop:not([hidden])) #offtoast[data-mode=first]{display:none} /* any width: the section bar takes the band under the header (src/viewport.js) and an open menu stays on top; the note's own 15 s still runs */
 /* the hint row (src/hint-row.js): the first-screen / template hint and the no-key note are ONE slim line above the bar, never over the middle of the model */
 :root{--hint-h:40px}
 @media(pointer:coarse){:root{--hint-h:44px}html body #bottom>#reply[data-passive="1"],html body #bottom>#nokey{margin-bottom:-2px}} /* 44 px targets; the row rests 4 px above the bar so it ends above the middle 60 % of a phone */
@@ -266,13 +285,42 @@ html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts::-webki
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip{flex:none;flex-wrap:nowrap;align-items:center;gap:6px;margin:0}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip .chip{flex:none;white-space:nowrap}
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-acts .nextstrip .nsb{flex:none}
-/* a phone: the words, details and the close button are the first line; Undo and the next steps are a second line of their own (they scroll sideways), so no chip is ever narrower than its slot or under the close button */
+html body #bottom>#reply:is([data-passive="1"],[data-slim="1"])>.rc-top>.nsb{flex:none;order:2;align-self:center;white-space:normal;max-width:76px;line-height:1.2;gap:5px}
+@media(max-width:599px){html body #bottom>#reply[data-slim="1"]:has(>.rc-top>.nsb) .rc-det{display:none}} /* while it builds the badge takes the DETAILS slot (a few seconds): the words and Undo keep their room; DETAILS is back when the build lands */ /* a phone: the building badge has its own slot before DETAILS (src/reply-card.js paintStrip) */
+/* a phone has room for ONE 44 px row between the middle of the view (75 % of the height) and the prompt row: a reply with next steps is that one row, the words first in the
+   sideways-scrolling chip row (src/reply-card.js moves them there), then Undo and the next steps; DETAILS and the x keep their own slots at the end, so no chip is under the x */
 @media(max-width:599px){
- html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip):not(.hx){flex-wrap:wrap;height:auto;max-height:none;padding-top:0;padding-bottom:0;row-gap:0;align-content:flex-start}
- html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .txt{flex:1 1 0;max-width:none;order:1}
- html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-det{order:2}
- html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-x{order:3}
- html body #bottom>#reply[data-slim="1"]:has(.rc-acts .nextstrip) .rc-acts{order:4;flex:1 1 100%;min-width:100%;margin-left:0;padding-right:var(--hint-h)}
+ html body #bottom>#reply[data-slim="1"].one .rc-acts{order:1;flex:1 1 0;min-width:0;margin-left:0;padding-right:0}
+ html body #bottom>#reply[data-slim="1"].one .rc-acts>.txt{order:-2;flex:0 0 auto;max-width:max(64px,calc(100% - 56px));min-width:0;align-self:stretch} /* never shrinks to nothing: the chips after it scroll; Undo (44 px and a gap) stays whole beside it */
+ html body #bottom>#reply[data-slim="1"].one .rc-det{order:2}
+ html body #bottom>#reply[data-slim="1"].one .rc-x{order:3}
+ /* the words read whole on up to two lines inside the 44 px row (a short reply is never cut to "Nothing chang…"); with chips they take at most 60 % of the row and the chips scroll in after them */
+ html body #bottom>#reply[data-slim="1"].one .rc-acts>.txt{max-width:min(60%,200px)}
+ html body #bottom>#reply[data-slim="1"]:not(.one) .txt{max-width:none;flex:1 1 0}
+ html body #bottom>#reply[data-slim="1"]:not(#_) .txt>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;line-height:1.3;font-size:13px}
+ html body #bottom>#reply[data-slim="1"] .rc-det{padding:0 6px;gap:4px}
+ /* a review's status and Cancel lead the row while it runs: both whole and tappable at rest, the words follow (src/review-ui.js) */
+ html body #bottom>#reply[data-slim="1"].one .rc-acts>#review-wait{order:-3;display:flex;flex-wrap:nowrap;align-items:center;gap:6px}
+ html body #bottom>#reply[data-slim="1"].one #review-wait>*{flex:none;white-space:nowrap}
+}
+html body #bottom>#reply[data-slim="1"].wrap2:not(.hx){flex-wrap:wrap;height:auto;max-height:none;padding-top:0;padding-bottom:0;row-gap:0;align-content:flex-start} /* the chips did not fit beside the words (reply-card.js): a second line of their own */
+html body #bottom>#reply[data-slim="1"].wrap2 .txt{flex:1 1 0;max-width:none;order:1}
+html body #bottom>#reply[data-slim="1"].wrap2 .rc-det{order:2}
+html body #bottom>#reply[data-slim="1"].wrap2 .rc-acts{order:4;flex:1 1 100%;min-width:100%;margin-left:0;padding-right:var(--hint-h)}
+@media(min-width:600px){ /* a passive hint (reply-card.js) stays one slim row and shows its prompts whole at rest (r19 dry0): the words are one short line (ellipsis; a tap on them opens the card), the
+   no-key note is its short chip "No AI key: ..." (hover for the whole text, a tap opens it on its own row with Settings), and there is no x */
+ html body #bottom>#reply[data-passive="1"] .txt{max-width:150px}
+ html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-t{max-width:72px}
+ html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-b{display:none}
+ html body #bottom>#reply[data-passive="1"] .rc-x{display:none} /* the hint folds away by itself on the first press elsewhere or after 15 s (src/hint-row.js): its room goes to the prompts */
+}
+/* an import's headline (r18 Q7: the solid count and the board) is read whole: on a phone it takes the first line across the card, two lines at most, and the chips,
+   DETAILS and the x share the 44 px line under it, so the card still ends below the middle of the view */
+@media(max-width:599px){
+ html body #bottom>#reply[data-slim="1"][data-head="1"].wrap2:not(#_) .txt{order:1;flex:1 1 100%;max-width:none;height:36px;align-self:auto}
+ html body #bottom>#reply[data-slim="1"][data-head="1"].wrap2:not(#_) .rc-acts{order:2;flex:1 1 0;min-width:0;padding-right:0}
+ html body #bottom>#reply[data-slim="1"][data-head="1"].wrap2:not(#_) .rc-det{order:3}
+ html body #bottom>#reply[data-slim="1"][data-head="1"].wrap2:not(#_) .rc-x{order:4}
 }
 html body #bottom>#reply:is([data-passive="1"],[data-slim="1"]) .rc-x{order:3;flex:none;width:var(--hint-h);height:var(--hint-h);min-width:var(--hint-h);min-height:var(--hint-h)}
 /* point at a part: after a pick the panel folds to the compact bar (the chip stays) and the one-tap actions run along ONE row above it, never taller than 44 px */
@@ -312,7 +360,7 @@ html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]
 html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:2;grid-row:1}
 @media(max-width:899px){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{grid-column:1 / -1;justify-self:start;max-width:100%;box-sizing:border-box}
  html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#pf-acts{grid-column:1 / -1;grid-row:2}
- html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"])[data-undo="1"])>#pf-acts{display:none}} /* phone: the reply takes the actions' row while it shows (they return when it is dismissed or settles), so the stack never starts above 76 % and the central grid stays clear */
+ html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]):not([data-yield="1"]))>#pf-acts{display:none}} /* phone: any reply takes the actions' row while it shows (they return when it is dismissed, settles or hides itself), so the stack never starts above 76 % and the central grid stays clear */
 @media(pointer:coarse){html body.hasfocus:not(.focuspick):not(.pbopen) #bottom:has(>#reply:not([hidden]):not([data-sheet="1"]))>#reply{margin-bottom:-6px}}
 /* a reply is ONE slim line above the bar (words, chips that scroll sideways, close); a tap on its words opens it as a bottom sheet over the model, only on demand */
 html body #bottom>#reply[data-sheet="1"]{position:fixed;left:50%;transform:translateX(-50%);width:min(640px,calc(100vw - 16px));bottom:calc(var(--vh,100vh) - var(--bot-top,0px) + 8px);max-height:min(40vh,420px);overflow:auto;z-index:40;display:flex;flex-direction:column}
@@ -320,7 +368,20 @@ html body #bottom>#reply[data-slim="1"] .rc-det{flex:none;order:2;min-height:var
 html body.focuspick #bottom>#reply{display:none!important}
 html body #bottom>#reply[data-sheet="1"] .rc-body:not([hidden]){display:block}
 /* desktop: the opened card (details, the whole sentence) is a column at the right edge, entirely right of 75% of the width, so it never lies over the middle of the model; it scrolls inside */
-@media(min-width:900px){html body #bottom>#reply[data-sheet="1"]{--rc-w:clamp(220px,calc(25vw - var(--edge) - var(--sar) - var(--rcol-w) - 2 * var(--gap)),420px);right:auto;transform:none;width:var(--rc-w);left:calc(100vw - var(--edge) - var(--sar) - var(--rcol-w) - var(--gap) - var(--rc-w) - var(--bot-left,0px));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap))}}
+/* from 760 px the stack is centred with a transform, which makes it the box a fixed child is placed in: the sheet's bottom is the stack's top, less a gap (it was
+   placed from the window's bottom and so ran up under the header) */
+@media(min-width:760px){html body #bottom>#reply[data-sheet="1"]{bottom:calc(100% + var(--gap))}}
+/* under 900 px the sheet lies over the model: it grows upward only to 75 % of the height (4 px clear of it) and scrolls inside */
+/* only the person opens it (a tap on the words or DETAILS; the app never opens it by itself here, src/reply-card.js openDetails): it may then rise to 25 % of the height, with the whole sentence, the chips and the details, scrolling inside */
+@media(max-width:899px){html body #bottom>#reply[data-sheet="1"]{max-height:max(var(--hint-h),calc(var(--bot-top) - max(8px,var(--gap)) - var(--vh,100vh) * .25));overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+ html body #bottom>#reply[data-sheet="1"]>*{flex:none}
+ html body #bottom>#reply[data-sheet="1"] .txt>span{-webkit-line-clamp:unset;display:block}
+ html body #bottom>#reply[data-sheet="1"] .rc-acts{flex-wrap:wrap;overflow:visible;row-gap:6px}
+ html body #bottom>#reply[data-sheet="1"] .rc-acts .nextstrip{flex-wrap:wrap;row-gap:6px}
+ html body #bottom>#reply[data-sheet="1"] .rc-body{overflow:visible}}
+@media(min-width:900px){html body #bottom>#reply[data-sheet="1"]{--rc-w:clamp(220px,calc(25vw - var(--edge) - var(--sar) - var(--rcol-w) - 2 * var(--gap)),420px);right:auto;transform:none;width:var(--rc-w);left:calc(100vw - var(--edge) - var(--sar) - var(--rcol-w) - var(--gap) - var(--rc-w) - var(--bot-left,0px));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap))}
+ /* the Shell / Cap readout (#stats) sits at the foot of the right column: the opened card ends above it, never over it (r19) */
+ html body #bottom>#reply[data-sheet="1"]:not(#_){--rc-lift:max(0px,calc(var(--stats-b,0px) - (var(--vh,100vh) - var(--bot-top,0px))));bottom:calc(100% + var(--gap) + var(--rc-lift));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap) - var(--rc-lift))}}
 /* an expanded reply (details, the whole sentence) is read above any open sheet (Layers, Analysis, a popped window): the row that holds it rises over them */
 html body #bottom:has(>#reply[data-sheet="1"]:not([hidden])){z-index:70}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
@@ -328,13 +389,57 @@ html body .pgtabs>button{display:inline-flex;align-items:center;gap:8px}
 html body .pgtabs .pt-i{display:inline-flex;flex:none}
 html body .pgtabs .pt-i svg{width:18px;height:18px}
 @media(max-width:599px){html body .pgtabs .pt-l{display:none}html body .pgtabs>button{padding-left:14px;padding-right:14px;min-width:var(--ctl);justify-content:center}}
-@media(min-width:600px) and (max-width:1100px){html body .pgtabs>button{padding-left:12px;padding-right:12px;gap:6px}}
+@media(max-width:599px){html body .pgtabs>button{min-width:44px;padding-left:0;padding-right:0}} /* five icon tabs: 44 px each, the icon centred */
+@media(max-width:389px){html body .pgtabs{gap:4px}} /* a 360 px phone: five 44 px tabs and the two status buttons fit with a 4 px gap */
+@media(min-width:600px) and (max-width:1199px){html body .pgtabs>button{padding-left:12px;padding-right:12px;gap:6px}}
+@media(min-width:600px) and (max-width:1199px){html body .pgtabs>button:not([aria-selected=true]) .pt-l{display:none}html body .pgtabs>button{min-width:44px}} /* five tabs and the status items share a tablet-width bar: the selected tab keeps its word, the others are icons (aria-label and title keep the names) */
+@media(pointer:coarse) and (min-width:1200px) and (max-width:1279px){html body .pgtabs>button:not([aria-selected=true]) .pt-l{display:none}html body .pgtabs>button{min-width:44px}} /* a touch screen up to 1279 px: the 44 px status items need the room the words would take */
+/* a touch screen 900 to 979 px wide: the 44 px status items (about 630 px) and five icon tabs do not share one bar, so the items sit behind "..." as on a phone */
+@media(pointer:coarse) and (min-width:900px) and (max-width:979px){
+ html body #statusbar{flex:none;margin-left:auto}
+ html body #statusbar #sb-more,html body #statusbar #layers-btn{display:inline-flex;width:44px;justify-content:center;padding:0}
+ html body #statusbar #layers-btn{order:-1}
+ html body #sbitems{display:none}
+ html body #sbitems.open{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;position:fixed;right:calc(var(--edge) + var(--sar));bottom:calc(var(--tabs-h) + var(--gap));width:min(340px,calc(100vw - 2 * var(--edge)));height:auto;padding:8px;border-radius:var(--bar-r);background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:13}
+ html body #sbitems.open .sbi,html body #sbitems.open .itog{justify-content:center;height:48px;min-height:44px;padding:4px 2px;border-radius:var(--item-r);background:var(--glass2)}
+ html body #sbitems.open .sbsep{display:none}
+ html body #sbitems.open .sbread,html body #sbitems.open #kstate{align-self:center;text-align:center;line-height:1.2}
+ html body #sbitems.open .rwrap{display:contents}
+}
 /* phone: the compass stacks over its ISO button at the right edge, so none of it reaches the central region (25 %..75 % of the width) and its bottom stays clear of the prompt row */
 @media(max-width:899px) and (min-height:521px){html body #rcol #viewkit{flex-direction:column;align-items:flex-end;gap:0}}
 /* result legend: always outside the central 50 % x 50 %. Desktop: right of 76 % of the width (narrower on a narrower window); a wide phone: left of 25 %; a narrow phone: a slim card under the header, above 25 % of the height */
+/* a wide screen: the legend rides above the part-size readout (never over the Shell/Cap sizes) and, while the reply card is open in the right column, above
+   that card, which then stops short of the legend (src/viewport.js measures --stats-b, --lg-h and --rcard-h) */
+@media(min-width:900px){
+ html body #legend:not(#_){bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px),calc(var(--stats-b,0px) + 8px))}
+ html body:has(#bottom>#reply[data-sheet="1"]:not([hidden])) #legend:not(#_){bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px),calc(var(--stats-b,0px) + 8px),calc(var(--vh) - var(--bot-top) + var(--rcard-h,0px) + 2 * var(--gap)),calc(var(--stats-b,0px) + var(--rcard-h,0px) + 2 * var(--gap)))} /* the card sits above the readout when it is taller than the bar (r19): the legend above both */
+ html body:has(#legend:not([hidden])) #bottom>#reply[data-sheet="1"]:not(#_){max-height:max(var(--hint-h),calc(var(--bot-top) - var(--hdr-b) - 3 * var(--gap) - var(--lg-h,0px) - var(--rc-lift,0px)))}
+}
 @media(min-width:900px){html body #legend{right:calc(84px + var(--sar,0px));left:auto;width:clamp(132px,calc(24vw - 86px - var(--sar,0px)),280px);box-sizing:border-box}} /* its left edge is at or past 76 % of the width: clear of the 25-75 % centre with a margin, at any desktop width */
 @media(max-width:899px) and (min-width:600px){html body #legend{width:min(250px,calc(25vw - 16px));box-sizing:border-box}}
-@media(max-width:599px){html body #legend{top:calc(var(--top) + 4px);bottom:auto;left:8px;width:min(250px,calc(100vw - 76px));max-height:max(56px,calc(var(--vh) * .25 - var(--top) - 12px))}}
+@media(max-width:599px){html body #legend{top:var(--lg-top,calc(var(--top) + 4px));bottom:auto;left:8px;width:min(250px,calc(100vw - 76px));max-height:max(56px,calc(var(--vh) * .25 - var(--lg-top,calc(var(--top) + 4px)) - 8px))}}
+/* a phone: the part-size readout (and its Drop to bed chip) lives in the band under the header, left of the navigation bar, never over the middle of the model.
+   It sits under the one-line first-run note and gives way to anything else that band holds (a result legend, a longer offline note, the section bar); a body that needs Drop to bed comes first */
+@media(max-width:599px){
+ html body #rcol #stats:not(#_){position:fixed;top:calc(var(--top) + 2px);left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar) + var(--rcol-w) + var(--gap));bottom:auto;width:auto;max-width:none;align-items:flex-start;text-align:left;max-height:max(0px,calc(var(--vh,100vh) * .25 - var(--top) - 6px));overflow:hidden}
+ html body #rcol #stats .stat{justify-content:flex-start}
+ html body #rcol #stats .stat:has([data-act=drop-to-bed]){order:-1}
+ html body:has(#offtoast[data-mode=first]:not([hidden])) #rcol #stats:not(#_){top:calc(var(--top) + var(--bar-h) + var(--gap));max-height:max(0px,calc(var(--vh,100vh) * .25 - var(--top) - var(--bar-h) - var(--gap) - 6px))} /* the one-line first-run note is above it */
+ html body:has(#legend:not([hidden])) #rcol #stats,html body:has(#offtoast:not([hidden]):not([data-mode=first])) #rcol #stats,html body:has(#secctl:not([hidden])) #rcol #stats{display:none}
+}
+/* a phone: a legend with its own slice row is the section control (src/viewport.js place): the separate bar steps aside and the slice row is the legend's first line, where the bar was.
+   With the section off the slice row stays that first line (body.lg-slice), so the axis and layer stay in view and tappable without scrolling inside the legend */
+html body.sec-in-legend #secctl{display:none!important}
+html body.lg-slice #legend .lg{display:flex;flex-direction:column}
+html body.lg-slice #legend .lg:has(.lgslice){order:-1}
+html body.lg-slice #legend .lgslice{order:-1;margin:0 0 4px}
+/* that legend holds three lines in the band above the middle (slice row, title row, the one-line brief): it takes the full width left of the rail and its title row
+   stays ONE row (the title gives way with an ellipsis), so the brief under the title is still inside its box without scrolling */
+html body.lg-slice #legend{width:calc(100vw - 76px)}
+html body.lg-slice #legend .lgh{flex-wrap:nowrap}
+html body.lg-slice #legend .lgh b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body.lg-slice #legend .lgh>*:not(b){flex:none}
 `;
 export function mountAlign() { if (typeof document === 'undefined' || document.getElementById('align-style')) return; const s = document.createElement('style'); s.id = 'align-style'; s.textContent = ALIGN_CSS; document.head.append(s); }
 
@@ -344,7 +449,7 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
   const tabs = [...strip.querySelectorAll('[role=tab]')];
   let ready = false;
   const mobile = () => matchMedia('(max-width:899px)').matches;
-  const saved = () => { try { const v = localStorage.getItem(KEY); return v === 'analysis' || v === 'loops' ? v : 'design'; } catch (_) { return 'design'; } };
+  const saved = () => { try { const v = localStorage.getItem(KEY); return v === 'analysis' || v === 'loops' || v === 'reports' || (v === 'render' && renderEnabled()) ? v : 'design'; } catch (_) { return 'design'; } };
   const save = (p) => { try { localStorage.setItem(KEY, p); } catch (_) { /* private mode: the tab just is not remembered */ } };
 
   function badge() {
@@ -372,7 +477,7 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
       // showSheet('none') leaves the pane alone, so the page is derived again from the restored pane
       sync(); return;
     }
-    showSheet(p === 'analysis' ? 'analyze' : 'loop');
+    showSheet(p === 'analysis' ? 'analyze' : p === 'reports' ? 'reports' : p === 'render' ? 'render' : 'loop');
   }
   for (const t of tabs) {
     t.addEventListener('click', () => {
@@ -388,7 +493,7 @@ export function mountPageTabs({ S, $, blip, showSheet, getAnalyze, onPage, pop }
       e.preventDefault(); tabs[n].focus(); tabs[n].click();
     });
   }
-  const NM = { design: 'Model', loops: 'Loops', analysis: 'Analysis' };
+  const NM = { design: 'Model', loops: 'Loops', analysis: 'Analysis', reports: 'Reports', render: 'Render' };
   /** The popped state of each tab: a ring and a dot (CSS), and the name says so for screen readers. */
   function paint() {
     for (const t of tabs) {

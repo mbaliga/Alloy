@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { clampRect, firstRect, parseState, PAGES, NAME } from './src/popout.js';
 
 // ───────── headless: geometry and stored state
-assert.deepEqual(PAGES, ['design', 'loops', 'analysis']); assert.deepEqual(PAGES.map((p) => NAME[p]), ['Model', 'Loops', 'Analysis']);
+assert.deepEqual(PAGES, ['design', 'loops', 'analysis', 'reports']); assert.deepEqual(PAGES.map((p) => NAME[p]), ['Model', 'Loops', 'Analysis', 'Reports']); // five pages; final order decided by the orchestrator: Render next to Analysis
 {
   const r = clampRect({ x: -50, y: -50, w: 900, h: 900 }, 1000, 700, { padTop: 60 });
   assert.ok(r.x >= 8 && r.y >= 60 && r.x + r.w <= 992 && r.y + r.h <= 692, 'clamped inside the page ' + JSON.stringify(r));
@@ -69,8 +69,8 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   const T = 'desktop/' + theme, { ctx, page } = await open({ width: 1440, height: 900 }, false);
   await setTheme(page, theme);
   // tabs: order, names, nothing popped
-  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.textContent.replace(/[✓●]/g, '').trim().toUpperCase())), ['MODEL', 'LOOPS', 'ANALYSIS'], T + ': tab order and names');
-  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'false', 'false']);
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.textContent.replace(/[✓●]/g, '').trim().toUpperCase())), ['MODEL', 'LOOPS', 'ANALYSIS', 'REPORTS'], T + ': tab order and names'); // final order decided by the orchestrator: Render next to Analysis
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'false', 'false', 'false']); // five tabs since REPORTS and RENDER
   assert.deepEqual(await out(page), []); assert.equal(await page.$$eval('.pw:not([hidden])', (e) => e.length), 0, T + ': no window yet');
   const vp0 = await page.evaluate(() => ({ style: document.querySelector('#vp').getAttribute('style'), r: (({ left, top, width, height }) => [left, top, width, height])(document.querySelector('#vp').getBoundingClientRect()) }));
   const nCanvas = await canvases(page), ar = await area(page);
@@ -105,7 +105,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await page.waitForSelector('#pw-loops:not([hidden])'); assert.deepEqual((await out(page)).sort(), ['analysis', 'loops'], T + ': two windows at once');
   assert.equal(await page.evaluate(() => !!document.querySelector('#pw-loops .pw-body #loopsurf.in-win')), true, T + ': the loops surface is inside its window');
   await page.waitForFunction(() => { const g = document.querySelector('#pw-loops .ls-g'); return g && g.getBoundingClientRect().width > 100; }, null, { timeout: 5000 });
-  assert.equal(await pageOf(page), 'design'); assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'true', 'true']);
+  assert.equal(await pageOf(page), 'design'); assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.dataset.popped)), ['false', 'true', 'true', 'false']); // REPORTS and RENDER stay docked
   { const a = await box(page, '#pw-analysis'), l = await box(page, '#pw-loops'), ar2 = await area(page); assert.ok(l.b <= ar2.bar - 4 && l.y >= ar2.top - 1 && inside(l, { x: 0, y: 0, r: 1440, b: 900 }), T + ': the loops window is clamped clear of the bar ' + JSON.stringify(l)); }
   await shot(page, `popout-${theme}-two-windows`);
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#loopsurf')).display), 'block');
@@ -189,7 +189,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
 { // ───────── phone: a popped tab is a docked half-height sheet above the bar, not a free window
   const { ctx, page } = await open({ width: 390, height: 844 }, true);
   const noSide = async (t) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1), 'phone: no sideways scroll ' + t);
-  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.getAttribute('aria-label'))), ['Model', 'Loops', 'Analysis']);
+  assert.deepEqual(await page.$$eval('#ptabs [role=tab]', (b) => b.map((x) => x.getAttribute('aria-label'))), ['Model', 'Loops', 'Analysis', 'Reports']); // final order decided by the orchestrator: Render next to Analysis
   const nCanvas = await canvases(page);
   await touchDrag(page, 'analysis', { x: 195, y: 400 }); await page.waitForSelector('#pw-analysis:not([hidden])');
   { const w = await box(page, '#pw-analysis'), bar = await box(page, '#botstrip'), hb = await area(page);
@@ -206,7 +206,7 @@ for (const theme of ['dark', 'light']) { // ───────── desktop
   await noSide('loops sheet'); await shot(page, 'popout-phone-loops-sheet');
   // DRAG BACK IN (touch): the sheet bar drags down; a short drag springs back, 48 px or more docks it, as does dropping it on the page bar
   { const cdp = await ctx.newCDPSession(page);
-    const fing = async (from, to, steps = 6) => { const pt = (x, y) => [{ x, y, id: 1 }]; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(from.x, from.y) }); for (let i = 1; i <= steps; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps) }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); };
+    const fing = async (from, to, steps = 6) => { const pt = (x, y) => [{ x, y, id: 1 }]; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(from.x, from.y) }); for (let i = 1; i <= steps; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps) }); await page.waitForTimeout(150); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); }; // the finger rests before it lifts, as a deliberate drop does: lifting straight off the last move reads as a fling, and Chrome swallows the next tap (it only stops the fling)
     const barPt = async () => { const b = await box(page, '#pw-loops .pw-title'); return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
     let s0 = await box(page, '#pw-loops'), c = await barPt(); await fing(c, { x: c.x, y: c.y + 20 });
     assert.deepEqual(await out(page), ['loops'], 'phone: a 20 px drag does not dock'); { const s1 = await box(page, '#pw-loops'); assert.ok(Math.abs(s1.y - s0.y) < 2, 'phone: the sheet springs back ' + JSON.stringify([s0, s1])); }

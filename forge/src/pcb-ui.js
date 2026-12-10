@@ -103,7 +103,7 @@ function designPanel(host, id, a) {
   const d = S.asmDesign || (S.asmDesign = { style: 'monolith', clearance: '1', wall: '1.6', power: '' });
   const field = (label, el) => h('label', {}, label, el);
   const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
-  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
+  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
   const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
   const oc = originalCase(a), shell = S.result && S.result.bodies.find((b) => b.name === 'Shell');

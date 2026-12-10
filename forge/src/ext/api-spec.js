@@ -42,7 +42,7 @@ export const API = [
   { name: 'geometry.voxelize', perm: 'geometry.read', args: '(body: string, h: number, opts?: { maxVoxels?: number })', returns: '{ origin: number[3], h: number, dims: number[3], data: Uint8Array }',
     doc: 'Fill a body into a regular grid (1 = inside). CPU reference implementation; refuses grids over `maxVoxels` (default 4 000 000, hard cap 8 000 000) with E_LIMIT. A GPU version replaces it in A2 behind the same call.' },
   { name: 'analysis.input', perm: 'geometry.read', args: '()', returns: 'AnalysisInput',
-    doc: 'The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` with materials in SI and the loads and conditions, `project`), built from the open document. Lets an agent tool or a pane run the same calculation on the current design.' },
+    doc: 'The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` with materials in SI and the loads and conditions (heat sources, and the use profile that says how the device is used over time), `project`), built from the open document. Lets an agent tool or a pane run the same calculation on the current design.' },
   { name: 'checks.register', perm: 'checks', contrib: 'checks', register: 'check', args: '(id: string, fn: (input: { project, bodies }, ctx) => CheckRow | Promise<CheckRow>)',
     returns: 'void', doc: 'Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`) and a summary of its build (`name, ref, bbox, volume_mm3, tris`). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.' },
   { name: 'analysis.register', perm: 'doc.read', contrib: 'analyses', register: 'analysis', args: '(id: string, impl: { run(input, ctx), cancel?() })',
@@ -98,6 +98,17 @@ export const ORGANIC_OP_DOCS = [
     doc: 'Edit one primitive of a blend: { t: "sphere", c, r } | { t: "capsule", a, b, r } | { t: "rbox", c, size, r, rotZ }, each with mode "add" or "sub". `insert` appends a full primitive. 1 to 24 primitives, at least one that adds.' },
   { op: 'set_warp', args: '{ body? | feature?, mode?, axis?, amount?, wavelength?, lobes?, phase?, scale?, seed?, bendAxis?, refine?, remove? }',
     doc: 'Add a warp feature to a body, or edit or remove an existing one with `feature`. Modes: twist, taper, bend, wave, noise. A deformation that folds the body over is refused when it is built.' },
+];
+
+/**
+ * Typed ops of device wrapping (src/device.js): roles of the solids of an imported assembly, and the enclosure options that choose how it wraps them.
+ * Locks are enforced (a locked part is refused), every op is undoable.
+ */
+export const DEVICE_OP_DOCS = [
+  { op: 'set_part_role', args: '{ asset?, family? | part?, role: "inside" | "sticks" | "case" | "out" }',
+    doc: 'Give one family of solids (project.assets.*.families[].key, or its label such as "pin") or one solid (`part`: number, name, or an array of them) a role. `inside` is kept and wrapped; `sticks` is kept, wrapped and gets an opening through the wall so it can be reached from outside (a pogo pin tip, a switch, a connector); `case` is the old case (ghost, compared against, never wrapped); `out` is ignored. The board keeps being the board. The enclosure is out of date until `design_enclosure` runs again.' },
+  { op: 'design_enclosure', args: '{ asset?, fit?: "tight" | "normal", style?: "monolith" | "bullet" | "cell" | "organic", compact?, step?, wall?, clearance?, ... }',
+    doc: 'Wraps every kept solid (everything that is not the old case and not left out). `fit: "tight"` is the compact level (1.2 mm walls, 0.2 mm clearance, margins taken from the parts); `normal` is the stock one. `style: "organic"` is a smooth body whose cross-sections follow the kept parts (outer = parts + clearance + wall, smoothed, large corner radii). Parts that reach the envelope or are marked `sticks` get openings. The scorecard row "Every kept part is inside" is the exact check; it names the parts that fail.' },
 ];
 
 export const ORGANIC_RECIPE_DOCS = [

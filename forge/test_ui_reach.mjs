@@ -26,7 +26,7 @@ async function scenario(label, viewport) {
   const ctx = await browser.newContext({ viewport }), page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   const reply = () => page.evaluate(() => document.querySelector('#reply')?.textContent || '');
   const noEnc = async (how) => { await page.waitForFunction(() => /Design an enclosure first/.test(document.querySelector('#reply')?.textContent || ''), null, { timeout: 15000 }); assert.ok(await page.isVisible('#reply [data-act=design-one]'), `${label}: ${how}: a Design one chip`); };
 

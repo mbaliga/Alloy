@@ -17,9 +17,9 @@ import { applyOps, projectForAI } from './src/model.js';
 import { starterProject } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
 import { readCompact, COMPACT_ANY } from './src/compact-words.js';
-import { compactState, reportParts, floorText, settle, stepText, levelOf, maxLevel, fitForAI } from './src/compact.js';
+import { compactState, reportParts, floorText, settle, stepText, levelOf, maxLevel, fitForAI, limitsText } from './src/compact.js';
 import { autoSpec } from './templates/pcb-enclosure/index.js';
-import { surfaceDistance, inwardDistance, monolithTable } from './templates/pcb-enclosure/compact.js';
+import { surfaceDistance, inwardDistance, monolithTable, limitingParts } from './templates/pcb-enclosure/compact.js';
 import { BOARDS, boardProject } from './tools/synth-boards.mjs';
 import { syntheticAssemblyStep, syntheticWithCaseStep } from './tools/synth-assembly.mjs';
 import { readAssembly } from './src/assembly.js';
@@ -409,4 +409,21 @@ test('(f) the first reply is a finished past-tense sentence; long part names are
   const long = 'USB_C_RECEPTACLE_WITH_A_VERY_LONG_MANUFACTURER_PART_NAME', l = partLabel(long);
   assert.ok(l.text.length <= 23 && l.text.endsWith('…') && !/_/.test(l.text) && l.title === long, l.text);
   assert.equal(partLabel('USB_DATA').text, 'USB_DATA'); assert.equal(expandNames(`ports: 1 opening (${l.text} on the rear)`), `ports: 1 opening (${long} on the rear)`);
+});
+
+test('what limits it: the width names the parts at both sides, by what the number measures (round 16 Q9: "M3_LONG_BOLT (39.5 mm)" was the bolt and its nut)', () => {
+  // a bolt along z with its nut beyond its end: the width (z span) runs from the bolt head to the far face of the nut
+  const pcb = { board: { length: 30, width: 18, thickness: 1.6 }, components: [
+    { name: 'BOARD_PLATE', box: [-15, 15, 0, 1.6, -9, 9] },
+    { name: 'M3_LONG_BOLT', box: [0, 3, 2, 5, -20, 14] }, { name: 'M3_NUT', box: [-1, 4, 2, 5.5, 14, 19.5] }] };
+  const L = limitingParts(pcb);
+  assert.deepEqual([L.side0.name, L.side1.name], ['M3_LONG_BOLT', 'M3_NUT']);
+  const t = limitsText({ level: 0, wall: 1.6, clearance: 0.3, limits: L }, pcb);
+  assert.match(t, /Width is the M3 long bolt and nut \(39\.5 mm\) plus walls\./, t);
+  // one part spans the width: it alone is named; two unrelated parts: both
+  assert.match(limitsText({ level: 0, wall: 1.6, clearance: 0.3, limits: limitingParts({ components: [{ name: 'BOARD', box: [-15, 15, 0, 1.6, -9, 9] }] }) }, {}), /Width is the board \(18 mm\)/);
+  const two = limitingParts({ components: [{ name: 'BATTERY', box: [-15, 15, 0, 5, -12, 4] }, { name: 'SLIDE_SWITCH', box: [0, 3, 0, 2, 0, 10] }] });
+  assert.match(limitsText({ level: 0, wall: 1.6, clearance: 0.3, limits: two }, {}), /Width is the slide switch and the battery \(22 mm\)/);
+  // a document saved before the two sides were recorded still reads
+  assert.match(limitsText({ level: 0, wall: 1.6, clearance: 0.3, limits: { front: L.front, rear: L.rear, width: L.width, tall: L.tall, low: L.low } }, pcb), /Width is M3_LONG_BOLT \(39\.5 mm\)/);
 });

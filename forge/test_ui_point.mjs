@@ -24,15 +24,16 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await ctx.newPage();
 page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); }); // the camera controls capture a real pointer; the synthetic long-press below has none
 page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
 assert.equal(await page.evaluate(() => window.__af.S.cfg.key), '', 'no model is configured');
 
 const send = async (text) => { await page.fill('#ask', text); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send'); };
 const built = (n = 1) => page.waitForFunction((n) => window.__af.S.result && window.__af.S.result.bodies.length >= 2 && window.__af.S.result.status && Object.values(window.__af.S.result.status).every((s) => s.ok !== undefined), n, { timeout: 120000 });
 const reply = () => page.evaluate(() => document.querySelector('#reply').textContent);
-const waitReply = (re, t = 120000) => page.waitForFunction((src) => new RegExp(src, 'i').test(document.querySelector('#reply').textContent), re.source, { timeout: t });
+const waitReply = async (re, t = 120000) => { try { await page.waitForFunction((src) => new RegExp(src, 'i').test(document.querySelector('#reply').textContent), re.source, { timeout: t }); } catch (e) { throw new Error(`waiting for ${re}: the reply says "${(await reply()).slice(0, 300)}"`); } };
 const proj = () => page.evaluate(() => { const P = window.__af.S.project; return { pcb: P.pcb, feats: P.features.map((f) => ({ id: f.id, name: f.name, type: f.type, pos: f.pos, patN: f.patN, body: f.body })), wall: P.features.find((f) => f.type === 'enclosure')?.wall }; });
 const vol = () => page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').volume);
+const pickGuard = () => page.waitForTimeout(460); // a click within 450 ms of a pick in the view is swallowed on purpose (the ghost click of a tap, src/ask-focus.js): an idle page gets to the next press sooner than that
 const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForFunction(() => !window.__af.S.busy, null, { timeout: 120000 }); await page.waitForTimeout(400); };
 const pickForAction = async ([x, y]) => {
   await page.mouse.click(x, y);
@@ -219,7 +220,7 @@ assert.match(await page.innerText('#selbar'), /USB_DATA/);
 await page.evaluate(() => { window.__af.S.asmSel = null; window.__af.view.detachGizmo(); }); // the part gizmo of the earlier selection must not sit over the connector
 await page.evaluate(() => { const S = window.__af.S; S.focus = null; S.focusPick = true; S.mode = 'orbit'; });
 await page.mouse.click(usbAt[0], usbAt[1]);
-await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'part', null, { timeout: 5000 });
+await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'part', null, { timeout: 5000 }); await pickGuard();
 assert.equal(await page.evaluate(() => window.__af.S.focus.label), 'USB data connector', 'Pick landed on the connector');
 // a spot on the shell 4 mm beside the Mini HDMI opening: "make this opening bigger" resolves to it and says its size before and after
 const hb = OP.MINI_HDMI.box, spot = onTop(hb[1] + 4, (hb[2] + hb[3]) / 2), spotAt = await page.evaluate((p) => window.__af.view.toScreen(p), spot);

@@ -24,7 +24,7 @@ async function open(opts) {
   const ctx = await browser.newContext(opts), page = await ctx.newPage();
   page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(url).origin && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   await page.fill('#ask', 'compact enclosure'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result && window.__af.S.result.bodies.length >= 2 && window.__af.S.result.status && Object.values(window.__af.S.result.status).every((s) => s.ok !== undefined), null, { timeout: 120000 });
   await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });

@@ -22,7 +22,7 @@ const errors = [];
 async function visit(w, h, touch) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(600);
+  await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(600);
   return { ctx, page };
 }
 
@@ -33,6 +33,11 @@ for (const [w, h, touch] of [[390, 844, true], [360, 740, true], [320, 568, true
   await (touch ? page.tap('#reply .chips.starter .chip') : page.click('#reply .chips.starter .chip'));
   await page.waitForSelector('#reply .nextstrip [data-an=thermal]', { timeout: 20000 });
   await page.waitForTimeout(400);
+  // r17 dry1: at rest no chip shows cut off against the DETAILS slot or the x ("Sli" of Slimmer, "Design an er"): what shows in the row is whole
+  const rest = async (what) => { await page.waitForTimeout(250); return page.evaluate(() => { const a = document.querySelector('#reply .rc-acts'), ar = a.getBoundingClientRect(); return [...a.querySelectorAll('.chip, #nokey, .lnk')].filter((c) => { const r = c.getBoundingClientRect(), cs = getComputedStyle(c); return r.width > 0 && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && (r.left < ar.left - 1 || r.right > ar.right + 1); }).map((c) => c.textContent.trim().slice(0, 24)); }).then((cut) => assert.deepEqual(cut, [], `${T}: ${what}: a chip shows cut off at rest: ${cut}`)); };
+  await rest('after the reply');
+  await page.evaluate(() => { const a = document.querySelector('#reply .rc-acts'); a.scrollLeft = 37; }); await rest('after a part swipe');
+  await page.evaluate(() => { const a = document.querySelector('#reply .rc-acts'); a.scrollLeft = 0; }); await page.waitForTimeout(250);
   const r = await page.evaluate(() => {
     const acts = document.querySelector('#reply .rc-acts'), x = document.querySelector('#reply .rc-x'), out = [];
     const lap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
@@ -46,6 +51,23 @@ for (const [w, h, touch] of [[390, 844, true], [360, 740, true], [320, 568, true
   assert.deepEqual(r.out.map((c) => c.t), ['Heat', 'Make smaller', 'Point', 'More analyses'], T);
   for (const c of r.out) { assert.ok(c.hit, `${T}: a tap on ${c.t} hits the chip`); assert.ok(c.inSlot, `${T}: ${c.t} sits wholly inside the chip row ${c.dbg}`); assert.equal(c.underX, false, `${T}: ${c.t} is not under the x`); assert.ok(c.h >= (touch ? 44 : 40), `${T}: ${c.t} is ${c.h} px tall`); }
   assert.equal(r.xOverActs, false, `${T}: the x has its own slot`); assert.ok(r.xh >= (touch ? 44 : 40), `${T}: the x is ${r.xh} px`); assert.equal(r.wide, false, `${T}: no sideways page scroll`);
+  if (touch && w === 390) {
+    // r17 integration: the "building… N s" badge is a status, never hidden as a cut chip (a phone showed no build cue at all while it was marked cut)
+    const seen = await page.evaluate(async () => { window.__af.rebuild(); const out = []; for (let i = 0; i < 100 && window.__af.buildGate.isBuilding(); i++) { const b = document.querySelector('#reply .nsb'); if (b) { const r = b.getBoundingClientRect(), at = (x) => { const e = document.elementFromPoint(x, r.top + r.height / 2); return !!e && b.contains(e); }, d = document.querySelector('#reply .rc-det'), dr = d && d.getBoundingClientRect(); out.push({ cut: b.classList.contains('rc-cut'), op: +getComputedStyle(b).opacity, whole: r.width > 0 && at(r.left + 2) && at(r.left + r.width / 2) && at(r.right - 2) && b.scrollWidth <= b.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth, underDet: !!dr && r.left < dr.right && dr.left < r.right && r.top < dr.bottom && dr.top < r.bottom, text: b.textContent }); } await new Promise((r) => setTimeout(r, 100)); } return out; });
+    assert.ok(seen.length, `${T}: the rebuild showed the building badge`);
+    for (const s of seen) assert.ok(!s.cut && s.op > 0, `${T}: the building badge shows while the model builds ${JSON.stringify(s)}`);
+    for (const s of seen) assert.ok(s.whole && !s.underDet && /^building… \d+ s$/.test(s.text), `${T}: r18 dry1: the building badge reads whole at rest in its own slot, never behind DETAILS ${JSON.stringify(s)}`);
+    await page.waitForFunction(() => !window.__af.buildGate.isBuilding(), null, { timeout: 60000 }); await page.waitForTimeout(300);
+    // r17 integration: a queued tap replayed when the build lands (a programmatic click) reaches its chip even if the chip is cut by then; it used to be
+    // swallowed by the cut-chip guard (the label shrinks from "… · waiting for the build…" and moves the chip), so the queued Heat never opened
+    const reached = await page.evaluate(() => {
+      const a = document.querySelector('#reply .rc-acts'); a.scrollLeft = 0; const ar = a.getBoundingClientRect();
+      const c = [...a.querySelectorAll('.nextstrip .chip[data-label]')].find((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && (r.left < ar.left - 0.5 || r.right > ar.right + 0.5); }); // a chip outside the slot, as the replayed one was
+      if (!c) return 'no chip lies outside the slot';
+      let hit = false; c.addEventListener('click', (e) => { hit = true; e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true }); /* the chip itself does not act */ c.classList.add('rc-cut'); c.click(); return hit ? true : c.dataset.label + ' ' + c.className;
+    });
+    assert.equal(reached, true, `${T}: a programmatic click on a cut chip still reaches it`);
+  }
   // a real tap on Heat runs Heat (not the x): the card is still there
   await page.evaluate(() => document.querySelector('#reply [data-an=thermal]').scrollIntoView({ inline: 'nearest' }));
   const box = await page.locator('#reply [data-an=thermal]').boundingBox();
@@ -94,5 +116,26 @@ for (const [w, h] of [[390, 844], [360, 740]]) {
   await ctx.close();
 }
 assert.deepEqual(errors, [], errors.join('\n'));
+// 5. desktop (Q4): the chips of a design reply do not move when the measured headline and the late levers (Slimmer, Organic, Roomier) arrive seconds later,
+//    so a pointer resting on More analyses still hits it, and the click opens the Analysis page
+{
+  const { ctx, page } = await visit(1440, 900, false);
+  await page.click('#reply .chips.starter .chip');
+  await page.waitForSelector('#reply .nextstrip [data-act=more]', { timeout: 20000 });
+  const rect = () => page.evaluate(() => { const b = document.querySelector('#reply [data-act=more]').getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width) }; });
+  await page.waitForTimeout(200); const r0 = await rect();
+  await page.mouse.move(r0.x + r0.w / 2, r0.y + 10);
+  await page.waitForSelector('#reply [data-act=slimmer]', { timeout: 90000 }); await page.waitForTimeout(600);
+  const r1 = await rect(), hit = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && !!e.closest('[data-act=more]'); }, [r0.x + r0.w / 2, r0.y + 10]);
+  assert.deepEqual(r1, r0, 'More analyses keeps its place when the late levers and the headline arrive');
+  assert.ok(hit, 'the resting pointer is still on More analyses');
+  const order = await page.evaluate(() => [...document.querySelectorAll('#reply .nextstrip .chip')].map((c) => c.dataset.label));
+  assert.deepEqual(order.slice(0, 4), ['Heat', 'Make smaller', 'Point', 'More analyses'], 'the chips shown first keep their order: ' + order.join(', '));
+  assert.deepEqual(order.slice(4, 7), ['Slimmer', 'Organic', 'Roomier'], 'the levers follow, in the phone order: ' + order.join(', '));
+  await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.body.dataset.page), 'analysis', 'the click on the resting pointer opens Analysis');
+  await ctx.close();
+}
+
 await browser.close(); srv.close();
 console.log('test_ui_replyfit: ok');

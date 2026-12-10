@@ -14,6 +14,7 @@
 //   ctx  { sources: { id: Shape }, warn(msg) }
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
+import { plainMsg } from '../../src/occt/plain.js';
 
 export const FASTENERS = {
   M2: { pilotR: 0.8, clearR: 1.1, headR: 2.1 },
@@ -52,7 +53,7 @@ export function frameOf(pcb, enc) {
 }
 
 export function stationsFor(enc, ref, style = enc.style) {
-  const key = style === 'bullet' ? 'bullet' : 'monolith';
+  const key = style === 'bullet' ? 'bullet' : style === 'organic' && enc.stations.organic ? 'organic' : 'monolith';
   const tab = enc.stations[key] || enc.stations.monolith;
   if (!tab) throw new Error('enclosure has no station table for style ' + style);
   return tab.map((r) => ({ x: coord(r[0], ref), hb: r[1], ht: r[2], yb: r[3], yt: r[4], rb: r[5], rt: r[6], zc: r[7] || 0 })); // r[7] = centre line in z (a board not centred on z = 0)
@@ -69,7 +70,21 @@ export function insetStations(st, d, ref) {
 
 const REAR_OVERRUN = 5;     // cavity and cradles run this far past the rear face, so the stack slides in from the back
 
-function cavityShapes(k, pcb, enc, ref) {
+/**
+ * An opening is a CHANNEL: the cut-out box of a part with an opening side (comp.opening, '+z' ...) runs from the part's tip region straight through
+ * every bit of body material to past the outer surface on that side, however deep the body is there (a deeper part beside it, a kept region of the
+ * old case, the organic body or a snout). `bound` is the box of all body material [x0,x1,y0,y1,z0,z1]. Other cut-outs are returned as they are.
+ */
+export function throughBox(co, pcb, bound, b = co.box) {
+  if (!bound || !/^port:/.test(co.name || '')) return b;
+  const nm = String(co.name).replace(/^port:\s*/, ''), comp = (pcb.components || []).find((c) => c.name === nm), dir = comp && comp.opening;
+  if (!dir || !/^[+-][xyz]$/.test(dir)) return b;
+  const a = 'xyz'.indexOf(dir[1]), out = b.slice();
+  if (dir[0] === '+') out[2 * a + 1] = Math.max(out[2 * a + 1], bound[2 * a + 1] + 1); else out[2 * a] = Math.min(out[2 * a], bound[2 * a] - 1);
+  return out;
+}
+
+function cavityShapes(k, pcb, enc, ref, bound) {
   const c = enc.clearance, yB = enc.yBottom, xr = ref.xRear + REAR_OVERRUN;
   const out = [];
   for (const comp of pcb.components || []) {
@@ -97,7 +112,7 @@ function cavityShapes(k, pcb, enc, ref) {
       const rest = ['x', 'y', 'z'].filter((q) => q !== ax).map((q) => ce['xyz'.indexOf(q)]);
       out.push(k.cyl(ax, co.r, ce['xyz'.indexOf(ax)] - co.length / 2, ce['xyz'.indexOf(ax)] + co.length / 2, rest[0], rest[1]));
     } else {
-      const b = co.box.map((v) => coord(v, ref));
+      const b = throughBox(co, pcb, bound, co.box.map((v) => coord(v, ref)));
       out.push(k.box(...b));
     }
   }
@@ -159,8 +174,16 @@ function capScrews(enc) {
   return { ...f, positions: cap.screwPositions || [[-2, -7], [-2, 7]], pilotLen: cap.pilotLen ?? 9 };
 }
 
+const capDepth = (enc) => (enc.cap || {}).thickness ?? 1.8;
+/** The cap's pocket: the rear station inset by the wall, from 0.2 mm behind the plate to past the rear face. The plate is this less the fit gap. */
+function capPocket(k, enc, ref, st) {
+  const last = st[st.length - 1], t = capDepth(enc), d = enc.wall, rb = Math.max(last.rb - d, 0.4), rt = Math.max(last.rt - d, 0.4);
+  const sec = (x) => k.polySection(x, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
+  return k.loft([sec(ref.xRear - t - 0.2), sec(ref.xRear + 2.0)], true);
+}
+
 /** Rear cap: a plate in the rear section profile, flush in the opening, plus an optional plug (deeper than the plate it reaches inward) and countersunk fastener holes. */
-function buildCap(k, pcb, enc, ref, st, warn) {
+function buildCap(k, pcb, enc, ref, st, warn, bound) {
   const cap = enc.cap || {};
   if (cap.type === 'none') return null;
   const last = st[st.length - 1];
@@ -179,7 +202,7 @@ function buildCap(k, pcb, enc, ref, st, warn) {
     plate = flat;
   }
   const comps = (pcb.components || []);
-  const plugD = cap.plugDepth ?? 1.6, shrink = cap.plugShrink ?? 0.15;
+  const plugD = cap.plugDepth ?? 1.6, shrink = cap.plugShrink ?? (cap.fit ?? 0.2); // the plug fits its slot with the same gap as the plate fits its pocket
   const plugs = [];
   for (const nm of cap.plugComponents || []) {
     const comp = comps.find((x) => x.name === nm); if (!comp) { warn(`cap: no component "${nm}" for the plug`); continue; }
@@ -200,7 +223,7 @@ function buildCap(k, pcb, enc, ref, st, warn) {
     tools.push(k.cone('x', f.clearR, f.headR, ref.xRear - 1.0, ref.xRear + 0.001, y, z));
   }
   // rear connectors: an opening flagged cap goes through the cap too, the part's cross-section plus the pad (the shell side is cut by cavityShapes)
-  for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...co.box.map((v) => coord(v, ref))));
+  for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...throughBox(co, pcb, bound, co.box.map((v) => coord(v, ref)))));
   return k.cutMany(body, tools);
 }
 
@@ -220,22 +243,27 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   const st = stationsFor(enc, ref, style);
   const outer = stage('outer body', () => k.loftStations(st));
   const stInset = insetStations(st, wall, ref);
-  const cradleU = stage('cradles', () => k.fuseAll(cradleShapes(k, pcb, enc, ref)));
-  const voidS = stage('inner void', () => k.loftStations(stInset).cut(cradleU));
+  const cradleU = stage('cradles', () => k.fuseAll(cradleShapes(k, pcb, enc, ref))); // null when nothing has a cradle (the organic body)
+  let voidS = stage('inner void', () => (cradleU ? k.loftStations(stInset).cut(cradleU) : k.loftStations(stInset)));
+  // the cap's seat: over the cap's depth the opening is exactly the cap pocket. The rear station is chamfered inward (0.8 mm in the starter tables) and
+  // the void runs out past it, so without this the opening there was the wider station before the chamfer and the cap sat in a 1 mm slot on three sides.
+  if ((enc.cap || {}).type !== 'none') voidS = stage('cap seat', () => voidS.cut(k.box(ref.xRear - capDepth(enc) - 0.2, ref.xRear + 2, -1e3, 1e3, -1e3, 1e3).cut(capPocket(k, enc, ref, st))));
   let shell = outer;
   // regions kept from an original part (e.g. a mounting clamp), taken from a tagged source solid
   for (const keep of pcb.keep || []) {
     const src = ctx.sources && ctx.sources[keep.source];
     if (!src) { warn(`keep "${keep.name}": source "${keep.source}" is not loaded; region skipped`); continue; }
-    const pieces = (keep.boxes || []).map((b) => { try { return src.intersect(k.box(...b.map((v) => coord(v, ref)))); } catch (e) { warn(`keep "${keep.name}" region failed: ${e.message}`); return null; } }).filter(Boolean);
+    const pieces = (keep.boxes || []).map((b) => { try { return src.intersect(k.box(...b.map((v) => coord(v, ref)))); } catch (e) { warn(`keep "${keep.name}" region failed: ${plainMsg(e)}`); return null; } }).filter(Boolean);
     for (const pc of pieces) { // one at a time: fusing the pieces first and then the body failed on OCCT for coplanar contact
       const next = shell.fuse(pc);
       if (next.solids.length) shell = next; else warn(`keep "${keep.name}": a region could not be merged`);
     }
   }
   lap('keep');
+  // the box of all body material (the outer loft and any kept region): an opening runs out past it (throughBox)
+  let bound = null; try { const bb = k.bounds(shell); bound = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; } catch (_) { bound = null; }
   shell = stage('subtract void', () => shell.cut(voidS));
-  const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref)));
+  const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound)));
   shell = stage('subtract cavity', () => shell.cut(cavity));
 
   if (style === 'cell') {
@@ -245,7 +273,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
     const prisms = [];
     const zc = (st[0] && st[0].zc) || 0; // the pattern follows the centre line of the shell
-    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
+    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + plainMsg(e)); } }
     lap('cellPrisms');
     if (prisms.length) {
       const keepClear = tx.keepClearHalfWidth ?? 10.2;
@@ -263,11 +291,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
 
   // the cap's pocket: nothing of the shell (a cradle sleeve or support block that runs to the rear face) stands where the cap sits, so the cap is one clean plate
   if ((enc.cap || {}).type !== 'none') {
-    const pocket = stage('cap pocket', () => {
-      const last = st[st.length - 1], t = (enc.cap || {}).thickness ?? 1.8, d = enc.wall, rb = Math.max(last.rb - d, 0.4), rt = Math.max(last.rt - d, 0.4);
-      const sec = (x) => k.polySection(x, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
-      return k.loft([sec(ref.xRear - t - 0.2), sec(ref.xRear + 1.0)], true);
-    });
+    const pocket = stage('cap pocket', () => capPocket(k, enc, ref, st));
     shell = stage('cap pocket cut', () => shell.cut(pocket));
   }
   // screw pilots (self-tapping holes in the shell's rear floor block)
@@ -276,10 +300,11 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     shell = stage('screw pilots', () => k.cutMany(shell, f.positions.map(([y, z]) => k.cyl('x', f.pilotR, ref.xRear - f.pilotLen, ref.xRear, y, z))));
   }
   lap('pilots');
-  let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn));
+  let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn, bound));
+  if ((enc.cap || {}).type !== 'none' && (!cap || !cap.solids || !cap.solids.length)) throw new Error('rear cap: the kernel returned no solid for it'); // a missing cap is a failure, not an enclosure that happens to have none
   // whatever of the shell still reaches into the cap's space (a cradle block that runs to the rear face) is taken out of the cap: the two never overlap
   if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
     try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }
   }
-  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings };
+  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings };
 }

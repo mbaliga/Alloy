@@ -24,12 +24,12 @@ const FORMATS = ['step', '3mf', 'stl', 'report', 'scorecard'];
 /** The tools, as a model or a person reads them. `input` is a small JSON Schema; call() checks arguments against it. */
 export const TOOL_SPECS = [
   { name: 'read_project', description: 'Read the current design: parameters, features, bodies and assets (without geometry).', input: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'read_board', description: 'Read a STEP assembly of a board into the design as an asset and list its parts with sizes. Parts are then tagged by a design_enclosure op.', input: { type: 'object', properties: { bytes: { type: 'object', description: 'the STEP file as a Uint8Array' }, name: { type: 'string' }, id: { type: 'string' } }, required: ['bytes'], additionalProperties: false } },
-  { name: 'apply_ops', description: 'Apply typed ops to the design. Validated; locks are enforced; nothing is applied if any op fails.', input: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, }, required: ['ops'], additionalProperties: false } },
+  { name: 'read_board', description: 'Read a STEP board into the design and list its parts with sizes. A design_enclosure op then tags the parts.', input: { type: 'object', properties: { bytes: { type: 'object', description: 'the STEP file as a Uint8Array' }, name: { type: 'string' }, id: { type: 'string' } }, required: ['bytes'], additionalProperties: false } },
+  { name: 'apply_ops', description: 'Apply typed ops to the design. The op list is in the model prompt (src/ai.js) and docs/EXTENSION_API.md. It includes set_part_role (the role of a family of solids or one solid of an imported assembly: inside, sticks, case, out), set_use (how the device is used over time for the heat analyses) and design_enclosure (fit, style incl. organic). Validated; locks are enforced; nothing is applied if any op fails.', input: { type: 'object', properties: { ops: { type: 'array', items: { type: 'object' } }, }, required: ['ops'], additionalProperties: false } },
   { name: 'build', description: 'Build the design on the B-rep kernel. Reports bodies, their validity and any failing feature.', input: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'check', description: 'Run the exact checks on the last build (building first if needed). Returns the scorecard.', input: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'render', description: 'Draw the last build from the standard views as SVG images (no browser needed).', input: { type: 'object', properties: { views: { type: 'array', items: { type: 'string', enum: Object.keys(VIEW_LABELS) } } }, additionalProperties: false } },
-  { name: 'export', description: 'Write a file from the last build: step, 3mf, stl, report (one HTML page) or scorecard (JSON).', input: { type: 'object', properties: { format: { type: 'string', enum: FORMATS } }, required: ['format'], additionalProperties: false } },
+  { name: 'export', description: 'Write a file from the last build. Formats: step, 3mf, stl, report (one HTML page) or scorecard (JSON).', input: { type: 'object', properties: { format: { type: 'string', enum: FORMATS } }, required: ['format'], additionalProperties: false } },
 ];
 
 const TYPE_OK = { object: (v) => v && typeof v === 'object' && !Array.isArray(v), array: Array.isArray, string: (v) => typeof v === 'string' };
@@ -98,9 +98,13 @@ export function createToolRegistry(env) {
       if (!last) await impl.build();
       const P = last.project, bodies = last.build.bodies.filter((b) => !b.ghost), slug = (P.name || 'part').replace(/[^\w-]+/g, '_');
       if (!bodies.length) throw new Error('nothing to export: the build produced no solid body');
-      if (format === 'step') { const blob = await last.build.stepBlob(); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()) }; }
-      if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: plan.warnings || [] }; }
-      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(bodies).arrayBuffer()) };
+      // a file written from a build with failed features does not hold them: say so, one plain line each, so nobody ships it believing it is whole
+      const left = [];
+      for (const [id, v] of Object.entries(last.build.status || {})) if (v && v.ok === false) left.push(`${(P.features.find((f) => f.id === id) || {}).name || id} failed and is not in this file: ${v.error}`);
+      for (const b of bodies) if (b.valid === false) left.push(`${b.name} is not a valid solid and may not be usable in this file`);
+      if (format === 'step') { const blob = await last.build.stepBlob(); return { name: slug + '.step', mime: 'application/step', bytes: new Uint8Array(await blob.arrayBuffer()), notes: left }; }
+      if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: [...(plan.warnings || []), ...left] }; }
+      if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(bodies).arrayBuffer()), notes: left };
       if (!last.card) await impl.check();
       if (format === 'scorecard') return { name: slug + '_scorecard.json', mime: 'application/json', text: JSON.stringify({ project: P.name || 'Untitled', passed: !!last.card.passed, failed: last.card.failed || [], checks: last.card.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail })), metrics: last.card.metrics || {} }, null, 2) };
       const warnings = [];

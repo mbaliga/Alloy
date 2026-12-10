@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
 import { orientBox, tintFor, rotInFile } from './assembly.js';
 import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
@@ -612,11 +613,14 @@ export function createView(el, cb) {
     return best;
   }
 
+  let dirty = 1, frameCount = 0; // render on demand (the loop below)
+  const kick = () => { dirty = 1; };
   let inset = 0; // px of the canvas covered at the bottom (the open sheet on a phone)
   function setInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== inset) { inset = px; resize(); } }
   let insetL = 0; // px of the canvas covered at the left (the panel on a tablet): centre the model in the free part
   function setSideInset(px) { px = Math.max(0, Math.round(px || 0)); if (px !== insetL) { insetL = px; resize(); } }
   function resize() {
+    kick();
     const w = el.clientWidth || 1, h = el.clientHeight || 1;
     renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
     persp.aspect = w / h;
@@ -635,7 +639,19 @@ export function createView(el, cb) {
     return { x: sx, y: sy, visible: _pv.z > -1 && _pv.z < 1 && sx >= r.left && sx <= r.right && sy >= r.top && sy <= r.bottom };
   }
   const onFrame = (fn) => { frameCbs.add(fn); return () => frameCbs.delete(fn); };
-  (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, cam); for (const f of frameCbs) f(); })();
+  // Render on demand: a frame is drawn only when something changed (a view call, the camera, a pointer or key on the canvas, a resize),
+  // so an idle model costs nothing (a 226-part assembly used to keep the main thread busy redrawing the same picture every frame).
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'wheel', 'touchstart', 'touchmove', 'touchend']) renderer.domElement.addEventListener(t, kick, { passive: true });
+  for (const t of ['keydown', 'keyup']) addEventListener(t, kick, { passive: true });
+  controls.addEventListener('change', kick); controls.addEventListener('start', kick); controls.addEventListener('end', kick);
+  gizmo.addEventListener('change', kick);
+  (function loop() {
+    requestAnimationFrame(loop);
+    if (controls.update()) kick(); // damping still moving the camera
+    if (gizmo.dragging) kick();
+    if (dirty <= 0) return;
+    dirty--; frameCount++; renderer.render(scene, cam); for (const f of frameCbs) f();
+  })();
 
 
   /**
@@ -676,6 +692,84 @@ export function createView(el, cb) {
     return out;
   }
 
+  /**
+   * Render tab (src/render/ui.js): the model AT THE LIVE POSE, at a chosen pixel size, as three layers read back as RGBA (top row first):
+   * beauty (PBR looks per body over a flat backdrop), mask (white object on black, its red channel is the object's alpha, soft at the edges) and depth
+   * (near = white, far = black, tight to the model). frame = { x, y, w, h } in canvas CSS pixels (the framing guide): only that part of the live view is drawn,
+   * so the picture is exactly what the guide shows. looks(name) -> { color, finish } for a body; asmLook -> the same for imported parts; dropCase hides the
+   * parts tagged as the original case. Edges are not drawn: the edge map is computed from depth and mask (src/render/pixels.js). Everything is put back afterwards.
+   */
+  let envTex = null;
+  function captureLayers(o = {}) {
+    const w = Math.max(16, Math.round(o.width || 1024)), hh = Math.max(16, Math.round(o.height || 1024)), W = el.clientWidth || 1, H = el.clientHeight || 1;
+    const bg = new THREE.Color(o.backdrop || '#808080');
+    const prev = { theme: theme === THEMES.light ? 'light' : 'dark', ratio: renderer.getPixelRatio(), sec: secState, fog: scene.fog, bgc: scene.background, env: scene.environment, near: cam.near, far: cam.far, clear: renderer.getClearColor(new THREE.Color()), clearA: renderer.getClearAlpha(),
+      vis: [gHelper, grid, volGroup, markGroup, hoverGroup, overlayGroup, ghostGroup, keepGroup, secPlane].map((g) => [g, g.visible]) };
+    const swapped = [], hiddenObjs = [], asmSaved = [];
+    const PHYS = { matte: { roughness: 0.9, metalness: 0 }, satin: { roughness: 0.5, metalness: 0, clearcoat: 0.15 }, gloss: { roughness: 0.14, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 }, metal: { roughness: 0.3, metalness: 1 }, translucent: { roughness: 0.25, metalness: 0, transmission: 0.7, thickness: 2, transparent: true, opacity: 0.85 } };
+    const phys = (lk, fallback) => new THREE.MeshPhysicalMaterial({ color: new THREE.Color((lk && lk.color) || fallback || '#9aa4aa'), ...(PHYS[(lk && lk.finish) || 'satin'] || PHYS.satin) });
+    const read = () => { const c = document.createElement('canvas'); c.width = w; c.height = hh; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(renderer.domElement, 0, 0, w, hh); return x.getImageData(0, 0, w, hh).data; };
+    let out = null;
+    try {
+      if (!envTex) { try { const pm = new THREE.PMREMGenerator(renderer); envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (_) { envTex = null; } }
+      setSection(null); for (const [g] of prev.vis) g.visible = false;
+      scene.fog = null; scene.background = null; scene.environment = envTex; prev.envI = scene.environmentIntensity; scene.environmentIntensity = 0.45;
+      for (const c of modelGroup.children) {
+        const front = c.isMesh && c.userData && c.userData.body && c.material && c.material.side !== THREE.BackSide;
+        if (front) { swapped.push([c, c.material]); c.material = phys(o.looks ? o.looks(c.userData.body) : null, '#' + c.material.color.getHexString()); }
+        else if (c.visible) { hiddenObjs.push(c); c.visible = false; }
+      }
+      for (const [id, a] of asms) {
+        if (!a.obj.visible) continue;
+        const fc = a.fill.geometry.getAttribute('color'), lk = o.asmLook ? o.asmLook(id) : null, col = new THREE.Color((lk && lk.color) || '#a7b0b5'), arr = fc.array;
+        asmSaved.push([a, id, a.fill.material, a.lines.visible]);
+        for (let i = 0; i < a.pv.parts.length; i++) { const p = a.pv.parts[i], st = a.st || {}, gone = (st.hid && st.hid[i]) || (o.dropCase && (st.tags || [])[i] === 'case'); for (let v = p.v0; v < p.v0 + p.vn; v++) { const k = v * 4; arr[k] = arr[k + 1] = arr[k + 2] = 255; arr[k + 3] = gone ? 0 : 255; } }
+        fc.clearUpdateRanges(); fc.needsUpdate = true;
+        const m = phys(lk, '#' + col.getHexString()); m.vertexColors = true; m.alphaTest = 0.5; m.side = THREE.DoubleSide; a.fill.material = m; a.lines.visible = false;
+      }
+      renderer.setPixelRatio(1); renderer.setSize(w, hh, false);
+      const fr = o.frame;
+      if (cam === persp) { persp.aspect = W / H; if (fr) persp.setViewOffset(W, H, fr.x - insetL / 2, fr.y + inset / 2, fr.w, fr.h); else if (inset > 0 || insetL > 0) persp.setViewOffset(W, H, -insetL / 2, inset / 2, W, H); else persp.clearViewOffset(); }
+      else if (fr) ortho.setViewOffset(W, H, fr.x, fr.y, fr.w, fr.h);
+      cam.updateProjectionMatrix();
+      const beauty = (() => { renderer.setClearColor(bg, 1); renderer.render(scene, cam); return read(); })();
+      // mask: everything drawn white on black
+      const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, alphaTest: 0.5, vertexColors: false });
+      const asmWhite = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, alphaTest: 0.5, vertexColors: true });
+      const put = (m, am) => { for (const [c] of swapped) c.material = m; for (const [a] of asmSaved) a.fill.material = am; };
+      const keepPhys = swapped.map(([c]) => c.material), keepAsm = asmSaved.map(([a]) => a.fill.material);
+      renderer.setClearColor(0x000000, 1); put(white, asmWhite); renderer.render(scene, cam); const mask = read();
+      // depth: near and far hug the model's bounding sphere, so the grey levels are spent on the object
+      const ctr = bounds.getCenter(new THREE.Vector3()), rad = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2, 1), dc = cam.position.distanceTo(ctr);
+      if (cam === persp) { cam.near = Math.max(0.1, dc - rad * 1.05); cam.far = dc + rad * 1.05; } else { cam.near = dc - rad * 1.05; cam.far = dc + rad * 1.05; }
+      cam.updateProjectionMatrix();
+      const dm = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }), adm = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide, alphaTest: 0.5 }); adm.vertexColors = true;
+      put(dm, adm); renderer.render(scene, cam); const depth = read();
+      for (let i = 0; i < swapped.length; i++) swapped[i][0].material = keepPhys[i]; for (let i = 0; i < asmSaved.length; i++) asmSaved[i][0].fill.material = keepAsm[i];
+      white.dispose(); asmWhite.dispose(); dm.dispose(); adm.dispose();
+      out = { width: w, height: hh, beauty, mask, depth };
+    } finally {
+      for (const [c, m] of swapped) { if (c.material !== m) c.material.dispose(); c.material = m; }
+      for (const c of hiddenObjs) c.visible = true;
+      for (const [a, id, m, lv] of asmSaved) { if (a.fill.material !== m) a.fill.material.dispose(); a.fill.material = m; a.lines.visible = lv; paintAll(a, id); }
+      for (const [g, v] of prev.vis) g.visible = v;
+      scene.fog = prev.fog; scene.background = prev.bgc; scene.environment = prev.env; if (prev.envI != null) scene.environmentIntensity = prev.envI; renderer.setClearColor(prev.clear, prev.clearA);
+      cam.near = prev.near; cam.far = prev.far; if (cam === ortho) ortho.clearViewOffset();
+      if (prev.sec) setSection(prev.sec.axis, prev.sec.offset); else setSection(null);
+      renderer.setPixelRatio(prev.ratio); resize(); controls.update();
+    }
+    return out;
+  }
+  /** Move the camera away from (k > 1) or towards the target by a factor: the Render tab fits the model to its framing guide after a Fit. */
+  function zoomBy(k) { if (!(k > 0)) return; if (cam === persp) { const d = persp.position.clone().sub(controls.target).multiplyScalar(k); persp.position.copy(controls.target).add(d); fogFor(d.length()); } else { ortho.zoom /= k; ortho.updateProjectionMatrix(); } controls.update(); emitCamera(); }
+  /** The live canvas size in CSS pixels and the part of it that a sheet covers (the framing guide fits the rest). */
+  const viewSize = () => ({ w: el.clientWidth || 1, h: el.clientHeight || 1, insetB: inset, insetL });
+
   const toScreen = (p) => { const v = new THREE.Vector3(...p).project(cam), r = renderer.domElement.getBoundingClientRect(); return [((v.x + 1) / 2) * r.width + r.left, ((1 - v.y) / 2) * r.height + r.top]; };
-  return { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, setTheme, getBounds, attachGizmo, detachGizmo, setBodyPreview, clearBodyPreview, bodyPreviewCount: () => bodyPrev.size, bodyShift: (name) => { const o = modelGroup.children.find((c) => c.userData && c.userData.body === name && c.isMesh); return o && !o.matrixAutoUpdate ? o.matrix.elements.slice(12, 15) : null; }, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  const api = { setInset, setSideInset, setAssemblies, setPartOffset, hoverPart, asmInfo, asmBox, toScreen, pickAt: (x, y) => hitAt(x, y, false, true), setHighlight, camBasis, hoverCount: () => hoverGroup.children.length, setGhost, ghostCount: () => ghostGroup.children.length, groundAt, setCursor, cursor: () => renderer.domElement.style.cursor, viewDir, emitCamera, isOrtho: () => cam === ortho, setResult, setOverlays, probe, screenPoint, onFrame, fit, setView, setNav, setGrid: (on) => { grid.visible = !!on; }, gridOn: () => grid.visible, getNav: () => navMode, setOrtho, setSection, setEdges, setMarks, setKeepBoxes, capture, captureLayers, viewSize, zoomBy, setTheme, getBounds, attachGizmo, detachGizmo, setBodyPreview, clearBodyPreview, bodyPreviewCount: () => bodyPrev.size, bodyShift: (name) => { const o = modelGroup.children.find((c) => c.userData && c.userData.body === name && c.isMesh); return o && !o.matrixAutoUpdate ? o.matrix.elements.slice(12, 15) : null; }, isDragging: () => gizmo.dragging, snapshot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };
+  // every call that can change the picture asks for a frame; reads (called from frame callbacks, every frame) do not, or the view would never rest
+  const READS = new Set(['asmInfo', 'asmBox', 'toScreen', 'pickAt', 'camBasis', 'hoverCount', 'ghostCount', 'groundAt', 'cursor', 'viewDir', 'isOrtho', 'probe', 'screenPoint', 'gridOn', 'getNav', 'viewSize', 'getBounds', 'bodyPreviewCount', 'bodyShift', 'isDragging', 'snapshot']);
+  for (const [k, fn] of Object.entries(api)) if (typeof fn === 'function' && !READS.has(k)) api[k] = function (...a) { kick(); return fn.apply(this, a); };
+  api.frames = () => frameCount; api.requestFrame = kick;
+  return api;
 }

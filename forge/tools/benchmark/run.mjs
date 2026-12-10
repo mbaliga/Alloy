@@ -15,6 +15,7 @@ import { makeOps } from '../../src/occt/ops.js';
 import { createSession } from '../../src/occt/session.js';
 import { createLocalClient } from '../../src/occt/client.js';
 import { applyOps } from '../../src/model.js';
+import { PROVIDERS } from '../../src/ai.js';
 import { syntheticBoards, privateBoards } from './boards.mjs';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -73,7 +74,7 @@ export async function runModel(board, { client, key, env = process.env, callMode
   const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
   const fail = (why, extra = {}) => ({ reader: 'model', pass: false, why: board.priv ? ['the run failed (details withheld for a private board)'] : [scrub(why, key)], rounds: 0, tokens: 0, estimated: false, cost: null, ms: ms(), ...extra });
   const pr = readPrices(env); if (pr.error) return fail(pr.error);
-  const cfg = { provider: 'anthropic', key }; if (env.ALLOY_BENCH_MODEL) cfg.model = env.ALLOY_BENCH_MODEL;
+  const cfg = { provider: 'anthropic', key, model: env.ALLOY_BENCH_MODEL || PROVIDERS.anthropic.model }; // the app's own default for the provider: the endpoint refuses a request with no model
   try {
     const P = board.build(); P.settings.kernel = 'occt';
     const base = callModel || (await import('../../src/ai.js')).callModel; let estimated = false;

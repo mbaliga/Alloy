@@ -36,6 +36,7 @@ const errors = [], foreign = [], failed = [], seen = [];
 let recording = false;
 async function open(viewport, opts = {}) {
   const ctx = await browser.newContext({ viewport, ...opts });
+  await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); // the empty start (src/start-card.js START_EMPTY, owner decision pending); the default is the Pi Zero starter
   ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && new URL(r.url()).origin !== origin) foreign.push(r.url()); if (recording) seen.push(r.url()); });
   ctx.on('requestfailed', (r) => { if (recording) failed.push(r.url() + ' ' + (r.failure() || {}).errorText); });
   const page = await ctx.newPage();
@@ -62,6 +63,11 @@ assert.ok(await page.isVisible('#offl'), 'the offline icon is in the header');
 await page.waitForFunction(() => window.__af.offline.state.phase === 'saving' || window.__af.offline.state.phase === 'ready', null, { timeout: 60000 });
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
 { const seen = await page.evaluate(() => window.__toastSeen); assert.ok(seen.length, 'the first-run note was shown'); assert.ok(seen.every((t) => !/null/.test(t)), 'no stray null in the first-run note: ' + seen.find((t) => /null/.test(t))); }
+{ // r18 dry1: OK puts the first-run note away (and it stays away)
+  await page.waitForSelector('#offtoast[data-mode=first]:not([hidden])', { timeout: 5000 });
+  await page.click('#offtoast button:has-text("OK")'); await page.waitForSelector('#offtoast', { state: 'hidden', timeout: 2000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('alloy.offline.seen')), '1', 'OK: the note is said once');
+}
 const info = await page.evaluate(() => { const s = window.__af.offline.state; return { total: s.total, bytes: s.bytes, persisted: s.persisted }; });
 assert.ok(info.total >= 20 && info.bytes > 25e6, 'the whole app is on the device: ' + JSON.stringify(info));
 await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
@@ -88,7 +94,11 @@ assert.equal(await page.evaluate(() => navigator.onLine), false);
 assert.equal(await page.evaluate(() => window.__af.S.cfg.key || ''), '', 'no AI key');
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 30000 }); // still ready after an offline reload
 
-// 2a. the starter board, an enclosure by rules (no AI)
+// 2a. the empty start opens offline too (nothing was saved: the first screen is the card); the example on it is the starter board, then an enclosure by rules (no AI)
+assert.ok(await page.isVisible('#startcard'), 'offline: the empty start card is there');
+assert.ok(await page.evaluate(() => window.__af.S.project.features.length === 0 && Object.keys(window.__af.S.project.assets).length === 0), 'offline: the project is empty');
+await page.click('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1 && !!window.__af.view.asmBox(), null, { timeout: 30000 });
+assert.ok(!(await page.isVisible('#startcard')), 'the card is gone once the example is loaded');
 await ask(page, 'compact enclosure, 1.2 mm walls');
 assert.match(await reply(page), /Read by rules|rules|no AI model/i);
 await hasShell(page); await settled(page);
@@ -153,6 +163,7 @@ await page.close(); await ctx.close(); root = dist;
 ({ ctx, page } = await open({ width: 1280, height: 860 }, { serviceWorkers: 'block' }));
 await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'unsupported', null, { timeout: 30000 });
+await page.click('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1, null, { timeout: 30000 }); // the example board, so the prompt below has a board to design around
 await page.click('#gear'); assert.match(await page.textContent('#s-offline'), /not available here/i); await page.click('#sclose');
 await ctx.setOffline(true);
 await ask(page, 'compact enclosure, 1.2 mm walls');
@@ -172,6 +183,33 @@ await page.close(); await ctx.close();
 ({ ctx, page } = await open({ width: 390, height: 844 }, { hasTouch: true, isMobile: true }));
 await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready', null, { timeout: 180000 });
+// the first-run note is one line with an ellipsis on a phone; a tap on its words opens the whole sentence above the middle of the view, a second tap shortens it (r16 dry1 #3)
+await page.waitForSelector('#offtoast[data-mode=first]:not([hidden]) .ot-t', { timeout: 15000 });
+const ftOne = await page.$eval('#offtoast .ot-t', (e) => { const p = document.createElement('div'); p.style.cssText = 'position:fixed;height:var(--bar-h)'; document.body.append(p); const bar = p.getBoundingClientRect().height; p.remove(); return { cut: e.scrollWidth > e.clientWidth + 1, h: e.closest('#offtoast').getBoundingClientRect().height, bar }; });
+assert.ok(ftOne.cut && ftOne.h <= ftOne.bar + 0.5, 'the first-run note starts as one cut line, one bar high: ' + JSON.stringify(ftOne));
+{ // r17 dry1: the cut line shows a real ellipsis. text-overflow draws one only on a block (or inline-block) box, never on a flex box, so the words were cut bare
+  const cs = await page.$eval('#offtoast .ot-t', (e) => { const c = getComputedStyle(e); return { display: c.display, to: c.textOverflow, ws: c.whiteSpace, ov: c.overflowX }; });
+  assert.ok(['block', 'inline-block'].includes(cs.display) && cs.to === 'ellipsis' && cs.ws === 'nowrap' && cs.ov === 'hidden', 'the shortened banner draws an ellipsis: ' + JSON.stringify(cs));
+  const mid = await page.$eval('#offtoast .ot-t', (e) => { const r = e.getBoundingClientRect(), t = e.closest('#offtoast').getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2); });
+  assert.ok(mid <= 2, 'the one line stays centred in the bar: ' + mid);
+}
+await page.tap('#offtoast .ot-t');
+const ftOpen = await page.evaluate(() => { const t = document.querySelector('#offtoast'), w = t.querySelector('.ot-t'), r = t.getBoundingClientRect(), c = w.getBoundingClientRect(), x = c.left + 10, y = c.top + c.height / 2; return { open: t.dataset.open, hidden: t.hidden, bottom: r.bottom, lim: innerHeight * 0.25, whole: w.scrollWidth <= w.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1, exp: w.getAttribute('aria-expanded'), hit: w.contains(document.elementFromPoint(x, y)), text: w.textContent }; });
+assert.equal(ftOpen.open, '1', 'a tap on the words opens the note'); assert.equal(ftOpen.hidden, false); assert.equal(ftOpen.exp, 'true');
+assert.ok(ftOpen.whole, 'the opened note shows its whole sentence: ' + JSON.stringify(ftOpen)); assert.ok(ftOpen.hit, 'the words are under the finger, not the canvas');
+assert.ok(ftOpen.bottom <= ftOpen.lim + 0.5, 'the opened note ends above the middle of the view: ' + JSON.stringify(ftOpen)); assert.match(ftOpen.text, /The first visit has to be online/);
+await shot(page, 'offline-5-phone-note-open');
+await page.tap('#offtoast .ot-t');
+assert.equal(await page.$eval('#offtoast', (t) => t.dataset.open || ''), '', 'a second tap shortens it'); assert.ok(await page.isVisible('#offtoast'));
+{ // r18 dry1: unrelated taps (the no-key line, the model, the example button) leave the note up; it fades by itself after about 15 s (its timer restarted at the tap above)
+  const t0 = Date.now();
+  for (const [what, tap] of [['the no-key line', () => page.tap('#startcard #nokey .nk-t')], ['the model', () => page.touchscreen.tap(195, 420)], ['the example button', () => page.tap('#sc-example')]]) {
+    await tap(); await page.waitForTimeout(600);
+    assert.ok(await page.isVisible('#offtoast[data-mode=first]'), `a tap on ${what} does not put the first-run note away`);
+  }
+  await page.waitForSelector('#offtoast', { state: 'hidden', timeout: 25000 });
+  const s = (Date.now() - t0) / 1000; assert.ok(s >= 12 && s <= 19, 'the note fades by itself after about 15 s: ' + s);
+}
 await page.click('#hmore'); assert.ok(await page.isVisible('#offl')); assert.match(await page.textContent('#offl'), /Offline/);
 await page.click('#offl'); await page.waitForSelector('#offpop:not([hidden])');
 assert.match(await page.textContent('#offpop'), /Ready offline/);

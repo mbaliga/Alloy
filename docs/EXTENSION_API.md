@@ -195,7 +195,7 @@ forge.analysis.input() → AnalysisInput
 
 - Permission: `geometry.read`
 
-The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` with materials in SI and the loads and conditions, `project`), built from the open document. Lets an agent tool or a pane run the same calculation on the current design.
+The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` with materials in SI and the loads and conditions (heat sources, and the use profile that says how the device is used over time), `project`), built from the open document. Lets an agent tool or a pane run the same calculation on the current design.
 
 ### `forge.checks.register`
 
@@ -460,6 +460,26 @@ Add a warp feature to a body, or edit or remove an existing one with `feature`. 
 - "make it taller"
 - "make it shorter"
 
+## Device wrapping ops
+
+An imported assembly can be a whole device (a board or flex plate, a battery, a switch, pins, magnets, hardware, small parts and the old case). Solids are grouped into families and each family has one role. These ops go through `doc.applyOps` and the AI like every other op.
+
+### `set_part_role`
+
+```
+set_part_role { asset?, family? | part?, role: "inside" | "sticks" | "case" | "out" }
+```
+
+Give one family of solids (project.assets.*.families[].key, or its label such as "pin") or one solid (`part`: number, name, or an array of them) a role. `inside` is kept and wrapped; `sticks` is kept, wrapped and gets an opening through the wall so it can be reached from outside (a pogo pin tip, a switch, a connector); `case` is the old case (ghost, compared against, never wrapped); `out` is ignored. The board keeps being the board. The enclosure is out of date until `design_enclosure` runs again.
+
+### `design_enclosure`
+
+```
+design_enclosure { asset?, fit?: "tight" | "normal", style?: "monolith" | "bullet" | "cell" | "organic", compact?, step?, wall?, clearance?, ... }
+```
+
+Wraps every kept solid (everything that is not the old case and not left out). `fit: "tight"` is the compact level (1.2 mm walls, 0.2 mm clearance, margins taken from the parts); `normal` is the stock one. `style: "organic"` is a smooth body whose cross-sections follow the kept parts (outer = parts + clearance + wall, smoothed, large corner radii). Parts that reach the envelope or are marked `sticks` get openings. The scorecard row "Every kept part is inside" is the exact check; it names the parts that fail.
+
 ## Errors
 
 Rejections carry `error.code`:
@@ -491,7 +511,7 @@ What is a hard boundary, and what is not:
 
 An analysis is declared in `contributes.analyses` (`id`, `label`, `description`, `validity`, `fields`, `checks`) and registered with `forge.analysis.register(id, { run(input, ctx) })` (permission `doc.read`; a package that reads geometry also asks for `geometry.read`). The host runs it in the package's Worker on the Analyze pane's Run, or when the user runs the checks, and the design loop.
 
-`input`: `bodies[]` (`name`, `positions` Float32Array in mm, `indices` Uint32Array, `bbox`, `volume_mm3`), `setup` (`bodies[]` with `material.props` in SI and `material.quality`, `assumed`; `conditions`: `ambient` {`temperature_K`, `airspeed_ms`, `gravity`}, `heat[]` (W, target pcb or body), `mounts[]` (contact with `conductance_W_m2K`, or fixed; body, face, optional `box` in mm), `loads[]` (force N, pressure Pa, acceleration m/s²), `totalHeat_W`, `warnings`) and `project` (the document without assets). Everything physical is SI; geometry is millimetres in the document frame. `ctx.progress(0..1)` reports progress and `ctx.signal` aborts (check it between chunks of work).
+`input`: `bodies[]` (`name`, `positions` Float32Array in mm, `indices` Uint32Array, `bbox`, `volume_mm3`), `setup` (`bodies[]` with `material.props` in SI and `material.quality`, `assumed`; `conditions`: `ambient` {`temperature_K`, `airspeed_ms`, `gravity`}, `heat[]` (W while on, target pcb or body, optional own `use`), `use` (absent = continuous, or `{ mode: 'continuous' | 'cycle' | 'once', on_s, off_s? }`: how the device is used over time; the heat packages report the peak, the average and the left-running figure), `mounts[]` (contact with `conductance_W_m2K`, or fixed; body, face, optional `box` in mm), `loads[]` (force N, pressure Pa, acceleration m/s²), `totalHeat_W`, `warnings`) and `project` (the document without assets). Everything physical is SI; geometry is millimetres in the document frame. `ctx.progress(0..1)` reports progress and `ctx.signal` aborts (check it between chunks of work).
 
 Return `{ summary, fields, warnings, validity }`. The host fills `id`, `version` and `inputsHash`, validates the shape (finite numbers, units, one value per vertex for a surface field, grid sizes) and rejects a malformed result.
 

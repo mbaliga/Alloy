@@ -1,5 +1,5 @@
 // The analysis result model (docs/EXTENSIONS_SPEC.md section 3.3) and its validation.
-//   { id, version, inputsHash, summary[{metric,value,unit,where?}], fields[{name,unit,kind,data,body?,grid?}], warnings[], validity }
+//   { id, version, inputsHash, summary[{metric,value,unit,where?,capped?}], fields[{name,unit,kind,data,body?,grid?,range?}], warnings[], validity }
 // `validity` is always shown with a result and never hidden. 'experimental' results cannot drive a pass/fail check.
 // A package returns { summary, fields, warnings, validity }; the runner adds id, version and inputsHash and validates the whole.
 import { sha256Hex } from '../ext/loader.js';
@@ -41,12 +41,14 @@ export function validateResult(r, meshes = {}) {
     metrics.add(s.metric);
     if (typeof s.value !== 'number' || !Number.isFinite(s.value)) bad(`metric ${s.metric}: value must be a finite number`);
     if (typeof s.unit !== 'string') bad(`metric ${s.metric}: unit must be a string ("" for none)`);
+    if (s.capped !== undefined && typeof s.capped !== 'boolean') bad(`metric ${s.metric}: capped must be true or false (true: the real value is above this one)`);
     if (s.where != null && !(Array.isArray(s.where) && s.where.length === 3 && s.where.every(Number.isFinite))) bad(`metric ${s.metric}: where must be [x,y,z] in mm`);
   }
   if (!Array.isArray(r.warnings) || r.warnings.length > LIMITS.warnings || r.warnings.some((w) => typeof w !== 'string')) bad('warnings must be an array of strings');
   if (!Array.isArray(r.fields) || r.fields.length > LIMITS.fields) bad(`fields must be an array of at most ${LIMITS.fields}`);
   if (r.invalid !== undefined && typeof r.invalid !== 'string') bad('invalid must be a string');
   if (r.fix !== undefined && !(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.label && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings))) bad('fix must be { label, settings }: one tap that changes this analysis\'s settings');
+  if (r.use !== undefined && !(r.use && typeof r.use === 'object' && !Array.isArray(r.use) && typeof r.use.text === 'string' && r.use.text.length <= 300)) bad('use must be { text, kind, assumed, settled, ... }: the usage profile the numbers are for');
   if (r.na !== undefined && !(Array.isArray(r.na) && r.na.every((x) => typeof x === 'string'))) bad('na must be a list of check ids');
   if (r.flags !== undefined) {
     if (!Array.isArray(r.flags) || r.flags.length > LIMITS.flags) bad(`flags must be an array of at most ${LIMITS.flags} risk flags`);
@@ -86,6 +88,8 @@ export function validateResult(r, meshes = {}) {
     if (f.label !== undefined && (typeof f.label !== 'string' || f.label.length > 200)) bad(`field ${f && f.name}: label must be a string of up to 200 characters`);
     if (f.group !== undefined && (typeof f.group !== 'string' || f.group.length > 80)) bad(`field ${f && f.name}: group must be a string of up to 80 characters`);
     if (f.note !== undefined && (typeof f.note !== 'string' || f.note.length > 400)) bad(`field ${f && f.name}: note must be a string of up to 400 characters`);
+    if (f.brief !== undefined && (typeof f.brief !== 'string' || f.brief.length > 80)) bad(`field ${f && f.name}: brief must be a string of up to 80 characters`); // the note in one short line, for a legend with no room for the note
+    if (f.range !== undefined && !(Array.isArray(f.range) && f.range.length === 2 && f.range.every(Number.isFinite) && f.range[0] < f.range[1])) bad(`field ${f && f.name}: range must be [low, high] with low < high`); // the colour scale, when the package caps what it draws
     if (!f || typeof f.name !== 'string' || !f.name) bad('every field needs a name');
     if (typeof f.unit !== 'string') bad(`field ${f.name}: unit must be a string`);
     if (!FIELD_KINDS.includes(f.kind)) bad(`field ${f.name}: kind must be one of ${FIELD_KINDS.join(', ')}`);
@@ -126,13 +130,14 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
     ...(Array.isArray(r.flags) ? { flags: r.flags } : {}), ...(Array.isArray(r.series) ? { series: r.series } : {}), ...(Array.isArray(r.modes) ? { modes: r.modes } : {}), ...(Array.isArray(r.blocks) ? { blocks: r.blocks } : {}), ...(Array.isArray(r.pulses) ? { pulses: r.pulses } : {}),
     ...(typeof r.invalid === 'string' && r.invalid ? { invalid: r.invalid.slice(0, 400) } : {}), // the numbers must not be read as an answer (no heat, a grid that cannot see the vents): shown first, checks do not pass on it
     ...(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings) ? { fix: { label: r.fix.label.slice(0, 60), settings: r.fix.settings, ...(Number.isFinite(r.fix.seconds) ? { seconds: r.fix.seconds } : {}) } } : {}), // one tap that makes an invalid result valid: settings to apply to this analysis, then run again
+    ...(r.use && typeof r.use === 'object' && !Array.isArray(r.use) && typeof r.use.text === 'string' ? { use: JSON.parse(JSON.stringify({ ...r.use, text: r.use.text.slice(0, 300) })) } : {}), // the usage profile a heat result is for (peak, average and left-running rows follow it)
     ...(Array.isArray(r.na) ? { na: r.na.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // ids of checks that do not apply to this run (a passive case has no forced-flow criteria)
     validity: VALIDITY.includes(r.validity) ? r.validity : 'experimental',
   };
 }
 
 /** What the critic and the scorecard get: rows only, no fields (spec 3.4). */
-export const summaryOf = (r) => ({ id: r.id, validity: r.validity, summary: r.summary.map((s) => ({ metric: s.metric, value: s.value, unit: s.unit })), warnings: r.warnings.slice(0, 5) });
+export const summaryOf = (r) => ({ id: r.id, validity: r.validity, summary: r.summary.map((s) => ({ metric: s.metric, value: s.value, unit: s.unit, ...(s.capped ? { capped: true } : {}) })), warnings: r.warnings.slice(0, 5) });
 
 /** Does a check threshold hold? */
 /** A check's outcome in words, with the limit named: "max_outer_surface_temp 53.56 °C, limit 48 °C" (never "53.56 °C <= 48 °C" next to a fail). */

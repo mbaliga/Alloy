@@ -187,9 +187,9 @@ test('design: the board is found, the file is turned y-up, parts over the board 
   assert.ok(comps.every((y) => y > (ob.min[1] + ob.max[1]) / 2), 'the parts stand above the board');
   const withMat = { ...a, orient: M }, g = guessTags(withMat);
   assert.equal(g.tags[0], 'board'); assert.deepEqual(g.tags.slice(1), ['component', 'component', 'component']);
-  // a 0.6 mm resistor-sized part is ignored, a 6 mm connector kept
+  // wrap-everything (deliberate change from "a 0.6 mm resistor-sized part is ignored"): a tiny part is wrapped too; the enclosure merges small ones into cluster boxes
   const small = { ...withMat, parts: [...a.parts, { i: 4, name: 'R1', tris: 12, bbox: { min: [0, 0, 1.6], max: [1.6, 0.8, 2.2] }, tag: '' }] };
-  assert.equal(guessTags(small).tags[4], '');
+  assert.equal(guessTags(small).tags[4], 'component'); assert.equal(guessTags(small).roles[4], 'inside');
 });
 
 test('design: one op turns an imported board into a fitted enclosure that builds, with space, pattern and heat', async () => {

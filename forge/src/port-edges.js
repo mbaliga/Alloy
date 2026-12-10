@@ -20,11 +20,16 @@ export function edgeDir(box, board, edge = PORT_EDGE) {
   return null;
 }
 
-/** The connectors of a block that face an edge: [{ comp, dir }]. Only parts that came from an imported assembly or the starter (they have a source). */
+/**
+ * The parts that must have an opening through the wall: [{ comp, dir }]. A design made by design_enclosure records the side on each part
+ * (comp.opening, src/device.js openingDirs); an older block falls back to the parts that reach the board's outline.
+ */
 export function edgeConnectors(pcb) {
+  const comps = pcb.components || [];
+  if (comps.some((c) => c.opening)) return comps.filter((c) => c.opening && c.box && c.role !== 'board').map((comp) => ({ comp, dir: comp.opening }));
   const board = boardOf(pcb); if (!board) return [];
   const out = [];
-  for (const comp of pcb.components || []) {
+  for (const comp of comps) {
     if (comp === board || comp.role === 'board' || !comp.box || !comp.source) continue;
     const dir = edgeDir(comp.box, board.box); if (dir) out.push({ comp, dir });
   }

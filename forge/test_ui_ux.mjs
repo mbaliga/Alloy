@@ -20,7 +20,7 @@ const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (sh
 const errors = [];
 const VPS = [['desktop', { width: 1440, height: 900 }, false], ['ipad', { width: 1024, height: 768 }, true], ['phone', { width: 390, height: 844 }, true]];
 
-async function visit(vp, touch, query = '') {
+async function visit(vp, touch, query = 'index.html?start=pizero') {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch && vp.width < 900, deviceScaleFactor: touch ? 2 : 1 });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url + query); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
@@ -62,6 +62,17 @@ for (const [name, vp, touch] of VPS) {
   const ph = await page.evaluate(() => { const a = document.querySelector('#ask'), cs = getComputedStyle(a), c = document.createElement('canvas').getContext('2d'); c.font = `${cs.fontSize} ${cs.fontFamily}`; return { text: a.placeholder, w: c.measureText(a.placeholder).width, avail: a.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), full: a.dataset.full }; });
   assert.ok(ph.w <= ph.avail + 1, `${T}: the placeholder fits its line (${Math.round(ph.w)} <= ${Math.round(ph.avail)}) "${ph.text}"`);
   assert.ok(/enclosure/i.test(ph.full || ph.text), T + ': and still says what to do (the whole line, shortened at a word on a phone: the tools button takes room beside the prompt)');
+  if (W < 900) { // a long file name (round 16 Q9): two whole lines show, a third is masked whole (never half drawn in the padding), the field stays 44 px to tap and says the whole name
+    const long = 'a-very-long-board-assembly-export-name_with_a_long_tail';
+    await page.evaluate((v) => { const A = window.__af; const P = JSON.parse(JSON.stringify(A.S.project)); P.name = v; A.commit(P); }, long);
+    await page.waitForTimeout(200);
+    const g = await page.evaluate(() => { const e = document.querySelector('#pname'), cs = getComputedStyle(e), r = e.getBoundingClientRect(), pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom); return { v: e.value, title: e.title, h: r.height, lines: (e.clientHeight - pad) / parseFloat(cs.lineHeight), mask: cs.maskClip || cs.webkitMaskClip, hit: document.elementFromPoint(r.left + 10, r.top + 3) === e, wraps: e.scrollHeight > e.clientHeight }; });
+    assert.equal(g.v, long); assert.equal(g.title, long, T + ': the whole name is in the tip');
+    assert.ok(g.wraps, T + ': the long name needs more than the field shows');
+    assert.ok(Math.abs(g.lines - Math.round(g.lines)) < 0.01 && Math.round(g.lines) === 2, T + ': the content box holds exactly two lines (' + g.lines + ')');
+    assert.match(String(g.mask), /content-box/, T + ': text past the content box is masked, not drawn in the padding');
+    assert.ok(g.h >= 43.5 && g.hit, T + ': the field is still 44 px to tap, padding included');
+  }
   // Pick is reachable and asks to tap on touch
   if (touch) assert.equal(await page.textContent('#pf-hint'), 'Tap a part in the view…');
   await ctx.close();
@@ -234,6 +245,7 @@ for (const [name, vp, touch] of R2) {
   const sheetOpen = await page.evaluate(() => { const l = document.querySelector('#left'); return innerWidth < 900 && l.classList.contains('show'); });
   assert.equal(sheetOpen, false, T + ': on the MODEL tab no Analyze sheet covers the model');
   await click('#spark'); await page.waitForSelector('#promptbar.open');
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))); // the stack is measured again after the panel opens (ResizeObserver, then a frame): an idle page gets here within those frames
   const boxes = await page.evaluate(() => Object.fromEntries(['#reply', '#promptbar', '#legend', '#left', '#stats'].map((s) => { const e = document.querySelector(s); const r = e && e.getBoundingClientRect(); const vis = e && !e.hidden && getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0; return [s, vis ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null]; })));
   const vis = Object.entries(boxes).filter(([, v]) => v);
   for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) assert.equal(overlap(vis[i][1], vis[j][1]), false, `${T}: ${vis[i][0]} and ${vis[j][0]} overlap while the prompt panel is open`);
