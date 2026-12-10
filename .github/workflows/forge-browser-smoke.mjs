@@ -11,22 +11,32 @@ for (const [file, completed] of smokeTests) {
   console.log(`Running ${file}`);
   const result = spawnSync(process.execPath, [file], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   const output = result.stdout ?? '';
+  const stderr = result.stderr ?? '';
   process.stdout.write(output);
+  process.stderr.write(stderr);
 
+  let failure;
   if (result.error) {
-    console.error(`${file}: ${result.error.message}`);
+    failure = result.error.message;
   } else if (result.signal) {
-    console.error(`${file}: terminated by ${result.signal}`);
+    failure = `terminated by ${result.signal}`;
   } else if (result.status !== 0) {
-    console.error(`${file}: exited with status ${result.status}`);
+    failure = `exited with status ${result.status}`;
   } else if (!completed.test(output)) {
     // The existing browser scripts exit zero when Playwright cannot be imported.
-    console.error(`${file}: missing completion message`);
+    failure = 'missing completion message';
   } else {
     continue;
+  }
+  console.error(`${file}: ${failure}`);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const detail = stderr.trim().slice(0, 2000);
+    const message = [`${file}: ${failure}`, detail].filter(Boolean).join('\n');
+    const escaped = message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+    console.log(`::error file=forge/${file}::${escaped}`);
   }
   process.exitCode = 1;
 }

@@ -14,13 +14,17 @@ const passingScripts = {
   'test_ui_phone.mjs': 'console.log("ok test_ui_phone: completed");',
 };
 
-function runSmoke(t, scripts = {}) {
+function runSmoke(t, scripts = {}, githubActions = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'forge-browser-smoke-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   for (const [name, source] of Object.entries({ ...passingScripts, ...scripts })) {
     writeFileSync(join(cwd, name), source);
   }
-  const result = spawnSync(process.execPath, [runner], { cwd, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [runner], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_ACTIONS: githubActions },
+  });
   assert.ifError(result.error);
   return result;
 }
@@ -55,4 +59,13 @@ test('one script cannot satisfy another script’s completion check', (t) => {
   const result = runSmoke(t, { 'test_ui_assembly.mjs': passingScripts['test_ui_phone.mjs'] });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /test_ui_assembly\.mjs.*completion/);
+});
+
+test('GitHub receives the failing script and escaped diagnostic as one annotation', (t) => {
+  const result = runSmoke(t, {
+    'test_ui_phone.mjs': 'console.error("AssertionError: target has 100% overlap\\nviewport: 390x844"); process.exitCode = 1;',
+  }, 'true');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^::error file=forge\/test_ui_phone\.mjs::test_ui_phone\.mjs: exited with status 1%0AAssertionError: target has 100%25 overlap%0Aviewport: 390x844$/m);
+  assert.match(result.stderr, /AssertionError: target has 100% overlap/);
 });
