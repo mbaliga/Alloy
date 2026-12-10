@@ -6,19 +6,19 @@ await build({plugins:[stub],
   entryPoints: ['src/main.js'], bundle: true, format: 'iife', outfile: 'dist/app.js', minify: true,
   loader: { '.wasm': 'binary' }, target: 'es2020', platform: 'browser',
   define: { 'import.meta.url': '__iu', 'process.env.NODE_ENV': '"production"' }, logLevel: 'info',
-  banner: { js: 'var __iu=location.href;/* Alloy Forge — Copyright 2026 Madhav Baliga, PolyForm Noncommercial 1.0.0. three.js (MIT), Manifold (Apache-2.0), occt-import-js (LGPL-2.1), replicad (MIT, worker only). The OCCT B-rep kernel is a separate worker (occt-worker.js) + occt/*.wasm, loaded only on first use. */' },
+  banner: { js: 'var __iu=location.href;/* Alloy Forge — Copyright 2026 Madhav Baliga, Alloy Paid Commercial Licence. three.js (MIT), Manifold (Apache-2.0), occt-import-js (LGPL-2.1), replicad (MIT, worker only). The OCCT B-rep kernel is a separate worker (occt-worker.js) + occt/*.wasm, loaded only on first use. */' },
 });
 // OCCT B-rep kernel worker. replicad (MIT) is bundled into the worker; the Open CASCADE build (LGPL-2.1) stays a separate,
 // replaceable glue .js + .wasm pair under dist/occt/, loaded by the worker at runtime and only when a document uses the kernel.
 await build({ entryPoints: ['src/occt/worker.js'], bundle: true, format: 'iife', outfile: 'dist/occt-worker.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info',
-  banner: { js: '/* Alloy Forge OCCT worker — PolyForm Noncommercial 1.0.0. replicad (MIT), d3-delaunay (ISC). Open CASCADE loads from occt/ at runtime (LGPL-2.1). */' } });
+  banner: { js: '/* Alloy Forge OCCT worker — Alloy Paid Commercial Licence. replicad (MIT), d3-delaunay (ISC). Open CASCADE loads from occt/ at runtime (LGPL-2.1). */' } });
 fs.mkdirSync('dist/occt', { recursive: true });
 for (const f of ['replicad_single.js', 'replicad_single.wasm']) fs.copyFileSync('node_modules/replicad-opencascadejs/dist/' + f, 'dist/occt/' + f);
 fs.copyFileSync('node_modules/replicad-opencascadejs/LICENSE', 'dist/occt/LICENSE.replicad-opencascadejs.txt');
 fs.copyFileSync('index.src.html', 'dist/index.html');
 // brand files (the Alloy wordmark, 32 px favicon, 192 and 512 px icons, 180 px apple-touch icon on the Forge ground) and the web app manifest
 for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'manifest.webmanifest']) fs.copyFileSync('brand/' + f, 'dist/' + f);
-// sample extension packages (own work, PolyForm Noncommercial) so Settings > Extensions can install them same-origin
+// sample extension packages (own work, Alloy Paid Commercial Licence) so Settings > Extensions can install them same-origin
 const { packDir } = await import('./tools/pack-ext.mjs');
 fs.mkdirSync('dist/ext-samples', { recursive: true });
 { const { bundle: bundleExt, TARGETS: EXT_TARGETS } = await import('./tools/bundle-ext.mjs'); // examples/ext/thermal-3d/main.js is generated from analysis/voxel-core and analysis/thermal-3d

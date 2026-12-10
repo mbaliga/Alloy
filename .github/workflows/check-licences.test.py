@@ -1,4 +1,5 @@
 """Acceptance tests for the licence CI command."""
+import json
 import shutil
 import subprocess
 import sys
@@ -88,6 +89,26 @@ class LicenceCheck(unittest.TestCase):
         self.assertIn("[Alloy Paid Commercial Licence](LICENSE)", readme)
         for target in ("android/LICENSE", "slicer-ports/LICENSE"):
             self.assertIn(f"[GNU AGPL-3.0]({target})", readme)
+
+    def test_current_build_and_template_references_name_the_approved_licence(self):
+        for name in (
+            "forge/build.mjs", "forge/src/sw.js",
+            "forge/templates/pi-zero-2w/SOURCE.md", "runner/Dockerfile",
+        ):
+            with self.subTest(path=name):
+                source = (ROOT / name).read_text()
+                self.assertIn("Alloy Paid Commercial Licence", source)
+                self.assertNotIn("PolyForm Noncommercial", source)
+
+    def test_bundled_extensions_declare_the_approved_licence(self):
+        manifests = list((ROOT / "forge/examples/ext").glob("*/alloy-extension.json"))
+        self.assertTrue(manifests, "expected bundled extension manifests")
+        for manifest in manifests:
+            with self.subTest(path=manifest.relative_to(ROOT)):
+                self.assertEqual(
+                    json.loads(manifest.read_text())["licence"],
+                    "Alloy Paid Commercial Licence",
+                )
 
 
 if __name__ == "__main__":

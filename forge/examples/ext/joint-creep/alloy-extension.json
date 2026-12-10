@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
-  "licence": "PolyForm-Noncommercial-1.0.0",
+  "licence": "Alloy Paid Commercial Licence",
   "description": "Bolted joints in plastic parts: a simplified VDI 2230 calculation with creep, slip and loosening. An estimate for ranking designs, never a sign-off.",
   "main": "main.js",
   "permissions": ["doc.read"],

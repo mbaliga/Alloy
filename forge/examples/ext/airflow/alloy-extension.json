@@ -4,7 +4,7 @@
  "version": "0.3.0",
  "forgeApi": "^1.0",
  "author": "Madhav Baliga",
- "licence": "PolyForm-Noncommercial-1.0.0",
+ "licence": "Alloy Paid Commercial Licence",
  "description": "Airflow through your design: free stream or fans, flow per vent, dead zones. An estimate; natural convection is experimental.",
  "main": "main.js",
  "permissions": [
