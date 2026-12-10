@@ -16,6 +16,7 @@ import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
+import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags, applyGuess } from './assembly-design.js';
 import { summaryOf, wrapSentence, recessText, sizeHint, roleOf } from './device.js';
@@ -1456,7 +1457,6 @@ async function boot() {
   $('#s-key').addEventListener('input', () => { $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
   $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
-  $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (t === 'box') return openWizard(); // the plain box and lid keeps its own dialog; it asks before it replaces anything
@@ -1464,7 +1464,31 @@ async function boot() {
     if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
     if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
   };
-  const pickFile = (kind) => { S.asmPending = kind === 'assembly'; S.startPick = kind === 'start'; const f = $('#file'); f.accept = kind === 'model' || kind === 'start' ? START_ACCEPT : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };
+  const pickFile = mountBoardImport($('#file'), {
+    hint: $('#impasm small'),
+    accepts: { start: START_ACCEPT }, // the start card's Upload a PCB takes a STEP, STL or OBJ
+    onFile: (file, kind) => {
+      if (kind) { S.asmPending = kind === 'assembly'; S.startPick = kind === 'start'; }
+      return doImport(file);
+    },
+    onIdf: async (data) => {
+      const previous = S.project;
+      const starter = !S.undo.length || (!previous.features.length && !Object.keys(previous.assets || {}).length);
+      if (!starter && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
+      const id = 'asm-idf-' + Date.now().toString(36);
+      const { project, asset, preview } = await buildIdfProject(data, wasm, id);
+      if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
+      S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+      previewCache.put(id, asset, preview);
+      commit(project);
+      const mounts = data.holes.filter((hole) => hole.mounting && !hole.panel).length;
+      const routing = data.keepouts.some(({ kind }) => kind !== 'PLACE_KEEPOUT') ? ' Routing and via keep-outs are saved as board data.' : '';
+      const notes = data.omitted.length ? ` Skipped IDF sections: ${data.omitted.join(', ')}.` : '';
+      say(`Read IDF board ${asset.name} with ${mounts} mounting ${mounts === 1 ? 'hole' : 'holes'}. Ask for an enclosure, or press design.${routing}${notes}`);
+      showSheet('layers');
+    },
+    onError: (error) => say(String(error.message || error)),
+  });
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { c.onclick = () => { const sel = $('#kernel'); if (sel.value !== c.dataset.k) { sel.value = c.dataset.k; sel.dispatchEvent(new Event('change')); } }; });
   // One typed feature added from a tool menu (Draw: organic shapes, packages; Modify: operations on the selection).

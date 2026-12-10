@@ -35,6 +35,12 @@ const proj = () => page.evaluate(() => { const P = window.__af.S.project; return
 const vol = () => page.evaluate(() => window.__af.S.result.bodies.find((b) => b.name === 'Shell').volume);
 const pickGuard = () => page.waitForTimeout(460); // a click within 450 ms of a pick in the view is swallowed on purpose (the ghost click of a tap, src/ask-focus.js): an idle page gets to the next press sooner than that
 const settled = async () => { await page.waitForFunction(() => !document.querySelector('#reply').textContent.includes('Checking the fit'), null, { timeout: 120000 }); await page.waitForFunction(() => !window.__af.S.busy, null, { timeout: 120000 }); await page.waitForTimeout(400); };
+const pickForAction = async ([x, y]) => {
+  await page.mouse.click(x, y);
+  // ask-focus.js suppresses clicks outside the viewport for 450 ms after a pick.
+  const afterPick = await page.evaluate(() => performance.now());
+  await page.waitForFunction((at) => performance.now() - at >= 450, afterPick);
+};
 
 // ───── (e) first use: the prompt says how to point, the two controls have their own visible names, no hover needed
 const phFull = async () => page.evaluate(() => { const a = document.querySelector('#ask'); return a.dataset.full || a.placeholder; });
@@ -144,8 +150,8 @@ const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.fi
 const at = await page.evaluate((p) => window.__af.view.toScreen(p), top);
 const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at);
 assert.ok(hit && hit.body === 'Shell' && hit.normal[2] > 0.9, 'the view hits the top of the shell: ' + JSON.stringify(hit));
-await page.mouse.click(at[0], at[1]);
-await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point'); await pickGuard();
+await pickForAction(at);
+await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point');
 const F = await page.evaluate(() => window.__af.S.focus);
 assert.equal(F.body, 'Shell'); assert.equal(F.face, '+z'); assert.equal(F.point.length, 3); assert.equal(F.normal.length, 3);
 assert.ok(Math.hypot(F.point[0] - hit.point[0], F.point[2] - hit.point[2]) < 0.02, 'the picked point is kept');
@@ -219,8 +225,8 @@ assert.equal(await page.evaluate(() => window.__af.S.focus.label), 'USB data con
 // a spot on the shell 4 mm beside the Mini HDMI opening: "make this opening bigger" resolves to it and says its size before and after
 const hb = OP.MINI_HDMI.box, spot = onTop(hb[1] + 4, (hb[2] + hb[3]) / 2), spotAt = await page.evaluate((p) => window.__af.view.toScreen(p), spot);
 await page.evaluate(() => { const S = window.__af.S; S.focus = null; S.focusPick = true; });
-await page.mouse.click(spotAt[0], spotAt[1]);
-await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point', null, { timeout: 5000 }); await pickGuard();
+await pickForAction(spotAt);
+await page.waitForFunction(() => window.__af.S.focus && window.__af.S.focus.kind === 'point', null, { timeout: 5000 });
 const padBefore = (await proj()).pcb.portOverrides?.MINI_HDMI?.pad;
 await send('make this opening bigger'); await waitReply(/Nearest opening to where you pointed: Mini HDMI connector/); await settled();
 assert.match(await reply(), /Opening size: [\d.]+ x [\d.]+ -> [\d.]+ x [\d.]+ mm/);
