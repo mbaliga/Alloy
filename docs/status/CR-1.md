@@ -40,6 +40,9 @@ Branch `claude/cr-1-reconcile` → `main`. There was no plan row for this sessio
 
 Cause: the snapshot's `src/occt/checks.js` skips the "wall around X" row for a part with role Sticks-out that has an opening (`if (c.exposed || !c.wall || (c.stick && c.opening)) continue;`) and instead checks that the opening exits and the tip is flush or proud. The benchmark's `minWallRows` is `parts - 1`. Restoring the wall row (tried and reverted) makes S02, S04 and S07 fail the wall check itself (a part that goes through its opening is 0 to 0.4 mm from the skin by design). Every board still passes every validity row. I did not edit `minWallRows`, `RESULTS.md` or the rule. The owner decides: accept the snapshot's rule and re-baseline `minWallRows` for parts that go through an opening, or keep the old rows.
 
+## First real-model benchmark run (CC-2's open item)
+Run with a key the owner supplied in chat (used only as an environment variable for the process; it is in no file, log or commit). Model `claude-sonnet-5-5`, up to 4 rounds: **model 6/9, 1.33 rounds on average, 276,794 tokens (exact), spend not priced** (no price variables set). Fails: S01 (4 rounds, step cap), S04 (0 wall rows), S07 (3 wall rows, the same snapshot rule as the rules reader). Table and notes: `forge/tools/benchmark/RESULTS.md`. It is not in the roadmap (roadmap edits belong to T2 or a close-out). Found on the way and fixed: with no model named the benchmark and CLI sent no model, so every board failed with "model: Field required"; both now default to the provider's model (`test_cli.mjs`). The CLI's model path (`alloy-forge run` with a key) has still not been run against the real endpoint. Recommend the owner rotate that key, since it was pasted into a chat.
+
 ## Test results
 Before this session on main (`ea197196`, CC-3 merged): full `npm test` green on CI. After, on the final commit: see "Final gates" below.
 
