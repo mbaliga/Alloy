@@ -82,6 +82,8 @@ async function flow(page, { phone }) {
   const fieldNames = await page.$$eval('#an-result [data-field]', (b) => b.map((x) => x.getAttribute('data-field')));
   assert.ok(fieldNames.includes(`fatigue_life_years:${b0}`), 'the life field is offered: ' + fieldNames);
   await page.waitForSelector('#legend:not([hidden])'); assert.match(await page.textContent('#legend'), /years/);
+  assert.match(await page.textContent('#legend'), /drawn up to 50 years \(capped\)/, 'r17: the legend names its draw cap (10 x the 5-year target), so a capped scale is not read as the life');
+  for (const t of await page.$$eval('#an-numbers [data-capped] b', (b) => b.map((x) => x.textContent))) assert.match(t, /^over .+ \(capped\)$/, 'a capped row says so: ' + t);
   if (phone) await page.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
   await page.click('#layers-btn'); await page.waitForSelector('#layersdlg[open]'); assert.match(await page.textContent('#layersbody'), /fatigue_life_years/); await page.click('#layersbody [data-act=close]');
   if (phone) { await page.click('#t-an'); await page.waitForSelector('#risk-pane'); }

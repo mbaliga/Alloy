@@ -45,6 +45,11 @@ async function visit(vp, touch, full) {
   assert.notEqual(rip.after, rip.before, T + ': the theme changed'); assert.equal(rip.back, rip.before, T + ': and back');
   if (rip.has) { assert.ok(rip.vt >= 1, T + ': a view transition ran'); assert.ok(rip.ring >= 1, T + ': the ring travelled'); }
   assert.equal(rip.left, 0, T + ': nothing is left behind');
+  // the first screen is empty: the grid and one card that asks for a board; the Pi Zero 2 W example is the second button on it
+  { const e = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.keys(window.__af.S.project.assets).length, name: window.__af.S.project.name, box: !!window.__af.view.asmBox(), card: !document.querySelector('#startcard').hidden, ph: document.querySelector('#ask').placeholder }));
+    assert.deepEqual([e.f, e.a, e.name, e.box, e.card], [0, 0, 'Untitled', false, true], T + ': the first visit is an empty project with the start card'); assert.match(e.ph, /Upload a PCB first/, T + ': the prompt asks for the board first'); assert.ok(await page.isVisible('#sc-upload') && await page.isVisible('#sc-example'), T + ': Upload a PCB and the example are on the card'); }
+  await page.click('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1 && !!window.__af.view.asmBox(), null, { timeout: 30000 });
+  assert.equal(await page.evaluate(() => document.querySelector('#startcard').hidden), true, T + ': the card is gone once the example is loaded');
   // the board is there, with no enclosure and no box and lid
   const s0 = await page.evaluate(() => ({ f: window.__af.S.project.features.length, a: Object.values(window.__af.S.project.assets).map((a) => [a.name, a.parts.length]), box: !!window.__af.view.asmBox(), say: document.querySelector('#reply').innerText }));
   assert.equal(s0.f, 0, T + ': no feature yet'); assert.deepEqual(s0.a, [['Raspberry Pi Zero 2 W', 6]]); assert.ok(s0.box, T + ': the board is drawn');

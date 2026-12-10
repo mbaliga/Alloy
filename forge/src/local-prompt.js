@@ -6,15 +6,22 @@ import { compactState, floorText } from './compact.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { portCutouts } from './assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
+import { planRoles } from './role-words.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from './organic-ai.js'; // ORGANIC
+import { ORGANIC_TYPES } from './organic-types.js'; // ORGANIC
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
+import { readUse } from './use-words.js'; // how the device is used over time (heat analyses)
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
-  const og = organicPlan(text, project); if (og) return og; // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js)
+  // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js). With an imported assembly in the project and no tower-like noun, "organic", "flowing" and
+  // "smooth" are about the body wrapped around it (the organic enclosure style below), not a new sculpture.
+  const hasAsm = !!project && Object.values(project.assets || {}).some((a) => a && a.kind === 'assembly'), hasOrgF = !!project && (project.features || []).some((f) => ORGANIC_TYPES[f.type]);
+  const og = hasAsm && !hasOrgF && !/\b(tower|skyscraper|spire|canopy|pavilion|bridge|wave wall|undulating wall|flowing wall|curved wall|vessel|vase)s?\b/.test(String(text || '').toLowerCase()) ? null : organicPlan(text, project); if (og) return og;
+  const rw = planRoles(text, project); if (rw) return rw; // leave out / sticks out / inside / old case for a family or a part (src/role-words.js)
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const tl = planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + ' (Read by rules: no AI model was used.)', understood: tl.understood };
   const t = String(text || '').toLowerCase();
@@ -31,21 +38,24 @@ export function localPlan(text, project) {
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
   const rc = readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
-  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture)\b/);
+  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture|organic|smooth|flowing|blobby|rounded)\b/);
   const wantsDesign = rc.words || baseWords || lever || hasNeg;
   const negOnly = !rc.words && !baseWords && !lever;
   const wantsRun = has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/);
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
     const o = { op: 'design_enclosure', asset: asm };
     if (has(t, /\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
-    else if (has(t, /\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cell|voronoi|organic|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
-    else if (has(t, /\b(plain|simple|clean|smooth|straight|monolith)\b/)) { o.style = 'monolith'; said.push('plain body'); }
+    else if (has(t, /\b(organic|smooth|flowing|flows?|rounded|blobby|blob|curvy|sculpted|soft|streamlined body)\b/) && !has(t, /\b(?:not|no|without)\s+(?:organic|smooth|rounded)\b/)) { o.style = 'organic'; said.push('organic body'); } // a smooth shell that follows the parts (src/device.js organicStations)
+    else if (has(t, /\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cell|voronoi|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
+    else if (has(t, /\b(plain|simple|clean|straight|monolith|boxy|square)\b/)) { o.style = 'monolith'; said.push('plain body'); }
     const pre = [];
     if (thinWalls && wall == null) { wall = 1.2; if (cs && cs.wall <= 1.2 + 1e-9) notes.push('Walls are already 1.2 mm, the thinnest that prints.'); }
     if (rc.target != null) {
       // a level: "compact" = 1, "super compact" = 2, "even smaller" = one more than the enclosure has, "less compact" = one back
       const same = rc.step !== 0 && rc.target === (cs ? cs.level : 0);
-      if (same) floorMsg = rc.step > 0 ? floorText(project) + (() => { const w = withoutTallest(project); return w ? ' ' + assumedTallText(w) : ''; })() : 'Already at normal size. Say "roomy" for 3 mm of space.';
+      const stale = !!(project && project.pcb && project.pcb.stale); // a part moved, went or changed role since the design: redesign at this level, never "already at the smallest"
+      if (same && stale) { o.compact = rc.target; said.push('redesigned around the parts as they are now'); }
+      else if (same) floorMsg = rc.step > 0 ? floorText(project) + (() => { const w = withoutTallest(project); return w ? ' ' + assumedTallText(w) : ''; })() : 'Already at normal size. Say "roomy" for 3 mm of space.';
       else {
         o.compact = rc.target; said.push(rc.step ? rc.label : rc.target >= 2 ? 'super compact' : 'compact');
         if (rc.target >= 1 && !rc.step) { wall = wall ?? 1.2; clr = clr ?? 0.2; }
@@ -88,6 +98,8 @@ export function localPlan(text, project) {
   }
   const amb = has(t, /\b(ambient|room|outside|outdoor|summer|hot day|car|cabinet|ambient temperature)\b/) ? num(t, /(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*c\b/) : null;
   if (amb != null && amb >= -40 && amb <= 90) { ops.push({ op: 'set_ambient', ambient: { temperature_K: +(amb + 273.15).toFixed(2) } }); said.push(`ambient ${amb} °C`); }
+  const ru = (asm && wantsDesign) || /\b(?:wall|clearance|mm|compact)\b/.test(t) ? null : readUse(t);
+  if (ru && ru.note) notes.push(ru.note); else if (ru) { ops.push({ op: 'set_use', use: ru.use }); said.push(ru.said); }
   const fan = num(t, /(\d+(?:\.\d+)?)\s*m\/s/);
   if (fan != null && fan >= 0 && fan <= 100) { ops.push({ op: 'set_ambient', ambient: { airspeed_ms: fan } }); said.push(`${fan} m/s air`); }
 

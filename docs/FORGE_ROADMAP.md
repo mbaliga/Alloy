@@ -55,6 +55,7 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - [x] Scorecard with hard checks and metrics; the critic score joins it inside the design loop.
 - [x] Test: a deliberately wrong design fails the right rows; the loop's fixed round turns it green.
 - [~] Overhang is approximate (tessellation). The Manifold path has mesh estimates only (interference, a sampled min wall, build volume).
+- [~] **Reports page** (`src/reports-page.js`, `src/space-report.js`, `src/occt/space-exact.js`): a fourth page tab, REPORTS, that measures whichever enclosure exists (the designed Shell + Cap, or the original case of an imported model) and runs the picked analyses (Heat, Heat 3D, Strength, Fatigue; Airflow off by default) in sequence with progress and cancel. Inside space, unused space, per-axis free space and where it is, per-part minimum clearance to the walls with its side (min and max over the parts, touching and overlapping flagged, families grouped past 30 parts), closest part pairs, wall thickness, openings, plastic, mass, centre of mass, print-volume fit; every number has a unit and a method (exact B-rep in the worker, sampled on a voxel grid, estimate). Exported as one self-contained HTML page and the clearance table as CSV. Tests: `test_space_report.mjs` (hand numbers within 0.5 % exact) and `test_ui_reports.mjs`. Not yet: the exact pass is time-boxed (20 s, the rest stays sampled, said in the report); an open case has no exact void (sampled, said); wall thickness and openings are sampled only; the analyses always run on the designed enclosure (an imported case alone gets the space report only); cancel cannot stop an exact pass already in the worker (its result is dropped).
 - [ ] Wall thickness map, fastener and boss rules, bridging and min-feature checks, the whole moulding pack (draft, uniform wall, rib ratios).
 - [ ] Headless rendering of standard views for the critic and reports. The critic scores the design JSON and the check results, not renders.
 
@@ -140,6 +141,17 @@ Audit, before this milestone against the list a person expects (checked in the c
 - [~] Sketch holes (islands) are not supported: cut a second extrude instead.
 - [~] A sketch on a body face uses the box face of the body as built so far, not a picked curved face.
 - [ ] Variable-radius fillet, face offset, face draft, path pattern, sketch constraints and dimensions.
+
+## R · Render tab (AI visualization)
+**Status: built (one session) on `claude/of-a`; gaps are stated.** A fourth page tab, RENDER (pop-out like the others, icon only under 600 px): pose the model, framing guide (1:1, 4:3, 16:9; 768 to 1536 px), looks per body, scene, prompt, Faithful (default) or Creative, Generate with progress and cancel, a gallery in this browser with download, regenerate and side by side, and the fixed caption *AI visualization, not to scale or spec*. Image models: OpenAI Images, Google Gemini image, fal.ai and Replicate Flux Kontext, local ComfyUI, Alloy credits (`/api/image`).
+- [x] Faithful composite keeps every object pixel (asserted headless and in the browser against a mocked endpoint).
+- [x] Capture at the live pose and a chosen size: beauty, mask, depth (`view.captureLayers`); edge map from depth and mask (pure, tested).
+- [x] Request builders per provider tested with a mocked fetch: URLs, headers, body shape, the key only to the provider's host; `/api/image` gate tested like `/api/claude`.
+- [x] Notice before the first send per provider; keys in the browser only; offline message; no picture in the project file.
+- [~] Request formats were checked against the public docs on 2026-12-08, with gaps: gpt-image-1 is shut down (the default is `gpt-image-2`) and the docs do not say which mask pixels are edited; Google now documents the Interactions API and its full response JSON is not shown (both shapes are read); the fal Fill endpoint id, the Replicate model input names and the ComfyUI route fields are from memory, not the current docs. None was called for real: no provider key was available.
+- [~] Replicate refuses browser calls (CORS); fal may. Both are offered through Alloy credits. ComfyUI needs `--enable-cors-header`.
+- [~] Looks and tab settings are kept per browser (`af.render`), not in the project. The Creative edge map is a depth and silhouette edge map, not a line drawing of the B-rep.
+- [ ] Picture quality not judged: no real provider was called.
 
 ## F7 · White-label and deployment
 **Status: not started.** `alloy.config.json` does not exist in Forge (or the Slicer); the schema is part of shared-package step S1.

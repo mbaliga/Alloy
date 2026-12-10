@@ -23,7 +23,7 @@ const url = `http://localhost:${srv.address().port}/index.html`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 const ready = (page) => page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 90000 });
-async function open(vp, qs = '') {
+async function open(vp, qs = '?start=pizero') {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!vp.touch, isMobile: !!vp.touch, serviceWorkers: 'block' });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   await page.goto(url + qs); await ready(page); return { ctx, page };
@@ -130,7 +130,8 @@ const rl = await page.evaluate(() => ({ rail: document.querySelector('#rail').ge
 assert.ok(rl.rail <= rl.left + 1, `the view rail ends above the Layers sheet (${rl.rail} vs ${rl.left})`);
 await ctx.close();
 
-// ───── 7. the phone selection bar stays on screen, every button 44 px, the first one not clipped
+// ───── 7. the phone selection bar stays on screen, every button 44 px, the first one not clipped. Since round 15 it is ONE row below 75 % of the height (it never wraps
+//          into the middle of the model): its buttons scroll sideways inside it, each one reachable and whole once scrolled to, and the close button is always in view
 ({ ctx, page } = await open({ width: 390, height: 844, touch: true }, '?start=box'));
 await page.waitForFunction(() => window.__af?.S?.result?.bodies?.length >= 2, null, { timeout: 120000 });
 const vp = await page.locator('#vp canvas').boundingBox();
@@ -140,8 +141,15 @@ await page.waitForTimeout(700); await cdp.send('Input.dispatchTouchEvent', { typ
 await page.waitForSelector('#ctxmenu:not([hidden])', { timeout: 5000 }); await page.click('#ctxmenu button[data-act="frame"]');
 await page.waitForSelector('#selbar:not([hidden])');
 const sb = await page.evaluate(() => { const e = document.querySelector('#selbar'), r = e.getBoundingClientRect(); return { l: r.left, r: r.right, sw: e.scrollWidth, cw: e.clientWidth, btn: [...e.querySelectorAll('button')].map((b) => { const q = b.getBoundingClientRect(); return { t: b.textContent.trim(), l: q.left, r: q.right, w: q.width, h: q.height }; }) }; });
-assert.ok(sb.l >= 0 && sb.r <= 390, 'the bar is inside the screen'); assert.ok(sb.sw <= sb.cw + 1, `the bar does not scroll sideways (${sb.sw} > ${sb.cw})`);
-for (const b of sb.btn) { assert.ok(b.l >= 0 && b.r <= 390, `${b.t} is on screen`); assert.ok(b.h >= 43.5 && b.w >= 43.5, `${b.t} is ${b.w}x${b.h}`); }
+assert.ok(sb.l >= 0 && sb.r <= 390, 'the bar is inside the screen');
+const row = await page.evaluate(() => { const e = document.querySelector('#selbar'), r = e.getBoundingClientRect(), bs = [...e.querySelectorAll('button')]; return { top: r.top, H: innerHeight, ox: getComputedStyle(e).overflowX, tops: [...new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top)))], pageSW: document.documentElement.scrollWidth }; });
+assert.equal(row.tops.length, 1, `the bar is one row: ${row.tops}`); assert.ok(row.top >= row.H * 0.75, `the bar sits below 75 % of the height: ${row.top}`);
+assert.ok(sb.sw <= sb.cw + 1 || /auto|scroll/.test(row.ox), `extra buttons scroll inside the bar (${sb.sw} > ${sb.cw}, overflow-x ${row.ox})`); assert.ok(row.pageSW <= 390, 'the page itself does not scroll sideways');
+assert.ok(sb.btn[0].l >= sb.l - 0.5, 'the first button is not clipped'); { const x = sb.btn[sb.btn.length - 1]; assert.ok(/✕/.test(x.t) && x.l >= 0 && x.r <= 390, 'the close button is in view without scrolling'); }
+for (let i = 0; i < sb.btn.length; i++) {
+  const b = await page.evaluate((k) => { const e = document.querySelector('#selbar'), q = e.querySelectorAll('button')[k]; q.scrollIntoView({ block: 'nearest', inline: 'center' }); const r = e.getBoundingClientRect(), x = q.getBoundingClientRect(), hit = document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2); return { t: q.textContent.trim(), l: x.left, r: x.right, w: x.width, h: x.height, inBar: x.left >= r.left - 0.5 && x.right <= r.right + 0.5, hit: !!hit && (hit === q || q.contains(hit)) }; }, i);
+  assert.ok(b.l >= 0 && b.r <= 390 && b.inBar && b.hit, `${b.t} is on screen and tappable once scrolled to ${JSON.stringify(b)}`); assert.ok(b.h >= 43.5 && b.w >= 43.5, `${b.t} is ${b.w}x${b.h}`);
+}
 await ctx.close();
 
 assert.deepEqual(errors, [], 'page errors: ' + errors.join(' | '));

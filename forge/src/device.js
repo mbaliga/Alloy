@@ -1,0 +1,363 @@
+// A device, not just a board: an imported assembly can hold a flex or PCB plate, a battery, a switch, pogo pins, magnets, hardware, hundreds of
+// small parts and the old case. This module is the pure part of "wrap everything" (Node-testable, no DOM, no kernel):
+//
+//   families   solids grouped by name stem or by identical geometry, with ONE role per family (Inside, Sticks out, Old case, Leave out)
+//   roles      stored on the part (p.role, p.roleSet when a person or the assistant chose it), mapped onto the tags the keep-outs are made from
+//   clusters   small neighbouring parts merged into cluster boxes when there are more parts than the enclosure keeps one by one
+//   openings   any kept part at or beyond the envelope face gets an opening through the wall (generalises the board-edge connector cut-outs)
+//   organic    a smooth station table that follows the kept parts' sections (outer = parts + clearance + wall, smoothed, large corner radii)
+//
+// Everything is derived from names and boxes; nothing is hidden state. Every decision is a normal edit of the document (a role on a part).
+import { baseName, orientBox, orientOf } from './assembly.js';
+import { effAsset, live } from './part-ops.js';
+
+export const ROLES = ['inside', 'sticks', 'case', 'out'];
+export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
+export const ROLE_TIP = {
+  inside: 'Kept inside the new body. The body wraps it.',
+  sticks: 'Kept inside, with an opening in the wall so you can reach it.',
+  case: 'Part of the old case: not wrapped, drawn as a ghost, compared against.',
+  out: 'Ignored: not wrapped and not drawn into the design.',
+};
+export const MAX_COMPONENTS = 40;      // keep-outs the enclosure builds one by one (the board included); the rest are merged into clusters
+const CLUSTER_RESERVE = 8;
+export const SMALL_MM = 8;
+export const NO_AUTO_OPENING = new Set(['hardware', 'magnet', 'battery', 'small']); // kinds that never get an opening unless someone says they stick out             // a part whose longest side is at most this is a small part
+const near = (v) => Math.round(v * 100) / 100;
+
+const dimsOf = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
+const sorted = (b) => dimsOf(b).sort((x, y) => x - y);
+const volOf = (b) => dimsOf(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
+
+// ── names
+/** Words of a name for matching: lower case, separators as spaces, digits split off ("PIN1" -> "pin 1", "M3_NUT" -> "m 3 nut"). */
+export const words = (n) => ' ' + String(n || '').toLowerCase().replace(/[_\-.:()]+/g, ' ').replace(/(\d+)/g, ' $1 ').replace(/\s+/g, ' ').trim() + ' ';
+const stemOf = (n) => baseName(n).toLowerCase().replace(/[_\-.:]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(?<=[a-z]{2})\d+$/, ''); // "PIN1" and "PIN" are one family
+const GENERIC = /^(open cascade\b.*|body|part|solid|shape|product|unnamed|noname|extruded|object|prt\d*|component|item|\d[\d ]*)$/;
+/** A name that says nothing ("BODY-12", "part 3", a translator's name, a bare part number). */
+export const isGeneric = (n) => { const s = stemOf(n); return !s || GENERIC.test(s) || !/[a-z]{3}/.test(s); };
+
+const KINDS = [
+  ['battery', /\b(batter\w*|lipo|li ion|cell|accu\w*)\b/], ['magnet', /\bmagnets?\b/],
+  ['hardware', /\b(bolt|nut|screw|washer|standoff|spacer|rivet|allen|thread\w*|insert)\b|\bm\s?\d\b/],
+  ['switch', /\b(switch|button|lever)\b/], ['pin', /\b(pogo|spring pin|pin)\b/], ['usb', /\b(usb|jack|socket|receptacle|plug)\b/],
+  ['led', /\bled\b/], ['connector', /\b(connector|conn)\b/],
+];
+const CASEWORD = /\b(case|casing|housing|enclosure|shell|cover|lid)\b/;
+const BOARDWORD = /\b(pcb|board|flex|fpc|pwb|pcba)\b/;
+export const looksLikeCase = (name) => CASEWORD.test(words(name));
+export const looksLikeBoard = (name) => BOARDWORD.test(words(name));
+
+/** What a solid is, from its name and size: 'battery' | 'magnet' | 'hardware' | 'switch' | 'pin' | 'usb' | 'led' | 'connector' | 'small' | 'part'. */
+export function kindOfPart(p) {
+  const w = words(p.name), s = sorted(p.bbox);
+  if (!isGeneric(p.name)) for (const [k, re] of KINDS) if (re.test(w)) return k;
+  return s[2] <= SMALL_MM ? 'small' : 'part';
+}
+const STICK_KINDS = new Set(['switch', 'pin', 'usb', 'led', 'connector']);
+/** The role a solid gets when nobody has said otherwise: named pins, switches, connectors, buttons, LEDs stick out; everything else is inside. */
+export function autoRoleOf(p) { return STICK_KINDS.has(kindOfPart(p)) ? 'sticks' : 'inside'; }
+
+// ── families
+const sig = (p) => { const s = sorted(p.bbox).map((v) => Math.round(v * 10)); return s.join('x') + ':' + Math.round(Math.log2(Math.max(p.vol || 1, 1)) * 3); };
+/** The family key of a solid: its name stem when the name says something, else its size class ("small parts") or its exact geometry. Independent of tags and roles. */
+export function familyKey(p) {
+  if (!isGeneric(p.name)) return 'n:' + stemOf(p.name);
+  return kindOfPart(p) === 'small' ? 'g:small' : 'g:' + sig(p);
+}
+/** The role a solid has now: 'board' | 'case' | 'sticks' | 'inside' | 'out' | '' (not kept, not said). */
+export function roleOf(p) {
+  if (!p || p.deleted) return '';
+  if (p.tag === 'board') return 'board';
+  if (p.tag === 'case') return 'case';
+  if (p.role === 'out') return 'out';
+  if (p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') return p.role === 'sticks' ? 'sticks' : 'inside';
+  return '';
+}
+const PRIORITY = { board: 0, battery: 1, switch: 2, usb: 3, connector: 3, led: 3, pin: 4, magnet: 5, hardware: 6, part: 7, small: 9 };
+
+/**
+ * The families of an assembly (deleted solids left out): [{ key, label, kind, count, idx, role, roles, size_mm, auto }].
+ * `role` is the one role every member has, or 'mixed'. The board is a member of its family with role 'board'.
+ */
+export function familiesOf(asset) {
+  const a = effAsset(asset), by = new Map();
+  a.parts.forEach((p, i) => {
+    if (!live(p)) return;
+    const k = familyKey(p); let f = by.get(k);
+    if (!f) { f = { key: k, idx: [], kinds: new Map() }; by.set(k, f); }
+    f.idx.push(i); const kd = kindOfPart(p); f.kinds.set(kd, (f.kinds.get(kd) || 0) + 1);
+  });
+  const out = [];
+  for (const f of by.values()) {
+    const ps = f.idx.map((i) => a.parts[i]), kind = [...f.kinds.entries()].sort((x, y) => y[1] - x[1])[0][0];
+    const roles = {}; for (const p of ps) { const r = roleOf(p) || 'inside'; roles[r] = (roles[r] || 0) + 1; }
+    const rk = Object.keys(roles), hasBoard = !!roles.board;
+    const nonBoard = rk.filter((r) => r !== 'board');
+    const role = hasBoard && !nonBoard.length ? 'board' : nonBoard.length === 1 ? nonBoard[0] : nonBoard.length ? 'mixed' : 'inside';
+    const big = ps.reduce((m, p) => (volOf(p.bbox) > volOf(m.bbox) ? p : m), ps[0]);
+    let label;
+    if (f.key === 'g:small') label = 'small part';
+    else if (hasBoard && f.idx.length === 1) label = /\b(flex|fpc)\b/.test(words(big.name)) ? 'flex board' : 'board';
+    else if (f.key.startsWith('n:')) label = f.key.slice(2).replace(/\s+\d+$/, '').trim() || 'part';
+    else label = kind === 'part' ? 'part' : kind;
+    if (!hasBoard && /^g:[^s]/.test(f.key)) label = f.idx.length === 1 && String(big.name).length <= 18 && !/^open cascade/i.test(big.name) ? String(big.name).toLowerCase() : `part ${near(sorted(big.bbox)[2])} mm`;
+    const caseish = ps.every((p) => p.tag === 'case');
+    out.push({ key: f.key, label, kind: hasBoard && f.idx.length === 1 ? 'board' : kind, count: f.idx.length, idx: f.idx, role, roles, size_mm: sorted(big.bbox).reverse().map((v) => Math.round(v * 10) / 10), auto: !ps.some((p) => p.roleSet), caseish });
+  }
+  out.sort((x, y) => (PRIORITY[x.kind] ?? 8) - (PRIORITY[y.kind] ?? 8) || y.count - x.count || (x.key < y.key ? -1 : 1));
+  return out;
+}
+/** Find a family by key, by its label ("pins", "small parts") or by a part's index. Throws the plain reason. */
+export function findFamily(asset, q) {
+  const fams = familiesOf(asset);
+  if (typeof q === 'number') { const f = fams.find((x) => x.idx.includes(q)); if (f) return f; }
+  const s = String(q == null ? '' : q).toLowerCase().trim();
+  let f = fams.find((x) => x.key.toLowerCase() === s);
+  if (!f) { const t = s.replace(/s$/, ''); const m = fams.filter((x) => x.label.toLowerCase() === s || x.label.toLowerCase() === t || x.label.toLowerCase().includes(t)); if (m.length === 1) f = m[0]; else if (m.length > 1) throw new Error(`"${q}" fits ${m.length} families (${m.slice(0, 5).map((x) => x.key).join(', ')}); use a key`); }
+  if (!f) throw new Error(`no family "${q}"; families: ${fams.slice(0, 12).map((x) => x.key).join(', ')}${fams.length > 12 ? ', ...' : ''}`);
+  return f;
+}
+/** The plural of a label: "pin" -> "pins", "small part" -> "small parts". */
+const plural = (l, n) => (n === 1 ? l : /s$/.test(l) ? l : l + 's');
+/** One line for the top of the assembly: "226 solids: board, battery, switch, 4 pins, 2 magnets, 190 small parts, old case 5". */
+export function summaryOf(asset) {
+  const a = effAsset(asset), lv = a.parts.filter(live), fams = familiesOf(asset);
+  const items = [];
+  let cases = 0, out = 0;
+  for (const f of fams) {
+    const ps = f.idx.map((i) => a.parts[i]), c = ps.filter((p) => p.tag === 'case').length, o = ps.filter((p) => roleOf(p) === 'out').length;
+    cases += c; out += o;
+    const rest = f.count - c - o; if (rest <= 0) continue;
+    items.push({ t: rest === 1 ? f.label : `${rest} ${plural(f.label, rest)}`, n: rest });
+  }
+  // the first seven in family order, and always the biggest family by count (178 small parts is never hidden inside "N more")
+  let big = 0; items.forEach((x, k) => { if (x.n > items[big].n) big = k; });
+  const shown = (big < 7 ? items.slice(0, 7) : [...items.slice(0, 6), items[big]]).map((x) => x.t), more = items.length - shown.length;
+  return `${lv.length} solids: ${shown.join(', ')}${more > 0 ? `, ${more} more` : ''}${cases ? `, old case ${cases}` : ''}${out ? `, ${out} left out` : ''}`;
+}
+
+/** Set a role on a part (mutates). `by` marks it as chosen by a person or the assistant (not guessed). */
+export function applyRole(p, role, by = true) {
+  if (role === 'inside' || role === 'sticks') { p.tag = 'component'; p.role = role; }
+  else if (role === 'case') { p.tag = 'case'; delete p.role; }
+  else if (role === 'out') { p.tag = ''; p.role = 'out'; }
+  else throw new Error(`role must be one of ${ROLES.join(', ')}`);
+  if (by) p.roleSet = true; else delete p.roleSet;
+}
+
+// ── clusters
+const unionBox = (bs) => [0, 1, 2].flatMap((k) => [Math.min(...bs.map((b) => b[2 * k])), Math.max(...bs.map((b) => b[2 * k + 1]))]);
+/**
+ * Merge small parts into at most `slots` cluster boxes: a grid over their centres, the cell size grown until few enough cells are occupied.
+ * items: [{ i, box: [x0,x1,y0,y1,z0,z1] }]. Returns [{ members: [i], box }].
+ */
+export function clusterBoxes(items, slots) {
+  if (!items.length || slots < 1) return [];
+  const all = unionBox(items.map((q) => q.box)), ext = [all[1] - all[0], all[3] - all[2], all[5] - all[4]];
+  let g = Math.max(2, Math.max(...ext) / 4);
+  for (let it = 0; it < 12; it++, g *= 1.5) {
+    const cells = new Map();
+    for (const q of items) {
+      const c = [(q.box[0] + q.box[1]) / 2 - all[0], (q.box[2] + q.box[3]) / 2 - all[2], (q.box[4] + q.box[5]) / 2 - all[4]].map((v) => Math.floor(v / g)).join(',');
+      if (!cells.has(c)) cells.set(c, []); cells.get(c).push(q);
+    }
+    if (cells.size <= slots) return [...cells.values()].map((l) => ({ members: l.map((q) => q.i), box: unionBox(l.map((q) => q.box)).map(near) }));
+  }
+  return [{ members: items.map((q) => q.i), box: unionBox(items.map((q) => q.box)).map(near) }];
+}
+
+// ── openings: parts that reach the envelope
+const FACES = ['-x', '+x', '-y', '+y', '-z', '+z'];
+const AXIS = { x: 0, y: 1, z: 2 };
+/** The box of everything the shell wraps (boxes of every component and cluster), [x0,x1,y0,y1,z0,z1]. */
+export function envelopeBox(pcb) {
+  const bs = (pcb.components || []).filter((c) => c.box).map((c) => c.box);
+  return bs.length ? unionBox(bs) : null;
+}
+const gapTo = (box, env, dir) => { const a = AXIS[dir[1]], hi = dir[0] === '+'; return hi ? env[2 * a + 1] - box[2 * a + 1] : box[2 * a] - env[2 * a]; };
+/** Parts that count as connector-like when they reach an envelope face: not small, not a body spanning the face. */
+const connectorLike = (c) => { const [x0, x1, y0, y1, z0, z1] = c.box; return (x1 - x0) * (y1 - y0) * (z1 - z0) >= 20 || y1 - y0 >= 1.5; };
+/**
+ * The opening direction of each kept part that must be reachable from outside: { name: dir }.
+ *   - a part marked "sticks out" (comp.stick) gets one on the envelope face it is nearest to (an automatic role only when within `auto` mm of it);
+ *   - a part marked "inside" (comp.noOpen) never does;
+ *   - any other part that is not small and reaches within `edge` mm of a face, with a cross-section under SPAN of that face, gets one.
+ * Pure over the pcb block; used by the design (cut-outs) and by the exact check (what must be open).
+ */
+export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75 } = {}) {
+  const env = envelopeBox(pcb), out = {};
+  if (!env) return out;
+  for (const c of pcb.components || []) {
+    if (!c.box || c.role === 'board' || c.noOpen || c.members) continue;
+    const cross = (a) => { const o = [0, 1, 2].filter((k) => k !== a); return o.every((k) => (c.box[2 * k + 1] - c.box[2 * k]) < (env[2 * k + 1] - env[2 * k]) * span + 1e-9); };
+    let best = null;
+    for (const d of FACES) {
+      const g = gapTo(c.box, env, d), a = AXIS[d[1]];
+      if (c.stick) { if (g <= (c.stickAuto ? Math.max(auto, 0.4 * (env[2 * a + 1] - env[2 * a])) : 1e9) && (!best || g < best.g)) best = { d, g }; } // a named pin or switch reaches for the nearest face, up to 40 % of the way across
+      else if (g <= edge && connectorLike(c) && cross(a) && (!best || g < best.g)) best = { d, g };
+    }
+    if (best) out[c.name] = best.d;
+  }
+  return out;
+}
+/**
+ * Sticks-out parts protrude through their openings: the body is sized from the Inside parts, and a Sticks-out part counts on the side its
+ * opening faces only up to `inset[dir]` mm inside the innermost tip on that side (where the outer face is to sit), never with its full length.
+ * Its extent across that axis and in the other two axes still counts.
+ * Returns { pcb (a copy with those boxes clipped; the original is not changed), tips: { dir: innermost tip }, parts: { dir: [component] } }.
+ */
+export function bodyPcb(pcb, dirs, inset = {}) {
+  const tips = {}, parts = {};
+  for (const c of pcb.components || []) {
+    const d = c.stick && dirs[c.name]; if (!d || !Array.isArray(c.box) || c.kind === 'cylinder') continue;
+    const a = AXIS[d[1]], hi = d[0] === '+', t = c.box[2 * a + (hi ? 1 : 0)];
+    tips[d] = tips[d] == null ? t : hi ? Math.min(tips[d], t) : Math.max(tips[d], t); (parts[d] = parts[d] || []).push(c);
+  }
+  if (!Object.keys(tips).length) return { pcb, tips, parts };
+  const clipped = new Map();
+  for (const [d, list] of Object.entries(parts)) {
+    const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
+    for (const c of list) { const b = c.box.slice(); if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
+  }
+  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c) } : c)) }, tips, parts };
+}
+/**
+ * Cut-out boxes for the parts that reach out (see openingDirs): the part's own cross-section plus `pad`, from `deep` mm inside its end to
+ * `out` mm beyond the outside of the wall. On the rear (+x) the hole also goes through the cap (cap: true). Same result shape as portCutouts:
+ * { cutouts, names, removed, dirs }. `portOverride(pcb, name)` gives { pad, shift, remove } per part (set_port).
+ */
+export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2.0, out = 3.0, over = () => null, extra = 2.5 } = {}) {
+  const env = envelopeBox(pcb), dirs = openingDirs(pcb), cutouts = [], names = [], removed = [];
+  if (!env) return { cutouts, names, removed, dirs: {} };
+  const reach = clearance + wall + out + extra;
+  for (const c of pcb.components || []) {
+    const dir = dirs[c.name]; if (!dir) continue;
+    const ov = over(pcb, c.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
+    if (ov.remove) { removed.push(c.name); continue; }
+    const b = c.box, a = AXIS[dir[1]], hi = dir[0] === '+';
+    const box = b.slice();
+    for (const k of [0, 1, 2]) if (k !== a) { box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
+    if (hi) { box[2 * a] = near(b[2 * a + 1] - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(b[2 * a] + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
+    const moved = sh.some((v) => v) ? box.map((v, i) => near(v + (sh[i >> 1] || 0))) : box;
+    cutouts.push({ name: 'port: ' + c.name, shape: 'box', box: moved, ...(dir === '+x' ? { cap: true } : {}) });
+    names.push(c.name);
+  }
+  return { cutouts, names, removed, dirs };
+}
+
+// ── organic: a station table that follows the parts
+/**
+ * Stations of a smooth outer body around the boxes of the kept parts. At each station along x the envelope of the parts there (their boxes
+ * overlapping a window of two station spacings either side, so the ruled loft between stations never cuts a part), plus clearance and wall, with the
+ * corner radius as large as the section allows (capped so the extra room it needs, 0.29 of the inner radius, stays small). The values are
+ * smoothed by a three-tap average of values that are already the maximum over a wider window, so smoothing only ever adds room.
+ * Returns { rows: [[x, hb, ht, yb, yt, rb, rt, zc]], xFront, xRear, yBottom, envelope_mm: [L, H, W], stations: n }.
+ */
+export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8, eMax = 1.5 } = {}) {
+  const boxes = (pcb.components || []).filter((c) => c.box).map((c) => c.box);
+  if (!boxes.length) throw new Error('the pcb block has no components');
+  const A = unionBox(boxes), xa = A[0], xb = A[1], c = clearance, w = wall, L = Math.max(xb - xa, 1);
+  const n = Math.max(9, Math.min(17, Math.round(L / 3) + 1)), xs = Array.from({ length: n }, (_, j) => xa + (L * j) / (n - 1));
+  // the cover of a window: every box that overlaps it
+  const win = (lo, hi) => { const l = boxes.filter((b) => b[1] >= lo - 1e-6 && b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
+  const env = xs.map((_, j) => win(xs[Math.max(0, j - 2)], xs[Math.min(n - 1, j + 2)]));
+  const mean3 = (k, j) => (env[Math.max(0, j - 1)][k] + env[j][k] + env[Math.min(n - 1, j + 1)][k]) / 3;
+  const rcap = w + eMax / 0.293, rows = [];
+  for (let j = 0; j < n; j++) {
+    const y0 = mean3(2, j), y1 = mean3(3, j), z0 = mean3(4, j), z1 = mean3(5, j);
+    const a = (z1 - z0) / 2 + c, h = (y1 - y0) / 2 + c, zc = (z0 + z1) / 2, yc = (y0 + y1) / 2, kk = Math.min(kappa, 0.95);
+    const m = Math.min(a, h) + w;
+    let r = (kk * (m - 0.293 * w)) / (1 - 0.293 * kk);
+    r = Math.max(w + 0.4, Math.min(r, rcap));
+    const e = Math.max(0, 0.293 * (r - w)), H = a + w + e, Hy = h + w + e;
+    rows.push({ x: xs[j], H, yb: yc - Hy, yt: yc + Hy, r: Math.min(r, 0.95 * Math.min(H, Hy)), zc });
+  }
+  const xF = xa - c - w, xR = xb + c + w, ri = 0.8, r2 = (v) => Math.round(v * 100) / 100;
+  const row = (x, s, d = 0) => { const q = r2(Math.max(0.4, s.r - (d ? 0.4 : 0))); return [x, r2(s.H - d), r2(s.H - d), r2(s.yb + d), r2(s.yt - d), q, q, r2(s.zc)]; };
+  const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1], ri)];
+  const yBot = Math.min(...rows.map((s) => s.yb)), yTop = Math.max(...rows.map((s) => s.yt)), Wmax = Math.max(...rows.map((s) => 2 * s.H));
+  return { rows: table, xFront: r2(xF), xRear: r2(xR), yBottom: r2(yBot), envelope_mm: [xR - xF, yTop - yBot, Wmax].map((v) => Math.round(v * 10) / 10), stations: n };
+}
+
+/** A solid's box in the oriented frame, moved by its offset (what the keep-outs use). */
+export function keptBox(asset, i) { const e = effAsset(asset); return orientBox(e.parts[i].bbox, orientOf(asset)); }
+
+const r1 = (v) => Math.round(v * 10) / 10;
+/** What the assistant (and the summary line) need to know about the roles of an assembly: families, counts, and the envelope of what is wrapped and of the old case. */
+export function wrapInfo(asset) {
+  const e = effAsset(asset), M = orientOf(asset), lv = e.parts.map((p, i) => ({ p, i })).filter(({ p }) => live(p));
+  const kept = lv.filter(({ p }) => ['board', 'inside', 'sticks'].includes(roleOf(p))), cases = lv.filter(({ p }) => p.tag === 'case'), out = lv.filter(({ p }) => roleOf(p) === 'out');
+  const env = (l) => { if (!l.length) return null; const bs = l.map(({ p }) => orientBox(p.bbox, M)); const u = [0, 1, 2].map((k) => [Math.min(...bs.map((b) => b.min[k])), Math.max(...bs.map((b) => b.max[k]))]); return u.map(([a, b]) => r1(b - a)); };
+  const board = lv.find(({ p }) => p.tag === 'board');
+  return {
+    summary: summaryOf(asset), board: board ? board.p.name : null, device: !board,
+    wrapped: kept.length, sticks_out: kept.filter(({ p }) => p.role === 'sticks').length, left_out: out.length, old_case_parts: cases.length,
+    kept_envelope_mm: env(kept), old_case_mm: env(cases),
+    families: familiesOf(asset).slice(0, 40).map((f) => ({ key: f.key, label: f.label, count: f.count, role: f.role, size_mm: f.size_mm })),
+  };
+}
+
+const pl = (l, n) => (n === 1 ? l : /s$/.test(l) ? l : l + 's');
+/** A family label with its article: "the switch", but "part 2" and "part 30 mm" (a generic label that is a name, not a noun) take none. */
+export const the = (label) => (/^(part \d|\d)/i.test(String(label)) ? String(label) : 'the ' + label);
+/**
+ * One sentence after a design, from the document and the measured envelope: what was wrapped, what sticks out, how big it is against the old case, and what to
+ * say next. "Wrapped 191 parts, 4 pin tips and the switch stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
+ * `env` is the measured envelope [x, y, z] in mm. Returns null when the document has no assembly.
+ */
+export function wrapSentence(P, env) {
+  const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return null;
+  const a = P.assets[id], info = wrapInfo(a), enc = (P.features || []).find((f) => f.type === 'enclosure');
+  const comps = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part]);
+  const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map();
+  for (const c of comps) { const k = familyKey(a.parts[c.part]); groups.set(k, (groups.get(k) || 0) + 1); }
+  const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`; }).filter(Boolean);
+  const stick = items.length ? `, ${items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0]} ${items.length === 1 && comps.length === 1 ? 'sticks' : 'stick'} out` : '';
+  const kept = ((P.pcb && P.pcb.kept) || []).filter((k) => k.source === id).length || info.wrapped, sz = (v) => v.map((x) => (Math.round(x * 10) / 10).toFixed(1)).join(' x ');
+  const style = enc && enc.style, tight = !!(enc && enc.spec && enc.spec.compact && enc.spec.compact.level > 0);
+  const hint = [style !== 'organic' ? 'organic' : 'boxy', tight ? 'less tight' : 'slimmer'].join(' or ');
+  return `Wrapped ${kept} part${kept === 1 ? '' : 's'}${stick}; ${env ? sz(env) + ' mm' : 'size not measured'}${info.old_case_mm ? ` against the old case ${sz(info.old_case_mm)}` : ''}; say ${hint} to change`;
+}
+
+/**
+ * The tips an Inside part keeps inside the outer face (assembly-design.js), for DETAILS: how far in and why. "Inside the outer face: the pogo pin tips
+ * 1.6 mm in (the magnet reaches as far); the openings stay open." When the holder ends short of the tip (a connector that overhangs the board edge),
+ * it says so: "(the board ends 2.6 mm short of the face: its space and the wall)". '' when every tip is flush or proud.
+ */
+export function recessText(P) {
+  const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return '';
+  const a = P.assets[id], fams = new Map(familiesOf(a).map((f) => [f.key, f]));
+  const rc = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part] && c.tipRecess > 0.5), groups = new Map();
+  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
+  if (!groups.size) return '';
+  const why = (g) => (g.gap != null ? `${g.by || 'a part inside'} ends ${(+g.gap).toFixed(1)} mm short of the face: its space and the wall` : `${g.by || 'a part inside'} reaches as far`);
+  const txt = [...groups.values()].map((g) => `${!g.f ? 'a tip' : g.f.kind === 'pin' ? `the ${g.f.label} tip${g.n === 1 ? '' : 's'}` : g.n === 1 ? the(g.f.label) : `the ${pl(g.f.label, g.n)}`} ${(Math.round(g.r * 10) / 10).toFixed(1)} mm in (${why(g)})`);
+  return `Inside the outer face: ${txt.join('; ')}; the opening${rc.length === 1 ? ' stays' : 's stay'} open.`;
+}
+
+/**
+ * When the body is not clearly smaller than the old case, say which family of wrapped parts stretches it most and what leaving it out would give:
+ * "The m3 bolt sets the size. Say "leave out the m3 bolt" to go about 30 % smaller (59.0 x 35.0 x 27.7 mm)." Returns '' when the body is well inside
+ * the old case, there is no old case, or no single family would save a tenth of the volume.
+ */
+export function sizeHint(P, env) {
+  const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id || !env) return '';
+  const a = P.assets[id], info = wrapInfo(a), old = info.old_case_mm; if (!old) return '';
+  const vo = old[0] * old[1] * old[2], vn = env[0] * env[1] * env[2]; if (vn < 0.85 * vo) return '';
+  const e = effAsset(a), M = orientOf(a), kept = new Map(e.parts.map((p, i) => [i, { p, b: orientBox(p.bbox, M) }]).filter(([, q]) => live(q.p) && ['inside', 'sticks', 'board'].includes(roleOf(q.p))));
+  const dims = (skip) => { const bs = [...kept].filter(([i]) => !skip.has(i)).map(([, q]) => q.b); if (!bs.length) return null; return [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.max[k])) - Math.min(...bs.map((b) => b.min[k]))); };
+  const base = dims(new Set()); if (!base) return '';
+  const v0 = base[0] * base[1] * base[2];
+  let best = null;
+  for (const f of familiesOf(a)) {
+    if (f.role === 'board' || f.kind === 'board') continue;
+    const skip = new Set(f.idx.filter((i) => kept.has(i) && a.parts[i].tag !== 'board')); if (!skip.size) continue;
+    const d = dims(skip); if (!d) continue;
+    const save = 1 - (d[0] * d[1] * d[2]) / v0; if (!best || save > best.save) best = { f, d, save };
+  }
+  if (!best || best.save < 0.1) return '';
+  const lab = best.f.count > 1 ? plural(best.f.label, best.f.count) : best.f.label, r = (v) => (Math.round(v * 10) / 10).toFixed(1);
+  const T = best.f.count > 1 ? 'the ' + lab : the(lab);
+  return `${T[0].toUpperCase() + T.slice(1)} ${best.f.count > 1 ? 'set' : 'sets'} the size. Say "leave out ${the(best.f.label)}" to go about ${Math.round(best.save * 100)} % smaller (${best.d.map(r).join(' x ')} mm).`;
+}

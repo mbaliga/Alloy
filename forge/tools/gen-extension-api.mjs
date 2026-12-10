@@ -2,7 +2,7 @@
 // are also built from), so the doc cannot drift from the code. test_ext.mjs fails if the committed file is stale.
 //   node tools/gen-extension-api.mjs          write ../docs/EXTENSION_API.md
 import fs from 'node:fs';
-import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API, ORGANIC_OP_DOCS } from '../src/ext/api-spec.js';
+import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API, ORGANIC_OP_DOCS, DEVICE_OP_DOCS } from '../src/ext/api-spec.js';
 import { RECIPES, ORGANIC_PHRASES } from '../src/organic-ai.js';
 import { LIMITS } from '../src/organic.js';
 
@@ -130,6 +130,11 @@ ${Object.entries(RECIPES).map(([id, r]) => '| \`' + id + '\` | ' + r.kind + ' | 
 
 ${ORGANIC_PHRASES.map((p) => '- "' + p + '"').join('\n')}
 
+## Device wrapping ops
+
+An imported assembly can be a whole device (a board or flex plate, a battery, a switch, pins, magnets, hardware, small parts and the old case). Solids are grouped into families and each family has one role. These ops go through \`doc.applyOps\` and the AI like every other op.
+
+${DEVICE_OP_DOCS.map((o) => '### \`' + o.op + '\`\n\n\`\`\`\n' + o.op + ' ' + o.args + '\n\`\`\`\n\n' + o.doc + '\n').join('\n')}
 ## Errors
 
 Rejections carry \`error.code\`:
@@ -153,7 +158,7 @@ What is a hard boundary, and what is not:
 
 An analysis is declared in \`contributes.analyses\` (\`id\`, \`label\`, \`description\`, \`validity\`, \`fields\`, \`checks\`) and registered with \`forge.analysis.register(id, { run(input, ctx) })\` (permission \`doc.read\`; a package that reads geometry also asks for \`geometry.read\`). The host runs it in the package's Worker on the Analyze pane's Run, or when the user runs the checks, and the design loop.
 
-\`input\`: \`bodies[]\` (\`name\`, \`positions\` Float32Array in mm, \`indices\` Uint32Array, \`bbox\`, \`volume_mm3\`), \`setup\` (\`bodies[]\` with \`material.props\` in SI and \`material.quality\`, \`assumed\`; \`conditions\`: \`ambient\` {\`temperature_K\`, \`airspeed_ms\`, \`gravity\`}, \`heat[]\` (W, target pcb or body), \`mounts[]\` (contact with \`conductance_W_m2K\`, or fixed; body, face, optional \`box\` in mm), \`loads[]\` (force N, pressure Pa, acceleration m/s²), \`totalHeat_W\`, \`warnings\`) and \`project\` (the document without assets). Everything physical is SI; geometry is millimetres in the document frame. \`ctx.progress(0..1)\` reports progress and \`ctx.signal\` aborts (check it between chunks of work).
+\`input\`: \`bodies[]\` (\`name\`, \`positions\` Float32Array in mm, \`indices\` Uint32Array, \`bbox\`, \`volume_mm3\`), \`setup\` (\`bodies[]\` with \`material.props\` in SI and \`material.quality\`, \`assumed\`; \`conditions\`: \`ambient\` {\`temperature_K\`, \`airspeed_ms\`, \`gravity\`}, \`heat[]\` (W while on, target pcb or body, optional own \`use\`), \`use\` (absent = continuous, or \`{ mode: 'continuous' | 'cycle' | 'once', on_s, off_s? }\`: how the device is used over time; the heat packages report the peak, the average and the left-running figure), \`mounts[]\` (contact with \`conductance_W_m2K\`, or fixed; body, face, optional \`box\` in mm), \`loads[]\` (force N, pressure Pa, acceleration m/s²), \`totalHeat_W\`, \`warnings\`) and \`project\` (the document without assets). Everything physical is SI; geometry is millimetres in the document frame. \`ctx.progress(0..1)\` reports progress and \`ctx.signal\` aborts (check it between chunks of work).
 
 Return \`{ summary, fields, warnings, validity }\`. The host fills \`id\`, \`version\` and \`inputsHash\`, validates the shape (finite numbers, units, one value per vertex for a surface field, grid sizes) and rejects a malformed result.
 

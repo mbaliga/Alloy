@@ -24,7 +24,7 @@ const ready = (page) => page.waitForFunction(() => document.body.classList.conta
 async function open(vp, ctxOpts = {}) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!vp.touch, isMobile: !!vp.touch, deviceScaleFactor: 2, serviceWorkers: 'block', acceptDownloads: true, ...ctxOpts });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url); await ready(page); return { ctx, page };
+  await page.goto(url + '?start=pizero'); await ready(page); return { ctx, page };
 }
 const shot = async (page, name) => { if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); await page.screenshot({ path: path.join(process.env.SHOTS, name + '.png') }); } };
 const row = (id) => `#kbbody tr[data-cmd="${id}"]`;
@@ -153,6 +153,20 @@ await shot(page, 'phone_dark');
 await ctx.close();
 ({ ctx, page } = await open({ width: 390, height: 844, touch: true, }));
 await page.evaluate(() => { document.body.classList.add('light'); }); await page.click('#nokey-set'); await page.click('#s-keys'); await page.waitForSelector('#kbdlg[open]'); await page.fill('#kb-q', 'view'); await shot(page, 'phone_light');
+await ctx.close();
+// ───── 9. r17: Ctrl+Z after changing an analysis setting reverts it (a setting is an op on the project), also with the focus still in that number box
+// after Tab (or Enter) applied it; while a number is being typed the box keeps its own undo.
+({ ctx, page } = await open({ width: 1440, height: 900 }));
+await page.goto(url + '?start=box'); await ready(page); await page.waitForFunction(() => window.__af.S.result, null, { timeout: 90000 });
+await page.click('#t-an'); await page.click('#p-analyze button:has-text("Airflow")'); await page.click('#p-analyze summary:has-text("Settings")');
+const afSet = () => page.evaluate(() => (((window.__af.S.project.ext || {})['xyz.mdhv.airflow'] || {}).settings || {}).max_seconds ?? null);
+const before = await afSet();
+await page.fill('[data-setting=max_seconds]', '5'); await page.press('[data-setting=max_seconds]', 'Tab'); assert.equal(await afSet(), 5, 'the time limit is set');
+await page.focus('[data-setting=max_seconds]'); await page.keyboard.press('Control+z'); assert.equal(await afSet(), before, 'Ctrl+Z with the focus back in the applied box reverts the setting');
+await page.keyboard.press('Control+Shift+z'); assert.equal(await afSet(), 5, 'redo brings it back');
+await page.click('#vp canvas', { position: { x: 700, y: 300 } }); await page.keyboard.press('Control+z'); assert.equal(await afSet(), before, 'and from the view');
+const nUndo = await page.evaluate(() => window.__af.S.undo.length);
+await page.focus('[data-setting=max_seconds]'); await page.keyboard.type('7'); await page.keyboard.press('Control+z'); assert.equal(await page.evaluate(() => window.__af.S.undo.length), nUndo, 'while typing, Ctrl+Z stays in the box');
 await ctx.close();
 assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 await browser.close(); srv.close();

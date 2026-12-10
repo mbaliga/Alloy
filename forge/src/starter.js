@@ -4,7 +4,7 @@
 // heights, the SoC size and position and the power are ASSUMPTIONS and say so. z is up, as in most ECAD exports.
 import { assemblyFromMeshes, previewCache } from './assembly.js';
 import { emptyProject } from './model.js';
-import { guessOrient, guessTags } from './assembly-design.js';
+import { guessOrient, guessTags, applyGuess } from './assembly-design.js';
 
 export const STARTER = {
   id: 'starter',
@@ -49,8 +49,7 @@ export function starterAssembly() {
 export function starterProject(id = 'asm-starter') {
   const { asset, preview } = starterAssembly();
   asset.orient = guessOrient(asset);
-  const g = guessTags(asset); asset.parts.forEach((p, i) => { p.tag = g.tags[i]; });
-  asset.guess = { board: g.board >= 0, components: g.components, cases: g.cases };
+  applyGuess(asset, guessTags(asset));
   previewCache.put(id, asset, preview);
   const P = emptyProject(); P.name = 'Pi Zero enclosure'; P.assets[id] = asset;
   return P;

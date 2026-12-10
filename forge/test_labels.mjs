@@ -11,6 +11,7 @@ import { fitText } from './src/ux.js';
 test('metric ids become plain names, unknown ids are humanised, never raw', () => {
   assert.equal(metricLabel('max_component_temp'), 'Hottest part');
   assert.equal(metricLabel('max_outer_surface_temp'), 'Outer surface (touch)');
+  assert.equal(metricLabel('max_exposed_part_temp'), 'Hottest part sticking out of the case'); // was humanised to "Max exposed part temp"
   assert.equal(metricLabel('some_new_metric_id'), 'Some new metric id');
   assert.equal(humanize('SURFACE_TEMPERATURE'), 'Surface temperature');
   assert.ok(!/_/.test(metricLabel('vent_area_needed')));
@@ -108,6 +109,15 @@ test('reply summary: problems are recognised so they do not collapse by themselv
   assert.equal(splitReply('Enclosure designed.').problem, false);
 });
 
+test('reply summary: a failure said after a lead-in leads the headline (Q10: it never hides behind DETAILS)', () => {
+  const r = splitReply('Read gadget-model as an assembly of 29 solids to design around it. ✕ The new body does not contain the device: 24 of 504 sampled points of MAIN_PCB are outside (it reaches 4 mm past -x, 4 mm past +x). Undo, or ask for a body around the whole device.');
+  assert.match(r.summary, /^✕ The new body does not contain the device: 24 of 504 sampled points of MAIN_PCB are outside/);
+  assert.equal(r.problem, true);
+  assert.match(r.rest, /Read gadget-model as an assembly of 29 solids/, 'the lead-in is kept, behind DETAILS');
+  assert.match(r.rest, /it reaches 4 mm past -x/i);
+  assert.equal(splitReply('Wall 1.2 mm. Fine.').summary, 'Wall 1.2 mm.', 'no failure: the first sentence leads as before');
+});
+
 test('placeholder is cut at a word boundary to fit, with an ellipsis', () => {
   const m = (s) => s.length * 8;
   assert.equal(fitText('Describe your enclosure…', 400, m), 'Describe your enclosure…');
@@ -158,4 +168,23 @@ test('checkLabel: the double negative reads as a positive row, red only when som
   const { checkLabel } = await import('./src/labels.js');
   assert.equal(checkLabel('No failing features', true), 'All features built');
   assert.equal(checkLabel('No failing features', false), 'Some features did not build');
+});
+
+// r17 Q3: a capped life row reads "over … (capped)", years and shots alike; an uncapped row is the plain number
+test('fmtRow: a capped row says over and capped, in grouped digits or a short power of ten', async () => {
+  const { fmtRow } = await import('./src/labels.js');
+  assert.equal(fmtRow({ metric: 'life_years_min', value: 1e5, unit: 'years', capped: true }), 'over 100 000 years (capped)');
+  assert.equal(fmtRow({ metric: 'life_shots_min', value: 3.65e9, unit: 'shots', capped: true }), 'over 3.65e9 shots (capped)');
+  assert.equal(fmtRow({ metric: 'life_shots_min', value: 1e12, unit: 'shots', capped: true }), 'over 1e12 shots (capped)');
+  assert.ok(!/capped|over/.test(fmtRow({ metric: 'life_years_min', value: 12.5, unit: 'years' })));
+});
+
+// r17: the New project and Import confirmations said 'Project "board-in-case": 0 steps, 0 bodies, 0 parameters' over a 6-solid assembly
+test('projectSummaryLine: an assembly counts its solids; zero counts are left out; an empty project says so', async () => {
+  const { projectSummaryLine } = await import('./src/labels.js');
+  const asm = { kind: 'assembly', parts: Array.from({ length: 6 }, (_, i) => ({ name: 'P' + i })) };
+  assert.equal(projectSummaryLine({ name: 'board-in-case', features: [], params: [], assets: { a: asm } }, 0), 'Project "board-in-case": 6 solids in 1 assembly');
+  assert.equal(projectSummaryLine({ name: 'p', features: [{}, {}, {}], params: [{}], assets: { a: asm, b: { kind: 'assembly', parts: [{}] }, c: { kind: 'image' } } }, 2), 'Project "p": 7 solids in 2 assemblies, 3 steps, 2 bodies, 1 parameter');
+  assert.equal(projectSummaryLine({ name: 'e', features: [], params: [], assets: {} }, 0), 'Project "e": nothing modelled yet');
+  assert.equal(projectSummaryLine({ name: 'one', features: [{}], params: [], assets: { a: { kind: 'assembly', parts: [{}] } } }, 1), 'Project "one": 1 solid in 1 assembly, 1 step, 1 body');
 });

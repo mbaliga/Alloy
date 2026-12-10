@@ -6,7 +6,8 @@
 //   enclosureScorecard(k, gen, pcb, enc, opts) -> { variant, checks: [{check, pass, detail}], metrics, pass }
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
-import { componentBox, coord, CLEARANCE_CLASS } from '../../templates/pcb-enclosure/generate.js';
+import { componentBox, coord, CLEARANCE_CLASS, insetStations } from '../../templates/pcb-enclosure/generate.js';
+import { inwardDistance } from '../../templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../checks.js';
 import { partExtra, portOverride } from '../part-overrides.js';
 import { edgeConnectors } from '../port-edges.js';
@@ -22,10 +23,23 @@ const overlapVol = (k, a, b) => {
   try { const x = a.intersect(b); return x.solids.length ? k.volume(x) : 0; } catch (_) { return 0; }
 };
 
-/** Min distance between a solid and the outer skin (every face of `outer`), exact (BRepExtrema). */
-export function skinDistance(k, solid, outer) {
+/** The bounding box of every face of a solid, measured once per solid. */
+const faceBoxes = new WeakMap();
+function boxesOf(k, outer) {
+  let l = faceBoxes.get(outer);
+  if (!l) { l = outer.faces.map((f) => ({ f, b: k.bounds(f) })); faceBoxes.set(outer, l); }
+  return l;
+}
+/**
+ * Min distance between a solid and the outer skin (every face of `outer`), exact (BRepExtrema). With the solid's own box (`box` = [x0,x1,y0,y1,z0,z1]) the faces
+ * are taken nearest-box first and the search stops when the next face cannot be nearer than the best found, so only the faces around a part cost an exact distance.
+ */
+export function skinDistance(k, solid, outer, box) {
   let best = Infinity;
-  for (const f of outer.faces) { const d = k.distance(solid, f); if (d < best) best = d; }
+  if (!box) { for (const f of outer.faces) { const d = k.distance(solid, f); if (d < best) best = d; } return best; }
+  const lb = (b) => Math.hypot(...[0, 1, 2].map((q) => Math.max(0, b.min[q] - box[2 * q + 1], box[2 * q] - b.max[q])));
+  const order = boxesOf(k, outer).map((e) => ({ e, d: lb(e.b) })).sort((x, y) => x.d - y.d);
+  for (const { e, d } of order) { if (d >= best) break; const dd = k.distance(solid, e.f); if (dd < best) best = dd; }
   return best;
 }
 
@@ -61,6 +75,25 @@ export function overhang(k, shape, up = [-1, 0, 0], { angle = 45, tol = 0.02, an
 }
 
 function boxOf(c) { return componentBox(c); }
+
+/** The inner surface of the shell at x: the linear blend of the two stations either side (a ruled loft), as { hw, yB, yT, rb, rt, zc }; null where x is outside or a station is a trapezoid. */
+function voidSection(vst, x) {
+  if (x < vst[0].x - 1e-9 || x > vst[vst.length - 1].x + 1e-9) return null;
+  let i = 0; while (i < vst.length - 2 && x > vst[i + 1].x) i++;
+  const a = vst[i], b = vst[i + 1];
+  if (Math.abs(a.hb - a.ht) > 1e-6 || Math.abs(b.hb - b.ht) > 1e-6) return null;
+  const t = b.x === a.x ? 0 : Math.max(0, Math.min(1, (x - a.x) / (b.x - a.x))), L = (u, v) => u + (v - u) * t;
+  return { hw: L(a.hb, b.hb), yB: L(a.yb, b.yb), yT: L(a.yt, b.yt), rb: L(a.rb, b.rb), rt: L(a.rt, b.rt), zc: L(a.zc || 0, b.zc || 0) };
+}
+/** True when a box lies inside the inner surface by at least `margin` at every station it spans (each ruled segment is convex, so its two ends decide). */
+export function boxInVoid(vst, b, margin = 0.05) {
+  const xs = [b[0], b[1], ...vst.map((s) => s.x).filter((x) => x > b[0] && x < b[1])];
+  for (const x of xs) {
+    const s = voidSection(vst, x); if (!s) return false;
+    for (const y of [b[2], b[3]]) for (const z of [b[4], b[5]]) if (inwardDistance(z - s.zc, y, s) < margin) return false;
+  }
+  return true;
+}
 function beamShape(k, comp, ref, emitter) {
   const cy = comp.cyl; if (!cy) return null;
   const ax = cy.axis || 'x', dir = emitter.direction || [-1, 0, 0];
@@ -82,41 +115,48 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const { shell, cap, outer, keepouts } = gen;
   const ref = { xFront: gen.xFront, xRear: gen.xRear };
   const R = { variant: opts.variant || enc.style, checks: [], metrics: {} };
+  Object.defineProperty(R, 'timings', { value: {}, enumerable: false }); // milliseconds per stage: for the person measuring a slow design, not part of the scorecard (which stays deterministic)
+  const T0 = Date.now(), lap = (n) => { R.timings[n] = Date.now() - T0; };
   const chk = (name, ok, detail, extra) => R.checks.push({ check: name, pass: !!ok, detail, ...(extra || {}) });
   const yB = enc.yBottom;
   const comps = pcb.components || [];
   const hit = (ko) => overlapVol(k, ko, shell) + overlapVol(k, ko, cap);
 
   for (const c of comps) {
-    const ko = keepouts[c.name];
-    const v = hit(ko);
+    const ko = keepouts[c.name], th = Date.now();
+    const v = hit(ko); R.timings.hit = (R.timings.hit || 0) + Date.now() - th;
     chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`);
-    if (c.exposed || !c.wall) continue; // exposed contacts are flush with the outside by design; no wall rule
+    if (c.exposed || !c.wall || (c.stick && c.opening)) continue; // exposed contacts are flush with the outside by design, and a Sticks-out part protrudes through its opening: no wall rule
     const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
     let part = ko;
     if (y0 < minY) { part = c.kind === 'cylinder' ? ko : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1); }
-    const d = skinDistance(k, part, outer);
+    const ts = Date.now();
+    const d = skinDistance(k, part, outer, part === ko ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
+    R.timings.skin = (R.timings.skin || 0) + Date.now() - ts;
     chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (exact distance to the outer skin)`);
   }
 
-  // every connector at the board's edge has an opening through the wall (the cap for the rear end): a probe the part's own cross-section
-  // (shrunk 0.2 mm so a hole sized part + pad always contains it), run from the part's outer face to well past the skin, must meet no material.
+  lap('parts');
+  // every part that sticks out has an opening that EXITS: a probe the part's own cross-section (shrunk 0.2 mm so a hole sized part + pad always
+  // contains it), run from the part's tip straight out past the far side of all body material (the shell and the cap, however deep the body is
+  // there), must meet no material. A channel that stops short of the outer surface fails and says how far in the part's tip is.
   // A port closed on request (set_port remove) is reported as closed, not as a fault.
   const edges = edgeConnectors(pcb);
   if (edges.length) {
     const shut = [], asked = [];
+    const far = (() => { const bs = [shell, cap].filter(Boolean).map((s) => k.bounds(s)); return bs.length ? { min: [0, 1, 2].map((q) => Math.min(...bs.map((b) => b.min[q])) - 1), max: [0, 1, 2].map((q) => Math.max(...bs.map((b) => b.max[q])) + 1) } : null; })();
     for (const { comp, dir } of edges) {
       if ((portOverride(pcb, comp.name) || {}).remove) { asked.push(comp.name); continue; }
-      const [x0, x1, y0, y1, z0, z1] = comp.box, s = 0.2, L = 12;
-      const probe = dir === '+z' ? k.box(x0 + s, x1 - s, y0 + s, y1 - s, z1, z1 + L) : dir === '-z' ? k.box(x0 + s, x1 - s, y0 + s, y1 - s, z0 - L, z0)
-        : dir === '-x' ? k.box(x0 - L, x0, y0 + s, y1 - s, z0 + s, z1 - s) : k.box(x1, x1 + L, y0 + s, y1 - s, z0 + s, z1 - s);
-      const v = hit(probe);
-      if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of wall in front of it)`);
+      const [x0, x1, y0, y1, z0, z1] = comp.box, s = 0.2, a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+';
+      const tip = comp.box[2 * a + (hi ? 1 : 0)], end = far ? (hi ? Math.max(far.max[a], tip + 12) : Math.min(far.min[a], tip - 12)) : tip + (hi ? 12 : -12);
+      const b = [x0 + s, x1 - s, y0 + s, y1 - s, z0 + s, z1 - s]; b[2 * a] = Math.min(tip, end); b[2 * a + 1] = Math.max(tip, end);
+      const v = hit(k.box(...b));
+      if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`);
     }
     const open = edges.length - shut.length - asked.length;
-    chk('every connector at the board edge has an opening through the wall', shut.length === 0,
+    chk('every part that sticks out has an opening through the wall', shut.length === 0,
       shut.length ? `closed: ${shut.join('; ')}` : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
   }
 
@@ -149,6 +189,38 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, tot <= OVERLAP_TOL, `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
   }
 
+  lap('openings');
+  // every kept part is inside the shell: the exact interference of each wrapped solid (its real B-rep, not its box) with the shell, whose openings are already cut,
+  // and the cap. Parts whose solid could not be matched are tested by their box and said so. A check that ran out of time says how far it got and does not pass the rest.
+  if (opts.kept && opts.kept.length) {
+    const t0 = Date.now(), budget = opts.keptBudgetMs ?? 45000, bad = []; let done = 0, boxed = 0, fast = 0;
+    // A part whose box lies inside the inner surface of the loft at every station it spans, and inside a keep-out cavity (so no cradle sleeve or support
+    // reaches it), cannot meet the wall: that is decided from the station table, no boolean. Every other part gets the exact boolean with the shell and the cap.
+    let vst = null; const cavities = [];
+    try {
+      if (!(pcb.keep || []).length && gen.stations && gen.stations.length > 1) {
+        vst = insetStations(gen.stations, enc.wall, ref);
+        for (const c of comps) { const cc = enc.clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1) + partExtra(pcb, c), b = boxOf(c); cavities.push([b[0] - cc, c.insert === 'rear' ? Infinity : b[1] + cc, b[2] - cc, b[3] + cc, b[4] - cc, b[5] + cc]); }
+        if (!comps.some((c) => c.cradle) && !(pcb.supports || []).length) cavities.length = 0;
+      }
+    } catch (_) { vst = null; }
+    const inCavity = (b) => !cavities.length || cavities.some((q) => b[0] >= q[0] - 1e-6 && b[1] <= q[1] + 1e-6 && b[2] >= q[2] - 1e-6 && b[3] <= q[3] + 1e-6 && b[4] >= q[4] - 1e-6 && b[5] <= q[5] + 1e-6);
+    const noCradle = !comps.some((c) => c.cradle) && !(pcb.supports || []).length;
+    for (const kp of opts.kept) {
+      if (Date.now() - t0 > budget) break;
+      if (vst && !opts.keptExact && !kp.stick && kp.box && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
+      const v = hit(kp.shape); done++; if (kp.byBox) boxed++;
+      if (v > OVERLAP_TOL) { bad.push(`${kp.name} (${r2(v)} mm³ in the wall)`); continue; }
+      if (kp.stick) continue; // a part that sticks out reaches through its opening by design: clear of the material is what it must be
+      // not in the wall is not yet inside: the part must also lie within the closed outer body (a part moved clear of the shell touches no wall)
+      const pv = vol(k, kp.shape), inV = outer ? overlapVol(k, kp.shape, outer) : pv;
+      if (pv - inV > Math.max(OVERLAP_TOL, 1e-3 * pv)) bad.push(`${kp.name} (${r2(pv - inV)} mm³ outside the body)`);
+    }
+    const left = opts.kept.length - done, exact = done - fast;
+    chk('Every kept part is inside', bad.length === 0 && left === 0, bad.length ? `outside or in the wall: ${bad.slice(0, 8).join('; ')}${bad.length > 8 ? `; and ${bad.length - 8} more` : ''}` : left ? `${done} of ${opts.kept.length} kept parts checked before the time limit; the other ${left} were not checked` : `${done} kept parts checked: ${exact} exact (B-rep interference with the shell and cap)${fast ? `, ${fast} by the shell's inner surface (box corners at every station, 0.05 mm margin)` : ''}${boxed ? `; ${boxed} by their box (no solid to match)` : ''}`, { kept: opts.kept.length, checked: done, outside: bad.length, by_surface: fast });
+  }
+
+  lap('kept');
   // build volume: assembled envelope, oriented so the print-up direction is the bed's z
   const bb = (s) => k.bounds(s);
   const b0 = bb(shell), b1 = cap ? bb(cap) : b0;
@@ -162,6 +234,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const bedLabel = bed[0] === bed[1] && bed[1] === bed[2] ? `${bed[0]}³` : bed.join('×');
   chk(`fits ${opts.bedName || enc.bedName || 'A1 mini'} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
 
+  lap('volume');
   // metrics
   const oh = overhang(k, shell, up);
   const vs = vol(k, shell), vc = vol(k, cap), vt = vs + vc;
@@ -188,6 +261,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       R.metrics.min_wall_sampled_mm = Number.isFinite(w.min) ? r2(w.min) : null;
     } catch (_) { R.metrics.min_wall_sampled_mm = null; }
   }
+  lap('metrics');
   R.pass = R.checks.every((c) => c.pass);
   return R;
 }

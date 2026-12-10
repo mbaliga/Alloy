@@ -44,7 +44,8 @@ button:disabled{opacity:.45;cursor:default}
 .menu{position:relative}
 #kstate{flex:none;font-family:var(--mono);font-size:10px;color:var(--faint);letter-spacing:.06em;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.kbusy #kstate{color:var(--acc)}
-.crow{flex-wrap:wrap;gap:2px 8px}.crow .nm{flex:1}.keepsliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px 10px;margin:6px 0}.keepsl{display:flex;flex-direction:column;gap:0}.keepsl .lb{font-family:var(--mono);font-size:10px;text-transform:uppercase;color:var(--faint)}.keepsl input[type=range]{min-height:44px;width:100%}.keeppresets .chip{min-height:44px}
+.frow{flex-wrap:wrap;gap:2px 8px}.frow .nm{flex:1 1 auto;min-width:min(60%,12em)}.frow .tag{order:3;flex:1 1 100%;margin-left:24px;white-space:normal;overflow-wrap:anywhere;text-transform:none;letter-spacing:.02em}
+.crow{flex-wrap:wrap;gap:2px 8px}.crow .nm{flex:1}.keepsliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px 10px;margin:6px 0}.keepsl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 6px}.keepsl .lb{grid-column:1/-1}.keepsl input[type=number]{width:64px;min-height:30px;box-sizing:border-box;font-variant-numeric:tabular-nums}@media(pointer:coarse){.keepsl input[type=number]{min-height:44px}}.keepsl .lb{font-family:var(--mono);font-size:10px;text-transform:uppercase;color:var(--faint)}.keepsl input[type=range]{min-height:44px;width:100%}.keeppresets .chip{min-height:44px}
 .crow .run-it{min-height:44px;margin-left:24px}.crow .tag{flex-basis:100%;max-width:none;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;margin-left:24px;text-transform:none;letter-spacing:.02em;white-space:normal}
 .okv{color:#8ff0c4}
 
@@ -155,7 +156,9 @@ select option{color:#111}
 #pickbar button{color:var(--acc)}.dim{color:var(--dim)}
 
 #selbar{display:flex;align-items:center;gap:2px;padding:4px 6px 4px 14px;border-radius:999px;align-self:center;max-width:100%;overflow-x:auto;scrollbar-width:none}
-#gzhint{position:absolute;z-index:12;left:50%;top:25vh;transform:translate(-50%,calc(-100% - 4px));width:max-content;display:flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;max-width:calc(100vw - 112px);box-sizing:border-box;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim)}#gzhint[hidden],body[data-page=analysis] #gzhint,body[data-page=loops] #gzhint{display:none}#gzhint .chip{min-height:28px}@media(max-width:899px),(pointer:coarse){#gzhint .chip{min-height:44px}}
+#gzhint{position:absolute;z-index:12;left:50%;top:25vh;transform:translate(-50%,calc(-100% - 4px));width:max-content;display:flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;max-width:calc(100vw - 112px);box-sizing:border-box;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim)}#gzhint[hidden],body[data-page=analysis] #gzhint,body[data-page=reports] #gzhint,body[data-page=loops] #gzhint{display:none}#gzhint .chip{min-height:28px}@media(max-width:899px),(pointer:coarse){#gzhint .chip{min-height:44px}}
+body:has(#hsec.open) #gzhint,body:has(>.pop:not([hidden])) #gzhint,body:has(>#ctxmenu:not([hidden])) #gzhint{display:none} /* a menu is open: the gizmo note never draws over it */
+@media(max-width:899px){body:has(#left.sec.show) #gzhint,body:has(#inspsec.sec.show) #gzhint{top:calc(var(--hdr-b,64px) + 6px);transform:translate(-50%,0)}} /* a phone sheet is open: the one-line gizmo note sits just under the header, above the sheet and its tabs, still tappable */
 #selbar[hidden]{display:none}#selbar::-webkit-scrollbar{display:none}
 #selbar .slabel{flex-shrink:0;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);white-space:nowrap;margin-right:8px;max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .sb{flex-shrink:0;font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em;font-size:10px;color:var(--dim);padding:9px 7px;border-radius:999px;white-space:nowrap;min-height:34px}
@@ -242,6 +245,7 @@ body.kbusy #kstate{color:var(--acc)}
 .pop button.mi{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink);min-height:36px;font-size:13px;width:100%}
 .pop button.mi:hover{background:var(--glass2);color:var(--acc)}
 .pop button.mi[hidden]{display:none}
+@media(pointer:coarse){.pop button.mi,#offpop button.mi,#offpop .chip{min-height:44px}} /* touch: every drop-down item (Templates, Export, Offline and the rest) is a 44 px target */
 .pop .mh{font-family:var(--mono);text-transform:uppercase;letter-spacing:.12em;font-size:10px;color:var(--faint);padding:6px 10px 2px}
 .menu{position:relative;display:inline-flex}
 #expm{position:absolute;right:0;top:calc(100% + 8px);bottom:auto;left:auto}
@@ -510,6 +514,7 @@ dialog.sheet::backdrop{background:rgba(5,8,10,.55)}
 dialog{background:rgba(16,22,26,.96);color:var(--ink);border:0;border-radius:24px;padding:22px 22px 18px;width:min(560px,calc(100vw - 20px));max-height:90vh;overflow:auto}
 dialog::backdrop{background:rgba(5,8,10,.55);backdrop-filter:blur(3px)}
 dialog h2{margin:0 0 14px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.16em;font-size:12px;font-weight:600;color:var(--acc)}
+.wlead{margin:0 0 12px;font-size:12.5px;color:var(--dim)}
 .wgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}
 .wgrid label,.sg label{display:flex;flex-direction:column;gap:3px}
 .wgrid span,.sg span.l,.sg label.l{font-family:var(--mono);font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
@@ -733,7 +738,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <span class="gapx"></span>
     <button class="ib" id="hmore" data-ic="ellipsis" data-tip="More actions" aria-haspopup="true" aria-expanded="false"></button>
     <span id="hsec">
-      <button class="ib" id="new" data-ic="file-plus" data-tip="New enclosure…" data-lbl="New"></button>
+      <button class="ib" id="new" data-ic="file-plus" data-tip="New project…" data-lbl="New"></button>
       <span class="menu"><button class="ib" id="tmpl" data-ic="layout-template" data-tip="New from template" data-lbl="Template" aria-haspopup="true"></button><div id="tmplm" class="pop glass" hidden></div></span>
       <span class="gapx"></span>
       <span class="menu"><button class="ib" id="exp" data-ic="upload" data-tip="Export…" data-lbl="Export" aria-haspopup="true"></button><div id="expm" class="pop glass" hidden></div></span>
@@ -746,7 +751,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 
 <!-- layout tabs (bottom left) and status bar (bottom right) share one recessed strip, as in AutoCAD -->
 <div id="botstrip" class="glass">
-<nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-label="Model" aria-selected="true" aria-controls="left"><span class="pt-i" data-ic="cuboid" data-ic-size="18"></span><span class="pt-l">Model</span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-label="Loops" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="repeat" data-ic-size="18"></span><span class="pt-l">Loops</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-label="Analysis" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="flask-conical" data-ic-size="18"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button></nav>
+<nav id="ptabs" class="pgtabs" role="tablist" aria-label="Pages"><button type="button" role="tab" id="pt-design" data-page="design" aria-label="Model" aria-selected="true" aria-controls="left"><span class="pt-i" data-ic="cuboid" data-ic-size="18"></span><span class="pt-l">Model</span></button><button type="button" role="tab" id="pt-loops" data-pane="loop" data-page="loops" title="Loops: model iterates on checks" aria-label="Loops" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="repeat" data-ic-size="18"></span><span class="pt-l">Loops</span></button><button type="button" role="tab" id="t-an" data-pane="analyze" data-page="analysis" title="Analysis: heat, airflow, strength" aria-label="Analysis" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="flask-conical" data-ic-size="18"></span><span class="pt-l">Analysis</span><span class="pt-b" id="pt-badge" hidden></span></button><button type="button" role="tab" id="pt-render" data-pane="render" data-page="render" title="Render: AI visualization" aria-label="Render" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="image" data-ic-size="18"></span><span class="pt-l">Render</span></button><button type="button" role="tab" id="pt-reports" data-pane="reports" data-page="reports" title="Reports: space, clearances, analyses" aria-label="Reports" aria-selected="false" aria-controls="left"><span class="pt-i" data-ic="report" data-ic-size="18"></span><span class="pt-l">Reports</span></button></nav>
 <div id="statusbar" role="toolbar" aria-label="Status bar">
   <button class="sbi" id="sb-more" type="button" data-ic="ellipsis" data-ic-size="18" data-tip="Status bar" aria-haspopup="true" aria-expanded="false" aria-controls="sbitems"></button>
   <button class="sbi" id="layers-btn" type="button" aria-haspopup="dialog" data-ic="layers" data-ic-size="16" data-tip="Overlays" data-key="overlays"><span class="cnt"></span></button>
@@ -790,7 +795,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 <div id="vig"></div>
 <section class="sec glass" id="left">
   <div class="ptabs" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-sec="insp" class="phone-only" data-ic="scan-search" data-ic-size="18" data-tip="Inspect" role="tab"></button><button id="n-more" class="phone-only" data-ic="ellipsis" data-ic-size="18" data-tip="More" aria-haspopup="true"></button><button data-pane="ext" id="t-ext" data-ic="blocks" data-ic-size="18" data-tip="Extensions" role="tab" hidden></button></div>
-  <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div>
+  <div class="pane" id="p-layers"></div><div class="pane" id="p-params"></div><div class="pane" id="p-check"></div><div class="pane" id="p-loop"></div><div class="pane" id="p-ext"></div><div class="pane" id="p-analyze"></div><div class="pane" id="p-reports"></div><div class="pane" id="p-render"></div>
 </section>
 <section class="sec glass" id="inspsec"><div class="ptabs phone-only" role="tablist" aria-label="Panels"><button data-pane="layers" data-ic="layers-2" data-ic-size="18" data-tip="Layers" role="tab"></button><button data-pane="params" data-ic="sliders-horizontal" data-ic-size="18" data-tip="Params" role="tab"></button><button data-pane="check" data-ic="circle-check" data-ic-size="18" data-tip="Check" role="tab"></button><button data-sec="insp" class="on" data-ic="scan-search" data-ic-size="18" data-tip="Inspect" role="tab"></button></div><div class="sbody"><h3>Inspector</h3><div id="insp"></div></div></section>
 
@@ -841,7 +846,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
 </div>
 <div id="moremenu" class="pop glass" hidden><button class="mi" data-sec="ext" id="n-ext" hidden></button><button class="mi" id="n-kernel"></button><button class="mi" id="n-labels"></button><button class="mi" id="n-keys"></button></div>
 
-<dialog id="wizard"><h2>New enclosure</h2><div id="wbody"></div><div class="dact"><button class="btn ghost" id="wclose">Cancel</button><button class="btn" id="wgo">Generate</button></div></dialog>
+<dialog id="wizard"><h2>Blank box and lid</h2><div id="wbody"></div><div class="dact"><button class="btn ghost" id="wclose">Cancel</button><button class="btn" id="wgo">Make box</button></div></dialog>
 
 <dialog id="settings" aria-labelledby="s-title"><h2 id="s-title">Settings</h2>
   <div class="sg">
@@ -856,6 +861,19 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
         <div class="keyacts"><button type="button" class="chip" id="s-test">Test key</button><span id="s-key-st" role="status" aria-live="polite"></span></div>
       </div>
       <div class="chk"><span data-disctoggle id="s-remember" data-lbl="Remember key on this device"></span></div>
+    </div>
+    <div class="chk" id="s-reviewrow"><span data-disctoggle id="s-review" data-lbl="Review new imports with AI" data-on="1"></span><button class="i" id="s-review-tip" title="One call per import, to the provider you chose. It sends a numbers summary and small images, never the file." type="button">i</button></div>
+    <label class="fld"><span class="l">Image model <button class="i" title="Claude models make no images, so a separate image model paints them. Nothing is sent until you press Generate." type="button">i</button></span><select id="s-img-provider" aria-describedby="s-img-note"><option value="none">None (renders only)</option><option value="openai">OpenAI Images</option><option value="gemini">Google Gemini image</option><option value="fal">fal.ai Flux Kontext</option><option value="replicate">Replicate Flux Kontext</option><option value="comfyui">Local ComfyUI</option><option value="alloy">Alloy credits code</option></select></label>
+    <p class="note" id="s-img-note" role="status"></p>
+    <div class="sg" id="s-img-box">
+      <label class="fld"><span class="l">Image base URL <button class="i" title="Blank uses the provider default. ComfyUI example: http://127.0.0.1:8188" type="button">i</button></span><input id="s-img-base" placeholder="default" spellcheck="false"></label>
+      <label class="fld"><span class="l">Image model id <button class="i" title="Blank uses the default shown. For ComfyUI: the checkpoint file name." type="button">i</button></span><input id="s-img-model" spellcheck="false"></label>
+      <label class="fld" id="s-img-cnrow"><span class="l">ControlNet (depth) <button class="i" title="ComfyUI only: the depth ControlNet file name, for Creative." type="button">i</button></span><input id="s-img-cn" spellcheck="false" placeholder="controlnet-depth-sdxl-1.0.safetensors"></label>
+      <div class="fld" id="s-img-keyrow">
+        <label class="l" id="s-img-key-l" for="s-img-key">Image key </label><button class="i" title="Stays in this browser. Sent only to the image model above." type="button">i</button>
+        <div class="keybox"><input id="s-img-key" type="password" autocomplete="off" spellcheck="false" aria-label="Image key"><button type="button" class="chip" id="s-img-eye" aria-pressed="false" aria-label="Show image key" title="Show or hide the key">Show</button></div>
+      </div>
+      <div class="chk"><span data-disctoggle id="s-img-remember" data-lbl="Remember image key on this device"></span></div>
     </div>
     <div class="chk"><span data-disctoggle id="s-labels" data-lbl="Show labels beside icons" data-tip="Show labels beside icons"></span></div>
     <div class="chk"><span data-disctoggle id="s-edge" data-lbl="Vignette edges" data-tip="Fade edges and bar boxes"></span></div>

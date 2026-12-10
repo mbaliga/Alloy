@@ -23,7 +23,7 @@ const state = (page) => page.evaluate(async () => {
   const bodies = (A.S.result?.bodies || []).filter((b) => b.name === 'Shell' || b.name === 'Cap');
   const mn = [0, 1, 2].map((i) => Math.min(...bodies.map((b) => b.bbox.min[i]))), mx = [0, 1, 2].map((i) => Math.max(...bodies.map((b) => b.bbox.max[i])));
   const chk = A.S.result && typeof A.S.result.check === 'function' ? await A.S.result.check({}) : null;
-  return { level: f && f.spec && f.spec.compact ? f.spec.compact.level : null, floor: f && f.spec && f.spec.compact ? f.spec.compact.floor_cm3 : null, env: mx.map((v, i) => v - mn[i]), passed: chk && chk.passed, ctrl: chk && (chk.checks || []).filter((c) => !c.pass).map((c) => c.label), style: f && f.style, wall: f && +f.wall, clearance: f && +f.clearance, reply: document.querySelector('#reply')?.textContent || '', notes: [...document.querySelectorAll('#reply [data-note=compact]')].map((n) => n.innerText), undo: A.S.undo.length };
+  return { level: f && f.spec && f.spec.compact ? f.spec.compact.level : null, floor: f && f.spec && f.spec.compact ? f.spec.compact.floor_cm3 : null, env: mx.map((v, i) => v - mn[i]), passed: chk && chk.passed, ctrl: chk && (chk.checks || []).filter((c) => !c.pass).map((c) => c.label), style: f && f.style, wall: f && +f.wall, clearance: f && +f.clearance, reply: document.querySelector('#reply')?.textContent || '', words: document.querySelector('#reply .txt:not(.note)')?.textContent || '', notes: [...document.querySelectorAll('#reply [data-note=compact]')].map((n) => n.innerText), undo: A.S.undo.length };
 });
 const cm3 = (e) => e[0] * e[1] * e[2] / 1000;
 async function ask(page, text, want) {
@@ -35,7 +35,7 @@ async function ask(page, text, want) {
 async function visit(vp, touch) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!touch, isMobile: !!touch, deviceScaleFactor: touch ? 2 : 1 });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.goto(url + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   const T = `${vp.width}x${vp.height}`;
   // 1. "super compact enclosure"
   await ask(page, 'super compact enclosure', () => document.querySelector('#reply [data-note=compact]') && window.__af.S.result?.bodies?.length >= 2);
@@ -44,7 +44,7 @@ async function visit(vp, touch) {
   assert.ok(cm3(s.env) <= s.floor * 1.05, `${T}: envelope ${s.env.map((v) => v.toFixed(1))} = ${cm3(s.env).toFixed(1)} cm3 vs the floor ${s.floor}`);
   assert.ok(cm3(s.env) < 30, T + ': the old compact preset was 40 cm3, this is ' + cm3(s.env).toFixed(1));
   assert.equal(s.clearance, 0.2, T + ': the 0.2 mm clearance is not raised'); assert.equal(s.wall, 1.2);
-  assert.match(s.reply, /Designed a fitted enclosure: \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm, ports open\./, T + ': the first line is a finished past-tense sentence with the measured size'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
+  assert.match(s.words, /^Wrapped \d+ parts?(, .+ stick(s)? out)?; \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm; say .+ to change\./, T + ': the first line is a finished past-tense sentence: what was wrapped, what sticks out, the measured size (it used to say "Designed a fitted enclosure: ... ports open")'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
   assert.equal(await page.evaluate(() => /…$/.test(document.querySelector('#reply .txt').textContent)), false, T + ': the first line is not cut mid-phrase');
   assert.match(s.notes[0], /^Envelope \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm \(\d+\.\d cm3\)\. Smallest under Forge's rules: about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface
@@ -68,7 +68,7 @@ async function visit(vp, touch) {
   assert.match(await page.textContent('#reply'), /GPIO header[\s\S]*assumed/); await page.click('#reply [data-act=no-header]');
   await page.waitForFunction((u) => window.__af.S.undo.length === u + 1 && window.__af.S.result?.bodies?.length >= 2 && /smaller than before/.test(document.querySelector('#reply')?.textContent || ''), undoN, { timeout: 90000 });
   s = await state(page); assert.equal(s.passed, true, T + ': ' + JSON.stringify(s.ctrl)); assert.equal(s.level, 2); assert.ok(cm3(s.env) < before - 8, `${T}: ${cm3(s.env).toFixed(1)} vs ${before.toFixed(1)} cm3`);
-  assert.match(s.reply, /Designed a fitted enclosure: [\d.]+ x [\d.]+ x [\d.]+ mm/); assert.match(s.reply, /cm3 smaller than before/); assert.equal(await page.isVisible('#reply [data-act=no-header]'), false, T + ': nothing assumed is left to drop');
+  assert.match(s.reply, /Wrapped \d+ parts?.*; [\d.]+ x [\d.]+ x [\d.]+ mm/); assert.match(s.reply, /cm3 smaller than before/); assert.equal(await page.isVisible('#reply [data-act=no-header]'), false, T + ': nothing assumed is left to drop');
   await page.click('#reply button.lnk'); await page.waitForFunction(() => { const A = window.__af, b = (A.S.result?.bodies || []).find((x) => x.name === 'Shell'); return !Object.values(A.S.project.assets).some((a) => a.parts.some((p) => p.deleted)) && b && b.bbox.max[1] - b.bbox.min[1] > 11; }, null, { timeout: 90000 });
   s = await state(page); assert.equal(s.undo, undoN, T + ': one Undo brings the header back'); assert.ok(cm3(s.env) > before - 1);
   // 2d. bare levers and negations through the box

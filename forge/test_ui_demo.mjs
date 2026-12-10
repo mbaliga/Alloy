@@ -38,7 +38,7 @@ async function fresh(viewport, opts = {}) {
     const r = queue.length > 1 ? queue.shift() : queue[0] || { explanation: 'nothing to do', ops: [] };
     route.fulfill({ json: { content: [{ type: 'text', text: JSON.stringify(r) }], usage: { input_tokens: 900, output_tokens: 80 } } });
   });
-  await page.addInitScript(() => localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })));
+  await page.addInitScript(() => { localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: '', model: 'm', key: 'test-key' })); localStorage.setItem('af.reviewAI', '0'); }); // the replies below are queued for the prompts; the import review (one call per import) is driven in test_ui_review.mjs
   await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   return page;
 }
@@ -61,7 +61,7 @@ let st = await page.evaluate(() => { const P = window.__af.S.project, a = Object
 assert.equal(st.features, 0, 'the board starts its own design: the starter box is gone');
 assert.deepEqual(st.tags, ['board', 'component', 'component', 'component']); assert.equal(st.name, 'sensor-board-rev-b');
 assert.match(await page.getAttribute('#ask', 'placeholder'), /Design around this board/);
-assert.match(await page.textContent('#reply'), /Found the board, 3 parts that matter/);
+assert.match(await page.textContent('#reply'), /Read sensor-board-rev-b: 4 solids, board found, 3 parts to wrap\./); // r18 Q7: the headline names the solids and the board
 assert.ok(await page.isVisible('#design-enc'), 'the design controls are on top, not below a long list');
 await shot(page, 'demo-A1-imported');
 await ask(page, 'design a compact enclosure around this board, 1.5 mm space, cell pattern, the board dissipates 3 W', [{ explanation: 'Fitted enclosure, 1.5 mm space, cell pattern.', ops: [{ op: 'design_enclosure', style: 'cell', clearance: 1.5, power_W: 3 }] }]);
@@ -85,7 +85,7 @@ page = await fresh(desk);
 await importAsm(page, 'sensor-in-case.step', stepB);
 st = await page.evaluate(() => Object.values(window.__af.S.project.assets)[0].parts.map((p) => [p.name.slice(0, 9), p.tag]));
 assert.deepEqual(st.map((x) => x[1]), ['board', 'component', 'component', 'component', 'case', 'case'], JSON.stringify(st));
-assert.match(await page.textContent('#reply'), /the case it came in/);
+assert.match(await page.textContent('#reply'), /board found, 3 parts to wrap, old case 2\./); // r18 Q7: the old case is named in the headline
 assert.ok(await page.$('#p-layers .asmrow .sw.t-case'), 'the case is tagged and marked');
 await shot(page, 'demo-B1-imported');
 await ask(page, 'make it a lot more compact with a cell pattern, the board is 4 W', [{ explanation: 'Much tighter.', ops: [{ op: 'design_enclosure', style: 'cell', clearance: 0.6, wall: 1.2, power_W: 4 }] }]);
@@ -122,7 +122,11 @@ await page.close();
 page = await fresh({ width: 390, height: 844 }, { hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 await page.tap('#hmore'); await page.tap('#imp'); await page.tap('#impasm');
 await page.setInputFiles('#file', { name: 'sensor-in-case.step', mimeType: 'application/step', buffer: stepB });
-await page.waitForSelector('#design-enc', { timeout: 30000 });
+await page.waitForSelector('#design-enc', { state: 'attached', timeout: 30000 });
+// on a phone the import leaves the sheet closed (the model fills the view; round 15 Q7/Q10): the reply card's Parts chip opens it
+assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), false, 'the import leaves the sheet closed on a phone');
+await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 }); await page.tap('#reply [data-act="parts"]');
+await page.waitForSelector('#design-enc', { timeout: 5000 });
 await shot(page, 'demo-P1-imported');
 await page.fill('#d-clr', '0.6'); await page.tap('#design-enc');
 await hasShell(page);

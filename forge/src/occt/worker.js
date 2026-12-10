@@ -38,6 +38,7 @@ self.onmessage = async (ev) => {
     }
     if (type === 'check') return self.postMessage({ id, ok: true, result: S.check(payload.build, payload.opts) });
     if (type === 'step') { const u8 = await S.stepBytes(payload.build, payload.names); return self.postMessage({ id, ok: true, result: u8 }, [u8.buffer]); }
+    if (type === 'space') return self.postMessage({ id, ok: true, result: await S.space(payload.build, payload.project, payload.subject) });
     if (type === 'dispose') { S.dispose(payload.build); return self.postMessage({ id, ok: true }); }
     throw new Error('unknown message ' + type);
   } catch (e) {

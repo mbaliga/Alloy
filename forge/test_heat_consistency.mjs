@@ -47,7 +47,9 @@ test('template: Heat and Airflow read the same vent list (0 mm2: the template ha
   assert.equal(val(heat, 'vent_area_installed'), listed); assert.equal(val(air, 'vent_area_listed'), listed); assert.equal(val(heat, 'vent_area_installed'), val(air, 'vent_area_listed'));
   assert.equal(val(heat, 'heat_through_vents'), 0);
   assert.ok(val(air, 'vents') > 0 && val(air, 'vent_area_found') > 0, 'the grid finds openings (ports, holes, seams)');
-  assert.ok(air.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents \(Airflow lists them\)\.$/.test(w)), air.warnings.filter((w) => /Vent/.test(w)).join(' | '));
+  // the designed-vent clause is part of Airflow's one Openings note (Q3: openings are explained once), not a line of its own
+  assert.ok(air.warnings.some((w) => /^Openings: designed vents 0 mm² \(ports, holes and seams are openings, not vents\);/.test(w)), air.warnings.filter((w) => /Vent|Openings/.test(w)).join(' | '));
+  assert.ok(!air.warnings.some((w) => /^Vent area: /.test(w)), 'no second vent line on the Airflow card');
   assert.ok(heat.warnings.some((w) => /^Vent area: 0 mm², the design has no vent features; ports, holes and seams are openings, not vents/.test(w)));
   assert.equal(rowLabel('airflow', 'vents'), 'Openings resolved by the grid (count)');
   for (const [id, r] of [['thermal-estimate', heat], ['thermal-3d', h3], ['airflow', air]]) assert.deepEqual(dupes(id, r), [], `${id} repeats a row label`);
@@ -64,7 +66,7 @@ test('starter enclosure with vent features: Heat and Airflow read the same non-z
   const P = starterEnclosure(), r = await rig(P), run = (k) => r.runner.run(r.box.P, r.box.build, X[k], DIR[X[k]], { timeoutMs: 600000 });
   const heat = await run('heat'), air = await run('air'), listed = ventsFromFeatures(r.box.P, r.box.build).total_mm2;
   assert.ok(listed > 400, 'two rows of slots'); assert.equal(val(heat, 'vent_area_installed'), listed); assert.equal(val(air, 'vent_area_listed'), listed);
-  assert.ok(air.warnings.some((w) => new RegExp(`^Vent area: ${Math.round(listed)} mm² of designed vents\\.$`).test(w)));  // the wall's opening count and area live in the one Openings line, not repeated here
+  assert.ok(air.warnings.some((w) => new RegExp(`^Openings: designed vents ${Math.round(listed)} mm²;`).test(w)));  // the designed vents, the wall's opening count and area live in the one Openings note
 });
 
 test('one vent function: Heat and Airflow bundles share it and give equal numbers; the template cards state the same vent area and one clause', async () => {
@@ -78,8 +80,8 @@ test('one vent function: Heat and Airflow bundles share it and give equal number
   const heat = await run('heat'), air = await run('air'), ve = (box.P.ext || {})['xyz.mdhv.thermal-estimate'];
   const acct = A.ventAccount(ve && ve.vents);
   assert.equal(val(heat, 'vent_area_installed'), acct.designed_mm2); assert.equal(val(air, 'vent_area_listed'), acct.designed_mm2);
-  const base = (r) => r.warnings.find((w) => /^Vent area: /.test(w)).replace(/ \(this grid found.*\)\./, '.').replace(/ \(Airflow lists them\)\./, '.');
-  assert.equal(base(heat), base(air), 'the same one clause on both cards');
+  const designedOf = (r) => { const w = r.warnings.find((x) => /^Vent area: |^Openings: designed vents /.test(x)); return +/(?:Vent area|designed vents):? (\d+) mm²/.exec(w)[1]; };
+  assert.equal(designedOf(heat), designedOf(air), 'the same designed vent area on both cards (Heat: its Vent area line; Airflow: its one Openings note)');
   assert.equal(rowLabel('thermal-estimate', 'vent_area_installed'), rowLabel('airflow', 'vent_area_listed'));
 });
 
@@ -120,18 +122,41 @@ test('risk list: rows that differ only by flag id read differently (joint 1 / jo
   const twin = flagLabels([g('gap:zzz:a', 'B', 'low'), g('gap:zzz:b', 'B', 'low')]); noTwins([...twin.values()], 'true repeats');
 });
 
-test('airflow: one opening account (model lists vs grid resolves), labelled rows, a headline that quotes the grid-resolved figure; no two rows share their visible text', async () => {
+test('airflow: one opening account (model has vs grid resolves), labelled rows, a headline that does not repeat the opening figures; no two rows share their visible text', async () => {
   const { runner, box } = await template(), air = await runner.run(box.P, box.build, X.air, DIR[X.air], { timeoutMs: 600000 });
   noTwins(visibleRows('airflow', air), 'airflow ALL NUMBERS');
   const labels = ['vents', 'vent_area_found', 'vent_count_design', 'vent_area_design', 'vent_area_grid', 'vent_area_listed'].filter((m) => val(air, m) !== null).map((m) => rowLabel('airflow', m)); assert.equal(new Set(labels).size, labels.length);
   const acc = air.warnings.filter((w) => /^Openings: /.test(w)); assert.equal(acc.length, 1, 'said once: ' + air.warnings.join(' | '));
-  assert.match(acc[0], new RegExp(`the grid resolves ${val(air, 'vents')} opening`));
-  if (val(air, 'vent_count_design') != null) assert.match(acc[0], new RegExp(`the model lists ${val(air, 'vent_count_design')} opening.*small ones merge or fall under the`));
+  assert.match(acc[0], new RegExp(`the grid resolves (those cells as )?${val(air, "vents")} opening`));
+  if (val(air, 'vent_count_design') != null) assert.match(acc[0], new RegExp(`the model has ${val(air, 'vent_count_design')} opening`));
   assert.ok(!air.warnings.some((w) => /^Wall openings opened by area|^Vents: \d+ found/.test(w)), 'the older counts are gone');
   const v = verdictFor({ id: 'airflow', result: { ...air, summary: [...air.summary.filter((x) => x.metric !== 'converged' && x.metric !== 'dead_zone_fraction'), { metric: 'converged', value: 1, unit: '' }, { metric: 'max_air_temperature_rise', value: 5, unit: 'K' }] }, setup: {}, limits: {}, settings: { mode: 'natural' } });
-  if (val(air, 'through_flow') != null) assert.match(v.headline, new RegExp(`${val(air, 'vents')} grid-resolved opening`));
+  if (val(air, 'through_flow') != null) { assert.match(v.headline, /moves through the openings/); assert.doesNotMatch(v.headline, /grid-resolved|mm²/, 'the headline does not repeat the opening count or area (Q3: said once)'); }
   const unsettled = verdictFor({ id: 'airflow', result: { summary: [{ metric: 'through_flow', value: 0.5, unit: 'L/s' }, { metric: 'dead_zone_fraction', value: 1, unit: '' }, { metric: 'converged', value: 0, unit: '' }], warnings: [], fields: [], validity: 'estimate' }, setup: {}, limits: {}, settings: {} });
   assert.doesNotMatch(unsettled.text, /still air/, 'no dead-air share on a snapshot'); assert.match(unsettled.text, /^NOT CONVERGED/);
+});
+
+test('Q3 airflow card: the opening count equals the Vent rows (or says which are shown), the grid area is whole cells, outside air is not an opening, and the openings are explained in one note only', async () => {
+  const { runner, box } = await template(), air = await runner.run(box.P, box.build, X.air, DIR[X.air], { timeoutMs: 600000 });
+  const n = val(air, 'vents'), rows = air.summary.filter((x) => /^vent_\d+_in$/.test(x.metric)).length, note = air.warnings.filter((w) => /^Openings: /.test(w));
+  assert.equal(note.length, 1); const o = note[0];
+  if (n <= 8) assert.equal(rows, n, `the count row (${n}) equals the Vent rows listed (${rows})`); else { assert.equal(rows, 8); assert.match(o, new RegExp(`the Vent rows show the 8 largest of ${n}\\)`)); }
+  assert.match(o, new RegExp(`the grid resolves (those cells as )?${n} opening`)); assert.match(o, new RegExp(`${Math.round(val(air, 'vent_area_found'))} mm²`));
+  const h = val(air, 'voxel_size'), cell = h * h;
+  if (val(air, 'vent_area_grid') != null) { // the grid area is a whole number of cells, and the note gives that number of cells
+    const k = val(air, 'vent_area_grid') / cell; assert.ok(Math.abs(k - Math.round(k)) < 1e-6, `grid area ${val(air, 'vent_area_grid')} is ${k} cells of ${h} mm`);
+    assert.match(o, new RegExp(`so ${Math.round(k)} cells? of wall, ${Math.round(val(air, 'vent_area_grid'))} mm², were given to them`));
+    assert.ok(val(air, 'vent_area_found') <= val(air, 'vent_area_grid') + 1e-6, `the template has no other openings: the grid cannot resolve more (${val(air, 'vent_area_found')}) than it was given (${val(air, 'vent_area_grid')})`);
+    const fk = val(air, 'vent_area_found') / cell; assert.ok(Math.abs(fk - Math.round(fk)) < 1e-6);
+  }
+  // the template's top lies just past a grid plane: that layer is outside air; the wall is read one layer in and the note says so (the old reading made it a 1133 mm² "opening" on +z)
+  assert.match(o, /the case only just reaches into the outer grid layer on \+z, so the wall is read one layer in/);
+  assert.ok(val(air, 'vent_area_found') < 4 * val(air, 'vent_area_design'), `no layer of outside air is counted as an opening: ${val(air, 'vent_area_found')} mm² found against ${val(air, 'vent_area_design')} mm² in the model`);
+  for (const w of air.warnings.filter((x) => /^(COARSE RESULT|Resolution|Vent area)/.test(x))) assert.doesNotMatch(w, /openings?\b.*(mm²|opened)|by area|grid resolves/, 'only the Openings note explains the openings: ' + w);
+  assert.ok(!air.warnings.some((w) => /^Vent area: /.test(w)));
+  const v = verdictFor({ id: 'airflow', result: air, setup: {}, limits: {}, settings: { mode: 'natural' } });
+  assert.doesNotMatch(v.text, /grid-resolved|\d+ openings|mm²/, 'the headline does not repeat the opening count or area: ' + v.text);
+  assert.ok(air.summary.every((x) => x.unit !== 'mm2'), 'one area unit (mm²) on the card');
 });
 
 test('airflow: the same input gives the same flags and numbers on two runs (stop by work budget, not the clock); only the timing row may differ', async () => {

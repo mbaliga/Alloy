@@ -67,7 +67,8 @@ async function golden(label, phone) {
   const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${label}-${n}.png`) }); };
   await page.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, features: [], bodies: {} }); A.S.asmPending = true; });
   await page.setInputFiles('#file', { name: 'board-in-case.step', mimeType: 'application/step', buffer: step });
-  await page.waitForSelector('#design-enc', { timeout: 60000 });
+  await page.waitForSelector('#design-enc', { state: 'attached', timeout: 60000 });
+  if (phone) { await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 }); await page.tap('#reply [data-act="parts"]'); await page.waitForSelector('#design-enc', { timeout: 5000 }); } // a phone import leaves the sheet closed; the Parts chip opens it (round 15 Q7/Q10)
   await page.click('#design-enc'); await idle(page);
   const box = await page.evaluate(() => ({ M: Object.values(window.__af.S.project.assets)[0].orient, id: Object.keys(window.__af.S.project.assets)[0] }));
   const o = orientBox({ min: [KEEP_BOX_STEP[0], KEEP_BOX_STEP[2], KEEP_BOX_STEP[4]], max: [KEEP_BOX_STEP[1], KEEP_BOX_STEP[3], KEEP_BOX_STEP[5]] }, box.M);

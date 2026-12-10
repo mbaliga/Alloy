@@ -100,7 +100,15 @@ function buildModel(input, settings, ctx) {
   const boardLoad = boardLoadOf(S);
   const pcbParts = ((S.pcb && S.pcb.components) || []).filter((c) => (c.role || 'component') === 'component' || c.role === 'board');
   const massParts = pcbParts.filter(isLumpedPart);
-  if (pcbParts.length || (cond.heat || []).length) warnings.push(`PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`);
+  // the parts line is said once the loads are applied, so its count is the parts whose mass was actually applied (a part with no face to bear on is named there, not counted)
+  const partsLineAt = pcbParts.length || (cond.heat || []).length ? warnings.push('') - 1 : -1, massSkipped = new Map(); let accelerated = false;
+  const partsLine = () => {
+    const rest = pcbParts.length - massParts.length, restText = rest > 0 ? (boardLoad ? `, the other ${rest} are weighed with the board estimate` : `, the other ${rest} have no mass_g and carry none`) : '';
+    if (!massParts.length || !accelerated) return `PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`;
+    const applied = new Set(lumpedParts.map((p) => p.name)), skipped = [...massSkipped].filter(([n]) => !applied.has(n)), them = skipped.length === 1;
+    return `PCB parts and heat sources are not structural: parts on the board have no stiffness here; ${applied.size} of ${pcbParts.length} carry a mass (mass_g) applied as a lumped mass on the faces each bears on${skipped.length ? `; ${skipped.map(([n, g]) => `"${n}" (${g} g)`).join(' and ')} ${them ? 'has' : 'have'} a mass but no exposed face ahead of ${them ? 'it' : 'them'} in the acceleration direction, so ${them ? 'it is' : 'they are'} not applied` : ''}${restText}.`;
+  };
+  if (partsLineAt >= 0) warnings[partsLineAt] = partsLine();
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
   const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   let budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
@@ -213,10 +221,11 @@ function buildModel(input, settings, ctx) {
   };
   const addLumped = (aVec) => {
     const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); let mTot = 0; if (!(aMag > 0)) return 0;
+    accelerated = true;
     for (const c of massParts) {
       const bg = bearing(c, aVec); if (!bg) return 0;
       const { pick, fb } = bg, mKg = c.mass_g / 1000;
-      if (!pick.length) { warnings.push(`PCB part "${c.name}" (${c.mass_g} g) has no exposed face ahead of it in the acceleration direction; its mass is not applied.`); continue; }
+      if (!pick.length) { massSkipped.set(c.name, c.mass_g); continue; } // named in the parts line, which counts only the masses applied
       const F3 = [aVec[0] * mKg, aVec[1] * mKg, aVec[2] * mKg];
       for (const e of pick) addFaceForce(e, fb, F3[0] / pick.length, F3[1] / pick.length, F3[2] / pick.length);
       mTot += mKg; lumpedParts.push({ name: c.name, mass_g: c.mass_g, faces: pick.length, F: Math.hypot(...F3) });
@@ -277,6 +286,7 @@ function buildModel(input, settings, ctx) {
     for (const e of B) addPre(e, minusF, p.force_N * e3[0] / B.length, p.force_N * e3[1] / B.length, p.force_N * e3[2] / B.length);
     loads.push({ label: `bolt preload ${p.force_N} N (${p.axis})`, kind: 'preload', total_N: [0, 0, 0], faces: A.length + B.length });
   }
+  if (partsLineAt >= 0) warnings[partsLineAt] = partsLine(); // now that the loads are applied
   const Fall = Float64Array.from(F), Ftot = [0, 0, 0]; for (let q = 0; q < nd; q++) Ftot[q % 3] += F[q]; // the whole applied load, also what lands on held dofs
   let Fabs = 0; for (let q = 0; q < nd; q++) Fabs += Math.abs(F[q]);
   for (let q = 0; q < nd; q++) if (held[q]) F[q] = 0; // a load on a held dof goes straight into the support
@@ -509,7 +519,7 @@ const ASSUMPTIONS = [
   'Every solid voxel is one 8-node hexahedron (trilinear displacement plus condensed incompatible modes); enclosed air and outside air carry no load. Voxel stair-steps inflate stress at curved edges and corners and thicken thin walls by up to one voxel (stiffness is overstated there).',
   'Stress is computed at the centre of each element and recovered at the nodes by a local linear least-squares fit over the elements of the same body within 2 voxels (the tensor, then von Mises), which smooths stair-step noise and reads the value at the surface node. A sharp feature smaller than a few voxels is still under-resolved; a peak on a surface node is flagged as an edge artefact likely.',
   'Supports: a fixed mount holds all three displacements at the nodes of the selected faces; a slider mount holds only the displacement normal to the face (symmetry plane or frictionless support). Faces are picked by direction on a body\'s bounding-box face, or inside a box, not in the viewport.',
-  'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. Parts on the board have no mass here.',
+  'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. The parts on the board carry no stiffness; which of them carry a mass is stated with the loads.',
   'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the print axis, default z) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];

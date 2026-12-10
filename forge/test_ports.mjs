@@ -19,7 +19,7 @@ import { syntheticAssemblyStep } from './tools/synth-assembly.mjs';
 let client, occt;
 before(async () => { const oc = await initOC(); R.setOC(oc); client = createLocalClient(createSession(makeOps(R, oc))); occt = await occtimportjs(); });
 const design = (P, o) => applyOps(P, [{ op: 'design_enclosure', asset: 'a1', ...o }], { actor: 'user' });
-const row = (sc) => (sc.checks || []).find((c) => /every connector at the board edge has an opening/.test(c.label));
+const row = (sc) => (sc.checks || []).find((c) => /(every connector at the board edge|every part that sticks out) has an opening/.test(c.label));
 const synth = async () => { const { asset } = readAssembly(occt, await syntheticAssemblyStep(R), 'synthetic'); const P = emptyProject(); P.assets.a1 = asset; return P; };
 
 for (const style of ['monolith', 'bullet', 'cell']) for (const level of [0, 1, 2]) {

@@ -28,9 +28,10 @@ test('Check step: no kept-region row is claimed unless checks.js has one; the he
   assert.doesNotMatch(doc, /heat rows read "not run yet"|Without step 5 the heat rows/);
 });
 
-test('Step 3 waits for "ports open"; step 2 names the Replace project confirmation; no quoted voxel template line', () => {
+test('Step 3 waits for the "Wrapped …" sentence the card shows (not text behind DETAILS); step 2 names the Replace project confirmation; no quoted voxel template line', () => {
   assert.ok(main.includes("confirmLabel: 'Replace project'") && doc.includes('**Replace project**') && /no longer the untouched starter/.test(doc));
-  assert.ok(main.includes(', ports open') && /wait for the "ports open" text/.test(doc));
+  assert.ok(rd('./src/device.js').includes('return `Wrapped ${kept} part') && /wait for the reply to read "Wrapped …" before step 4 \(it shows on the card itself, no need to open DETAILS/.test(doc));
+  assert.doesNotMatch(doc, /wait for the "ports open" text|reads "ports open"/, 'the old cue sat behind DETAILS');
   assert.doesNotMatch(doc, /VOXEL <size> MM|= <n> CELLS/);
 });
 
@@ -118,6 +119,77 @@ test('phrase extraction: quotes and bold, placeholders, ellipses; a changed word
   assert.ok(scriptPhrases(doc).length > 100, 'the script quotes many labels');
 });
 
+/** The lists the script gives in order, parsed from its text. */
+function orderedLists(d) {
+  const step = (n) => d.slice(d.indexOf(`\n${n}. `), d.indexOf(`\n${n + 1}. `)), quoted = (t) => [...t.matchAll(/"([^"\n]+)"/g)].map((m) => m[1]), bold = (t) => [...t.matchAll(/\*\*([^*\n]+)\*\*/g)].map((m) => m[1]);
+  const s7 = step(7), inOrder = s7.slice(s7.indexOf('these rows in order:'), s7.indexOf('With Heat 3D never run')), four = s7.slice(s7.indexOf('there are four heat rows:'), s7.indexOf('from Heat 3D'));
+  const style = bold(step(3).match(/\*\*Style\*\*: ([^(]+)\(/)[1]);
+  const modelFor = step(0).match(/The \*\*Model\*\* field shows only for these: ([^(]+?) \(/)[1].split(/, | and /);
+  const waitCue = step(3).match(/wait for the reply to read "([^"]+)"/)[1];
+  const phone = d.slice(d.indexOf('## Phone variant')), phoneChips = bold(phone.match(/in this order: ((?:\*\*[^*]+\*\*(?:, )?)+)/)[1]);
+  return { rows: quoted(inOrder), fourHeat: quoted(four), style, modelFor, waitCue, phoneChips };
+}
+/** The script's ordered rows against the pane's: per-part rows collapse to one PART token; the heat pair widens to the four rows when Heat ran too. Returns the mismatches (empty when they agree). */
+function rowsAgainst(docRows, appRows) {
+  const lists = orderedLists(doc), part = (t) => /^no interference: |^wall around /.test(t);
+  const collapse = (xs, isPart) => xs.reduce((o, x) => { const t = isPart(x) ? 'PART' : x; if (!(t === 'PART' && o[o.length - 1] === 'PART')) o.push(t); return o; }, []);
+  let want = collapse(docRows, (x) => /<part>/.test(x));
+  const app = collapse(appRows, part);
+  if (app.some((x) => /^Hottest part within limit$/.test(x))) { const i = want.indexOf('Hottest point within limit'); want = [...want.slice(0, i), ...lists.fourHeat, ...want.slice(i + 2)]; }
+  const out = []; for (let i = 0; i < Math.max(want.length, app.length); i++) { const w = want[i], a = app[i]; if (w === undefined || a === undefined || !(w === 'PART' ? a === 'PART' : phraseRegex(w).test(a) && phraseRegex(w).exec(a).index === 0)) out.push(`#${i + 1}: script "${w}" vs app "${a}"`); }
+  return out;
+}
+
+/**
+ * Step 7's per-part rows against the pane: every part has "no interference: <part>"; the script says which parts also have "wall around <part> >= …"
+ * (per part, or only per part that stays inside). `sticks` = the parts that stick out through an opening. Returns the mismatches.
+ */
+function wallRowsAgainst(d, appRows, sticks) {
+  const s7 = d.slice(d.indexOf('\n7. '), d.indexOf('\n8. ')), insideOnly = /per part that stays inside, "wall around <part>/.test(s7), out = [];
+  for (const r of appRows) {
+    const m = /^no interference: (.+)$/.exec(r); if (!m) continue;
+    const has = appRows.some((x) => x.startsWith(`wall around ${m[1]} >= `)), want = !(insideOnly && sticks.includes(m[1]));
+    if (has !== want) out.push(`${m[1]}: the script ${want ? 'lists' : 'leaves out'} its wall row, the app ${has ? 'shows' : 'has none'}`);
+  }
+  return out;
+}
+/** The phone sheet's icon tabs the script names ("icon tabs Layers, Params, Check;"). */
+const sheetTabsOf = (d) => d.match(/bottom sheet with icon tabs ([^;.(]+)[;.]/)[1].trim().split(/, | and /);
+/** The step 3 headline the script quotes, matched against the whole card line (nothing before or after it). */
+const headlineOf = (d) => { const s3 = d.slice(d.indexOf('\n3. '), d.indexOf('\n4. ')); return s3.match(/"(Wrapped N parts[^"]+)"/)[1]; };
+const whole = (phrase, t) => new RegExp('^' + phraseRegex(phrase).source + '\\.?$', 'i').test(t);
+
+test('step 3 and step 7 words: the headline is the one sentence, DETAILS says the recess, the wall rows follow the script', () => {
+  const H = headlineOf(doc);
+  assert.ok(whole(H, 'Wrapped 4 parts, the usb c receptacle sticks out; 45.2 x 13.0 x 31.6 mm against the old case 52.0 x 16.0 x 32.0; say organic or slimmer to change.'));
+  assert.ok(!whole(H, 'Wrapped 4 parts, the usb c receptacle sticks out; 45.2 x 13.0 x 31.6 mm against the old case 52.0 x 16.0 x 32.0; say organic or slimmer to change. Inside the outer face: the usb c receptacle 1.9 mm in (the board reaches as far); the opening stays open.'), 'a second sentence on the card is caught (dry run 0, step 3)');
+  assert.match(doc, /"Inside the outer face: <part> <depth> mm in \(<why>\); the opening stays open\."/, 'the script quotes the DETAILS line');
+  const rows = ['no interference: BOARD', 'wall around BOARD >= 2.0 mm', 'no interference: USB', 'no interference: NUT', 'wall around NUT >= 2.0 mm'];
+  assert.deepEqual(wallRowsAgainst(doc, rows, ['USB']), [], 'a part that sticks out has no wall row, as the script says');
+  assert.notDeepEqual(wallRowsAgainst(doc, rows.filter((r) => r !== 'wall around NUT >= 2.0 mm'), ['USB']), [], 'a missing wall row for a part inside is caught');
+  assert.notDeepEqual(wallRowsAgainst(doc, [...rows, 'wall around USB >= 2.0 mm'], ['USB']), [], 'a wall row for a part that sticks out is caught');
+  assert.ok(whole('<temp> °C, limit 48 °C · estimate'.replace(/^/, '<metric> '), 'Outer surface (touch) 49 °C, limit 48 °C · estimate'));
+  assert.match(doc, /The outer-surface detail reads "<temp> °C, limit 48 °C · estimate"/);
+  assert.deepEqual(sheetTabsOf(doc), ['Layers', 'Params', 'Check']);
+});
+
+test('ordered lists: the parser reads the rows, the heat rows, the Style options, the Model providers, the wait cue and the phone chips from the script', () => {
+  const L = orderedLists(doc);
+  assert.deepEqual(L.style, ['plain', 'tapered', 'cell pattern', 'organic']);
+  assert.ok(L.rows.indexOf('Every kept part is inside') === L.rows.indexOf('rear insertion path clear (...)') + 1 && L.rows.indexOf('fits A1 mini build volume (180³)') === L.rows.indexOf('Every kept part is inside') + 1, 'the kept-part row in its place: ' + L.rows.join(' | '));
+  assert.deepEqual(L.fourHeat, ['Hottest part within limit', 'Outer surface within limit (touch)', 'Hottest point within limit', 'Outer surface within limit (touch)']);
+  assert.deepEqual(L.phoneChips, ['Undo', 'Slimmer', 'Organic', 'Roomier', 'Heat', 'Make smaller', 'Point', 'More analyses']);
+  assert.equal(L.waitCue, 'Wrapped …'); assert.deepEqual(L.modelFor, ['Anthropic key', 'Alloy credits code', 'Local server', 'OpenAI-compatible']);
+  // the matcher: order matters, a missing or extra row is named
+  const good = ['All features built', 'Produces a solid body', 'no interference: A', 'wall around A >= 2.0 mm', 'no interference: B', 'wall around B >= 2.0 mm', 'every part that sticks out has an opening through the wall', 'rear insertion path clear (BOARD)', 'Every kept part is inside', 'fits A1 mini build volume (180³)', 'Hottest point within limit', 'Outer surface within limit (touch)', 'Parts clear of the enclosure (sampled on the real part meshes)', 'Gap from the real parts to the wall (sampled)'];
+  assert.deepEqual(rowsAgainst(L.rows, good), []);
+  assert.notDeepEqual(rowsAgainst(L.rows, good.filter((x) => x !== 'Every kept part is inside')), [], 'a missing row is caught');
+  const swapped = good.slice(); [swapped[8], swapped[9]] = [swapped[9], swapped[8]]; assert.notDeepEqual(rowsAgainst(L.rows, swapped), [], 'a row out of order is caught');
+  // the Style list and the Model providers are the app's (from the sources)
+  const pu = rd('./src/pcb-ui.js'); assert.deepEqual([...pu.match(/id: 'd-style'[\s\S]*?\]\.map/)[0].matchAll(/\['\w+', '([^']+)'\]/g)].map((m) => m[1]), L.style);
+  assert.match(main, /\$\('#s-aibox'\)\.hidden = \['rules', 'claude', 'device'\]\.includes\(prov\)/, 'the Model field (in #s-aibox) hides for No AI, Built-in Claude and This device only');
+});
+
 let chromium = null; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { /* no browser here */ }
 test('every UI phrase the script quotes is in the built app (desktop and phone, driven through the UI)', { skip: !chromium && 'Playwright is not available', timeout: 3600000 }, async () => {
   if (!process.env.LAYERS_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore', cwd: path.dirname(new URL(import.meta.url).pathname) });
@@ -154,11 +226,29 @@ test('every UI phrase the script quotes is in the built app (desktop and phone, 
     for (const r of [desktop, phone]) {
       assert.deepEqual(r.facts.keepBox, [-7, 7, 5.4, 13, -13.5, -7], 'step 4: the clamp-end box');
       assert.equal(r.facts.shellTop0, 8.4); assert.equal(r.facts.shellTop1, 13);
-      assert.equal(r.facts.verdict.verdict, '1 failing'); assert.equal(r.facts.verdict.gap, 0.85);
+      assert.equal(r.facts.verdict.verdict, '1 failing'); assert.equal(r.facts.verdict.gap, 0.32);
       assert.ok(r.facts.voxelNormal < r.facts.voxelCoarse && r.facts.normalMs > r.facts.coarseMs, `step 5: Normal has a smaller voxel and takes longer (${r.facts.voxelNormal} vs ${r.facts.voxelCoarse} mm, ${r.facts.normalMs} vs ${r.facts.coarseMs} ms)`);
       assert.deepEqual(r.trayOrder.map((t) => t.replace(/[A-Z⌘⌫+]+$/, '').replace(/^(Move|Rotate|Duplicate|Copy|Hide|Unlock|Frame|Delete)\b.*/, '$1')), ['Move', 'Rotate', 'Duplicate', 'Copy', 'Hide', 'Unlock', 'Frame', 'Delete', 'Improve this…'], 'the Layers More tray order the script lists');
       assert.deepEqual(r.keptRowButtons, ['Hide (H)', 'Unlock (L)', 'More actions']);
     }
-    for (const t of ['x -7..7, y 5.4..13, z -13.5..-7', 'from 8.4 to 13.0 mm', 'smallest gap 0.85 mm', 'reads "1 failing"']) assert.ok(doc.includes(t), 'the script still says: ' + t);
+    for (const t of ['the USB connector sits 1.9 mm in', 'Space around parts plus Wall, 2.6 mm', 'x -7..7, y 5.4..13, z -13.5..-7', 'from 8.4 to 13.0 mm', 'smallest gap 0.32 mm', 'reads "1 failing"']) assert.ok(doc.includes(t), 'the script still says: ' + t);
+    // ORDERED lists and listed options, checked against what the app showed (a phrase that exists somewhere is not enough: dry runs 0 and 1)
+    for (const r of [desktop, phone]) {
+      const lists = orderedLists(doc), T = r === desktop ? 'desktop' : 'phone';
+      assert.deepEqual(r.facts.styleOptions, lists.style, `${T}: step 3 names exactly the Style options, in order`);
+      assert.deepEqual(Object.entries(r.facts.modelField).filter(([, on]) => on).map(([o]) => lists.modelFor.find((n) => o.startsWith(n)) || o), lists.modelFor, `${T}: step 0 lists exactly the providers that show the Model field`);
+      assert.ok(phraseRegex(lists.waitCue).test(r.facts.designedReply) && phraseRegex(lists.waitCue).exec(r.facts.designedReply).index === 0, `${T}: step 3's wait cue "${lists.waitCue}" is what the card shows: "${r.facts.designedReply}"`);
+      assert.deepEqual(rowsAgainst(lists.rows, r.facts.checkRows), [], `${T}: step 7's rows, in order, are the pane's rows: ${r.facts.checkRows.join(' | ')}`);
+      assert.deepEqual(wallRowsAgainst(doc, r.facts.checkRows, r.facts.sticksOut), [], `${T}: step 7's wall rows per part: ${r.facts.checkRows.join(' | ')}`);
+      assert.ok(whole(headlineOf(doc), r.facts.designedReply), `${T}: step 3's card line is the one sentence the script quotes, nothing more: "${r.facts.designedReply}"`);
+      assert.ok(r.facts.designedDetails.some((t) => whole('Inside the outer face: <part> <depth> mm in (<why>); the opening stays open.', t)), `${T}: DETAILS says the recess: ${JSON.stringify(r.facts.designedDetails)}`);
+      assert.deepEqual(r.facts.recess.map((x) => [x.tip, x.gap]), [[1.9, 2.6]], `${T}: the USB connector sits 1.9 mm in, the board edge 2.6 mm short of the rear face (as the script says)`);
+      const outer = r.facts.checkDetails.filter(([n]) => n === 'Outer surface within limit (touch)');
+      assert.ok(outer.length && outer.every(([, t]) => whole('<metric> <temp> °C, limit 48 °C · estimate', t.trim())), `${T}: the outer-surface detail reads as the script says: ${JSON.stringify(outer)}`);
+    }
+    assert.deepEqual(phone.facts.replyChips, orderedLists(doc).phoneChips, 'the phone variant lists the reply chips after a design, in order');
+    assert.deepEqual(phone.facts.sheetTabs, sheetTabsOf(doc), 'the phone variant names exactly the sheet\'s icon tabs (dry run 1: it named an Inspect tab that never shows)');
+    const three = ['Slimmer', 'Organic', 'Roomier'], ph = orderedLists(doc).phoneChips;
+    assert.deepEqual(desktop.facts.replyChips, [...ph.filter((c) => !three.includes(c)), ...three], 'desktop: the three levers come after More analyses, as the script says');
   } finally { await browser.close(); srv.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} }
 });

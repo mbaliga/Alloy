@@ -13,6 +13,7 @@
 // min_wall is an ESTIMATE: rays are cast inward from sampled surface points and the nearest exit is measured, so it
 // finds thin walls and thin bosses but can miss a feature smaller than the sampling density. It is deterministic.
 
+import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 
 export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
@@ -147,7 +148,7 @@ export function runChecks(project, result, opts = {}) {
   const pv = project.settings?.printVolume || [180, 180, 180];
   const off = bodies.filter((b) => !fitsPrintVolume(b.bbox, pv)).map((b) => ({ body: b.name, size_mm: b.bbox.max.map((v, i) => r2(v - b.bbox.min[i])), min: b.bbox.min.map(r2), max: b.bbox.max.map(r2) }));
   add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0,
-    detail: off.length ? off.map((x) => `${x.body} ${x.size_mm.join('×')} mm at ${x.min.join(',')}..${x.max.join(',')} is outside`).join('; ') : 'every body fits', items: off });
+    detail: off.length ? off.map((x) => bedDetail(x.body, { min: x.min, max: x.max }, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState({ min: x.min, max: x.max }, pv) })) }); // "too big" only when it is (src/bed.js)
 
   for (const c of organicRows(project, result, o)) if (!skip.has(c.id)) checks.push(c); // ORGANIC: advisory estimates, never gate the verdict
 

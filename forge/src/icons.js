@@ -98,7 +98,9 @@ export const ICONS = {
   "grid": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16\"/></g>",
   "home": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 11.5l9-8 9 8M5.5 10v10h4.5v-6h4v6h4.5V10\"/></g>",
   "volume": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 9.5v5h4l5 4V5.5l-5 4z\"/><path d=\"M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11\"/></g>",
+  "image": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"M21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/></g>",
   "volume-off": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 9.5v5h4l5 4V5.5l-5 4z\"/><path d=\"M17 9.5l4 5M21 9.5l-4 5\"/></g>",
+  "report": "<g stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 3h9l4 4v14H6z\"/><path d=\"M15 3v4h4\"/><path d=\"M9.5 17.5v-3M12.5 17.5v-6M15.5 17.5v-4\"/></g>",
 };
 
 export function iconSvg(name, size = 18) {

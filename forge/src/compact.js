@@ -58,6 +58,20 @@ export function compactMeta(pcb, { level, wall, clearance, style, screws = false
   };
 }
 
+/** A part name as words: "M3_LONG_BOLT" -> "M3 long bolt" (a size like M3 or 0805 keeps its case). */
+const words = (n) => String(n).replace(/_+/g, ' ').trim().split(/\s+/).map((w) => (/^[a-z]?\d/i.test(w) ? w.toUpperCase() : w.toLowerCase())).join(' ');
+/**
+ * What the width measures: the part at each side ("the M3 long bolt and nut" when both sides are one bolt and its nut, "the board" when one part
+ * spans it). Older documents without the two sides name the part farthest from the middle, as before.
+ */
+function widthBy(L, name) {
+  if (!L.side0 || !L.side1) return name(L.width);
+  let a = words(name(L.side0)), b = words(name(L.side1)); if (b.split(' ').length > a.split(' ').length) [a, b] = [b, a]; // the longer name leads: "the M3 long bolt and nut"
+  const art = (t) => (/^(part \d|\d)/i.test(t) ? t : 'the ' + t);
+  if (a === b) return art(a);
+  const x = a.split(' '), y = b.split(' '); let k = 0; while (k < x.length - 1 && k < y.length - 1 && x[k] === y[k]) k++;
+  return k ? `${art(a)} and ${y.slice(k).join(' ')}` : `${art(a)} and ${art(b)}`;
+}
 /** What limits a level: the parts that set each size, the wall floor, the clearance, the cap. */
 export function limitsText(meta, pcb) {
   const L = meta.limits || limitingParts(pcb), bits = [];
@@ -66,7 +80,7 @@ export function limitsText(meta, pcb) {
   const len = L.front && L.rear ? r1(L.rear.v - L.front.v) : null;
   const wid = L.width ? r1(2 * L.width.v) : null;
   const ends = L.front && L.rear && name(L.front) !== name(L.rear) ? `${name(L.front)} to ${name(L.rear)}` : name(L.front);
-  bits.push(`Length: parts (${ends}, ${len} mm) plus ${r1(meta.wall + meta.clearance)} mm wall and clearance per end. Width is ${name(L.width)} (${wid} mm) plus walls. Height is ${name(L.tall)}, the tallest part (${h} mm), plus walls.`);
+  bits.push(`Length: parts (${ends}, ${len} mm) plus ${r1(meta.wall + meta.clearance)} mm wall and clearance per end. Width is ${widthBy(L, name)} (${wid} mm) plus walls. Height is ${name(L.tall)}, the tallest part (${h} mm), plus walls.`);
   if (meta.level > 0) bits.push(`Walls are ${meta.wall} mm, the thinnest that prints.${meta.level >= 2 ? ` Next to a part: ${meta.minWall} mm, near the exact check's ${CHECK_WALL} mm limit.` : ''} Clearance is ${meta.clearance} mm.`);
   else bits.push(`Walls are ${meta.wall} mm with ${meta.clearance} mm clearance. Cradle rails and an air gap add room.`);
   if (meta.level > 0 && !meta.screws) bits.push(`No room for screw bosses, so the cap is a push fit. Say "with screws" to restore them (about ${meta.screw_cost_mm} mm taller).`);
