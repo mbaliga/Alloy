@@ -81,4 +81,12 @@ The snapshot's last commit says it fixes four of these. The owner's acceptance r
 `git grep -n -iE "new_circuit|alenge|thermalpin|prt0001" -- .` finds nothing (also checked over this branch's new commits). No `dist/` or `node_modules/`. `forge/src/loop/` identical to main.
 
 ## Final gates
-(filled in below from the last run)
+Run on the final code (after merging main's CX-2 and CX-3 and the review fixes), each unpiped with its exit code:
+- Full `npm test`, run segment by segment so one failure cannot hide the rest (52 segments): 51 exit 0, including every `test_ui_*` browser test; 1 exit 1: `tools/benchmark/benchmark.test.mjs` test "every synthetic board passes on the real kernel at the default size" (904 pass, 1 fail), the benchmark regression above. Nothing else fails.
+- `npm run test:analysis`: exit 0.
+- `npm run benchmark`: exit 1, rules reader 6/9 (S01, S04, S07), see above.
+- `node tools/demo-drive.mjs desktop` and `phone`: both exit 0, findings none, no page errors.
+- `test_ui_fatigue` five runs in a row: all exit 0.
+- Hygiene grep for client names: empty. `forge/src/loop/` and `docs/FORGE_ROADMAP.md` identical to main.
+
+Not run here: `@codex review` (requested on the PR), and the owner's own acceptance pass of the open items above.
