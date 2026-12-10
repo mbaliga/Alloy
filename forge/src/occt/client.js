@@ -60,6 +60,8 @@ export function createOcctClient({ workerUrl = 'occt-worker.js', onState = () =>
     },
     check: (build, opts) => call('check', { build, opts }),
     step: (build, names) => call('step', { build, names }),
+    /** The exact half of the space report: build id (or null), the project, the subject (src/occt/session.js space). Loads the kernel when needed. */
+    async space(build, project, subject) { await api.ready(); return call('space', { build, project, subject }); },
     dispose: (build) => call('dispose', { build }),
     terminate() { if (worker) worker.terminate(); worker = null; ready = null; set('idle'); },
   };
@@ -78,6 +80,7 @@ export function createLocalClient(session, { onState = () => {} } = {}) {
     },
     check: async (build, opts) => session.check(build, opts),
     step: (build, names) => session.stepBytes(build, names),
+    space: async (build, project, subject) => session.space(build, project, subject),
     dispose: async (build) => session.dispose(build),
   };
   return api;

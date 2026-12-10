@@ -61,6 +61,13 @@ async function flow(page, { phone }) {
   assert.ok(ranked.length > 0 && gaps.length > 0, 'ranked flags and data gaps'); assert.deepEqual(ranked.map((r) => r.sev), ranked.map((r) => r.sev).slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)), 'ranked by severity');
   assert.deepEqual(rows.map((r) => r.group).filter((g) => g !== 'resolved'), [...ranked.map(() => 'ranked'), ...gaps.map(() => 'data_gap')], 'data gaps are grouped after the ranked flags'); assert.match(await page.textContent('#reg-gaps'), /Data gaps \(\d+\)/);
   for (const el of await page.$$('#risk-register .regflag .ico')) assert.ok((await el.textContent()).trim().length >= 1, 'each register row has a shape as well as a word');
+  { // r17 Q3: no two register rows read the same, and the header counts equal the rows it lists (data gaps included), the same tally as the card's RISK header
+    const nm = await page.$$eval('#risk-register .regflag:not(.resolved)', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
+    assert.equal(new Set(nm).size, nm.length, 'every register row reads differently: ' + nm.join(' | '));
+    const want = order.map((s) => `${rows.filter((r) => r.group !== 'resolved' && r.sev === s).length} ${s}`), head = await page.textContent('#reg-counts');
+    for (const w of want) assert.ok(head.includes(w), `the register header counts what it lists (${w}): ${head}`);
+    assert.match(head, new RegExp(`${gaps.length} of them data gaps?`));
+  }
   let proj = await page.evaluate(() => window.__af.S.project.risk); assert.equal(proj.revisions.length, 1, 'both runs belong to one revision'); assert.equal(proj.revisions[0].analyses.length, 2);
   assert.ok(rows.every((r) => r.status === 'new'), 'the first run: every flag is new: ' + JSON.stringify([...new Set(rows.map((r) => r.status))]));
   assert.ok(rows.some((r) => r.id === 'duty:missing' && r.group === 'data_gap'), 'no duty profile is a data gap, never a default');

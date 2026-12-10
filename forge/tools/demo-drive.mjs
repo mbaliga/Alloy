@@ -90,7 +90,7 @@ export async function driveScript(opts) {
   await page.addInitScript(() => {
     window.__replies = []; const rseen = new Set(); // every text the reply card held (it is replaced within seconds, so a snapshot can miss it)
     window.__banner = []; const seen = new Set();
-    const rec = () => { const rp = document.querySelector('#reply'); if (rp && !rp.hidden) { const x = (rp.querySelector('.txt') || rp).textContent.replace(/\s+/g, ' ').trim(); if (x && !rseen.has(x)) { rseen.add(x); window.__replies.push(x); } } const t = document.querySelector('#offtoast'); if (t && !t.hidden) { const s = t.textContent.replace(/\s+/g, ' ').trim(); if (!seen.has(s)) { seen.add(s); window.__banner.push(s); } } };
+    const rec = () => { const rp = document.querySelector('#reply'); if (rp && !rp.hidden) { const x = (rp.querySelector('.txt') || rp).textContent.replace(/\s+/g, ' ').trim(); if (x && !rseen.has(x)) { rseen.add(x); window.__replies.push(x); } } const t = document.querySelector('#offtoast'); if (t && !t.hidden) { const s = t.textContent.replace(/\s+/g, ' ').trim(); if (!seen.has(s)) { seen.add(s); window.__banner.push(s); window.__bannerT = Date.now(); } } if (t && t.hidden && window.__bannerT && !window.__bannerGone) window.__bannerGone = Date.now(); };
     new MutationObserver(rec).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   const goHome = async () => { await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 90000 }); };
@@ -99,10 +99,9 @@ export async function driveScript(opts) {
   await goHome(); await settle(1500);
   await harvest('1 load');
   if (phone && await page.evaluate(() => document.querySelector('#left').classList.contains('show'))) bad('phone: the Layers sheet is open at load (the script says it is closed)');
-  const starter = await page.evaluate(() => document.body.innerText);
-  if (!/Raspberry Pi Zero 2 W/.test(await page.evaluate(() => window.__af.S.project.name || '')) && !/Raspberry Pi Zero 2 W/.test(starter)) { /* the starter's name is checked below against the Layers heading */ }
-  // phone: the sheet is closed at load; one tap on Model shows the starter's Layers
-  if (phone) { await press('#pt-design'); await settle(600); await harvest('1 starter sheet'); if (!/Assembly: Raspberry Pi Zero 2 W/.test(await page.evaluate(() => document.querySelector('#p-layers').textContent))) bad('phone: Model does not show the starter\'s "Assembly: Raspberry Pi Zero 2 W"'); await press('#pt-design'); await settle(400); }
+  // the first screen is the empty start: the grid and one card (Upload a PCB, the Pi Zero example), no model yet
+  if (!(await page.evaluate(() => { const c = document.querySelector('#startcard'); return !!c && !c.hidden && !window.__af.S.project.features.length && !Object.keys(window.__af.S.project.assets).length; }))) bad('a fresh visit does not open on the empty start card');
+  if (!/Upload a PCB first/.test(await page.evaluate(() => document.querySelector('#ask').dataset.full || document.querySelector('#ask').placeholder))) bad('the prompt does not ask for the board first on the empty start');
   // the no-key line (phone: real taps; the first tap folds the hint row away and opens the whole line, the second shortens it)
   const nk = async () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e && e.querySelector('.nk-t'); if (!e || e.hidden || !t) return null; const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, xp: e.classList.contains('xp'), exp: t.getAttribute('aria-expanded'), full: t.scrollWidth <= t.clientWidth + 1 }; });
   const n0 = await nk();
@@ -122,7 +121,13 @@ export async function driveScript(opts) {
       if (!/^No AI key: working offline with simple rules\. Add one in Settings\.$/.test(t)) bad('the No AI key line has no hover text with the whole sentence');
     }
   }
-  // the banner is read over about 12 s of a first visit: every state of it was recorded by the observer above
+  // r18 dry1: unrelated taps (the no-key line above, the model) leave the banner up: it fades by itself about 15 s after its last change, or on OK
+  const bannerUp = () => page.evaluate(() => { const t = document.querySelector('#offtoast'); return !!t && !t.hidden && getComputedStyle(t).display !== 'none'; });
+  if (n0 && await page.evaluate(() => !!window.__bannerT && !window.__bannerGone)) {
+    if (!(await bannerUp())) bad('the offline banner went away after a tap on the No AI key line');
+    if (phone) await page.touchscreen.tap(vp.width * 0.4, vp.height * 0.45); else await page.mouse.click(vp.width * 0.4, vp.height * 0.3);
+    await settle(500); if (!(await bannerUp())) bad('the offline banner went away after a tap on the model');
+  }
   await page.waitForFunction(() => /^Ready offline/.test((window.__banner || []).slice(-1)[0] || '') || (window.__banner || []).length > 3, null, { timeout: 60000 }).catch(() => {});
   await settle(500);
   const banner = await page.evaluate(() => window.__banner);
@@ -131,6 +136,12 @@ export async function driveScript(opts) {
   for (const [k, v] of Object.entries(states)) if (!v) bad(`the offline banner never showed its "${k}" state: ${JSON.stringify(banner.slice(0, 3))}`);
   offerBands.push(states);
   await harvest('1 banner');
+  { // it fades by itself: about 15 s after its last change (the script says so)
+    await page.waitForFunction(() => !!window.__bannerGone, null, { timeout: 40000 }).catch(() => {});
+    const f = await page.evaluate(() => ({ last: window.__bannerT, gone: window.__bannerGone }));
+    facts.bannerFade = f.gone && f.last ? +((f.gone - f.last) / 1000).toFixed(1) : null;
+    if (!(facts.bannerFade >= 12 && facts.bannerFade <= 20)) bad(`the offline banner did not fade by itself about 15 s after its last change (${facts.bannerFade} s)`);
+  }
   await page.evaluate(() => { try { window.__af && 0; } catch (_) {} });
 
   // ── step 0: Settings
@@ -143,7 +154,8 @@ export async function driveScript(opts) {
   facts.afterSettings = await page.evaluate(() => { const v = (e) => !!e && !e.hidden && e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== 'none'; return { nokey: v(document.querySelector('#nokey')), banner: v(document.querySelector('#offtoast')), hint: v(document.querySelector('#reply')) }; });
   await openSettings();
   const providers = await page.evaluate(() => [...document.querySelectorAll('#s-provider option')].map((o) => o.value));
-  for (const v of providers) { await page.selectOption('#s-provider', v); await settle(150); await harvest('0 settings ' + v); }
+  facts.modelField = {}; // step 0: which providers show the Model field (the script lists them)
+  for (const v of providers) { await page.selectOption('#s-provider', v); await settle(150); await harvest('0 settings ' + v); facts.modelField[await page.evaluate((x) => document.querySelector(`#s-provider option[value="${x}"]`).textContent, v)] = await page.isVisible('#s-model'); }
   const builtin = await page.evaluate(() => { const o = [...document.querySelectorAll('#s-provider option')].find((x) => /^Built-in Claude/.test(x.textContent)); return o && o.value; });
   const closeSettings = async () => { await press('#sclose'); await settle(); if (phone) await page.evaluate(() => { const b = document.querySelector('#sb-more'); if (b.getAttribute('aria-expanded') === 'true') b.click(); }); };
   const sendPrompt = async (text) => { await page.locator('#ask').click({ timeout: 15000 }); await page.fill('#ask', text); await press('#send'); await settle(1500); };
@@ -171,6 +183,7 @@ export async function driveScript(opts) {
     // desktop: the opened card lies off the middle of the model (a 5 x 5 grid over the central 25-75 % of the screen never hits it)
     const hits = await page.evaluate(({ W, H }) => { const bad = []; const card = document.querySelector('#reply'); for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const x = W * (0.25 + 0.5 * i / 4), y = H * (0.25 + 0.5 * j / 4); const e = document.elementFromPoint(Math.min(W - 1, x), Math.min(H - 1, y)); if (e && card && card.contains(e)) bad.push([Math.round(x), Math.round(y)]); } return bad; }, { W: vp.width, H: vp.height });
     if (!phone && hits.length) bad(`the opened reply card (DETAILS, step ${stepNo}) lies over the model centre at ${JSON.stringify(hits)}`);
+    if (await page.evaluate(() => { const lg = document.querySelector('#legend'), rp = document.querySelector('#reply'); if (!lg || lg.hidden || getComputedStyle(lg).display === 'none') return false; const p = lg.getBoundingClientRect(), q = rp.getBoundingClientRect(); return p.width > 0 && p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5; })) bad(`the opened reply card (DETAILS, step ${stepNo}) covers the result legend`);
     if (phone) { // a phone has no room for the rule: the card must at least end above the prompt row and stay on screen
       const g = await page.evaluate(() => { const r = document.querySelector('#reply').getBoundingClientRect(), a = document.querySelector('#ask').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, askTop: a.top, h: innerHeight }; });
       if (g.top < 0 || g.bottom > g.askTop + 1) bad(`phone: the opened reply card (step ${stepNo}) is off screen or over the prompt (${JSON.stringify(g)})`);
@@ -181,17 +194,58 @@ export async function driveScript(opts) {
 
   if (!quick) {
   // ── step 2: import the board-plus-case assembly through the header Import menu
+  // the fallback: the Pi Zero 2 W example on the start card (the board alone, its assumed values labelled)
+  await press('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1, null, { timeout: 30000 }); await settle(800); await ready(); await harvest('1 example');
+  if (!(await page.evaluate(() => document.querySelector('#startcard').hidden))) bad('the start card is still there after the example loaded');
+  if (phone) {
+    // "tap Model to see 'Assembly: Raspberry Pi Zero 2 W' and '6 solids'; the line is then a short chip in the hint row: tap it once (the hint row folds away and the line takes its own row), tap again to shorten it"
+    const chip = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e && e.querySelector('.nk-t'), rp = document.querySelector('#reply'); if (!e || e.hidden || !t) return null; const r = t.getBoundingClientRect(); return { inrow: e.classList.contains('inrow') && !!e.closest('#reply') && !rp.hidden && rp.dataset.passive === '1', xp: e.classList.contains('xp'), x: r.left + r.width / 2, y: r.top + r.height / 2, hit: (() => { const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && !!h.closest('#nokey'); })() }; });
+    const c0 = await chip(); // null when step 0's Done already put the line away (the script's order); test_ui_newproject checks a fresh load
+    await press('#pt-design'); await settle(600); await harvest('1 example sheet');
+    const lay = await page.evaluate(() => document.querySelector('#p-layers').textContent);
+    if (!/Assembly: Raspberry Pi Zero 2 W/.test(lay)) bad('phone: Model does not show the example\'s "Assembly: Raspberry Pi Zero 2 W"');
+    if (!/6 solids/i.test(lay)) bad('phone: Model does not show the example\'s "6 solids"');
+    const c1 = c0 && await chip(); if (c0 && (!c1 || !c1.inrow || !c1.hit)) bad('phone: after tapping Model the no-key line is not a short chip in the hint row: ' + JSON.stringify(c1));
+    await press('#pt-design'); await settle(400);
+    const c2 = c0 && await chip(); if (!c0) { /* the line was put away in step 0 */ } else if (!c2 || !c2.inrow || !c2.hit) bad('phone: after closing the sheet the no-key chip is not back in the hint row: ' + JSON.stringify(c2));
+    else {
+      await page.touchscreen.tap(c2.x, c2.y); await settle(500);
+      const c3 = await chip(); if (!c3 || c3.inrow || !c3.xp) bad('phone: a tap on the no-key chip does not fold the hint row and open the line on its own row: ' + JSON.stringify(c3));
+      else { await page.touchscreen.tap(c3.x, c3.y); await settle(400); const c4 = await chip(); if (!c4 || c4.xp) bad('phone: a second tap on the no-key line does not shorten it'); }
+    }
+  }
   await openImport(); await harvest('2 import menu');
   await press('#impclose'); await settle(300);
-  await sendPrompt('make it 3 mm taller'); await ready(); // a real edit: the project is no longer the untouched starter, so the import asks first
+  await sendPrompt('make it 3 mm taller'); await ready(); // a real edit: the project is no longer the untouched example, so the import asks first
   await openImport();
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), press('#impasm')]);
   await fc.setFiles(stepFile);
   await page.waitForSelector('#confirmdlg[open], dialog[open] .btn:has-text("Replace project")', { timeout: 15000 }).catch(() => bad('no "Import PCB assembly" confirmation after an edit'));
   await harvest('2 replace confirm');
   await press('dialog[open] button:has-text("Replace project")').catch(() => {});
-  await page.waitForSelector('#design-enc', { timeout: 90000, state: 'attached' }); await settle(300); await harvest('2 import reply'); await ready(); await settle(800);
-  if (phone) { await page.waitForSelector('#left.show', { timeout: 15000 }).catch(() => bad('the Layers sheet did not open by itself after the PCB import on a phone')); }
+  await page.waitForSelector('#design-enc', { timeout: 90000, state: 'attached' }); await settle(300); await harvest('2 import after confirm'); await ready(); await settle(800);
+  // New project (the header, a "..." row on a phone): the project has content, so it asks; the empty start has the card again; Upload a PCB there needs no question
+  if (phone && !(await page.isVisible('#new'))) { await press('#hmore'); await settle(); }
+  await press('#new'); await page.waitForSelector('dialog[open] .btn:has-text("Replace project")', { timeout: 15000 }).catch(() => bad('no confirmation from New project on a project with content')); await harvest('2 new project confirm');
+  await press('dialog[open] button:has-text("Replace project")').catch(() => {});
+  await page.waitForFunction(() => { const c = document.querySelector('#startcard'); return c && !c.hidden; }, null, { timeout: 15000 }).catch(() => bad('New project did not give the empty start card')); await settle(500); await harvest('2 empty again');
+  { const [fc2] = await Promise.all([page.waitForEvent('filechooser'), press('#sc-upload')]); await fc2.setFiles(stepFile); }
+  await page.waitForSelector('#design-enc', { timeout: 90000, state: 'attached' }); await settle(300);
+  if (await page.evaluate(() => !!document.querySelector('dialog[open]'))) bad('Upload a PCB on the empty start asked for a confirmation');
+  await harvest('2 import reply'); await ready(); await settle(800);
+  { // r18 Q7: the words the card shows (not DETAILS) name the solid count and the board, whole; Design an enclosure is whole and on top at rest
+    await page.waitForSelector('#reply [data-review=rules]', { timeout: 20000 }).catch(() => {}); await settle(1500);
+    const g = await page.evaluate(() => { const b = document.querySelector('#reply'), sp = b.querySelector('.txt:not(.note)>span'), c = b.querySelector('[data-act=design-enclosure]'), cr = c && c.getBoundingClientRect(), at = cr && document.elementFromPoint((cr.left + cr.right) / 2, (cr.top + cr.bottom) / 2);
+      return { text: sp ? sp.textContent : '', whole: !!sp && sp.scrollWidth <= sp.clientWidth + 1 && sp.scrollHeight <= sp.clientHeight + 1, chip: !!c && !c.classList.contains('rc-cut') && cr.left >= 0 && cr.right <= innerWidth && c.contains(at) }; });
+    facts.importHead = g.text;
+    if (!/^Read board-in-case: \d+ solids, board found, \d+ parts? to wrap(, old case \d+)?\.$/.test(g.text) || !g.whole) bad(`step 2: the reply card does not show the solids and the board whole: ${JSON.stringify(g)}`);
+    if (!g.chip) bad(`step 2: Design an enclosure is not whole and on top at rest: ${JSON.stringify(g)}`);
+  }
+  if (phone) { // the sheet stays closed so the model fills the view; the reply's Parts chip opens it (DEMO_SCRIPT phone variant)
+    if (await page.evaluate(() => document.querySelector('#left').classList.contains('show'))) bad('the Layers sheet opened by itself after the PCB import on a phone');
+    await press('#reply [data-act=parts]').catch(() => bad('no Parts chip on the import reply on a phone'));
+    await page.waitForSelector('#left.show', { timeout: 15000 }).catch(() => bad('the Parts chip did not open the Layers sheet on a phone'));
+  }
   await harvest('2 imported');
   const heading = await page.evaluate(() => document.querySelector('#p-layers').textContent || '');
   if (!/Assembly: /.test(heading)) bad('no "Assembly:" heading in Layers after the import');
@@ -205,12 +259,41 @@ export async function driveScript(opts) {
   }
 
   // ── step 3: design the enclosure
-  await press('#design-enc'); await settle(400); await harvest('3 designing');
+  facts.styleOptions = await page.evaluate(() => [...document.querySelectorAll('#d-style option')].map((o) => o.textContent.trim())); // the Style list, in order (the script names each)
+  await press('#design-enc');
+  { // r18 dry1: the "building… N s" badge reads whole at rest while the model builds (a phone: its own slot, never cut behind DETAILS)
+    let b = null; for (let i = 0; i < 80 && !b; i++) { b = await page.evaluate(() => { const e = document.querySelector('#reply .nsb'); if (!e) return null; const r = e.getBoundingClientRect(), at = (x) => { const h = document.elementFromPoint(x, r.top + r.height / 2); return !!h && e.contains(h); }; return { text: e.textContent, whole: r.width > 0 && at(r.left + 2) && at(r.left + r.width / 2) && at(r.right - 2) && e.scrollWidth <= e.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; }); if (!b) await page.waitForTimeout(100); }
+    facts.building = b;
+    if (!b) bad('step 3: no "building" badge on the reply while the model builds');
+    else if (!b.whole || !/^building… \d+ s$/.test(b.text)) bad(`step 3: the "building" badge does not read whole: ${JSON.stringify(b)}`);
+  }
+  await settle(400); await harvest('3 designing');
   if (phone && await page.evaluate(() => document.querySelector('#left').classList.contains('show'))) bad('phone: the sheet did not close when design enclosure was pressed');
-  await page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && !A.S.busy && /ports open/.test((document.querySelector('#reply') || {}).textContent || ''); }, null, { timeout: 300000 });
+  // the wait cue is what the card SHOWS (innerText of its words, DETAILS closed), never text hidden behind DETAILS: the measured sentence that replaces "Designed a fitted enclosure." (on a phone the words lead the one chip row, src/reply-card.js placeTxt)
+  const SHOWN = "(() => { const t = document.querySelector('#reply .txt:not(.note)'); return t && !document.querySelector('#reply').hidden ? t.innerText.replace(/\\s+/g, ' ').trim() : ''; })()";
+  await page.waitForFunction(`(() => { const A = window.__af, t = ${SHOWN}; return !!(A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && !A.S.busy && t && !/^Designed a fitted enclosure\\.$/.test(t) && !/^Building/.test(t)); })()`, null, { timeout: 300000 });
+  facts.designedReply = await page.evaluate(SHOWN);
+  if (await page.evaluate(() => { const b = document.querySelector('#reply .rc-body'); return !!b && !b.hidden; })) bad('step 3: the reply had DETAILS open when its wait cue was read');
+  await page.waitForSelector('#reply [data-act=slimmer]', { timeout: 15000 }).catch(() => {});
   await settle(500); await harvest('3 designed');
+  if (phone) { // the phone reply row: below 75 % + 4 px, every chip (scrolled into view along the row) whole, 44 px, under the finger, never under DETAILS or the x
+    const rr = await page.evaluate(() => { const box = document.querySelector('#reply'), acts = box.querySelector('.rc-acts'), det = box.querySelector('.rc-det'), x = box.querySelector('.rc-x'); if (!acts) return { none: true };
+      const R = (e) => e && e.getBoundingClientRect(), lap = (a, b) => !!b && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5, bad = [];
+      for (const c of acts.querySelectorAll('.lnk, .chip')) { c.scrollIntoView({ inline: 'nearest', block: 'nearest' }); const b = R(c), a = R(acts), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); if (b.left < a.left - 0.5 || b.right > a.right + 0.5 || b.height < 43.5 || !e || !(e === c || c.contains(e)) || lap(b, R(det)) || lap(b, R(x))) bad.push((c.dataset.label || c.textContent).trim()); }
+      acts.scrollLeft = 0; return { top: R(box).top, H: innerHeight, bad }; });
+    if (rr.none) bad('phone: the designed reply has no chip row');
+    else { if (rr.top < rr.H * 0.75 + 4 - 0.5) bad(`phone: the designed reply starts at ${Math.round(rr.top)}, above 75 % + 4 px`); if (rr.bad.length) bad(`phone: reply chips not whole, 44 px and tappable when scrolled to: ${rr.bad.join(', ')}`); }
+  }
+  // the reply's Undo and next steps, in the order a person sees them (left to right along the row, which scrolls sideways)
+  facts.replyChips = await page.evaluate(() => { const row = document.querySelector('#reply .rc-acts'); if (!row) return []; const x0 = row.getBoundingClientRect().left - row.scrollLeft; return [...row.querySelectorAll('button.lnk, button.chip')].filter((b) => b.getClientRects().length && getComputedStyle(b).display !== 'none').map((b) => [b.getBoundingClientRect().left - x0, (b.dataset.label || b.textContent).replace(/ · .*/, '').trim()]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); });
   facts.shellTop0 = await page.evaluate(() => +window.__af.S.result.bodies.find((b) => b.name === 'Shell').bbox.max[1].toFixed(1));
+  // what DETAILS holds after the design (the headline is the one sentence; a tip kept inside the outer face is said here), and the numbers behind it
+  facts.designedDetails = await page.evaluate(() => [...document.querySelectorAll('#reply .rc-body > *')].map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean));
+  facts.recess = await page.evaluate(() => (window.__af.S.project.pcb.components || []).filter((c) => c.tipRecess > 0.5).map((c) => ({ name: c.name, tip: c.tipRecess, gap: c.recessGap ?? null })));
+  facts.sticksOut = await page.evaluate(() => (window.__af.S.project.pcb.components || []).filter((c) => c.stick && c.opening).map((c) => c.name));
+  if (!quick) await openDetails('3');
   if (phone) { await press('#pt-design'); await settle(500); if (!(await page.evaluate(() => document.querySelector('#left').classList.contains('show')))) bad('phone: one tap on Model did not bring the sheet back after the design'); } // the sheet closed itself on design; Model brings it back
+  if (phone) facts.sheetTabs = await page.evaluate(() => [...document.querySelectorAll('#left > .ptabs button')].filter((b) => b.getClientRects().length && getComputedStyle(b).display !== 'none').map((b) => b.dataset.tip || b.getAttribute('aria-label') || b.textContent.trim())); // the sheet's icon tabs, as the phone variant lists them
 
   // ── step 4: keep the clamp
   if (phone && !(await page.evaluate(() => document.querySelector('#left').classList.contains('show')))) await press('#pt-design');
@@ -219,6 +302,19 @@ export async function driveScript(opts) {
   if (!(await page.evaluate((l) => { const r = document.querySelector(`#p-layers .asmrow[data-part="${l}"]`); return r && r.classList.contains('sel'); }, lid))) await press(lidSel);
   await page.waitForSelector('[data-act=keep-region]:not([disabled])', { timeout: 15000 }); await page.locator('[data-act=keep-region]').first().scrollIntoViewIfNeeded();
   await press('[data-act=keep-region]'); await page.waitForSelector('[data-act=keep-end]'); await settle(); await harvest('4 keep panel');
+  { // "six sliders (…) with number boxes": a number box per side (step 0.1, 44 px on a touch screen), not inside a label, so a tap on it never moves the slider
+    const nb = await page.evaluate(() => [...document.querySelectorAll('.keepsl')].map((r) => { const n = r.querySelector('input[type=number]'), g = r.querySelector('input[type=range]'); return n && g ? { step: n.step, h: n.getBoundingClientRect().height, inLabel: !!n.closest('label'), name: g.dataset.keepSlider } : null; }));
+    if (nb.length !== 6 || nb.some((x) => !x)) bad(`step 4 expects six sliders with number boxes, found ${JSON.stringify(nb)}`);
+    else {
+      if (nb.some((x) => x.step !== '0.1')) bad('the keep number boxes do not step by 0.1: ' + JSON.stringify(nb.map((x) => x.step)));
+      if (nb.some((x) => x.inLabel)) bad('a keep number box sits inside a label: a tap on it moves the slider');
+      if (phone && nb.some((x) => x.h < 43.5)) bad('a keep number box is under 44 px on a touch screen: ' + JSON.stringify(nb.map((x) => x.h)));
+      const sl0 = await page.inputValue('[data-keep-slider=x0]'), box0 = await page.evaluate(() => window.__af.S.keepDraft.box[0]);
+      await press('.keepsl [data-keep=x0]'); await settle(200);
+      if (await page.inputValue('[data-keep-slider=x0]') !== sl0 || await page.evaluate(() => window.__af.S.keepDraft.box[0]) !== box0) bad('a tap on the x0 number box moved the slider');
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    }
+  }
   await press('[data-act=keep-end]'); await settle(); await harvest('4 clamp end');
   facts.keepBox = await page.evaluate(() => { const d = window.__af.S.keepDraft; return d && d.box ? d.box.map((v) => +(+v).toFixed(1)) : null; });
   if (phone) { await press('#pt-design'); await settle(500); await harvest('4 model closed'); await press('#pt-design'); await settle(500); }
@@ -241,7 +337,7 @@ export async function driveScript(opts) {
   if ((await keptRows()) < 2) bad('step 4: redo did not bring both rows back');
   // the kept row's own buttons and its More tray, in the order the app lists them
   const rowInfo = await page.evaluate(() => { const r = [...document.querySelectorAll('#p-layers .row')].find((x) => /Kept from CASE_TOP/.test(x.textContent) && x.querySelector('[title="More actions"],[aria-label="More actions"]')); if (!r) return null; const names = [...r.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.title || b.getAttribute('aria-label') || b.textContent.trim()); r.querySelector('[title="More actions"],[aria-label="More actions"]').click(); return names; });
-  if (!rowInfo) bad('no kept row with a More actions button in Layers'); else { await settle(500); trayOrder = await page.evaluate(() => [...document.querySelectorAll('#ctxmenu button')].filter((b) => b.offsetParent).map((b) => b.textContent.trim())); keptRowButtons = rowInfo; await harvest('4 kept row more tray'); await page.keyboard.press('Escape'); await settle(300); }
+  if (!rowInfo) bad('no kept row with a More actions button in Layers'); else { await settle(500); trayOrder = await page.evaluate(() => [...document.querySelectorAll('#ctxmenu button')].filter((b) => b.offsetParent).map((b) => b.textContent.trim())); keptRowButtons = rowInfo; await harvest('4 kept row more tray'); if (await page.evaluate(() => { const e = document.querySelector('#gzhint'); return !!e && !e.hidden && getComputedStyle(e).display !== 'none'; })) bad('step 4: opening the kept row\'s More tray shows the lock pill before Move or Rotate is pressed'); await page.keyboard.press('Escape'); await settle(300); }
 
 
   // the Check pane before any analysis ran: the older verdict and the heat rows that say they are not run yet
@@ -273,13 +369,26 @@ export async function driveScript(opts) {
   if (!heatOpt) bad('no Heat (estimate) entry in the Analysis picker'); else await page.selectOption('#p-analyze select[aria-label=Analysis]', heatOpt);
   await settle(500); if (await page.$('#an-run')) { await press('#an-run'); await page.waitForSelector('#an-result, #an-error', { timeout: 120000 }); await settle(600); }
   await harvest('5 heat estimate result');
+  // ── step 6 hand-off (r18 dry0): back on Model after Heat 3D the prompt takes a click across its width; the section bar is never over it or the dock;
+  // on a desktop the legend never covers the part-size readout
+  const promptFree = async (what) => {
+    const g = await page.evaluate(() => { const ask = document.querySelector('#ask'), a = ask.getBoundingClientRect(), R = (s) => { const e = document.querySelector(s); if (!e || e.hidden || getComputedStyle(e).display === 'none') return null; const r = e.getBoundingClientRect(); return r.width ? r : null; }, lap = (p, q) => !!(p && q && p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5);
+      const hits = a.width ? [0.05, 0.3, 0.5, 0.7, 0.95].map((f) => { const e = document.elementFromPoint(a.left + a.width * f, a.top + a.height / 2); return e === ask ? 'ask' : e ? (e.id || e.className || e.tagName) : 'none'; }) : ['hidden'];
+      return { hits, sec: lap(R('#secctl'), R('#promptbar')) || lap(R('#secctl'), R('#dock')), lgStats: lap(R('#legend'), R('#stats')) }; });
+    if (!g.hits.every((x) => x === 'ask')) bad(`${what}: the prompt is covered (${g.hits.join(', ')})`);
+    if (g.sec) bad(`${what}: the section bar lies over the prompt or the dock row`);
+    if (g.lgStats) bad(`${what}: the result legend covers the part-size readout`);
+  };
   // ── step 7: Model page -> Check -> run checks
-  if (phone) { await press('#pt-design'); await settle(500); if (await page.evaluate(() => document.querySelector('#left').classList.contains('show'))) bad('phone step 7: the first tap on Model already opened the sheet (the script says it only leaves Analysis)'); }
-  await toCheckPane(); await press('[data-pane=check]'); await page.waitForSelector('#run-checks'); await settle(400); await harvest('7 check pane before run'); await press('#run-checks');
+  if (phone) { await press('#pt-design'); await settle(500); if (await page.evaluate(() => document.querySelector('#left').classList.contains('show'))) bad('phone step 7: the first tap on Model already opened the sheet (the script says it only leaves Analysis)'); await promptFree('step 6, phone, Model after Heat 3D'); }
+  await toCheckPane();
+  if (!phone) await promptFree('step 6, desktop, Model after Heat 3D'); await press('[data-pane=check]'); await page.waitForSelector('#run-checks'); await settle(400); await harvest('7 check pane before run'); await press('#run-checks');
   await waitChecks(); await settle(600);
   await harvest('7 check pane');
   facts.verdict = await page.evaluate(() => { const t = document.querySelector('#p-check').textContent; const m = t.match(/\d+ failing|all checks pass|incomplete: \d+ not run yet/); const g = t.match(/smallest ([\d.]+) mm/); return { verdict: m && m[0], gap: g && +g[1] }; });
   const paneLabels = await page.evaluate(() => [...document.querySelectorAll('#p-check .row .nm, #p-check .ckrow .nm, #p-check .nm')].map((e) => e.textContent.trim()).filter(Boolean));
+  facts.checkRows = paneLabels.slice(); // in the order the pane lists them (the script lists them in order)
+  facts.checkDetails = await page.evaluate(() => [...document.querySelectorAll('#p-check .row.crow')].map((r) => [r.querySelector('.nm').textContent.trim(), (r.querySelector('.tag') || {}).textContent || '']));
   // ── step 8: Export -> Report (.html)
   const exportItem = async (lbl) => { if (!(await page.isVisible('#exp'))) { await press('#hmore'); await settle(300); } await press('#exp'); await page.waitForSelector('#expm button'); await harvest('export menu'); const [d] = await Promise.all([page.waitForEvent('download', { timeout: 180000 }), press(`#expm button:has-text("${lbl}")`)]); return { name: d.suggestedFilename(), bytes: fs.readFileSync(await d.path()) }; };
   const rep = await exportItem('Report (.html)'); await settle(600); await harvest('8 report saved');
@@ -327,6 +436,28 @@ export async function driveScript(opts) {
 
   const errorsOut = errors.slice();
   await ctx.close();
+  // ── phone variant side states the main flow does not reach (the script quotes their words): a body under the bed (the readout's Drop to bed),
+  // and an import review in progress ("Reviewing the model…" with Cancel). A fresh context; the model endpoint is answered by a route here and held
+  // open while the words are read, then aborted: nothing leaves the machine
+  if (phone && !quick) {
+    const c2 = await browser.newContext({ viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const p2 = await c2.newPage(); p2.on('pageerror', (e) => errorsOut.push(e.message)); p2.on('dialog', (d) => d.accept());
+    const base = new URL('mock-model-endpoint', url).href; let release = null; const held = new Promise((r) => { release = r; });
+    await p2.route(base + '/**', async (route) => { await held; await route.abort().catch(() => {}); });
+    await p2.addInitScript((b) => { if (!sessionStorage.getItem('seeded')) { localStorage.clear(); localStorage.setItem('af.cfg', JSON.stringify({ provider: 'anthropic', base: b, model: 'mock-model', key: 'test-key' })); sessionStorage.setItem('seeded', '1'); } }, base);
+    await p2.goto(new URL('index.html?start=box', url).href); await p2.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 90000 });
+    const take = async (name) => { const r = await p2.evaluate(HARVEST); for (const x of r.strings) corpus.add(x); byStep[name] = r.strings; steps.push({ name, bad: r.bad }); for (const b of r.bad) bad(`"${b}" shows null/undefined/NaN after ${name}`); };
+    await p2.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); P.features = [{ id: 'b1', type: 'box', name: 'Block', body: 'Block', op: 'add', size: ['20', '20', '10'], radius: '0', edges: 'vertical', anchor: 'center', pos: ['0', '0', '-6'], rot: ['0', '0', '0'] }]; A.commit(P); });
+    await p2.waitForFunction(() => !!document.querySelector('#stats [data-act=drop-to-bed]'), null, { timeout: 30000 }).catch(() => bad('a body under the bed shows no Drop to bed'));
+    await p2.waitForTimeout(300); await take('phone: a body under the bed');
+    await p2.evaluate(() => { window.__af.S.asmPending = true; });
+    await p2.setInputFiles('#file', stepFile);
+    for (let i = 0; i < 30; i++) { if (await p2.evaluate(() => { const b = document.querySelector('dialog.confirm[open] [data-act=confirm]'); if (b) b.click(); return !!b; })) break; await p2.waitForTimeout(100); }
+    await p2.waitForSelector('#review-status', { state: 'visible', timeout: 120000 }).catch(() => bad('the import review never showed its status'));
+    await p2.waitForTimeout(300); await take('phone: import review running');
+    release(); await p2.waitForTimeout(300);
+    await c2.close();
+  }
   return { corpus: [...corpus], facts, byStep, trayOrder, keptRowButtons, steps, findings, errors: errorsOut, banner, offerBands };
 }
 
@@ -337,8 +468,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const browser = await chromium.launch({ args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   try {
     const phone = process.argv[2] === 'phone';
-    const r = await driveScript({ browser, url, phone, stepFile: process.argv[3] || '/tmp/claude-0/oa1w/board-in-case.step', log: console.log });
-    fs.writeFileSync(`/tmp/claude-0/oa1w/corpus-${phone ? 'phone' : 'desktop'}.json`, JSON.stringify(r, null, 1));
+    const stepFile = process.argv[3] || '/tmp/claude-0/oa1w/board-in-case.step'; // a board-in-case.step built by tools/synth-case.mjs; the corpus is written beside it
+    const r = await driveScript({ browser, url, phone, stepFile, log: console.log });
+    fs.writeFileSync(path.join(path.dirname(stepFile), `corpus-${phone ? 'phone' : 'desktop'}.json`), JSON.stringify(r, null, 1));
     console.log('findings:', r.findings.length ? r.findings : 'none'); console.log('errors:', r.errors);
   } finally { await browser.close(); srv.close(); }
 }

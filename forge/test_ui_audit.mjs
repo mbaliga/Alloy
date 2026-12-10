@@ -85,6 +85,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   assert.equal((await feats(page)).find((f) => f.id === shell.id).locked, false);
   await page.click(rowOf('Lid lip') + ' .ra[aria-label^="Hide"]');
   assert.equal((await feats(page)).find((f) => f.name === 'Lid lip').sup, true);
+  await page.waitForSelector(rowOf('Lid lip') + ' .ra.on.hid', { timeout: 10000 }); // the row is drawn again when the build lands (an idle page gets here first)
   assert.equal(await page.$eval(rowOf('Lid lip') + ' .ra.on.hid', (e) => getComputedStyle(e).opacity), '1', 'a hidden row keeps its eye lit'); await page.keyboard.press('Control+z');
 
   // drag to reorder, through the typed op: refused where it would break the build, with a reason
@@ -196,7 +197,8 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   await page.click(rowOf('Lid lip') + ' .nm'); await page.keyboard.press('Delete');
   await page.waitForFunction(() => !window.__af.S.project.features.some((f) => f.name === 'Lid lip')); assert.equal(await page.$('dialog.confirm'), null, 'no dialog once "don\'t ask again" is on'); await page.keyboard.press('Control+z');
   // New always asks, with no "don't ask again"; Cancel keeps the project
-  await page.click('#new'); await page.waitForSelector('#wizard[open]'); await page.click('#wgo'); await page.waitForSelector('dialog.confirm[open]');
+  await page.click('#new'); await page.waitForSelector('dialog.confirm[open]'); assert.match(await page.textContent('dialog.confirm'), /Project "Enclosure"/); assert.equal(await page.$('dialog.confirm .cfask'), null, 'New project never offers "don\'t ask again"'); await page.click('dialog.confirm [data-act=cancel]'); await page.waitForSelector('dialog.confirm', { state: 'detached' }); // the header New is New project: it asks first
+  await page.click('#tmpl'); await page.click('#tmplm [data-tmpl="box"]'); await page.waitForSelector('#wizard[open]'); await page.click('#wgo'); await page.waitForSelector('dialog.confirm[open]'); // the box and lid wizard is in the Template menu now
   assert.match(await page.textContent('dialog.confirm'), /Project "Enclosure"/); assert.equal(await page.$('dialog.confirm .cfask'), null, 'New never offers "don\'t ask again"');
   await page.click('dialog.confirm [data-act=cancel]'); await page.waitForSelector('dialog.confirm', { state: 'detached' }); await page.click('#wclose');
   assert.equal(await page.evaluate(() => window.__af.S.project.name), 'Enclosure');
@@ -229,7 +231,7 @@ const face = (p) => p.evaluate(() => window.__af.S.viewName); // the view name (
   for (const sel of ['header button, header select', '#dock button', '#ptabs button']) for (const b of await inView(sel)) { assert.ok(b.l >= -0.5 && b.r <= W + 0.5, `${sel} ${b.id} inside the screen (${b.l}..${b.r})`); }
   // 44 px touch targets
   for (const sel of ['#undo', '#redo', '#gear', '#hmore', '#fit-btn', '#vk-iso', '#ortho', '#sec-btn', '#edges', '#layers-btn', '#dock-more', '#dock [data-mode]', '#dock [data-gz]:not([data-gz=snap])', '#t-feature', '#t-draw', '#t-modify', '#ptabs button']) for (const b of await inView(sel)) assert.ok(b.w >= 43.5 && b.h >= 43.5, `${sel} is ${b.w}x${b.h}`);
-  const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Model', 'Loops', 'Analysis']);
+  const tabs = await page.$$eval('#ptabs button', (b) => b.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/[✓●]/g, '').trim())); assert.deepEqual(tabs, ['Model', 'Loops', 'Analysis', 'Render', 'Reports']); // five pages on purpose: REPORTS and RENDER were added; final order decided by the orchestrator: Render next to Analysis
   assert.equal((await inView('#ptabs button')).every((b) => !b.clipped), true, 'tab labels are not clipped');
   assert.equal(await page.$eval('#ptabs', (e) => e.scrollWidth <= e.clientWidth + 1), true);
   // the tools button and the prompt are ONE row (tools left), above the tabs (was: the dock above the prompt, two rows)

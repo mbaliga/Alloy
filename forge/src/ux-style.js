@@ -21,6 +21,7 @@ export const UX_CSS = `
 #reply .rc-acts{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;flex:none;padding-bottom:1px}
 #reply .rc-acts::-webkit-scrollbar{display:none}
 #reply .rc-acts>*{flex:none}
+#reply .rc-cut{opacity:0} /* a chip cut by the edge of its scrolling slot is hidden at rest (src/reply-card.js): only whole chips show; a tap there brings it in whole first */
 #reply .rc-acts>.nextstrip{flex:1 1 auto}
 #reply .rc-acts .chips.starter{flex-wrap:wrap;flex:1 1 auto;min-width:0;gap:6px}
 #reply .rc-acts .nextstrip{margin-top:0;flex:1 1 auto;min-width:0;flex-wrap:wrap;row-gap:4px;align-items:center}
@@ -40,7 +41,7 @@ export const UX_CSS = `
 .nsb::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);animation:pulse .9s infinite alternate}
 body.focuspick #reply{display:none}
 /* the prompt dock is invisible on the Analysis and Loops pages; its children must not still catch taps meant for the panel above them */
-body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-events:none}
+body[data-page=analysis] #bottom>*,body[data-page=reports] #bottom>*,body[data-page=loops] #bottom>*{pointer-events:none}
 @media(max-width:899px){
  #reply.rc{max-height:calc(var(--vh) * .22)}
  #bottom:has(#barrow.askopen) #reply .rc-body{display:none}
@@ -63,6 +64,7 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 @media(max-width:899px){
  #legend{bottom:calc(var(--vh) - var(--bot-top) + 8px);left:8px;width:min(250px,calc(100vw - 76px));padding:6px 10px;gap:4px;max-height:calc(var(--vh) * .2);overflow:auto}
  #legend .lg>.tag{display:none}
+ #legend .lg>.lgbrief{display:block;font-size:10.5px;line-height:1.3;margin:2px 0}
  .sec.show .ptabs{margin-right:50px}
  .sec.show .sheet-close{top:14px}
 }
@@ -70,7 +72,7 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 #ask::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pname{font-family:inherit;line-height:1.2;resize:none;overflow:hidden;white-space:nowrap;height:26px;display:block}
 @media(max-width:899px){
- .hgrp.hl #pname{height:44px;min-height:0;white-space:normal;line-height:14px;font-size:12.5px;padding:8px 0;margin:-8px 0;overflow:hidden;word-break:break-word;align-self:center;box-sizing:border-box}
+ .hgrp.hl #pname{height:44px;min-height:0;white-space:normal;line-height:14px;font-size:12.5px;padding:8px 0 7px;margin:-8px 0;overflow:hidden;word-break:break-word;align-self:center;box-sizing:border-box;-webkit-mask:linear-gradient(#000,#000) content-box;mask:linear-gradient(#000,#000) content-box} /* two lines show; a third is masked whole, never half drawn in the padding (round 16 Q9; the mask paints only, the 44 px stays tappable) */
  .hgrp.hl .brand{align-self:end}
  #reply .rc-acts .chip{min-height:38px;padding:0 10px;font-size:10px;letter-spacing:.03em}
  #reply .rc-acts{gap:6px}
@@ -120,6 +122,7 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 #p-layers .row.grp .tag.ref{white-space:normal;max-width:84px;text-align:right;line-height:1.15;font-size:10px}
 #p-layers .row:not(.grp):not(.feat) .tag.ref{white-space:normal;text-align:right;line-height:1.2;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #p-layers .row:not(.grp):not(.feat) .nm{flex:0 0 auto;max-width:88px;overflow:hidden;text-overflow:ellipsis}
+#legend .lgbrief{display:none}
 #legend .lgbtn{min-height:44px;min-width:44px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:0 8px}
 @media(min-width:900px){#legend,#stats{bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px))}} /* the part-size readout rides above the reply card, never under it */
 @media(min-width:900px){#stats:not(#_){top:auto}} /* on desktop the readout is bottom-anchored (above the reply card); a top offset would stretch it under the Inspector */
@@ -127,7 +130,7 @@ body[data-page=analysis] #bottom>*,body[data-page=loops] #bottom>*{pointer-event
 /* a phone sheet's close button */
 .sheet-close{display:none}
 @media(max-width:899px){.sec.show .sheet-close{display:grid;place-items:center;position:absolute;right:6px;top:14px;width:44px;height:44px;border-radius:50%;color:var(--dim);font-size:24px;line-height:1;z-index:3}.sec.show .sheet-close:hover{color:var(--ink);background:var(--glass2)}
- body[data-page=analysis] #left.show #p-analyze{margin-top:48px} /* the close button has a row of its own: a result's heading and timing scroll below it, never under it */
+ body[data-page=analysis] #left.show #p-analyze,body[data-page=reports] #left.show #p-reports{margin-top:48px} /* the close button has a row of its own: a result's heading and timing scroll below it, never under it */
 }
 /* labels under the panel tabs wherever tips cannot be hovered (touch) or the person asked for labels */
 .ptabs button::after{content:attr(data-name);display:none;font-size:10px;letter-spacing:.04em;line-height:1}

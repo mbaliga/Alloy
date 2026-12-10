@@ -41,7 +41,11 @@ export function mountStatusBar({ $, h, blip, S, store, onUnitsChange, setSound, 
 
   // phone: the items sit behind "..."
   const more = $('#sb-more'), items = $('#sbitems');
-  more.onclick = (e) => { e.stopPropagation(); const on = !items.classList.contains('open'); items.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); blip(520, 0.03); };
-  addEventListener('click', (e) => { if (items.classList.contains('open') && !e.target.closest('#statusbar,#unitpop,#secctl')) { items.classList.remove('open'); more.setAttribute('aria-expanded', 'false'); } });
+  const setItems = (on) => { items.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); document.body.classList.toggle('sbopen', on); };
+  more.onclick = (e) => { e.stopPropagation(); const on = !items.classList.contains('open'); if (on) { const d = document.querySelector('#dock.tools-open'); if (d) { d.classList.remove('tools-open'); document.body.classList.remove('toolsopen'); $('#dock-more')?.setAttribute('aria-expanded', 'false'); } } setItems(on); blip(520, 0.03); };
+  // any press outside the status bar closes the panel before that control acts (Tools, the prompt, a dock button, the canvas): a control that stops its click from bubbling cannot leave the panel over the tool tray
+  document.addEventListener('pointerdown', (e) => { if (items.classList.contains('open') && !e.target.closest('#statusbar,#unitpop,#secctl')) setItems(false); }, true);
+  addEventListener('click', (e) => { if (items.classList.contains('open') && !e.target.closest('#statusbar,#unitpop,#secctl')) setItems(false); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && items.classList.contains('open')) setItems(false); });
   return { paintSound, render, sync };
 }

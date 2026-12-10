@@ -223,6 +223,9 @@ const phone = await browser.newContext({ viewport: { width: 375, height: 667 }, 
 page = await open(phone);
 await page.evaluate(() => { localStorage.clear(); window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 await importStep(page, multi, 5);
+// on a phone the import leaves the sheet closed (round 15 Q7/Q10): the reply card's Parts chip opens it
+assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), false, 'the import leaves the sheet closed on a phone');
+await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 }); await page.tap('#reply [data-act="parts"]');
 await page.waitForSelector('#left.show');
 const lay = await page.evaluate(() => {
   const pane = document.querySelector('#p-layers'), rows = [...document.querySelectorAll('#p-layers .asmrow')];

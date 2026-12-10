@@ -124,12 +124,15 @@ export function mountOffline(env) {
   // First run on this device: one note that says the first visit must be online and what "ready" means. Shown once; "OK" keeps it away.
   let seen = false; try { seen = localStorage.getItem('alloy.offline.seen') === '1'; } catch (_) {}
   let frTimer = 0;
-  const frDone = () => { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} toast.hidden = true; toast.dataset.mode = ''; };
-  addEventListener('pointerdown', (e) => { if (toast.dataset.mode === 'first' && !toast.hidden && !toast.contains(e.target)) frDone(); }, true); // the note is said once; the first tap elsewhere is the person getting on with it
+  const frDone = () => { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} toast.hidden = true; toast.dataset.mode = ''; delete toast.dataset.open; };
+  // r18 dry1: a tap elsewhere (the no-key line, the model, the example) no longer puts the note away: it fades by itself after about 15 s, or on OK
   function firstRun(s, d) {
     if (seen || s.update || !(s.phase === 'saving' || s.phase === 'ready' || s.phase === 'unsupported')) { if (!s.update && toast.dataset.mode === 'first' && seen) toast.hidden = true; return; }
     const msg = s.phase === 'ready' ? `${d.line}. The first visit has to be online, and a browser may clear stored data (Safari after about 7 days unused).` : s.phase === 'saving' ? `${d.line}. The first visit has to be online. ${s.done} of ${s.total || '…'} files saved.` : d.detail;
-    toast.replaceChildren(...spaced([h('span', { class: 'ot-t', title: msg }, msg), s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK')])); // a null child would be written as the text "null"
+    // on a phone the note is one line with an ellipsis; a tap on the words opens it to the whole sentence (wrapped, still above the middle of the view) and a second tap shortens it again (r16 dry1 #3: there is no hover there)
+    const wasOpen = toast.dataset.open === '1';
+    const words = h('span', { class: 'ot-t', title: msg, role: 'button', tabindex: '0', 'aria-expanded': wasOpen ? 'true' : 'false', onclick: (e) => { e.stopPropagation(); const o = toast.dataset.open !== '1'; if (o) toast.dataset.open = '1'; else delete toast.dataset.open; words.setAttribute('aria-expanded', o ? 'true' : 'false'); clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000); } }, msg);
+    toast.replaceChildren(...spaced([words, s.phase === 'ready' ? checkBtn('chip') : null, h('button', { type: 'button', class: 'chip', onclick: frDone }, 'OK')])); // a null child would be written as the text "null"
     toast.dataset.mode = 'first'; toast.hidden = false;
     clearTimeout(frTimer); frTimer = setTimeout(() => { if (toast.dataset.mode === 'first') frDone(); }, 16000);
   }
@@ -173,5 +176,7 @@ export function mountOffline(env) {
   // wait for the app to settle before the worker starts saving ~30 MB, so the first screen is never slowed by it
   const go = () => off.start();
   if (document.readyState === 'complete') setTimeout(go, 600); else addEventListener('load', () => setTimeout(go, 600), { once: true });
+  // r19 dry0/dry1: Settings has its own offline row; once it was opened and closed the first-run note has been read there and goes, as OK does
+  off.dismissFirst = () => { clearTimeout(frTimer); if (toast.dataset.mode === 'update') { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} } else frDone(); }; // an update note stays
   return off;
 }

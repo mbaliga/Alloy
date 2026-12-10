@@ -2,7 +2,7 @@
 // one zip. Everything a reader needs to judge the number is in the report: what was analysed, with which materials and conditions,
 // the validity and what it means, every warning and every assumption. Fields are summarised (name, unit, range, size), not dumped.
 import { VALIDITY_TEXT } from './result.js';
-import { ACCEL_ASSUMPTION, units } from './conditions.js';
+import { ACCEL_ASSUMPTION, units, useWords, useOfHeat, normUse } from './conditions.js';
 import { fieldRange } from '../ext/overlay.js';
 import { verdictFor } from './verdict.js';
 
@@ -17,13 +17,14 @@ export function buildReport({ result, setup, project, analysis, rows = [], meta 
   if (vd) lines.push('', `> ${result.invalid ? '**NOT A VALID RESULT.** ' : ''}${vd.text}`);
   lines.push('', `**Validity: ${result.validity}.** ${VALIDITY_TEXT[result.validity]}`, '');
   if (result.warnings.length) lines.push('## Warnings and assumptions', '', ...result.warnings.map((w) => `- ${w}`), '');
-  lines.push('## Result', '', '| Metric | Value | Unit | At (mm) |', '|---|---|---|---|', ...result.summary.map((s) => `| ${cell(s.metric)} | ${f(s.value)} | ${cell(s.unit)} | ${s.where ? s.where.map((v) => +v.toFixed(2)).join(', ') : ''} |`), '');
+  lines.push('## Result', '', '| Metric | Value | Unit | At (mm) |', '|---|---|---|---|', ...result.summary.map((s) => `| ${cell(s.metric)} | ${s.capped ? `over ${f(s.value)} (capped)` : f(s.value)} | ${cell(s.unit)} | ${s.where ? s.where.map((v) => +v.toFixed(2)).join(', ') : ''} |`), '');
   if (rows.length) lines.push('## Checks', '', '| Check | Result | Detail |', '|---|---|---|', ...rows.map((r) => `| ${cell(r.label)} | ${r.pass ? 'pass' : 'FAIL'}${r.severity === 'advisory' ? ' (advisory)' : ''} | ${cell(r.detail)} |`), '');
   if (result.fields.length) lines.push('## Fields', '', '| Field | Kind | Unit | Min | Max | Size |', '|---|---|---|---|---|---|', ...result.fields.map((fl) => { const [lo, hi] = fieldRange(fl.data); return `| ${cell(fl.name)} | ${fl.kind} | ${cell(fl.unit)} | ${f(lo)} | ${f(hi)} | ${fl.kind === 'surface' ? `${fl.data.length} vertices` : `${fl.grid.dims.join('×')} cells, ${+fl.grid.h.toFixed(3)} mm`} |`; }), '');
   lines.push('## Materials', '', '| Body | Material | Density kg/m³ | Conductivity W/(m·K) | Modulus GPa | Property quality |', '|---|---|---|---|---|---|', ...setup.bodies.map((b) => `| ${cell(b.name)} | ${cell(b.material.name)}${b.assumed ? ' (assumed)' : ''} | ${b.material.props.rho ?? ''} | ${b.material.props.k ?? ''} | ${b.material.props.E != null ? f(b.material.props.E / 1e9) : ''} | ${[...new Set(Object.values(b.material.quality).filter((q) => q !== 'n/a'))].join(', ')} |`), '');
   const c = setup.conditions;
   lines.push('## Conditions', '', `- Ambient ${+units.kToC(c.ambient.temperature_K).toFixed(1)} °C, ${c.ambient.airspeed_ms > 0 ? `forced air ${c.ambient.airspeed_ms} m/s` : 'still air'}, gravity ${c.ambient.gravity}`);
-  for (const h of c.heat) lines.push(`- Heat: ${h.power_W} W in ${h.target.pcb != null ? `PCB part ${h.target.pcb}` : `body ${h.target.body}`}`);
+  for (const h of c.heat) lines.push(`- Heat: ${h.power_W} W${normUse(useOfHeat(c, h)) ? ' while on' : ''} in ${h.target.pcb != null ? `PCB part ${h.target.pcb}` : `body ${h.target.body}`}${normUse(useOfHeat(c, h)) ? `, ${useWords(useOfHeat(c, h))}${(useOfHeat(c, h) || {}).assumed ? ' (ASSUMED: a preset you did not choose)' : ''}` : ''}`);
+  if (result.use) lines.push(`- Use: ${result.use.text}${result.use.assumed ? ' (ASSUMED)' : ''}. The temperature rows are the peak during use; the average and left-running rows are listed with them. Estimate.`);
   for (const m of c.mounts) lines.push(`- ${m.kind === 'contact' ? `Contact (${m.conductance_W_m2K} W/m²K)` : m.kind === 'slider' ? 'Slider (normal displacement held)' : 'Fixed'}: ${m.body} ${m.face}${m.box ? ` within ${m.box.join(', ')} mm` : ''}`);
   for (const l of c.loads) lines.push(`- Load: ${l.kind === 'force' ? `${Math.hypot(...l.vector_N).toFixed(2)} N on ${l.body} ${l.face}` : l.kind === 'pressure' ? `${l.pressure_Pa} Pa on ${l.body} ${l.face}` : `${+units.ms2ToG(l.accel_ms2).toFixed(2)} g toward ${l.direction}. ${ACCEL_ASSUMPTION}`}`);
   if (!c.heat.length && !c.mounts.length && !c.loads.length) lines.push('- No heat sources, mounts or loads set.');
@@ -31,7 +32,7 @@ export function buildReport({ result, setup, project, analysis, rows = [], meta 
   const json = {
     analysis: { id: result.id, label: analysis.label, version: result.version, inputsHash: result.inputsHash, validity: result.validity },
     project: project.name || 'Untitled', when: new Date(meta.when || Date.now()).toISOString(),
-    summary: result.summary, warnings: result.warnings,
+    summary: result.summary, warnings: result.warnings, ...(result.use ? { use: result.use } : {}),
     checks: rows.map((r) => ({ id: r.id, label: r.label, pass: r.pass, severity: r.severity, detail: r.detail, validity: r.validity })),
     fields: result.fields.map((fl) => ({ name: fl.name, kind: fl.kind, unit: fl.unit, body: fl.body || null, grid: fl.grid || null, range: fieldRange(fl.data), values: fl.data.length })),
     setup: { bodies: setup.bodies.map((b) => ({ name: b.name, material: b.material.id, assumed: b.assumed })), conditions: setup.conditions },

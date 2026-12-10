@@ -121,9 +121,9 @@ export function mountChrome(env) {
   env.toggleSection = () => secBtn.click();
 
   // ── header: phone overflow, template menu, kernel chip
-  $('#hmore').onclick = (e) => { e.stopPropagation(); const o = $('#hsec'); o.classList.toggle('open'); $('#hmore').setAttribute('aria-expanded', String(o.classList.contains('open'))); blip(520, 0.03); };
+  $('#hmore').onclick = (e) => { e.stopPropagation(); closePops(); const o = $('#hsec'); o.classList.toggle('open'); $('#hmore').setAttribute('aria-expanded', String(o.classList.contains('open'))); blip(520, 0.03); };
   $('#hsec').addEventListener('click', (e) => { if ((e.target.closest('button.ib') && !e.target.closest('#tmpl,#exp')) || e.target.closest('#hsec .pop .mi')) $('#hsec').classList.remove('open'); });
-  const tm = $('#tmplm'); tm.append(h('div', { class: 'mh' }, 'Templates'), h('button', { class: 'mi', 'data-tmpl': 'pi-zero-2w', onclick: () => { closePops(); env.template('pi-zero-2w'); } }, 'Raspberry Pi Zero 2 W enclosure'), h('button', { class: 'mi', 'data-tmpl': 'pcb-enclosure', onclick: () => { closePops(); env.template('pcb-enclosure'); } }, 'PCB enclosure'));
+  const tm = $('#tmplm'); tm.append(h('div', { class: 'mh' }, 'Templates'), h('button', { class: 'mi', 'data-tmpl': 'pi-zero-2w', onclick: () => { closePops(); env.template('pi-zero-2w'); } }, 'Raspberry Pi Zero 2 W enclosure'), h('button', { class: 'mi', 'data-tmpl': 'pcb-enclosure', onclick: () => { closePops(); env.template('pcb-enclosure'); } }, 'PCB enclosure'), h('button', { class: 'mi', 'data-tmpl': 'box', onclick: () => { closePops(); env.template('box'); } }, 'Blank box and lid…'));
   $('#tmpl').onclick = (e) => { e.stopPropagation(); const phone = matchMedia('(max-width:899px)').matches; if (phone) $('#hsec').classList.remove('open'); togglePop(tm, phone ? $('#hmore') : $('#tmpl'), 'below'); }; // on a phone the "..." menu closes first and the list opens under its button: one popover at a time
   $('#kchip').onclick = () => openKernel();
 
@@ -171,7 +171,7 @@ export function mountChrome(env) {
   // ── phone: the six tools are one button beside the prompt; it opens a compact flyout above the row (so the row stays one row)
   const dock = $('#dock'), dmore = $('#dock-more');
   if (dock && dmore) {
-    const flyOpen = (on) => { dock.classList.toggle('tools-open', on); dmore.setAttribute('aria-expanded', String(on)); };
+    const flyOpen = (on) => { dock.classList.toggle('tools-open', on); document.body.classList.toggle('toolsopen', on); dmore.setAttribute('aria-expanded', String(on)); }; // body.toolsopen: the empty start card steps aside (src/start-card.js)
     dmore.onclick = (e) => { e.stopPropagation(); closePops(); flyOpen(!dock.classList.contains('tools-open')); blip(740); };
     dock.addEventListener('click', (e) => { if (e.target.closest('[data-mode],[data-gz]')) flyOpen(false); });
     document.addEventListener('pointerdown', (e) => { if (dock.classList.contains('tools-open') && !e.target.closest('#dock,.pop')) flyOpen(false); }, true);

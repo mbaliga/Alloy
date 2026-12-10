@@ -199,7 +199,14 @@ const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, 
 page = await open(phone);
 await page.evaluate(() => { localStorage.clear(); window.__af.commit({ ...window.__af.S.project, features: [], bodies: {} }); });
 await importAsm(page);
-await page.waitForSelector('#left.show');
+// round 15 Q7/Q10: on a phone the import does not open the Layers sheet (the model fills the view); the reply card's Parts chip opens it
+const openParts = async (page) => {
+  await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 });
+  const cov = await page.evaluate(() => { const W = innerWidth, H = innerHeight, bad = []; for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const e = document.elementFromPoint(W * (0.25 + 0.5 * i / 4), H * (0.25 + 0.5 * j / 4)); if (e && e.closest('#left')) bad.push([i, j]); } return { show: document.querySelector('#left').classList.contains('show'), bad }; });
+  assert.deepEqual(cov, { show: false, bad: [] }, 'the import leaves the Layers sheet closed on a phone');
+  await page.tap('#reply [data-act="parts"]'); await page.waitForSelector('#left.show', { timeout: 5000 });
+};
+await openParts(page);
 const lay = await page.evaluate(() => {
   const rows = [...document.querySelectorAll('#p-layers .asmrow')], pane = document.querySelector('#p-layers');
   return { sideways: pane.scrollWidth > pane.clientWidth + 1, rows: rows.map((r) => { const b = r.getBoundingClientRect(), d = r.querySelector('.dims').getBoundingClientRect(), s = r.querySelector('select').getBoundingClientRect(), n = r.querySelector('.nm');
@@ -211,12 +218,12 @@ for (const r of lay.rows) { assert.ok(r.h >= 40 && r.selH >= 40, 'tap targets â‰
 for (const hgt of lay.chips) assert.ok(hgt >= 40, 'control chips â‰¥ 40 px');
 await page.tap('#p-layers .asmrow[data-part="3"] .nm');
 assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap lights the solid on a phone');
-// the Layers sheet that opened by itself never blocks the prompt: import, type, send, without touching the sheet
+// the Layers sheet opened from the Parts chip never blocks the prompt: import, open it, type, send, without touching the sheet
 {
   await page.close(); page = await open(phone);
-  await importAsm(page); await page.waitForSelector('#left.show');
+  await importAsm(page); await openParts(page);
   const probe = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { rect: [r.left, r.top, r.right, r.bottom].map(Math.round), hit: e ? (e.id || e.className || e.tagName) + ' in ' + (e.closest('#left') ? 'left' : '-') : null, ok: !!(e && (e === document.querySelector(s) || document.querySelector(s).contains(e))) }; }, sel);
-  for (const sel of ['#ask', '#send']) assert.ok((await probe(sel)).ok, sel + ' is not covered by the sheet that opened after the import: ' + JSON.stringify(await probe(sel)));
+  for (const sel of ['#ask', '#send']) assert.ok((await probe(sel)).ok, sel + ' is not covered by the open sheet: ' + JSON.stringify(await probe(sel)));
   await page.tap('#ask'); await page.fill('#ask', 'make the walls 2 mm');
   await page.tap('#send'); // not intercepted: the sheet was never touched
   await page.waitForFunction(() => !document.querySelector('#left.show') && document.querySelector('#ask').value === '', null, { timeout: 10000 });

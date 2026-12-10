@@ -15,14 +15,14 @@ export const PANEL_CSS = `
 }
 @media(min-width:900px) and (pointer:coarse){:root{--lp-w:372px}}
 html body${NOT_WIDE} #left.sec>.ptabs{flex:none;margin:0 0 10px}
-html body[data-page=analysis] #left.sec>.ptabs{display:none} /* the Analysis page is one pane; the Layers / Params / Check strip belongs to Design */
+html body[data-page=analysis] #left.sec>.ptabs,html body[data-page=reports] #left.sec>.ptabs{display:none} /* the Analysis page is one pane; the Layers / Params / Check strip belongs to Design */
 html body #left.sec::before,html body #inspsec.sec::before{flex:none}
 html body #left.sec>.pane{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;margin:0 calc(var(--lp-pad) * -1);padding:0 var(--lp-pad);scrollbar-gutter:stable;overscroll-behavior:contain}
 html body #left.sec>.pane[hidden]{display:none}
 @media(max-width:899px) and (min-height:521px){
  html body${NOT_WIDE} #left.sec.show,html body #inspsec.sec.show{display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;overflow:clip;height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--tabs-h,0px) - 72px));max-height:none;padding:var(--lp-pad) var(--lp-pad) 8px}
  html body.kbd #left.sec.show,html body.kbd #inspsec.sec.show{height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--kb,0px) - 80px))}
- html body[data-page=analysis] #left.sec.show{height:auto} /* Analysis is a full-height sheet (top bar to page bar, scrolling inside): its results are not cut at half the view; the prompt and dock are hidden behind it */
+ html body[data-page=analysis] #left.sec.show,html body[data-page=reports] #left.sec.show{height:auto} /* Analysis is a full-height sheet (top bar to page bar, scrolling inside): its results are not cut at half the view; the prompt and dock are hidden behind it */
 }
 html body #inspsec.sec.show>.sbody{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 html body #inspsec.sec.show>.ptabs{flex:none}

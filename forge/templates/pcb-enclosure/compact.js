@@ -166,5 +166,7 @@ export function limitingParts(pcb) {
   const zc = (Math.min(...parts.map((p) => p.box[4])) + Math.max(...parts.map((p) => p.box[5]))) / 2;
   const wide = by(parts, (p) => Math.max(Math.abs(p.box[4] - zc), Math.abs(p.box[5] - zc)), (a, b) => a > b);
   const tall = by(body, (p) => p.box[3], (a, b) => a > b), low = by(body, (p) => p.box[2], (a, b) => a < b);
-  return { front: first, rear: last, width: wide, tall, low };
+  // the width is the span across z: the part at each side sets it (the one farthest from the middle alone does not measure it)
+  const side0 = by(parts, (p) => p.box[4], (a, b) => a < b), side1 = by(parts, (p) => p.box[5], (a, b) => a > b);
+  return { front: first, rear: last, width: wide, side0, side1, tall, low };
 }

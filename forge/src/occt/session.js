@@ -11,10 +11,13 @@ import { TYPES } from '../model.js';
 import { holeOcct } from '../hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
-import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
+import { generateEnclosure, throughBox } from '../../templates/pcb-enclosure/generate.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
-import { orientOf, isIdentity, axisAngle } from '../assembly.js';
+import { bedDetail, bedState } from '../bed.js';
+import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../assembly.js';
+import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
+import { effAsset } from '../part-ops.js';
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -47,18 +50,34 @@ export function createSession(k, { log = () => {} } = {}) {
     return shape;
   }
 
-  /** Pick the solid of an imported compound that matches a part's bounding box (names do not survive the B-rep reader). */
+  /** Pick the solid of an imported compound that matches a part's bounding box (names do not survive the B-rep reader). The boxes are measured once per compound. */
+  const boundsCache = new WeakMap();
+  const boundsOf = (compound) => { let l = boundsCache.get(compound); if (!l) { l = (compound.solids || [compound]).map((s) => ({ s, b: k.bounds(s) })); boundsCache.set(compound, l); } return l; };
   function pickPart(compound, part, tolMax = 0.5) {
-    const sol = compound.solids || [compound];
+    const sol = boundsOf(compound);
     if (!part || !part.bbox) return compound;
     const c0 = [0, 1, 2].map((i) => (part.bbox.min[i] + part.bbox.max[i]) / 2), s0 = [0, 1, 2].map((i) => part.bbox.max[i] - part.bbox.min[i]);
     let best = null, bd = Infinity;
-    for (const s of sol) {
-      const b = k.bounds(s);
+    for (const { s, b } of sol) {
       const d = [0, 1, 2].reduce((a, i) => a + Math.abs((b.min[i] + b.max[i]) / 2 - c0[i]) + Math.abs(b.max[i] - b.min[i] - s0[i]), 0);
       if (d < bd) { bd = d; best = s; }
     }
     return bd < tolMax ? best : null;
+  }
+  /** The solids of every wrapped part, in the enclosure frame and moved by their offsets, for the exact "kept part is inside" check. */
+  function keptSolids(project, src) {
+    const out = [], eff = {};
+    for (const kp of (project.pcb && project.pcb.kept) || []) {
+      const a = project.assets && project.assets[kp.source], p = a && a.parts && a.parts[kp.part]; if (!p || p.deleted) continue;
+      const e = eff[kp.source] || (eff[kp.source] = effAsset(a)), ob = orientBox(e.parts[kp.part].bbox, orientOf(a)), box = [ob.min[0], ob.max[0], ob.min[1], ob.max[1], ob.min[2], ob.max[2]];
+      const comp = src[kp.source], off = Array.isArray(p.offset) ? p.offset : null, turned = Array.isArray(p.rot) && p.rot.some((v) => v);
+      let shape = null;
+      if (comp && !turned) { const sol = pickPart(comp, p) || pickPart(comp, p, 3); if (sol) { shape = orientShape(sol, a); if (off && off.some((v) => v)) shape = shape.translate(off[0], off[1], off[2]); } }
+      const stick = p.role === 'sticks' && p.tag !== 'case' ? { stick: true } : {}; // a Sticks-out part always gets the exact interference test (its tip is in an opening)
+      if (!shape) { out.push({ name: p.name, shape: k.box(...box), byBox: true, box, ...stick }); continue; }
+      out.push({ name: p.name, shape, box, ...stick });
+    }
+    return out;
   }
 
   // ── primitive features (a practical subset of the Manifold feature set, on exact B-rep)
@@ -170,7 +189,8 @@ export function createSession(k, { log = () => {} } = {}) {
     const enc = extra.enclosure;
     if (enc) { // cavities still subtract inside the region, only where a part sits (and a connector opening stays open)
       for (const ko of Object.values(enc.gen.keepouts || {})) { if (!ko) continue; try { region = region.cut(ko.clone()); } catch (_) { /* disjoint */ } }
-      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { try { region = region.cut(k.box(...c.box)); } catch (_) { /* disjoint */ } }
+      let bound = null; try { const rb = k.bounds(region), gb = enc.gen.bound; bound = [0, 1, 2].flatMap((q) => [Math.min(rb.min[q], gb ? gb[2 * q] : Infinity), Math.max(rb.max[q], gb ? gb[2 * q + 1] : -Infinity)]); } catch (_) { bound = null; }
+      for (const c of enc.pcb.cutouts || []) if (/^port:/.test(c.name || '') && c.box) { try { region = region.cut(k.box(...throughBox(c, enc.pcb, bound))); } catch (_) { /* disjoint */ } } // an opening is a channel through the kept region too
     }
     if (!region.solids.length) throw new Error('nothing is left of the region after the parts\' keep-outs are subtracted');
     const tn = f.body || KEEP_DEFAULT_BODY, cur = bodies.get(tn);
@@ -206,7 +226,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const bodies = new Map(), refs = [], status = {}, warnings = [], extra = {};
     let fatal = null;
     const src = {};
-    for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64) {
+    for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.kind === 'assembly' && a.stepB64) { // a model import's STEP bytes are only there to be read again as an assembly
       try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${e.message || e}`); }
     }
     const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
@@ -228,7 +248,7 @@ export function createSession(k, { log = () => {} } = {}) {
           bodies.set(f.body || 'Shell', gen.shell);
           if (gen.cap && f.capBody) bodies.set(f.capBody, gen.cap);
           for (const c of pcb.components || []) if (gen.keepouts[c.name]) refs.push({ id: f.id + ':' + c.name, name: c.name, shape: gen.keepouts[c.name] });
-          extra.enclosure = { feature: f, enc, gen, pcb };
+          extra.enclosure = { feature: f, enc, gen, pcb }; extra.src = src;
           status[f.id].timings = gen.timings;
           return;
         }
@@ -305,7 +325,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const enc = rec.extra.enclosure;
     let scorecard = null;
     if (enc && failing.length === 0) {
-      scorecard = enclosureScorecard(k, enc.gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0 });
+      scorecard = enclosureScorecard(k, enc.gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact });
       const t = scorecardToChecks(scorecard);
       for (const c of t.checks) add(c);
       Object.assign(metrics, t.metrics);
@@ -319,7 +339,7 @@ export function createSession(k, { log = () => {} } = {}) {
       const pv = P.settings?.printVolume || [180, 180, 180];
       const off = [];
       for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
-      add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => `${x.body} is outside`).join('; ') : 'every body fits', items: off });
+      add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => bedDetail(x.body, x, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState(x, pv) })) }); // too big, below the bed or off the plate, said as such (src/bed.js)
       metrics.kernel = 'occt';
     }
     const failed = checks.filter((c) => !c.pass).map((c) => c.id);
@@ -338,6 +358,48 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const s of rec.refs.values()) k.dispose(s);
     builds.delete(id);
   }
+  /**
+   * The exact half of the space report (src/occt/space-exact.js). subject: { kind: 'shell'|'case', bodies: [names] (shell), asset, enclosure: [asset part indices] (case),
+   * parts: [{ i, name, part?: asset part index, box?: [x0,x1,y0,y1,z0,z1], cyl?: { axis, r, a0, a1, c } }], pairs: [[i, j]], budgetMs }. Shell bodies come from the build `id`.
+   */
+  async function space(id, project, subject) {
+    const made = [], encl = [];
+    let outer = null;
+    try {
+      if (subject.kind === 'shell') {
+        const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
+        for (const n of subject.bodies || []) { const s = rec.bodies.get(n); if (s) encl.push({ name: n, shape: s }); }
+        const g = rec.extra.enclosure && rec.extra.enclosure.gen; if (g && g.outer && !(subject.bodies || []).some((n) => !rec.bodies.has(n))) outer = g.outer;
+      }
+      const a = subject.asset ? project.assets && project.assets[subject.asset] : null;
+      let sol = null, bnd = null;
+      if (a) {
+        const comp = await loadSource(subject.asset, a); sol = comp.solids || [comp]; bnd = sol.map((x) => k.bounds(x));
+      }
+      const placed = (i) => { // asset part i in the oriented frame, moved and turned as drawn
+        const p = a.parts[i]; if (!p || p.raw != null) return null;
+        const c0 = [0, 1, 2].map((q) => (p.bbox.min[q] + p.bbox.max[q]) / 2), s0 = [0, 1, 2].map((q) => p.bbox.max[q] - p.bbox.min[q]);
+        let bi = -1, bd = Infinity; bnd.forEach((b, j) => { const d = [0, 1, 2].reduce((acc, q) => acc + Math.abs((b.min[q] + b.max[q]) / 2 - c0[q]) + Math.abs(b.max[q] - b.min[q] - s0[q]), 0); if (d < bd) { bd = d; bi = j; } });
+        if (bi < 0 || bd > 3) return null;
+        let s = orientShape(sol[bi], a); if (s === sol[bi]) s = s.clone(); made.push(s);
+        const rot = Array.isArray(p.rot) ? p.rot : [0, 0, 0], off = Array.isArray(p.offset) ? p.offset : [0, 0, 0];
+        if (rot.some((x) => x)) { const { angle, axis } = axisAngle(eulerZYX(rot)), c = apply3(orientOf(a), c0); s = s.rotate(angle, c, axis); made.push(s); }
+        if (off.some((x) => x)) { s = s.translate(off[0], off[1], off[2]); made.push(s); }
+        return s;
+      };
+      if (subject.kind === 'case') for (const i of subject.enclosure || []) { const s = placed(i); if (s) encl.push({ name: a.parts[i].name, shape: s }); }
+      if (!encl.length) throw new Error('no enclosure solid to measure');
+      const parts = [];
+      for (const p of subject.parts || []) {
+        const s = p.box ? k.box(...p.box) : p.cyl ? k.cyl(p.cyl.axis || 'x', p.cyl.r, p.cyl.a0, p.cyl.a1, p.cyl.c[0], p.cyl.c[1]) : a && p.part != null ? placed(p.part) : null;
+        if ((p.box || p.cyl) && s) made.push(s);
+        if (s) parts.push({ i: p.i, name: p.name, shape: s });
+      }
+      const res = exactSpace(k, { enclosure: encl, outer, parts, pairs: subject.pairs || [] }, { budgetMs: subject.budgetMs || 20000 });
+      const missing = (subject.parts || []).length - parts.length; if (missing > 0) res.caps.push(`${missing} part${missing === 1 ? '' : 's'} not found as a B-rep solid (split or curved beyond the match); sampled only`);
+      return res;
+    } finally { k.dispose(...made); }
+  }
   /** Check helper for the loop: fills in the build status (the loop passes it because status lives in the build result). */
-  return { build, check, stepBytes, dispose, builds, k };
+  return { build, check, stepBytes, dispose, space, builds, k };
 }

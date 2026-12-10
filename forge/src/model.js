@@ -12,6 +12,7 @@ import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
 import { partOp, effAsset } from './part-ops.js';
+import { wrapInfo } from './device.js';
 import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
 import { organicOp } from './organic-ai.js'; // ORGANIC
@@ -123,7 +124,7 @@ export const TYPES = {
       { k: 'name', kind: 'text', def: '' },
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
       { k: 'capBody', kind: 'text', def: 'Cap', tip: 'Body name of the rear cap (blank = no separate cap body)' },
-      { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture' },
+      { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell', 'organic'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture; organic = smooth body that follows the parts' },
       { k: 'wall', kind: 'num', def: '1.6', tip: 'Minimum wall (mm)' },
       { k: 'clearance', kind: 'num', def: '0.3', tip: 'Printed-fit clearance around every internal part (mm)' },
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },
@@ -132,7 +133,7 @@ export const TYPES = {
       { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm)' },
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
       { k: 'textureSeed', kind: 'num', def: '11', show: (f) => f.style === 'cell', tip: 'Random seed of the cell layout' },
-      { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet}, cap, texture, print' },
+      { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet, organic}, cap, texture, print' },
     ],
   },
   keep_from: {
@@ -560,7 +561,7 @@ export function applyOps(project, ops, opts = {}) {
       case 'set_ambient': case 'set_condition': case 'remove_condition': case 'set_limit': {
         P.analysis = P.analysis || emptyAnalysis();
         const c = P.analysis.conditions = JSON.parse(JSON.stringify(P.analysis.conditions || defaultConditions()));
-        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; log.push('~ ambient conditions'); }
+        if (op.op === 'set_ambient') { c.ambient = { ...c.ambient, ...(op.ambient || {}) }; if (op.ambient && op.ambient.temperature_K != null) c.ambient.temperature_set = true; log.push('~ ambient conditions'); } // a temperature someone set is no longer the assumed room (src/analysis/defaults.js assumedOf)
         else if (op.op === 'set_limit') { if (op.value === null || op.value === undefined) delete c.limits[op.key]; else c.limits[op.key] = op.value; log.push(`~ limit ${op.key}`); }
         else {
           if (!['heat', 'mounts', 'loads'].includes(op.list)) throw new Error('list must be heat, mounts or loads');
@@ -568,6 +569,17 @@ export function applyOps(project, ops, opts = {}) {
           if (op.op === 'remove_condition') { const i = c[op.list].findIndex((x) => x.id === op.id); if (i < 0) throw new Error(`no ${op.list} entry "${op.id}"`); c[op.list].splice(i, 1); log.push(`− ${op.list} ${op.id}`); }
           else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); }
         }
+        validateConditions(c, P); break;
+      }
+      case 'set_use': {
+        // how the device is used over time (analysis/shared/use-profile.js): the global profile (use: null = continuous), or one heat source's own ({ source: id }; use: null = follow the global one)
+        P.analysis = P.analysis || emptyAnalysis();
+        const c = P.analysis.conditions = JSON.parse(JSON.stringify(P.analysis.conditions || defaultConditions())), u = op.use == null ? null : JSON.parse(JSON.stringify(op.use));
+        if (op.source != null) {
+          const h = (c.heat || []).find((x) => x.id === op.source); if (!h) throw new Error(`no heat source "${op.source}"`);
+          if (u === null) delete h.use; else h.use = u;
+          log.push(u ? `~ use of heat source ${op.source}` : `− own use of heat source ${op.source}`);
+        } else { if (u) c.use = u; else delete c.use; log.push(u ? '~ use (how the device is used)' : '− use (continuous)'); }
         validateConditions(c, P); break;
       }
       case 'set_duty': {
@@ -617,7 +629,7 @@ export function applyOps(project, ops, opts = {}) {
         if (i >= 0) P.extensions[i] = e; else P.extensions.push(e);
         log.push(`~ extension ${op.id}${'enabled' in op ? (op.enabled ? ' on' : ' off') : ''}`); break;
       }
-      case 'set_part_visible': case 'delete_part': case 'restore_part': case 'move_part': case 'rotate_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
+      case 'set_part_visible': case 'delete_part': case 'restore_part': case 'set_part_role': case 'move_part': case 'rotate_part': case 'rename_part': case 'set_part_locked': case 'split_part': { log.push(...partOp(P, op, actor)); break; } // parts of an imported assembly (src/part-ops.js)
       // ORGANIC BEGIN: design_organic, set_section, set_path_point, set_blend_primitive, set_warp (src/organic-ai.js)
       case 'design_organic': case 'set_section': case 'set_path_point': case 'set_blend_primitive': case 'set_warp': { log.push(...organicOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, findFeature, actor })); break; }
       // ORGANIC END
@@ -632,9 +644,21 @@ function assemblyForAI(a) {
   const M = orientOf(a), r1 = (v) => Math.round(v * 10) / 10;
   const ea = effAsset(a), parts = a.parts.map((p, i) => ({ p, i })).filter(({ p }) => !p.deleted).map(({ p, i }) => { const b = orientBox(ea.parts[i].bbox, M); return { i, name: p.name, tag: p.tag || undefined, ...(p.hidden ? { hidden: true } : {}), ...(p.offset ? { moved_mm: p.offset } : {}), ...(Array.isArray(p.rot) ? { turned_deg: p.rot } : {}), ...(p.locked ? { locked: true } : {}), size_mm: [0, 1, 2].map((k) => r1(b.max[k] - b.min[k])), at_mm: [0, 1, 2].map((k) => r1((b.max[k] + b.min[k]) / 2)) }; });
   parts.sort((x, y) => y.size_mm[0] * y.size_mm[1] * y.size_mm[2] - x.size_mm[0] * x.size_mm[1] * x.size_mm[2]);
-  return { kind: 'assembly', name: a.name, original_case: originalCase(a) || undefined, solids: a.parts.filter((p) => !p.deleted).length, tagged: a.parts.filter((p) => p.tag && !p.deleted).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
+  return { kind: 'assembly', name: a.name, ...wrapInfo(a), original_case: originalCase(a) || undefined, solids: a.parts.filter((p) => !p.deleted).length, tagged: a.parts.filter((p) => p.tag && !p.deleted).length, oriented: Array.isArray(a.orient), frame: 'x = length, y = up, z = width', largest: parts.slice(0, 30) };
 }
 
+/** Every imported model body as placed by its import feature: the box and size it takes (scale and position applied; a turn is not), so the AI knows what an enclosure must contain. */
+function importsForAI(P) {
+  const r1 = (v) => Math.round(v * 10) / 10, out = [];
+  for (const f of P.features || []) {
+    if (f.type !== 'import') continue; const a = P.assets && P.assets[f.asset]; if (!a || !a.bbox) continue;
+    let s = Number(f.scale); if (!Number.isFinite(s) || s <= 0) s = 1;
+    const at = (Array.isArray(f.pos) ? f.pos : [0, 0, 0]).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+    const mn = a.bbox.min.map((v, k) => r1(v * s + at[k])), mx = a.bbox.max.map((v, k) => r1(v * s + at[k]));
+    out.push({ feature: f.name, asset: f.asset, body: f.body, op: f.op, scale: s, bbox_mm: { min: mn, max: mx }, size_mm: mx.map((v, k) => r1(v - mn[k])), solids: a.solids || 1, ...(a.stepB64 ? { step: true } : {}) });
+  }
+  return out.length ? out : undefined;
+}
 /** Compact JSON for the AI: hide assets' bytes, drop default-valued optional fluff. */
 export function projectForAI(P) {
   const features = P.features.map((f) => {
@@ -648,5 +672,5 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? (P.pcb.kept ? { ...P.pcb, kept: undefined, wrapped_parts: P.pcb.kept.length } : P.pcb) : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty || P.analysis.conditions.use)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, imports: importsForAI(P), assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox, size_mm: a.bbox ? a.bbox.max.map((v, i) => Math.round((v - a.bbox.min[i]) * 10) / 10) : undefined, solids: a.solids || undefined, step: a.stepB64 ? true : undefined }])) };
 }

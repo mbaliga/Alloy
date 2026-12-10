@@ -112,6 +112,10 @@ await page.click('#t-an'); await page.waitForSelector('[data-setting="backend"]'
 // transient settings appear when the mode changes; a transient run reports time to limit
 await page.selectOption('[data-setting="backend"]', 'cpu'); await page.waitForFunction(() => window.__af.S.project.ext['xyz.mdhv.thermal-3d'].settings.backend === 'cpu');
 await page.selectOption('[data-setting="mode"]', 'transient'); await page.waitForSelector('[data-setting="t_end_s"]');
+// a redraw of the pane while a number is still being typed (a build landing after the last commit redraws it) keeps the typing: it is saved on Tab
+await page.fill('[data-setting="t_end_s"]', '240'); await page.evaluate(() => window.__af.refreshSel());
+assert.equal(await page.inputValue('[data-setting="t_end_s"]'), '240', 'the redraw kept the typed number'); assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.dataset.setting), 't_end_s', 'and the focus');
+await page.press('[data-setting="t_end_s"]', 'Tab'); await page.waitForFunction(() => window.__af.S.project.ext['xyz.mdhv.thermal-3d'].settings.t_end_s === 240, null, { timeout: 5000 });
 await page.fill('[data-setting="t_end_s"]', '300'); await page.press('[data-setting="t_end_s"]', 'Tab'); await page.waitForSelector('[data-setting="limit_C"]'); await page.fill('[data-setting="limit_C"]', '26'); await page.press('[data-setting="limit_C"]', 'Tab');
 await page.waitForFunction(() => { const s = window.__af.S.project.ext['xyz.mdhv.thermal-3d'].settings; return s.mode === 'transient' && s.t_end_s === 300 && s.limit_C === 26; });
 const tr = await runOnce(); assert.equal(num(tr.limit_reached), 1); assert.ok(num(tr.time_to_limit) > 0 && num(tr.time_to_limit) < 300, 'time to limit ' + tr.time_to_limit);
