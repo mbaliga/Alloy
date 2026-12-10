@@ -1,0 +1,94 @@
+"""Acceptance tests for the licence CI command."""
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = ROOT / ".github/workflows/check-licences.py"
+FILES = (
+    "LICENSE", "android/LICENSE", "slicer-ports/LICENSE", "forge/LICENSE",
+    "draft/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE",
+    "packages/kernel/LICENSE", "packages/tokens/LICENSE",
+    "packages/conformance/step/LICENSE", "forge/src/ext/LICENSE",
+    "forge/examples/ext/LICENSE", "docs/licences/alloy-paid-commercial.md",
+)
+
+
+class LicenceCheck(unittest.TestCase):
+    def invoke(self, root):
+        return subprocess.run(
+            [sys.executable, str(CHECK), str(root)],
+            capture_output=True, text=True, check=False,
+        )
+
+    def copy_licences(self, root):
+        for name in FILES:
+            copy = root / name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, copy)
+
+    def test_complete_repository_passes(self):
+        result = self.invoke(ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_each_missing_or_changed_licence_fails_and_names_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.copy_licences(root)
+            for name in FILES:
+                copy = root / name
+                original = copy.read_bytes()
+                for failure in ("missing", "changed"):
+                    with self.subTest(path=name, failure=failure):
+                        if failure == "missing":
+                            copy.unlink()
+                        else:
+                            copy.write_bytes(original + b"\nextra text\n")
+                        result = self.invoke(root)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(name, result.stderr)
+                        copy.write_bytes(original)
+
+    def test_two_licences_changed_in_the_same_way_still_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.copy_licences(root)
+            for name in ("docs/licences/alloy-paid-commercial.md", "LICENSE", "android/LICENSE", "slicer-ports/LICENSE"):
+                (root / name).write_bytes(b"Same unapproved text\n")
+            result = self.invoke(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("android/LICENSE", result.stderr)
+            self.assertIn("docs/licences/alloy-paid-commercial.md", result.stderr)
+
+    def test_a_matching_symlink_does_not_replace_a_licence_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.copy_licences(root)
+            destination = root / "forge/LICENSE"
+            destination.unlink()
+            destination.symlink_to("../LICENSE")
+            result = self.invoke(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("forge/LICENSE", result.stderr)
+
+    def test_current_documentation_describes_the_switch(self):
+        for name in ("README.md", "docs/ALLOY_FAMILY.md", "forge/README.md"):
+            with self.subTest(path=name):
+                document = (ROOT / name).read_text()
+                self.assertIn("Alloy Paid Commercial Licence", document)
+                self.assertNotIn("PolyForm Noncommercial", document)
+        guide = (ROOT / "LICENSING.md").read_text()
+        for term in ("one-time", "Madhav Baliga", "AGPL-3.0", "white-label"):
+            self.assertIn(term, guide)
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("[LICENSING.md](LICENSING.md)", readme)
+        self.assertIn("[Alloy Paid Commercial Licence](LICENSE)", readme)
+        for target in ("android/LICENSE", "slicer-ports/LICENSE"):
+            self.assertIn(f"[GNU AGPL-3.0]({target})", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

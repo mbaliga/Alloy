@@ -1,0 +1,47 @@
+"""Verify the approved Alloy licences and their locations."""
+import hashlib
+import sys
+from pathlib import Path
+
+COMMERCIAL = (
+    "b2a48edfae30c26f988f4953086e42785989baae093ea5d85d037ba6593f93f5",
+    (
+        "docs/licences/alloy-paid-commercial.md",
+        "LICENSE",
+        "docs/LICENSE",
+        "draft/LICENSE",
+        "forge/LICENSE",
+        "forge/examples/ext/LICENSE",
+        "forge/src/ext/LICENSE",
+        "packages/conformance/step/LICENSE",
+        "packages/core/LICENSE",
+        "packages/kernel/LICENSE",
+        "packages/tokens/LICENSE",
+        "runner/LICENSE",
+    ),
+)
+SLICER = (
+    "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6",
+    ("android/LICENSE", "slicer-ports/LICENSE"),
+)
+
+
+def main(root):
+    errors = []
+    for expected, paths in (COMMERCIAL, SLICER):
+        for name in paths:
+            licence = root / name
+            if not licence.is_file() or licence.is_symlink():
+                errors.append(f"{name}: expected a licence file")
+            elif hashlib.sha256(licence.read_bytes()).hexdigest() != expected:
+                errors.append(f"{name}: differs from the approved licence")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    print("All licence files match the approved text.")
+    return 0
+
+
+if __name__ == "__main__":
+    repository = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+    sys.exit(main(repository))

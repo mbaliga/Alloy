@@ -1,75 +1,15 @@
-Required Notice: Copyright 2026 Madhav Baliga (https://asystemofcells.com)
+# Alloy Paid Commercial Licence
 
-# PolyForm Noncommercial License 1.0.0
+**1. Parties and scope.** This licence is between Madhav Baliga (“Alloy”) and the person or organisation named in the accepted order (“Customer”). It applies to the Alloy-owned software and materials identified by project, version, and repository path in that order (“Software”). Alloy Slicer remains under GNU AGPL-3.0. Third-party material remains governed by its own licence, and this agreement does not alter rights granted under earlier licences.
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+**2. Licence grant.** Once Customer accepts these terms and pays the agreed one-time fee, Alloy grants Customer a non-exclusive, non-transferable licence to install, run, and make copies of the licensed version for Customer’s own operations, including paid work for clients. Customer may allow its employees and contractors to use the Software on its behalf within the limits stated in the order. The licence continues indefinitely for the licensed version unless terminated under section 5. Access to source code alone does not grant a licence under these terms.
 
-## Acceptance
+**3. Customer work.** Customer may use, share, and sell the designs, drawings, models, manufacturing files, and other outputs it creates with the Software, subject to any rights in material included in those outputs. Alloy claims no ownership of Customer’s work merely because Customer used the Software to create it.
 
-In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+**4. Distribution and services.** A separate written agreement is required to redistribute the Software or modified copies, sublicense it, ship it as part of another product, give third parties direct access as a hosted service, or offer a white-label version. Customer may provide its own services and deliver its outputs to clients under section 3. Nothing in this agreement restricts rights that applicable law makes non-waivable. Updates, maintenance, and support are included only when stated in the order.
 
-## Copyright License
+**5. Termination.** Alloy may terminate the licence if Customer materially breaches these terms and fails to cure the breach within 30 days after receiving written notice. On termination, Customer must stop using the Software and delete its copies, except copies it must retain by law. Termination does not affect Customer’s rights in outputs already created under section 3.
 
-The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+**6. Warranties and liability.** Except as expressly agreed in writing or required by law, the Software is provided as is, without implied warranties of merchantability, fitness for a particular purpose, or non-infringement. To the extent permitted by law, Alloy is not liable for indirect or consequential damages arising from the Software, and its total liability under this licence is limited to the amount Customer paid under the applicable order. These limits do not apply where liability cannot lawfully be excluded or limited.
 
-## Distribution License
-
-The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
-
-## Notices
-
-You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
-
-> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
-
-## Changes and New Works License
-
-The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
-
-## Patent License
-
-The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
-
-## Noncommercial Purposes
-
-Any noncommercial purpose is a permitted purpose.
-
-## Personal Uses
-
-Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
-
-## Noncommercial Organizations
-
-Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
-
-## Fair Use
-
-You may have "fair use" rights for the software under the law. These terms do not limit them.
-
-## No Other Rights
-
-These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
-
-## Patent Defense
-
-If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
-
-## Violations
-
-The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
-
-## No Liability
-
-***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
-
-## Definitions
-
-The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
-
-**You** refers to the individual or entity agreeing to these terms.
-
-**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
-
-**Your licenses** are all the licenses granted to you for the software under these terms.
-
-**Use** means anything you do with the software requiring one of your licenses.
+**7. Governing law.** This agreement is governed by the laws specified in the accepted order, subject to any mandatory protections under applicable law.

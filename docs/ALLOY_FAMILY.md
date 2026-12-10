@@ -43,7 +43,7 @@ docs/              this plan, specs, style canon
 
 ## Where Forge and the Slicer overlap (checked in the code, 2026-11-25)
 
-The Slicer (`android/`, Java + NDK, AGPL-3.0) and Forge (`forge/`, JavaScript, PolyForm Noncommercial) share ideas and facts, not code. These are the overlaps, with what is actually duplicated today:
+The Slicer (`android/`, Java + NDK, AGPL-3.0) and Forge (`forge/`, JavaScript, Alloy Paid Commercial Licence) share ideas and facts, not code. These are the overlaps, with what is actually duplicated today:
 
 | Area | Forge today | Slicer today | Same thing? |
 |---|---|---|---|
@@ -67,7 +67,7 @@ The Slicer is Java and C++, the web apps are JavaScript, and the Slicer is AGPL.
 
 **Not shared, on purpose:** the slicing engine and its AGPL code, the native OCCT binaries, and the two viewport implementations (three.js and OpenGL ES). They share the tokens and the spec, not code.
 
-**Decision needed (new, D7): the licence of `packages/tokens/`.** The Slicer is AGPL-3.0 and Forge is PolyForm Noncommercial, which restricts use; the Slicer cannot take a noncommercial-only licensed file into an AGPL build without conflict. Proposal: publish the tokens and the conformance corpus under a permissive licence (for example CC0 or MIT) while the code in `packages/core` and `packages/kernel` stays PolyForm Noncommercial. Needs the owner's call before S1.
+**D7 · Licence of `packages/tokens/` and the conformance corpus.** Both are covered by the [Alloy Paid Commercial Licence](../LICENSE). Reusing these materials in the AGPL Slicer would require a separate licence decision before the proposed S1 and S2 integrations.
 
 **Order and risk.** S1 first: it removes real duplication, touches no engine code and can be reversed by deleting a directory. S2 next because it finds out whether the two OCCT builds actually agree. S3 and S4 wait for Draft (F0), since that is when a second web consumer exists. The risk to watch is drift: every step above ships with a test that fails when the copies disagree.
 
@@ -75,15 +75,15 @@ The Slicer is Java and C++, the web apps are JavaScript, and the Slicer is AGPL.
 
 | Edition | Who | Terms |
 |---|---|---|
-| Community | Individuals, noncommercial | Free under PolyForm Noncommercial 1.0.0 (current repo licence) |
-| Commercial | Companies | Paid commercial licence from the copyright holder |
-| White-label | Clients who ship it under their brand | Commercial licence + setup + annual support; their style packs and templates |
+| Slicer | Android, iOS, and Ubuntu Touch users | GNU AGPL-3.0 with no Alloy licence fee |
+| Paid commercial | Individuals and organisations using Alloy-owned projects outside the Slicer | One-time fee for the version and scope stated in the accepted order under the [Alloy Paid Commercial Licence](../LICENSE) |
+| White-label | Clients who ship it under their brand | Separate written agreement |
 
 ## Decisions (defaults chosen so work can start; revisit when the client answers)
 
 | # | Decision | Default for now | Revisit when |
 |---|---|---|---|
-| 1 | Licence | Keep PolyForm Noncommercial; sell commercial licences. A later move to AGPL + commercial dual licence is possible (needs a CLA from day one so all copyright stays with the holder). | Before the first outside contribution |
+| 1 | Licence | The Slicer and its ports use GNU AGPL-3.0. Alloy-owned projects outside the Slicer use the [Alloy Paid Commercial Licence](../LICENSE). | Before changing terms or accepting a contribution that needs a different licence |
 | 2 | Client manufacturing process | 3D-printing checks first (wall, overhang, min feature); moulding checks (draft, uniform wall, ribs) as a second check pack | Client confirms process |
 | 3 | Server | Static, self-hosted, no backend for v1. Team features (shared libraries, audit log) later and optional. | A client asks for shared libraries |
 | 4 | PCB input | STEP of the assembled board (KiCad/Altium export) + in-app tagging of connectors, buttons, LEDs, keep-outs | KiCad plugin or IDF import becomes worth it |

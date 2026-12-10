@@ -296,7 +296,7 @@ Serve `dist/` over http(s); opening `index.html` from `file://` blocks the STEP 
 
 ## Licence
 
-Covered by the repository licence, [PolyForm Noncommercial 1.0.0](../LICENSE). Third-party components keep their own licences; see [THIRD_PARTY.md](THIRD_PARTY.md).
+Alloy-owned Forge work is covered by the [Alloy Paid Commercial Licence](LICENSE). A one-time purchase covers the version and scope in the accepted order. See [LICENSING.md](../LICENSING.md) and the [third-party notices](THIRD_PARTY.md).
 
 ## Organic forms
 
