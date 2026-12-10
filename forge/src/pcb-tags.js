@@ -64,7 +64,7 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   const comps = [], keeps = (pcb.keep || []).filter((k) => k.source !== assetId), kept = [];
   const M = orientOf(a);
   const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
-  const flags = (p) => ({ ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
+  const flags = (p) => ({ ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }), ...(p.face ? { openDir: p.face } : {}) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
   const wrapped = []; // components made from tag "component": the ones that may be merged
   for (const [idx, p0] of a.parts.entries()) {
     if (!live(p0)) continue;

@@ -13,6 +13,7 @@ import { syntheticCaseWithHookStep } from './tools/synth-case.mjs';
 import { seamOf, intervals } from './tools/seam-probe.mjs';
 import { FASTENERS } from './templates/pcb-enclosure/generate.js';
 import { wrapSentence, recessText } from './src/device.js';
+import { canFlush, flushPlan } from './src/flush-tips.js';
 
 let k, S, asset;
 before(async () => {
@@ -87,11 +88,17 @@ test('a connector that overhangs the board edge: the face is where the board edg
   assert.equal(usb.tipRecess, 1.9); assert.equal(usb.recessGap, 2.6); assert.equal(usb.recessBy, 'the board');
   assert.equal(recessText(P), 'Inside the outer face: the usb c receptacle with a very long manufacturer part name 1.9 mm in (the board ends 2.6 mm short of the face: its space and the wall); the opening stays open.');
   assert.doesNotMatch(wrapSentence(P, [1, 1, 1]), /Inside the outer face|reaches as far/);
+  // round 19 Q9: a tip 1.9 mm in does not stick out; the card says it is reachable, how deep and why. A receptacle the board holds: no Make them flush
+  assert.match(wrapSentence(P, [1, 1, 1]), /^Wrapped 4 parts, the usb c receptacle with a very long manufacturer part name reachable through an opening, 1\.9 mm below the surface \(the board ends 2\.6 mm short of the face\); /);
+  assert.doesNotMatch(wrapSentence(P, [1, 1, 1]), /sticks out/);
+  assert.equal(canFlush(P), false); assert.equal(flushPlan(P), null);
   const r = await S.build(P), rec = S.builds.get(r.id);
   try {
     const cap = rec.bodies.get('Cap'), face = k.bounds(cap).max[0];
     assert.ok(Math.abs(face - (board.box[1] + 2.6)) < 0.05, `the rear face (${face.toFixed(2)}) is the board edge plus space and wall`);
     assert.ok(Math.abs(face - usb.box[1] - 1.9) < 0.05, 'the connector tip is 1.9 mm inside it, as said');
     const c = S.check(r.id, {}); for (const re of [/^no interference: BOARD/, /has an opening through the wall/]) { const row = c.checks.find((q) => re.test(q.check || q.label)); assert.ok(row && row.pass, `${row && (row.check || row.label)}: ${row && row.detail}`); }
+    // a receptacle is reached by a plug through its opening: the flush row is for contacts and controls (pins, switches), so the generated file has none
+    assert.equal(c.checks.find((q) => q.label === 'Sticks-out tips flush or proud'), undefined, 'no tip row for a receptacle');
   } finally { S.dispose(r.id); }
 });

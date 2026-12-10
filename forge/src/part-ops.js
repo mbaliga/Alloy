@@ -204,6 +204,9 @@ export function partOp(P, op, actor = 'ai') {
       if (!a || a.kind !== 'assembly') throw new Error('there is no imported assembly (Import > PCB assembly first)');
       const role = String(op.role || '').toLowerCase().replace(/[ -]/g, '_'), map = { sticks_out: 'sticks', stick_out: 'sticks', old_case: 'case', leave_out: 'out', keep: 'inside' }, r = map[role] || role;
       if (!ROLES.includes(r)) throw new Error(`role must be one of ${ROLES.join(', ')} (Inside, Sticks out, Old case, Leave out)`);
+      const face = op.face == null || op.face === '' ? null : String(op.face);
+      if (face != null && !['+x', '-x', '+y', '-y', '+z', '-z'].includes(face)) throw new Error('face must be one of +x, -x, +y, -y, +z, -z. It is the side of the enclosure the opening faces.');
+      if (face != null && r !== 'sticks') throw new Error('face goes with role "sticks" only');
       let idx, label;
       if (op.family != null) { const f = findFamily(a, op.family); idx = f.idx; label = `${f.count} ${f.label}${f.count > 1 && !/s$/.test(f.label) ? 's' : ''}`; }
       else { const list = Array.isArray(op.part) ? op.part : [op.part]; idx = list.map((x) => resolvePart(P, { asset: id, part: x }).i); label = idx.length === 1 ? `"${a.parts[idx[0]].name}"` : `${idx.length} parts`; }
@@ -213,8 +216,8 @@ export function partOp(P, op, actor = 'ai') {
       if (locked.length === todo.length) throw new Error(`${label} ${todo.length === 1 ? 'is' : 'are'} locked by the user — cannot change the role. Tell the user it needs unlocking.`);
       const go = todo.filter((i) => !a.parts[i].locked);
       let changed = 0;
-      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (roleOf(p) + '|1' !== was) changed++; }
-      log.push(`~ ${label}: ${ROLE_LABEL[r]}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
+      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
+      log.push(`~ ${label}: ${ROLE_LABEL[r]}${face ? ` (opening on ${face})` : ''}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
       if (changed && hasEnclosure(P)) { markStale(P, label.replace(/"/g, ''), 'changed', false); log.push('! the enclosure was designed with the old roles: it is out of date until you press redesign'); }
       break;
     }

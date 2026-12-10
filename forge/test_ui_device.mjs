@@ -20,6 +20,7 @@ const R = await import('replicad'), { default: initOC } = await import('replicad
 R.setOC(await initOC());
 const { syntheticDeviceStep } = await import('./tools/synth-device.mjs');
 const step = Buffer.from(await syntheticDeviceStep(R, { smalls: 207 }));
+const deep = Buffer.from(await syntheticDeviceStep(R, { smalls: 40, deepStick: true, magnetsFlush: true })); // r19 Q9: pogo pins between two magnets that reach their tip plane
 const FILE = 'device-assembly-rev-A.step';
 
 const dist = path.resolve('dist');
@@ -166,8 +167,38 @@ async function modelPath(label, ctx) {
   assert.ok(!seen.some((t) => /Could not read the model as an assembly/.test(t)), label + ': the second press never gives a false refusal');
   await page.close();
 }
-if (process.env.ONLY !== 'phone') { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await run('desktop', c, false); await modelPath('desktop', c); }
-if (process.env.ONLY !== 'desktop') await run('phone', await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), true);
+// r19 Q9: pogo pin tips that two Inside magnets keep 1.6 mm below the surface. The card never says they stick out, the scorecard row
+// "Sticks-out tips flush or proud" fails with the depth and the magnets, and "Make them flush" (one undoable step) sets the magnets to
+// Sticks out on that side and designs again: the tips are flush, the row passes, DETAILS names the parts it opened, one Undo goes back.
+async function flushFlow(label, ctx, touch) {
+  const page = await open(ctx);
+  await page.evaluate(() => { localStorage.clear(); window.__af.commit({ ...window.__af.S.project, features: [], bodies: {}, assets: {} }); window.__af.S.asmPending = true; });
+  await page.setInputFiles('#file', { name: 'dock-rev-B.step', mimeType: 'application/step', buffer: deep });
+  await waitReply(page, /Read dock-rev-B/, 120000);
+  await press(page, '#import-chips [data-act=slimmer]', touch);
+  await waitReply(page, /4 pogo pin tips reachable through openings, [\d.]+ mm below the surface \(the base magnets reach as far\)/);
+  const head = await page.evaluate(() => document.querySelector('#reply .txt span').textContent);
+  assert.doesNotMatch(head, /pogo pin tips?[^;]* stick/, label + ': the pogo pin tips are never said to stick out: ' + head);
+  const row = (re) => page.evaluate(async (src) => { const c = await window.__af.S.result.check({}); const r = c.checks.find((k) => new RegExp(src).test(k.label)); return r && { pass: r.pass, detail: r.detail }; }, re.source);
+  const r1 = await row(/^Sticks-out tips flush or proud$/);
+  assert.ok(r1 && !r1.pass && /^POGO_PIN1, POGO_PIN2, POGO_PIN3, POGO_PIN4 [\d.]+ mm below the outer surface on [-+][xyz] \(the base magnets reach as far\)$/.test(r1.detail), label + ': ' + JSON.stringify(r1));
+  assert.ok((await row(/has an opening through the wall/)).pass, label + ': the openings exit');
+  await page.waitForSelector('#reply [data-act=flush]', { timeout: 30000 });
+  const undo0 = await page.evaluate(() => window.__af.S.undo.length);
+  await page.locator('#reply [data-act=flush]').scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+  await press(page, '#reply [data-act=flush]', touch);
+  await page.waitForFunction(() => { const a = Object.values(window.__af.S.project.assets).find((x) => x.kind === 'assembly'); return a && a.parts.filter((p) => /^BASE_MAGNET/.test(p.name)).every((p) => p.role === 'sticks'); }, null, { timeout: 30000 });
+  await waitReply(page, /Wrapped \d+ parts, [^;]*4 pogo pin tips[^;]* stick out;/);
+  assert.doesNotMatch(await page.evaluate(() => document.querySelector('#reply .txt span').textContent), /below the surface/, label + ': every tip at the surface');
+  assert.match(await reply(page), /Opened BASE_MAGNET1, BASE_MAGNET2 \(now Sticks out, on the same side as the tips\)/, label + ': DETAILS names the parts it opened');
+  const r2 = await row(/^Sticks-out tips flush or proud$/); assert.ok(r2 && r2.pass, label + ': ' + JSON.stringify(r2));
+  assert.equal(await page.evaluate(() => window.__af.S.undo.length), undo0 + 1, label + ': one undoable step');
+  await page.evaluate(() => window.__af.undo ? window.__af.undo() : document.querySelector('#undo').click());
+  await page.waitForFunction(() => { const a = Object.values(window.__af.S.project.assets).find((x) => x.kind === 'assembly'); return a.parts.filter((p) => /^BASE_MAGNET/.test(p.name)).every((p) => p.role !== 'sticks'); }, null, { timeout: 30000 });
+  await page.close();
+}
+if (process.env.ONLY !== 'phone') { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await run('desktop', c, false); await modelPath('desktop', c); await flushFlow('desktop', c, false); }
+if (process.env.ONLY !== 'desktop') { const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await run('phone', c, true); await flushFlow('phone', c, true); }
 await browser.close(); srv.close();
 assert.deepEqual(errors, [], 'no page errors');
 assert.deepEqual(nets, [], 'no requests beyond the app origin');

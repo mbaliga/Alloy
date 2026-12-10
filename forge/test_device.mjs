@@ -15,6 +15,7 @@ import { readAssembly } from './src/assembly.js';
 import { findBoard, boardInfo, guessOrient, guessTags, applyGuess, findCase } from './src/assembly-design.js';
 import { familiesOf, summaryOf, roleOf, wrapInfo, wrapSentence, recessText, the, sizeHint, organicStations } from './src/device.js';
 import { localPlan } from './src/local-prompt.js';
+import { canFlush, flushPlan } from './src/flush-tips.js';
 import { orientBox, orientOf } from './src/assembly.js';
 import { syntheticDeviceStep } from './tools/synth-device.mjs';
 
@@ -227,6 +228,73 @@ test('Sticks-out parts protrude: a long switch beside the pogo pins does not str
     for (const pin of pins) { const pb = tipProbe(pin, far); assert.ok(vol(shell, pb) + vol(cap, pb) < 1e-6, `${pin.name}: the channel exits though the face is held out`); }
   } finally { sess.dispose(b.id); }
 });
+// round 19 Q9: four pogo pin tips behind a wall that two Inside magnets hold out (the magnets reach the tips' plane). The app never says such a tip
+// sticks out: the card says how deep and why, the scorecard row "Sticks-out tips flush or proud" fails with the depth and the parts that hold the face
+// out, the opening starts at the tip plane, and "Make them flush" (src/flush-tips.js: one set_part_role with the face, then design_enclosure) brings
+// the tips to the surface, after which the row passes. Locked magnets are never changed.
+test('Sticks-out tips held below the surface by Inside parts: said exactly, a failing scorecard row, the opening starts at the tip, Make them flush fixes it, locks respected', { timeout: 400000 }, async () => {
+  const aB = readAssembly(occt, await syntheticDeviceStep(R, { smalls: 40, deepStick: true, magnetsFlush: true }), 'device').asset;
+  const fr = () => { const a = JSON.parse(JSON.stringify(aB)); a.orient = guessOrient(a); applyGuess(a, guessTags(a)); return a; };
+  const vol = (s, bx) => { if (!s) return 0; try { const x = s.intersect(k.box(...bx)); return x.solids.length ? k.volume(x) : 0; } catch (_) { return 0; } };
+  const geo = (c) => { const a = 'xyz'.indexOf(c.opening[1]), hi = c.opening[0] === '+'; return { a, hi, tip: c.box[2 * a + (hi ? 1 : 0)] }; };
+  const outerFace = (shell, c, far) => { const { a, hi } = geo(c), nb = c.box.slice(); for (const q of [0, 1, 2]) if (q !== a) { nb[2 * q] -= 2.5; nb[2 * q + 1] += 2.5; } nb[2 * a] = far.min[a]; nb[2 * a + 1] = far.max[a]; const fb = k.bounds(shell.intersect(k.box(...nb))); return hi ? fb.max[a] : fb.min[a]; };
+  const farOf = (rec) => { const bs = [...rec.bodies.values()].map((x) => k.bounds(x)); return { min: [0, 1, 2].map((q) => Math.min(...bs.map((x) => x.min[q])) - 5), max: [0, 1, 2].map((q) => Math.max(...bs.map((x) => x.max[q])) + 5) }; };
+  for (const opts of [{ fit: 'tight' }, { style: 'organic', fit: 'tight' }]) {
+    const lab = JSON.stringify(opts), P = applyOps(projectOf(fr()), [{ op: 'design_enclosure', asset: 'asm1', ...opts }]).project;
+    const pins = P.pcb.components.filter((c) => /^POGO_PIN/.test(c.name)); assert.equal(pins.length, 4);
+    assert.ok(pins.every((c) => c.tipRecess > 0.5 && c.recessBy === 'the base magnets' && c.recessN === 2), `${lab}: ` + JSON.stringify(pins.map((c) => [c.tipRecess, c.recessBy])));
+    const depth = Math.max(...pins.map((c) => c.tipRecess)).toFixed(1);
+    // (a) the card: never "stick out" for the pogo pins; the depth and the magnets instead
+    const ws = wrapSentence(P, [1, 1, 1]);
+    assert.ok(ws.includes(`4 pogo pin tips reachable through openings, ${depth} mm below the surface (the base magnets reach as far)`), `${lab}: ${ws}`);
+    assert.doesNotMatch(ws.replace(/;.*$/, ''), /pogo pin tips?[^;]* stick/, `${lab}: the pogo pin tips are never said to stick out: ${ws}`);
+    assert.ok(canFlush(P), lab);
+    const sess = createSession(k), b = await sess.build(P);
+    try {
+      const rec = sess.builds.get(b.id), shell = rec.bodies.get('Shell'), cap = rec.bodies.get('Cap'), far = farOf(rec);
+      for (const pin of pins) {
+        const { a, hi, tip } = geo(pin), face = outerFace(shell, pin, far), r = hi ? face - tip : tip - face;
+        assert.ok(Math.abs(r - pin.tipRecess) <= 0.15, `${lab}: ${pin.name} measured ${r.toFixed(2)} mm below the surface, the card says ${pin.tipRecess}`);
+        // (c) the opening starts at the tip plane: the pin's full cross-section, from 0.05 mm behind its tip to past the body, meets no material
+        const pb = pin.box.slice(); pb[2 * a] = hi ? tip - 0.05 : far.min[a]; pb[2 * a + 1] = hi ? far.max[a] : tip + 0.05;
+        assert.ok(vol(shell, pb) + vol(cap, pb) < 1e-6, `${lab}: material between ${pin.name}'s tip and its opening`);
+      }
+      const c = sess.check(b.id, {});
+      const open = rowOf(c, /has an opening through the wall/); assert.ok(open && open.pass, `${lab}: ${open && open.detail}`);
+      const row = rowOf(c, /^Sticks-out tips flush or proud$/); assert.ok(row, `${lab}: the row exists: ` + c.checks.map((x) => x.label).join(' | '));
+      assert.equal(row.pass, false, `${lab}: ${row.detail}`);
+      assert.ok(row.detail.includes(`POGO_PIN1, POGO_PIN2, POGO_PIN3, POGO_PIN4 ${depth} mm below the outer surface on ${pins[0].opening} (the base magnets reach as far)`), `${lab}: ${row.detail}`);
+      assert.equal(c.checks.indexOf(row), c.checks.indexOf(open) + 1, 'the row follows the openings row');
+    } finally { sess.dispose(b.id); }
+    // (b) Make them flush: one set_part_role (the magnets, Sticks out, opening on the pins' side) and design_enclosure, applied as one step
+    const fp = flushPlan(P); assert.ok(fp && fp.flush, `${lab}: ${JSON.stringify(fp)}`);
+    assert.deepEqual(fp.parts, ['BASE_MAGNET1', 'BASE_MAGNET2']);
+    assert.deepEqual(fp.ops.map((o) => o.op), ['set_part_role', 'design_enclosure']);
+    assert.equal(fp.ops[0].role, 'sticks'); assert.equal(fp.ops[0].face, pins[0].opening);
+    const Q = applyOps(P, fp.ops, { actor: 'user' }).project;
+    assert.ok(Q.pcb.components.filter((x) => x.stick && x.opening).every((x) => !(x.tipRecess > 0.5)), `${lab}: every Sticks-out tip flush in the plan`);
+    assert.doesNotMatch(wrapSentence(Q, [1, 1, 1]), /below the surface/, lab);
+    const s2 = createSession(k), b2 = await s2.build(Q);
+    try {
+      const rec = s2.builds.get(b2.id), shell = rec.bodies.get('Shell'), far = farOf(rec);
+      for (const pin of Q.pcb.components.filter((x) => /^POGO_PIN/.test(x.name))) { const { hi, tip } = geo(pin), face = outerFace(shell, pin, far), r = hi ? face - tip : tip - face; assert.ok(r <= 0.5, `${lab}: ${pin.name} ${r.toFixed(2)} mm below the surface after Make them flush`); }
+      const c = s2.check(b2.id, {}), row = rowOf(c, /^Sticks-out tips flush or proud$/); assert.ok(row && row.pass, `${lab}: ${row && row.detail}`);
+      const kept = rowOf(c, /^Every kept part is inside/); assert.ok(kept && kept.pass, `${lab}: ${kept && kept.detail}`);
+    } finally { s2.dispose(b2.id); }
+  }
+  // locks: a locked magnet is never changed; both locked, no chip and no plan
+  const P = applyOps(projectOf(fr()), [{ op: 'design_enclosure', asset: 'asm1', fit: 'tight' }]).project, A = P.assets.asm1, mi = (n) => A.parts.findIndex((p) => p.name === n);
+  const L1 = applyOps(P, [{ op: 'set_part_locked', asset: 'asm1', part: mi('BASE_MAGNET1'), locked: true }], { actor: 'user' }).project;
+  const f1 = flushPlan(L1); assert.ok(f1 && !f1.parts.includes('BASE_MAGNET1') && f1.ops[0].part.every((i) => i !== mi('BASE_MAGNET1')), JSON.stringify(f1));
+  assert.equal(f1.flush, false, 'the locked magnet still holds the face out, and the plan says so'); assert.match(f1.why, /locked/);
+  const Q1 = applyOps(L1, f1.ops, { actor: 'user' }).project; assert.equal(Q1.assets.asm1.parts[mi('BASE_MAGNET1')].role, 'inside');
+  const L2 = applyOps(L1, [{ op: 'set_part_locked', asset: 'asm1', part: mi('BASE_MAGNET2'), locked: true }], { actor: 'user' }).project;
+  assert.equal(canFlush(L2), false); assert.equal(flushPlan(L2), null);
+  // the face goes with the role and is checked
+  assert.throws(() => applyOps(P, [{ op: 'set_part_role', asset: 'asm1', part: mi('BASE_MAGNET2'), role: 'sticks', face: 'up' }], { actor: 'user' }), /face must be one of/);
+  assert.throws(() => applyOps(P, [{ op: 'set_part_role', asset: 'asm1', part: mi('BASE_MAGNET2'), role: 'inside', face: '-y' }], { actor: 'user' }), /face goes with role "sticks"/);
+  const back = applyOps(Q1, [{ op: 'set_part_role', asset: 'asm1', part: mi('BASE_MAGNET2'), role: 'inside' }], { actor: 'user' }).project; assert.equal(back.assets.asm1.parts[mi('BASE_MAGNET2')].face, undefined);
+});
 test('organic is smaller than the straight body for the same fit, and tight is smaller than normal', async () => {
   const env = async (opts) => { const P = applyOps(projectOf(fresh()), [{ op: 'design_enclosure', asset: 'asm1', ...opts }]).project, sess = createSession(k), b = await sess.build(P); try { return sess.check(b.id, { noKept: true }).metrics.envelope_mm; } finally { sess.dispose(b.id); } };
   const [n, t] = [await env({}), await env({ fit: 'tight' })], vol = (e) => e[0] * e[1] * e[2];
@@ -301,9 +369,12 @@ test('names in replies: a generic family label takes no article ("part 2 and the
   const part = (i, name, mn, mx, tag) => ({ i, name, tris: 12, bbox: { min: mn, max: mx }, tag });
   const a = { kind: 'assembly', name: 'x', orient: [1, 0, 0, 0, 1, 0, 0, 0, 1], parts: [part(0, 'OPEN_CASCADE_STEP_TRANSLATOR-7', [0, 0, -20], [8, 6, 40], 'component'), part(1, 'BATTERY', [0, 0, 0], [28, 9, 16], 'component'), part(2, 'SWITCH', [10, 0, 0], [14, 4, 6], 'component'), part(3, 'CASING', [-4, -3, -4], [34, 14, 34], 'case')] };
   a.parts[3].vol = 3000;
-  const P = emptyProject(); P.assets.asm1 = a; P.pcb = { components: [{ name: 'A', opening: '-x', source: 'asm1', part: 0 }, { name: 'B', opening: '-y', source: 'asm1', part: 2 }] };
+  const P = emptyProject(); P.assets.asm1 = a; P.pcb = { components: [{ name: 'A', opening: '-x', source: 'asm1', part: 0, stick: true }, { name: 'B', opening: '-y', source: 'asm1', part: 2, stick: true }] };
   assert.ok(familiesOf(a).some((f) => f.label === 'part 60 mm'));
   assert.match(wrapSentence(P, [40, 20, 60]), /^Wrapped 3 parts, part 60 mm and the switch stick out; /);
+  // r19 Q9: a part kept Inside that got an opening (it reaches the face) sits behind the wall: reachable, never "sticks out"
+  delete P.pcb.components[0].stick;
+  assert.match(wrapSentence(P, [40, 20, 60]), /^Wrapped 3 parts, the switch sticks out; part 60 mm reachable through an opening; /);
   assert.match(sizeHint(P, [40, 20, 60]), /^Part 60 mm sets the size\. Say "leave out part 60 mm" to go about \d+ % smaller/);
 });
 test('performance: a 226-solid look-alike reads, designs, builds and checks in bounded time', { timeout: 300000 }, async () => {

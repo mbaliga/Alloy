@@ -158,6 +158,27 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const open = edges.length - shut.length - asked.length;
     chk('every part that sticks out has an opening through the wall', shut.length === 0,
       shut.length ? `closed: ${shut.join('; ')}` : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
+    // an opening that exits is not enough: a Sticks-out contact whose tip sits behind the outer surface does not stick out (round 19 Q9: pogo pins 1.6 mm
+    // below the surface, behind holes, cannot reach a charger). Measured on the body: the outermost material in a column around the part's
+    // cross-section (its opening plus the wall around it) against the tip. More than 0.5 mm below it fails, with the depth and what holds the face out.
+    const sticks = edges.filter((e) => e.comp.stick && e.comp.flushTip && !(portOverride(pcb, e.comp.name) || {}).remove); // contacts and parts set to Sticks out by hand (assembly-design.js flushTip); a receptacle is reached through its opening
+    if (sticks.length && far) {
+      const deep = new Map(); let worst = -Infinity;
+      for (const { comp, dir } of sticks) {
+        const a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+', tip = comp.box[2 * a + (hi ? 1 : 0)], m = 1.5, b = comp.box.slice();
+        for (const q of [0, 1, 2]) if (q !== a) { b[2 * q] -= m; b[2 * q + 1] += m; }
+        b[2 * a] = far.min[a]; b[2 * a + 1] = far.max[a];
+        let face = null;
+        for (const body of [shell, cap]) { if (!body) continue; try { const x = body.intersect(k.box(...b)); if (!x.solids.length) continue; const bb = k.bounds(x), f = hi ? bb.max[a] : bb.min[a]; face = face == null ? f : hi ? Math.max(face, f) : Math.min(face, f); } catch (_) { /* no material there */ } }
+        if (face == null) continue;
+        const r = r1(hi ? face - tip : tip - face); worst = Math.max(worst, r);
+        if (r > 0.5) { const key = `${dir}|${comp.recessBy || ''}`, g = deep.get(key) || { dir, r: 0, names: [], by: comp.recessBy, many: comp.recessN > 1, gap: comp.recessGap }; g.names.push(comp.name); g.r = Math.max(g.r, r); deep.set(key, g); }
+      }
+      const why = (g) => (!g.by ? 'the body there' : g.gap != null ? `${g.by} ${g.many ? 'end' : 'ends'} ${r1(g.gap)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by} ${g.many ? 'reach' : 'reaches'} as far`);
+      chk('Sticks-out tips flush or proud', deep.size === 0, deep.size
+        ? [...deep.values()].map((g) => `${g.names.sort((p, q) => p.localeCompare(q, undefined, { numeric: true })).join(', ')} ${g.r.toFixed(1)} mm below the outer surface on ${g.dir} (${why(g)})`).join('; ')
+        : `${sticks.length} of ${sticks.length} at or past the outer surface${worst > 0 ? ` (deepest ${worst.toFixed(1)} mm in)` : ''}`);
+    }
   }
 
   for (const c of comps) if (c.emitter) {

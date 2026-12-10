@@ -19,6 +19,8 @@ import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } fr
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags, applyGuess } from './assembly-design.js';
 import { summaryOf, wrapSentence, recessText, sizeHint, roleOf } from './device.js';
+import { canFlush, flushPlan, recessedTips } from './flush-tips.js';
+import { keepEditing } from './keep-edit.js';
 import { mountReview } from './review-ui.js'; // the review card after an import: one model call in the background, or the local rules
 import { stepModelImport, asksEnclosure, modelToAssembly, assemblyId } from './import-review.js';
 import { bedState, bedLabel, bedTitle, dropToBedOps } from './bed.js';
@@ -335,7 +337,7 @@ let pageTabs = null, loopsPage = null, popout = null, renderUi = null, imgSettin
 function renderPanes() {
   document.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('on', b.dataset.pane === S.pane));
   document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.id !== 'p-' + S.pane && !(popout && ((p.id === 'p-analyze' && popout.isOut('analysis')) || (p.id === 'p-loop' && popout.isOut('loops')) || (p.id === 'p-render' && popout.isOut('render')) || (p.id === 'p-reports' && popout.isOut('reports')))); }); // a popped-out tab keeps its pane shown, in its window
-  layersPanel.render(); renderParams(); renderCheck();
+  keepEditing($('#left'), () => { layersPanel.render(); renderParams(); renderCheck(); }); // a redraw after a build keeps the field being typed in (src/keep-edit.js)
   if (loopPane) loopPane.refresh();
   if (extUi) { extUi.refreshTabs(); if (S.pane === 'ext') extUi.renderExtPane($('#p-ext')); refreshAddMenu(); }
   if (analyzeUi) { analyzeUi.refreshTabs(); if (S.pane === 'analyze' || (popout && popout.isOut('analysis'))) { const ap = $('#p-analyze'); if (popout && popout.isOut('analysis')) ap.hidden = false; analyzeUi.render(ap); } } // a popped-out Analysis window shows the pane wherever the left panel is
@@ -1276,7 +1278,10 @@ async function designGuard({ before, lead = '' } = {}) {
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
     const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
     const bad = (x) => x.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
-    const check = async () => { await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? R.check({}) : { passed: true, checks: [] }; };
+    // a Sticks-out tip below the surface is said on the card and fixed by its own chip (Make them flush): a looser level or a straight body would not
+    // bring it out, so that row does not send the design down the ladder (it stays failing on the scorecard)
+    const FLUSH_ROW = /^Sticks-out tips flush or proud$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || FLUSH_ROW.test(c.label || c.check || '')) });
+    const check = async () => { await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
     const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
     const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, wall: +enc.wall, clearance: +enc.clearance, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
     const out = await settle({ check, read, redesign });
@@ -1295,6 +1300,8 @@ async function designGuard({ before, lead = '' } = {}) {
         replyCard.addChip('Roomier', st.level > 0 ? 'One step looser' : '3 mm around the parts', go(st.level > 0 ? [{ op: 'design_enclosure', asset: asm, step: -1 }] : [{ op: 'design_enclosure', asset: asm, clearance: 3 }], st.level > 0 ? 'Roomier: one step looser.' : 'Roomier: 3 mm around the parts.'), { 'data-act': 'roomier' }, rid, true);
         replyCard.addChip(org ? 'Boxy' : 'Organic', org ? 'A straight body again' : 'A smooth body that follows the parts', go([{ op: 'design_enclosure', asset: asm, style: org ? 'monolith' : 'organic' }], org ? 'A straight body.' : 'An organic body: smooth outside, following the parts.'), { 'data-act': 'organic' }, rid, true);
         replyCard.addChip('Slimmer', 'One step tighter: 1.2 mm walls, 0.2 mm around the parts, margins from the parts', go([{ op: 'design_enclosure', asset: asm, step: 1 }], 'Slimmer: one step tighter.'), { 'data-act': 'slimmer' }, rid, true);
+        // Sticks-out tips an Inside part keeps below the surface (round 19 Q9): one tap sets the parts that hold the face out to Sticks out and designs again
+        if (canFlush(S.project)) { const by = [...new Set(recessedTips(S.project).map((c) => c.recessBy).filter(Boolean))].join(', '); const who = by || 'the parts that hold the face out'; replyCard.addChip('Make them flush', `Set ${who} to Sticks out and design again. The tips come to the surface; each opening faces the side of its tips.`, () => makeFlush(), { 'data-act': 'flush' }, rid, true); }
       }
       if (before != null && before > now + 0.05) addNote(`${(before - now).toFixed(1)} cm3 smaller than before (${before.toFixed(1)} to ${now.toFixed(1)} cm3, measured).`, null, rid);
       S.lastCm3 = now;
@@ -1313,14 +1320,22 @@ async function runLocalPlan(lp, { before } = {}) {
     const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
     if (r) { S.fitted = false; commit(r.project); blip(980); }
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
-    const log = r ? r.log : [];
     const designed = lp.ops.some((o) => o.op === 'design_enclosure');
+    const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
     say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, designed && !lp.run ? nextStrip() : null));
+    if (lp.note) addNote(lp.note);
     if (designed) await designGuard({ before, lead: lp.lead });
     const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
     if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); return; }
     if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
   } catch (e) { say('✕ ' + String(e.message || e)); }
+}
+/** The chip "Make them flush": the plan is tried on a copy (src/flush-tips.js), then applied as one undoable step; DETAILS names the parts it opened. */
+function makeFlush() {
+  const fp = flushPlan(S.project);
+  if (!fp || !fp.ops) { say(`Could not make the tips flush${fp && fp.why ? ': ' + fp.why : ': the parts that hold the face out are locked or the board'}. Nothing was changed.`); return; }
+  const list = fp.parts.join(', ');
+  return runLocalPlan({ ops: fp.ops, run: null, understood: true, say: fp.flush ? 'Made the tips flush. Designed again with the parts that held the face out set to Sticks out.' : 'Some tips are still below the surface. Set the parts that held the face out to Sticks out and designed again.', note: `Opened ${list} (now Sticks out, on the same side as the tips)${fp.flush ? '' : `; still below the surface: ${fp.left.join(', ')} (${fp.why})`}.` }, { before: S.lastCm3 });
 }
 /** The chip "Without the header": delete the assumed tallest part and design the same enclosure again, in one undoable step. */
 function dropAssumed(w) {
@@ -1428,6 +1443,7 @@ async function boot() {
   $('#s-keys').onclick = () => chromeEnv.openShortcuts();
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
+  $('#settings').addEventListener('close', () => { offlineUi && offlineUi.dismissFirst && offlineUi.dismissFirst(); }); // Done or Esc: the first-run offline note goes with the no-key line (the demo script, step 0)
   $('#s-provider').addEventListener('change', () => { keyLabel(); const d = PROVIDERS[$('#s-provider').value]; if (!$('#s-model').dataset.touched) $('#s-model').value = d.model; if (!$('#s-base').dataset.touched) $('#s-base').value = ''; $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
   $('#s-base').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#s-eye').onclick = () => { const k = $('#s-key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#s-eye').textContent = show ? 'Hide' : 'Show'; $('#s-eye').setAttribute('aria-pressed', String(show)); $('#s-eye').setAttribute('aria-label', show ? 'Hide key' : 'Show key'); };
@@ -1633,7 +1649,7 @@ async function boot() {
   mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
-  window.__af = { get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

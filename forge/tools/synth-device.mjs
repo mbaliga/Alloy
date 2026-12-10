@@ -3,14 +3,15 @@
 // four pogo-pin-like pins pointing out of one end, two magnets, a bolt and a nut, many tiny parts with generic translator-style and part-number
 // names, and a five-solid old case (two hollow halves, a clamp, a rod and a boss). Built z-up, then turned to a y-up frame like many CAD exports.
 //
-//   syntheticDevice(R, { smalls = 40, turned = true, deepStick = false }) -> [{ shape, name }]   (226 solids with smalls = 170)
+//   syntheticDevice(R, { smalls = 40, turned = true, deepStick = false, magnetsFlush = false }) -> [{ shape, name }]   (226 solids with smalls = 170)
 // deepStick adds, under the board, four pogo pins pointing down (tips 4 mm below it), two magnets beside them (2 mm below it, Inside) and a slide switch
-// that reaches 10 mm below it: a long Sticks-out part on the pins' side (round 15 Q9).
+// that reaches 10 mm below it: a long Sticks-out part on the pins' side (round 15 Q9). magnetsFlush (with deepStick) makes the two magnets reach the
+// pins' tip plane (4 mm below the board), so Inside parts hold the face out past the tips, as in a charging dock's pogo pins between two magnets (round 19 Q9).
 //   syntheticDeviceStep(R, opts) -> Uint8Array (STEP bytes)
 // Frame before turning: x = length, y = width, z = up. The pins point to -x, the switch to +y.
 const box = (R, x, y, z, at) => R.makeBaseBox(x, y, z).translate(...at); // centred in x and y, z from at[2]
 
-export function syntheticDevice(R, { smalls = 40, turned = true, deepStick = false } = {}) {
+export function syntheticDevice(R, { smalls = 40, turned = true, deepStick = false, magnetsFlush = false } = {}) {
   const P = [];
   const add = (name, shape) => P.push({ name, shape });
   // the plates: the first is the board in all but name; its box holds the tiny parts below
@@ -30,7 +31,7 @@ export function syntheticDevice(R, { smalls = 40, turned = true, deepStick = fal
   ['PIN', 'PIN1', 'PIN2', 'PIN3'].forEach((n, i) => add(n, box(R, 5, 1.4, 1.4, [-18.5, -4.5 + i * 3, 0.5])));
   if (deepStick) {
     [-1.8, -0.6, 0.6, 1.8].forEach((y, i) => add(`POGO_PIN${i + 1}`, box(R, 1, 1, 4, [-12, y, -4])));
-    add('BASE_MAGNET1', box(R, 3, 3, 2, [-12, -6.5, -2])); add('BASE_MAGNET2', box(R, 3, 3, 2, [-12, 6.5, -2]));
+    const mh = magnetsFlush ? 4 : 2; add('BASE_MAGNET1', box(R, 3, 3, mh, [-12, -6.5, -mh])); add('BASE_MAGNET2', box(R, 3, 3, mh, [-12, 6.5, -mh]));
     add('SLIDE_SWITCH', box(R, 6, 4, 10, [6, 5, -10]));
   }
   add('MAGNET1', box(R, 3, 3, 2.4, [-10, -4, 2.2])); add('MAGNET2', box(R, 3, 3, 2.4, [-10, 4, 2.2]));

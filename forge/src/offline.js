@@ -176,5 +176,7 @@ export function mountOffline(env) {
   // wait for the app to settle before the worker starts saving ~30 MB, so the first screen is never slowed by it
   const go = () => off.start();
   if (document.readyState === 'complete') setTimeout(go, 600); else addEventListener('load', () => setTimeout(go, 600), { once: true });
+  // r19 dry0/dry1: Settings has its own offline row; once it was opened and closed the first-run note has been read there and goes, as OK does
+  off.dismissFirst = () => { clearTimeout(frTimer); if (toast.dataset.mode === 'update') { seen = true; try { localStorage.setItem('alloy.offline.seen', '1'); } catch (_) {} } else frDone(); }; // an update note stays
   return off;
 }

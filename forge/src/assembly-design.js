@@ -13,7 +13,7 @@ import { syncVents, TE_ID } from './vents.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
 import { ASSUMED_POWER_W, seedOps, applySeed, boardPart } from './analysis/defaults.js';
-import { autoRoleOf, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
+import { kindOfPart, autoRoleOf, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -137,6 +137,7 @@ export function applyGuess(asset, g) {
 }
 
 const STYLES = ['monolith', 'bullet', 'cell', 'organic'];
+const FLUSH_KINDS = new Set(['pin']), SEEN_KINDS = new Set(['usb', 'connector', 'led']); // contacts must reach the surface; receptacles and LEDs are reached or seen through their opening
 /** Board heat assumed when an imported assembly says nothing about power (shown as "assumed" in the log, the Conditions and every result verdict). */
 export { ASSUMED_POWER_W };
 
@@ -270,22 +271,35 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
   spec.compact = meta;
   // tips an Inside part keeps inside the outer face: said, with the part that sets the face on that side
-  for (const cp of P.pcb.components) { delete cp.tipRecess; delete cp.recessBy; delete cp.recessGap; }
+  for (const cp of P.pcb.components) { delete cp.tipRecess; delete cp.recessBy; delete cp.recessGap; delete cp.recessN; delete cp.recessParts; delete cp.recessBoard; delete cp.flushTip; }
+  // a contact (a pogo or spring pin) works only at the surface, and so does any part the person set to Sticks out by hand that is not a receptacle or
+  // an LED: its tip must be flush or proud (the scorecard row "Sticks-out tips flush or proud", the chip Make them flush). A receptacle (USB, jack,
+  // connector) or an LED is reached or seen through its opening, and a switch or button found by its name may sit behind its hole (pressed through it):
+  // the card says how deep for those, the row does not fail them.
+  for (const cp of P.pcb.components) { const p = cp.stick && typeof cp.part === 'number' && cp.source === id ? a.parts[cp.part] : null; if (!p) continue; const kd = kindOfPart(p); if (FLUSH_KINDS.has(kd) || (p.roleSet && !SEEN_KINDS.has(kd))) cp.flushTip = true; }
+  const fams = familiesOf(a), famOf = (i) => (a.parts[i] ? fams.find((f) => f.key === familyKey(a.parts[i])) : null);
   for (const [d, all] of Object.entries(bp.parts)) {
     const list = all.filter((x) => T.rec.per[x.name] > 0.5); if (!list.length) continue; // a tip proud of the face (a long part) is what sticking out means
     const r = Math.max(...list.map((x) => T.rec.per[x.name]));
     const ax = 'xyz'.indexOf(d[1]), hi = d[0] === '+', stickNames = new Set(all.map((x) => x.name));
     const holders = bp.pcb.components.filter((x) => Array.isArray(x.box) && !stickNames.has(x.name));
-    const by = holders.sort((p, q) => (hi ? q.box[2 * ax + 1] - p.box[2 * ax + 1] : p.box[2 * ax] - q.box[2 * ax]))[0];
-    const famName = by && typeof by.part === 'number' && a.parts[by.part] ? (familiesOf(a).find((f) => f.key === familyKey(a.parts[by.part])) || {}).label : null;
-    const nm = famName ? the(famName) : by ? partLabel(String(by.name).replace(/\s*\(.*$/, '')).text : 'a part inside';
+    const edgeOf = (x) => x.box[2 * ax + (hi ? 1 : 0)];
+    const by = holders.sort((p, q) => (hi ? edgeOf(q) - edgeOf(p) : edgeOf(p) - edgeOf(q)))[0];
+    // every part that reaches as far as the one that sets the face (two magnets side by side): named together, "the magnets reach as far"
+    const group = by ? holders.filter((x) => Math.abs(edgeOf(x) - edgeOf(by)) <= 0.05) : [];
+    const partsOf = (x) => (Array.isArray(x.members) ? x.members : typeof x.part === 'number' ? [x.part] : []);
+    const named = new Map(); for (const x of group) { const f = typeof x.part === 'number' ? famOf(x.part) : null, key = f ? f.key : x.name, g = named.get(key) || { label: f ? f.label : partLabel(String(x.name).replace(/\s*\(.*$/, '')).text, n: 0 }; g.n += Array.isArray(x.members) ? x.members.length : 1; named.set(key, g); }
+    const words = [...named.values()].map((g) => (g.n > 1 ? `the ${/s$/.test(g.label) ? g.label : g.label + 's'}` : the(g.label)));
+    const nm = words.length ? (words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0]) : 'a part inside';
+    const many = group.reduce((t, x) => t + (Array.isArray(x.members) ? x.members.length : 1), 0) > 1, isBoard = group.some((x) => x.role === 'board');
     // does the holder itself reach the tips' plane, or only its space and the wall past its edge (a connector that overhangs the board edge: the board
     // ends short of the tip, but its edge needs the space and the wall behind the face; round 16 dry run 0)
     const tipAt = (x) => x.box[2 * ax + (hi ? 1 : 0)], tip0 = hi ? Math.min(...list.map(tipAt)) : Math.max(...list.map(tipAt));
     const face = hi ? tip0 + r : tip0 - r, edge = by ? by.box[2 * ax + (hi ? 1 : 0)] : null;
     const gap = edge == null ? null : r2(hi ? face - edge : edge - face), reaches = edge == null || (hi ? edge >= tip0 - 0.05 : edge <= tip0 + 0.05);
-    for (const x of list) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { cp.tipRecess = r2(T.rec.per[x.name]); cp.recessBy = nm; if (!reaches) cp.recessGap = gap; } }
-    const why = reaches ? `${nm} (inside) reaches that far` : `${nm} (inside) ends ${gap} mm short of the outer face: its space and the wall`;
+    const holdParts = [...new Set(group.filter((x) => x.role !== 'board').flatMap(partsOf))];
+    for (const x of list) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { cp.tipRecess = r2(T.rec.per[x.name]); cp.recessBy = nm; cp.recessN = many ? 2 : 1; cp.recessParts = holdParts; if (isBoard) cp.recessBoard = true; if (!reaches) cp.recessGap = gap; } }
+    const why = reaches ? `${nm} (inside) ${many ? 'reach' : 'reaches'} that far` : `${nm} (inside) ${many ? 'end' : 'ends'} ${gap} mm short of the outer face: ${many ? 'their' : 'its'} space and the wall`;
     log.push(`${list.length === 1 ? partLabel(list[0].name).text : list.length + ' parts that stick out'} on ${d}: the tip${list.length === 1 ? ' sits' : 's sit'} ${r2(r)} mm inside the outer face, because ${why}; the opening${list.length === 1 ? ' stays' : 's stay'} open`);
   }
   // a part that reaches into the wall on its side cannot slide in from the rear: its slot would run through the wall to the rear face (a long open

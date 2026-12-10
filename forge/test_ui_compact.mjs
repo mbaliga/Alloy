@@ -44,7 +44,7 @@ async function visit(vp, touch) {
   assert.ok(cm3(s.env) <= s.floor * 1.05, `${T}: envelope ${s.env.map((v) => v.toFixed(1))} = ${cm3(s.env).toFixed(1)} cm3 vs the floor ${s.floor}`);
   assert.ok(cm3(s.env) < 30, T + ': the old compact preset was 40 cm3, this is ' + cm3(s.env).toFixed(1));
   assert.equal(s.clearance, 0.2, T + ': the 0.2 mm clearance is not raised'); assert.equal(s.wall, 1.2);
-  assert.match(s.words, /^Wrapped \d+ parts?(, .+ stick(s)? out)?; \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm; say .+ to change\./, T + ': the first line is a finished past-tense sentence: what was wrapped, what sticks out, the measured size (it used to say "Designed a fitted enclosure: ... ports open")'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
+  assert.match(s.words, /^Wrapped \d+ parts?(, .+ (sticks? out|reachable through (an opening|openings)(, \d+\.\d mm below the surface \([^)]+\))?))?; \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm; say .+ to change\./, T + ': the first line is a finished past-tense sentence: what was wrapped, what sticks out or is reached through an opening (with its depth when it sits below the surface, r19 Q9), the measured size (it used to say "Designed a fitted enclosure: ... ports open")'); assert.doesNotMatch(s.reply, /Designing a fitted|clearance raised/);
   assert.equal(await page.evaluate(() => /…$/.test(document.querySelector('#reply .txt').textContent)), false, T + ': the first line is not cut mid-phrase');
   assert.match(s.notes[0], /^Envelope \d+(\.\d+)? x \d+(\.\d+)? x \d+(\.\d+)? mm \(\d+\.\d cm3\)\. Smallest under Forge's rules: about \d+\.\d cm3/); assert.match(s.notes[0], /this is that size|% above it/);
   // what limits it is behind an `i`, not on the surface

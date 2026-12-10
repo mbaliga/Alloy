@@ -46,6 +46,10 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   const fitChips = () => {
     if (box.dataset.wrapRid !== box.dataset.rid) box.classList.remove('wrap2');
     if (!box.hidden && box.dataset.slim === '1' && box.dataset.head === '1') { box.classList.add('wrap2'); box.dataset.wrapRid = box.dataset.rid; return; } // a headline that must read whole (an import: solids and board) keeps its own line on any width, the chips the line under it
+    // a passive hint (the example's "Describe the enclosure you want, or tap one" and its prompts) stays ONE slim row on every width: from 600 px its words
+    // are one short line (ellipsis) and the no-key note is its short chip (src/page-tabs.js), so the three prompts show whole at rest (r19 dry0: at 1440 px all
+    // three were cut and hidden) and the row still ends below the middle of the view
+    if (!box.hidden && box.dataset.passive === '1') { box.classList.remove('wrap2'); return; }
     if (box.hidden || box.dataset.slim !== '1' || innerWidth < 600) { box.classList.remove('wrap2'); return; }
     const a = box.querySelector('.rc-acts'); if (a && (a.querySelector('.nextstrip') || a.scrollWidth > a.clientWidth + 1)) { box.classList.add('wrap2'); box.dataset.wrapRid = box.dataset.rid; }
   };

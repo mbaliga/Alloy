@@ -306,6 +306,13 @@ html body #bottom>#reply[data-slim="1"].wrap2:not(.hx){flex-wrap:wrap;height:aut
 html body #bottom>#reply[data-slim="1"].wrap2 .txt{flex:1 1 0;max-width:none;order:1}
 html body #bottom>#reply[data-slim="1"].wrap2 .rc-det{order:2}
 html body #bottom>#reply[data-slim="1"].wrap2 .rc-acts{order:4;flex:1 1 100%;min-width:100%;margin-left:0;padding-right:var(--hint-h)}
+@media(min-width:600px){ /* a passive hint (reply-card.js) stays one slim row and shows its prompts whole at rest (r19 dry0): the words are one short line (ellipsis; a tap on them opens the card), the
+   no-key note is its short chip "No AI key: ..." (hover for the whole text, a tap opens it on its own row with Settings), and there is no x */
+ html body #bottom>#reply[data-passive="1"] .txt{max-width:150px}
+ html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-t{max-width:72px}
+ html body #bottom>#reply[data-passive="1"] #nokey.inrow .nk-b{display:none}
+ html body #bottom>#reply[data-passive="1"] .rc-x{display:none} /* the hint folds away by itself on the first press elsewhere or after 15 s (src/hint-row.js): its room goes to the prompts */
+}
 /* an import's headline (r18 Q7: the solid count and the board) is read whole: on a phone it takes the first line across the card, two lines at most, and the chips,
    DETAILS and the x share the 44 px line under it, so the card still ends below the middle of the view */
 @media(max-width:599px){
@@ -371,7 +378,9 @@ html body #bottom>#reply[data-sheet="1"] .rc-body:not([hidden]){display:block}
  html body #bottom>#reply[data-sheet="1"] .rc-acts{flex-wrap:wrap;overflow:visible;row-gap:6px}
  html body #bottom>#reply[data-sheet="1"] .rc-acts .nextstrip{flex-wrap:wrap;row-gap:6px}
  html body #bottom>#reply[data-sheet="1"] .rc-body{overflow:visible}}
-@media(min-width:900px){html body #bottom>#reply[data-sheet="1"]{--rc-w:clamp(220px,calc(25vw - var(--edge) - var(--sar) - var(--rcol-w) - 2 * var(--gap)),420px);right:auto;transform:none;width:var(--rc-w);left:calc(100vw - var(--edge) - var(--sar) - var(--rcol-w) - var(--gap) - var(--rc-w) - var(--bot-left,0px));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap))}}
+@media(min-width:900px){html body #bottom>#reply[data-sheet="1"]{--rc-w:clamp(220px,calc(25vw - var(--edge) - var(--sar) - var(--rcol-w) - 2 * var(--gap)),420px);right:auto;transform:none;width:var(--rc-w);left:calc(100vw - var(--edge) - var(--sar) - var(--rcol-w) - var(--gap) - var(--rc-w) - var(--bot-left,0px));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap))}
+ /* the Shell / Cap readout (#stats) sits at the foot of the right column: the opened card ends above it, never over it (r19) */
+ html body #bottom>#reply[data-sheet="1"]:not(#_){--rc-lift:max(0px,calc(var(--stats-b,0px) - (var(--vh,100vh) - var(--bot-top,0px))));bottom:calc(100% + var(--gap) + var(--rc-lift));max-height:calc(var(--bot-top) - var(--hdr-b) - 2 * var(--gap) - var(--rc-lift))}}
 /* an expanded reply (details, the whole sentence) is read above any open sheet (Layers, Analysis, a popped window): the row that holds it rises over them */
 html body #bottom:has(>#reply[data-sheet="1"]:not([hidden])){z-index:70}
 /* page tabs: an icon and the word; on a phone the icon alone (the aria-label keeps the name) */
@@ -403,8 +412,8 @@ html body .pgtabs .pt-i svg{width:18px;height:18px}
    that card, which then stops short of the legend (src/viewport.js measures --stats-b, --lg-h and --rcard-h) */
 @media(min-width:900px){
  html body #legend:not(#_){bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px),calc(var(--stats-b,0px) + 8px))}
- html body:has(#bottom>#reply[data-sheet="1"]:not([hidden])) #legend:not(#_){bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px),calc(var(--stats-b,0px) + 8px),calc(var(--vh) - var(--bot-top) + var(--rcard-h,0px) + 2 * var(--gap)))}
- html body:has(#legend:not([hidden])) #bottom>#reply[data-sheet="1"]:not(#_){max-height:max(var(--hint-h),calc(var(--bot-top) - var(--hdr-b) - 3 * var(--gap) - var(--lg-h,0px)))}
+ html body:has(#bottom>#reply[data-sheet="1"]:not([hidden])) #legend:not(#_){bottom:max(150px,calc(var(--vh) - var(--bot-top) + 8px),calc(var(--stats-b,0px) + 8px),calc(var(--vh) - var(--bot-top) + var(--rcard-h,0px) + 2 * var(--gap)),calc(var(--stats-b,0px) + var(--rcard-h,0px) + 2 * var(--gap)))} /* the card sits above the readout when it is taller than the bar (r19): the legend above both */
+ html body:has(#legend:not([hidden])) #bottom>#reply[data-sheet="1"]:not(#_){max-height:max(var(--hint-h),calc(var(--bot-top) - var(--hdr-b) - 3 * var(--gap) - var(--lg-h,0px) - var(--rc-lift,0px)))}
 }
 @media(min-width:900px){html body #legend{right:calc(84px + var(--sar,0px));left:auto;width:clamp(132px,calc(24vw - 86px - var(--sar,0px)),280px);box-sizing:border-box}} /* its left edge is at or past 76 % of the width: clear of the 25-75 % centre with a margin, at any desktop width */
 @media(max-width:899px) and (min-width:600px){html body #legend{width:min(250px,calc(25vw - 16px));box-sizing:border-box}}

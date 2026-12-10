@@ -53,6 +53,13 @@ async function flow(page, { phone }) {
   assert.equal(await page.evaluate(() => window.__af.S.project.pcb.components.find((c) => c.name === 'mcu').mass_g), 6, 'a negative mass is refused and the project is unchanged');
   await page.selectOption('[data-part-mass="board"] select', 'rigid'); await page.waitForFunction(() => window.__af.S.project.pcb.components.find((c) => c.name === 'board').stiffness === 'rigid');
   await page.fill('[data-part-mass="board"] input', '9'); await page.press('[data-part-mass="board"] input', 'Tab'); await page.waitForFunction(() => window.__af.S.project.pcb.components.find((c) => c.name === 'board').mass_g === 9);
+  // r19: the landed build redraws the panes; a redraw between typing and Tab once threw the typed number away (the line above timed out now and then).
+  // Forced here: the field keeps its focus and the number, and Tab saves it
+  const bi = '[data-part-mass="board"] input';
+  await page.fill(bi, '11'); await page.evaluate(() => window.__af.renderPanes());
+  assert.deepEqual(await page.evaluate((s) => { const e = document.querySelector(s); return [e === document.activeElement, e.value]; }, bi), [true, '11'], 'a redraw while typing keeps the field focused with the typed number');
+  await page.press(bi, 'Tab'); await page.waitForFunction(() => window.__af.S.project.pcb.components.find((c) => c.name === 'board').mass_g === 11, null, { timeout: 5000 });
+  await page.fill(bi, '9'); await page.press(bi, 'Tab'); await page.waitForFunction(() => window.__af.S.project.pcb.components.find((c) => c.name === 'board').mass_g === 9); // back to the mass the rest of the flow uses
   if (phone) assert.deepEqual(await smallTargets(page, '[data-part-mass] input, [data-part-mass] select'), [], 'the mass fields are at least 36 px');
   if (phone) await page.evaluate(() => document.querySelector('#left')?.classList.remove('show'));
   // the model: materials, duty, supports, the recoil preset, a joint on a rail

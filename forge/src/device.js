@@ -144,6 +144,7 @@ export function applyRole(p, role, by = true) {
   else if (role === 'out') { p.tag = ''; p.role = 'out'; }
   else throw new Error(`role must be one of ${ROLES.join(', ')}`);
   if (by) p.roleSet = true; else delete p.roleSet;
+  if (role !== 'sticks') delete p.face; // the side a Sticks-out part opens on (set_part_role face) goes with the role
 }
 
 // ── clusters
@@ -194,7 +195,8 @@ export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75 } = {}) {
     let best = null;
     for (const d of FACES) {
       const g = gapTo(c.box, env, d), a = AXIS[d[1]];
-      if (c.stick) { if (g <= (c.stickAuto ? Math.max(auto, 0.4 * (env[2 * a + 1] - env[2 * a])) : 1e9) && (!best || g < best.g)) best = { d, g }; } // a named pin or switch reaches for the nearest face, up to 40 % of the way across
+      if (c.stick && c.openDir) { if (d === c.openDir) best = { d, g }; } // the side was said (set_part_role face): it opens there
+      else if (c.stick) { if (g <= (c.stickAuto ? Math.max(auto, 0.4 * (env[2 * a + 1] - env[2 * a])) : 1e9) && (!best || g < best.g)) best = { d, g }; } // a named pin or switch reaches for the nearest face, up to 40 % of the way across
       else if (g <= edge && connectorLike(c) && cross(a) && (!best || g < best.g)) best = { d, g };
     }
     if (best) out[c.name] = best.d;
@@ -310,10 +312,26 @@ export function wrapSentence(P, env) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return null;
   const a = P.assets[id], info = wrapInfo(a), enc = (P.features || []).find((f) => f.type === 'enclosure');
   const comps = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part]);
-  const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map();
-  for (const c of comps) { const k = familyKey(a.parts[c.part]); groups.set(k, (groups.get(k) || 0) + 1); }
-  const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`; }).filter(Boolean);
-  const stick = items.length ? `, ${items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0]} ${items.length === 1 && comps.length === 1 ? 'sticks' : 'stick'} out` : '';
+  const fams = new Map(familiesOf(a).map((f) => [f.key, f])), groups = new Map(), deep = new Map(), ports = new Map();
+  // a tip more than 0.5 mm below the outer face does not stick out: it is reachable through its opening, and the sentence says how deep and why (round 19 Q9).
+  // A part kept Inside that got an opening because it reaches the face (a connector at the edge) sits behind the wall: reachable, never "sticks out".
+  for (const c of comps) {
+    const k = familyKey(a.parts[c.part]);
+    if (!c.stick) ports.set(k, (ports.get(k) || 0) + 1);
+    else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
+  }
+  const name = (f, n) => (f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`);
+  const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : name(f, n); }).filter(Boolean);
+  const nOut = [...groups.values()].reduce((t, n) => t + n, 0), clauses = [];
+  if (items.length) clauses.push(`${items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0]} ${items.length === 1 && nOut === 1 ? 'sticks' : 'stick'} out`);
+  const pi = [...ports.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`; }).filter(Boolean), nPort = [...ports.values()].reduce((t, n) => t + n, 0);
+  if (pi.length) clauses.push(`${pi.length > 1 ? pi.slice(0, -1).join(', ') + ' and ' + pi[pi.length - 1] : pi[0]} reachable through ${nPort === 1 ? 'an opening' : 'openings'}`);
+  for (const [k, g] of [...deep.entries()].sort((x, y) => y[1].n - x[1].n)) {
+    const f = fams.get(k); if (!f) continue;
+    const why = g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
+    clauses.push(`${name(f, g.n)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
+  }
+  const stick = clauses.length ? ', ' + clauses.join('; ') : '';
   const kept = ((P.pcb && P.pcb.kept) || []).filter((k) => k.source === id).length || info.wrapped, sz = (v) => v.map((x) => (Math.round(x * 10) / 10).toFixed(1)).join(' x ');
   const style = enc && enc.style, tight = !!(enc && enc.spec && enc.spec.compact && enc.spec.compact.level > 0);
   const hint = [style !== 'organic' ? 'organic' : 'boxy', tight ? 'less tight' : 'slimmer'].join(' or ');
@@ -329,9 +347,9 @@ export function recessText(P) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return '';
   const a = P.assets[id], fams = new Map(familiesOf(a).map((f) => [f.key, f]));
   const rc = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part] && c.tipRecess > 0.5), groups = new Map();
-  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
+  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
   if (!groups.size) return '';
-  const why = (g) => (g.gap != null ? `${g.by || 'a part inside'} ends ${(+g.gap).toFixed(1)} mm short of the face: its space and the wall` : `${g.by || 'a part inside'} reaches as far`);
+  const why = (g) => (g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`);
   const txt = [...groups.values()].map((g) => `${!g.f ? 'a tip' : g.f.kind === 'pin' ? `the ${g.f.label} tip${g.n === 1 ? '' : 's'}` : g.n === 1 ? the(g.f.label) : `the ${pl(g.f.label, g.n)}`} ${(Math.round(g.r * 10) / 10).toFixed(1)} mm in (${why(g)})`);
   return `Inside the outer face: ${txt.join('; ')}; the opening${rc.length === 1 ? ' stays' : 's stay'} open.`;
 }
