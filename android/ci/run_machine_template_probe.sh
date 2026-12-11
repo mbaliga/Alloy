@@ -4,7 +4,7 @@ set -euo pipefail
 
 output_dir=path-b-template-probe
 output_dir=${ALLOY_TEMPLATE_PROBE_OUTPUT_DIR:-$output_dir}
-device_output=/sdcard/Android/media/com.mbaliga.alloy/alloy-bambu-template-probe
+device_output=/sdcard/Android/media/com.asoc.alloy/alloy-bambu-template-probe
 finalized=0
 
 collect_diagnostics() {
@@ -39,7 +39,7 @@ python3 ci/machine_template_probe_attempt.py "$output_dir" running
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb install -r app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
 adb shell am instrument -w -e class com.mbaliga.alloy.BambuMachineTemplateProbeTest \
-  com.mbaliga.alloy.test/androidx.test.runner.AndroidJUnitRunner \
+  com.asoc.alloy.test/androidx.test.runner.AndroidJUnitRunner \
   > "$output_dir/instrumentation.txt" 2>&1
 if ! grep -Eq '^OK \([0-9]+ tests?\)$' "$output_dir/instrumentation.txt"; then
   exit 1

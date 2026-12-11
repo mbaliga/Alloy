@@ -1,0 +1,11 @@
+{
+  "appId": "com.asoc.alloyforge",
+  "appName": "Alloy Forge",
+  "webDir": "../forge/dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "always"
+  }
+}

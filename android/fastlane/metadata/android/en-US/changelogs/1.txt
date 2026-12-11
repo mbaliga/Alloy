@@ -1,0 +1,1 @@
+First preview. Import STL, OBJ and 3MF, prepare plates, slice offline with the built-in engine, inspect layers, and export .gcode.3mf packages. G-code is not yet qualified for printing and sending to a printer is locked.
