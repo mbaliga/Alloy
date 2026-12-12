@@ -341,7 +341,7 @@ export async function buildIdfProject(data, { CrossSection }, id) {
     thickness: data.thickness,
     holes: data.holes.map((hole) => ({ ...hole, center: boardPlane(hole.center) })),
     keepouts: data.keepouts.map((item) => ({ ...item, profile: item.profile.map((loop) => loop.map(boardPlane)) })),
-    placements: data.placements.map(({ profile, ...part }) => ({ ...part, center: boardPlane(part.center) })),
+    placements: data.placements.map((part) => ({ ...part, center: boardPlane(part.center) })),
     omitted: data.omitted,
   };
   const tagged = pcbFromTags(project, id, { addFeature: false }).project;
