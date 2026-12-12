@@ -7,8 +7,9 @@
 // Reader: with a model key in the environment (ALLOY_FORGE_KEY or ANTHROPIC_API_KEY) the design loop makes the variants; without one the rules
 // reader makes them at three sizes (normal, compact, tightest) and the summary says so. The key goes to the model endpoint and nowhere else.
 // Exit code: 0 when the best variant passes every hard check, 1 when none does, 2 for bad arguments or an unreadable board.
-import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync, readdirSync, rmSync } from 'node:fs';
-import { join, resolve, basename } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync, readdirSync, rmSync, renameSync } from 'node:fs';
+import { join, resolve, basename, dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
@@ -20,10 +21,12 @@ import { readAssembly } from '../src/assembly.js';
 import { previewCache } from '../src/assembly.js';
 import { emptyProject } from '../src/model.js';
 import { readCompact } from '../src/compact-words.js';
+import { buildIdfProject, readIdf } from '../src/ecad/idf.js';
+import { diffIdfBoards, idfChangeLines } from '../src/ecad/idf-diff.js';
 
 export class UsageError extends Error {}
 const MAX_BOARD = 100 * 1024 * 1024, MAX_BRIEF = 64 * 1024, MAX_VARIANTS = 12;
-const FLAGS = { run: new Set(['--board', '--brief', '--variants', '--out']), tools: new Set(['--json']) };
+const FLAGS = { run: new Set(['--board', '--brief', '--variants', '--out', '--watch']), tools: new Set(['--json']) };
 
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -34,6 +37,7 @@ export function parseArgs(argv) {
     const a = rest[i];
     if (!FLAGS[cmd].has(a)) throw new UsageError(`unknown flag ${a} for "${cmd}"`);
     if (a === '--json') { o.json = true; continue; }
+    if (a === '--watch') { o.watch = true; continue; }
     const v = rest[++i]; if (v == null || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
     o[a.slice(2)] = v;
   }
@@ -48,8 +52,10 @@ export function parseArgs(argv) {
 export const HELP = `alloy-forge: design an enclosure for a board with no browser.
 
   alloy-forge run --board b.step [--brief brief.md] [--variants 3] --out out/
+  alloy-forge run --board b.emn [--brief brief.md] [--variants 3] --out out/ --watch
   alloy-forge tools [--json]
 
+For IDF, put the matching .emp library beside the .emn board. --watch runs once and then reruns after a board or library save.
 Writes STEP, 3MF, the scorecard and the report for each variant, and summary.json. With ANTHROPIC_API_KEY (or ALLOY_FORGE_KEY) set, a model
 makes the variants through the design loop; otherwise the rules reader makes up to three sizes. Exit 0: the best variant passes every hard check.
 `;
@@ -72,6 +78,40 @@ function readFileChecked(path, max, what, exts) {
   if (st.size > max) throw new UsageError(`${what} is too large (${Math.round(st.size / 1e6)} MB; the limit is ${Math.round(max / 1e6)} MB)`);
   if (exts && !exts.test(path)) throw new UsageError(`${what} must be a ${exts.source.replace(/[\\$()]/g, '')} file`);
   return readFileSync(path);
+}
+
+const isIdf = (board) => /\.emn$/i.test(board);
+function idfLibrary(board) {
+  const folder = dirname(board), wanted = basename(board).replace(/\.emn$/i, '.emp');
+  let entries;
+  try { entries = readdirSync(folder); } catch (error) {
+    if (error.code === 'ENOENT') return join(folder, wanted);
+    throw error;
+  }
+  if (entries.includes(wanted)) return join(folder, wanted);
+  const matches = entries.filter((entry) => entry.toLowerCase() === wanted.toLowerCase());
+  if (matches.length > 1) throw new UsageError(`more than one IDF library matches ${wanted}`);
+  return join(folder, matches[0] || wanted);
+}
+
+let idfWasm;
+async function loadIdf(board, bytes) {
+  const library = readFileChecked(idfLibrary(board), MAX_BOARD, 'the IDF library');
+  try {
+    const data = readIdf(bytes.toString('utf8'), library.toString('utf8'));
+    if (!idfWasm) {
+      const { default: Module } = await import('manifold-3d');
+      idfWasm = await Module();
+      idfWasm.setup();
+    }
+    return await buildIdfProject(data, idfWasm, 'a1');
+  } catch (e) { throw new UsageError(`could not read the IDF pair: ${e.message || e}`); }
+}
+
+function writeSummary(out, summary) {
+  const tmp = join(out, `.summary-${process.pid}.tmp`);
+  writeFileSync(tmp, JSON.stringify(summary, null, 2));
+  renameSync(tmp, join(out, 'summary.json'));
 }
 
 /** Variants from the rules reader: three sizes, the brief's own compact words first. */
@@ -110,19 +150,31 @@ async function deliver(tools, dir, label) {
 /** For tests: the shared kernel (so a test can wrap the client). */
 export const __kernelForTest = () => getKernel();
 
-export async function runRun(o, { env = process.env, log = console.log, callModel = null, runVariants = null, kernelOverride = null, now = () => 0 } = {}) {
+export async function runRun(o, { env = process.env, log = console.log, callModel = null, runVariants = null, kernelOverride = null, now = () => 0, previousBoard = null, previousSummary = null } = {}) {
   const board = resolve(o.board), out = resolve(o.out);
-  const bytes = new Uint8Array(readFileChecked(board, MAX_BOARD, 'the board', /\.(step|stp)$/i));
+  const bytes = readFileChecked(board, MAX_BOARD, 'the board', /\.(step|stp|emn)$/i);
   const brief = o.brief ? readFileChecked(resolve(o.brief), MAX_BRIEF, 'the brief').toString('utf8') : '';
+  const idf = isIdf(board) ? await loadIdf(board, bytes) : null;
   const { client, occt } = kernelOverride || await getKernel();
   const name = basename(board).replace(/\.[^.]+$/, '');
-  let asset; try { const r = readAssembly(occt, bytes, name); asset = r.asset; previewCache.put('a1', asset, r.preview); } catch (e) { throw new UsageError(`could not read the board as STEP: ${String(e.message || e).slice(0, 200)}`); }
+  let source = idf;
+  if (!source) {
+    try { source = readAssembly(occt, bytes, name); } catch (e) { throw new UsageError(`could not read the board as STEP: ${String(e.message || e).slice(0, 200)}`); }
+  }
+  const { asset, preview } = source;
   if (!asset.parts || !asset.parts.length) throw new UsageError('the board has no solid parts to design around');
+  previewCache.put('a1', asset, preview);
+  const boardSnapshot = idf?.project.pcb.board;
+  const boardDiff = previousBoard && boardSnapshot ? diffIdfBoards(previousBoard, boardSnapshot) : null;
+  if (boardDiff) {
+    const lines = idfChangeLines(boardDiff);
+    log(lines.length ? 'IDF changes:\n' + lines.map((line) => '  ' + line).join('\n') : 'IDF board geometry and placements are unchanged.');
+  }
   mkdirSync(out, { recursive: true });
   // this command owns variant-N/ and summary.json in --out: clear last run's so stale files never pass for fresh ones
   for (const f of readdirSync(out)) if (/^variant-\d+$/.test(f)) rmSync(join(out, f), { recursive: true, force: true });
-  rmSync(join(out, 'summary.json'), { force: true });
-  const base = () => { const P = emptyProject(); P.name = name; P.assets = { a1: asset }; return P; };
+  if (!previousSummary) rmSync(join(out, 'summary.json'), { force: true });
+  const base = () => { const P = idf ? structuredClone(idf.project) : emptyProject(); P.name = name; P.assets = { a1: asset }; return P; };
   const key = modelKey(env), rows = [], notes = [];
   const reg = (P) => { let cur = P; return createToolRegistry({ actor: 'user', client, getProject: () => cur, setProject: (n) => { cur = n; }, now }); };
   let reader;
@@ -154,12 +206,68 @@ export async function runRun(o, { env = process.env, log = console.log, callMode
     }
   }
   const best = rows.findIndex((r) => r.passed);
-  const summary = { board: basename(board), brief: brief ? 'read' : 'none', reader, requested: o.variants, variants: rows, best: best < 0 ? null : best + 1, passed: best >= 0, notes };
-  writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+  const summary = { board: basename(board), brief: brief ? 'read' : 'none', reader, requested: o.variants, variants: rows, best: best < 0 ? null : best + 1, passed: best >= 0, notes, ...(boardDiff ? { boardDiff } : {}) };
+  writeSummary(out, summary);
   log(`${reader} reader: ${rows.filter((r) => r.passed).length} of ${rows.length} variant${rows.length === 1 ? '' : 's'} pass every hard check; best: ${best < 0 ? 'none' : '#' + (best + 1)}. Wrote ${out}`);
   for (const n of notes) log('note: ' + n);
   for (const r of rows) log(`  #${r.variant} ${r.passed ? 'PASS' : 'FAIL'}${r.failed && r.failed.length ? ' (' + r.failed.join(', ') + ')' : ''}: ${r.files.join(', ') || 'no files'}`);
-  return { summary, code: best >= 0 ? 0 : 1 };
+  return { summary, code: best >= 0 ? 0 : 1, boardSnapshot };
+}
+
+function boardRevision(board) {
+  let paths;
+  try { paths = isIdf(board) ? [board, idfLibrary(board)] : [board]; } catch (error) {
+    if (error instanceof UsageError) return 'invalid companion: ' + error.message;
+    throw error;
+  }
+  return paths.map((path) => {
+    const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat ? `${path}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : path;
+  }).join('\n');
+}
+
+async function watchRun(o, deps) {
+  const board = resolve(o.board), out = resolve(o.out), stop = new AbortController();
+  const onSignal = () => stop.abort();
+  const log = deps.log || console.log, err = deps.err || console.error;
+  let previous, lastSummary, attempted, observed, exitCode = 2;
+  try {
+    const old = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8'));
+    if (old?.board === basename(board)) lastSummary = old;
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  log(`Watching ${board}${isIdf(board) ? ' and its IDF library' : ''}. Press Ctrl+C to stop.`);
+  try {
+    while (!stop.signal.aborted) {
+      try {
+        const revision = boardRevision(board);
+        if (observed === revision && attempted !== revision) {
+          attempted = revision;
+          if (lastSummary) {
+            log('Board files changed. Previous enclosure is out of date.');
+            writeSummary(out, { ...lastSummary, stale: true, passed: false, best: null });
+          }
+          const result = await runRun(o, { ...deps, previousBoard: previous, previousSummary: lastSummary });
+          ({ boardSnapshot: previous, summary: lastSummary, code: exitCode } = result);
+        }
+        observed = revision;
+      } catch (error) {
+        if (!(error instanceof UsageError) && error.code !== 'ENOENT') throw error;
+        exitCode = 2;
+        err('alloy-forge: ' + error.message);
+      }
+      await delay(350, undefined, { signal: stop.signal });
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error;
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+  return exitCode;
 }
 
 export async function main(argv, deps = {}) {
@@ -168,5 +276,5 @@ export async function main(argv, deps = {}) {
   try { o = parseArgs(argv); } catch (e) { if (e instanceof UsageError) { (deps.err || console.error)('alloy-forge: ' + e.message); return 2; } throw e; }
   if (o.cmd === 'help') { log(HELP); return 0; }
   if (o.cmd === 'tools') { log(o.json ? JSON.stringify(TOOL_SPECS.map((t) => ({ name: t.name, description: t.description, input: t.input })), null, 2) : TOOL_SPECS.map((t) => `${t.name.padEnd(13)} ${t.description}`).join('\n')); return 0; }
-  try { return (await runRun(o, deps)).code; } catch (e) { if (e instanceof UsageError) { (deps.err || console.error)('alloy-forge: ' + e.message); return 2; } throw e; }
+  try { return o.watch ? await watchRun(o, deps) : (await runRun(o, deps)).code; } catch (e) { if (e instanceof UsageError) { (deps.err || console.error)('alloy-forge: ' + e.message); return 2; } throw e; }
 }
