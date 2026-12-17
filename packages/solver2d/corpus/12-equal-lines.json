@@ -1,0 +1,57 @@
+{
+  "name": "equal: two lines of the same length",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 10,
+        "y": 0
+      },
+      "c": {
+        "x": 0,
+        "y": 5
+      },
+      "d": {
+        "x": 7,
+        "y": 9
+      }
+    },
+    "entities": {
+      "l1": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "l2": {
+        "type": "line",
+        "p1": "c",
+        "p2": "d"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l1"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "equal",
+        "refs": [
+          "l1",
+          "l2"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 3
+  }
+}

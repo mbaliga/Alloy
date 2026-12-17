@@ -1,0 +1,59 @@
+{
+  "name": "horizontal on a line, vertical on two points",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 10,
+        "y": 1
+      },
+      "c": {
+        "x": 11,
+        "y": 8
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "v",
+        "type": "vertical",
+        "refs": [
+          "b",
+          "c"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "free": [
+      {
+        "point": "b",
+        "dof": 1
+      },
+      {
+        "point": "c",
+        "dof": 2
+      }
+    ]
+  }
+}

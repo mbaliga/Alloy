@@ -1,0 +1,56 @@
+{
+  "name": "parallel on a zero-length line is reported, not divided by",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 10,
+        "y": 0
+      },
+      "c": {
+        "x": 3,
+        "y": 3
+      },
+      "d": {
+        "x": 3,
+        "y": 3
+      }
+    },
+    "entities": {
+      "l1": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "l2": {
+        "type": "line",
+        "p1": "c",
+        "p2": "d"
+      }
+    },
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "parallel",
+        "refs": [
+          "l1",
+          "l2"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "degenerate": [
+      {
+        "constraint": "k1",
+        "entity": "l2"
+      }
+    ]
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "name": "nothing constrained: every point and radius is free",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "p": {
+        "x": 1,
+        "y": 1
+      },
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 5,
+        "y": 5
+      },
+      "c": {
+        "x": 9,
+        "y": 0
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "ci": {
+        "type": "circle",
+        "c": "c",
+        "r": 2
+      }
+    },
+    "constraints": []
+  },
+  "expect": {
+    "ok": true,
+    "dof": 9,
+    "free": [
+      {
+        "point": "p",
+        "dof": 2
+      },
+      {
+        "point": "a",
+        "dof": 2
+      },
+      {
+        "point": "b",
+        "dof": 2
+      },
+      {
+        "point": "c",
+        "dof": 2
+      },
+      {
+        "entity": "ci",
+        "param": "r"
+      }
+    ]
+  }
+}

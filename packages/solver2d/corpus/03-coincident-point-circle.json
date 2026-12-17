@@ -1,0 +1,50 @@
+{
+  "name": "coincident: point on a fixed circle",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c": {
+        "x": 0,
+        "y": 0
+      },
+      "q": {
+        "x": 7,
+        "y": 1
+      }
+    },
+    "entities": {
+      "ci": {
+        "type": "circle",
+        "c": "c",
+        "r": 5
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "ci"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "coincident",
+        "refs": [
+          "ci",
+          "q"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "point": "q",
+        "dof": 1
+      }
+    ]
+  }
+}

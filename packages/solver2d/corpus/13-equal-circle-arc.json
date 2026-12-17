@@ -1,0 +1,72 @@
+{
+  "name": "equal: a circle and an arc of the same radius",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 20,
+        "y": 0
+      },
+      "s": {
+        "x": 26,
+        "y": 0
+      },
+      "e": {
+        "x": 20,
+        "y": 6
+      }
+    },
+    "entities": {
+      "ci": {
+        "type": "circle",
+        "c": "c1",
+        "r": 4
+      },
+      "a": {
+        "type": "arc",
+        "c": "c2",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "ci",
+          "c2"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "equal",
+        "refs": [
+          "ci",
+          "a"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "free": [
+      {
+        "point": "s",
+        "dof": 1
+      },
+      {
+        "point": "e",
+        "dof": 1
+      }
+    ],
+    "radii": {
+      "a": 4
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "name": "angle of 30 degrees counter-clockwise from a fixed line",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 10,
+        "y": 0
+      },
+      "c": {
+        "x": 8,
+        "y": 8
+      }
+    },
+    "entities": {
+      "l1": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "l2": {
+        "type": "line",
+        "p1": "a",
+        "p2": "c"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l1"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "angle",
+        "refs": [
+          "l1",
+          "l2"
+        ],
+        "value": 30
+      },
+      {
+        "id": "d",
+        "type": "distance",
+        "refs": [
+          "a",
+          "c"
+        ],
+        "value": 10
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "c": [
+        8.660254037844387,
+        5
+      ]
+    }
+  }
+}
