@@ -3,6 +3,7 @@
 // project (`project.extensions`), not of the registry.
 import { loadPackage } from './loader.js';
 import { registerExtTypes, unregisterExtTypes } from '../model.js';
+import { registerLibraries, unregisterLibraries, validateEntry } from '../part-types.js'; // E7: component libraries
 
 /** In-memory store, used by tests and as the fallback when IndexedDB is unavailable (private windows). */
 export function memoryStore() {
@@ -33,6 +34,8 @@ export class ExtRegistry {
   }
 
   #add(pkg) {
+    const libs = (pkg.manifest.contributes || {}).libraries;
+    registerLibraries(pkg.manifest.id, libs); // throws on a bad entry before anything of the package is registered
     this.pkgs.set(pkg.manifest.id, pkg);
     registerExtTypes(pkg.manifest.id, (pkg.manifest.contributes || {}).featureTypes);
   }
@@ -40,6 +43,7 @@ export class ExtRegistry {
   /** @returns {Promise<{pkg, replaced: string|null}>} */
   async install(bytes) {
     const pkg = await loadPackage(bytes);
+    for (const L of (pkg.manifest.contributes || {}).libraries || []) for (const e of L.entries || []) validateEntry(e); // a bad library entry refuses the install
     const prev = this.pkgs.get(pkg.manifest.id);
     await this.store.put(pkg.manifest.id, pkg.bytes);
     this.#add(pkg);
@@ -49,7 +53,7 @@ export class ExtRegistry {
 
   async remove(id) {
     if (!this.pkgs.has(id)) return false;
-    this.pkgs.delete(id); unregisterExtTypes(id);
+    this.pkgs.delete(id); unregisterExtTypes(id); unregisterLibraries(id);
     await this.store.del(id);
     this.#emit('remove', id);
     return true;

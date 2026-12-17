@@ -20,12 +20,15 @@ export function edgeDir(box, board, edge = PORT_EDGE) {
   return null;
 }
 
+/** E7: a part tagged as a connector that stays inside the case (a JST-PH): it gets no opening, and its plug needs room inside instead. */
+export const staysInside = (pcb, comp) => { const t = pcb && pcb.partTypes && comp && pcb.partTypes[comp.name]; return !!(t && t.kind === 'connector' && t.req && t.req.external === false); };
+
 /** The connectors of a block that face an edge: [{ comp, dir }]. Only parts that came from an imported assembly or the starter (they have a source). */
 export function edgeConnectors(pcb) {
   const board = boardOf(pcb); if (!board) return [];
   const out = [];
   for (const comp of pcb.components || []) {
-    if (comp === board || comp.role === 'board' || !comp.box || !comp.source) continue;
+    if (comp === board || comp.role === 'board' || !comp.box || !comp.source || staysInside(pcb, comp)) continue;
     const dir = edgeDir(comp.box, board.box); if (dir) out.push({ comp, dir });
   }
   return out;
