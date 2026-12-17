@@ -10,17 +10,33 @@ This is step A4 of `docs/EXTENSIONS_SPEC.md`. Read its "A4 done" block for what 
 - The **protocol, job lifecycle, auth, retention, cancel, meshing (real gmsh), boundary selection, Elmer input files and result
   reading** are built and tested.
 - **ElmerSolver has been run, in CI only** (RN-1, `docs/status/CX-8.md`). The workflow "Runner with real Elmer"
-  (`.github/workflows/runner-elmer.yml`) installs Elmer 9.0 from the Elmer CSC PPA on Ubuntu 24.04 and runs four reference cases with
+  (`.github/workflows/runner-elmer.yml`) installs a pinned Elmer 9.0 build from the Elmer CSC PPA on Ubuntu 24.04 (below) and runs four reference cases with
   closed-form answers through the HTTP server (`test/elmer-real.test.mjs`): a bar in tension (stress, stiffness and displacement within
   0.001 %), the same bar with the mesh study, a heated slab on a contact sink (top rise +0.41 %, base rise -0.46 %) and a conductive
   block cooled by convection (+0.02 %). The first real runs found two things, now fixed: Elmer writes its VTU into the mesh folder,
   and StressSolve moves the mesh by the displacement unless told not to (the structural `.sif` now says not to). The adapter also
-  checks that Elmer's points match the mesh node by node before it maps fields. Nothing beyond those simple cases has been compared,
-  and Elmer has not been run outside CI. Treat your own install's first run as commissioning: run `test/elmer-real.test.mjs` on it.
+  checks that Elmer's points match the mesh node by node before it maps fields. Beyond those, the A3 bracket (with a 4 mm inside
+  fillet) is solved in CI with a converged two-mesh study at 0.4 mm and compared with Forge's estimate (`forge/analysis-validation`,
+  numbers in the status file); no reference file is committed. Elmer has not been run outside CI. Treat your own install's first run as commissioning: run `test/elmer-real.test.mjs` on it.
 - The container image has **not been built** (no Docker daemon in the sandbox).
 - **OpenFOAM (A5): the case writer and the adapter exist, OpenFOAM has never been run.** A `flow` job (below) becomes a steady `simpleFoam` case (blockMesh box, snappyHexMesh around your bodies, k-omega SST) with the flow through named planes read back from `surfaceFieldValue`. The case files are checked as text and the adapter against stub scripts; the real programs were not installable in the build sandbox, the image does not install them, and `chtMultiRegionFoam` (natural convection, conjugate heat) is **not** written. Treat the first real run as commissioning: compare a plain duct with a hand calculation. Forge does not submit flow jobs yet. `GET /v1/health` lists the three programs it needs and which are missing.
 - Results from the runner are graded `estimate` at best until your runner carries a qualification file (see below). The simulated
   solver (protocol tests only, off by default) produces `experimental` results labelled SIMULATED.
+
+## The Elmer build CI uses (pinned)
+
+CI installs exactly **`elmerfem-csc 9.0-0ppa0-202612171102~e2cb29aa0~ubuntu24.04.1`** (Elmer 9.0, source revision e2cb29aa0, built by
+the PPA on 2026-12-17 at 11:02; .deb sha256 `7e80e5204e642418c2cb19e7210b35f1e7cbb647cd2f0cc6b8b78632b533d499`). Every Elmer number in
+`docs/status/CX-8.md` was produced with it. The binary itself prints `Version: 26.2-unknown (Rev: unknown)`, so the package version and
+the hash are the pin, not ElmerSolver's banner.
+
+The Elmer CSC PPA publishes dated nightly builds and its package index lists only the newest one, so an old build cannot be installed
+from it once a new one is out. `ci/install-elmer.sh` therefore takes the .deb from the Actions cache (key: the pin) when it is there,
+otherwise from the PPA only if the PPA still offers exactly that version, checks the hash and the installed version, and **fails with a
+message rather than installing a newer build**. A cache entry that is not used for 7 days is dropped by GitHub; after that, and once the
+PPA has moved on, the job fails until someone moves the pin on purpose: set `ELMER_PIN` and `ELMER_DEB_SHA256` in the workflow, re-run
+it, check the reference cases and the bracket reference again and record the new numbers. `Dockerfile` still installs the PPA's
+newest build (it has not been built).
 
 ## Run it
 

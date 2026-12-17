@@ -50,13 +50,20 @@ blocks the analysis from returning `validated`. The count appears in the summary
 **Producing a reference file.** `node tools/make-reference.mjs --case structural/bracket-vs-elmer --runner <url> --token <token> [--mesh-mm n]` (`npm run reference:make -- ...`)
 builds the case's design, sends it to **your** Alloy Runner with a two-mesh study, and writes the file only when the solve was done by a real Elmer (adapter `elmer`, never the
 simulated solver) and the study converged; otherwise it refuses and writes nothing. It supports the structural bracket today; the enclosure case needs PCB heat sources, which the
-runner protocol does not carry yet. **No reference file exists in this repository**, so both Elmer cases stay SKIPPED until someone with a real Elmer runs it.
+runner protocol does not carry yet; that is CX-9 (RN-2), the owner's decision on CX-8. **No reference file exists in this repository**, so both Elmer cases stay SKIPPED in the
+default run until one is committed (RN-2).
 
-`--reference-dir <dir>` makes the harness read reference files from `<dir>` (by file name) instead of `reference/`. The on-demand job
-"A3 bracket against a fresh Elmer reference" in `.github/workflows/runner-elmer.yml` uses it: it runs make-reference against a runner with
-a real Elmer (Elmer 9.0, CSC PPA), keeps the file as a build artifact (not committed) and runs `--only structural.json` against it. In its
-first run (RN-1, `docs/status/CX-8.md`) the bracket's two-mesh study did **not** converge at 1.2 mm or 0.8 mm (first-order tetrahedra;
-the von Mises peak sits on the sharp inside corner and grows with refinement), so make-reference refused and the case is still SKIPPED.
+`--reference-dir <dir>` makes the harness read reference files from `<dir>` (by file name) instead of `reference/`. The job
+"A3 bracket against a fresh Elmer reference" in `.github/workflows/runner-elmer.yml` uses it on every push that touches the runner or
+these cases: it runs make-reference against a runner with the pinned Elmer build (Elmer 9.0, CSC PPA), tries the mesh sizes 0.8, 0.6 and
+0.4 mm, keeps the file as a build artifact (not committed) and runs `--only structural.json` against it.
+
+The bracket has a **4 mm fillet in its inside corner** (CX-8, owner's decision). Without it the corner is a stress singularity: in the
+first run the von Mises peak grew with every refinement and no study converged. With it, the study converges at 0.4 mm (fine solve
+0.267 mm; changes 1.73 % displacement, 1.75 % stiffness, 8.08 % von Mises) and A3 is compared with that reference: displacement
+2.67 % and stiffness 2.81 % (PASS, 5 %), but the stress peak reads 6.17 MPa against Elmer's 9.11 MPa, 32.3 % low (**FAIL**, 25 %). Both
+peaks sit at the upper end of the fillet. The tolerance is unchanged, so that job is red until A3's stress at the fillet is fixed or the
+owner decides otherwise (`docs/status/CX-8.md`).
 
 Currently pending: `structural.json` / `bracket-vs-elmer` (A3, below), `thermal-3d.json` / `enclosure-vs-elmer-fine` (A2: 3D enclosure against Elmer within 5 % max-temperature error at
 `fine`), and, for A5, `airflow.json` / `enclosure-forced-vs-openfoam` (total flow through the vents within 10 %, file `reference/airflow-enclosure-openfoam.json`, key `through_flow_L_s`) and `enclosure-natural-vs-chtmultiregionfoam` (peak temperature rise within 10 %, file `reference/airflow-natural-chtmultiregionfoam.json`, key `max_temperature_rise_K`). The runner's OpenFOAM adapter (`runner/`) is written and stub-tested but has never run OpenFOAM, and Forge does not submit flow jobs, so neither airflow reference can be produced yet.
@@ -76,7 +83,7 @@ Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % 
 
 ### Cases that need the Alloy Runner, A3
 
-`structural.json` / `bracket-vs-elmer` (A3: an L bracket against Elmer: displacement and stiffness within 5 %, stress peak within 25 %; the tolerances are this repository's choice, the spec states none) reads `analysis-validation/reference/bracket-elmer.json` with `values` keys `max_displacement_mm`, `stiffness_N_per_mm` and `max_von_mises_MPa`. Until the Alloy Runner writes it, the case is SKIPPED (not a pass) and A3 stays `estimate`.
+`structural.json` / `bracket-vs-elmer` (A3: an L bracket with a 4 mm inside fillet against Elmer: displacement and stiffness within 5 %, stress peak within 25 %; the tolerances are this repository's choice, the spec states none) reads `analysis-validation/reference/bracket-elmer.json` with `values` keys `max_displacement_mm`, `stiffness_N_per_mm` and `max_von_mises_MPa`. Until the Alloy Runner writes it, the case is SKIPPED (not a pass) and A3 stays `estimate`.
 
 ### A5 airflow cases
 
