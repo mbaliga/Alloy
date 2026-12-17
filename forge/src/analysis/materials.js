@@ -37,6 +37,7 @@ export function validateMaterial(m) {
   if (!m.properties || typeof m.properties !== 'object') throw new Error(`material "${m.id}": needs properties`);
   for (const key of Object.keys(m.properties)) if (!PROP_KEYS.includes(key)) throw new Error(`material "${m.id}": unknown property "${key}"`);
   if (m.durability != null) validateDurability(m);
+  if (m.snap_fit != null) validateSnapFit(m); // E4: the strain a cantilever snap may take at assembly
   for (const p of PROPS) {
     const v = m.properties[p.k];
     if (v == null) throw new Error(`material "${m.id}": property ${p.k} is missing (use value null for "not applicable")`);
@@ -122,4 +123,29 @@ export function interpT(points, T) {
   if (T <= points[0][0]) return points[0][1];
   for (let i = 1; i < points.length; i++) if (T <= points[i][0]) { const [t0, y0] = points[i - 1], [t1, y1] = points[i]; return y0 + (y1 - y0) * (T - t0) / (t1 - t0); }
   return points[points.length - 1][1];
+}
+
+// ───────── snap-fit data (E4): the strain a cantilever snap printed in the material may take once, at assembly. Optional on a material;
+// a material without it has no snap-fit value, and the snap check says so (nothing here fills in a default).
+export function validateSnapFit(m) {
+  const sf = m.snap_fit, id = m.id;
+  if (typeof sf !== 'object' || Array.isArray(sf)) throw new Error(`material "${id}": snap_fit must be an object`);
+  for (const k of Object.keys(sf)) if (k !== 'allowable_strain') throw new Error(`material "${id}": unknown snap_fit item "${k}"`);
+  if (sf.allowable_strain != null) {
+    item(sf.allowable_strain, 'snap_fit.allowable_strain', id);
+    const v = sf.allowable_strain.value;
+    if (!(typeof v === 'number' && v > 0 && v < 0.2)) throw new Error(`material "${id}": snap_fit.allowable_strain is a strain (0.015 = 1.5 %) between 0 and 0.2`);
+  }
+  return m;
+}
+
+/**
+ * The allowable snap strain of a body's material: { value, quality, sources, note, material: {id, name}, assumed } where value is null
+ * when the material has none (a metal, a laminate, a custom material without the item). `assumed` is true when no material is set on the
+ * body and PLA is assumed, as everywhere else in the analyses.
+ */
+export function snapStrainOf(project, body) {
+  const { material: m, assumed, missing } = materialOf(project, body);
+  const a = m && m.snap_fit && m.snap_fit.allowable_strain;
+  return { value: a ? a.value : null, quality: a ? a.quality : null, sources: a ? [...a.sources] : [], note: a ? a.note || '' : '', material: { id: m.id, name: m.name }, assumed, missing: missing || null };
 }

@@ -131,7 +131,7 @@ export function keepoutShapes(k, pcb) {
 }
 
 /** Rounded cell cutter: the core polygon dilated by r with true arcs, extruded along z from -h to +h. */
-function cellPrism(k, cell, h) {
+export function cellPrism(k, cell, h) {
   const { R } = k, P = cell.core, n = P.length, r = cell.r;
   const nrm = (a, b) => { const ex = b[0] - a[0], ey = b[1] - a[1], l = Math.hypot(ex, ey); return [ey / l, -ex / l]; }; // outward for CCW
   const E = [];

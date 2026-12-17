@@ -1,0 +1,99 @@
+{
+  "id": "xyz.mdhv.component-library",
+  "name": "Component library",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "A plugin. Part types for tagging the parts of a board (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches), each with the requirement the scorecard checks. Typical values, not one maker's drawing.",
+  "main": "main.js",
+  "permissions": ["doc.ops"],
+  "contributes": {
+    "libraries": [
+      {
+        "id": "electronics",
+        "label": "Common board parts (typical values)",
+        "entries": [
+          {
+            "id": "usb-c", "label": "USB-C receptacle", "kind": "connector", "quality": "typical",
+            "source": "USB Type-C cable and connector specification (USB-IF): the receptacle's outline and the largest recommended plug overmold. Typical, not one maker's drawing.",
+            "names": ["usb[-_ ]?c\\b", "type[-_ ]?c\\b", "usbc"], "size": [8.94, 7.35, 3.26],
+            "req": { "external": true, "grip": [12.35, 6.5], "path": 12, "clearance": 0.3 }
+          },
+          {
+            "id": "micro-usb", "label": "Micro-USB receptacle", "kind": "connector", "quality": "typical",
+            "source": "USB 2.0 Micro-USB cables and connectors specification (USB-IF): the receptacle's outline and the largest plug overmold. Typical, not one maker's drawing.",
+            "names": ["micro[-_ ]?usb", "usb[-_ ]?micro", "micro[-_ ]?b\\b"], "size": [7.5, 5.0, 2.45],
+            "req": { "external": true, "grip": [10.6, 8.5], "path": 12, "clearance": 0.3 }
+          },
+          {
+            "id": "jst-ph", "label": "JST-PH 2.0 mm side-entry header", "kind": "connector", "quality": "typical",
+            "source": "Maker's catalogue drawings of 2.0 mm pitch PH wire-to-board housings and side-entry headers: the plug housing is 2.0 x (pins - 1) + 3.9 mm wide and 4.5 mm high. Typical.",
+            "names": ["\\bjst", "\\bph[-_ ]?\\d", "s\\d+b[-_ ]?ph", "batt[-_ ]?conn"], "size": [8.0, 7.6, 6.0],
+            "req": { "external": false, "grip": [null, 4.5], "pitch": 2.0, "housing": 3.9, "path": 10, "clearance": 0.3 }
+          },
+          {
+            "id": "barrel-jack", "label": "Barrel jack 5.5/2.1 mm", "kind": "connector", "quality": "typical",
+            "source": "Common 5.5 x 2.1 mm DC power jack and plug drawings (EIAJ-style barrel): a plug body about 10 mm across and 20 mm long with its strain relief. Typical.",
+            "names": ["barrel", "dc[-_ ]?jack", "pwr[-_ ]?jack", "power[-_ ]?jack", "\\bdc[-_ ]?in"], "size": [9.0, 14.0, 11.0],
+            "req": { "external": true, "grip": [10.0, 10.0], "path": 20, "clearance": 0.3 }
+          },
+          {
+            "id": "tact-6x6", "label": "Tactile switch 6 x 6 mm", "kind": "switch", "quality": "typical",
+            "source": "Maker's catalogue drawings of 6 x 6 mm through-hole and SMD tactile switches: a 3.5 mm plunger and 0.25 mm of travel. Typical.",
+            "names": ["^sw", "tact", "button", "\\bbtn", "\\bkey", "switch", "reset", "boot"], "size": [6.0, 6.0, 4.3],
+            "req": { "travel": 0.25, "plunger": 3.5 }
+          },
+          {
+            "id": "tact-12x12", "label": "Tactile switch 12 x 12 mm", "kind": "switch", "quality": "typical",
+            "source": "Maker's catalogue drawings of 12 x 12 mm tactile switches: a plunger about 4 mm across and 0.3 mm of travel. Typical.",
+            "names": ["^sw", "tact", "button", "\\bbtn", "\\bkey", "switch"], "size": [12.0, 12.0, 4.3],
+            "req": { "travel": 0.3, "plunger": 4.0 }
+          },
+          {
+            "id": "led-3mm", "label": "LED 3 mm (through-hole)", "kind": "led", "quality": "typical",
+            "source": "Common T-1 (3 mm) LED package drawings. Typical.",
+            "names": ["led"], "size": [3.0, 3.0, 5.3],
+            "req": { "pipe": 3.0 }
+          },
+          {
+            "id": "led-5mm", "label": "LED 5 mm (through-hole)", "kind": "led", "quality": "typical",
+            "source": "Common T-1 3/4 (5 mm) LED package drawings. Typical.",
+            "names": ["led"], "size": [5.0, 5.0, 8.6],
+            "req": { "pipe": 5.0 }
+          },
+          {
+            "id": "led-0603", "label": "LED 0603 (SMD)", "kind": "led", "quality": "typical",
+            "source": "The 0603 (1608 metric) SMD package outline, 1.6 x 0.8 mm. Typical.",
+            "names": ["led"], "size": [1.6, 0.8, 0.8],
+            "req": { "pipe": 2.0 }
+          },
+          {
+            "id": "led-0805", "label": "LED 0805 (SMD)", "kind": "led", "quality": "typical",
+            "source": "The 0805 (2012 metric) SMD package outline, 2.0 x 1.25 mm. Typical.",
+            "names": ["led"], "size": [2.0, 1.25, 0.8],
+            "req": { "pipe": 2.5 }
+          },
+          {
+            "id": "cr2032", "label": "CR2032 coin cell", "kind": "cell", "quality": "typical",
+            "source": "IEC 60086 dimensions of the CR2032 lithium coin cell (20 mm across, 3.2 mm thick) and common holder drawings. Typical.",
+            "names": ["cr20", "coin", "^bt\\d", "batt", "cell"], "size": [21.0, 21.0, 4.2],
+            "req": { "d": 20.0, "t": 3.2 }
+          },
+          {
+            "id": "cr2025", "label": "CR2025 coin cell", "kind": "cell", "quality": "typical",
+            "source": "IEC 60086 dimensions of the CR2025 lithium coin cell (20 mm across, 2.5 mm thick) and common holder drawings. Typical.",
+            "names": ["cr20", "coin", "^bt\\d", "batt", "cell"], "size": [21.0, 21.0, 3.5],
+            "req": { "d": 20.0, "t": 2.5 }
+          },
+          {
+            "id": "lipo-pouch", "label": "LiPo pouch cell", "kind": "lipo", "quality": "typical",
+            "source": "Pouch cell makers' design guides: leave room for the cell to swell by about a tenth of its thickness over its life, and never less than 0.5 mm. Typical.",
+            "names": ["lipo", "li[-_ ]?po", "pouch", "batt", "^bat\\d", "battery"],
+            "req": { "swell": 0.1, "swellMin": 0.5 }
+          }
+        ]
+      }
+    ]
+  }
+}

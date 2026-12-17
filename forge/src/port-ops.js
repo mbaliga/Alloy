@@ -5,6 +5,7 @@ import { portCutouts } from './assembly-design.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { emptyPcb, featureLocked } from './model.js';
 import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, withPartClearance } from './part-overrides.js';
+import { withTypeRoom } from './part-types.js'; // E7: room a tagged part needs (the same object when no part is tagged)
 
 const enclosureOf = (P) => P.features.find((f) => f.type === 'enclosure');
 const wallClr = (f) => ({ wall: Number.isFinite(+f.wall) ? +f.wall : 1.6, clearance: Number.isFinite(+f.clearance) ? +f.clearance : 0.3 });
@@ -66,6 +67,6 @@ export function setPartClearance(P, op) {
   const all = { ...(P.pcb.partClearance || {}) };
   if (n > 0) all[comp.name] = rnd(n); else delete all[comp.name];
   if (Object.keys(all).length) P.pcb.partClearance = all; else delete P.pcb.partClearance;
-  if (f) { const { wall, clearance } = wallClr(f); f.spec = { ...(f.spec || {}), ...autoSpec(withPartClearance(P.pcb), { wall, clearance }) }; refreshOpenings(P, f); }
+  if (f) { const { wall, clearance } = wallClr(f); f.spec = { ...(f.spec || {}), ...autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall, clearance }) }; refreshOpenings(P, f); }
   return [`~ room around "${comp.name}": +${rnd(n)} mm (was +${rnd(cur)})`];
 }

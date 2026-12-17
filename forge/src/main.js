@@ -128,7 +128,7 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 const snapshot = () => JSON.stringify(S.project);
 function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
-  if (np.features && np.features.some((f) => f.type === 'enclosure')) prewarmHeat();
+  if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
@@ -318,6 +318,15 @@ async function prewarmHeat() {
     if (!registry.get(ext)) { const r = await fetch('ext-samples/thermal-estimate.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (!r.ok) return; await registry.install(new Uint8Array(await r.arrayBuffer())); }
     heatTries = 9; // installed (not switched on: that is the person's tap); the worker starts on the first run
   } catch (_) { /* offline or not served: the tap fetches it as before */ }
+}
+// E7: the component library (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches) ships with Forge
+// like the built-in analyses: own file, same origin, installed in the background (once an enclosure exists) with no consent dialog. It is data only (typical
+// datasheet values); nothing in the project changes until the person tags a part ("tag J1 as USB-C"). Offline or not served: the
+// rules say the library is not installed, and Settings > Extensions can install it.
+let partsTries = 0;
+async function prewarmParts() {
+  const ext = 'xyz.mdhv.component-library'; if (partsTries >= 2 || !registry) return; partsTries++;
+  try { if (!registry.get(ext)) { const r = await fetch('ext-samples/component-library.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (r.ok) await registry.install(new Uint8Array(await r.arrayBuffer())); } if (registry.get(ext)) partsTries = 9; } catch (_) { /* offline: see above */ }
 }
 // No enclosure yet (the board alone, or an empty project): an analysis has nothing to look at. Say so with a one-tap way forward, never silence.
 const noEnclosure = () => !S.project.features.some((f) => f.type === 'enclosure') && (!S.project.features.length || !(S.result && S.result.bodies && S.result.bodies.length));
