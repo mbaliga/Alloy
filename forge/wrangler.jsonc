@@ -1,0 +1,20 @@
+{
+  // Alloy Forge on Cloudflare Workers static assets (Cloudflare's recommended target for new sites).
+  // Build: npm ci && npm run build  ->  dist/.   Deploy: npx wrangler deploy.
+  // Static files never invoke the Worker (free, unlimited); only /api/claude does (Alloy credits, optional).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "alloy-forge",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-09",
+  // api/claude.js uses node:crypto (timingSafeEqual, createHash)
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  }
+  // Secrets (set in the dashboard or `npx wrangler secret put`, never in this file):
+  //   ANTHROPIC_API_KEY, ALLOY_ACCESS_CODES; optional vars ALLOY_MODELS, ALLOY_MAX_TOKENS, ALLOY_ALLOWED_ORIGINS
+}
