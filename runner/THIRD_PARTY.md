@@ -1,6 +1,6 @@
 # Third-party software used by the Alloy Runner
 
-The runner's own code (this folder) is under the repository licence (PolyForm Noncommercial 1.0.0, see `../LICENSE`). It has **no npm
+The runner's own code (this folder) is under the [Alloy Paid Commercial Licence](LICENSE). It has **no npm
 dependencies**; it uses Node's standard library only.
 
 The programs below are installed in the container image (or on the host) and started as **separate processes** that read and write

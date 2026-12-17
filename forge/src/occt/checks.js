@@ -12,6 +12,9 @@ import { estimateMinWall } from '../checks.js';
 import { partExtra, portOverride } from '../part-overrides.js';
 import { edgeConnectors } from '../port-edges.js';
 import { plainMsg } from './plain.js';
+import { clamshellChecks } from './clamshell-checks.js'; // E3
+import { snapChecks } from './snap-checks.js'; // E4
+import { slideChecks } from './slide-checks.js'; // E4
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -201,7 +204,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     try { const v = hit(probe); chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
   const rear = comps.filter((c) => c.insert === 'rear');
-  if (rear.length) {
+  if (rear.length && !['clamshell', 'snap', 'slide'].includes(enc.architecture)) { // a two-part case is closed at the rear: the board goes in from above, not through the rear
     let tot = 0, unmR = null;
     try { for (const c of rear) {
       const b = boxOf(c); const xe = ref.xRear - 0.05;
@@ -279,6 +282,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   }
   R.metrics.shell_solids = shell.solids.length;
   R.metrics.shell_valid = k.isValid(shell);
+  const archRows = ['clamshell', 'snap', 'slide'].includes(enc.architecture) ? { clamshell: clamshellChecks, snap: snapChecks, slide: slideChecks }[enc.architecture] : null; // E3, E4
+  if (archRows) for (const c of archRows(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
   chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
   if (opts.minWallSamples > 0) {

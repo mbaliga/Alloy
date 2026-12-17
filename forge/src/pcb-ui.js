@@ -6,6 +6,7 @@ import { live } from './part-ops.js';
 import { originalCase } from './assembly-design.js';
 import { clone, applyOps, COMPONENT_STIFFNESS } from './model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
+import { hasLibrary, libraryEntries, partTypeOf, requirementText } from './part-types.js'; // E7
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
 
 export const KSTATE = {
@@ -48,10 +49,29 @@ export function renderPcbSection(box, host) {
         h('input', { type: 'number', step: 'any', min: '0', value: c.shock_limit_g == null ? '' : c.shock_limit_g, placeholder: 'g', 'aria-label': `Shock limit of ${c.name} in g`, style: 'width:72px;min-width:72px;flex:0 0 72px;min-height:36px', disabled: !!c.locked,
           onchange: (e) => { const v = e.target.value.trim(); if (v === '') setPart(c.name, { shock_limit_g: null }); else { const x = parseFloat(v); if (Number.isFinite(x)) setPart(c.name, { shock_limit_g: x }); else host.renderPanes && host.renderPanes(); } } }),
         h('span', { class: 'tag' }, 'g')));
+      if ((c.role || 'component') === 'component' && hasLibrary()) box.append(...typeRow(host, c)); // E7: what the part is (a component library entry)
     });
     for (const k of P.pcb.keep || []) box.append(h('div', { class: 'row' }, h('span', { class: 'ico' }, '⌖'), h('span', { class: 'nm' }, k.name), h('span', { class: 'tag ref', title: tagLabel('keep').tip }, tagLabel('keep').text)));
   }
   renderKeepRegions(box, host);
+}
+
+// E7: one select per part, the entries of the installed component libraries. The same op the prompt uses ("tag J1 as USB-C"):
+// validated, lock-checked, one undoable step. The requirement it makes is in the i tip; the Check pane verifies it.
+function typeRow(host, c) {
+  const { h, S, commit, blip, say } = host;
+  const pt = partTypeOf(S.project.pcb, c.name);
+  const req = pt ? `Needs ${requirementText(c, pt, S.project.pcb)}. ${pt.quality === 'typical' ? 'Typical values, not one maker\'s drawing.' : ''}` : 'Tag the part with what it is (USB-C, a tactile switch, a coin cell...). The tag makes requirements the checks verify: an opening that passes the plug, room to press a switch, room for a pouch to swell.';
+  const [ib, it] = host.tip ? host.tip(req) : [null, null];
+  const set = (v) => {
+    try { commit(applyOps(S.project, [{ op: 'set_part_type', part: c.name, type: v || null }], { actor: 'user' }).project); blip(520); }
+    catch (e) { say('✕ ' + e.message); blip(200, 0.08); host.renderPanes && host.renderPanes(); }
+  };
+  return [h('div', { class: 'xrow parttype', 'data-part-type': c.name, style: 'margin:0 0 4px 26px' },
+    h('span', { class: 'tag' }, 'type'),
+    h('select', { 'aria-label': `What ${c.name} is`, style: 'min-height:36px', disabled: !!c.locked, onchange: (e) => set(e.target.value) },
+      [['', 'not set'], ...libraryEntries().map((e) => [e.id, e.label])].map(([v, t]) => h('option', { value: v, selected: ((pt && pt.type) || '') === v }, t))),
+    ib), it].filter(Boolean);
 }
 
 const TAG_LABEL = Object.fromEntries(TAGS);

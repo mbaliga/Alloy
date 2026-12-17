@@ -651,6 +651,33 @@ Annotated for the whole A6 track (A6a to A6e), honestly. Ticked means met for ev
 - [x] A worked example in `forge/README.md` on the demo board (A6a to A6e).
 - [ ] **Track-level gaps that remain** (each is in the sub-step's own list): nothing in A6 was compared with a measurement, a published worked example or another FE solver; real-GPU speed was never measured (software WebGPU only); all polymer creep, fatigue and CTE values are `typical`, which caps every confidence at low; presets, pulses, Q, drop surfaces, part ratings and test-plan thresholds are placeholders; fixes that need a geometric feature the ops layer does not have (an isolating mount, a stop, a fillet) are not offered.
 
+## 4B. Parts with meaning (E7)
+
+A **component library** is a package that contributes data only (`contributes.libraries`, permission `doc.ops`, plugin tier). The built-in one, `examples/ext/component-library` (`xyz.mdhv.component-library`), ships with Forge and installs from the app's own files once an enclosure exists, like the built-in analyses; Settings > Extensions lists it as a sample too. Its entries are USB-C, micro-USB, JST-PH (internal, width from the pin count), barrel jack, 6 x 6 and 12 x 12 tactile switches, 3 mm, 5 mm, 0603 and 0805 LEDs, CR2032 and CR2025 coin cells and a LiPo pouch. Every value is marked **typical**, with the kind of source in words (the USB Type-C specification's plug overmould, a tactile switch family's common datasheet values, and so on); no third-party file is copied. The entry format is in docs/EXTENSION_API.md (Contributions); a bad entry refuses the install.
+
+**Tagging.** `set_part_type { part, type }` (rules: "tag J1 as USB-C"; the Objects pane: a type select per part) copies the entry into the document (`pcb.partTypes`), so a design builds and checks without the package. The tag makes requirements, and the exact checks verify them as scorecard rows, spliced before "solid bodies are valid", which stays last:
+
+| Kind | Requirement | Row |
+|---|---|---|
+| connector, external | the opening grows to the plug overmould + 2 x (clearance + 0.05 mm) | opening passes the plug (W x H + c mm); plug path clear for N mm |
+| connector, internal | no opening; the cavity makes room for the plug and its wires | room for the N-pin plug and its wires |
+| switch | a button cap or a pin hole | can be pressed (button cap or pin hole) |
+| LED | a light pipe or a window above it | visible from outside (light pipe or window) |
+| coin cell | the part is at least the cell's size | holds the d x t mm cell |
+| LiPo pouch | the cavity keeps max(swellMin, swell x thickness) free above it | X mm of room to swell |
+
+**Features**, each a typed op that is validated, lock-checked and undoable, with a check and with words for the rules and the model (src/meaning-types.js `meaningPrompt`, in the system prompt):
+
+- `add_button { part }` ("add a button over SW1"): a cap sized from the switch's plunger, standing gap + travel + 0.5 mm proud, through the top wall in a hole with 0.3 mm round the stem, held captive by a flange under the wall (hanging in the room under a lid, or in a pocket cut up into a solid wall with at least 0.8 mm left over it). A separate printed body. Rows: presses the switch through its travel; free in its hole (at least 0.1 mm round the stem) and held captive (a sweep of the flange out through the hole meets the wall).
+- `add_light_pipe { part }` ("light pipe for LED1"): a rod from at most 1 mm above the LED to the outer face, with a collar under the wall. Row: from the LED to the outer face, free in its hole.
+- `add_text { text, port | part | face, at?, mode? }` ("label this port USB", "engrave ACME on the top"): engraved or embossed single-stroke capitals and digits (src/stroke-font.js, drawn here, no font file). Forge finds a spot clear of openings, vents, holes and other labels. Rows: prints (at least 3 mm tall, strokes at least 0.5 mm engraved or 0.6 mm embossed, at least 0.4 mm deep); flat on the face with 0.6 mm of wall behind it.
+
+**Architectures.** All four. Sleeve: through the Shell's top, and a row checks that the board slides in from the rear under the caps and pipes. Clamshell and snap: through the lid (Cap). Slide: through the lid, and a row checks the lid slides in with its caps and pipes clear of the parts (a taller part behind a cap in the slide direction fails it, honestly). Text goes on the Shell or the Cap, beside the opening or on the top along that edge.
+
+### E7 done
+
+Tagging a part as USB-C produces a requirement the checker verifies (opening size, plug path); "add a button over SW1" and "label this port USB" work by rules and by model (the ops the prompt describes, applied as a model reply). Proved in `forge/test_parts_meaning.mjs`; a browser smoke test is `forge/test_ui_parts_meaning.mjs`. Not in v1: a flexure (living-hinge) button style, a pin-hole feature (the switch row accepts a pin hole that is already there), embossed text on curved faces (the flat row fails them), and a Text tool in the creation menu (text is added by the prompt or the model).
+
 ## 5. Order and sizing
 
 | Step | What | Tier | Difficulty | Rough size | Depends on |
@@ -667,6 +694,7 @@ Annotated for the whole A6 track (A6a to A6e), honestly. Ticked means met for ev
 | A6c | Modes and random vibration | extension | medium | 2–3 weeks | A3 (voxel stiffness), A6b |
 | A6d | Shock (SRS + modes) | extension | medium | 1–2 weeks | A6c |
 | A6e | Risk register, loop, test plan | core UI + plugin | easy–medium | 1 week | A6a (grows with each step) |
+| E7 | Component library + button cap, light pipe, text | plugin (data) + core ops and checks | medium | 1–2 weeks | X0, E3, E4 (architectures) |
 
 Sizes assume one developer with Claude Code. Validation is a large share of every analysis step and is not optional.
 

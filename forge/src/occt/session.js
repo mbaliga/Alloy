@@ -12,6 +12,11 @@ import { holeOcct } from '../hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
 import { generateEnclosure, throughBox } from '../../templates/pcb-enclosure/generate.js';
+import { withTypeRoom } from '../part-types.js'; // E7
+import { generateClamshell } from '../../templates/pcb-enclosure/clamshell.js'; // E3: the two-part case
+import { generateSnap } from '../../templates/pcb-enclosure/snapfit.js'; // E4: snap-fit halves
+import { generateSlide } from '../../templates/pcb-enclosure/slide.js'; // E4: sliding lid
+import { snapStrainOf } from '../analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { bedDetail, bedState } from '../bed.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../assembly.js';
@@ -19,6 +24,7 @@ import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
 import { effAsset } from '../part-ops.js';
 import { RAW, plainMsg } from './plain.js';
+import { meaningStep, meaningRows } from './meaning-build.js'; // E7: button cap, light pipe, label; and what tagged parts need
 
 const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -36,6 +42,9 @@ export function orientShape(shape, asset) {
   const { angle, axis } = axisAngle(m);
   return shape.clone().rotate(angle, [0, 0, 0], axis);
 }
+
+/** The two-part architectures and their generators (E3, E4); anything else is the sleeve. */
+const TWO_PART = Object.assign(Object.create(null), { clamshell: generateClamshell, snap: generateSnap, slide: generateSlide }); // no prototype: a stray name is the sleeve
 
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
@@ -167,6 +176,8 @@ export function createSession(k, { log = () => {} } = {}) {
     const sp = f.spec || {};
     return {
       style: f.style, wall: num(f.wall), clearance: num(f.clearance),
+      architecture: TWO_PART[f.architecture] ? f.architecture : 'sleeve', clamshell: sp.clamshell, // E3: sleeve (the default) or clamshell; E4: snap, slide
+      ...(f.architecture === 'snap' ? { snap: sp.snap, snapStrain: snapStrainOf(project, f.body || 'Shell') } : {}), ...(f.architecture === 'slide' ? { slide: sp.slide } : {}), // E4: the snaps are checked against the base body's material as it is now
       yBottom: sp.yBottom ?? 0, xFront: sp.xFront ?? null, xRear: sp.xRear ?? null,
       stations: sp.stations, print: sp.print, bedName: sp.bedName, referencePlasticMm3: sp.referencePlasticMm3,
       bed: project.settings?.printVolume || [180, 180, 180], fastener: f.fastener,
@@ -254,9 +265,9 @@ export function createSession(k, { log = () => {} } = {}) {
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
           for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
-          const gen = generateEnclosure(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
+          const gen = (TWO_PART[enc.architecture] || generateEnclosure)(k, withTypeRoom(pcb), enc, /* E7: the cavity makes room for an internal plug and a pouch's swell; the same pcb when no part is tagged */ { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
-          if (gen.cap && f.capBody) bodies.set(f.capBody, gen.cap);
+          if (gen.cap && (f.capBody || TWO_PART[enc.architecture])) bodies.set(f.capBody || 'Cap', gen.cap); // the lid of a two-part case is always a body
           for (const c of pcb.components || []) if (gen.keepouts[c.name]) refs.push({ id: f.id + ':' + c.name, name: c.name, shape: gen.keepouts[c.name] });
           extra.enclosure = { feature: f, enc, gen, pcb }; extra.src = src;
           status[f.id].timings = gen.timings;
@@ -281,6 +292,7 @@ export function createSession(k, { log = () => {} } = {}) {
           if (f.other) bodies.set(f.other, keepA ? below : above);
           return;
         }
+        if (TYPES[f.type] && TYPES[f.type].meaning) { meaningStep(f, { k, project, num, bodies, extra }); return; } // E7
         if (isModelling(f.type) && mod.step(f, mctx)) return;
         const m = placed(f, num, vec, PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
@@ -338,7 +350,12 @@ export function createSession(k, { log = () => {} } = {}) {
     const enc = rec.extra.enclosure;
     let scorecard = null;
     if (enc && failing.length === 0) {
-      scorecard = enclosureScorecard(k, enc.gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact });
+      // the clamshell is checked as it is printed: its halves after every later feature (vents and cuts can reach a screw boss)
+      const clam = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
+      const gen = clam ? { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: rec.bodies.get(fc) || enc.gen.cap, emptied: [[fb, 'base'], [fc, 'lid']].filter(([n]) => !rec.bodies.get(n)).map(([, h]) => h) } : enc.gen; // a half a later feature emptied fails the clamshell rows
+      scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact });
+      const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
+      if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       const t = scorecardToChecks(scorecard);
       for (const c of t.checks) add(c);
       Object.assign(metrics, t.metrics);
@@ -354,6 +371,7 @@ export function createSession(k, { log = () => {} } = {}) {
       for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
       add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => bedDetail(x.body, x, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState(x, pv) })) }); // too big, below the bed or off the plate, said as such (src/bed.js)
       metrics.kernel = 'occt';
+      meaningRows(k, rec).forEach((c, i) => add({ id: 'meaning_' + (i + 1), label: c.check, pass: c.pass, detail: c.detail })); // E7: labels on a body with no enclosure
     }
     const failed = checks.filter((c) => !c.pass).map((c) => c.id);
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };

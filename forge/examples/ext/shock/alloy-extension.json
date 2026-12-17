@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
-  "licence": "PolyForm-Noncommercial-1.0.0",
+  "licence": "Alloy Paid Commercial Licence",
   "description": "Shock response of the recoil and drop pulses on the natural modes. Gives stress, amplification and part acceleration; estimates only.",
   "main": "main.js",
   "permissions": [

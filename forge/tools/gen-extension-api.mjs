@@ -2,7 +2,7 @@
 // are also built from), so the doc cannot drift from the code. test_ext.mjs fails if the committed file is stale.
 //   node tools/gen-extension-api.mjs          write ../docs/EXTENSION_API.md
 import fs from 'node:fs';
-import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API, ORGANIC_OP_DOCS, DEVICE_OP_DOCS } from '../src/ext/api-spec.js';
+import { API, PERMISSIONS, CONTRIBUTES, ERRORS, FORGE_API, ORGANIC_OP_DOCS, DEVICE_OP_DOCS, LIBRARY_DOCS, TEMPLATE_DOCS } from '../src/ext/api-spec.js';
 import { RECIPES, ORGANIC_PHRASES } from '../src/organic-ai.js';
 import { LIMITS } from '../src/organic.js';
 
@@ -69,7 +69,43 @@ A feature type is declared with its fields so Forge can show it before your code
   { "k": "pos", "kind": "vec3", "def": ["0", "0", "0"] } ] }]
 \`\`\`
 
-Field kinds: \`num\` (an expression, evaluated for you), \`vec3\`, \`enum\`, \`text\`. \`name\`, \`body\`, \`op\`, \`id\`, \`type\`, \`ext\`, \`suppressed\` and \`locked\` are reserved. Features are saved as \`type: "<package id>/<type id>"\` with \`ext: "<package id>"\`.
+Field kinds: \`num\` (an expression, evaluated for you), \`vec3\`, \`enum\`, \`text\`. \`name\`, \`body\`, \`op\`, \`id\`, \`type\`, \`ext\`, \`suppressed\`, \`locked\`, \`frame\`, \`template\` and \`stylePack\` are reserved. Features are saved as \`type: "<package id>/<type id>"\` with \`ext: "<package id>"\`.
+
+A component library (\`libraries\`) is data only: the entries a part can be tagged with ("tag J1 as USB-C"), each making requirements the checks verify.
+
+\`\`\`json
+"libraries": [${JSON.stringify(LIBRARY_DOCS.example)}]
+\`\`\`
+
+${LIBRARY_DOCS.rules}
+
+| \`kind\` | Requirement fields |
+|---|---|
+${LIBRARY_DOCS.kinds.map(([k, t]) => `| ${code(k)} | ${t} |`).join('\n')}
+
+### Templates and style packs
+
+A template (\`templates\`) is a mount for the enclosure: a DIN rail clip, wall ears, desk feet.
+
+\`\`\`json
+"templates": [${JSON.stringify(TEMPLATE_DOCS.template)}]
+\`\`\`
+
+${TEMPLATE_DOCS.templateRules}
+
+The feature type of a template receives \`values.frame\`, and its checks \`input.frame\`: where the enclosure is, from the document (no build).
+
+| \`frame\` member | What it is |
+|---|---|
+${TEMPLATE_DOCS.frame.map(([k, t]) => `| ${code(k)} | ${t} |`).join('\n')}
+
+A style pack (\`stylePacks\`) is a look for the enclosure.
+
+\`\`\`json
+"stylePacks": [${JSON.stringify(TEMPLATE_DOCS.stylePack)}]
+\`\`\`
+
+${TEMPLATE_DOCS.stylePackRules}
 
 ### Integrity
 

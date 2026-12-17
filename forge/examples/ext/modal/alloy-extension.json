@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
-  "licence": "PolyForm-Noncommercial-1.0.0",
+  "licence": "Alloy Paid Commercial Licence",
   "description": "Natural frequencies and mode shapes of the part, with random-vibration response. Flags resonance, loose parts and fatigue input; estimates only.",
   "main": "main.js",
   "permissions": [

@@ -17,6 +17,10 @@ import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
 import { organicOp } from './organic-ai.js'; // ORGANIC
 import { HOLE_TYPES, retypeHole } from './hole-types.js'; // HOLES
+import { MEANING_TYPES } from './meaning-fields.js'; // E7: button cap, light pipe, text
+import { meaningOp } from './meaning-types.js'; // E7: the ops that add them
+import { libraryForAI } from './part-types.js'; // E7: the component library types
+import { templateOp, templatesForAI } from './ext/templates.js'; // E8: mounts and style packs from extensions
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -125,10 +129,11 @@ export const TYPES = {
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
       { k: 'capBody', kind: 'text', def: 'Cap', tip: 'Body name of the rear cap (blank = no separate cap body)' },
       { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell', 'organic'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture; organic = smooth body that follows the parts' },
+      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear. Change it with design_enclosure so the case is sized for it' },
       { k: 'wall', kind: 'num', def: '1.6', tip: 'Minimum wall (mm)' },
       { k: 'clearance', kind: 'num', def: '0.3', tip: 'Printed-fit clearance around every internal part (mm)' },
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },
-      { k: 'fastener', kind: 'enum', opts: ['M2', 'M2.5', 'M3'], def: 'M2', show: (f) => f.cap !== 'none' && f.cap !== 'push-fit', tip: 'Sets pilot hole, clearance hole and countersink sizes' },
+      { k: 'fastener', kind: 'enum', opts: ['M2', 'M2.5', 'M3'], def: 'M2', show: (f) => f.architecture === 'clamshell' || (f.cap !== 'none' && f.cap !== 'push-fit'), tip: 'Sets pilot hole, clearance hole and countersink sizes (a clamshell: the case screws when the board has no mounting holes; holes set their own size)' },
       { k: 'textureDensity', kind: 'num', def: '1', show: (f) => f.style === 'cell', tip: 'Cell count multiplier (1 = the template default)' },
       { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm)' },
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
@@ -189,6 +194,7 @@ export const TYPES = {
 
 // ORGANIC BEGIN: feature types of the organic toolkit (src/organic-types.js); the ops are in applyOps below
 Object.assign(TYPES, ORGANIC_TYPES);
+Object.assign(TYPES, MEANING_TYPES); // E7 (src/meaning-types.js)
 // ORGANIC END
 
 // Feature types contributed by extension packages. Key: "<packageId>/<typeId>". They are recipes: the package's `expand`
@@ -197,7 +203,7 @@ const EXT_TYPES = {};
 export const isExtType = (type) => typeof type === 'string' && type.includes('/');
 export function registerExtTypes(extId, defs) {
   unregisterExtTypes(extId);
-  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
+  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
 }
 export function unregisterExtTypes(extId) { for (const k of Object.keys(EXT_TYPES)) if (EXT_TYPES[k].ext === extId) delete EXT_TYPES[k]; }
 export const extTypes = () => ({ ...EXT_TYPES });
@@ -523,6 +529,8 @@ export function applyOps(project, ops, opts = {}) {
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
       case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
+      case 'set_part_type': case 'add_button': case 'add_light_pipe': case 'add_text': { log.push(...meaningOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor })); break; } // E7: what a part is, and the features that follow (src/meaning-types.js)
+      case 'apply_template': case 'remove_template': case 'apply_style': case 'remove_style': { log.push(...templateOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, typeDef })); break; } // E8: mounts and style packs from extensions (src/ext/templates.js)
       case 'ext_set': {
         if (actor === 'ai') throw new Error('ext_set is not available to the AI');
         if (actor === 'ext' && op.id !== opts.extId) throw new Error(`a package may only write its own storage ("${opts.extId}")`);
@@ -672,5 +680,7 @@ export function projectForAI(P) {
     if (featureLocked(P, f)) o.locked = true;
     return o;
   });
-  return { name: P.name, pcb: (P.pcb && (P.pcb.components || []).length) ? (P.pcb.kept ? { ...P.pcb, kept: undefined, wrapped_parts: P.pcb.kept.length } : P.pcb) : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty || P.analysis.conditions.use)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, imports: importsForAI(P), assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox, size_mm: a.bbox ? a.bbox.max.map((v, i) => Math.round((v - a.bbox.min[i]) * 10) / 10) : undefined, solids: a.solids || undefined, step: a.stepB64 ? true : undefined }])) };
+  const library = libraryForAI(); // E7: listed only when a component library is installed
+  const templates = templatesForAI(P); // E8: listed only when a template or style pack is installed or used
+  return { name: P.name, ...(library ? { part_library: library } : {}), ...(templates ? { templates } : {}), pcb: (P.pcb && (P.pcb.components || []).length) ? (P.pcb.kept ? { ...P.pcb, kept: undefined, wrapped_parts: P.pcb.kept.length } : P.pcb) : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty || P.analysis.conditions.use)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, imports: importsForAI(P), assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox, size_mm: a.bbox ? a.bbox.max.map((v, i) => Math.round((v - a.bbox.min[i]) * 10) / 10) : undefined, solids: a.solids || undefined, step: a.stepB64 ? true : undefined }])) };
 }

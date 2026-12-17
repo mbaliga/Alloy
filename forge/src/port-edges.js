@@ -20,17 +20,21 @@ export function edgeDir(box, board, edge = PORT_EDGE) {
   return null;
 }
 
+/** E7: a part tagged as a connector that stays inside the case (a JST-PH): it gets no opening, and its plug needs room inside instead. */
+export const staysInside = (pcb, comp) => { const t = pcb && pcb.partTypes && comp && pcb.partTypes[comp.name]; return !!(t && t.kind === 'connector' && t.req && t.req.external === false); };
+
 /**
  * The parts that must have an opening through the wall: [{ comp, dir }]. A design made by design_enclosure records the side on each part
- * (comp.opening, src/device.js openingDirs); an older block falls back to the parts that reach the board's outline.
+ * (comp.opening, src/device.js openingDirs); an older block falls back to the parts that reach the board's outline (only parts that came
+ * from an imported assembly or the starter: they have a source).
  */
 export function edgeConnectors(pcb) {
   const comps = pcb.components || [];
-  if (comps.some((c) => c.opening)) return comps.filter((c) => c.opening && c.box && c.role !== 'board').map((comp) => ({ comp, dir: comp.opening }));
+  if (comps.some((c) => c.opening)) return comps.filter((c) => c.opening && c.box && c.role !== 'board' && !staysInside(pcb, c)).map((comp) => ({ comp, dir: comp.opening }));
   const board = boardOf(pcb); if (!board) return [];
   const out = [];
   for (const comp of comps) {
-    if (comp === board || comp.role === 'board' || !comp.box || !comp.source) continue;
+    if (comp === board || comp.role === 'board' || !comp.box || !comp.source || staysInside(pcb, comp)) continue;
     const dir = edgeDir(comp.box, board.box); if (dir) out.push({ comp, dir });
   }
   return out;

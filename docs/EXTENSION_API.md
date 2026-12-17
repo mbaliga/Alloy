@@ -74,7 +74,54 @@ A feature type is declared with its fields so Forge can show it before your code
   { "k": "pos", "kind": "vec3", "def": ["0", "0", "0"] } ] }]
 ```
 
-Field kinds: `num` (an expression, evaluated for you), `vec3`, `enum`, `text`. `name`, `body`, `op`, `id`, `type`, `ext`, `suppressed` and `locked` are reserved. Features are saved as `type: "<package id>/<type id>"` with `ext: "<package id>"`.
+Field kinds: `num` (an expression, evaluated for you), `vec3`, `enum`, `text`. `name`, `body`, `op`, `id`, `type`, `ext`, `suppressed`, `locked`, `frame`, `template` and `stylePack` are reserved. Features are saved as `type: "<package id>/<type id>"` with `ext: "<package id>"`.
+
+A component library (`libraries`) is data only: the entries a part can be tagged with ("tag J1 as USB-C"), each making requirements the checks verify.
+
+```json
+"libraries": [{"id":"electronics","label":"Electronics parts","entries":[{"id":"usb-c","label":"USB-C receptacle","kind":"connector","quality":"typical","source":"USB Type-C cable and connector specification: the receptacle outline and the largest recommended plug overmold. Typical, not one maker's drawing.","names":["usb[-_ ]?c\\b","type[-_ ]?c\\b"],"size":[8.94,7.35,3.26],"req":{"external":true,"grip":[12.35,6.5],"path":12,"clearance":0.3}}]}]
+```
+
+Every entry has `id`, `label`, `kind`, `quality` (`typical`, `datasheet` or `measured`) and `source` (the kind of source the values come from, in words: values are typical, never a copied third-party file). `names` are regular expressions that let Forge guess the type from a part name; `size: [width, depth, height]` lets it guess from the part size. Numbers are millimetres and checked against sane ranges.
+
+| `kind` | Requirement fields |
+|---|---|
+| `connector` | `req.grip: [w, h]` the plug overmould in mm (w along the board edge, h up; null takes it from the part), `req.clearance` mm all round, `req.path` mm of straight insertion (up to 60), `req.external` (required: true needs an opening, false is an internal plug such as JST-PH that gets room inside instead), `req.pitch` and `req.housing` when the grip width follows the pin count |
+| `switch` | `req.travel` mm, `req.plunger` diameter in mm (sizes the button cap) |
+| `led` | `req.pipe` light pipe diameter in mm |
+| `cell` | `req.d` and `req.t` the cell diameter and thickness in mm |
+| `lipo` | `req.swell` swelling as a fraction of the thickness and `req.swellMin` in mm (the larger is kept free above the pouch) |
+
+### Templates and style packs
+
+A template (`templates`) is a mount for the enclosure: a DIN rail clip, wall ears, desk feet.
+
+```json
+"templates": [{"id":"din-rail","label":"DIN rail mount (35 mm top-hat rail)","kind":"mount","featureType":"din-rail-clip","checks":["din-rail-fit"],"words":["din rail","top hat rail"],"options":[{"words":["slide on"],"set":{"latch":"slide"}},{"number":"mm","field":"length"}],"ai":"Clips the base onto a 35 mm top-hat rail. Fields: latch (snap | slide), rail_axis (auto | x | z), length mm.","architectures":["sleeve","clamshell","snap","slide"],"quality":"typical","source":"EN 60715 top-hat rail dimensions, typical values"}]
+```
+
+A template needs `doc.ops` (its featureType's `expand` is the recipe) and is applied with the op `{ "op": "apply_template", "template": "<id>", "set": { ... } }` (the AI and the rules reader use it; `remove_template` takes it off). The feature goes on the enclosure's base body, after every other feature. `kind` is `mount`. `featureType` is a featureTypes id of the same package declared with `"frame": "enclosure"`. `checks` are checks ids of the same package. `words` (1 to 16 lower-case phrases) are the rules vocabulary: a request that contains one applies the template; `options` refine it, each with `words` and the field values to `set`, or `number` (`mm` or `degrees`) and the num `field` the number goes into. `ai` is the line the AI is told. `architectures` limits it (default: all). `quality` and `source` say where the numbers come from, in words.
+
+The feature type of a template receives `values.frame`, and its checks `input.frame`: where the enclosure is, from the document (no build).
+
+| `frame` member | What it is |
+|---|---|
+| `architecture, body, lid` | sleeve, clamshell, snap or slide; the base body a mount joins ("Shell") and the lid body |
+| `wall, clearance` | the enclosure's wall and clearance in mm |
+| `outer` | { min, max }: the outer box of the case (x length, y up, z width) |
+| `bottom` | { y, x: [x0, x1], z: [z0, z1] }: the flat part of the bottom face |
+| `side` | { y: [y0, y1], x: [x0, x1] }: the straight band of the two side walls (z = zc +- hb) |
+| `zc, hb, rb, rt, baseTop` | centre line in z, half width, bottom and top corner radii, top of the base half |
+| `open` | [{ name, kind, box: [x0, x1, y0, y1, z0, z1] }]: every opening a mount must leave clear: kind port or cutout (connector openings, with room for the plug), cut (cut features such as vents), screw (a clamshell's case screw driven from below, with room for the screwdriver) |
+| `material` | { name, allowableStrain, quality, assumed }: the base body's material and its allowable snap strain (for a latch) |
+
+A style pack (`stylePacks`) is a look for the enclosure.
+
+```json
+"stylePacks": [{"id":"workshop","label":"Workshop","words":["workshop style"],"ai":"A tool-like look: crisp corners, a grip texture, safety orange.","set":{"style":"cell","textureDensity":1.4},"radiusScale":0.6,"color":"#e8731c","rubric":"Reads as a hand tool: crisp edges, a grip texture where the hand holds it."}]
+```
+
+A style pack is data only and is applied with `{ "op": "apply_style", "pack": "<id>" }` (`remove_style` puts back what it replaced). `set` takes `style` (monolith, bullet, cell), `textureDensity` (0.3 to 3), `textureDepth` (0.2 to 1.2 mm; capped on a compact case so 0.6 mm of wall is left), `textureGap` (0.6 to 3 mm) and `textureSeed`. `radiusScale` (0.3 to 2) scales the corner radii of the enclosure's sections. `color` is the base body's colour. `rubric` is shown to the AI and the critic with the design. The values are copied into the document, so a project keeps its look when the pack is removed.
 
 ### Integrity
 
@@ -207,7 +254,7 @@ forge.checks.register(id: string, fn: (input: { project, bodies }, ctx) => Check
 - Must be declared in `contributes.checks`
 - Registration: the function stays in your Worker; the host calls it when needed
 
-Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`) and a summary of its build (`name, ref, bbox, volume_mm3, tris`). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
+Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) and the enclosure frame (see Templates; null without an enclosure). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
 
 ### `forge.analysis.register`
 
@@ -231,7 +278,7 @@ forge.featureType.register(id: string, impl: { expand(values, ctx) }) → void
 - Must be declared in `contributes.featureTypes`
 - Registration: the function stays in your Worker; the host calls it when needed
 
-A feature type is a recipe: `expand` receives the evaluated fields and returns built-in feature specs (box, cylinder, hole, ...). The kernel builds those; the package never produces geometry itself. Fields are declared in the manifest.
+A feature type is a recipe: `expand` receives the evaluated fields and returns built-in feature specs (box, cylinder, hole, ...). The kernel builds those; the package never produces geometry itself. Fields are declared in the manifest. A type declared with `"frame": "enclosure"` also receives `values.frame`, where the enclosure is (see Templates), and is rebuilt when the enclosure changes.
 
 ### `forge.agent.tool`
 

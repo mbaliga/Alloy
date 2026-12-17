@@ -1,4 +1,4 @@
-# Alloy Runner image: the Node service (this repository, PolyForm Noncommercial) plus gmsh and Elmer as separate programs it starts.
+# Alloy Runner image: the Node service (this repository, Alloy Paid Commercial Licence) plus gmsh and Elmer as separate programs it starts.
 # gmsh and Elmer are GPL/LGPL and are installed from their distributors' packages; the service never links them (runner/THIRD_PARTY.md).
 #
 # NOT BUILT BY THE AUTHOR: the sandbox this was written in has no Docker daemon, so this file has not been run. The pieces it relies on are

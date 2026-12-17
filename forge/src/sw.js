@@ -1,4 +1,4 @@
-/* Alloy Forge service worker (PolyForm Noncommercial 1.0.0). Source of dist/sw.js: build.mjs fills in the manifest constant below with every
+/* Alloy Forge service worker (Alloy Paid Commercial Licence). Source of dist/sw.js: build.mjs fills in the manifest constant below with every
    file of the build and a version hash (tools/offline-manifest.mjs). It keeps the whole app on the device so Forge opens and works with
    no connection: the 3D kernel, the STEP reader, every analysis package. Same-origin only: a request to any other origin is never
    touched or stored. Cache first for the saved files. A new version installs in the background and waits; the page offers

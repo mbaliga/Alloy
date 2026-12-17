@@ -1,0 +1,28 @@
+// design_enclosure's part of the sliding lid (milestone E4): make the body fit for a lid that slides (rounded top corners no larger than
+// the rails allow, the cell texture kept clear of the grooves) and say what is built. Pure functions over the document (Node-testable); the
+// geometry is built by templates/pcb-enclosure/slide.js from what this writes into the enclosure's spec (spec.slide, the station table).
+import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
+import { slidePlan, SLIDE } from '../templates/pcb-enclosure/slide.js';
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** Size the case for the sliding lid. Mutates `spec`. Returns { plan, log }. Throws for a tapered body. */
+export function sizeSlide(project, spec, pcb, { wall, clearance, style = 'monolith' }) {
+  const log = [];
+  if (style === 'bullet') throw new Error('slide lid: a tapered (bullet) body cannot take a lid that slides; use style monolith or cell');
+  spec.slide = { ...(spec.slide || {}) };
+  spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // the base upright, the lid on its flat underside
+  // the outer top corners: rounded at most maxTopFillet, so the rail over each groove keeps its full section
+  let was = 0;
+  for (const key of Object.keys(spec.stations)) spec.stations[key] = spec.stations[key].map((r) => { if (r[6] > SLIDE.maxTopFillet) { was = Math.max(was, r[6]); return r.map((v, i) => (i === 6 ? SLIDE.maxTopFillet : v)); } return r; });
+  const e = { wall, clearance, style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, slide: spec.slide };
+  const ref = frameOf(pcb, e), plan = slidePlan(pcb, e, stationsFor(e, ref, style), ref);
+  // the cell texture is a recess in the side walls: it stops 1 mm under the grooves
+  if (spec.texture && Array.isArray(spec.texture.window)) { const yMax = r2(plan.ys - plan.gs - 1); if (spec.texture.window[3] > yMax) spec.texture.window = [...spec.texture.window.slice(0, 3), yMax]; }
+  log.push(`slide lid: an open-top box; the lid slides in from the rear along x, a ${plan.tt} mm tongue on each side in a groove under a rail in the side wall (${plan.gs} mm clearance all round)`);
+  log.push(`slide lid: the front wall stops the lid${plan.detent ? `, and a detent bump on the rear wall holds it shut (it stands ${r2(plan.detent.r - plan.gs)} mm into the lid's path)` : ''}`);
+  if (was > 0) log.push(`slide lid: the top corners are rounded ${SLIDE.maxTopFillet} mm (from ${was} mm) so the rails keep their full section`);
+  log.push(`slide lid: the board drops in from the top onto corner pads inside corner fences; the lid keeps it from lifting more than ${plan.lift} mm (its tallest part then meets the lid)`);
+  log.push(`slide lid: prints without support, the base upright and the lid on its flat underside; the only overhang is the ${r2(plan.gd + plan.gs)} mm roof of each groove`);
+  return { plan, log };
+}

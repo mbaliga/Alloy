@@ -229,18 +229,20 @@ export function bodyPcb(pcb, dirs, inset = {}) {
  * `out` mm beyond the outside of the wall. On the rear (+x) the hole also goes through the cap (cap: true). Same result shape as portCutouts:
  * { cutouts, names, removed, dirs }. `portOverride(pcb, name)` gives { pad, shift, remove } per part (set_port).
  */
-export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2.0, out = 3.0, over = () => null, extra = 2.5 } = {}) {
+export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2.0, out = 3.0, over = () => null, extra = 2.5, skip = () => false, grow = null } = {}) {
   const env = envelopeBox(pcb), dirs = openingDirs(pcb), cutouts = [], names = [], removed = [];
   if (!env) return { cutouts, names, removed, dirs: {} };
   const reach = clearance + wall + out + extra;
   for (const c of pcb.components || []) {
     const dir = dirs[c.name]; if (!dir) continue;
+    if (skip(pcb, c)) { delete dirs[c.name]; continue; } // a part that must stay inside (E7: a connector with external false) gets no opening
     const ov = over(pcb, c.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
     if (ov.remove) { removed.push(c.name); continue; }
     const b = c.box, a = AXIS[dir[1]], hi = dir[0] === '+';
-    const box = b.slice();
+    let box = b.slice();
     for (const k of [0, 1, 2]) if (k !== a) { box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
     if (hi) { box[2 * a] = near(b[2 * a + 1] - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(b[2 * a] + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
+    if (grow) box = grow(pcb, c, dir, box); // E7: a tagged connector's opening passes its plug
     const moved = sh.some((v) => v) ? box.map((v, i) => near(v + (sh[i >> 1] || 0))) : box;
     cutouts.push({ name: 'port: ' + c.name, shape: 'box', box: moved, ...(dir === '+x' ? { cap: true } : {}) });
     names.push(c.name);

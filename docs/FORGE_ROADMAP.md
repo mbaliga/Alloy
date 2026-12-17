@@ -164,3 +164,9 @@ Audit, before this milestone against the list a person expects (checked in the c
 - [~] The recorded rules result is 9/9 at default and tightest sizes ([results](../forge/tools/benchmark/RESULTS.md)). A real-model benchmark run and recorded model numbers remain open. Client STEP files stay outside the repository.
 
 The client reference set still needs its expected checks and a recorded run. Every loop or kernel PR should report pass rate, rounds and spend against the benchmark.
+
+## Device timings (E9)
+**Status: waiting for the owner's runs.** Open `/timing.html` on the deployed Forge (`dist/timing.html` in a local build; the full name also works where Forge's offline copy is installed), type the device name and tap RUN TIMINGS. The page times the B-rep kernel load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis on that device, and shows one row. Paste that row below the header, one row per device. Needed: a mid-range phone and a laptop with a real GPU. `forge/tools/timing/timing.test.mjs` checks that pasted rows fit this table.
+
+| Date | Device | Browser / OS | CPU / memory | WebGPU | Kernel load s | Starter build s | Rebuild s | Scorecard s | Heat 3D s | Heat 3D run | Guess s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

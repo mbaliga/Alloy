@@ -5,7 +5,7 @@ https://datasheets.raspberrypi.com/rpizero2/raspberry-pi-zero-2-w-mechanical-dra
 (the Zero 2 W product brief and datasheet are on the same site). Raspberry Pi publishes the board hardware
 documents openly; the mechanical drawing carries no explicit open-source licence text, so only the numbers
 (facts) are used here and the drawing itself is not copied. No logos or artwork are included. The sample
-itself is part of Alloy (PolyForm Noncommercial 1.0.0).
+itself is part of Alloy and uses the [Alloy Paid Commercial Licence](../../LICENSE).
 
 ## Verified from the drawing (all dimensions in mm)
 
