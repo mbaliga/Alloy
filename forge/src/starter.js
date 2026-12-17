@@ -5,7 +5,6 @@
 // mounting hole positions, the connector centres and the header line are the facts from Raspberry Pi's published mechanical drawing
 // (templates/pi-zero-2w/SOURCE.md); every part height, the chip, the microSD, camera connector and test pad places, the hole diameter, the corner
 // radius and the power are ASSUMPTIONS and their names or SOURCE.md say so. z is up, as in most ECAD exports.
-import { ShapeUtils, Vector2 } from 'three';
 import { assemblyFromMeshes, previewCache } from './assembly.js';
 import { emptyProject } from './model.js';
 import { guessOrient, guessTags, applyGuess } from './assembly-design.js';
@@ -48,15 +47,45 @@ function boxMesh([x0, x1, y0, y1, z0, z1], name) {
 const area2 = (pts) => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p.x * q.y - q.x * p.y; }, 0);
 /** The board as one closed mesh: the rounded outline extruded through its thickness, with the four mounting holes through it. */
 export function boardMesh({ x: [x0, x1], y: [y0, y1], t, r, holes, holeD } = BOARD, name = 'BOARD') {
-  const N = 8, M = 24, out = [];
-  for (const [cx, cy, a0] of [[x1 - r, y0 + r, -90], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, 90], [x0 + r, y0 + r, 180]]) // counter-clockwise
-    for (let i = 0; i <= N; i++) { const a = ((a0 + (90 * i) / N) * Math.PI) / 180; out.push(new Vector2(cx + r * Math.cos(a), cy + r * Math.sin(a))); }
-  const rings = holes.map(([hx, hy]) => { const h = []; for (let i = 0; i < M; i++) { const a = (-2 * Math.PI * i) / M; h.push(new Vector2(hx + (holeD / 2) * Math.cos(a), hy + (holeD / 2) * Math.sin(a))); } return h; }); // clockwise
-  const flat = [out, ...rings].flat(), n = flat.length, pos = [], idx = [];
+  // Plain arithmetic, no library (the timing page bundles this file and must stay free of three's loaders). The cap is cut into four
+  // quarters through the board's centre; each quarter is convex and holds one hole, so the band between its outline and the hole is
+  // triangulated by walking both loops in angle order around the hole's centre.
+  const N = 8, M = 24, xm = (x0 + x1) / 2, ym = (y0 + y1) / 2, P = (x, y) => ({ x, y });
+  const quarters = [], out = [];
+  // straight runs are cut every STEP mm (on the outline and on the cuts through the centre) so the angle walk never jumps across a hole
+  const STEP = 1, run = (p, q) => { const k = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / STEP)); return Array.from({ length: k - 1 }, (_, i) => P(p.x + ((q.x - p.x) * (i + 1)) / k, p.y + ((q.y - p.y) * (i + 1)) / k)); };
+  const corners = [[x1 - r, y0 + r, -90, P(xm, y0)], [x1 - r, y1 - r, 0, P(x1, ym)], [x0 + r, y1 - r, 90, P(xm, y1)], [x0 + r, y0 + r, 180, P(x0, ym)]]; // counter-clockwise
+  const arcOf = ([cx, cy, a0]) => Array.from({ length: N + 1 }, (_, i) => { const a = ((a0 + (90 * i) / N) * Math.PI) / 180; return P(cx + r * Math.cos(a), cy + r * Math.sin(a)); });
+  corners.forEach((c, k) => {
+    const arc = arcOf(c), next = corners[(k + 1) % 4][3], q = [];
+    const put = (p) => { q.push(out.length); out.push(p); };
+    put(c[3]); for (const p of run(c[3], arc[0])) put(p); for (const p of arc) put(p); for (const p of run(arc[N], next)) put(p);
+    quarters.push(q);
+  });
+  quarters.forEach((q, k) => q.push(quarters[(k + 1) % 4][0])); // each quarter runs from its edge middle round the corner to the next middle
+  const rings = holes.map(([hx, hy]) => { const h = []; for (let i = 0; i < M; i++) { const a = (-2 * Math.PI * i) / M; h.push(P(hx + (holeD / 2) * Math.cos(a), hy + (holeD / 2) * Math.sin(a))); } return h; }); // clockwise
+  const mids = corners.map((c) => run(P(xm, ym), c[3])); // the cuts from the centre to each edge middle, shared by two quarters
+  const flat = [...out, ...rings.flat(), ...mids.flat(), P(xm, ym)], n = flat.length, C = n - 1, pos = [], idx = [];
+  const midAt = []; { let b = out.length + rings.reduce((t, h) => t + h.length, 0); for (const m of mids) { midAt.push(m.map((_, i) => b + i)); b += m.length; } }
   for (const z of [0, t]) for (const p of flat) pos.push(p.x, p.y, z);
-  for (const [a, b, c] of ShapeUtils.triangulateShape(out, rings)) {
-    const up = area2([flat[a], flat[b], flat[c]]) > 0; // top faces counter-clockwise seen from above, bottom faces the other way
-    if (up) { idx.push(n + a, n + b, n + c, a, c, b); } else { idx.push(n + a, n + c, n + b, a, b, c); }
+  const tri = (a, b, c) => { const up = area2([flat[a], flat[b], flat[c]]) > 0; if (up) idx.push(n + a, n + b, n + c, a, c, b); else idx.push(n + a, n + c, n + b, a, b, c); };
+  let hb = out.length;
+  const ringAt = rings.map((h) => { const b = hb; hb += h.length; return b; });
+  for (const [qi, q] of quarters.entries()) {
+    const poly = [C, ...midAt[qi], ...q, ...midAt[(qi + 1) % 4].slice().reverse()], inside = (p) => poly.every((v, i) => { const a = flat[v], b = flat[poly[(i + 1) % poly.length]]; return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0; });
+    const k = holes.findIndex(([hx, hy]) => inside(P(hx, hy)));
+    if (k < 0) throw new Error('boardMesh: every quarter of the board needs one mounting hole');
+    const [hx, hy] = holes[k], ang = (v) => Math.atan2(flat[v].y - hy, flat[v].x - hx);
+    const inner = Array.from({ length: M }, (_, i) => ringAt[k] + ((M - i) % M)); // the ring counter-clockwise
+    const unwrap = (loop) => { const s0 = loop.reduce((b, v, i) => ((ang(v) + 2 * Math.PI) % (2 * Math.PI) < (ang(loop[b]) + 2 * Math.PI) % (2 * Math.PI) ? i : b), 0), L = [...loop.slice(s0), ...loop.slice(0, s0)];
+      let prev = (ang(L[0]) + 2 * Math.PI) % (2 * Math.PI); return L.map((v, i) => { if (i) { let a = ang(v); while (a < prev) a += 2 * Math.PI; prev = a; } return { v, a: prev }; }); };
+    const O = unwrap(poly), I = unwrap(inner);
+    O.push({ v: O[0].v, a: O[0].a + 2 * Math.PI }); I.push({ v: I[0].v, a: I[0].a + 2 * Math.PI });
+    let i = 0, j = 0;
+    while (i < O.length - 1 || j < I.length - 1) {
+      if (j >= I.length - 1 || (i < O.length - 1 && O[i + 1].a <= I[j + 1].a)) { tri(O[i].v, O[i + 1].v, I[j].v); i++; }
+      else { tri(O[i].v, I[j + 1].v, I[j].v); j++; }
+    }
   }
   let base = 0;
   for (const loop of [out, ...rings]) { // walls: the outline faces out, a hole's wall faces into the hole (both follow the loop's own direction)
