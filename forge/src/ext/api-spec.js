@@ -104,3 +104,20 @@ export const ORGANIC_RECIPE_DOCS = [
   ['twisting_tower', 'tower'], ['spiral_tower', 'tower'], ['cantilever_tower', 'tower'], ['lobed_vessel', 'vessel'],
   ['wave_canopy', 'canopy'], ['ribbon_bridge', 'bridge'], ['wave_wall', 'wave_wall'], ['fluid_pavilion', 'pavilion'],
 ];
+
+/**
+ * E7: a component library (`contributes.libraries`, needs `doc.ops`). Data only: Forge reads the entries at install, checks each one
+ * (src/part-types.js validateEntry; a bad entry refuses the install) and offers them to the person, the rules and the AI. A part tagged
+ * with an entry keeps a copy of it in the document (pcb.partTypes), so a design still builds and checks after the package is removed.
+ */
+export const LIBRARY_DOCS = {
+  example: { id: 'electronics', label: 'Electronics parts', entries: [{ id: 'usb-c', label: 'USB-C receptacle', kind: 'connector', quality: 'typical', source: 'USB Type-C cable and connector specification: the receptacle outline and the largest recommended plug overmold. Typical, not one maker\'s drawing.', names: ['usb[-_ ]?c\\b', 'type[-_ ]?c\\b'], size: [8.94, 7.35, 3.26], req: { external: true, grip: [12.35, 6.5], path: 12, clearance: 0.3 } }] },
+  kinds: [
+    ['connector', '`req.grip: [w, h]` the plug overmould in mm (w along the board edge, h up; null takes it from the part), `req.clearance` mm all round, `req.path` mm of straight insertion (up to 60), `req.external` (required: true needs an opening, false is an internal plug such as JST-PH that gets room inside instead), `req.pitch` and `req.housing` when the grip width follows the pin count'],
+    ['switch', '`req.travel` mm, `req.plunger` diameter in mm (sizes the button cap)'],
+    ['led', '`req.pipe` light pipe diameter in mm'],
+    ['cell', '`req.d` and `req.t` the cell diameter and thickness in mm'],
+    ['lipo', '`req.swell` swelling as a fraction of the thickness and `req.swellMin` in mm (the larger is kept free above the pouch)'],
+  ],
+  rules: 'Every entry has `id`, `label`, `kind`, `quality` (`typical`, `datasheet` or `measured`) and `source` (the kind of source the values come from, in words: values are typical, never a copied third-party file). `names` are regular expressions that let Forge guess the type from a part name; `size: [width, depth, height]` lets it guess from the part size. Numbers are millimetres and checked against sane ranges.',
+};

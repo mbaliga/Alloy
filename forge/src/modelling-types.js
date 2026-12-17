@@ -145,6 +145,7 @@ export const GROUPS = ['Sketch', 'Solids', 'Modify', 'Combine', 'Pattern'];
 
 /** Bodies a modelling feature writes besides its own `body` (the lock rules check them too). */
 export function extraBodies(f) {
+  if ((f.type === 'button_cap' || f.type === 'light_pipe') && f.wall) return [f.wall]; // E7: the case wall its hole goes through
   if (f.type === 'combine') return [...(f.keepTool === 'yes' ? [] : [f.tool]), f.result].filter(Boolean);
   if (f.type === 'mirror_body') return f.into ? [f.into] : [];
   return [];

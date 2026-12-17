@@ -8,7 +8,8 @@ import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
 import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
-import { edgeDir, boardOf } from './port-edges.js';
+import { edgeDir, boardOf, staysInside } from './port-edges.js';
+import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
 import { syncVents, TE_ID } from './vents.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
@@ -143,12 +144,13 @@ export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad: pad0 = PORT
     if (comp === board || comp.role === 'board' || !comp.box) continue;
     const [x0, x1, y0, y1, z0, z1] = comp.box;
     const ov = portOverride(pcb, comp.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0]; // per-part override (set_port): size and offset of this opening
-    const dir = edgeDir(comp.box, board.box, edge); if (!dir) continue;
+    const dir = edgeDir(comp.box, board.box, edge); if (!dir || staysInside(pcb, comp)) continue; // E7: a connector that stays inside gets no opening
     let box, through = false;
     if (dir === '+z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(Math.max(bz1, z1) + reach)];
     else if (dir === '-z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(Math.min(bz0, z0) - reach), r2(z0 + deep)];
     else if (dir === '-x') box = [r2(Math.min(bx0, x0) - reach - 12), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)];
     else { box = [r2(x1 - deep), r2(Math.max(x1, xRear) + out + 1), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)]; through = true; } // '+x': the rear is the cap: the hole goes through the cap and its rim
+    const pt = partTypeOf(pcb, comp.name); if (pt) box = growOpening(pcb, comp, pt, dir, box); // E7: a tagged connector's opening passes its plug with clearance
     dirs[comp.name] = dir;
     if (ov.remove) { removed.push(comp.name); continue; }
     if (sh.some((v) => v)) box = box.map((v, i) => r2(v + (sh[i >> 1] || 0)));
@@ -228,7 +230,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
   const style = opts.style || (f0 && f0.style) || 'monolith';
   const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
-  const spec = autoSpec(withPartClearance(P.pcb), { wall: w, clearance: c, level, screws, fastener });
+  const spec = autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall: w, clearance: c, level, screws, fastener }); // E7: room for an internal connector's plug and a pouch's swelling
   const meta = compactMeta(P.pcb, { level, wall: w, clearance: c, style, screws, fastener });
   if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
   spec.compact = meta;

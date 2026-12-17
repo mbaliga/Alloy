@@ -76,6 +76,22 @@ A feature type is declared with its fields so Forge can show it before your code
 
 Field kinds: `num` (an expression, evaluated for you), `vec3`, `enum`, `text`. `name`, `body`, `op`, `id`, `type`, `ext`, `suppressed` and `locked` are reserved. Features are saved as `type: "<package id>/<type id>"` with `ext: "<package id>"`.
 
+A component library (`libraries`) is data only: the entries a part can be tagged with ("tag J1 as USB-C"), each making requirements the checks verify.
+
+```json
+"libraries": [{"id":"electronics","label":"Electronics parts","entries":[{"id":"usb-c","label":"USB-C receptacle","kind":"connector","quality":"typical","source":"USB Type-C cable and connector specification: the receptacle outline and the largest recommended plug overmold. Typical, not one maker's drawing.","names":["usb[-_ ]?c\\b","type[-_ ]?c\\b"],"size":[8.94,7.35,3.26],"req":{"external":true,"grip":[12.35,6.5],"path":12,"clearance":0.3}}]}]
+```
+
+Every entry has `id`, `label`, `kind`, `quality` (`typical`, `datasheet` or `measured`) and `source` (the kind of source the values come from, in words: values are typical, never a copied third-party file). `names` are regular expressions that let Forge guess the type from a part name; `size: [width, depth, height]` lets it guess from the part size. Numbers are millimetres and checked against sane ranges.
+
+| `kind` | Requirement fields |
+|---|---|
+| `connector` | `req.grip: [w, h]` the plug overmould in mm (w along the board edge, h up; null takes it from the part), `req.clearance` mm all round, `req.path` mm of straight insertion (up to 60), `req.external` (required: true needs an opening, false is an internal plug such as JST-PH that gets room inside instead), `req.pitch` and `req.housing` when the grip width follows the pin count |
+| `switch` | `req.travel` mm, `req.plunger` diameter in mm (sizes the button cap) |
+| `led` | `req.pipe` light pipe diameter in mm |
+| `cell` | `req.d` and `req.t` the cell diameter and thickness in mm |
+| `lipo` | `req.swell` swelling as a fraction of the thickness and `req.swellMin` in mm (the larger is kept free above the pouch) |
+
 ### Integrity
 
 `integrity` is `"sha256-" + hex(sha256(…))` over every file sorted by path, each as `path\0 hex(sha256(bytes))\n`, where `alloy-extension.json` is hashed as canonical JSON (keys sorted) without its own `integrity` field. It ties the manifest (and so the permissions) to the exact files: a package edited after it was built, or whose permissions were widened, is refused. It is **not** a signature and does not say who made it. `node tools/pack-ext.mjs <dir> <out.alloyext>` computes it for you.

@@ -8,6 +8,7 @@ import { portCutouts, designEnclosure } from './assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from './organic-ai.js'; // ORGANIC
+import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
@@ -44,6 +45,7 @@ function clamshellNote(project, asm, o) {
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
   const og = organicPlan(text, project); if (og) return og; // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js)
+  const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
   const tl = planTools(text, project); if (tl) return { ops: tl.ops, run: null, say: tl.say + ' (Read by rules: no AI model was used.)', understood: tl.understood };
   const t = String(text || '').toLowerCase();
