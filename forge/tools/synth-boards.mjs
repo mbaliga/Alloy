@@ -25,9 +25,26 @@ export const BOARDS = {
   'thin board, no tall parts (30 x 18)': [centred(30, 18), ['CHIP', [-6, 6, -5, 5, 1.6, 2.6]], ['PAD', [11, 14.5, -6, 6, 1.6, 2.2]]],
 };
 
-/** A project holding a board given as parts, as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it. */
-export function projectFromParts(parts, name, id = 'a1') {
+/**
+ * Mounting holes of some of the boards (test data for the clamshell, milestone E3): [x, y, diameter] in the same z-up frame, through the
+ * board (axis z). Placed clear of every part with room for a screw boss. The boards not listed have none, so the clamshell holds them with
+ * edge clamps. A Pi Zero's 2.75 mm holes take M2.5, 3.2 mm take M3, 2.2 to 2.6 mm take M2.
+ */
+export const HOLES = {
+  'pi zero like (65 x 30, header to 10 mm)': [[-29.5, -11.5, 2.75], [29.5, -11.5, 2.75], [-29.5, 11.5, 2.75], [29.5, 11.5, 2.75]],
+  'small sensor board (40 x 24, low parts)': [[-17, -9, 2.2], [17, 9, 2.2]],
+  'large board (100 x 60) with a tall capacitor': [[-46, -26, 3.2], [46, -26, 3.2], [-46, 26, 3.2], [46, 26, 3.2]],
+  'tall header in the middle (50 x 20)': [[-22, -7, 2.2], [22, -7, 2.2]],
+  'square board, a part in each corner (45 x 45)': [[0, -19.5, 2.4], [0, 19.5, 2.4], [-19.5, 0, 2.4], [19.5, 0, 2.4]],
+  'connectors on the rear edge (60 x 28)': [[-26.5, -10.5, 2.4], [24, -10.5, 2.4], [24, 10.5, 2.4]],
+};
+
+/** A project holding a board given as parts, as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it.
+ *  `holes` ([x, y, diameter] through the board's top at z = 1.6, see HOLES) are kept on the asset as its mounting holes. */
+export function projectFromParts(parts, name, id = 'a1', holes = null) {
   const { asset, preview } = assemblyFromMeshes(parts.map(([n, b]) => boxMesh(b, n)), null, name);
+  const board = parts.find(([n]) => n === 'BOARD');
+  if (holes && holes.length) asset.holes = holes.map(([x, y, d], i) => ({ name: `H${i + 1}`, center: [x, y, board ? (board[1][4] + board[1][5]) / 2 : 0.8], axis: [0, 0, 1], diameter: d }));
   previewCache.put(id, asset, preview);
   const P = emptyProject(); P.name = name; P.assets[id] = asset;
   return P;
@@ -36,5 +53,5 @@ export function projectFromParts(parts, name, id = 'a1') {
 /** A project holding one of the boards as an imported assembly (id 'a1'), untagged and unturned: design_enclosure orients and tags it. */
 export function boardProject(name, id = 'a1') {
   const parts = BOARDS[name]; if (!parts) throw new Error('no board ' + name);
-  return projectFromParts(parts, name, id);
+  return projectFromParts(parts, name, id, HOLES[name]);
 }

@@ -10,6 +10,7 @@ import { componentBox, coord, CLEARANCE_CLASS } from '../../templates/pcb-enclos
 import { estimateMinWall } from '../checks.js';
 import { partExtra, portOverride } from '../part-overrides.js';
 import { edgeConnectors } from '../port-edges.js';
+import { clamshellChecks } from './clamshell-checks.js'; // E3
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -139,7 +140,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     chk(`${c.paddle.label || c.name + ' paddle slot'} free`, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`);
   }
   const rear = comps.filter((c) => c.insert === 'rear');
-  if (rear.length) {
+  if (rear.length && enc.architecture !== 'clamshell') { // a clamshell is closed at the rear: the board goes in from above, not through the rear
     let tot = 0;
     for (const c of rear) {
       const b = boxOf(c); const xe = ref.xRear - 0.05;
@@ -181,6 +182,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   }
   R.metrics.shell_solids = shell.solids.length;
   R.metrics.shell_valid = k.isValid(shell);
+  if (enc.architecture === 'clamshell') for (const c of clamshellChecks(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
   chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
   if (opts.minWallSamples > 0) {

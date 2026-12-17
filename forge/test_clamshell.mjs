@@ -1,0 +1,257 @@
+// Tests for the clamshell architecture (milestone E3, docs/BUILD_PLAN.md), written from its Done list:
+//   "two-part case with screws" by prompt passes the exact scorecard on every benchmark board that has mounting holes; boards without them
+//   get edge clamps and the reply says so. New checks: boss wall, screw engagement, lip clearance. A new `architecture` field on the
+//   enclosure; the sleeve stays the default.
+// Real kernel, no mocks for geometry. Each new check is shown to FAIL on a deliberately broken case and to pass on the good one.
+//   node --test test_clamshell.mjs
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeKernel, runRules, CLAMSHELL_REQUIRED } from './tools/benchmark/run.mjs';
+import { syntheticBoards } from './tools/benchmark/boards.mjs';
+import { HOLES, BOARDS, boardProject, projectFromParts } from './tools/synth-boards.mjs';
+import { applyOps, defaultFeature, emptyProject } from './src/model.js';
+import { localPlan } from './src/local-prompt.js';
+import { designEnclosure } from './src/assembly-design.js';
+import { mountingHoles } from './src/clamshell-design.js';
+import { clamshellPlan, fastenerForHole, CLAM, SCREW_LENGTHS } from './templates/pcb-enclosure/clamshell.js';
+import { frameOf, stationsFor } from './templates/pcb-enclosure/generate.js';
+import { CLAMSHELL_CHECKS } from './src/occt/clamshell-checks.js';
+import { assemblyFromMeshes } from './src/assembly.js';
+import { boxMesh } from './tools/synth-boards.mjs';
+
+let client;
+before(async () => { ({ client } = await makeKernel()); });
+
+const PROMPT = 'two-part case with screws';
+const encOf = (P) => P.features.find((f) => f.type === 'enclosure');
+const byPrompt = (P, text = PROMPT) => { const lp = localPlan(text, P); return { lp, r: applyOps(P, lp.ops, { actor: 'user' }) }; };
+const check = async (P) => { const b = await client.build(P); try { return { sc: await b.check({}), warnings: b.warnings || [] }; } finally { b.dispose(); } };
+const row = (sc, label) => sc.checks.find((c) => c.label === label);
+const withSpec = (P, fn) => { const f = encOf(P), sp = structuredClone(f.spec); fn(sp); return applyOps(P, [{ op: 'update_feature', id: f.id, set: { spec: sp } }], { actor: 'user' }).project; };
+
+// ── the words (rules reader, no model)
+test('rules: "two-part case with screws" asks for the clamshell; other words for it too; "one-piece" goes back to the sleeve; plain "with screws" stays a sleeve', () => {
+  const P = boardProject('small sensor board (40 x 24, low parts)');
+  const ops = (t) => localPlan(t, P).ops.find((o) => o.op === 'design_enclosure');
+  assert.equal(ops(PROMPT).architecture, 'clamshell');
+  for (const t of ['a clamshell enclosure', 'split case for this board', 'a case in two halves', 'a 2-part housing', 'top and bottom halves, screwed together']) assert.equal(ops(t).architecture, 'clamshell', t);
+  assert.equal(ops('a one-piece case').architecture, 'sleeve');
+  assert.equal(ops('a case with screws').architecture, undefined, 'screws alone keep the sleeve (the cap screws)');
+  assert.equal(ops('a case with screws').screws, true);
+  assert.equal(ops(PROMPT).screws, undefined, 'the clamshell does not touch the sleeve cap screws option');
+  assert.match(localPlan(PROMPT, P).say, /two-part clamshell/);
+});
+
+test('rules: the reply says edge clamps exactly for the boards without mounting holes, and names the screws otherwise', () => {
+  for (const name of Object.keys(BOARDS)) {
+    const say = localPlan(PROMPT, boardProject(name)).say;
+    if (HOLES[name]) { assert.doesNotMatch(say, /edge clamps/, name); assert.match(say, /pan-head screws up through the base, the board's mounting holes/, name); }
+    else { assert.match(say, /no mounting holes, so it gets edge clamps/, name); assert.match(say, /in the end margins hold the halves together/, name); }
+  }
+});
+
+// ── the field and the design op
+test('architecture: a new field on the enclosure, sleeve by default; design_enclosure writes it only when asked; a bad value is refused', () => {
+  assert.equal(defaultFeature('enclosure').architecture, 'sleeve');
+  const P = boardProject('thin board, no tall parts (30 x 18)');
+  const s = applyOps(P, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  assert.equal(encOf(s).architecture, undefined, 'a sleeve design is the document it was before E3');
+  assert.equal(encOf(s).spec.clamshell, undefined);
+  const c = applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell' }], { actor: 'user' }).project;
+  assert.equal(encOf(c).architecture, 'clamshell');
+  const again = applyOps(c, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  assert.equal(encOf(again).architecture, 'clamshell', 'a redesign keeps the architecture the enclosure has');
+  const back = applyOps(c, [{ op: 'design_enclosure', asset: 'a1', architecture: 'sleeve' }], { actor: 'user' }).project;
+  assert.equal(encOf(back).architecture, 'sleeve');
+  assert.throws(() => applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'snap' }], { actor: 'user' }), /architecture must be one of sleeve, clamshell/);
+  assert.throws(() => applyOps(c, [{ op: 'update_feature', id: encOf(c).id, set: { architecture: 'tube' } }], { actor: 'user' }), /architecture must be one of/);
+});
+
+test('design_enclosure clamshell: normal size and 1.6 mm walls whatever compact or wall asks, and it says so', () => {
+  const P = boardProject('thin board, no tall parts (30 x 18)');
+  const r = applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell', compact: 2, wall: 1.2 }], { actor: 'user' });
+  const f = encOf(r.project);
+  assert.equal(+f.wall, 1.6); assert.equal(f.spec.compact.level, 0);
+  assert.match(r.log.join('\n'), /clamshell: built at the normal size, not super compact/);
+  assert.match(r.log.join('\n'), /wall raised to 1.6 mm/);
+});
+
+test('design_enclosure clamshell: holes found and used on a board that has them; edge clamps and longer ends on one that has none; the top raised for the screws', () => {
+  const pi = designEnclosure(boardProject('pi zero like (65 x 30, header to 10 mm)'), 'a1', { architecture: 'clamshell' });
+  const fp = encOf(pi.project);
+  assert.equal(fp.spec.clamshell.holes.length, 4);
+  assert.ok(fp.spec.clamshell.holes.every((h) => h.d === 2.75));
+  assert.match(pi.log.join('\n'), /screws: 4 M2\.5 x \d+ pan-head screws up through the base, the board's mounting holes/);
+  const thinP = boardProject('thin board, no tall parts (30 x 18)');
+  const sl = designEnclosure(thinP, 'a1', {}), th = designEnclosure(thinP, 'a1', { architecture: 'clamshell' });
+  const fs = encOf(sl.project), ft = encOf(th.project);
+  assert.equal(ft.spec.clamshell.holes.length, 0);
+  assert.match(th.log.join('\n'), /edge clamps: the board has no mounting holes/);
+  const m = 2 * (1.2 * 2) + 1; // M2: 2 boss radii + 1 mm at each end
+  assert.ok(Math.abs((fs.spec.xFront - ft.spec.xFront) - m) < 0.02, 'the front grew by the margin');
+  assert.ok(Math.abs(ft.spec.xRear - frameOf(sl.project.pcb, { clearance: 0.3, wall: 1.6 }).xRear - m) < 0.02, 'the rear grew by the margin');
+  const top = (f) => Math.max(...f.spec.stations.monolith.map((r) => r[4]));
+  assert.ok(top(ft) > top(fs) + 1, 'the top of the thin board case was raised for the screw pilots');
+  assert.match(th.log.join('\n'), /the top is [\d.]+ mm higher so every screw reaches two diameters into the lid/);
+  // the plan the generator will build from the sized spec needs nothing more
+  const e = { wall: 1.6, clearance: 0.3, fastener: 'M2', stations: ft.spec.stations, xFront: ft.spec.xFront, xRear: ft.spec.xRear, yBottom: ft.spec.yBottom, clamshell: ft.spec.clamshell };
+  const ref = frameOf(th.project.pcb, e), plan = clamshellPlan(th.project.pcb, e, stationsFor(e, ref, 'monolith'), ref);
+  assert.deepEqual(plan.need, { dyTop: 0, dyBottom: 0 });
+  for (const b of plan.bolts) { assert.ok(b.E >= 2 * b.d - 1e-9, 'two diameters engaged'); assert.ok(SCREW_LENGTHS.includes(b.L)); assert.ok(b.tip <= b.pilotTop - CLAM.tipGap + 1e-9); }
+});
+
+// ── mounting holes from the data
+test('mounting holes: from the asset (turned with the board) and from an IDF drill table (mounting holes only); too small, outside or sideways holes are not used', () => {
+  assert.equal(fastenerForHole(3.2), 'M3'); assert.equal(fastenerForHole(2.75), 'M2.5'); assert.equal(fastenerForHole(2.2), 'M2'); assert.equal(fastenerForHole(1.0), null);
+  const P0 = boardProject('pi zero like (65 x 30, header to 10 mm)');
+  const P = designEnclosure(P0, 'a1', {}).project; // oriented and tagged
+  const h = mountingHoles(P, 'a1');
+  assert.equal(h.holes.length, 4);
+  assert.deepEqual(h.holes.map((x) => Math.abs(x.x)).sort(), [29.5, 29.5, 29.5, 29.5]);
+  assert.deepEqual(h.holes.map((x) => Math.abs(x.z)).sort(), [11.5, 11.5, 11.5, 11.5]);
+  // a hole that does not go through the board as it lies (axis along x) and one outside the board are reported, not used
+  const Q = structuredClone(P); Q.assets.a1.holes.push({ name: 'side', center: [0, 0, 0.8], axis: [1, 0, 0], diameter: 2.5 }, { name: 'off', center: [90, 0, 0.8], axis: [0, 0, 1], diameter: 2.5 });
+  const hq = mountingHoles(Q, 'a1');
+  assert.equal(hq.holes.length, 4); assert.equal(hq.skipped.length, 2);
+  assert.match(hq.skipped.join('|'), /side: not square to the board/); assert.match(hq.skipped.join('|'), /off: outside the board/);
+  // IDF: the drill table on the board plane; only MTG holes that are not panel holes count
+  const { asset } = assemblyFromMeshes([boxMesh([-20, 20, 0, 1.6, -10, 10], 'BOARD')], null, 'idf');
+  asset.orient = [1, 0, 0, 0, 1, 0, 0, 0, 1]; asset.parts[0].tag = 'board';
+  const I = emptyProject(); I.assets.b = asset;
+  I.pcb.board = { holes: [{ diameter: 3.2, center: [-16, 6], mounting: true, panel: false, refdes: 'MH1' }, { diameter: 3.2, center: [16, -6], mounting: true, panel: false, refdes: 'MH2' }, { diameter: 0.8, center: [0, 0], mounting: false, panel: false, refdes: 'VIA' }, { diameter: 3.2, center: [0, 5], mounting: true, panel: true, refdes: 'PANEL' }] };
+  const hi = mountingHoles(I, 'b');
+  assert.deepEqual(hi.holes, [{ x: -16, z: 6, d: 3.2, name: 'MH1' }, { x: 16, z: -6, d: 3.2, name: 'MH2' }]);
+});
+
+test('plan: a hole under a part is not used (no room for a boss); one usable hole is not enough, so the board gets edge clamps', () => {
+  const P = designEnclosure(boardProject('small sensor board (40 x 24, low parts)'), 'a1', { architecture: 'clamshell' }).project;
+  const f = encOf(P), e = { wall: 1.6, clearance: 0.3, fastener: 'M2', stations: f.spec.stations, xFront: f.spec.xFront, xRear: f.spec.xRear, yBottom: f.spec.yBottom };
+  const ref = frameOf(P.pcb, e), st = stationsFor(e, ref, 'monolith');
+  const nut = P.pcb.components.find((c) => c.name === 'NUT_1'), cx = (nut.box[0] + nut.box[1]) / 2, cz = (nut.box[4] + nut.box[5]) / 2;
+  const holes = [...f.spec.clamshell.holes, { x: cx, z: cz, d: 2.2, name: 'under' }, { x: 0, z: 0, d: 1.5, name: 'tiny' }];
+  const plan = clamshellPlan(P.pcb, { ...e, clamshell: { holes } }, st, ref);
+  assert.equal(plan.mode, 'holes'); assert.equal(plan.bolts.length, 2);
+  assert.match(plan.notes.join('|'), /under is covered by NUT_1/); assert.match(plan.notes.join('|'), /tiny \(1.5 mm\) is too small/);
+  const one = clamshellPlan(P.pcb, { ...e, clamshell: { holes: holes.slice(0, 1) } }, st, ref);
+  assert.equal(one.mode, 'clamps'); assert.match(one.notes.join('|'), /only one usable mounting hole/);
+});
+
+test('plan: a boss that would break out of the case (a hole hard against the outer wall) is not used, and the note says why', () => {
+  const P = designEnclosure(boardProject('small sensor board (40 x 24, low parts)'), 'a1', { architecture: 'clamshell' }).project;
+  const f = encOf(P), e = { wall: 1.6, clearance: 0.3, fastener: 'M2', stations: f.spec.stations, xFront: f.spec.xFront, xRear: f.spec.xRear, yBottom: f.spec.yBottom };
+  const ref = frameOf(P.pcb, e), st = stationsFor(e, ref, 'monolith');
+  const holes = f.spec.clamshell.holes;
+  assert.equal(clamshellPlan(P.pcb, { ...e, clamshell: { holes } }, st, ref).bolts.length, 2);
+  // the same holes in a case narrowed by 5 mm a side: the rings round the pilots (z ±9, 2.1 mm) would stand outside it (half-width 10.1)
+  const narrow = st.map((s) => ({ ...s, hb: s.hb - 5, ht: s.ht - 5 }));
+  const plan = clamshellPlan(P.pcb, { ...e, clamshell: { holes } }, narrow, ref);
+  assert.equal(plan.mode, 'clamps');
+  assert.match(plan.notes.join('|'), /too close to the case's outer wall for a screw boss/);
+});
+
+// ── the Done list on the real kernel: every benchmark board, by prompt
+test('E3 done: "two-part case with screws" passes the exact scorecard on every benchmark board with mounting holes; the others get edge clamps and say so', async () => {
+  const seen = { holes: 0, clamps: 0 };
+  for (const b of syntheticBoards()) {
+    const { lp, r } = byPrompt(b.build());
+    const P = r.project, f = encOf(P);
+    assert.equal(f.architecture, 'clamshell', b.id);
+    const { sc } = await check(P);
+    for (const label of CLAMSHELL_CHECKS) assert.ok(row(sc, label), `${b.id}: the "${label}" row ran`);
+    assert.equal(sc.checks[sc.checks.length - 1].label, 'solid bodies are valid', 'the validity row is still the last');
+    assert.ok(!sc.checks.some((c) => /rear insertion path/.test(c.label)), 'a clamshell has no rear insertion path');
+    const failed = sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+    if (b.holes) {
+      seen.holes++;
+      assert.deepEqual(failed, [], `${b.id} (mounting holes) must pass the exact scorecard`);
+      assert.equal(sc.passed, true);
+      assert.match(row(sc, 'board held in the clamshell').detail, new RegExp(`${b.holes} of ${b.holes} screws clamp the board`), b.id);
+      assert.doesNotMatch(lp.say, /edge clamps/);
+    } else {
+      seen.clamps++;
+      assert.match(lp.say, /edge clamps/, `${b.id}: the reply says edge clamps`);
+      assert.match(r.log.join('\n'), /edge clamps: the board has no mounting holes/, b.id);
+      assert.match(row(sc, 'board held in the clamshell').detail, /no mounting holes: edge clamps at the corners/, b.id);
+      assert.deepEqual(failed, [], `${b.id} (edge clamps) passes too`);
+    }
+    // the two bodies keep their names: the base is Shell, the lid is Cap; the top vents cut the lid
+    const vents = P.features.find((x) => x.name === 'Vents' && x.auto);
+    if (vents) assert.equal(vents.body, f.capBody || 'Cap');
+  }
+  assert.equal(seen.holes, Object.keys(HOLES).length); assert.ok(seen.clamps >= 2, 'the set has boards without holes too');
+});
+
+test('benchmark: --architecture clamshell runs the rules reader with the clamshell and requires its rows; the default run is the sleeve', async () => {
+  const b = syntheticBoards().find((x) => x.id === 'S02');
+  const rc = await runRules(b, { client, architecture: 'clamshell' });
+  assert.equal(rc.pass, true, rc.why.join(' | ')); assert.equal(rc.holding, 'mounting holes');
+  const rs = await runRules(b, { client });
+  assert.equal(rs.pass, true); assert.equal(rs.holding, undefined);
+  // a run that asks for the clamshell but gets a sleeve fails on the missing rows (no silent pass)
+  const sleeveClient = { build: (P, o) => client.build(applyOps(P, [{ op: 'update_feature', id: encOf(P).id, set: { architecture: 'sleeve' } }], { actor: 'user' }).project, o) };
+  const rf = await runRules(b, { client: sleeveClient, architecture: 'clamshell' });
+  assert.equal(rf.pass, false);
+  for (const c of CLAMSHELL_REQUIRED) assert.match(rf.why.join('|'), new RegExp(`"${c}" did not run`));
+});
+
+// ── each new check fails on a deliberately broken case and passes on the good one
+test('break: thin boss, too-short screw, zero lip clearance, too-low top, a vent through a boss, an emptied lid: each fails its check', async () => {
+  const good = applyOps(boardProject('small sensor board (40 x 24, low parts)'), [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell' }], { actor: 'user' }).project;
+  const g = (await check(good)).sc;
+  for (const label of CLAMSHELL_CHECKS) assert.equal(row(g, label).pass, true, `good: ${label}: ${row(g, label).detail}`);
+
+  const thin = (await check(withSpec(good, (s) => { s.clamshell.bossR = 1.3; }))).sc; // a boss 1.3 mm in radius round a 0.8 mm pilot
+  assert.equal(row(thin, 'boss wall around every screw pilot').pass, false); assert.match(row(thin, 'boss wall around every screw pilot').detail, /% of the 1.2 mm ring is material/);
+
+  const short = (await check(withSpec(good, (s) => { s.clamshell.screwL = 4; }))).sc;
+  assert.equal(row(short, 'screw engagement').pass, false); assert.match(row(short, 'screw engagement').detail, /M2 x 4 .* mm engaged, needs 4/);
+
+  const zero = (await check(withSpec(good, (s) => { s.clamshell.lipGap = 0; }))).sc;
+  assert.equal(row(zero, 'lip clearance between the halves').pass, false); assert.match(row(zero, 'lip clearance between the halves').detail, /0 mm from the lid/);
+  const g05 = (await check(withSpec(good, (s) => { s.clamshell.lipGap = 0.05; }))).sc;
+  assert.equal(row(g05, 'lip clearance between the halves').pass, false, 'a 0.05 mm gap is under the 0.1 mm the check asks');
+
+  const low = await check(withSpec(good, (s) => { s.stations.monolith = s.stations.monolith.map((r) => r.map((v, i) => (i === 4 ? v - 2.5 : v))); }));
+  assert.equal(row(low.sc, 'screw engagement').pass, false); assert.match(row(low.sc, 'screw engagement').detail, /pilot is closed before the tip/);
+  assert.match(low.warnings.join('|'), /too low for the screws/);
+
+  const vents = good.features.find((x) => x.name === 'Vents'), h = encOf(good).spec.clamshell.holes[0];
+  const onBoss = (await check(applyOps(good, [{ op: 'update_feature', id: vents.id, set: { pos: [String(h.x), vents.pos[1], String(h.z)], patN: '1' } }], { actor: 'user' }).project)).sc;
+  assert.equal(row(onBoss, 'boss wall around every screw pilot').pass, false, 'the checks measure the printed lid, after the vents');
+
+  const gone = (await check(applyOps(good, [{ op: 'add_feature', feature: defaultFeature('box', { name: 'cut all', body: 'Cap', op: 'cut', size: ['500', '500', '500'] }) }], { actor: 'user' }).project)).sc;
+  for (const label of CLAMSHELL_CHECKS) { assert.equal(row(gone, label).pass, false, label); assert.match(row(gone, label).detail, /lid body is empty/); }
+  assert.equal(gone.passed, false);
+});
+
+test('break: M3 holes 1 mm from the board corners: the groove in the lid stops at the bosses, so every boss keeps its full wall and the case passes', async () => {
+  const P = applyOps(projectFromParts(BOARDS['small sensor board (40 x 24, low parts)'], 'corner holes', 'a1', [[-19, -11, 3.2], [19, 11, 3.2]]), [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell' }], { actor: 'user' }).project;
+  const { sc } = await check(P);
+  assert.equal(sc.passed, true, sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`).join('; '));
+  assert.match(row(sc, CLAMSHELL_CHECKS[0]).detail, /2 bosses/);
+});
+
+test('break: switching a sleeve to clamshell by hand (not sized for the screws) is not a false pass; a 1.2 mm wall fails the feature with the reason', async () => {
+  const s = applyOps(boardProject('small sensor board (40 x 24, low parts)'), [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  const hand = applyOps(s, [{ op: 'update_feature', id: encOf(s).id, set: { architecture: 'clamshell' } }], { actor: 'user' }).project;
+  const r = await check(hand);
+  assert.equal(r.sc.passed, false);
+  assert.match(r.warnings.join('|'), /run design_enclosure with architecture clamshell to size it/);
+  const c = applyOps(boardProject('small sensor board (40 x 24, low parts)'), [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell' }], { actor: 'user' }).project;
+  const w = (await check(applyOps(c, [{ op: 'update_feature', id: encOf(c).id, set: { wall: '1.2' } }], { actor: 'user' }).project)).sc;
+  assert.equal(w.passed, false);
+  assert.match(w.checks.find((x) => x.id === 'features').detail, /the lip and groove need at least 1.6 mm/);
+});
+
+test('the sleeve is unchanged: no clamshell rows, its rear insertion row is there, the holes on the asset change nothing', async () => {
+  const P = boardProject('small sensor board (40 x 24, low parts)');
+  const withHoles = applyOps(P, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  const parts = BOARDS['small sensor board (40 x 24, low parts)'];
+  const noHoles = applyOps(projectFromParts(parts, 'small sensor board (40 x 24, low parts)'), [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  const a = (await check(withHoles)).sc, b = (await check(noHoles)).sc;
+  assert.equal(a.passed, true);
+  assert.ok(a.checks.some((c) => /rear insertion path clear/.test(c.label)));
+  for (const label of CLAMSHELL_CHECKS) assert.equal(row(a, label), undefined);
+  assert.deepEqual(a.checks.map((c) => [c.id, c.label, c.pass, c.detail]), b.checks.map((c) => [c.id, c.label, c.pass, c.detail]));
+  assert.deepEqual(a.metrics, b.metrics);
+});

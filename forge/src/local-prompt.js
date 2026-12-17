@@ -4,13 +4,28 @@
 import { readCompact, COMPACT_ANY } from './compact-words.js';
 import { compactState, floorText } from './compact.js';
 import { pcbFromTags } from './pcb-tags.js';
-import { portCutouts } from './assembly-design.js';
+import { portCutouts, designEnclosure } from './assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from './organic-ai.js'; // ORGANIC
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
+
+const CLAMSHELL_WORDS = /\b(?:clam\s*shell|two[- ]part|two[- ]piece|2[- ]part|split (?:case|enclosure|housing|box|shell)|(?:top and bottom|upper and lower|two) halves|screwed together|bolted together)\b/;
+const SLEEVE_WORDS = /\b(?:sleeve|one[- ]piece|single[- ]piece|slide[- ]in)\b/;
+
+/** What the clamshell holds the board with, read from the design itself (so the reply says edge clamps exactly when the build has them). */
+function clamshellNote(project, asm, o) {
+  try {
+    const { asset, op, ...opts } = o;
+    const log = designEnclosure(project, asm, opts).log;
+    const clamps = log.find((l) => /^edge clamps:/.test(l)), screws = log.find((l) => /^screws:/.test(l)), gaps = log.filter((l) => /^clamshell: no screw/.test(l));
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1), rest = [screws && cap(screws.replace(/^screws:\s*/, '')), ...gaps.map((g) => cap(g.replace(/^clamshell:\s*/, '')))].filter(Boolean).map((x) => x + '.').join(' ');
+    if (clamps) return `This board has no mounting holes, so it gets edge clamps: ${clamps.replace(/^edge clamps:\s*the board has no (?:usable )?mounting holes, so /, '')}. ${rest}`.trim();
+    return rest;
+  } catch (e) { return ''; }
+}
 
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
@@ -31,7 +46,7 @@ export function localPlan(text, project) {
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
   const rc = readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
-  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture)\b/);
+  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture)\b/) || has(t, CLAMSHELL_WORDS); // "two halves, screwed together" asks for a design too
   const wantsDesign = rc.words || baseWords || lever || hasNeg;
   const negOnly = !rc.words && !baseWords && !lever;
   const wantsRun = has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/);
@@ -40,6 +55,9 @@ export function localPlan(text, project) {
     if (has(t, /\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
     else if (has(t, /\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cell|voronoi|organic|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
     else if (has(t, /\b(plain|simple|clean|smooth|straight|monolith)\b/)) { o.style = 'monolith'; said.push('plain body'); }
+    // E3: how the case comes apart. "two-part case with screws" is a clamshell; "one-piece" or "sleeve" goes back to the default
+    if (has(t, CLAMSHELL_WORDS)) { o.architecture = 'clamshell'; said.push('two-part clamshell, screwed together'); }
+    else if (has(t, SLEEVE_WORDS)) { o.architecture = 'sleeve'; said.push('one-piece sleeve'); }
     const pre = [];
     if (thinWalls && wall == null) { wall = 1.2; if (cs && cs.wall <= 1.2 + 1e-9) notes.push('Walls are already 1.2 mm, the thinnest that prints.'); }
     if (rc.target != null) {
@@ -51,7 +69,8 @@ export function localPlan(text, project) {
         if (rc.target >= 1 && !rc.step) { wall = wall ?? 1.2; clr = clr ?? 0.2; }
       }
     }
-    if (has(t, /\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
+    if (o.architecture === 'clamshell') { if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
+    else if (has(t, /\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
     else if (has(t, /\b(with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bscrew (?:holes|bosses)\b/)) { o.screws = true; said.push('with screws'); }
     if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
       if (o.compact >= 1 && !rc.step) notes.push(`I ignored "rugged": it conflicts with "compact" (${wall ?? 1.2} mm walls). Say "${wall != null && wall > 1.2 ? wall : 2.5} mm walls" for stronger walls, or drop "compact".`);
@@ -83,6 +102,7 @@ export function localPlan(text, project) {
     if (floorMsg && (pre.length || Object.keys(o).length > 2)) { floorMsg = ''; said.push('the level stays at the smallest it reaches'); } // the headline follows what happened, not the pre-change state
     if (negOnly && !pre.length && Object.keys(o).length === 2) { floorMsg = notes.join(' ') || floorMsg; notes.length = 0; } // only a negation that maps to nothing: no redesign, just the reason
     if (o.clearance != null && o.clearance < 0.2) notes.push(`${o.clearance} mm of clearance leaves no room for print tolerance, so the parts may not slide in; the exact check still has to pass, and Undo brings the other back.`);
+    if (o.architecture === 'clamshell') notes.push(clamshellNote(project, asm, o));
     if (pre.length) ops.push(...pre);
     if (pre.length || !(floorMsg && Object.keys(o).length === 2) && !(negOnly && Object.keys(o).length === 2)) ops.push(o); // "even smaller" at the floor changes nothing and says why
   }
