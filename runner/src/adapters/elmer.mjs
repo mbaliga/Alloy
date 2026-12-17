@@ -120,7 +120,7 @@ export const elmer = {
       const vtu = alignToMesh(parseVtu(fs.readFileSync(vtus[0])), C.nodes, Int32Array.from(C.bodies.flatMap((b) => Array.from(b.tets))));
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
-      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length } };
+      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length, elmer_fields: Object.keys(vtu.pointData) } };
     });
   },
 };

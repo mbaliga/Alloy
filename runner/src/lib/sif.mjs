@@ -55,6 +55,7 @@ Solver 1
   Variable = -dofs 3 Displacement
   Calculate Stresses = Logical True
   Calculate Principal = Logical False
+  Displace Mesh = Logical False
   Exec Solver = Always
 ${LINSYS}
 End
