@@ -196,15 +196,68 @@ function blame(st, W, ctx, rows, F, ei, l, rel) {
   return { against: [...against].sort((a, b) => a - b), arcs };
 }
 
-function solveComponent(st, W, ctx, comp, winvGlobal, maxIter) {
+// Drag predictor, linearised at the previous frame: the least-change move t - W^-1 J^T y with
+// (J W^-1 J^T) y = r + J t, where t carries the dragged point to the cursor. It moves the point
+// as far toward the cursor as the constraints allow to first order; the weighted Gauss-Newton
+// that follows corrects the curvature.
+function predict(st, W, ctx, unk, rows, winv, drag, loc) {
+  const n = unk.length;
+  const r = new Float64Array(rows.length);
+  evalRows(st, W, ctx, rows, r);
+  const F = factorInOrder(rows, n, winv);
+  const t = new Float64Array(n);
+  if (drag.ux >= 0) t[loc[drag.ux]] = drag.dx;
+  if (drag.uy >= 0) t[loc[drag.uy]] = drag.dy;
+  const b = Float64Array.from(F.acc, (i) => {
+    const row = rows[i];
+    let s = r[i];
+    for (let k = 0; k < row.cols.length; k++) s += row.vals[k] * t[row.cols[k]];
+    return s;
+  });
+  const y = solveFactored(F, b);
+  const dx = new Float64Array(n);
+  F.acc.forEach((i, p) => {
+    const row = rows[i];
+    for (let k = 0; k < row.cols.length; k++) dx[row.cols[k]] -= row.vals[k] * y[p];
+  });
+  for (let u = 0; u < n; u++) setUnknown(st, W, unk[u], getUnknown(st, W, unk[u]) + t[u] + winv[u] * dx[u]);
+}
+
+function solveComponent(st, W, ctx, comp, winvGlobal, maxIter, drag) {
   const { unk, eqIdx } = comp;
   const loc = ctx.loc;
   unk.forEach((u, i) => { loc[u] = i; });
   const rows = buildRows(st, eqIdx, loc);
   const winv = Float64Array.from(unk, (u) => winvGlobal[u]);
   const start = Float64Array.from(unk, (u) => getUnknown(st, W, u));
-  const main = gaussNewton(st, W, ctx, unk, rows, winv, maxIter);
-  const weighted = winv.some((w) => w !== 1);
+  const restore = () => unk.forEach((u, i) => setUnknown(st, W, u, start[i]));
+  let main;
+  if (!drag) main = gaussNewton(st, W, ctx, unk, rows, winv, maxIter);
+  else {
+    // Each attempt starts from the previous frame and takes at most maxIter iterations:
+    // 1. hold the point exactly at the cursor (predictor, then Gauss-Newton with it held);
+    // 2. the weighted step: the point at the cursor, made expensive to move;
+    // 3. predictor, then the weighted step from where it lands.
+    const held = Float64Array.from(winv);
+    if (drag.ux >= 0) held[loc[drag.ux]] = 0;
+    if (drag.uy >= 0) held[loc[drag.uy]] = 0;
+    const toCursor = () => {
+      if (drag.ux >= 0) setUnknown(st, W, drag.ux, getUnknown(st, W, drag.ux) + drag.dx);
+      if (drag.uy >= 0) setUnknown(st, W, drag.uy, getUnknown(st, W, drag.uy) + drag.dy);
+    };
+    const attempts = [
+      () => { predict(st, W, ctx, unk, rows, held, drag, loc); return held; },
+      () => { toCursor(); return winv; },
+      () => { predict(st, W, ctx, unk, rows, winv, drag, loc); return winv; },
+    ];
+    for (const attempt of attempts) {
+      restore();
+      const w = attempt();
+      main = gaussNewton(st, W, ctx, unk, rows, w, maxIter);
+      if (main.maxAll <= ctx.tol) break;
+    }
+  }
+  const weighted = drag !== null || winv.some((w) => w !== 1);
   const F0 = weighted ? factorInOrder(rows, unk.length, new Float64Array(unk.length).fill(1)) : main.F;
 
   // Free unknowns: |P e_u| with P the projector onto the null space of the accepted rows.
@@ -239,11 +292,13 @@ function solveComponent(st, W, ctx, comp, winvGlobal, maxIter) {
       if (e.cIndex >= 0) conflicts.push({ cIndex: e.cIndex, against: b.against, arcs: b.arcs });
       else arcProblems.push(e.refs[0]);
     }
+  } else if (drag) {
+    // A drag frame that cannot follow the cursor: the caller keeps the previous frame.
+    ok = false;
   } else {
     ok = false;
     // Not converged: the first prefix of equations, in document order, that cannot be met.
     const reached = Float64Array.from(unk, (u) => getUnknown(st, W, u));
-    const restore = () => unk.forEach((u, i) => setUnknown(st, W, u, start[i]));
     let lo = 0; let hi = rows.length;
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
@@ -279,10 +334,11 @@ export function run(st, opts = {}) {
   const W = { GX: st.GX.slice(), GY: st.GY.slice(), GR: st.GR.slice() };
   const nU = st.unkKind.length;
   const winv = new Float64Array(nU).fill(1);
+  let drag = null;
   if (opts.drag) {
     const { g, x, y } = opts.drag;
-    W.GX[g] = x; W.GY[g] = y;
-    winv[st.ux[g]] = 1 / DRAG_WEIGHT; winv[st.uy[g]] = 1 / DRAG_WEIGHT;
+    drag = { ux: st.ux[g], uy: st.uy[g], dx: x - W.GX[g], dy: y - W.GY[g] };
+    winv[drag.ux] = 1 / DRAG_WEIGHT; winv[drag.uy] = 1 / DRAG_WEIGHT;
   }
   const values = [];
   for (const e of st.eqs) if (e.cIndex >= 0 && e.kind !== 'angle') values.push(e.value);
@@ -323,6 +379,14 @@ export function run(st, opts = {}) {
   }
   for (const c of comps) c.unk = [...c.unkSet].sort((a, b) => a - b);
   comps.sort((a, b) => a.unk[0] - b.unk[0]);
+  // A dragged point that no equation touches simply goes to the cursor.
+  if (drag && !comps.some((c) => c.unkSet.has(drag.ux) && c.unkSet.has(drag.uy))) {
+    const g = opts.drag.g;
+    const inX = comps.find((c) => c.unkSet.has(drag.ux));
+    const inY = comps.find((c) => c.unkSet.has(drag.uy));
+    if (!inX) W.GX[g] = opts.drag.x;
+    if (!inY) W.GY[g] = opts.drag.y;
+  }
 
   let ok = st.conflicts.length === 0;
   let rank = 0;
@@ -333,7 +397,15 @@ export function run(st, opts = {}) {
   const zOf = new Map();
   const maxIter = opts.drag ? MAX_ITER_DRAG : MAX_ITER_SOLVE;
   for (const comp of comps) {
-    const res = solveComponent(st, W, ctx, comp, winv, maxIter);
+    let dragHere = null;
+    if (drag && (comp.unkSet.has(drag.ux) || comp.unkSet.has(drag.uy))) {
+      // x and y of the dragged point may sit in different components; each takes its own axis.
+      dragHere = {
+        ux: comp.unkSet.has(drag.ux) ? drag.ux : -1, uy: comp.unkSet.has(drag.uy) ? drag.uy : -1,
+        dx: comp.unkSet.has(drag.ux) ? drag.dx : 0, dy: comp.unkSet.has(drag.uy) ? drag.dy : 0,
+      };
+    }
+    const res = solveComponent(st, W, ctx, comp, winv, maxIter, dragHere);
     ok = ok && res.ok;
     rank += res.rank;
     iterations = Math.max(iterations, res.iterations);
