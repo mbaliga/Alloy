@@ -106,12 +106,21 @@ const L = 80, w = 10, t = 10, F = 10, E = STEEL.E / 1e6, I = w * t ** 3 / 12, EB
 }
 
 // ── 6. a bracket against an Elmer reference: needs the Alloy Runner (A4)
-cases.push({ id: 'bracket-vs-elmer', kind: 'reference', title: 'L bracket against an Elmer reference (displacement within 5 %)',
-  reference: 'Spec docs/EXTENSIONS_SPEC.md section 4 (A3 validation): "a bracket compared with an Elmer reference". The reference numbers are produced once by the Alloy Runner (step A4, Elmer FEM, tetrahedral mesh) and stored in analysis-validation/reference/bracket-elmer.json. The spec gives no tolerance for this case: 5 % on displacement and stiffness (as for the A2 reference case) and 25 % on the stress peak (which the spec calls an estimate) are this repository\'s choice, written down before any reference exists.',
-  referenceFile: 'analysis-validation/reference/bracket-elmer.json',
-  setup: { features: [box('Bracket', [40, 30, 4]), box('Bracket', [40, 4, 30])], customMaterials: [matdef('t-steel', 'Test steel', STEEL)], customAssign: { Bracket: 't-steel' },
-    conditions: { mounts: [fixed('base', 'Bracket', '-z')], loads: [{ id: 'pull', kind: 'force', body: 'Bracket', face: '+z', vector_N: [0, 30, 0] }] }, ext: S({ quality: 'fine', backend: 'cpu' }) },
-  expect: [{ metric: 'max_displacement', unit: 'mm', refKey: 'max_displacement_mm', tol: { rel: 0.05 } }, { metric: 'stiffness', unit: 'N/mm', refKey: 'stiffness_N_per_mm', tol: { rel: 0.05 } }, { metric: 'max_von_mises', unit: 'MPa', refKey: 'max_von_mises_MPa', tol: { rel: 0.25 } }] });
+// The bracket's inside corner carries a fillet (owner's decision, CX-8, 2026-12-17). Without it the corner is a re-entrant 270 degree
+// edge, where linear elasticity has a stress singularity: the Elmer peak grew with every refinement and the mesh study could not
+// converge (docs/status/CX-8.md). Radius 4 mm = the 4 mm wall thickness, the usual inside-corner rule for a load-bearing printed or
+// moulded bracket (between 0.5 t and 1 t; the larger end so the voxel solver also resolves it with about 12 voxels per radius at fine).
+// The part is one closed profile in the yz plane extruded 40 mm along +x, so Forge (A3) and the runner (Elmer) mesh the same solid.
+{ const T = 4, H = 30, D = 30, W = 40, R = 4, bulge = -Math.tan(Math.PI / 8); // a concave quarter arc from (T+R, T) to (T, T+R)
+  const profile = { type: 'sketch', name: 'BracketProfile', plane: 'yz', shape: 'points',
+    pts: [[0, 0], [D, 0], [D, T], [T + R, T, bulge], [T, T + R], [T, H], [0, H]].map((p) => p.map(String)) };
+  cases.push({ id: 'bracket-vs-elmer', kind: 'reference', title: `L bracket with a ${R} mm inside fillet against an Elmer reference (displacement within 5 %)`,
+    reference: `Spec docs/EXTENSIONS_SPEC.md section 4 (A3 validation): "a bracket compared with an Elmer reference". The reference numbers are produced once by the Alloy Runner (step A4, Elmer FEM, tetrahedral mesh) and stored in analysis-validation/reference/bracket-elmer.json. The spec gives no tolerance for this case: 5 % on displacement and stiffness (as for the A2 reference case) and 25 % on the stress peak (which the spec calls an estimate) are this repository's choice, written down before any reference exists. The bracket (base ${D} x ${T} mm, upright ${T} x ${H} mm, ${W} mm wide) has a ${R} mm fillet in its inside corner, equal to the wall thickness: a sharp inside corner is a stress singularity, so its peak grows without bound as the mesh is refined and no mesh study converges on it (CX-8; the tolerances did not change when the fillet was added).`,
+    referenceFile: 'analysis-validation/reference/bracket-elmer.json',
+    setup: { features: [profile, { type: 'extrude', name: 'Bracket', body: 'Bracket', profile: 'BracketProfile', mode: 'blind', dist: String(W) }], customMaterials: [matdef('t-steel', 'Test steel', STEEL)], customAssign: { Bracket: 't-steel' },
+      conditions: { mounts: [fixed('base', 'Bracket', '-z')], loads: [{ id: 'pull', kind: 'force', body: 'Bracket', face: '+z', vector_N: [0, 30, 0] }] }, ext: S({ quality: 'fine', backend: 'cpu' }) },
+    expect: [{ metric: 'max_displacement', unit: 'mm', refKey: 'max_displacement_mm', tol: { rel: 0.05 } }, { metric: 'stiffness', unit: 'N/mm', refKey: 'stiffness_N_per_mm', tol: { rel: 0.05 } }, { metric: 'max_von_mises', unit: 'MPa', refKey: 'max_von_mises_MPa', tol: { rel: 0.25 } }] });
+}
 
 fs.writeFileSync('analysis-validation/cases/structural.json', JSON.stringify({ analysis: `${ID}/structural`, package: 'examples/ext/structural', cases }, null, 1) + '\n');
 console.log(cases.length, 'cases');

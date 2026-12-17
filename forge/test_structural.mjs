@@ -23,7 +23,7 @@ import { createResultCache, memoryStore as memResults } from './src/analysis/cac
 import { buildReport } from './src/analysis/report.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS, coreScript } from './tools/bundle-ext.mjs';
-import { lintCaseFile, renderTable, loadCaseFiles, runValidation } from './analysis-validation/harness.mjs';
+import { lintCaseFile, renderTable, loadCaseFiles, runValidation, projectFor } from './analysis-validation/harness.mjs';
 import * as EL from './analysis/voxel-core/elastic.js';
 import * as GEL from './analysis/voxel-core/gpu-elastic.js';
 
@@ -269,6 +269,17 @@ test('harness: the committed case file is well formed, covers every A3 case of t
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/structural-fine.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []); assert.equal(slow.cases[0].setup.ext[EXT].settings.quality, 'fine'); assert.deepEqual(slow.cases[0].calls[0].tol, { rel: 0.03 });
   assert.deepEqual(loadCaseFiles('structural', true).map((f) => f.name), ['structural-fine.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'structural-fine.json'), 'the slow case is not in the default run');
+});
+
+test('harness: the Elmer bracket has a 4 mm inside fillet (CX-8: the sharp corner was a stress singularity), one closed solid that Forge and the runner both build from the case', () => {
+  const br = JSON.parse(fs.readFileSync('analysis-validation/cases/structural.json', 'utf8')).cases.find((c) => c.id === 'bracket-vs-elmer');
+  const B = build(projectFor(br), wasm);
+  try {
+    assert.equal(B.bodies.length, 1); const m = B.bodies[0].manifold, bb = m.boundingBox();
+    assert.equal(m.status(), 'NoError'); assert.deepEqual([...bb.min], [0, 0, 0]); assert.deepEqual([...bb.max], [40, 30, 30]);
+    const r = 4, t = 4, filleted = 40 * (30 * t + (30 - t) * t + r * r - Math.PI * r * r / 4), sharp = 40 * (30 * t + (30 - t) * t);
+    assert.ok(Math.abs(m.volume() - filleted) / filleted < 2e-3, `volume ${m.volume()} mm3 is the filleted ${filleted.toFixed(1)} (sharp would be ${sharp})`);
+  } finally { B.dispose(); }
 });
 
 test('harness: a declared divergence on a non-compare case is DIVERGES, not a pass, does not fail the run, and keeps its tolerance; the bracket is SKIPPED and blocks "validated"', async () => {
