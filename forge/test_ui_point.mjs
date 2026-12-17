@@ -83,7 +83,7 @@ await page.click('#pclose');
 await send('compact enclosure'); await built();
 await page.waitForFunction(() => !/Checking|Thinking/.test(document.querySelector('#reply').textContent), null, { timeout: 60000 });
 let P0 = await proj();
-assert.equal(P0.pcb.cutouts.filter((c) => /^port:/.test(c.name)).length, 3, 'three connector openings');
+assert.deepEqual(P0.pcb.cutouts.filter((c) => /^port:/.test(c.name)).map((c) => c.name).sort(), ['port: CAMERA_CONNECTOR', 'port: MICRO_SD_SOCKET', 'port: MINI_HDMI', 'port: USB_DATA', 'port: USB_POWER'], 'an opening for each of the starter board\'s five edge connectors (the starter is the detailed Pi Zero-size board)');
 assert.equal(P0.pcb.portOverrides, undefined, 'no overrides before anyone asks');
 const v0 = await vol();
 
