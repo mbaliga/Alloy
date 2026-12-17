@@ -42,11 +42,11 @@ npm run serve    # http://localhost:8765
 
 | Path | Licence |
 |---|---|
-| repository root, `forge/`, `docs/` | [PolyForm Noncommercial 1.0.0](LICENSE), copyright 2026 Madhav Baliga. Free for noncommercial use; contact the copyright holder for commercial use. |
-| `android/` | **GNU AGPL-3.0** ([android/LICENSE](android/LICENSE)), because the slicer links engine code derived from SliceBeam, OrcaSlicer-Mobile, OrcaSlicer and PrusaSlicer. Engine-derived code keeps its notices. |
-| `slicer-ports/` | Alloy-authored code with no engine-derived content; same terms as the root unless a file says otherwise. |
+| Alloy-owned work at the repository root and in `forge/`, `draft/`, `packages/`, `runner/`, and `docs/` | [Alloy Paid Commercial Licence](LICENSE), from Madhav Baliga. The accepted order identifies the covered version and paths. |
+| `android/` | [GNU AGPL-3.0](android/LICENSE). The slicing engine and its dependencies retain their applicable notices. |
+| `slicer-ports/` | [GNU AGPL-3.0](slicer-ports/LICENSE) for the iOS and Ubuntu Touch ports. |
 
-Each app keeps its third-party notices: [forge/THIRD_PARTY.md](forge/THIRD_PARTY.md), [android/THIRD_PARTY.md](android/THIRD_PARTY.md). Whether the Slicer's licence situation should change is an open owner decision, recorded in [docs/CONSOLIDATION.md](docs/CONSOLIDATION.md).
+See [LICENSING.md](LICENSING.md) for who pays and what the purchase covers. See the [Forge](forge/THIRD_PARTY.md), [Runner](runner/THIRD_PARTY.md), and [Slicer](android/THIRD_PARTY.md) third-party notices for individual components.
 
 ## Principles
 

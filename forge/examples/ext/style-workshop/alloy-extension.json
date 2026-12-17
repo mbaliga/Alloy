@@ -1,0 +1,24 @@
+{
+  "id": "xyz.mdhv.style-workshop",
+  "name": "Style pack: Workshop",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "A style pack, data only. Workshop: a coarse cell texture, tighter corners and safety orange, so the case looks like a tool. Applying it writes those values into the enclosure; a saved design keeps them if the pack is removed.",
+  "main": "main.js",
+  "permissions": [],
+  "contributes": {
+    "stylePacks": [
+      {
+        "id": "workshop", "label": "Workshop",
+        "words": ["workshop", "workshop style", "workshop look", "workshop style pack"],
+        "set": { "style": "cell", "textureDensity": 1.4, "textureDepth": 0.6, "textureGap": 1.4 },
+        "radiusScale": 0.6,
+        "color": "#e8731c",
+        "rubric": "Workshop style: it should read as a tool, not a toy. Tight corners, a coarse even cell texture with clear lands between cells, one strong colour (safety orange). Judge crisp edges and an even texture over smoothness.",
+        "ai": "Workshop: cell texture (density 1.4, 0.6 mm deep, 1.4 mm lands), corner radii x0.6, safety orange. For a case that should look like a tool."
+      }
+    ]
+  }
+}

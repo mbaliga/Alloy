@@ -52,7 +52,7 @@ for (const style of ['monolith', 'bullet', 'cell']) {
       assert.ok(env[0] > 45 && env[0] < 55 && env[1] > 18 && env[1] < 24 && env[2] > 24 && env[2] < 32, 'envelope ' + env.map((v) => v.toFixed(1)));
       const c = S.check(r.id);
       assert.equal(c.passed, true, JSON.stringify(c.checks.filter((x) => !x.pass)));
-      assert.equal(c.scorecard.checks.length, 14);
+      assert.equal(c.scorecard.checks.length, 15, '14 geometry rows plus the T1 validity row');
       assert.equal(c.scorecard.pass, true);
       assert.ok(c.scorecard.metrics.plastic_cm3 > 10 && c.scorecard.metrics.plastic_cm3 < 16);
     } finally { S.dispose(r.id); }

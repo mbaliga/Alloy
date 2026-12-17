@@ -16,6 +16,7 @@ import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from './io.js';
+import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
 import { previewCache, ensurePreview, storable } from './assembly.js';
 import { guessOrient, guessTags } from './assembly-design.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
@@ -34,6 +35,7 @@ import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from './hole-types.js'; // HOLES
 import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
 import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
 import { createOcctClient } from './occt/client.js';
+import { createToolRegistry } from './tools/registry.js';
 import { pcbEnclosureProject } from '../templates/pcb-enclosure/index.js';
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
@@ -126,7 +128,7 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 const snapshot = () => JSON.stringify(S.project);
 function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
-  if (np.features && np.features.some((f) => f.type === 'enclosure')) prewarmHeat();
+  if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
   S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop();
 }
@@ -147,6 +149,9 @@ function runBuild(p) {
 }
 // The OCCT kernel (B-rep) lives in a Web Worker and is only loaded when a document uses it.
 let occt = null, buildTok = 0;
+// The tool registry the in-app agent applies its ops through (the command line uses the same one). The kernel client is a thin wrapper so the Worker loads only when a build is asked for.
+let toolReg = null;
+const agentTools = () => toolReg || (toolReg = createToolRegistry({ client: { build: (P, o) => getOcct().build(P, o) }, getProject: () => S.project }));
 function getOcct() {
   if (!occt) occt = createOcctClient({ workerUrl: 'occt-worker.js', onState: (st, detail) => { S.kstate = st; S.kdetail = detail; renderKState(); } });
   return occt;
@@ -313,6 +318,15 @@ async function prewarmHeat() {
     if (!registry.get(ext)) { const r = await fetch('ext-samples/thermal-estimate.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (!r.ok) return; await registry.install(new Uint8Array(await r.arrayBuffer())); }
     heatTries = 9; // installed (not switched on: that is the person's tap); the worker starts on the first run
   } catch (_) { /* offline or not served: the tap fetches it as before */ }
+}
+// E7: the component library (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches) ships with Forge
+// like the built-in analyses: own file, same origin, installed in the background (once an enclosure exists) with no consent dialog. It is data only (typical
+// datasheet values); nothing in the project changes until the person tags a part ("tag J1 as USB-C"). Offline or not served: the
+// rules say the library is not installed, and Settings > Extensions can install it.
+let partsTries = 0;
+async function prewarmParts() {
+  const ext = 'xyz.mdhv.component-library'; if (partsTries >= 2 || !registry) return; partsTries++;
+  try { if (!registry.get(ext)) { const r = await fetch('ext-samples/component-library.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (r.ok) await registry.install(new Uint8Array(await r.arrayBuffer())); } if (registry.get(ext)) partsTries = 9; } catch (_) { /* offline: see above */ }
 }
 // No enclosure yet (the board alone, or an empty project): an analysis has nothing to look at. Say so with a one-tap way forward, never silence.
 const noEnclosure = () => !S.project.features.some((f) => f.type === 'enclosure') && (!S.project.features.length || !(S.result && S.result.bodies && S.result.bodies.length));
@@ -1202,8 +1216,8 @@ async function sendPrompt() {
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
       selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
-      tryApply: (ops) => {
-        const r = applyOps(S.project, ops);
+      tools: agentTools(),
+      afterApply: (r) => {
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
         const res = build(r.project, wasm);
         const newBad = Object.entries(res.status).filter(([k, v]) => v.ok === false && !pre.includes(k));
@@ -1259,14 +1273,36 @@ async function boot() {
   $('#s-key').addEventListener('input', () => { $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
   $('#theme').onclick = (e) => { const to = S.theme === 'light' ? 'dark' : 'light'; rippleTheme(() => setTheme(to), originOf(e.currentTarget || $('#theme'), innerWidth, innerHeight)); blip(620); }; // the new theme spreads from the button like a ripple (src/theme-ripple.js)
   $('#s-model').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
-  $('#file').addEventListener('change', (e) => { doImport(e.target.files[0]); e.target.value = ''; });
   $('#kernel').onchange = (e) => { const np = clone(S.project); np.settings.kernel = e.target.value; commit(np); blip(640); };
   const template = async (t) => {
     if (!await confirmReplace('New from template')) return;
     if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
     if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
   };
-  const pickFile = (kind) => { S.asmPending = kind === 'assembly'; const f = $('#file'); f.accept = kind === 'model' ? '.stp,.step,.stl,.obj' : kind === 'assembly' ? '.stp,.step' : '.json'; f.click(); };
+  const pickFile = mountBoardImport($('#file'), {
+    hint: $('#impasm small'),
+    onFile: (file, kind) => {
+      if (kind) S.asmPending = kind === 'assembly';
+      return doImport(file);
+    },
+    onIdf: async (data) => {
+      const previous = S.project;
+      const starter = !S.undo.length || (!previous.features.length && !Object.keys(previous.assets || {}).length);
+      if (!starter && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
+      const id = 'asm-idf-' + Date.now().toString(36);
+      const { project, asset, preview } = await buildIdfProject(data, wasm, id);
+      if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
+      S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false;
+      previewCache.put(id, asset, preview);
+      commit(project);
+      const mounts = data.holes.filter((hole) => hole.mounting && !hole.panel).length;
+      const routing = data.keepouts.some(({ kind }) => kind !== 'PLACE_KEEPOUT') ? ' Routing and via keep-outs are saved as board data.' : '';
+      const notes = data.omitted.length ? ` Skipped IDF sections: ${data.omitted.join(', ')}.` : '';
+      say(`Read IDF board ${asset.name} with ${mounts} mounting ${mounts === 1 ? 'hole' : 'holes'}. Ask for an enclosure, or press design.${routing}${notes}`);
+      showSheet('layers');
+    },
+    onError: (error) => say(String(error.message || error)),
+  });
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
   document.querySelectorAll('#kerneldlg .kcard').forEach((c) => { c.onclick = () => { const sel = $('#kernel'); if (sel.value !== c.dataset.k) { sel.value = c.dataset.k; sel.dispatchEvent(new Event('change')); } }; });
   // One typed feature added from a tool menu (Draw: organic shapes, packages; Modify: operations on the selection).

@@ -131,7 +131,7 @@ export function keepoutShapes(k, pcb) {
 }
 
 /** Rounded cell cutter: the core polygon dilated by r with true arcs, extruded along z from -h to +h. */
-function cellPrism(k, cell, h) {
+export function cellPrism(k, cell, h) {
   const { R } = k, P = cell.core, n = P.length, r = cell.r;
   const nrm = (a, b) => { const ex = b[0] - a[0], ey = b[1] - a[1], l = Math.hypot(ex, ey); return [ey / l, -ex / l]; }; // outward for CCW
   const E = [];
@@ -171,7 +171,13 @@ function buildCap(k, pcb, enc, ref, st, warn) {
   const secA = k.polySection(ref.xRear - t, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
   const secB = k.polySection(ref.xRear, last.hb - d, last.ht - d, last.yb + d, last.yt - d, rb, rt, last.zc || 0);
   let plate = k.loft([secA, secB], true);
-  plate = k.edgeTreat(plate, cap.edgeFillet ?? 0.8, (e) => e.inPlane('YZ', ref.xRear), warn);
+  // a rounding that is too large for a tight section leaves an invalid solid: step the radius down until the kernel accepts it
+  const want = cap.edgeFillet ?? 0.8, flat = plate;
+  for (const r of [want, want * 0.75, want * 0.5, want * 0.35].filter((v, i, a) => i === 0 || v >= 0.2)) {
+    const rounded = k.edgeTreat(flat, r, (e) => e.inPlane('YZ', ref.xRear), warn);
+    if (k.isValid(rounded) !== false) { plate = rounded; if (r < want) warn(`cap: the ${want} mm edge rounding does not fit this section, so it is ${r.toFixed(2)} mm`); break; }
+    plate = flat;
+  }
   const comps = (pcb.components || []);
   const plugD = cap.plugDepth ?? 1.6, shrink = cap.plugShrink ?? 0.15;
   const plugs = [];

@@ -1,0 +1,18 @@
+name: Licences
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-licences:
+    name: Check approved licence files
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 .github/workflows/check-licences.py
+      - run: python3 .github/workflows/check-licences.test.py

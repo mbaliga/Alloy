@@ -8,11 +8,21 @@ import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
 import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
-import { edgeDir, boardOf } from './port-edges.js';
+import { edgeDir, boardOf, staysInside } from './port-edges.js';
+import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
 import { syncVents, TE_ID } from './vents.js';
 import { effAsset, live } from './part-ops.js';
 import { partLabel } from './labels.js';
 import { ASSUMED_POWER_W, seedOps, applySeed } from './analysis/defaults.js';
+import { ARCHITECTURES, sizeClamshell, fitClamshellVents, CLAM } from './clamshell-design.js'; // E3: the two-part case
+import { sizeSnap } from './snap-design.js'; // E4: snap-fit halves
+import { sizeSlide } from './slide-design.js'; // E4: sliding lid
+import { SLIDE } from '../templates/pcb-enclosure/slide.js';
+import { reapplyStyle } from './ext/templates.js'; // E8: a style pack keeps its corners when the enclosure is redesigned
+
+/** E4: the two other two-part cases; each is built at the normal size with walls of at least minWall (the clamshell's rule is below, as it was). */
+const ARCH_E4 = { snap: { minWall: CLAM.minWall, label: 'snap-fit', why: 'its lip and snap hooks need', wallWhy: "the snap-fit's lip and groove each take half of it" },
+  slide: { minWall: SLIDE.minWall, label: 'slide lid', why: 'its rails and grooves need', wallWhy: 'the slide lid\'s groove takes 1 mm of the side wall and the rail over it keeps 1 mm' } };
 
 const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
 const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
@@ -135,12 +145,13 @@ export function portCutouts(pcb, wall, clearance, { edge = 1.0, pad: pad0 = PORT
     if (comp === board || comp.role === 'board' || !comp.box) continue;
     const [x0, x1, y0, y1, z0, z1] = comp.box;
     const ov = portOverride(pcb, comp.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0]; // per-part override (set_port): size and offset of this opening
-    const dir = edgeDir(comp.box, board.box, edge); if (!dir) continue;
+    const dir = edgeDir(comp.box, board.box, edge); if (!dir || staysInside(pcb, comp)) continue; // E7: a connector that stays inside gets no opening
     let box, through = false;
     if (dir === '+z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(z1 - deep), r2(Math.max(bz1, z1) + reach)];
     else if (dir === '-z') box = [r2(x0 - pad), r2(x1 + pad), r2(y0 - pad), r2(y1 + pad), r2(Math.min(bz0, z0) - reach), r2(z0 + deep)];
     else if (dir === '-x') box = [r2(Math.min(bx0, x0) - reach - 12), r2(x0 + deep), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)];
     else { box = [r2(x1 - deep), r2(Math.max(x1, xRear) + out + 1), r2(y0 - pad), r2(y1 + pad), r2(z0 - pad), r2(z1 + pad)]; through = true; } // '+x': the rear is the cap: the hole goes through the cap and its rim
+    const pt = partTypeOf(pcb, comp.name); if (pt) box = growOpening(pcb, comp, pt, dir, box); // E7: a tagged connector's opening passes its plug with clearance
     dirs[comp.name] = dir;
     if (ov.remove) { removed.push(comp.name); continue; }
     if (sh.some((v) => v)) box = box.map((v, i) => r2(v + (sh[i >> 1] || 0)));
@@ -199,17 +210,28 @@ export function designEnclosure(project, assetId, opts = {}) {
     const cur = level ?? (st0 ? st0.level : 0), top = maxLevel(st0), want = cur + (s > 0 ? 1 : -1);
     level = Math.max(0, Math.min(top, want)); atFloor = s > 0 && want > top;
   }
+  // architecture: asked, else what the enclosure has, else the sleeve (the default). A clamshell is built at the normal level: its lip and
+  // screw bosses need 1.6 mm walls, which the compact levels do not have.
+  const arch = opts.architecture != null ? String(opts.architecture) : (f0 && f0.architecture) || 'sleeve';
+  if (!ARCHITECTURES.includes(arch)) throw new Error(`architecture must be one of ${ARCHITECTURES.join(', ')}`);
+  if (arch === 'clamshell' && level != null && level > 0) { log.push(`clamshell: built at the normal size, not ${levelLabel(level)}: its lip and screw bosses need ${CLAM.minWall} mm walls`); level = 0; atFloor = false; }
+  if (arch === 'clamshell' && level == null && st0 && st0.level > 0) level = 0;
+  const e4 = Object.hasOwn(ARCH_E4, arch) ? ARCH_E4[arch] : null;
+  if (e4 && level != null && level > 0) { log.push(`${e4.label}: built at the normal size, not ${levelLabel(level)}: ${e4.why} ${e4.minWall} mm walls`); level = 0; atFloor = false; }
+  if (e4 && level == null && st0 && st0.level > 0) level = 0;
   const explicitLevel = level != null;
   if (level == null) level = st0 ? st0.level : 0;
   const D = LEVEL_DEFAULTS[level];
   // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
   // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
   if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
-  const w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  let w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  if (arch === 'clamshell' && w < CLAM.minWall) { log.push(`wall raised to ${CLAM.minWall} mm: the clamshell's lip and groove each take half of it`); w = CLAM.minWall; }
+  if (e4 && w < e4.minWall) { log.push(`wall raised to ${e4.minWall} mm: ${e4.wallWhy}`); w = e4.minWall; }
   const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
   const style = opts.style || (f0 && f0.style) || 'monolith';
   const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
-  const spec = autoSpec(withPartClearance(P.pcb), { wall: w, clearance: c, level, screws, fastener });
+  const spec = autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall: w, clearance: c, level, screws, fastener }); // E7: room for an internal connector's plug and a pouch's swelling
   const meta = compactMeta(P.pcb, { level, wall: w, clearance: c, style, screws, fastener });
   if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
   spec.compact = meta;
@@ -223,6 +245,10 @@ export function designEnclosure(project, assetId, opts = {}) {
   const ports = portCutouts(P.pcb, w, c); P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
   if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
   if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => { const l = partLabel(n.replace(/\s*\(.*$/, '')).text; return ports.dirs[n] === '+x' ? l + ' on the rear, through the cap' : l; }).join(', ')})`);
+  let clam = null;
+  if (arch === 'clamshell') { clam = sizeClamshell(P, id, spec, P.pcb, { wall: w, clearance: c, fastener, style }); log.push(...clam.log); }
+  if (arch === 'snap') { clam = sizeSnap(P, spec, P.pcb, { wall: w, clearance: c, style, body: (f0 && f0.body) || 'Shell' }); log.push(...clam.log); }
+  if (arch === 'slide') { clam = sizeSlide(P, spec, P.pcb, { wall: w, clearance: c, style }); log.push(...clam.log); }
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
@@ -231,7 +257,8 @@ export function designEnclosure(project, assetId, opts = {}) {
   const prevDepth = f && f.spec && f.spec.compact && f.spec.compact.textureDepth;
   if (level > 0) { const d = Math.max(0.2, Math.min(0.7, Math.floor((meta.minWall - 0.6) * 20) / 20)); meta.textureDepth = d; if (d < 0.7 || prevDepth) set.textureDepth = String(d); if (style === 'cell' && d < 0.7) log.push(`cell pattern ${d} mm deep, so 0.6 mm of wall is left under it`); }
   else if (prevDepth) set.textureDepth = '0.7';
-  if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
+  if (opts.architecture != null || (f && f.architecture)) set.architecture = arch; // written only when asked or already there: a sleeve made before E3 stays as it was
+  if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); const sp = reapplyStyle(f); if (sp) log.push(sp); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
   // the feature says what is built: a push-fit cap has no screws, so it carries no fastener size (it comes back when screws do)
   if (f.cap === 'push-fit') delete f.fastener; else if (f.cap !== 'none' && !f.fastener) f.fastener = fastener;
@@ -264,12 +291,23 @@ export function designEnclosure(project, assetId, opts = {}) {
     const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
     const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',
       pos: [String(+(cx - pitch * (wantVents - 1) / 2).toFixed(2)), String(+(top - shellWall / 2).toFixed(2)), String(+cz.toFixed(2))], rot: ['-90', '90', '0'], pat: 'linear', patN: String(wantVents), patD: [String(pitch), '0', '0'] });
-    v.auto = true; P.features.push(v);
-    const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', pos: [v.pos[0], String(+(ob.min[1] - clr2 - shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; P.features.push(vl);
+    v.auto = true;
+    const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', pos: [v.pos[0], String(+(ob.min[1] - clr2 - shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true;
+    let fit = '';
+    if (clam) { // the clamshell: the top row cuts the lid, and no slot may touch a screw or a clamp (E4: nor a snap beam and its catch)
+      const yT = Math.max(...spec.stations.monolith.map((r) => r[4]), ...(spec.stations.bullet || []).map((r) => r[4]));
+      const vp = arch === 'clamshell' ? clam.plan : { bolts: clam.plan.bolts || [], clamps: [...(clam.plan.clamps || []), ...(clam.plan.snaps || []).map((x) => ({ fx: x.fx, fz: x.fz }))] };
+      fit = fitClamshellVents(v, vl, vp, { capBody: f.capBody || 'Cap', yTop: yT, yBottom: spec.yBottom, wall: shellWall });
+    }
+    if (fit === null) log.push(arch === 'clamshell' ? 'vents: none, the screws leave no room for a row of slots' : 'vents: none, the clamps and snaps leave no room for a row of slots');
+    else { P.features.push(v, vl); if (fit) log.push(fit); }
+  }
+  if (wantVents && P.features.some((x) => x.type === 'slot' && x.auto && /^Vents/.test(x.name || ''))) {
+    const v = P.features.find((x) => x.type === 'slot' && x.auto && x.name === 'Vents'), pitch = +v.patD[0];
     const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
-    log.push(`vents: ${wantVents} slots through the top and ${wantVents} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
+    log.push(`vents: ${+v.patN} slots through the top and ${+v.patN} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
   }
   syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
-  const summary = { original: oc, asset: id, style: f.style, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor };
+  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor };
   return { project: P, log, summary };
 }

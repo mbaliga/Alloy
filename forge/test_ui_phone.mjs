@@ -43,7 +43,17 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
   await page.goto(url + 'index.html?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   // the device's safe areas (Chromium has no notch): the app reads them from custom properties, so set those
   await page.evaluate(([t, r, b, l]) => { const s = document.documentElement.style; s.setProperty('--sat', t + 'px'); s.setProperty('--sar', r + 'px'); s.setProperty('--sab', b + 'px'); s.setProperty('--sal', l + 'px'); window.dispatchEvent(new Event('resize')); }, inset);
-  await page.waitForTimeout(400);
+  // The insets move the header and tabs, whose measured edges position the rest of the layout.
+  await page.waitForFunction(() => {
+    const style = document.documentElement.style;
+    const header = document.querySelector('header').getBoundingClientRect();
+    const tabs = document.querySelector('#botstrip').getBoundingClientRect();
+    const bottom = document.querySelector('#bottom').getBoundingClientRect();
+    const tabsHeight = tabs.top > innerHeight / 2 ? innerHeight - tabs.top : 0;
+    return style.getPropertyValue('--hdr-b') === `${Math.round(header.bottom)}px`
+      && style.getPropertyValue('--tabs-h') === `${Math.round(tabsHeight)}px`
+      && style.getPropertyValue('--bot-top') === `${Math.round(bottom.top)}px`;
+  });
   const T = `${name} (${W}x${H})`;
   const wide = W >= 900;
   // the product name and the project name are both shown, and are two different things
@@ -107,7 +117,7 @@ for (const [name, W, H, dpr, ua, inset] of DEVICES) {
     await page.tap('#pt-design'); // the selected Design tab closes its panels
     // the keyboard: the prompt rises above it and the tab bar gives way
     await page.evaluate(() => window.__af.viewport.setKeyboard(290));
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => document.body.classList.contains('kbd'));
     const kb = await rect(page, '#bottom'), kt = await rect(page, '#ptabs');
     assert.ok(kb.b <= H - 290 + 0.5, `${T}: the prompt sits above a 290 px keyboard (${kb.b} <= ${H - 290})`); assert.equal(kt, null, T + ': the tab bar hides while typing');
     await page.evaluate(() => window.__af.viewport.setKeyboard(null));

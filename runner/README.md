@@ -113,4 +113,4 @@ adapter against a **stub** `ElmerSolver` script (not Elmer); the VTU, STL and gm
 
 ## Licence
 
-The runner's code is under the repository licence (PolyForm Noncommercial 1.0.0). gmsh, Elmer and Node are separate programs with their own licences; see `THIRD_PARTY.md`.
+Alloy-owned Runner code is covered by the [Alloy Paid Commercial Licence](LICENSE). Gmsh, Elmer, and Node are separate programs with their own licences. See [THIRD_PARTY.md](THIRD_PARTY.md).

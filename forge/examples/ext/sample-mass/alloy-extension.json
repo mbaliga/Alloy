@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
-  "licence": "PolyForm-Noncommercial-1.0.0",
+  "licence": "Alloy Paid Commercial Licence",
   "description": "A plugin with two analyses: mass and centre of mass, and an experimental voxel density section.",
   "main": "main.js",
   "permissions": ["doc.read", "geometry.read"],
