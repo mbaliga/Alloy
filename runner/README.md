@@ -9,9 +9,14 @@ This is step A4 of `docs/EXTENSIONS_SPEC.md`. Read its "A4 done" block for what 
 
 - The **protocol, job lifecycle, auth, retention, cancel, meshing (real gmsh), boundary selection, Elmer input files and result
   reading** are built and tested.
-- **ElmerSolver has never been run by the author** (it was not installable in the build sandbox). Its input files are checked as text
-  and the adapter is tested against a stub script, not against Elmer. Treat your first real run as commissioning: compare it with a
-  hand calculation (a bar in tension, a cantilever) before you trust a number.
+- **ElmerSolver has been run, in CI only** (RN-1, `docs/status/CX-8.md`). The workflow "Runner with real Elmer"
+  (`.github/workflows/runner-elmer.yml`) installs Elmer 9.0 from the Elmer CSC PPA on Ubuntu 24.04 and runs four reference cases with
+  closed-form answers through the HTTP server (`test/elmer-real.test.mjs`): a bar in tension (stress, stiffness and displacement within
+  0.001 %), the same bar with the mesh study, a heated slab on a contact sink (top rise +0.41 %, base rise -0.46 %) and a conductive
+  block cooled by convection (+0.02 %). The first real runs found two things, now fixed: Elmer writes its VTU into the mesh folder,
+  and StressSolve moves the mesh by the displacement unless told not to (the structural `.sif` now says not to). The adapter also
+  checks that Elmer's points match the mesh node by node before it maps fields. Nothing beyond those simple cases has been compared,
+  and Elmer has not been run outside CI. Treat your own install's first run as commissioning: run `test/elmer-real.test.mjs` on it.
 - The container image has **not been built** (no Docker daemon in the sandbox).
 - **OpenFOAM (A5): the case writer and the adapter exist, OpenFOAM has never been run.** A `flow` job (below) becomes a steady `simpleFoam` case (blockMesh box, snappyHexMesh around your bodies, k-omega SST) with the flow through named planes read back from `surfaceFieldValue`. The case files are checked as text and the adapter against stub scripts; the real programs were not installable in the build sandbox, the image does not install them, and `chtMultiRegionFoam` (natural convection, conjugate heat) is **not** written. Treat the first real run as commissioning: compare a plain duct with a hand calculation. Forge does not submit flow jobs yet. `GET /v1/health` lists the three programs it needs and which are missing.
 - Results from the runner are graded `estimate` at best until your runner carries a qualification file (see below). The simulated
@@ -109,7 +114,11 @@ It is a statement by whoever runs the runner, shown in every result; this reposi
 
 `npm test` (Node >= 20, gmsh installed for the meshing tests; they are skipped without it): protocol, auth, CORS, validation, lifecycle, retention, cancel,
 timeout and the mesh study with the simulated solver; the real gmsh on boxes and on the starter enclosure; mesh and `.sif` writing as text; the Elmer
-adapter against a **stub** `ElmerSolver` script (not Elmer); the VTU, STL and gmsh readers. None of these runs a real solver.
+adapter against a **stub** `ElmerSolver` script (not Elmer); the VTU, STL and gmsh readers.
+
+`test/elmer-real.test.mjs` (part of `npm test`) runs the reference cases above against the **real** ElmerSolver. Without ElmerSolver
+(or gmsh) on the `PATH` (or at `ALLOY_RUNNER_ELMER`) they are skipped with the reason; `ALLOY_RUNNER_REQUIRE_ELMER=1` makes a missing
+solver a failure instead, as the CI job does. A pass is commissioning evidence, not a qualification file: those results stay `estimate`.
 
 ## Licence
 

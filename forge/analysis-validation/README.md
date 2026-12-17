@@ -52,6 +52,12 @@ builds the case's design, sends it to **your** Alloy Runner with a two-mesh stud
 simulated solver) and the study converged; otherwise it refuses and writes nothing. It supports the structural bracket today; the enclosure case needs PCB heat sources, which the
 runner protocol does not carry yet. **No reference file exists in this repository**, so both Elmer cases stay SKIPPED until someone with a real Elmer runs it.
 
+`--reference-dir <dir>` makes the harness read reference files from `<dir>` (by file name) instead of `reference/`. The on-demand job
+"A3 bracket against a fresh Elmer reference" in `.github/workflows/runner-elmer.yml` uses it: it runs make-reference against a runner with
+a real Elmer (Elmer 9.0, CSC PPA), keeps the file as a build artifact (not committed) and runs `--only structural.json` against it. In its
+first run (RN-1, `docs/status/CX-8.md`) the bracket's two-mesh study did **not** converge at 1.2 mm or 0.8 mm (first-order tetrahedra;
+the von Mises peak sits on the sharp inside corner and grows with refinement), so make-reference refused and the case is still SKIPPED.
+
 Currently pending: `structural.json` / `bracket-vs-elmer` (A3, below), `thermal-3d.json` / `enclosure-vs-elmer-fine` (A2: 3D enclosure against Elmer within 5 % max-temperature error at
 `fine`), and, for A5, `airflow.json` / `enclosure-forced-vs-openfoam` (total flow through the vents within 10 %, file `reference/airflow-enclosure-openfoam.json`, key `through_flow_L_s`) and `enclosure-natural-vs-chtmultiregionfoam` (peak temperature rise within 10 %, file `reference/airflow-natural-chtmultiregionfoam.json`, key `max_temperature_rise_K`). The runner's OpenFOAM adapter (`runner/`) is written and stub-tested but has never run OpenFOAM, and Forge does not submit flow jobs, so neither airflow reference can be produced yet.
 

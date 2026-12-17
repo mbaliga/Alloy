@@ -1,8 +1,8 @@
 // Elmer (thermal and structural), gmsh meshing, both run as separate processes (GPL; never linked). Pipeline per solve:
 //   gmsh (STL -> tetrahedra) -> Elmer mesh files + .sif -> ElmerSolver -> VTU (SI) -> converted to mm / MPa / degrees C -> summary.
-// WRITTEN WITHOUT AN ElmerSolver TO TEST AGAINST: the meshing, boundary selection, mesh and .sif files are unit tested as text, the
-// gmsh step against the real gmsh, and the post-processing against synthetic fields. The solver call itself has never been run by the
-// author (see docs/EXTENSIONS_SPEC.md, A4 done). Treat the first real run as a commissioning step and check it against an analytic case.
+// Written without an ElmerSolver to test against (docs/EXTENSIONS_SPEC.md, A4 done); first run against the real Elmer 9.0 in CI in RN-1
+// (docs/status/CX-8.md, test/elmer-real.test.mjs: a bar in tension, a heated slab, a convectively cooled block, each with a hand answer).
+// The unit tests still check the files as text and the plumbing against a stub. Check a new Elmer install with test/elmer-real.test.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildCase } from '../lib/casebuild.mjs';
