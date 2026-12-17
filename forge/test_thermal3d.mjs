@@ -232,6 +232,11 @@ test('harness: a reference case without its data file is SKIPPED, is not a pass,
   const bad = await runValidation({ caseFiles: mk([slabCase({ referenceFile: file('bad.json', { source: { tool: 'test' }, values: { max_temp_C: truth + 10 } }) })]), wasm });
   assert.equal(bad.rows[0].pass, false); assert.equal(bad.pass, false, 'a missed reference tolerance fails the run');
   const broken = await runValidation({ caseFiles: mk([slabCase({ referenceFile: file('broken.json', { values: {} }) })]), wasm }); assert.equal(broken.pass, false);
+  // --reference-dir: the data file is looked up by its file name in that folder (the real-Elmer CI job's uncommitted reference)
+  const viaDir = await runValidation({ caseFiles: mk([slabCase({ referenceFile: 'analysis-validation/reference/ok.json' })]), wasm, referenceDir: dir });
+  assert.equal(viaDir.rows[0].pass, true); assert.equal(viaDir.rows[0].skipped, undefined);
+  const notInDir = await runValidation({ caseFiles: mk([slabCase({ referenceFile: 'analysis-validation/reference/nope.json' })]), wasm, referenceDir: dir });
+  assert.equal(notInDir.rows[0].skipped, true); assert.ok(notInDir.rows[0].note.includes(path.join(dir, 'nope.json')), 'the skip names the folder it looked in');
   fs.rmSync(dir, { recursive: true });
 });
 
