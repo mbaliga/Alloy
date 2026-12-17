@@ -73,8 +73,10 @@ export const elmer = {
       catch (e) { if (e.code === 'ENOENT') throw Object.assign(new Error(`ElmerSolver was not found ("${cfg.elmerBin}")`), { code: 'NO_SOLVER' }); throw e; }
       if (r.code !== 0 || /\bERROR\b/.test(r.out)) throw new Error(`ElmerSolver failed (exit ${r.code}): ${r.out.trim().split('\n').filter((l) => /ERROR|STOP/.test(l)).slice(-3).join(' | ') || r.out.trim().split('\n').slice(-3).join(' | ')}`);
       sub.progress(0.9);
-      const vtus = fs.readdirSync(dir).filter((f) => /\.vtu$/.test(f)).sort(); if (!vtus.length) throw new Error('ElmerSolver finished but wrote no .vtu file');
-      const vtu = parseVtu(fs.readFileSync(path.join(dir, vtus[vtus.length - 1])));
+      // Elmer may resolve the results directory against the mesh directory, so look in both (the case folder first).
+      const vtus = [dir, path.join(dir, 'mesh')].flatMap((d) => fs.readdirSync(d).filter((f) => /\.vtu$/.test(f)).sort().map((f) => path.join(d, f)));
+      if (!vtus.length) throw new Error(`ElmerSolver finished but wrote no .vtu file; its last lines: ${r.out.trim().split('\n').slice(-6).map((l) => l.trim()).join(' | ').slice(0, 1200)}`);
+      const vtu = parseVtu(fs.readFileSync(vtus[0]));
       checkPointOrder(vtu, C.nodes);
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
