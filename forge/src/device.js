@@ -222,7 +222,8 @@ export function bodyPcb(pcb, dirs, inset = {}) {
     const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
     for (const c of list) { const b = c.box.slice(); if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
   }
-  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c) } : c)) }, tips, parts };
+  // `through` (the side its opening faces) lets the compact planner keep the wall around the opening (templates/pcb-enclosure/compact.js, CR-1 8a)
+  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), through: dirs[c.name] } : c)) }, tips, parts };
 }
 /**
  * Cut-out boxes for the parts that reach out (see openingDirs): the part's own cross-section plus `pad`, from `deep` mm inside its end to

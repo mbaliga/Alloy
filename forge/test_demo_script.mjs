@@ -145,7 +145,7 @@ function rowsAgainst(docRows, appRows) {
  * (per part, or only per part that stays inside). `sticks` = the parts that stick out through an opening. Returns the mismatches.
  */
 function wallRowsAgainst(d, appRows, sticks) {
-  const s7 = d.slice(d.indexOf('\n7. '), d.indexOf('\n8. ')), insideOnly = /per part that stays inside, "wall around <part>/.test(s7), out = [];
+  const s7 = d.slice(d.indexOf('\n7. '), d.indexOf('\n8. ')), insideOnly = /per part that stays inside, "wall around <part>/.test(s7), out = []; // CR-1 8a: every part has its wall row again (a part through its opening is measured outside it)
   for (const r of appRows) {
     const m = /^no interference: (.+)$/.exec(r); if (!m) continue;
     const has = appRows.some((x) => x.startsWith(`wall around ${m[1]} >= `)), want = !(insideOnly && sticks.includes(m[1]));
@@ -168,9 +168,11 @@ test('step 3 and step 7 words: the headline is the one sentence, DETAILS says th
   assert.ok(phraseRegex('<part> reachable through an opening, <depth> mm below the surface (<why>)').test(app), 'the script quotes the recess wording the card uses');
   assert.match(doc, /"Inside the outer face: <part> <depth> mm in \(<why>\); the opening stays open\."/, 'the script quotes the DETAILS line');
   const rows = ['no interference: BOARD', 'wall around BOARD >= 2.0 mm', 'no interference: USB', 'no interference: NUT', 'wall around NUT >= 2.0 mm'];
-  assert.deepEqual(wallRowsAgainst(doc, rows, ['USB']), [], 'a part that sticks out has no wall row, as the script says');
-  assert.notDeepEqual(wallRowsAgainst(doc, rows.filter((r) => r !== 'wall around NUT >= 2.0 mm'), ['USB']), [], 'a missing wall row for a part inside is caught');
-  assert.notDeepEqual(wallRowsAgainst(doc, [...rows, 'wall around USB >= 2.0 mm'], ['USB']), [], 'a wall row for a part that sticks out is caught');
+  // CR-1 8a: a part that sticks out keeps its wall row, measured outside its opening, as the script says
+  assert.deepEqual(wallRowsAgainst(doc, [...rows, 'wall around USB >= 2.0 mm'], ['USB']), [], 'a part that sticks out has its wall row, as the script says');
+  assert.notDeepEqual(wallRowsAgainst(doc, rows, ['USB']), [], 'a missing wall row for a part that sticks out is caught');
+  assert.notDeepEqual(wallRowsAgainst(doc, [...rows, 'wall around USB >= 2.0 mm'].filter((r) => r !== 'wall around NUT >= 2.0 mm'), ['USB']), [], 'a missing wall row for a part inside is caught');
+  assert.match(doc, /its wall is measured outside that opening/);
   assert.ok(whole('<temp> °C, limit 48 °C · estimate'.replace(/^/, '<metric> '), 'Outer surface (touch) 49 °C, limit 48 °C · estimate'));
   assert.match(doc, /The outer-surface detail reads "<temp> °C, limit 48 °C · estimate"/);
   assert.deepEqual(sheetTabsOf(doc), ['Layers', 'Params', 'Check']);

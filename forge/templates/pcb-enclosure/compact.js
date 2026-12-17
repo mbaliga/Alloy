@@ -36,7 +36,7 @@ const floor2 = (v) => Math.floor(v * 100 + 1e-6) / 100;
 /** The part boxes the margins are taken from. */
 export function partBoxes(pcb) {
   const comps = pcb.components || [];
-  const parts = comps.map((c) => ({ name: c.name, role: c.role, insert: c.insert, box: componentBox(c), extra: c.wall && Number.isFinite(+c.wall.extra) ? +c.wall.extra : 1.0, rule: !!c.wall && !c.exposed }));
+  const parts = comps.map((c) => ({ name: c.name, role: c.role, insert: c.insert, box: componentBox(c), extra: c.wall && Number.isFinite(+c.wall.extra) ? +c.wall.extra : 1.0, rule: !!c.wall && !c.exposed, ...(c.through && c.wall && !c.exposed ? { through: c.through } : {}) }));
   if (!parts.length) throw new Error('the pcb block has no components');
   const inner = parts.filter((p) => p.insert !== 'bottom');
   return { parts, body: inner.length ? inner : parts };
@@ -121,7 +121,18 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
   let mz = N, mb = screws ? Math.max(N, c + 2 * pilotR + 1.2) : N, mt = N, rb = 2.6, rt = 2.6, fi = 0, ri = 0;
   const fl = 1.5, rMin = level >= 2 ? Math.min(N, 2.6) : 2.0, want = N - 0.02;
   const sec = () => ({ hw: zmax + mz, yB: ymin - mb, yT: ymax + mt });
-  const biggest = (which) => { for (let q = 2.6; ; q = Math.max(rMin, Math.round((q - 0.1) * 100) / 100)) { if (cornerDist(body, which, { ...sec(), rb: q, rt: q }) >= want) return q; if (q <= rMin + 1e-9) return null; } };
+  // A part that goes through its opening (bodyPcb's `through`) is checked the way the exact check measures it (checks.js throughWallPart): up to
+  // its opening's aperture, which starts clearance + its wall extra inside the face it goes through. That end is exactly that far from the face by
+  // construction, so those vertices must keep that distance (not N) from the whole skin: corner arcs and chamfers included (CR-1 8a).
+  const thru = parts.filter((p) => p.through), thruBody = thru.filter((p) => body.includes(p));
+  const reach = (p) => {
+    const s = sec(), d = p.through, a = 'xyz'.indexOf(d[1]), hi = d[0] === '+', n = c + p.extra, b = p.box.slice();
+    const face = a === 0 ? (hi ? xR : xF) : a === 1 ? (hi ? s.yT : s.yB) : (hi ? s.hw : -s.hw);
+    if (hi) b[2 * a + 1] = Math.max(b[2 * a + 1], face - n); else b[2 * a] = Math.min(b[2 * a], face + n);
+    return { ...p, box: b, n };
+  };
+  const thruOk = (list, test) => list.every((p) => test(reach(p)) >= p.extra + c - 1e-6);
+  const biggest = (which) => { for (let q = 2.6; ; q = Math.max(rMin, Math.round((q - 0.1) * 100) / 100)) { if (cornerDist(body, which, { ...sec(), rb: q, rt: q }) >= want && thruOk(thruBody, (p) => cornerDist([p], which, { ...sec(), rb: q, rt: q }))) return q; if (q <= rMin + 1e-9) return null; } };
   for (let grow = 0; grow < 80; grow++) {
     // 1. corner radius: the biggest from 2.6 mm down to rMin that keeps every part corner at least N from the arc (bottom and top on their own)
     const qb = biggest('b'), qt = biggest('t');
@@ -129,8 +140,9 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
       rb = qb; rt = qt;
       // 2. front and rear chamfers: the biggest inset that keeps every part vertex at least N from the skin of the lofted table
       let okF = false, okR = false;
-      for (const cand of [1.2, 1.0, 0.8, 0.6, 0.4, 0.2, 0]) { fi = cand; if (minSkin(parts, monolithTable({ ...sec(), rb, rt, fi, fl, ri: 0 }, xF, xR)) >= want) { okF = true; break; } }
-      if (okF) for (const cand of [0.8, 0.6, 0.4, 0.2, 0]) { ri = cand; if (minSkin(parts, monolithTable({ ...sec(), rb, rt, fi, fl, ri }, xF, xR)) >= want) { okR = true; break; } }
+      const skinOk = (t) => minSkin(parts, t) >= want && thruOk(thru, (p) => minSkin([p], t));
+      for (const cand of [1.2, 1.0, 0.8, 0.6, 0.4, 0.2, 0]) { fi = cand; if (skinOk(monolithTable({ ...sec(), rb, rt, fi, fl, ri: 0 }, xF, xR))) { okF = true; break; } }
+      if (okF) for (const cand of [0.8, 0.6, 0.4, 0.2, 0]) { ri = cand; if (skinOk(monolithTable({ ...sec(), rb, rt, fi, fl, ri }, xF, xR))) { okR = true; break; } }
       if (okF && okR) break;
     }
     mz = r2(mz + 0.05); mb = r2(mb + 0.05); mt = r2(mt + 0.05);

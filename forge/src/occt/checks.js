@@ -49,6 +49,26 @@ export function skinDistance(k, solid, outer, box) {
   return best;
 }
 
+/**
+ * The part a wall is measured from when it goes through its opening (`dir`, e.g. '+x'): the part without the opening's own aperture. The aperture
+ * is the part's own cross-section from `need` inside the outer skin over it outward (the face is where the outer body ends over that
+ * cross-section), so by construction the part's end is `need` from that face and everything else (its sides, the skin around the opening,
+ * corners and chamfers) is measured as for any part. A part that lies wholly in its aperture is measured from its cross-section at that depth.
+ */
+export function throughWallPart(k, part, dir, outer, need) {
+  const a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+', bb = k.bounds(part), bo = k.bounds(outer);
+  const col = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; col[2 * a] = bo.min[a] - 1; col[2 * a + 1] = bo.max[a] + 1;
+  const over = outer.intersect(k.box(...col));
+  if (!over.solids.length) return part; // no skin over the part on that side
+  const ob = k.bounds(over), face = hi ? ob.max[a] : ob.min[a], cut = col.slice(), at = hi ? face - need : face + need;
+  if (hi) { cut[2 * a] = at; cut[2 * a + 1] = face + 1; } else { cut[2 * a] = face - 1; cut[2 * a + 1] = at; }
+  if (hi ? bb.max[a] <= at : bb.min[a] >= at) return part; // the part stops short of the aperture: measured whole
+  const rest = part.cut(k.box(...cut));
+  if (rest.solids.length) return rest;
+  const plate = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; plate[2 * a] = hi ? at - 1e-3 : at; plate[2 * a + 1] = hi ? at : at + 1e-3;
+  return k.box(...plate);
+}
+
 /** Overhang share of a shape for a print-up direction. Area-weighted over the tessellation. */
 export function overhang(k, shape, up = [-1, 0, 0], { angle = 45, tol = 0.02, ang = 0.2 } = {}) {
   const m = k.meshOf(shape, tol, ang);
@@ -131,16 +151,25 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   for (const c of comps) {
     const ko = keepouts[c.name], th = Date.now();
     try { const v = hit(ko); R.timings.hit = (R.timings.hit || 0) + Date.now() - th; chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`); } catch (e) { chk(`no interference: ${c.name}`, false, unmeasured(e)); }
-    if (c.exposed || !c.wall || (c.stick && c.opening)) continue; // exposed contacts are flush with the outside by design, and a Sticks-out part protrudes through its opening: no wall rule
+    if (c.exposed || !c.wall) continue; // exposed contacts are flush with the outside by design; no wall rule
     const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
     let part = ko;
     if (y0 < minY) { part = c.kind === 'cylinder' ? ko : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1); }
     const ts = Date.now();
-    const d = skinDistance(k, part, outer, part === ko ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
+    // a Sticks-out part goes through its opening: measured without the opening's own aperture (throughWallPart), so the skin around the opening
+    // must still keep `need` from the part everywhere else (CR-1 8a; a port closed on request has no aperture and is measured whole)
+    const thru = c.stick && c.opening && !(portOverride(pcb, c.name) || {}).remove;
+    let d, how = 'exact distance to the outer skin';
+    try {
+      const tp = thru ? throughWallPart(k, part, c.opening, outer, need) : part;
+      if (tp !== part) how = `exact distance to the outer skin outside its ${c.opening} opening`;
+      const tb = tp === part ? null : k.bounds(tp);
+      d = skinDistance(k, tp, outer, tb ? [tb.min[0], tb.max[0], tb.min[1], tb.max[1], tb.min[2], tb.max[2]] : tp === ko ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
+    } catch (e) { R.timings.skin = (R.timings.skin || 0) + Date.now() - ts; chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e)); continue; }
     R.timings.skin = (R.timings.skin || 0) + Date.now() - ts;
-    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (exact distance to the outer skin)`);
+    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how})`);
   }
 
   lap('parts');
