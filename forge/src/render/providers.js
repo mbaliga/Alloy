@@ -1,6 +1,7 @@
 // Render tab: the image model the user configures (Settings > Image model). Claude models do not output images, so pictures come from a separate provider.
 // The key stays in this browser and goes ONLY to that provider's host; a picture the provider hands back by URL is fetched without it. Nothing is called
-// unless a provider is set. The request builders are pure (no DOM) and shared with the Alloy credits route (api/image.js); tested headless with a mocked fetch.
+// unless the person has set a provider with their own key (ComfyUI: their own address) and pressed Generate. Bring your own key only: Alloy provides no image
+// model, no key and no route. The request builders are pure (no DOM); tested headless with a mocked fetch.
 //
 // Request formats were checked against each provider's public docs on 2026-12-08. What could NOT be confirmed there is marked UNVERIFIED below and in docs/FORGE_ROADMAP.md.
 //  - OpenAI: POST {base}/images/edits, multipart, image[] + mask + prompt + model + size, response data[0].b64_json (developers.openai.com image guide).
@@ -13,9 +14,11 @@
 //    fal warns against keys in browser code. UNVERIFIED: the Fill endpoint id (fal-ai/flux-pro/v1/fill) and its mask_url field; browser (CORS) use.
 //  - Replicate: POST https://api.replicate.com/v1/models/{owner}/{name}/predictions, Bearer token, "Prefer: wait=n", {input}, then urls.get until it settles
 //    (Replicate HTTP docs; data URLs accepted for files, advised up to 256 KB). UNVERIFIED: the input names of flux-kontext-pro (input_image) and flux-fill-pro
-//    (image, mask). Replicate does not serve browser calls (no CORS headers): from a browser it is refused, and the message says to use Alloy credits.
+//    (image, mask). Replicate does not serve browser calls (no CORS headers): from a browser it is refused unless the person points the endpoint at a proxy
+//    they run themselves, and the message says so.
 //  - ComfyUI (local): POST /upload/image (multipart image), POST /prompt {prompt, client_id} -> prompt_id, GET /history/{id}, GET /view, POST /interrupt (routes from
 //    the ComfyUI server docs; UNVERIFIED: exact field names, taken from server.py as known). A page on another origin needs ComfyUI started with --enable-cors-header.
+//    It takes no key, so it counts as set only once the person has typed its address (the endpoint) in Settings.
 import { b64ToBytes, bytesToB64 } from './pixels.js';
 import { renderEnabled } from './flag.js';
 
@@ -26,11 +29,11 @@ export const IMAGE_PROVIDERS = {
   fal: { label: 'fal.ai Flux Kontext', base: 'https://fal.run', model: 'fal-ai/flux-pro/kontext', fill: 'fal-ai/flux-pro/v1/fill', key: true, browser: 'maybe' },
   replicate: { label: 'Replicate Flux Kontext', base: 'https://api.replicate.com/v1', model: 'black-forest-labs/flux-kontext-pro', fill: 'black-forest-labs/flux-fill-pro', key: true, browser: false },
   comfyui: { label: 'Local ComfyUI', base: 'http://127.0.0.1:8188', model: 'sd_xl_base_1.0.safetensors', controlnet: 'controlnet-depth-sdxl-1.0.safetensors', key: false, local: true },
-  alloy: { label: 'Alloy credits', base: '/api/image', model: '', key: true, code: true },
 };
 export const GEMINI_REVISION = '2026-05-20';
-export const imageSet = (c) => !!(c && c.provider && c.provider !== 'none' && IMAGE_PROVIDERS[c.provider] && (!IMAGE_PROVIDERS[c.provider].key || c.key));
-export const providerName = (c) => (IMAGE_PROVIDERS[c && c.provider] || IMAGE_PROVIDERS.none).label;
+/** Set = a provider the person picked with their own key (a local server without a key: its address typed in). Nothing is ever sent otherwise. */
+export const imageSet = (c) => { const P = c && c.provider && c.provider !== 'none' && Object.hasOwn(IMAGE_PROVIDERS, c.provider) ? IMAGE_PROVIDERS[c.provider] : null; return !!(P && (P.key ? String(c.key || '').trim() : String(c.base || '').trim())); };
+export const providerName = (c) => ((c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) ? IMAGE_PROVIDERS[c.provider] : IMAGE_PROVIDERS.none).label;
 const baseOf = (c) => String(c.base || IMAGE_PROVIDERS[c.provider].base).replace(/\/$/, '');
 const modelOf = (c, which = 'model') => (which === 'model' && c.model) || IMAGE_PROVIDERS[c.provider][which] || '';
 const png = (b64) => new Blob([b64ToBytes(b64)], { type: 'image/png' });
@@ -46,7 +49,7 @@ export function openaiSize(aspect) { return aspect === '1:1' ? '1024x1024' : asp
  * Returns the first request: { url, init: { method, headers, body } }. Every header that carries the key is for the provider's own host.
  */
 export function buildRequest(cfg, job) {
-  const P = IMAGE_PROVIDERS[cfg.provider]; if (!P || cfg.provider === 'none') throw new Error('No image model is set. Pick one in Settings > Image model.');
+  const P = Object.hasOwn(IMAGE_PROVIDERS, cfg.provider || '') ? IMAGE_PROVIDERS[cfg.provider] : null; if (!P || cfg.provider === 'none') throw new Error('No image model is set. Pick one in Settings > Image model.');
   const faithful = job.mode !== 'creative', base = baseOf(cfg);
   if (cfg.provider === 'openai') {
     const f = new FormData();
@@ -68,11 +71,6 @@ export function buildRequest(cfg, job) {
   if (cfg.provider === 'replicate') {
     const input = faithful ? { prompt: job.prompt, image: dataUri(job.image), mask: dataUri(job.maskEdit), output_format: 'png' } : { prompt: job.prompt, input_image: dataUri(job.image), aspect_ratio: job.aspect || '1:1', output_format: 'png' };
     return { url: `${base}/models/${faithful ? modelOf(cfg, 'fill') : modelOf(cfg)}/predictions`, init: { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + cfg.key, prefer: 'wait=60' }, body: JSON.stringify({ input }) } };
-  }
-  if (cfg.provider === 'alloy') {
-    const body = { mode: faithful ? 'faithful' : 'creative', prompt: job.prompt, aspect: job.aspect || '1:1', image: job.image };
-    if (faithful) { body.maskKeep = job.maskKeep; body.maskEdit = job.maskEdit; } else { body.depth = job.depth; body.edges = job.edges; }
-    return { url: base, init: { method: 'POST', headers: { 'content-type': 'application/json', 'x-alloy-access': cfg.key }, body: JSON.stringify(body) } };
   }
   if (cfg.provider === 'comfyui') { // the first call uploads the picture; the workflow names it (comfyWorkflow)
     const f = new FormData(); f.append('image', png(faithful ? job.object : job.image), 'forge-render.png'); f.append('overwrite', 'true');
@@ -118,7 +116,6 @@ export function readImage(provider, j) {
   }
   if (provider === 'fal') { const im = j.images && j.images[0]; return im && im.url ? (im.url.startsWith('data:') ? { b64: im.url } : { url: im.url }) : null; }
   if (provider === 'replicate') { const o = Array.isArray(j.output) ? j.output[0] : j.output; return typeof o === 'string' ? (o.startsWith('data:') ? { b64: o } : { url: o }) : null; }
-  if (provider === 'alloy') return j.image ? { b64: j.image, mime: j.mime } : null;
   return null;
 }
 
@@ -128,12 +125,12 @@ export function explainImageError(cfg, e) {
   const who = providerName(cfg), m = String((e && e.message) || e || '');
   if (e && e.name === 'AbortError') return 'Cancelled.';
   if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m)) {
-    if (cfg.provider === 'replicate') return 'Replicate refuses calls from a browser (CORS). Use Alloy credits, or another image model.';
-    if (cfg.provider === 'fal') return 'fal.ai refused the call from this page (CORS or the key). Use Alloy credits, or another image model.';
+    if (cfg.provider === 'replicate') return 'Replicate refuses calls from a browser (CORS). Use another image model, or a proxy you run as the endpoint.';
+    if (cfg.provider === 'fal') return 'fal.ai refused the call from this page (CORS or the key). Use another image model, or a proxy you run as the endpoint.';
     if (cfg.provider === 'comfyui') return 'Could not reach ComfyUI. Start it with --enable-cors-header and check the address.';
     return `Could not reach ${who}. Check your connection.`;
   }
-  if (/\b401\b|\b403\b|unauthor|invalid.*key|access code/i.test(m)) return `${who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}. (${m})`;
+  if (/\b401\b|\b403\b|unauthor|invalid.*key/i.test(m)) return `${who} refused the key. (${m})`;
   return `${who} said: ${m}`;
 }
 
@@ -145,6 +142,7 @@ const wait = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(re
  */
 export async function generateImage(cfg, job, o = {}) {
   if (!renderEnabled()) throw new Error('The Render tab is switched off in this build; nothing was sent.');
+  if (!imageSet(cfg)) throw new Error('No image model is set. Add your own in Settings > Image model; nothing was sent.'); // bring your own key: no key (or no address for a local server), no call
   const f = o.fetch || fetch, signal = o.signal, say = o.onStatus || (() => {}), poll = o.poll ?? 1500, deadline = Date.now() + (o.timeout ?? 180000);
   const who = providerName(cfg), base = baseOf(cfg);
   const call = async (url, init) => { const r = await f(url, { ...init, signal }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(errText(j, r)); return j; };

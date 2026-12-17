@@ -1,6 +1,7 @@
 // Render tab, headless (node --test): the pixel functions (mask, provider masks, depth, edges, resampling, the composite that keeps object pixels exact),
 // the prompt builder and the text model's rewrite, the request builders per image provider against a mocked fetch (exact URLs, headers, body shape, and the
-// key never reaching another host), (the Alloy credits route api/image.js is removed; the whole feature is behind src/render/flag.js, off by default). Every picture here is made in code: a synthetic box seen from above.
+// key never reaching another host), and bring-your-own-key only (owner decision 9b: no Alloy image route or provider; nothing is sent without the person's own key,
+// or for a local server without its address). The tab is on by default (src/render/flag.js). Every picture here is made in code: a synthetic box seen from above.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outSize, frameRect, alphaOf, withAlpha, grow, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, changedInside, coverage, b64ToBytes, bytesToB64 } from './src/render/pixels.js';
@@ -9,8 +10,8 @@ import { IMAGE_PROVIDERS, buildRequest, readImage, generateImage, comfyWorkflow,
 import { memoryGallery } from './src/render/gallery.js';
 import { setRenderEnabled, renderEnabled, RENDER_ENABLED } from './src/render/flag.js';
 
-// the feature is held back by default (src/render/flag.js); these tests exercise it with the flag on
-setRenderEnabled(true);
+// on by default; the switch-off path is tested at the end with setRenderEnabled(false)
+setRenderEnabled(null);
 
 // a synthetic layer set: W x H, a rectangle "object" with a soft (alpha 128) one-pixel rim, depth rising left to right on the object
 function synth(W = 32, H = 24) {
@@ -144,7 +145,7 @@ function noLeak(calls, home) {
 }
 
 test('nothing is called unless an image model is set; a keyed provider needs its key', () => {
-  assert.equal(imageSet({ provider: 'none' }), false); assert.equal(imageSet({ provider: 'openai', key: '' }), false); assert.equal(imageSet({ provider: 'openai', key: 'k' }), true); assert.equal(imageSet({ provider: 'comfyui' }), true);
+  assert.equal(imageSet({ provider: 'none' }), false); assert.equal(imageSet({ provider: 'openai', key: '' }), false); assert.equal(imageSet({ provider: 'openai', key: 'k' }), true); assert.equal(imageSet({ provider: 'comfyui' }), false, 'a local server counts only once its address is typed'); assert.equal(imageSet({ provider: 'comfyui', base: 'http://127.0.0.1:8188' }), true); assert.equal(imageSet({ provider: 'alloy', key: 'k' }), false, 'no Alloy image service'); assert.equal(imageSet({ provider: 'constructor', key: 'k' }), false);
   assert.throws(() => buildRequest({ provider: 'none' }, JOB), /No image model/);
 });
 test('OpenAI: multipart to /v1/images/edits, image[] + mask in Faithful, maps as more images in Creative; b64_json read', async () => {
@@ -199,18 +200,22 @@ test('ComfyUI: upload, queue a minimal workflow, poll history, fetch /view; Fait
   let polls = 0;
   const { f, calls } = mock([[/upload\/image$/, () => ({ json: { name: 'forge-render.png', subfolder: '', type: 'input' } })], [/\/prompt$/, (u, init) => { const b = JSON.parse(init.body); assert.equal(b.client_id, 'alloy-forge'); assert.equal(b.prompt[2].inputs.text, JOB.prompt); return { json: { prompt_id: 'P1' } }; }],
     [/history\/P1$/, () => (++polls < 2 ? { json: {} } : { json: { P1: { outputs: { 9: { images: [{ filename: 'o.png', subfolder: '', type: 'output' }] } } } } })], [/\/view\?/, () => ({ bytes: new Uint8Array([4, 2]) })]]);
-  const out = await generateImage({ provider: 'comfyui' }, JOB, { fetch: f, poll: 1 });
+  const out = await generateImage({ provider: 'comfyui', base: 'http://127.0.0.1:8188' }, JOB, { fetch: f, poll: 1 });
   assert.deepEqual([...out.bytes], [4, 2]); assert.equal(calls[0].url, 'http://127.0.0.1:8188/upload/image'); assert.match(calls.at(-1).url, /\/view\?filename=o\.png&subfolder=&type=output$/);
   const c2 = mock([[/upload\/image$/, () => ({ json: { name: 'x.png' } })], [/\/prompt$/, () => ({ json: { prompt_id: 'P2' } })], [/history/, () => ({ json: {} })], [/interrupt$/, () => ({ json: {} })]]);
   const ac = new AbortController(); setTimeout(() => ac.abort(), 20);
-  await assert.rejects(generateImage({ provider: 'comfyui' }, JOB, { fetch: c2.f, poll: 5, signal: ac.signal }), (e) => e.name === 'AbortError');
+  await assert.rejects(generateImage({ provider: 'comfyui', base: 'http://127.0.0.1:8188' }, JOB, { fetch: c2.f, poll: 5, signal: ac.signal }), (e) => e.name === 'AbortError');
   assert.ok(c2.calls.some((c) => /interrupt$/.test(c.url)), 'cancel interrupts ComfyUI');
 });
-test('Alloy credits from the browser: only the access code, to /api/image, with only what the mode needs', () => {
-  const rq = buildRequest({ provider: 'alloy', key: 'abcd-1234-efgh' }, JOB), b = JSON.parse(rq.init.body);
-  assert.equal(rq.url, '/api/image'); assert.equal(rq.init.headers['x-alloy-access'], 'abcd-1234-efgh'); assert.ok(!('authorization' in rq.init.headers));
-  assert.deepEqual(Object.keys(b).sort(), ['aspect', 'image', 'maskEdit', 'maskKeep', 'mode', 'prompt']);
-  assert.deepEqual(Object.keys(JSON.parse(buildRequest({ provider: 'alloy', key: 'x' }, { ...JOB, mode: 'creative' }).init.body)).sort(), ['aspect', 'depth', 'edges', 'image', 'mode', 'prompt']);
+test('bring your own key: no Alloy image provider or route, and no call without a key (or a typed address for a local server)', async () => {
+  assert.ok(!Object.hasOwn(IMAGE_PROVIDERS, 'alloy'), 'no Alloy credits image provider');
+  for (const [k, P] of Object.entries(IMAGE_PROVIDERS)) assert.ok(!/\/api\//.test(P.base), k + ': no Alloy route');
+  assert.throws(() => buildRequest({ provider: 'alloy', key: 'x' }, JOB), /No image model/);
+  let calls = 0; const f = async () => { calls++; return { ok: true, json: async () => ({}) }; };
+  for (const c of [{ provider: 'none' }, { provider: 'openai' }, { provider: 'openai', key: '  ' }, { provider: 'gemini', key: '' }, { provider: 'fal' }, { provider: 'replicate' }, { provider: 'comfyui' }, { provider: 'alloy', key: 'abcd-1234' }, { provider: '__proto__', key: 'k' }])
+    await assert.rejects(generateImage(c, JOB, { fetch: f }), /No image model is set/, JSON.stringify(c));
+  assert.equal(calls, 0, 'nothing was sent');
+  assert.match(explainImageError({ provider: 'replicate' }, new TypeError('Failed to fetch')), /proxy you run/); assert.doesNotMatch(explainImageError({ provider: 'fal' }, new TypeError('Failed to fetch')), /Alloy/);
 });
 test('a cancelled call stops; an error becomes plain words', async () => {
   const ac = new AbortController(); ac.abort();
@@ -223,14 +228,14 @@ test('a cancelled call stops; an error becomes plain words', async () => {
 });
 test('the gallery in memory keeps newest first', async () => { const g = memoryGallery(); await g.put({ id: 'a', at: 1 }); await g.put({ id: 'b', at: 2 }); assert.deepEqual((await g.list()).map((x) => x.id), ['b', 'a']); await g.remove('b'); assert.equal((await g.list()).length, 1); });
 
-// api/image.js (the Alloy credits route) is removed: no route is deployed while the Render tab is held back.
-test('flag OFF (the default): generateImage refuses and fetch is never called', async () => {
-  assert.equal(RENDER_ENABLED, false);
-  setRenderEnabled(null); assert.equal(renderEnabled(), false, 'default off');
+// the one switch: on by default (owner decision 9b); a build that switches it off sends nothing at all
+test('flag: ON by default; switched OFF, generateImage refuses and fetch is never called', async () => {
+  assert.equal(RENDER_ENABLED, true); assert.equal(renderEnabled(), true, 'default on');
+  setRenderEnabled(false); assert.equal(renderEnabled(), false);
   let calls = 0; const f = async () => { calls++; return { ok: true, json: async () => ({}) }; };
-  for (const p of ['openai', 'gemini', 'fal', 'replicate', 'comfyui', 'alloy']) await assert.rejects(generateImage({ provider: p, key: KEY }, JOB, { fetch: f }), /switched off/);
+  for (const p of ['openai', 'gemini', 'fal', 'replicate', 'comfyui']) await assert.rejects(generateImage({ provider: p, key: KEY, base: 'http://127.0.0.1:8188' }, JOB, { fetch: f }), /switched off/);
   const g = globalThis.fetch; let gc = 0; globalThis.fetch = () => { gc++; return Promise.reject(new Error('no')); };
-  try { await assert.rejects(generateImage({ provider: 'openai', key: KEY }, JOB), /switched off/); } finally { globalThis.fetch = g; setRenderEnabled(true); }
+  try { await assert.rejects(generateImage({ provider: 'openai', key: KEY }, JOB), /switched off/); } finally { globalThis.fetch = g; setRenderEnabled(null); }
   assert.equal(calls, 0); assert.equal(gc, 0); assert.equal(renderEnabled(), true);
 });
 test('every provider in the list has a label and a default base; keyed ones say so', () => {

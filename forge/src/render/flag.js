@@ -1,7 +1,9 @@
-// The Render tab is held back: it adds image-provider endpoints beyond the one model endpoint the user configures, and the owner has not approved it.
-// ONE flag, OFF by default. With it off there is no RENDER tab, no pop-out window, no pane, no Settings image section, mountRender is never called and
-// providers.js refuses to send. Tests turn it on with setRenderEnabled(true) (Node) or window.__ALLOY_RENDER__ = true before the page loads (browser).
+// The Render tab: ON (owner decision 9b, 17 Dec 2026), bring-your-own-key only. Alloy provides no image model and no key and runs no image route: the
+// person enters their own image provider, endpoint and key in Settings > Image model; the key stays in this browser (the chat key's rule: kept for the
+// visit, remembered on this device only when asked) and goes only to that endpoint. Nothing is sent until an image model is set and Generate is pressed.
+// RENDER_ENABLED is the one switch for a build that must ship without the tab (no RENDER tab, no pop-out window, no pane, no Settings image section,
+// mountRender never called, providers.js refuses to send). Node tests can override it with setRenderEnabled(true|false|null).
 let override = null;
-export const renderEnabled = () => override !== null ? override : (typeof window !== 'undefined' && window.__ALLOY_RENDER__ === true);
+export const RENDER_ENABLED = true; // the shipped default
+export const renderEnabled = () => (override !== null ? override : RENDER_ENABLED);
 export function setRenderEnabled(v) { override = v === null || v === undefined ? null : !!v; }
-export const RENDER_ENABLED = false; // the shipped default; renderEnabled() is what the code reads

@@ -1599,7 +1599,7 @@ async function boot() {
   const themeNow = () => { const cs = getComputedStyle(document.body); return { ink: cs.getPropertyValue('--ink').trim(), dim: cs.getPropertyValue('--dim').trim(), acc: cs.getPropertyValue('--acc').trim(), dark: S.theme !== 'light' }; };
   panes = createPaneHost({ host: extHost, getPkg: (id) => registry.get(id), getTheme: themeNow });
   extUi = mountExtensions({ client: runnerClient, h, $, tip: tipToggle, S, registry, host: extHost, resolver, panes, view, say, blip, setExtension, rebuild: scheduleRebuild, showSheet, renderPanes, refreshAddMenu });
-  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // the Render tab is held back (src/render/flag.js): no tab, pane or image settings
+  if (!renderEnabled()) { for (const s of ['#pt-render', '#p-render', '#s-img-note', '#s-img-box']) { const el = $(s); if (el) el.remove(); } const ip = $('#s-img-provider'); if (ip) (ip.closest('label') || ip).remove(); } // a build with the Render switch off (src/render/flag.js): no tab, pane or image settings
   // the pop-out windows (src/popout.js): the page tabs are MODEL, LOOPS, ANALYSIS; an unselected tab dragged out becomes a window holding that page
   { const home = { p: null, next: null, r: null, rn: null }, homeR = { p: null, next: null };
     popout = mountPopout({ S, $, h, store, view, blip, onChange: (p) => { if (pageTabs) pageTabs.paint(); if (p === 'analysis' || p === 'loops' || p === 'reports' || p === 'render') renderPanes(); },

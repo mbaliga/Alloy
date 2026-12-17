@@ -56,7 +56,7 @@ const tap = (page, sel) => page.evaluate((s) => document.querySelector(s).click(
 
 for (const [size, opts, touch] of SIZES) {
   const T = size; seen.length = 0;
-  const ctx = await browser.newContext(opts); await ctx.addInitScript(() => { window.__ALLOY_RENDER__ = true; }); // the feature is held back by default (src/render/flag.js)
+  const ctx = await browser.newContext(opts); // the tab is on by default (owner decision 9b: bring your own image model and key)
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(T + ': ' + e.message)); page.on('dialog', (d) => d.accept());
   page.on('request', (r) => { const u = new URL(r.url()); if (![new URL(url).origin, new URL(mockBase).origin].includes(u.origin) && !/^(data|blob):/.test(r.url())) nets.push(r.url()); });
@@ -179,14 +179,21 @@ for (const [size, opts, touch] of SIZES) {
   await tap(page, '#rv-close'); await ctx.setOffline(false);
   await ctx.close();
 }
-// flag OFF (the default): no tab, no pane, no pop-out, no image settings, and no image request is ever made
+// ON by default, bring your own key (owner decision 9b): a fresh page has the tab and the Settings image section, offers no Alloy image service,
+// and makes no image request by itself; a provider picked with no key sends nothing when Generate is pressed
 for (const [size, opts] of SIZES) {
   const ctx = await browser.newContext(opts), page = await ctx.newPage(); const reqs = [];
-  page.on('pageerror', (e) => errors.push('off ' + size + ': ' + e.message)); page.on('request', (r) => reqs.push(r.url()));
+  page.on('pageerror', (e) => errors.push('byok ' + size + ': ' + e.message)); page.on('request', (r) => reqs.push(r.url()));
   await page.goto(url); await page.waitForFunction(() => document.body.classList.contains('ready') && window.__af.S.result, null, { timeout: 60000 });
-  const st = await page.evaluate(() => ({ tabs: [...document.querySelectorAll('#ptabs [role=tab]')].map((t) => t.dataset.page), pane: !!document.getElementById('p-render'), tab: !!document.getElementById('pt-render'), img: !!document.getElementById('s-img-provider') || !!document.getElementById('s-img-box'), win: !!document.querySelector('.pw[data-page=render]') }));
-  assert.deepEqual(st.tabs, ['design', 'loops', 'analysis', 'reports'], size + ': four page tabs by default'); assert.ok(!st.pane && !st.tab && !st.img && !st.win, size + ': no render tab, pane, window or image settings: ' + JSON.stringify(st));
-  assert.ok(!reqs.some((u) => /\/api\/image|images\/edits/.test(u)), size + ': no image request'); await ctx.close();
+  const st = await page.evaluate(() => ({ tabs: [...document.querySelectorAll('#ptabs [role=tab]')].map((t) => t.dataset.page), opts: [...document.querySelectorAll('#s-img-provider option')].map((o) => o.value), tip: document.querySelector('#s-img-provider').closest('label').querySelector('.i').title }));
+  assert.deepEqual(st.tabs, ['design', 'loops', 'analysis', 'render', 'reports'], size + ': five page tabs by default');
+  assert.ok(!st.opts.includes('alloy') && st.opts[0] === 'none', size + ': no Alloy image service, None first ' + st.opts); assert.match(st.tip, /your own image model and key/i, size + ': the i tip says bring your own');
+  await page.evaluate(() => document.querySelector('#gear').click()); await page.waitForSelector('#settings[open]');
+  await page.selectOption('#s-img-provider', 'openai'); await page.fill('#s-img-key', '');
+  await page.evaluate(() => document.querySelector('#sclose').click()); await page.waitForFunction(() => !document.querySelector('#settings').open);
+  await page.click('#pt-render'); await page.waitForFunction(() => document.body.dataset.page === 'render');
+  await tap(page, '#r-gen'); await page.waitForFunction(() => /Set an image model/.test(document.querySelector('#r-status').textContent));
+  assert.ok(!reqs.some((u) => /\/api\/image|images\/edits|generativelanguage|fal\.run|replicate|:8188/.test(u)), size + ': no image request without a key'); await ctx.close();
 }
 assert.deepEqual(nets, [], 'no request to any other host');
 assert.deepEqual(errors, [], 'no page errors');

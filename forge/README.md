@@ -79,15 +79,15 @@ Setup (owner):
    - Optional: `ALLOY_MODELS` (default `claude-sonnet-5-5,claude-haiku-5-5,claude-opus-5-5`), `ALLOY_MAX_TOKENS` (default 4096), `ALLOY_ALLOWED_ORIGINS` (extra origins, e.g. a preview URL).
 3. Redeploy. Without `ANTHROPIC_API_KEY` the function answers 503 and nothing is spent.
 
-### Pictures (Render tab): held back in this build
+### Pictures (Render tab): bring your own key
 
-There is no `/api/image` route in this build: `forge/api/` holds only `claude.js`, and nothing for pictures is deployed, so there are no image-provider environment variables to set. The Render tab and its image route are held back until the owner decides (see Render tab below). Do not add image keys to the deployment.
+There is no `/api/image` route and none is planned: `forge/api/` holds only `claude.js`. Alloy provides no image model and no image key, so there are no image-provider environment variables to set. Do not add image keys to the deployment.
 
-## Render tab (AI visualization): held back in this build
+## Render tab (AI visualization)
 
-The **Render** tab is switched off. The flag is `RENDER_ENABLED` in `src/render/flag.js` and its shipped value is `false`. With it off there is no Render tab, no pop-out window, no pane and no image section in Settings; `mountRender` is never called and `src/render/providers.js` refuses to send anything. The reason is that Render would add image-provider endpoints beyond the one model endpoint a user configures. The owner decision on whether to ship it is pending.
+The **Render** tab is on (owner decision, 17 Dec 2026) and works only with the person's own image model: **Settings → Image model** picks a provider (OpenAI Images, Google Gemini image, fal.ai, Replicate or a local ComfyUI), its endpoint (blank = the provider's own; ComfyUI needs its address typed) and the person's own key. The key follows the chat key's rule: kept for the visit, remembered on this device only when "Remember image key on this device" is on, and sent only to that endpoint; a picture handed back by URL is fetched without it. No call is made until an image model is set with a key (or, for ComfyUI, an address) and Generate is pressed, and the first send to a provider asks first. Replicate (and sometimes fal.ai) refuse calls from a browser; the endpoint can point at a proxy the person runs.
 
-The code is kept in `src/render/` (pixels, prompt, providers, gallery, ui) and `view.captureLayers` in `src/view.js`, so a later build can turn it on. Tests turn the flag on themselves: `test_render.mjs` (headless, mocked fetch) and `test_ui_render.mjs` (Playwright, a mocked image endpoint served by the test). Nothing in a shipped build reaches an image provider.
+One switch can build Forge without the tab: `RENDER_ENABLED` in `src/render/flag.js` (true by default). With it off there is no Render tab, no pop-out window, no pane and no image section in Settings, and `src/render/providers.js` refuses to send. Tests: `test_render.mjs` (headless, mocked fetch, incl. no call without a key and the switch off) and `test_ui_render.mjs` (Playwright, a mocked image endpoint served by the test).
 
 ## Structural analysis (A3)
 

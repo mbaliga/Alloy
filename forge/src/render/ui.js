@@ -9,7 +9,6 @@ import { IMAGE_PROVIDERS, imageSet, providerName, generateImage, explainImageErr
 import { openGallery } from './gallery.js';
 
 export const CAPTION = 'AI visualization, not to scale or spec';
-const ALLOY_MAX = 4 * 1024 * 1024; // the body cap of api/image.js
 const VIEWS = [['iso', 'Iso'], ['front', 'Front'], ['right', 'Right'], ['top', 'Top'], ['back', 'Back'], ['left', 'Left']];
 
 export const RENDER_CSS = `
@@ -104,22 +103,20 @@ async function decode(bytes, mime, w, hh) {
 /** Settings > Image model: the block's fields, read and written here so main.js only calls fill() and save(). Keys follow the text model's rule: kept for the visit, remembered only when asked. */
 export function imageSettings({ $, store }) {
   let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' };
-  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && IMAGE_PROVIDERS[c.provider]) cfg = { ...cfg, ...c }; } catch (_) { /* nothing stored */ }
+  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) cfg = { ...cfg, ...c }; } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
   const NOTE = {
     none: 'No image model: renders only. Nothing is sent.',
     openai: 'The render goes to OpenAI with your key.',
     gemini: 'The render goes to Google with your key.',
-    fal: 'The render goes to fal.ai with your key. If the browser is refused, use Alloy credits.',
-    replicate: 'Replicate refuses calls from a browser (CORS). Use Alloy credits for Flux Kontext.',
-    comfyui: 'The render goes to ComfyUI on your network. Start it with --enable-cors-header.',
-    alloy: 'The render goes through Alloy credits with your access code.',
+    fal: 'The render goes to fal.ai with your key.',
+    replicate: 'Replicate refuses calls from a browser (CORS) unless the URL is a proxy you run.',
+    comfyui: 'The render goes to the ComfyUI address you type. Start it with --enable-cors-header.',
   };
   const sync = () => {
-    const p = $('#s-img-provider').value, P = IMAGE_PROVIDERS[p] || IMAGE_PROVIDERS.none;
+    const p = $('#s-img-provider').value, P = Object.hasOwn(IMAGE_PROVIDERS, p) ? IMAGE_PROVIDERS[p] : IMAGE_PROVIDERS.none;
     $('#s-img-box').hidden = p === 'none'; $('#s-img-note').textContent = NOTE[p] || '';
     $('#s-img-keyrow').hidden = !P.key; $('#s-img-cnrow').hidden = p !== 'comfyui';
-    $('#s-img-key-l').firstChild.nodeValue = p === 'alloy' ? 'Access code ' : 'Image key ';
-    $('#s-img-model').placeholder = P.model || 'server default'; $('#s-img-base').placeholder = P.base || 'default';
+    $('#s-img-model').placeholder = P.model || 'server default'; $('#s-img-base').placeholder = P.local ? P.base + ' (type it)' : P.base || 'default';
   };
   const wire = () => {
     $('#s-img-provider').addEventListener('change', sync);
@@ -135,7 +132,7 @@ export function imageSettings({ $, store }) {
     },
     save() {
       const p = $('#s-img-provider').value;
-      cfg = { provider: IMAGE_PROVIDERS[p] ? p : 'none', base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim(), controlnet: $('#s-img-cn').value.trim() };
+      cfg = { provider: Object.hasOwn(IMAGE_PROVIDERS, p) ? p : 'none', base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim(), controlnet: $('#s-img-cn').value.trim() };
       store.set('imgcfg', JSON.stringify({ ...cfg, key: $('#s-img-remember').checked ? cfg.key : '' }));
       return cfg;
     },
@@ -352,7 +349,6 @@ export function mountRender(deps) {
       const bg = hex2rgb((MOODS[st.mood] || MOODS.studio).backdrop), flat = flatten(c.beauty, c.alpha, bg);
       const [image, object, keep, edit, depth, edges] = await Promise.all([pngB64(flat, c.w, c.hh), pngB64(withAlpha(c.beauty, c.alpha), c.w, c.hh), pngB64(providerMask(c.alpha, c.w, c.hh, 'keep-alpha'), c.w, c.hh), pngB64(providerMask(c.alpha, c.w, c.hh, 'white-edit'), c.w, c.hh), pngB64(c.depth, c.w, c.hh), pngB64(edgeMap(c.depth, c.alpha, c.w, c.hh), c.w, c.hh)]);
       const job = { mode: st.mode, prompt, aspect: st.aspect, width: c.w, height: c.hh, image: image.b64, object: object.b64, maskKeep: keep.b64, maskEdit: edit.b64, depth: depth.b64, edges: edges.b64, seed: Math.floor(Math.random() * 1e9) };
-      if (c0.provider === 'alloy') { const n = st.mode === 'creative' ? image.b64.length + depth.b64.length + edges.b64.length : image.b64.length + keep.b64.length + edit.b64.length; if (n + prompt.length + 512 > ALLOY_MAX) throw new Error('Too large for Alloy credits. Pick a smaller size.'); }
       T.sent.push({ provider: c0.provider, mode: st.mode, w: c.w, h: c.hh });
       const res = await generateImage(c0, job, { signal: ac.signal, onStatus: (t) => setBusy(t) });
       setBusy('Compositing…');
