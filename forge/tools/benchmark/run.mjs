@@ -1,7 +1,7 @@
 // The benchmark runner. For each board it asks a reader to design the enclosure, builds it on the B-rep kernel, runs the exact checks and
 // reports pass rate, rounds and spend.
 //
-//   node tools/benchmark/run.mjs [--private <dir>] [--only S01,S02] [--compact 0|1|2] [--json] [--no-real]
+//   node tools/benchmark/run.mjs [--private <dir>] [--only S01,S02] [--compact 0|1|2] [--architecture sleeve|clamshell] [--json] [--no-real]
 //   npm run benchmark
 //
 // Readers: "rules" is the deterministic reader (the design_enclosure op: no model, no network, $0). "model" runs the design loop with a real
@@ -42,14 +42,20 @@ export async function makeKernel() {
   return { S, client: createLocalClient(S) };
 }
 
-/** The rules reader: one design_enclosure op, one build, one check. */
-export async function runRules(board, { client, compact = 0 }) {
+/** The clamshell's own rows (E3): a clamshell run must show them, so a run that silently built a sleeve cannot pass. */
+export const CLAMSHELL_REQUIRED = ['boss wall around every screw pilot', 'screw engagement', 'lip clearance between the halves', 'board held in the clamshell'];
+
+/** The rules reader: one design_enclosure op, one build, one check. `architecture` 'clamshell' asks for the two-part case (E3). */
+export async function runRules(board, { client, compact = 0, architecture = null }) {
   const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
   try {
-    const P = applyOps(board.build(), [{ op: 'design_enclosure', asset: 'a1', ...(compact ? { compact } : {}) }], { actor: 'user' }).project;
+    const r = applyOps(board.build(), [{ op: 'design_enclosure', asset: 'a1', ...(compact ? { compact } : {}), ...(architecture ? { architecture } : {}) }], { actor: 'user' });
+    const P = r.project, clamps = architecture === 'clamshell' && r.log.some((l) => /edge clamps/.test(l));
     const b = await client.build(P);
     try {
-      const why = judge(board, await b.check({}));
+      const exp = architecture === 'clamshell' ? { ...board, expect: { ...board.expect, requiredChecks: [...(board.expect.requiredChecks || []), ...CLAMSHELL_REQUIRED] } } : board;
+      const why = judge(exp, await b.check({}));
+      if (architecture === 'clamshell') return { reader: 'rules', architecture, holding: clamps ? 'edge clamps' : 'mounting holes', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
       return { reader: 'rules', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
     } finally { b.dispose(); }
   } catch (e) { return { reader: 'rules', pass: false, why: board.priv ? ['the run threw an error (details withheld for a private board)'] : ['the run threw: ' + String(e.message || e)], rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() }; }
@@ -100,7 +106,7 @@ export function formatTable(rows, { skippedModel = '' } = {}) {
     const mine = rows.filter((r) => r.reader === reader);
     if (!mine.length) continue;
     lines.push('', `READER: ${reader === 'rules' ? 'rules (no model, $0)' : 'real model (design loop)'}`, `${pad('id', 4)} ${pad('board', 56)} ${pad('result', 6)} ${pad('rounds', 6)} ${pad('tokens', 9)} ${pad('spend', 9)} ${pad('ms', 6)} reason`);
-    for (const r of mine) lines.push(`${pad(oneLine(r.id, 4), 4)} ${pad(oneLine(r.name, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad((r.estimated ? '~' : '') + r.tokens, 9)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${oneLine(r.why.join(' | '), 160)}`.trimEnd());
+    for (const r of mine) lines.push(`${pad(oneLine(r.id, 4), 4)} ${pad(oneLine(r.name, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad((r.estimated ? '~' : '') + r.tokens, 9)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${r.holding ? `[clamshell, ${r.holding}] ` : ''}${oneLine(r.why.join(' | '), 160)}`.trimEnd());
     const s = summarise(rows, reader);
     lines.push(`${reader}: ${s.passed}/${s.boards} pass (${s.rate}%), ${s.rounds} rounds on average, ${s.estimated ? '~' : ''}${s.tokens} tokens${s.estimated ? ' (~ = estimated from text length: the provider reported no usage)' : ''}, spend ${s.cost == null ? 'n/a (set ALLOY_BENCH_PRICE_IN and ALLOY_BENCH_PRICE_OUT to price it)' : '$' + s.cost.toFixed(4)}`);
   }
@@ -112,7 +118,7 @@ export function formatTable(rows, { skippedModel = '' } = {}) {
 export const exitCode = (rows) => (!rows.length ? 2 : rows.some((r) => !r.pass) ? 1 : 0);
 
 export async function main(argv = process.argv.slice(2), env = process.env, deps = {}) {
-  const known = new Set(['--private', '--only', '--compact', '--json', '--no-real']);
+  const known = new Set(['--private', '--only', '--compact', '--architecture', '--json', '--no-real']);
   for (const a of argv) if (a.startsWith('--') && !known.has(a)) throw new Error(`unknown flag ${a}`);
   const arg = (n) => { const i = argv.indexOf(n); if (i < 0) return null; const v = argv[i + 1]; if (v == null || v.startsWith('--')) throw new Error(`${n} needs a value`); return v; };
   const priv = privateBoards(arg('--private') || env.ALLOY_BENCH_PRIVATE || '');
@@ -121,9 +127,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   if (only) { const ids = only.split(','), have = new Set(boards.map((b) => b.id)); for (const i of ids) if (!have.has(i)) throw new Error(`no board ${i} (have ${[...have].join(', ')})`); boards = boards.filter((b) => ids.includes(b.id)); }
   const compact = Number(arg('--compact') || 0);
   if (![0, 1, 2].includes(compact)) throw new Error('--compact is 0, 1 or 2');
+  const architecture = arg('--architecture');
+  if (architecture != null && !['sleeve', 'clamshell'].includes(architecture)) throw new Error('--architecture is sleeve or clamshell');
   const client = deps.client || (await makeKernel()).client;
   const rows = [];
-  for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runRules(b, { client, compact })) });
+  for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runRules(b, { client, compact, architecture })) });
   const key = argv.includes('--no-real') ? '' : modelKey(env);
   let skippedModel = '';
   if (key) {

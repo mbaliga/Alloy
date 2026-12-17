@@ -7,7 +7,7 @@
 // the pass/fail numbers; keep client geometry out of the repository (CLAUDE.md).
 import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOARDS, projectFromParts } from '../synth-boards.mjs';
+import { BOARDS, HOLES, projectFromParts } from '../synth-boards.mjs';
 
 /** What every board must show after the rules reader has designed the enclosure and the B-rep kernel has built and checked it. */
 export const REQUIRED_CHECKS = ['features', 'bodies', 'solid bodies are valid'];
@@ -31,13 +31,13 @@ const merge = (parts, expect) => {
   const rows = Number.isFinite(e.minWallRows) ? e.minWallRows : 0;
   return { passed: true, requiredChecks: [...new Set([...REQUIRED_CHECKS, ...extra])], minWallRows: Math.max(1, parts.length - 1, rows) };
 };
-const norm = (id, name, brief, parts, expect, priv = false) => ({ id, name, brief, parts, priv, expect: merge(parts, expect), build: () => projectFromParts(parts, name) });
+const norm = (id, name, brief, parts, expect, priv = false, holes = null) => ({ id, name, brief, parts, priv, holes: holes ? holes.length : 0, expect: merge(parts, expect), build: () => projectFromParts(parts, name, 'a1', holes) });
 const clean = (v, n) => String(v).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, n).trim();
 const MAX_MM = 2000;
 const boxOk = (b) => Array.isArray(b) && b.length === 6 && b.every((v) => Number.isFinite(v) && Math.abs(v) <= MAX_MM) && b[0] < b[1] && b[2] < b[3] && b[4] < b[5];
 
 export function syntheticBoards() {
-  return Object.entries(BOARDS).map(([name, parts], i) => norm('S' + String(i + 1).padStart(2, '0'), name, BRIEFS[name] || 'A case for this board.', parts, {}));
+  return Object.entries(BOARDS).map(([name, parts], i) => norm('S' + String(i + 1).padStart(2, '0'), name, BRIEFS[name] || 'A case for this board.', parts, {}, false, HOLES[name] || null));
 }
 
 /** Boards from a folder outside the repository. Returns { boards, skipped: [{file, why}] }. A skip reason is a fixed phrase: never a snippet of the file or a path. */

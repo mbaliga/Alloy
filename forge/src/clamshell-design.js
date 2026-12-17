@@ -1,0 +1,109 @@
+// design_enclosure's part of the clamshell (milestone E3): find the board's mounting holes, then size the case for the screws, so the exact
+// checks pass by construction and the log says what was done. Pure functions over the document (Node-testable); the geometry is built by
+// templates/pcb-enclosure/clamshell.js from what this writes into the enclosure's spec (spec.clamshell, the station table, the frame).
+//
+// Mounting holes come from two places:
+//   asset.holes      [{ center: [x, y, z], diameter, axis?: [0, 0, 1], name? }] in the file's own frame (a STEP or mesh import that knows them)
+//   pcb.board.holes  the IDF drill table (src/ecad/idf.js): { center: [x, z], diameter, mounting, panel } on the board plane; mounting holes only
+// Both are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
+import { orientOf, orientBox, apply3 } from './assembly.js';
+import { effAsset, live } from './part-ops.js';
+import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
+import { clamshellPlan, CLAM, fastenerForHole } from '../templates/pcb-enclosure/clamshell.js';
+
+export const ARCHITECTURES = ['sleeve', 'clamshell'];
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** The board's mounting holes in the enclosure frame: { holes: [{ x, z, d, name }], skipped: [reason] }. */
+export function mountingHoles(project, assetId) {
+  const a = project.assets && project.assets[assetId], out = { holes: [], skipped: [] };
+  if (!a || !Array.isArray(a.parts)) return out;
+  const M = orientOf(a), ea = effAsset(a);
+  const bi = a.parts.findIndex((p) => live(p) && p.tag === 'board');
+  const delta = bi >= 0 ? (() => { const m0 = orientBox(a.parts[bi].bbox, M).min, m1 = orientBox(ea.parts[bi].bbox, M).min; return [0, 1, 2].map((i) => m1[i] - m0[i]); })() : [0, 0, 0];
+  const bb = bi >= 0 ? orientBox(ea.parts[bi].bbox, M) : null;
+  const add = (p, axis, d, name) => {
+    const ax = apply3(M, axis), q = apply3(M, p).map((v, i) => v + delta[i]);
+    if (!(Number.isFinite(d) && d > 0) || !q.every(Number.isFinite)) { out.skipped.push(`${name}: no usable diameter or position`); return; }
+    if (Math.abs(Math.abs(ax[1]) - 1) > 1e-6) { out.skipped.push(`${name}: not square to the board as it is oriented`); return; }
+    if (bb && !(q[0] > bb.min[0] && q[0] < bb.max[0] && q[2] > bb.min[2] && q[2] < bb.max[2])) { out.skipped.push(`${name}: outside the board`); return; }
+    out.holes.push({ x: r2(q[0]), z: r2(q[2]), d: r2(d), name });
+  };
+  if (Array.isArray(a.holes)) a.holes.forEach((h, i) => add(h.center || [], Array.isArray(h.axis) ? h.axis : [0, 0, 1], +h.diameter, h.name || `hole ${i + 1}`));
+  else if (project.pcb && project.pcb.board && Array.isArray(project.pcb.board.holes)) {
+    // IDF: the board plane is the file's x-z plane (idf.js maps the drill table's (x, y) to (x, -y) there), the hole axis is the file's y
+    project.pcb.board.holes.filter((h) => h.mounting && !h.panel).forEach((h, i) => add([h.center[0], 0, h.center[1]], [0, 1, 0], +h.diameter, h.refdes || `hole ${i + 1}`));
+  }
+  return out;
+}
+
+/** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
+const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
+const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
+
+/**
+ * Size the case for the clamshell: write spec.clamshell, lengthen the ends for the case screws when the board has no mounting holes, and
+ * raise the top or lower the floor until every screw reaches two diameters into the lid with its head sunk in the floor.
+ * Mutates `spec` and `pcb` (a rear opening grows with the rear margin). Returns { plan, log }.
+ */
+export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fastener = 'M2', style = 'monolith' }) {
+  const log = [];
+  const found = mountingHoles(project, assetId);
+  spec.clamshell = { holes: found.holes };
+  spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // each half prints on its flat face
+  const encOf = () => ({ wall, clearance, fastener, style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell });
+  const planNow = () => { const e = encOf(), ref = frameOf(pcb, e); return { plan: clamshellPlan(pcb, e, stationsFor(e, ref, style), ref), ref }; };
+  let { plan, ref } = planNow();
+  if (plan.mode === 'clamps') { // room in front of and behind the parts for the case screws
+    const m = plan.margin, xRear0 = ref.xRear;
+    for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftFront(spec.stations[key], -m);
+    spec.xFront = r2(spec.xFront - m); spec.xRear = r2(xRear0 + m);
+    if (spec.texture && Array.isArray(spec.texture.window)) spec.texture.window = [r2(spec.texture.window[0] - m), r2(spec.texture.window[1] + m), ...spec.texture.window.slice(2)];
+    // an opening through the rear end must now reach through the rear wall where it moved to
+    pcb.cutouts = (pcb.cutouts || []).map((c) => (c.cap && c.box ? { ...c, box: [c.box[0], r2(Math.max(c.box[1], c.box[1] + m)), ...c.box.slice(2)] } : c));
+    ({ plan, ref } = planNow());
+  }
+  if (plan.need.dyBottom > 0) { for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftCol(spec.stations[key], 3, -plan.need.dyBottom); spec.yBottom = r2(spec.yBottom - plan.need.dyBottom); log.push(`clamshell: the floor is ${plan.need.dyBottom} mm lower so the screw heads sink into it`); ({ plan, ref } = planNow()); }
+  if (plan.need.dyTop > 0) { const dy = plan.need.dyTop; for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftCol(spec.stations[key], 4, dy); log.push(`clamshell: the top is ${dy} mm higher so every screw reaches two diameters into the lid`); ({ plan, ref } = planNow()); }
+  const sizes = (bs) => `${bs.length} ${[...new Set(bs.map((b) => `${b.fastener} x ${b.L ?? '?'}`))].join(' and ')} pan-head screw${bs.length === 1 ? '' : 's'}`;
+  log.unshift(`clamshell: two halves split at the board's top face, a ${plan.lip.h} mm lip on the base in a groove in the lid (${plan.lip.g} mm gap)`);
+  if (plan.mode === 'holes') log.push(`screws: ${sizes(plan.bolts)} up through the base, the board's mounting holes and into bosses in the lid`);
+  else {
+    log.push(`edge clamps: the board has no ${found.holes.length ? 'usable ' : ''}mounting holes, so it is held at its corners by clamps in the base and the lid`);
+    log.push(`screws: ${sizes(plan.bolts)} in the end margins hold the halves together; the case is ${r2(2 * plan.margin)} mm longer for them`);
+  }
+  for (const s of found.skipped) log.push(`mounting hole ${s}: not used`);
+  for (const n of plan.notes) log.push('clamshell: ' + n);
+  return { plan, log, holes: found.holes };
+}
+
+/**
+ * Vents on a clamshell: the top row cuts the lid, the bottom row the base, and no slot may touch a screw column or a corner clamp
+ * (a vent through a boss would weaken it; the exact checks measure the printed halves, so it would fail there). Fewer or shorter slots
+ * when the screws are in the way; none when no row fits. Mutates the two slot features; returns a log line or ''.
+ */
+export function fitClamshellVents(top, low, plan, { capBody = 'Cap', yTop, yBottom, wall }) {
+  top.body = capBody;
+  top.pos = [top.pos[0], String(r2(yTop - wall / 2)), top.pos[2]];
+  low.pos = [low.pos[0], String(r2(yBottom + wall / 2)), low.pos[2]];
+  const pitch = Number(top.patD[0]), n0 = Number(top.patN), len0 = Number(top.length), wid = Number(top.width), cx = Number(top.pos[0]) + (pitch * (n0 - 1)) / 2, cz = Number(top.pos[2]);
+  const keep = [...plan.bolts.map((b) => ({ c: [b.x, b.z], r: Math.max(b.plinthR, b.bossR) + 0.5 })), ...plan.clamps.map((c) => ({ b: [c.fx[0] - 0.5, c.fx[1] + 0.5, c.fz[0] - 0.5, c.fz[1] + 0.5] }))];
+  const clash = (n, len) => {
+    for (let i = 0; i < n; i++) {
+      const x = cx - (pitch * (n - 1)) / 2 + i * pitch, rx = [x - wid / 2, x + wid / 2], rz = [cz - len / 2, cz + len / 2]; // the slot's box (round ends inside it)
+      for (const k of keep) {
+        if (k.c) { const dx = Math.max(rx[0] - k.c[0], 0, k.c[0] - rx[1]), dz = Math.max(rz[0] - k.c[1], 0, k.c[1] - rz[1]); if (dx * dx + dz * dz < k.r * k.r) return true; }
+        else if (rx[0] < k.b[1] && rx[1] > k.b[0] && rz[0] < k.b[3] && rz[1] > k.b[2]) return true;
+      }
+    }
+    return false;
+  };
+  for (let n = n0; n >= 3; n--) for (let len = len0; len >= Math.min(6, len0) - 1e-9; len = r2(len - 1)) {
+    if (clash(n, len)) continue;
+    for (const v of [top, low]) { v.patN = String(n); v.length = String(r2(len)); v.pos = [String(r2(cx - (pitch * (n - 1)) / 2)), v.pos[1], v.pos[2]]; }
+    return n < n0 || len < len0 ? `vents: ${n} slots ${r2(len)} mm long in each row, clear of the screws (${n0} x ${len0} mm would touch them)` : '';
+  }
+  return null; // no row fits between the screws
+}
+
+export { CLAM, fastenerForHole };
