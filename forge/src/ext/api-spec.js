@@ -44,11 +44,11 @@ export const API = [
   { name: 'analysis.input', perm: 'geometry.read', args: '()', returns: 'AnalysisInput',
     doc: 'The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` with materials in SI and the loads and conditions, `project`), built from the open document. Lets an agent tool or a pane run the same calculation on the current design.' },
   { name: 'checks.register', perm: 'checks', contrib: 'checks', register: 'check', args: '(id: string, fn: (input: { project, bodies }, ctx) => CheckRow | Promise<CheckRow>)',
-    returns: 'void', doc: 'Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`) and a summary of its build (`name, ref, bbox, volume_mm3, tris`). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.' },
+    returns: 'void', doc: 'Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) and the enclosure frame (see Templates; null without an enclosure). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.' },
   { name: 'analysis.register', perm: 'doc.read', contrib: 'analyses', register: 'analysis', args: '(id: string, impl: { run(input, ctx), cancel?() })',
     returns: 'void', doc: '`id` must be declared in `contributes.analyses`. `run(input, { progress, signal })` returns an AnalysisResult (docs/EXTENSIONS_SPEC.md section 3.3). Runs in the package Worker; the host can cancel it.' },
   { name: 'featureType.register', perm: null, contrib: 'featureTypes', register: 'featureType', args: '(id: string, impl: { expand(values, ctx) })',
-    returns: 'void', doc: 'A feature type is a recipe: `expand` receives the evaluated fields and returns built-in feature specs (box, cylinder, hole, ...). The kernel builds those; the package never produces geometry itself. Fields are declared in the manifest.' },
+    returns: 'void', doc: 'A feature type is a recipe: `expand` receives the evaluated fields and returns built-in feature specs (box, cylinder, hole, ...). The kernel builds those; the package never produces geometry itself. Fields are declared in the manifest. A type declared with `"frame": "enclosure"` also receives `values.frame`, where the enclosure is (see Templates), and is rebuilt when the enclosure changes.' },
   { name: 'agent.tool', perm: 'agent.tools', contrib: 'agentTools', register: 'agentTool', args: '(id: string, fn: (args, ctx) => any)', returns: 'void',
     doc: 'Expose a tool to the in-app AI and the MCP server. `id` must be declared in `contributes.agentTools` with a JSON Schema for its arguments.' },
   { name: 'loop.step', perm: 'loop', contrib: 'loopSteps', register: 'loopStep', args: '(id: string, fn: (ctx) => any)', returns: 'void', doc: 'A step the design loop can call. `id` must be declared in `contributes.loopSteps`.' },
@@ -120,4 +120,26 @@ export const LIBRARY_DOCS = {
     ['lipo', '`req.swell` swelling as a fraction of the thickness and `req.swellMin` in mm (the larger is kept free above the pouch)'],
   ],
   rules: 'Every entry has `id`, `label`, `kind`, `quality` (`typical`, `datasheet` or `measured`) and `source` (the kind of source the values come from, in words: values are typical, never a copied third-party file). `names` are regular expressions that let Forge guess the type from a part name; `size: [width, depth, height]` lets it guess from the part size. Numbers are millimetres and checked against sane ranges.',
+};
+
+/**
+ * E8: templates (mounts) and style packs. A template is a package feature type placed on the enclosure plus the words and text that let the
+ * rules reader and the AI apply it; a style pack is data only. Forge validates both at install (src/ext/templates.js; a bad entry refuses the
+ * install) and applies them through typed ops.
+ */
+export const TEMPLATE_DOCS = {
+  template: { id: 'din-rail', label: 'DIN rail mount (35 mm top-hat rail)', kind: 'mount', featureType: 'din-rail-clip', checks: ['din-rail-fit'], words: ['din rail', 'top hat rail'], options: [{ words: ['slide on'], set: { latch: 'slide' } }, { number: 'mm', field: 'length' }], ai: 'Clips the base onto a 35 mm top-hat rail. Fields: latch (snap | slide), rail_axis (auto | x | z), length mm.', architectures: ['sleeve', 'clamshell', 'snap', 'slide'], quality: 'typical', source: 'EN 60715 top-hat rail dimensions, typical values' },
+  templateRules: 'A template needs `doc.ops` (its featureType\'s `expand` is the recipe) and is applied with the op `{ "op": "apply_template", "template": "<id>", "set": { ... } }` (the AI and the rules reader use it; `remove_template` takes it off). The feature goes on the enclosure\'s base body, after every other feature. `kind` is `mount`. `featureType` is a featureTypes id of the same package declared with `"frame": "enclosure"`. `checks` are checks ids of the same package. `words` (1 to 16 lower-case phrases) are the rules vocabulary: a request that contains one applies the template; `options` refine it, each with `words` and the field values to `set`, or `number` (`mm` or `degrees`) and the num `field` the number goes into. `ai` is the line the AI is told. `architectures` limits it (default: all). `quality` and `source` say where the numbers come from, in words.',
+  stylePack: { id: 'workshop', label: 'Workshop', words: ['workshop style'], ai: 'A tool-like look: crisp corners, a grip texture, safety orange.', set: { style: 'cell', textureDensity: 1.4 }, radiusScale: 0.6, color: '#e8731c', rubric: 'Reads as a hand tool: crisp edges, a grip texture where the hand holds it.' },
+  stylePackRules: 'A style pack is data only and is applied with `{ "op": "apply_style", "pack": "<id>" }` (`remove_style` puts back what it replaced). `set` takes `style` (monolith, bullet, cell), `textureDensity` (0.3 to 3), `textureDepth` (0.2 to 1.2 mm; capped on a compact case so 0.6 mm of wall is left), `textureGap` (0.6 to 3 mm) and `textureSeed`. `radiusScale` (0.3 to 2) scales the corner radii of the enclosure\'s sections. `color` is the base body\'s colour. `rubric` is shown to the AI and the critic with the design. The values are copied into the document, so a project keeps its look when the pack is removed.',
+  frame: [
+    ['architecture, body, lid', 'sleeve, clamshell, snap or slide; the base body a mount joins ("Shell") and the lid body'],
+    ['wall, clearance', 'the enclosure\'s wall and clearance in mm'],
+    ['outer', '{ min, max }: the outer box of the case (x length, y up, z width)'],
+    ['bottom', '{ y, x: [x0, x1], z: [z0, z1] }: the flat part of the bottom face'],
+    ['side', '{ y: [y0, y1], x: [x0, x1] }: the straight band of the two side walls (z = zc +- hb)'],
+    ['zc, hb, rb, rt, baseTop', 'centre line in z, half width, bottom and top corner radii, top of the base half'],
+    ['open', '[{ name, kind, box: [x0, x1, y0, y1, z0, z1] }]: every opening a mount must leave clear: kind port or cutout (connector openings, with room for the plug), cut (cut features such as vents), screw (a clamshell\'s case screw driven from below, with room for the screwdriver)'],
+    ['material', '{ name, allowableStrain, quality, assumed }: the base body\'s material and its allowable snap strain (for a latch)'],
+  ],
 };
