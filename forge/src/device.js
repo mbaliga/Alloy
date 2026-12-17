@@ -222,8 +222,9 @@ export function bodyPcb(pcb, dirs, inset = {}) {
     const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
     for (const c of list) { const b = c.box.slice(); if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
   }
-  // `through` (the side its opening faces) lets the compact planner keep the wall around the opening (templates/pcb-enclosure/compact.js, CR-1 8a)
-  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), through: dirs[c.name] } : c)) }, tips, parts };
+  // `through` (the side its opening faces) and `reach` (where its tip really is) let the planners keep the wall around the opening (CR-1 8a:
+  // templates/pcb-enclosure/compact.js, organicStations)
+  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), through: dirs[c.name], reach: c.box[2 * AXIS[dirs[c.name][1]] + (dirs[c.name][0] === '+' ? 1 : 0)] } : c)) }, tips, parts };
 }
 /**
  * Cut-out boxes for the parts that reach out (see openingDirs): the part's own cross-section plus `pad`, from `deep` mm inside its end to
@@ -268,16 +269,44 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
   const win = (lo, hi) => { const l = boxes.filter((b) => b[1] >= lo - 1e-6 && b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
   const env = xs.map((_, j) => win(xs[Math.max(0, j - 2)], xs[Math.min(n - 1, j + 2)]));
   const mean3 = (k, j) => (env[Math.max(0, j - 1)][k] + env[j][k] + env[Math.min(n - 1, j + 1)][k]) / 3;
-  const rcap = w + eMax / 0.293, rows = [];
-  for (let j = 0; j < n; j++) {
+  const rcap = w + eMax / 0.293, kk = Math.min(kappa, 0.95);
+  // CR-1 (8a): a part that goes through its opening on a y or z side (bodyPcb's `through`, `reach` = its real tip) is measured up to its aperture,
+  // `need` inside the face over it (checks.js throughWallPart), so the body around the opening has to keep `need` from it. Two things make that so:
+  // the face over the part is flat along its length (the stations over it take the outermost of their faces, a flat land around the opening), and
+  // a station over it takes a smaller corner radius until the rounded corners keep `need` from the part's cross-section at the aperture (its faces
+  // stay where its first radius put them, so the tips stay flush).
+  // MARGIN: the table is rounded to 0.01 mm and the loft runs between the stations, so the stations keep a little more than `need` (tight organic
+  // read 1.19 of 1.2 without it)
+  const MARGIN = 0.05;
+  const thru = (pcb.components || []).filter((q) => q.through && q.box && /[yz]$/.test(q.through) && q.wall && !q.exposed);
+  const inward = (zz, yy, H, yb, yt, r) => { const z = Math.abs(zz), cz = H - r; if (z > cz && yy < yb + r) return r - Math.hypot(z - cz, yy - (yb + r)); if (z > cz && yy > yt - r) return r - Math.hypot(z - cz, yy - (yt - r)); return Math.min(H - z, yy - yb, yt - yy); };
+  const base = xs.map((x, j) => {
     const y0 = mean3(2, j), y1 = mean3(3, j), z0 = mean3(4, j), z1 = mean3(5, j);
-    const a = (z1 - z0) / 2 + c, h = (y1 - y0) / 2 + c, zc = (z0 + z1) / 2, yc = (y0 + y1) / 2, kk = Math.min(kappa, 0.95);
-    const m = Math.min(a, h) + w;
-    let r = (kk * (m - 0.293 * w)) / (1 - 0.293 * kk);
-    r = Math.max(w + 0.4, Math.min(r, rcap));
-    const e = Math.max(0, 0.293 * (r - w)), H = a + w + e, Hy = h + w + e;
-    rows.push({ x: xs[j], H, yb: yc - Hy, yt: yc + Hy, r: Math.min(r, 0.95 * Math.min(H, Hy)), zc });
+    const a = (z1 - z0) / 2 + c, h = (y1 - y0) / 2 + c, m = Math.min(a, h) + w;
+    const r = Math.max(w + 0.4, Math.min((kk * (m - 0.293 * w)) / (1 - 0.293 * kk), rcap));
+    return { x, a, h, zc: (z0 + z1) / 2, yc: (y0 + y1) / 2, r, r0: r, add: { zp: 0, zn: 0, yp: 0, yn: 0 } };
+  });
+  const sec = (B, rr = B.r) => { const e = Math.max(0, 0.293 * (B.r0 - w)), H = B.a + w + e + (B.add.zp + B.add.zn) / 2, Hy = B.h + w + e + (B.add.yp + B.add.yn) / 2, zc = B.zc + (B.add.zp - B.add.zn) / 2, yc = B.yc + (B.add.yp - B.add.yn) / 2; return { H, zc, yb: yc - Hy, yt: yc + Hy, r: Math.min(rr, 0.95 * Math.min(H, Hy)) }; };
+  const faceOf = (S, d) => (d === '+z' ? S.zc + S.H : d === '-z' ? S.zc - S.H : d === '+y' ? S.yt : S.yb);
+  const needOf = (q) => c + (Number.isFinite(+q.wall.extra) ? +q.wall.extra : 1.0);
+  const over = (q) => { const J = []; for (let j = 0; j < n; j++) if (xs[j] >= q.box[0] - 1e-6 && xs[j] <= q.box[1] + 1e-6) J.push(j); const lo = xs.findLastIndex((x) => x < q.box[0] - 1e-6), hi = xs.findIndex((x) => x > q.box[1] + 1e-6); if (lo >= 0) J.unshift(lo); if (hi >= 0) J.push(hi); return J; };
+  const ok = (S, list) => list.every((q) => {
+    const need = needOf(q), b = q.box.slice(), d = q.through, up = d[0] === '+', t = Number.isFinite(q.reach) ? q.reach : null, f = faceOf(S, d);
+    if (d[1] === 'z') { if (up) b[5] = Math.max(b[4], Math.min(t ?? b[5], f - need)); else b[4] = Math.min(b[5], Math.max(t ?? b[4], f + need)); }
+    else if (up) b[3] = Math.max(b[2], Math.min(t ?? b[3], f - need)); else b[2] = Math.min(b[3], Math.max(t ?? b[2], f + need));
+    return [b[4], b[5]].every((zz) => [b[2], b[3]].every((yy) => inward(zz - S.zc, yy, S.H, S.yb, S.yt, S.r) >= need + MARGIN));
+  });
+  const overs = thru.map((q) => ({ q, J: over(q) }));
+  for (let it = 0; it < 8 && thru.length; it++) {
+    for (let j = 0; j < n; j++) { const list = overs.filter((o) => o.J.includes(j)).map((o) => o.q); while (list.length && base[j].r > w + 0.4 + 1e-9 && !ok(sec(base[j]), list)) base[j].r = Math.max(w + 0.4, base[j].r - 0.1); }
+    let moved = false;
+    for (const { q, J } of overs) {
+      const d = q.through, up = d[0] === '+', fs = J.map((j) => faceOf(sec(base[j]), d)), m = up ? Math.max(...fs) : Math.min(...fs), key = { '+z': 'zp', '-z': 'zn', '+y': 'yp', '-y': 'yn' }[d];
+      J.forEach((j, k) => { const gap = Math.abs(m - fs[k]); if (gap > 1e-4) { base[j].add[key] += gap; moved = true; } });
+    }
+    if (!moved) break;
   }
+  const rows = base.map((B) => { const S = sec(B); return { x: B.x, H: S.H, yb: S.yb, yt: S.yt, r: S.r, zc: S.zc }; });
   const xF = xa - c - w, xR = xb + c + w, ri = 0.8, r2 = (v) => Math.round(v * 100) / 100;
   const row = (x, s, d = 0) => { const q = r2(Math.max(0.4, s.r - (d ? 0.4 : 0))); return [x, r2(s.H - d), r2(s.H - d), r2(s.yb + d), r2(s.yt - d), q, q, r2(s.zc)]; };
   const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1], ri)];
