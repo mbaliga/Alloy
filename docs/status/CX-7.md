@@ -45,7 +45,7 @@ cd packages/solver2d && npm test
 cd forge && npm run test:solver2d
 ```
 
-71 pass, 0 fail, about 0.3 s: 54 in `corpus.test.mjs` (53 sketches and the corpus size check) and 17 in `solver2d.test.mjs` (validation, API, signs, tangent side through large changes, drag, determinism over the whole corpus, perturbation, performance, source size and imports). Determinism: every corpus sketch solved twice gives identical JSON. Perturbation: seven solved shapes moved by up to 5 % (seeded, in the test only), five times each, all solve back to the same positions within 10^-6 mm.
+71 pass, 0 fail, about 0.3 s. Forge's whole headless `node --test` list from `npm test`, with the two files appended, ran on this branch: 961 tests, 960 pass, 0 fail, 1 skipped, about 14 minutes; the browser scripts that follow it in `npm test` were not run here. The 71: 54 in `corpus.test.mjs` (53 sketches and the corpus size check) and 17 in `solver2d.test.mjs` (validation, API, signs, tangent side through large changes, drag, determinism over the whole corpus, perturbation, performance, source size and imports). Determinism: every corpus sketch solved twice gives identical JSON. Perturbation: seven solved shapes moved by up to 5 % (seeded, in the test only), five times each, all solve back to the same positions within 10^-6 mm.
 
 ## Outside `packages/solver2d`
 
