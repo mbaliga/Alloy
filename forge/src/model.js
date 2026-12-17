@@ -124,7 +124,7 @@ export const TYPES = {
       { k: 'body', kind: 'text', def: 'Shell', tip: 'Body name of the enclosure shell' },
       { k: 'capBody', kind: 'text', def: 'Cap', tip: 'Body name of the rear cap (blank = no separate cap body)' },
       { k: 'style', kind: 'enum', opts: ['monolith', 'bullet', 'cell'], def: 'monolith', tip: 'monolith = straight body; bullet = tapered snout; cell = monolith with a Voronoi cell texture' },
-      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none). Change it with design_enclosure so the case is sized for the screws' },
+      { k: 'architecture', kind: 'enum', opts: ['sleeve', 'clamshell', 'snap', 'slide'], def: 'sleeve', tip: 'sleeve = one-piece shell, the board slides in from the rear under a cap; clamshell = two halves split at the board\'s top face with a lip, screwed through the board\'s mounting holes (edge clamps when it has none); snap = the same halves held by cantilever snaps sized from the material, no screws; slide = an open-top box with a lid that slides in along rails from the rear. Change it with design_enclosure so the case is sized for it' },
       { k: 'wall', kind: 'num', def: '1.6', tip: 'Minimum wall (mm)' },
       { k: 'clearance', kind: 'num', def: '0.3', tip: 'Printed-fit clearance around every internal part (mm)' },
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },

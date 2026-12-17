@@ -63,7 +63,7 @@ test('architecture: a new field on the enclosure, sleeve by default; design_encl
   assert.equal(encOf(again).architecture, 'clamshell', 'a redesign keeps the architecture the enclosure has');
   const back = applyOps(c, [{ op: 'design_enclosure', asset: 'a1', architecture: 'sleeve' }], { actor: 'user' }).project;
   assert.equal(encOf(back).architecture, 'sleeve');
-  assert.throws(() => applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'snap' }], { actor: 'user' }), /architecture must be one of sleeve, clamshell/);
+  assert.throws(() => applyOps(P, [{ op: 'design_enclosure', asset: 'a1', architecture: 'tube' }], { actor: 'user' }), /architecture must be one of sleeve, clamshell, snap, slide/); // E4 made snap and slide valid
   assert.throws(() => applyOps(c, [{ op: 'update_feature', id: encOf(c).id, set: { architecture: 'tube' } }], { actor: 'user' }), /architecture must be one of/);
 });
 

@@ -47,11 +47,11 @@ export function stationAt(st, x, key) {
   return st[st.length - 1][key];
 }
 
-const boardOf = (pcb) => (pcb.components || []).find((c) => c.role === 'board' && c.box) || null;
-const ccOf = (pcb, enc, comp) => enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
+export const boardOf = (pcb) => (pcb.components || []).find((c) => c.role === 'board' && c.box) || null;
+export const ccOf = (pcb, enc, comp) => enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
 
 /** Every cut-out as a box in the x-z plane (resolved coordinates), for keeping screws away from the openings. */
-function cutoutBoxes(pcb, ref) {
+export function cutoutBoxes(pcb, ref) {
   const out = [];
   for (const co of pcb.cutouts || []) {
     if (co.shape === 'cylinder') {
@@ -65,7 +65,7 @@ function cutoutBoxes(pcb, ref) {
 const circleHitsRect = (x, z, r, b) => { const dx = Math.max(b[0] - x, 0, x - b[1]), dz = Math.max(b[4] - z, 0, z - b[5]); return dx * dx + dz * dz < r * r; };
 
 /** Is the point (y, v) inside the filleted trapezoid of polySection (v measured from the centre line), with `inset` mm to spare? */
-function inSection(s, y, v, inset) {
+export function inSection(s, y, v, inset) {
   const P = [[s.yb, -s.hb], [s.yb, s.hb], [s.yt, s.ht], [s.yt, -s.ht]], Rr = [s.rb, s.rb, s.rt, s.rt];
   if (y < s.yb + inset || y > s.yt - inset) return false;
   const hw = s.hb + (s.ht - s.hb) * (y - s.yb) / (s.yt - s.yb);
@@ -148,8 +148,8 @@ export function clamshellPlan(pcb, enc, st, ref) {
     }
     usable.push(cand);
   }
-  const mode = usable.length >= 2 ? 'holes' : 'clamps';
-  if (mode === 'clamps' && usable.length === 1) notes.push('only one usable mounting hole: one screw cannot locate the board, so it is held by edge clamps');
+  const mode = !cs.noScrews && usable.length >= 2 ? 'holes' : 'clamps'; // cs.noScrews (E4 snap-fit): edge clamps and no screws at all
+  if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) notes.push('only one usable mounting hole: one screw cannot locate the board, so it is held by edge clamps');
   let bolts = [], clamps = [], margin = 0;
   const fastener = FASTENERS[enc.fastener] ? enc.fastener : 'M2';
   if (mode === 'holes') bolts = usable;
@@ -163,6 +163,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
       clamps.push({ name: nm, fx, fz, over: inner });
     }
     // screws in the end margins hold the halves: one margin of 2 boss radii + 1 mm in front of the parts and one behind them
+    if (!cs.noScrews) {
     const d = NOMINAL[fastener], bossR = Number.isFinite(cs.bossR) ? cs.bossR : r2(1.2 * d), plinthR = r2(FASTENERS[fastener].headR + CLAM.plinthWall);
     margin = r2(2 * bossR + 1);
     const boxes = (pcb.components || []).map((c) => [componentBox(c), ccOf(pcb, enc, c)]);
@@ -182,6 +183,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
       else if (pick.length < cand.length) notes.push(`${end} margin: ${cand.length - pick.length} screw position${cand.length - pick.length > 1 ? 's' : ''} left out, a connector opening is there`);
       pick.forEach((z, i) => bolts.push({ kind: 'case', name: `${end} ${i + 1}`, x: r2(x), z: r2(z), fastener }));
     }
+    }
   }
   bolts = bolts.map((b) => boltLevels(b, st, cs, yp, bb));
   // what the station table has to give for these screws: room for the counterbore under the board, and pilot depth over the tip
@@ -192,10 +194,10 @@ export function clamshellPlan(pcb, enc, st, ref) {
 }
 
 /** Section values of one station, shrunk by d (the closed inset, without the sleeve's move of the end stations). */
-const shrink = (s, d) => ({ x: s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4), zc: s.zc || 0 });
+export const shrink = (s, d) => ({ x: s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4), zc: s.zc || 0 });
 
 /** Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
-function clamCavities(k, pcb, enc, ref) {
+export function clamCavities(k, pcb, enc, ref) {
   const c = enc.clearance, yB = enc.yBottom, out = [];
   for (const comp of pcb.components || []) {
     const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), b = componentBox(comp);
@@ -217,20 +219,12 @@ function clamCavities(k, pcb, enc, ref) {
   return out;
 }
 
-export function generateClamshell(k, pcb, enc, ctx = {}) {
-  const warnings = [];
-  const warn = (m) => { warnings.push(m); ctx.warn && ctx.warn(m); };
-  const T0 = Date.now(), timings = {};
-  const lap = (n) => { timings[n] = Date.now() - T0; };
-  const stage = (name, fn) => { try { const r = fn(); lap(name); return r; } catch (e) { throw new Error(`clamshell ${name}: ${e && e.message ? e.message : 'geometry operation failed'}`); } };
-  if (!(enc.wall >= CLAM.minWall - 1e-9)) throw new Error(`clamshell: the wall is ${enc.wall} mm; the lip and groove need at least ${CLAM.minWall} mm (set wall to ${CLAM.minWall} or more)`);
-  const ref = frameOf(pcb, enc), style = enc.style || 'monolith', w = enc.wall;
-  const st = stationsFor(enc, ref, style);
-  const plan = clamshellPlan(pcb, enc, st, ref);
-  for (const n of plan.notes) warn(n);
-  if (plan.need.dyTop > 0.01) warn(`the top is ${plan.need.dyTop} mm too low for the screws to reach two diameters into the lid; run design_enclosure with architecture clamshell to size it`);
-  if (plan.need.dyBottom > 0.01) warn(`the floor is ${plan.need.dyBottom} mm too high for the screw heads; run design_enclosure with architecture clamshell to size it`);
-  const { yp, lip } = plan;
+/**
+ * The closed body the two-part architectures are cut from (E3, shared by E4): the outer loft, minus the inner void and every cavity (parts,
+ * openings), with any keep regions and the cell texture. The halves are taken from it. The operations run in the clamshell's own order.
+ */
+export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {} }) {
+  const style = enc.style || 'monolith', w = enc.wall;
   const outer = stage('outer body', () => k.loftStations(st));
   const ob = k.bounds(outer), X0 = ob.min[0] - 5, X1 = ob.max[0] + 5, Y0 = ob.min[1] - 5, Y1 = ob.max[1] + 5, Z0 = ob.min[2] - 5, Z1 = ob.max[2] + 5;
   const xa = st[0].x, xb = st[st.length - 1].x;
@@ -264,6 +258,26 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
       whole = stage('texture', () => whole.cut(rec));
     }
   }
+  return { outer, ob, X0, X1, Y0, Y1, Z0, Z1, xa, xb, closed, voidS, cavity, whole };
+}
+
+export function generateClamshell(k, pcb, enc, ctx = {}) {
+  const warnings = [];
+  const warn = (m) => { warnings.push(m); ctx.warn && ctx.warn(m); };
+  const T0 = Date.now(), timings = {};
+  const lap = (n) => { timings[n] = Date.now() - T0; };
+  const stage = (name, fn) => { try { const r = fn(); lap(name); return r; } catch (e) { throw new Error(`clamshell ${name}: ${e && e.message ? e.message : 'geometry operation failed'}`); } };
+  if (!(enc.wall >= CLAM.minWall - 1e-9)) throw new Error(`clamshell: the wall is ${enc.wall} mm; the lip and groove need at least ${CLAM.minWall} mm (set wall to ${CLAM.minWall} or more)`);
+  const ref = frameOf(pcb, enc), style = enc.style || 'monolith', w = enc.wall;
+  const st = stationsFor(enc, ref, style);
+  const plan = clamshellPlan(pcb, enc, st, ref);
+  for (const n of plan.notes) warn(n);
+  if (plan.need.dyTop > 0.01) warn(`the top is ${plan.need.dyTop} mm too low for the screws to reach two diameters into the lid; run design_enclosure with architecture clamshell to size it`);
+  if (plan.need.dyBottom > 0.01) warn(`the floor is ${plan.need.dyBottom} mm too high for the screw heads; run design_enclosure with architecture clamshell to size it`);
+  const { yp, lip } = plan;
+  const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx }); // the closed body, with every cavity and the texture cut
+  const { outer, ob, X0, X1, Y0, Y1, Z0, Z1, closed, voidS, cavity } = body;
+  const whole = body.whole;
   // supports: screw columns and corner clamps, clipped to the outer body; the cavities (parts, openings) are taken out of them
   const baseSup = [], lidSup = [], lidKeep = []; // lidKeep: the lid's supports grown by the lip gap, taken out of the lip
   for (const b of plan.bolts) {
@@ -301,5 +315,5 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   }
   if (baseTools.length) base = stage('screw holes', () => k.cutMany(base, baseTools));
   if (lidTools.length) lid = stage('screw pilots', () => k.cutMany(lid, lidTools));
-  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'clamshell' };
+  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
 }

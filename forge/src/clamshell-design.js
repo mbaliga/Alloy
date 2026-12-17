@@ -11,7 +11,7 @@ import { effAsset, live } from './part-ops.js';
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 import { clamshellPlan, CLAM, fastenerForHole } from '../templates/pcb-enclosure/clamshell.js';
 
-export const ARCHITECTURES = ['sleeve', 'clamshell'];
+export const ARCHITECTURES = ['sleeve', 'clamshell', 'snap', 'slide']; // E4 adds snap (snap-fit halves) and slide (sliding lid)
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /** The board's mounting holes in the enclosure frame: { holes: [{ x, z, d, name }], skipped: [reason] }. */
@@ -38,8 +38,8 @@ export function mountingHoles(project, assetId) {
 }
 
 /** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
-const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
-const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
+export const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
+export const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
 
 /**
  * Size the case for the clamshell: write spec.clamshell, lengthen the ends for the case screws when the board has no mounting holes, and
