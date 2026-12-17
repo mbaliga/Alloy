@@ -1,7 +1,7 @@
 // The first-visit board, the prompt that needs no model, the analysis defaults, and the model inventory. Headless.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { starterProject, starterAssembly, STARTER } from './src/starter.js';
+import { starterProject, starterAssembly, boardMesh, STARTER } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
 import { applyOps, emptyProject } from './src/model.js';
 import { bundled, ollamaCommand, sizeText, fits, fetchCatalogue } from './src/models-catalogue.js';
@@ -10,15 +10,32 @@ import { needsKey, noModel, callModel, PROVIDERS } from './src/ai.js';
 
 const design = (text) => { const P = starterProject('a1'); const lp = localPlan(text, P); return { P, lp, r: lp.ops.length ? applyOps(P, lp.ops, { actor: 'user' }) : null }; };
 
-test('the starter is the Pi Zero 2 W built in code: 6 solids, 65 x 30 mm board, board and parts tagged, nothing to download', () => {
+test('the starter is a fully detailed Pi Zero-size board built in code: rounded board with four holes and every real part, tagged, nothing to download', () => {
   const { asset, preview } = starterAssembly();
-  assert.equal(asset.parts.length, 6); assert.equal(preview.parts.length, 6); assert.equal(asset.stepB64, '');
-  const b = asset.parts[0]; assert.deepEqual([b.bbox.max[0] - b.bbox.min[0], b.bbox.max[1] - b.bbox.min[1]], [65, 30]);
+  const names = asset.parts.map((p) => p.name);
+  assert.deepEqual(names, ['BOARD', 'RP3A0 SoC (assumed size and place)', 'MINI_HDMI', 'USB_DATA', 'USB_POWER', 'MICRO_SD_SOCKET', 'CAMERA_CONNECTOR', 'GPIO_HEADER (assumed height)', 'RUN_PADS', 'TV_PADS']);
+  assert.equal(preview.parts.length, names.length); assert.equal(asset.stepB64, '');
+  const b = asset.parts[0]; assert.deepEqual([b.bbox.max[0] - b.bbox.min[0], b.bbox.max[1] - b.bbox.min[1], b.bbox.max[2] - b.bbox.min[2]].map((v) => Math.round(v * 100) / 100), [65, 30, 1.6]);
+  // the board is the real outline: corners rounded (r 3) and four 2.75 mm holes through it, so its volume is the plate less both
+  const plate = 65 * 30 * 1.6, corners = (4 - Math.PI) * 9 * 1.6, holes = 4 * Math.PI * 1.375 ** 2 * 1.6;
+  assert.ok(Math.abs(b.vol - (plate - corners - holes)) < 3, `board volume ${b.vol}`);
+  // a closed mesh: every edge is used once each way
+  const m = boardMesh(), ix = m.index.array, E = new Map();
+  for (let t = 0; t < ix.length; t += 3) for (let q = 0; q < 3; q++) { const k = ix[t + q] + ',' + ix[t + (q + 1) % 3]; E.set(k, (E.get(k) || 0) + 1); }
+  assert.ok([...E].every(([k, v]) => v === 1 && E.get(k.split(',').reverse().join(',')) === 1), 'the board mesh is closed and consistently oriented');
+  // the mounting holes are on the asset, at the drawing's positions (58 x 23 mm apart)
+  assert.deepEqual(asset.holes.map((h) => [...h.center.slice(0, 2), h.diameter]), [[-29, -11.5, 2.75], [29, -11.5, 2.75], [-29, 11.5, 2.75], [29, 11.5, 2.75]]);
+  // the connectors at the drawing's centres from the left end (12.4, 41.4, 54 mm), on the long edge
+  const centre = (n) => { const p = asset.parts.find((x) => x.name === n); return Math.round(((p.bbox.min[0] + p.bbox.max[0]) / 2 + 32.5) * 10) / 10; };
+  assert.deepEqual(['MINI_HDMI', 'USB_DATA', 'USB_POWER'].map(centre), [12.4, 41.4, 54]);
   assert.ok(asset.parts.every((p) => p.vol > 0), 'every solid has a volume');
   const P = starterProject('a1'), a = P.assets.a1;
-  assert.equal(a.parts.filter((p) => p.tag === 'board').length, 1); assert.ok(a.parts.filter((p) => p.tag === 'component').length >= 4);
+  assert.equal(a.parts.filter((p) => p.tag === 'board').length, 1); assert.equal(a.parts.filter((p) => p.tag === 'component').length, names.length - 1, 'every part is a part to wrap');
   assert.equal(P.features.length, 0, 'no enclosure yet: that is what the first prompt is for');
   assert.ok(STARTER.note.includes('assumed'));
+  // designed, every port a person reaches gets an opening: the mini HDMI, both micro USB, the microSD and the camera connector
+  const D = applyOps(P, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' }).project;
+  assert.deepEqual(D.pcb.cutouts.filter((c) => /^port: /.test(c.name)).map((c) => c.name.slice(6)).sort(), ['CAMERA_CONNECTOR', 'MICRO_SD_SOCKET', 'MINI_HDMI', 'USB_DATA', 'USB_POWER']);
 });
 
 test('one prompt, no model: "compact, honeycomb pattern" becomes a design_enclosure op with the words it understood', () => {
@@ -91,14 +108,14 @@ test('the device model: absent on the web; in a shell it goes through the Device
 
 test('the enclosure has openings for the connectors: one through the wall per part at the board edge, a little larger than the part, none for parts inside', () => {
   const P = starterProject('a1'); const r = applyOps(P, [{ op: 'design_enclosure', asset: 'a1' }], { actor: 'user' });
-  const cuts = r.project.pcb.cutouts; assert.deepEqual(cuts.map((c) => c.name).sort(), ['port: MINI_HDMI', 'port: USB_DATA', 'port: USB_POWER']);
+  const cuts = r.project.pcb.cutouts; assert.deepEqual(cuts.map((c) => c.name).sort(), ['port: CAMERA_CONNECTOR', 'port: MICRO_SD_SOCKET', 'port: MINI_HDMI', 'port: USB_DATA', 'port: USB_POWER']);
   const board = r.project.pcb.components.find((c) => c.role === 'board').box, hdmi = r.project.pcb.components.find((c) => c.name === 'MINI_HDMI').box, cut = cuts.find((c) => c.name === 'port: MINI_HDMI').box;
   assert.ok(cut[0] < hdmi[0] && cut[1] > hdmi[1] && cut[2] < hdmi[2] && cut[3] > hdmi[3], 'larger than the part');
   assert.ok(cut[5] > board[5] + 0.3 + 1.6, 'runs out past the wall (board edge + clearance + wall)'); assert.ok(cut[4] < hdmi[5], 'starts inside the part\'s end');
-  assert.ok(!cuts.some((c) => /GPIO|SoC|BOARD/.test(c.name)), 'the header footprint, the chip and the board get no opening');
-  assert.match(r.log.join(' '), /ports: 3 openings/);
+  assert.ok(!cuts.some((c) => /GPIO|SoC|BOARD|PADS/.test(c.name)), 'the header, the chip, the test pads and the board get no opening');
+  assert.match(r.log.join(' '), /ports: 5 openings/);
   // designing again replaces the openings instead of stacking them
-  const again = applyOps(r.project, [{ op: 'design_enclosure', asset: 'a1', style: 'cell' }], { actor: 'user' }).project; assert.equal(again.pcb.cutouts.length, 3);
+  const again = applyOps(r.project, [{ op: 'design_enclosure', asset: 'a1', style: 'cell' }], { actor: 'user' }).project; assert.equal(again.pcb.cutouts.length, 5);
 });
 
 test('wall and clearance: the person\'s clearance is kept (the cap is sized from wall + clearance, not the clearance raised), a wall under 1.2 mm is raised to the printable floor, and the enclosure\'s own values are kept on the next design', () => {

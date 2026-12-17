@@ -28,7 +28,7 @@ test('a spot next to an opening resolves "make this opening bigger" to that open
 });
 
 test('the other openings are found from their own spots; the opening nearest wins, not the first one', () => {
-  const P = mk(), os = openingsOf(P); assert.equal(os.length, 3);
+  const P = mk(), os = openingsOf(P); assert.equal(os.length, 5);
   for (const o of os) { const n = nearestOpening(P, outsideOf(o), o.dir); assert.equal(n.name, o.name); assert.ok(n.dist <= 1.5); }
   assert.equal(nearestOpening(P, [1000, 1000, 1000], '+z'), null, 'far away: none');
 });
@@ -50,7 +50,7 @@ test('a spot far from every opening says so, and changes nothing', () => {
 test('the whole Shell as focus never runs a global design_enclosure from "make this opening bigger"', () => {
   const P = mk(), r = planFocus('make this opening bigger', { kind: 'body', name: 'Shell' }, P, ctxOf());
   assert.equal(r.handled, true); assert.ok(!r.ops.some((o) => o.op === 'design_enclosure'));
-  assert.equal(r.ops.length, 0); assert.match(r.say, /3 openings/); assert.match(r.say, /whole case was not touched/);
+  assert.equal(r.ops.length, 0); assert.match(r.say, /5 openings/); assert.match(r.say, /whole case was not touched/);
   const g = planFocus('make this bigger', { kind: 'body', name: 'Shell' }, P, ctxOf()); assert.ok(g.handled && !g.ops.length); assert.ok(!g.ops.some((o) => o.op === 'design_enclosure'));
   const w = planFocus('make the enclosure looser', { kind: 'body', name: 'Shell' }, P, ctxOf()); assert.ok(w.handled === false || w.ops.some((o) => o.op === 'design_enclosure'), 'an explicit whole-case request still works');
 });
@@ -89,7 +89,7 @@ test('a click on an opening is the connector: focusFromHit takes hit.opening, an
   const P = mk(), S = { project: P }, f = focusFromHit(S, { point: [0, 0, 0], normal: null, body: null, opening: 'USB_DATA' });
   assert.equal(f.kind, 'part'); assert.equal(f.label, 'USB data connector'); assert.equal(componentFor(P, f).name, 'USB_DATA');
   assert.equal(partFocusOfComp(P, componentFor(P, f)).i, f.i);
-  const pb = openingPickBoxes(P), os = openingsOf(P); assert.equal(pb.length, 3);
+  const pb = openingPickBoxes(P), os = openingsOf(P); assert.equal(pb.length, 5);
   for (const b of pb) { const o = os.find((x) => x.name === b.name), a = 'xyz'.indexOf(o.dir[1]); assert.ok(b.box[a * 2 + 1] - b.box[a * 2] < o.box[a * 2 + 1] - o.box[a * 2] + 1e-6 && b.box.every(Number.isFinite)); }
   assert.equal(distToBox([0, 0, 0], [-1, 1, -1, 1, -1, 1]), 0);
 });

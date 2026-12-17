@@ -146,7 +146,7 @@ await page.evaluate(() => window.__af.S.focus && 0);
 await page.click('#pf-clear');
 if (!(await page.isVisible('#pf-pick'))) await page.click('#spark'); // a reply with chips folds the panel
 await page.click('#pf-pick');
-const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return [-4.6, 8, b.bbox.max[2]]; }); // the face the Top view looks at (+z), clear of the three openings
+const top = await page.evaluate(() => { const b = window.__af.S.result.bodies.find((x) => x.name === 'Shell'); return [-4.6, 8, b.bbox.max[2]]; }); // the face the Top view looks at (+z), clear of the openings (all on the sides and ends)
 const at = await page.evaluate((p) => window.__af.view.toScreen(p), top);
 const hit = await page.evaluate((a) => window.__af.view.pickAt(a[0], a[1]), at);
 assert.ok(hit && hit.body === 'Shell' && hit.normal[2] > 0.9, 'the view hits the top of the shell: ' + JSON.stringify(hit));
@@ -234,7 +234,7 @@ assert.ok((await proj()).pcb.portOverrides.MINI_HDMI.pad > (padBefore ?? 0.3), '
 // the whole Shell as the focus: never a global redesign
 const wallNow = (await proj()).wall, undo0 = await page.evaluate(() => window.__af.S.undo.length);
 await page.evaluate(() => { window.__af.S.focus = { kind: 'body', name: 'Shell' }; window.__af.askFocus && 0; });
-await send('make this opening bigger'); await waitReply(/3 openings/);
+await send('make this opening bigger'); await waitReply(/5 openings/);
 assert.equal((await proj()).wall, wallNow, 'the walls are untouched'); assert.equal(await page.evaluate(() => window.__af.S.undo.length), undo0, 'nothing was applied');
 assert.match(await reply(), /whole case was not touched/);
 

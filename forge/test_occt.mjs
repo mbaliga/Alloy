@@ -253,11 +253,11 @@ test('pi zero 2 w sample builds valid solids and passes the scorecard', async ()
 // ---------------------------------------------------------------- the starter board: every style passes the exact scorecard
 import { starterProject } from './src/starter.js';
 for (const style of ['monolith', 'bullet', 'cell']) for (const [wall, clearance] of [[1.6, 0.3], [1.2, 0.2], [3, 1]]) {
-  test(`starter board, ${style}, wall ${wall} clearance ${clearance}: passes the exact scorecard (no interference, wall around every part), with three port openings`, async () => {
+  test(`starter board, ${style}, wall ${wall} clearance ${clearance}: passes the exact scorecard (no interference, wall around every part), with five port openings (mini HDMI, both micro USB, microSD, camera)`, async () => {
     const r = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', style, wall, clearance }], { actor: 'user' });
     const b = await client.build(r.project), sc = await b.check({});
     assert.equal(sc.passed, true, (sc.checks || []).filter((c) => !c.pass).map((c) => c.label + ': ' + c.detail).join(' | '));
-    assert.equal(r.project.pcb.cutouts.length, 3);
+    assert.equal(r.project.pcb.cutouts.length, 5);
   });
 }
 test('starter board: the tapered nose is in front of the parts, so the body is as wide as the straight one where the board is', async () => {

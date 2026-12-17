@@ -47,12 +47,12 @@ test('a port closed on request (set_port remove) is reported as closed on reques
   const r = design(starterProject('a1'), { compact: 1 }), name = 'MINI_HDMI';
   const r2 = applyOps(r.project, [{ op: 'set_port', part: name, remove: true }], { actor: 'user' });
   const sc = await (await client.build(r2.project)).check({});
-  assert.equal(row(sc).pass, true); assert.match(row(sc).detail, /closed on request: MINI_HDMI/); assert.match(row(sc).detail, /2 of 3 open/);
+  assert.equal(row(sc).pass, true); assert.match(row(sc).detail, /closed on request: MINI_HDMI/); assert.match(row(sc).detail, /4 of 5 open/);
 });
 
-test('the starter keeps its three side openings and the row reads 3 of 3 open', async () => {
+test('the starter keeps its five openings (three on the long side, the microSD and the camera connector at the ends) and the row reads 5 of 5 open', async () => {
   const r = design(starterProject('a1'), { compact: 2 }), sc = await (await client.build(r.project)).check({});
-  assert.equal(sc.passed, true); assert.match(row(sc).detail, /^3 of 3 open/);
+  assert.equal(sc.passed, true); assert.match(row(sc).detail, /^5 of 5 open/);
 });
 
 test('planner: "ports open" is satisfied by default and the reply names the openings; "smallest rugged" says rugged was ignored; walls under 1.2 mm say they were raised', () => {
