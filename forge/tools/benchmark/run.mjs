@@ -1,7 +1,7 @@
 // The benchmark runner. For each board it asks a reader to design the enclosure, builds it on the B-rep kernel, runs the exact checks and
 // reports pass rate, rounds and spend.
 //
-//   node tools/benchmark/run.mjs [--private <dir>] [--only S01,S02] [--compact 0|1|2] [--architecture sleeve|clamshell] [--json] [--no-real]
+//   node tools/benchmark/run.mjs [--private <dir>] [--only S01,S02] [--compact 0|1|2] [--architecture sleeve|clamshell|snap|slide] [--json] [--no-real]
 //   npm run benchmark
 //
 // Readers: "rules" is the deterministic reader (the design_enclosure op: no model, no network, $0). "model" runs the design loop with a real
@@ -44,6 +44,10 @@ export async function makeKernel() {
 
 /** The clamshell's own rows (E3): a clamshell run must show them, so a run that silently built a sleeve cannot pass. */
 export const CLAMSHELL_REQUIRED = ['boss wall around every screw pilot', 'screw engagement', 'lip clearance between the halves', 'board held in the clamshell'];
+/** The snap-fit's and the sliding lid's own rows (E4), for the same reason. */
+export const SNAP_REQUIRED = ['snap hooks engage the lid', 'snap strain at assembly (estimate)', 'lip clearance between the halves', 'board held between the halves', 'two halves, one solid each'];
+export const SLIDE_REQUIRED = ['slide rails hold the lid with clearance', 'lid slides out and stops', 'board held in the slide box', 'two halves, one solid each'];
+const ARCH_REQUIRED = { clamshell: CLAMSHELL_REQUIRED, snap: SNAP_REQUIRED, slide: SLIDE_REQUIRED };
 
 /** The rules reader: one design_enclosure op, one build, one check. `architecture` 'clamshell' asks for the two-part case (E3). */
 export async function runRules(board, { client, compact = 0, architecture = null }) {
@@ -53,8 +57,10 @@ export async function runRules(board, { client, compact = 0, architecture = null
     const P = r.project, clamps = architecture === 'clamshell' && r.log.some((l) => /edge clamps/.test(l));
     const b = await client.build(P);
     try {
-      const exp = architecture === 'clamshell' ? { ...board, expect: { ...board.expect, requiredChecks: [...(board.expect.requiredChecks || []), ...CLAMSHELL_REQUIRED] } } : board;
+      const req = Object.hasOwn(ARCH_REQUIRED, architecture || '') ? ARCH_REQUIRED[architecture] : null;
+      const exp = req ? { ...board, expect: { ...board.expect, requiredChecks: [...(board.expect.requiredChecks || []), ...req] } } : board;
       const why = judge(exp, await b.check({}));
+      if (architecture === 'snap' || architecture === 'slide') return { reader: 'rules', architecture, holding: architecture === 'snap' ? 'snaps, edge clamps' : 'sliding lid, corner pads', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
       if (architecture === 'clamshell') return { reader: 'rules', architecture, holding: clamps ? 'edge clamps' : 'mounting holes', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
       return { reader: 'rules', pass: why.length === 0, why: board.priv ? redact(why, why.length) : why, rounds: 1, tokens: 0, estimated: false, cost: 0, ms: ms() };
     } finally { b.dispose(); }
@@ -106,7 +112,7 @@ export function formatTable(rows, { skippedModel = '' } = {}) {
     const mine = rows.filter((r) => r.reader === reader);
     if (!mine.length) continue;
     lines.push('', `READER: ${reader === 'rules' ? 'rules (no model, $0)' : 'real model (design loop)'}`, `${pad('id', 4)} ${pad('board', 56)} ${pad('result', 6)} ${pad('rounds', 6)} ${pad('tokens', 9)} ${pad('spend', 9)} ${pad('ms', 6)} reason`);
-    for (const r of mine) lines.push(`${pad(oneLine(r.id, 4), 4)} ${pad(oneLine(r.name, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad((r.estimated ? '~' : '') + r.tokens, 9)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${r.holding ? `[clamshell, ${r.holding}] ` : ''}${oneLine(r.why.join(' | '), 160)}`.trimEnd());
+    for (const r of mine) lines.push(`${pad(oneLine(r.id, 4), 4)} ${pad(oneLine(r.name, 56), 56)} ${pad(r.pass ? 'PASS' : 'FAIL', 6)} ${pad(r.rounds, 6)} ${pad((r.estimated ? '~' : '') + r.tokens, 9)} ${pad(r.cost == null ? 'n/a' : '$' + r.cost.toFixed(4), 9)} ${pad(r.ms, 6)} ${r.holding ? `[${r.architecture || 'clamshell'}, ${r.holding}] ` : ''}${oneLine(r.why.join(' | '), 160)}`.trimEnd());
     const s = summarise(rows, reader);
     lines.push(`${reader}: ${s.passed}/${s.boards} pass (${s.rate}%), ${s.rounds} rounds on average, ${s.estimated ? '~' : ''}${s.tokens} tokens${s.estimated ? ' (~ = estimated from text length: the provider reported no usage)' : ''}, spend ${s.cost == null ? 'n/a (set ALLOY_BENCH_PRICE_IN and ALLOY_BENCH_PRICE_OUT to price it)' : '$' + s.cost.toFixed(4)}`);
   }
@@ -128,7 +134,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   const compact = Number(arg('--compact') || 0);
   if (![0, 1, 2].includes(compact)) throw new Error('--compact is 0, 1 or 2');
   const architecture = arg('--architecture');
-  if (architecture != null && !['sleeve', 'clamshell'].includes(architecture)) throw new Error('--architecture is sleeve or clamshell');
+  if (architecture != null && !['sleeve', 'clamshell', 'snap', 'slide'].includes(architecture)) throw new Error('--architecture is sleeve, clamshell, snap or slide');
   const client = deps.client || (await makeKernel()).client;
   const rows = [];
   for (const b of boards) rows.push({ id: b.id, name: b.name, ...(await runRules(b, { client, compact, architecture })) });

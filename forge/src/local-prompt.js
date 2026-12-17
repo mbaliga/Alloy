@@ -14,6 +14,20 @@ const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : nu
 
 const CLAMSHELL_WORDS = /\b(?:clam\s*shell|two[- ]part|two[- ]piece|2[- ]part|split (?:case|enclosure|housing|box|shell)|(?:top and bottom|upper and lower|two) halves|screwed together|bolted together)\b/;
 const SLEEVE_WORDS = /\b(?:sleeve|one[- ]piece|single[- ]piece|slide[- ]in)\b/;
+// E4: the snap-fit (two halves that clip together, no tools) and the sliding lid. Read before the clamshell words: "a two-part snap-fit case" is a snap-fit
+const SNAP_WORDS = /\b(?:snap[- ]?fit(?:ted|s)?|snaps|snap(?:s|ped)? (?:together|shut|closed|on)|snap[- ]on|clips? together|clip[- ]on|clip[- ]together|tool[- ]?free|tool[- ]?less|without (?:any )?tools)\b/;
+const SLIDE_WORDS = /\b(?:slid(?:e|ing)[- ](?:lid|top|cover)|lid that slides|slide[- ]top|pencil[- ]box)\b/;
+
+/** E4: the lines of the design log the reply repeats for a snap-fit or a sliding lid (read from the design itself, as the clamshell's note). */
+function archNote(project, asm, o) {
+  try {
+    const { asset, op, ...opts } = o;
+    const log = designEnclosure(project, asm, opts).log;
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+    const pick = o.architecture === 'snap' ? log.filter((l) => /^snaps:/.test(l)) : log.filter((l) => /^slide lid: (?:the front wall|prints without support)/.test(l));
+    return pick.map((l) => cap(l.replace(/^(?:snaps|slide lid):\s*/, '')) + '.').join(' ');
+  } catch (e) { return ''; }
+}
 
 /** What the clamshell holds the board with, read from the design itself (so the reply says edge clamps exactly when the build has them). */
 function clamshellNote(project, asm, o) {
@@ -46,7 +60,7 @@ export function localPlan(text, project) {
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
   const rc = readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
-  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture)\b/) || has(t, CLAMSHELL_WORDS); // "two halves, screwed together" asks for a design too
+  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture)\b/) || has(t, CLAMSHELL_WORDS) || has(t, SNAP_WORDS) || has(t, SLIDE_WORDS); // "two halves, screwed together" (or "clips together", "sliding lid") asks for a design too
   const wantsDesign = rc.words || baseWords || lever || hasNeg;
   const negOnly = !rc.words && !baseWords && !lever;
   const wantsRun = has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/);
@@ -56,7 +70,9 @@ export function localPlan(text, project) {
     else if (has(t, /\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cell|voronoi|organic|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }
     else if (has(t, /\b(plain|simple|clean|smooth|straight|monolith)\b/)) { o.style = 'monolith'; said.push('plain body'); }
     // E3: how the case comes apart. "two-part case with screws" is a clamshell; "one-piece" or "sleeve" goes back to the default
-    if (has(t, CLAMSHELL_WORDS)) { o.architecture = 'clamshell'; said.push('two-part clamshell, screwed together'); }
+    if (has(t, SNAP_WORDS)) { o.architecture = 'snap'; said.push('snap-fit halves, tool-free'); }
+    else if (has(t, SLIDE_WORDS)) { o.architecture = 'slide'; said.push('open box with a sliding lid'); }
+    else if (has(t, CLAMSHELL_WORDS)) { o.architecture = 'clamshell'; said.push('two-part clamshell, screwed together'); }
     else if (has(t, SLEEVE_WORDS)) { o.architecture = 'sleeve'; said.push('one-piece sleeve'); }
     const pre = [];
     if (thinWalls && wall == null) { wall = 1.2; if (cs && cs.wall <= 1.2 + 1e-9) notes.push('Walls are already 1.2 mm, the thinnest that prints.'); }
@@ -70,6 +86,13 @@ export function localPlan(text, project) {
       }
     }
     if (o.architecture === 'clamshell') { if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
+    else if (o.architecture === 'snap') {
+      if (o.compact >= 1) notes.push('A snap-fit is built at the normal size: its lip and snap hooks need 1.6 mm walls.');
+      if (has(t, /\b(?:screwed|bolted)\b|\b(?:with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b/)) notes.push('I ignored the screws: a snap-fit has none, its halves clip together.');
+    } else if (o.architecture === 'slide') {
+      if (o.compact >= 1) notes.push('A sliding lid is built at the normal size: its rails need 2 mm walls.');
+      if (has(t, /\b(?:with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b/)) notes.push('I ignored the screws: a sliding lid has none.');
+    }
     else if (has(t, /\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
     else if (has(t, /\b(with|and|using)\s+(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bscrew (?:holes|bosses)\b/)) { o.screws = true; said.push('with screws'); }
     if (has(t, /\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
@@ -89,7 +112,7 @@ export function localPlan(text, project) {
     if (o.style === 'bullet' && o.compact >= 1) said.push('the snout adds length to a compact body');
     // explicit negations: honoured when they map to an op (a part to delete, vents, the pattern, screws), otherwise said as ignored with the reason
     for (const m of t.matchAll(/\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?([a-z0-9][a-z0-9 _\-]*?)(?=\s*(?:[,.;:]|\band\b|\bwith\b|\bbut\b|$))/g)) {
-      const w = m[1].trim(); if (/^screws?$/.test(w)) continue;
+      const w = m[1].trim(); if (/^screws?$/.test(w)) continue; if (o.architecture === 'snap' && /^tools?$/.test(w)) continue; // "without tools" is the snap-fit's word
       if (/^(?:vents?|vent slots?|ventilation|slots|air holes?)$/.test(w)) { o.vents = false; said.push('no vents'); continue; }
       if (/^(?:patterns?|textures?|honeycomb|cells?)$/.test(w)) { o.style = 'monolith'; said.push('plain body, no pattern'); continue; }
       if (/^(?:ports?|connectors?|openings?|cutouts?)$/.test(w)) { notes.push(`I ignored "${m[0].trim()}": every edge connector gets an opening. To close one, point at it, or delete the part.`); continue; }
@@ -103,6 +126,7 @@ export function localPlan(text, project) {
     if (negOnly && !pre.length && Object.keys(o).length === 2) { floorMsg = notes.join(' ') || floorMsg; notes.length = 0; } // only a negation that maps to nothing: no redesign, just the reason
     if (o.clearance != null && o.clearance < 0.2) notes.push(`${o.clearance} mm of clearance leaves no room for print tolerance, so the parts may not slide in; the exact check still has to pass, and Undo brings the other back.`);
     if (o.architecture === 'clamshell') notes.push(clamshellNote(project, asm, o));
+    else if (o.architecture === 'snap' || o.architecture === 'slide') { const n = archNote(project, asm, o); if (n) notes.push(n); }
     if (pre.length) ops.push(...pre);
     if (pre.length || !(floorMsg && Object.keys(o).length === 2) && !(negOnly && Object.keys(o).length === 2)) ops.push(o); // "even smaller" at the floor changes nothing and says why
   }

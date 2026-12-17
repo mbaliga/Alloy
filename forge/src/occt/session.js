@@ -13,6 +13,9 @@ import { makeModify } from './modify.js'; // F8 modelling tools
 import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
 import { generateEnclosure } from '../../templates/pcb-enclosure/generate.js';
 import { generateClamshell } from '../../templates/pcb-enclosure/clamshell.js'; // E3: the two-part case
+import { generateSnap } from '../../templates/pcb-enclosure/snapfit.js'; // E4: snap-fit halves
+import { generateSlide } from '../../templates/pcb-enclosure/slide.js'; // E4: sliding lid
+import { snapStrainOf } from '../analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { orientOf, isIdentity, axisAngle } from '../assembly.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
@@ -30,6 +33,9 @@ export function orientShape(shape, asset) {
   const { angle, axis } = axisAngle(m);
   return shape.clone().rotate(angle, [0, 0, 0], axis);
 }
+
+/** The two-part architectures and their generators (E3, E4); anything else is the sleeve. */
+const TWO_PART = Object.assign(Object.create(null), { clamshell: generateClamshell, snap: generateSnap, slide: generateSlide }); // no prototype: a stray name is the sleeve
 
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
@@ -145,7 +151,8 @@ export function createSession(k, { log = () => {} } = {}) {
     const sp = f.spec || {};
     return {
       style: f.style, wall: num(f.wall), clearance: num(f.clearance),
-      architecture: f.architecture === 'clamshell' ? 'clamshell' : 'sleeve', clamshell: sp.clamshell, // E3: sleeve (the default) or clamshell
+      architecture: TWO_PART[f.architecture] ? f.architecture : 'sleeve', clamshell: sp.clamshell, // E3: sleeve (the default) or clamshell; E4: snap, slide
+      ...(f.architecture === 'snap' ? { snap: sp.snap, snapStrain: snapStrainOf(project, f.body || 'Shell') } : {}), ...(f.architecture === 'slide' ? { slide: sp.slide } : {}), // E4: the snaps are checked against the base body's material as it is now
       yBottom: sp.yBottom ?? 0, xFront: sp.xFront ?? null, xRear: sp.xRear ?? null,
       stations: sp.stations, print: sp.print, bedName: sp.bedName, referencePlasticMm3: sp.referencePlasticMm3,
       bed: project.settings?.printVolume || [180, 180, 180], fastener: f.fastener,
@@ -226,9 +233,9 @@ export function createSession(k, { log = () => {} } = {}) {
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
           for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
-          const gen = (enc.architecture === 'clamshell' ? generateClamshell : generateEnclosure)(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
+          const gen = (TWO_PART[enc.architecture] || generateEnclosure)(k, pcb, enc, { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
-          if (gen.cap && (f.capBody || enc.architecture === 'clamshell')) bodies.set(f.capBody || 'Cap', gen.cap); // the clamshell's lid is always a body
+          if (gen.cap && (f.capBody || TWO_PART[enc.architecture])) bodies.set(f.capBody || 'Cap', gen.cap); // the lid of a two-part case is always a body
           for (const c of pcb.components || []) if (gen.keepouts[c.name]) refs.push({ id: f.id + ':' + c.name, name: c.name, shape: gen.keepouts[c.name] });
           extra.enclosure = { feature: f, enc, gen, pcb };
           status[f.id].timings = gen.timings;
@@ -308,7 +315,7 @@ export function createSession(k, { log = () => {} } = {}) {
     let scorecard = null;
     if (enc && failing.length === 0) {
       // the clamshell is checked as it is printed: its halves after every later feature (vents and cuts can reach a screw boss)
-      const clam = enc.enc.architecture === 'clamshell', fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
+      const clam = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
       const gen = clam ? { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: rec.bodies.get(fc) || enc.gen.cap, emptied: [[fb, 'base'], [fc, 'lid']].filter(([n]) => !rec.bodies.get(n)).map(([, h]) => h) } : enc.gen; // a half a later feature emptied fails the clamshell rows
       scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0 });
       const t = scorecardToChecks(scorecard);
