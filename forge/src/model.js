@@ -529,7 +529,18 @@ export function applyOps(project, ops, opts = {}) {
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
       case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
-      case 'set_part_type': case 'add_button': case 'add_light_pipe': case 'add_text': { log.push(...meaningOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor })); break; } // E7: what a part is, and the features that follow (src/meaning-types.js)
+      case 'set_part_type': case 'add_button': case 'add_light_pipe': case 'add_text': {
+        log.push(...meaningOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor })); // E7: what a part is, and the features that follow (src/meaning-types.js)
+        // a cap or pipe over a part that has an opening (a device part that sticks out): the enclosure is fitted again with that part inside, so the
+        // wall closes over it for the cap or pipe to go through (src/assembly-design.js `covered`); same settings, same later features
+        const cp = (op.op === 'add_button' || op.op === 'add_light_pipe') && (P.pcb?.components || []).find((c) => c.name === op.part);
+        if (cp && (cp.opening || cp.stick) && cp.source && P.assets?.[cp.source]?.kind === 'assembly') {
+          const ef = P.features.find((f) => f.type === 'enclosure');
+          if (ef && featureLocked(P, ef)) log.push(`! ${cp.name} still has its opening: the enclosure is locked, so it was not fitted again`);
+          else { const d = designEnclosure(P, cp.source, {}); P = d.project; log.push(`~ ${cp.name} now stays inside under the ${op.op === 'add_button' ? 'button cap' : 'light pipe'}: the enclosure was fitted again with the same settings`); }
+        }
+        break;
+      }
       case 'apply_template': case 'remove_template': case 'apply_style': case 'remove_style': { log.push(...templateOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, typeDef })); break; } // E8: mounts and style packs from extensions (src/ext/templates.js)
       case 'ext_set': {
         if (actor === 'ai') throw new Error('ext_set is not available to the AI');

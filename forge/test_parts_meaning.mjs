@@ -169,6 +169,9 @@ test('by model (sleeve): USB-C tag, button over SW1, light pipe, label USB and a
   const reply = { ops: [{ op: 'set_part_type', part: 'J1', type: 'usb-c' }, { op: 'set_part_type', part: 'BT1', type: 'cr2032' }, { op: 'add_button', part: 'SW1' },
     { op: 'add_light_pipe', part: 'LED1' }, { op: 'add_text', text: 'USB', port: 'J1' }], explanation: '' };
   const P = ops(designed(), JSON.parse(JSON.stringify(reply)).ops, 'ai');
+  // CR-1 merge: LED1 sticks out by default; the light pipe over it refits the enclosure with LED1 inside, so the pipe has a top to go through
+  assert.ok(designed().pcb.cutouts.some((c) => c.name === 'port: LED1') && !P.pcb.cutouts.some((c) => c.name === 'port: LED1'));
+  assert.equal(P.features.filter((f) => f.type === 'light_pipe').length, 1, 'the pipe is kept when the enclosure is fitted again');
   const sc = await check(P);
   assert.equal(sc.passed, true, failing(sc).join('\n'));
   for (const re of [OPENING, PATH, TRAVEL, CAPTIVE, PIPE, PRINTS, FLAT, /^CR2032 coin cell BT1: holds the 20 x 3.2 mm cell/, /^Tactile switch 6 x 6 mm SW1: can be pressed/, /^LED 3 mm \(through-hole\) LED1: visible from outside/, /^the board slides in under the button caps/]) {
@@ -259,7 +262,10 @@ test('break (features): no flange fails "held captive", no clearance fails "free
 });
 
 test('break (switch, LED): a tagged switch with no cap and a tagged LED with no pipe under a closed top fail', async () => {
-  const sc = await check(ops(designed(), [{ op: 'set_part_type', part: 'SW1', type: 'tact-6x6' }, { op: 'set_part_type', part: 'LED1', type: 'led-3mm' }]));
+  // CR-1 merge: an LED sticks out by default (device roles), with a window over it; set to Inside, the top closes over it as on a plain board
+  const closed = ops(designed(), [{ op: 'set_part_role', part: 'LED1', role: 'inside' }, { op: 'design_enclosure', asset: 'a1' }]);
+  assert.ok(!closed.pcb.cutouts.some((c) => c.name === 'port: LED1'), 'the top is closed over LED1');
+  const sc = await check(ops(closed, [{ op: 'set_part_type', part: 'SW1', type: 'tact-6x6' }, { op: 'set_part_type', part: 'LED1', type: 'led-3mm' }]));
   assert.equal(rowOf(sc, /SW1: can be pressed/).pass, false); assert.match(rowOf(sc, /SW1: can be pressed/).detail, /add a button/);
   assert.equal(rowOf(sc, /LED1: visible from outside/).pass, false);
 });

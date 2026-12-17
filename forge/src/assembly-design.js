@@ -235,6 +235,10 @@ export function designEnclosure(project, assetId, opts = {}) {
   const r = pcbFromTags(P, id, { addFeature: false });
   P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
   if (!r.components) throw new Error('nothing is wrapped: every solid is the old case or left out');
+  // E7 with the device roles (CR-1 merge): a part under a button cap or a light pipe is reached through that feature, so it stays inside under a
+  // closed wall whatever its automatic role (an LED sticks out by default), and the cap or pipe has a wall to go through
+  const covered = new Set(P.features.filter((x) => (x.type === 'button_cap' || x.type === 'light_pipe') && x.part).map((x) => x.part));
+  for (const cp of P.pcb.components) if (covered.has(cp.name) && (cp.stick || !cp.noOpen)) { delete cp.stick; delete cp.openDir; delete cp.stickAuto; cp.noOpen = true; }
   // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
   // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
   const f0 = P.features.find((x) => x.type === 'enclosure');
