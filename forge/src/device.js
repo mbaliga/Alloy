@@ -184,9 +184,10 @@ const connectorLike = (c) => { const [x0, x1, y0, y1, z0, z1] = c.box; return (x
  *   - a part marked "sticks out" (comp.stick) gets one on the envelope face it is nearest to (an automatic role only when within `auto` mm of it);
  *   - a part marked "inside" (comp.noOpen) never does;
  *   - any other part that is not small and reaches within `edge` mm of a face, with a cross-section under SPAN of that face, gets one.
+ * `avoid` lists faces an automatic choice may not take (a side that was said is kept).
  * Pure over the pcb block; used by the design (cut-outs) and by the exact check (what must be open).
  */
-export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75 } = {}) {
+export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75, avoid = [] } = {}) {
   const env = envelopeBox(pcb), out = {};
   if (!env) return out;
   for (const c of pcb.components || []) {
@@ -195,6 +196,7 @@ export function openingDirs(pcb, { edge = 1.0, auto = 2.0, span = 0.75 } = {}) {
     let best = null;
     for (const d of FACES) {
       const g = gapTo(c.box, env, d), a = AXIS[d[1]];
+      if (avoid.includes(d) && !(c.stick && c.openDir)) continue; // a face the caller rules out for an automatic choice (a sliding lid)
       if (c.stick && c.openDir) { if (d === c.openDir) best = { d, g }; } // the side was said (set_part_role face): it opens there
       else if (c.stick) { if (g <= (c.stickAuto ? Math.max(auto, 0.4 * (env[2 * a + 1] - env[2 * a])) : 1e9) && (!best || g < best.g)) best = { d, g }; } // a named pin or switch reaches for the nearest face, up to 40 % of the way across
       else if (g <= edge && connectorLike(c) && cross(a) && (!best || g < best.g)) best = { d, g };

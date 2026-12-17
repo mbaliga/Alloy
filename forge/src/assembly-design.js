@@ -278,6 +278,17 @@ export function designEnclosure(project, assetId, opts = {}) {
   // is put at its tip (flush), never past it because of the part's own length (round 15 Q9: pogo pins sat 10 mm inside a body a switch had stretched).
   // The table is made, the tips measured against it, and the Sticks-out boxes clipped further or less until the tips are flush; a side an Inside part
   // holds out beyond the tips stays where that part needs it, and the reply says so (the channel is kept).
+  // A sliding lid is the top (+y) and slides out along x: a part through it would jam it (S04 on the slide benchmark: the jack went out the top
+  // and stood 55 mm³ in the lid's way). A part that chose the top by itself opens on its next nearest face; with none it stays inside, and the
+  // log says which. A side that was said (set_part_role face) is kept, and the slide check then says what is in the way.
+  if (arch === 'slide') {
+    const auto0 = openingDirs(P.pcb), alt = openingDirs(P.pcb, { avoid: ['+y'] });
+    for (const cp of P.pcb.components) {
+      if (!cp.stick || cp.openDir || auto0[cp.name] !== '+y') continue;
+      if (alt[cp.name]) { cp.openDir = alt[cp.name]; log.push(`slide lid: ${cp.name} opens on ${alt[cp.name]}, not through the top: the lid slides over it`); }
+      else { delete cp.stick; delete cp.stickAuto; cp.noOpen = true; log.push(`slide lid: ${cp.name} stays inside: the lid slides over the top and no other face is near it`); }
+    }
+  }
   const dirs0 = openingDirs(P.pcb);
   const orgOf = (pcb) => organicStations(pcb, { wall: w, clearance: c, kappa: level > 0 ? 0.65 : 0.85, eMax: level > 0 ? 0.9 : 1.5 });
   const tableFor = (inset) => {
