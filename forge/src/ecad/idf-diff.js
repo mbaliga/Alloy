@@ -1,0 +1,99 @@
+// Compare saved IDF measurements in Forge coordinates, independent of export record order.
+import { buildIdfProject } from './idf.js';
+import { clone } from '../model.js';
+import { pcbFromTags } from '../pcb-tags.js';
+
+const encode = JSON.stringify;
+const same = (a, b) => encode(a) === encode(b);
+const ordered = (rows) => rows.map((row) => encode(row)).sort();
+
+function loopKey(points) {
+  // A ring can be exported starting at a different corner or in reverse winding.
+  const tokens = points.map((point) => encode(point));
+  const start = tokens.reduce((first, token, index) => token < tokens[first] ? index : first, 0);
+  const forward = [...tokens.slice(start), ...tokens.slice(0, start)];
+  const keys = [encode(forward), encode([forward[0], ...forward.slice(1).reverse()])];
+  return keys.sort()[0];
+}
+
+const position = ({ center, offset, rotation, side }) => {
+  const turn = rotation % 360;
+  return { center, offset, rotation: turn < 0 ? turn + 360 : turn, side };
+};
+const properties = (part) => [part.geometry, part.part, part.height, part.status];
+const groups = (rows) => {
+  const result = new Map();
+  for (const row of rows) {
+    if (!result.has(row.refdes)) result.set(row.refdes, []);
+    result.get(row.refdes).push(row);
+  }
+  return result;
+};
+
+export function diffIdfBoards(previous, next) {
+  const diff = { moved: [], modified: [], added: [], removed: [], board: [] };
+  const before = groups(previous.placements), after = groups(next.placements);
+  for (const refdes of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    const from = before.get(refdes), to = after.get(refdes);
+    if (!from) diff.added.push(refdes);
+    else if (!to) diff.removed.push(refdes);
+    else if (from.length === 1 && to.length === 1) {
+      if (!same(position(from[0]), position(to[0]))) diff.moved.push({ refdes, from: position(from[0]), to: position(to[0]) });
+      if (!same(properties(from[0]), properties(to[0]))
+        || (from[0].profile && to[0].profile && !same(ordered(from[0].profile.map(loopKey)), ordered(to[0].profile.map(loopKey))))) diff.modified.push(refdes);
+    } else {
+      // IDF mechanical items can share a reference designator. Report changes to the group
+      // without claiming which physical item moved.
+      const withProfile = [...from, ...to].every((part) => part.profile);
+      const signature = (part) => [position(part), properties(part), withProfile ? ordered(part.profile.map(loopKey)) : null];
+      if (!same(ordered(from.map(signature)), ordered(to.map(signature)))) diff.modified.push(refdes);
+    }
+  }
+
+  if (!same(loopKey(previous.outline), loopKey(next.outline))
+    || !same(ordered(previous.cutouts.map(loopKey)), ordered(next.cutouts.map(loopKey)))) diff.board.push('Board outline');
+  if (previous.thickness !== next.thickness) diff.board.push('Board thickness');
+  const drill = ({ diameter, center, plated, refdes, type, mounting, panel }) => [diameter, center, plated, refdes, type, mounting, panel];
+  if (!same(ordered(previous.holes.map(drill)), ordered(next.holes.map(drill)))) diff.board.push('Drilled holes');
+  const keepout = ({ kind, side, height, profile }) => [kind, side, height, ordered(profile.map(loopKey))];
+  if (!same(ordered(previous.keepouts.map(keepout)), ordered(next.keepouts.map(keepout)))) diff.board.push('Keep-outs');
+  return diff;
+}
+
+export const hasIdfChanges = (diff) => Object.values(diff).some((items) => items.length);
+
+export function idfChangeLines(diff) {
+  const location = ({ center: [x, z], offset, rotation, side }) => `${side} at (${x}, ${-z}) mm, offset ${offset} mm, rotation ${rotation}°`;
+  return [
+    ...diff.moved.map(({ refdes, from, to }) => `${refdes} moved from ${location(from)} to ${location(to)}`),
+    ...diff.modified.map((refdes) => `${refdes} changed`),
+    ...diff.added.map((refdes) => `${refdes} added`),
+    ...diff.removed.map((refdes) => `${refdes} removed`),
+    ...diff.board.map((label) => `${label} changed`),
+  ];
+}
+
+export async function reimportIdf(previous, assetId, data, wasm) {
+  const oldAsset = previous.assets[assetId];
+  if (oldAsset?.kind !== 'assembly' || !previous.pcb?.board?.placements) throw new Error('Re-import needs an existing IDF board.');
+  const next = await buildIdfProject(data, wasm, assetId);
+  const diff = diffIdfBoards(previous.pcb.board, next.project.pcb.board);
+  if (!hasIdfChanges(diff)) return { project: previous, diff };
+
+  const updated = clone(previous);
+  const asset = next.asset;
+  asset.orient = oldAsset.orient?.slice() || asset.orient;
+  updated.assets[assetId] = asset;
+  updated.pcb.board = next.project.pcb.board;
+  updated.pcb.name = asset.name;
+  const { project } = pcbFromTags(updated, assetId, { addFeature: false });
+  if (project.features.some(({ type }) => type === 'enclosure')) {
+    const stale = project.pcb.stale;
+    project.pcb.stale = {
+      why: 'the IDF board changed',
+      board: !!stale?.board || diff.board.length > 0,
+      parts: [...new Set([...(stale?.parts || []), ...diff.moved.map(({ refdes }) => refdes), ...diff.modified, ...diff.added, ...diff.removed, ...diff.board])],
+    };
+  }
+  return { ...next, project, asset: project.assets[assetId], diff };
+}
