@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1215" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef1f3" media="(prefers-color-scheme: light)">
+<meta name="robots" content="noindex">
+<title>Alloy Forge · Device timings</title>
+<link rel="icon" href="favicon-32.png">
+<!-- E9 timing page (tools/timing). Measures on this device and shows the numbers to copy; sends nothing anywhere. -->
+<style>
+:root{--ink:#e8f0f4;--dim:#9db0ba;--faint:#8296a1;--acc:#8ff0c4;--warn:#ffb86b;--bad:#ff7b7b;--glass:rgba(13,18,21,.66);--glass2:rgba(255,255,255,.05);
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--edge:16px;--gap:8px;--ctl:44px;
+--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);color-scheme:dark}
+body.light{--ink:#162026;--dim:#44555e;--faint:#56666f;--acc:#09694b;--warn:#8f5200;--bad:#b32626;--glass:rgba(250,252,253,.74);--glass2:rgba(0,0,0,.05);color-scheme:light;background:#eef1f3}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:#0e1215;color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding:calc(var(--edge) + var(--sat)) calc(var(--edge) + var(--sar)) calc(var(--edge) + var(--sab)) calc(var(--edge) + var(--sal));
+  background-image:radial-gradient(120% 80% at 50% 0%,rgba(143,240,196,.08),transparent 60%)}
+body.light{background-image:radial-gradient(120% 80% at 50% 0%,rgba(9,105,75,.07),transparent 60%)}
+main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:var(--gap)}
+.glass{background:var(--glass);backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2);border-radius:20px}
+.mono{font-family:var(--mono);text-transform:uppercase;letter-spacing:.09em;font-size:10.5px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px;position:relative}
+.word{font-family:var(--mono);letter-spacing:.22em;font-size:12px}.word b{color:var(--acc);font-weight:600}.word span{color:var(--dim)}
+.word small{display:block;font-size:10px;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+section{padding:12px;display:flex;flex-direction:column;gap:10px;position:relative}
+label.f{display:flex;flex-direction:column;gap:4px}
+label.f span{font-family:var(--mono);text-transform:uppercase;letter-spacing:.09em;font-size:10px;color:var(--faint)}
+input,textarea{font:16px/1.3 var(--mono);color:var(--ink);background:var(--glass2);border:0;border-radius:12px;padding:10px 12px;min-height:var(--ctl);width:100%}
+textarea{font-size:12px;resize:vertical;min-height:88px}
+input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button{font-family:var(--mono);text-transform:uppercase;letter-spacing:.12em;font-size:11px;border:0;border-radius:999px;min-height:var(--ctl);padding:0 18px;cursor:pointer;color:var(--ink);background:var(--glass2)}
+#run{background:var(--acc);color:#0e1215;font-weight:600;font-size:12px;width:100%;min-height:52px}
+body.light #run{color:#fff}
+#run:disabled{opacity:.6;cursor:progress}
+ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px 6px 12px;background:var(--glass2);border-radius:12px;min-height:var(--ctl);position:relative;flex-wrap:wrap}
+li .nm{display:flex;align-items:center;gap:2px}
+li .st{color:var(--faint)}
+li[data-state=running] .st{color:var(--ink)}
+li[data-state=done] .st{color:var(--acc)}
+li[data-state=done] .st::before{content:"✓ "}
+li[data-state=failed] .st{color:var(--bad)}
+li[data-state=failed] .st::before{content:"! "}
+.i{font:600 11px/15px var(--mono);width:15px;height:15px;min-height:0;padding:0;border-radius:50%;margin:-14.5px;box-sizing:content-box;border:14.5px solid transparent;background:var(--glass2);background-clip:padding-box;color:var(--dim);text-transform:none;letter-spacing:0}
+.why{flex-basis:100%;font-size:12.5px;color:var(--bad);padding:0 6px 4px 0;overflow-wrap:anywhere}
+.tipbox{flex-basis:100%;font-size:12.5px;color:var(--dim);padding:8px 10px;border-radius:12px;background:var(--glass2)}
+.row{display:flex;gap:var(--gap);flex-wrap:wrap}
+.row button{flex:1}
+#verdict[data-state=ok]{color:var(--acc)}#verdict[data-state=ok]::before{content:"✓ "}
+#verdict[data-state=bad]{color:var(--warn)}#verdict[data-state=bad]::before{content:"⚠ "}
+#notes{color:var(--dim);font-size:12.5px}#notes:empty{display:none}
+details summary{font-family:var(--mono);text-transform:uppercase;letter-spacing:.09em;font-size:10px;color:var(--faint);cursor:pointer;min-height:var(--ctl);display:flex;align-items:center}
+pre{margin:0;font:11px/1.4 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;background:var(--glass2);border-radius:12px;padding:10px 12px}
+.where{font-family:var(--mono);font-size:11px;color:var(--dim)}
+@media (min-width:900px){:root{--ctl:40px}input{font-size:14px}}
+@media (pointer:coarse){:root{--ctl:44px}}
+</style>
+</head>
+<body>
+<main>
+  <header class="glass">
+    <img src="alloy-logo.png" alt="" width="28" height="28">
+    <div class="word"><b>ALLOY</b> <span>FORGE</span><small>Device timings</small></div>
+    <button class="i" type="button" aria-label="About this page" data-tip="Times the starter design and the 3D heat analysis on this device with the app's own code. Nothing is sent anywhere: copy the row yourself.">i</button>
+  </header>
+  <section class="glass" aria-label="Run">
+    <label class="f"><span>Device</span><input id="dev" autocomplete="off" placeholder="e.g. Pixel 7a or ThinkPad, RTX 3060" maxlength="60"></label>
+    <button id="run" type="button">RUN TIMINGS</button>
+    <ol id="steps" aria-label="Steps"></ol>
+  </section>
+  <section class="glass" id="out" hidden aria-label="Result">
+    <div id="verdict" class="mono"></div>
+    <div id="notes"></div>
+    <label class="f"><span>Row to paste</span><textarea id="row" readonly rows="3" spellcheck="false"></textarea></label>
+    <div class="where">Paste into <span id="paste-where"></span></div>
+    <div class="row"><button id="copy-row" type="button">COPY ROW</button><button id="copy-json" type="button">COPY RECORD</button></div>
+    <details><summary>Full record</summary><pre id="json"></pre></details>
+  </section>
+</main>
+<script src="timing.js"></script>
+</body>
+</html>
