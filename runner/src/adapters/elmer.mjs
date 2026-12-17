@@ -76,7 +76,10 @@ export function alignToMesh(vtu, nodes, tets) {
     for (const [name, f] of Object.entries(vtu.pointData)) { const d = new Float64Array(f.data.length); for (let i = 0; i < n; i++) for (let c = 0; c < f.ncomp; c++) d[f.ncomp * perm[i] + c] = f.data[f.ncomp * i + c]; pointData[name] = { ncomp: f.ncomp, data: d }; }
     return { ...vtu, points, pointData };
   }
-  throw new Error("Elmer's result lists its points in an order that could not be matched to the mesh (not by GeometryIds, element order or position); its fields cannot be mapped");
+  // say why, so the next real run can be diagnosed from the job's error alone
+  const g = geometryIds(), types = {}; if (vtu.cells && vtu.cells.types) for (const t of vtu.cells.types) types[t] = (types[t] || 0) + 1;
+  let one = 0, none = 0, many = 0; { const cnt = (i) => { let c = 0; for (let q = 0; q < n; q++) if (near(i, q)) c++; return c; }; for (let i = 0; i < Math.min(n, 200); i++) { const c = cnt(i); if (c === 1) one++; else if (c === 0) none++; else many++; } }
+  throw new Error(`Elmer's result lists its points in an order that could not be matched to the mesh (not by GeometryIds, element order or position); its fields cannot be mapped. Diagnosis: ${n} points, ${tets.length / 4} mesh tets, VTU cell types ${JSON.stringify(types)}, GeometryIds ${g ? 'present' : 'absent'}${g ? ` (min ${Math.min(...g)}, max ${Math.max(...g)})` : ''}; of the first ${Math.min(n, 200)} points ${one} match one node, ${many} several, ${none} none; first point ${[0, 1, 2].map((k) => P(0, k).toPrecision(6)).join(',')} mm, first node ${[0, 1, 2].map((k) => nodes[k].toPrecision(6)).join(',')} mm`);
 }
 export function readThermal(vtu, nodeCount) {
   if (vtu.points.length !== 3 * nodeCount) throw new Error(`Elmer's result has ${vtu.points.length / 3} nodes; the mesh has ${nodeCount}`);
