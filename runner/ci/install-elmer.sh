@@ -52,7 +52,8 @@ command -v ElmerSolver
 gmsh --version
 dpkg-query -W -f='${Package} ${Version}\n' elmerfem-csc gmsh
 
-# Elmer's own banner names the source revision; the pin's version string carries it after the first "~".
+# Elmer's own banner may name the source revision; the pin's version string carries it after the first "~". The pinned build does not:
+# it prints "Version: 26.2-unknown (Rev: unknown, ...)", so for it the package version and the .deb's sha256 are the pin.
 rev="$(printf '%s' "$ELMER_PIN" | cut -d'~' -f2)"
 banner="$(cd "$(mktemp -d)" && timeout 20 ElmerSolver 2>&1 < /dev/null | head -n 20 || true)"
 printf '%s\n' "$banner"
@@ -62,5 +63,5 @@ if [ -n "$said" ]; then
   case "$rev" in "$said"*) ;; *) case "$said" in "$rev"*) ;; *) fail "ElmerSolver reports revision $said, not $rev (the pin's)";; esac;; esac
   echo "ElmerSolver reports revision $said, as pinned ($rev)"
 else
-  echo "::warning::ElmerSolver printed no revision line; only the package version was checked"
+  echo "ElmerSolver does not report its revision; the package version and the .deb's sha256 are what was checked"
 fi

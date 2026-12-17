@@ -40,6 +40,9 @@ env:
   # elmerfem-csc from the Elmer CSC PPA: the build every number in docs/status/CX-8.md was produced with (Elmer 9.0, revision e2cb29aa0,
   # built 2026-12-17 11:02). See runner/ci/install-elmer.sh.
   ELMER_PIN: '9.0-0ppa0-202612171102~e2cb29aa0~ubuntu24.04.1'
+  # sha256 of that .deb as the PPA served it on 2026-12-17 (logged by install-elmer.sh in run 50177659267). ElmerSolver itself
+  # reports "Version: 26.2-unknown (Rev: unknown)", so it cannot be checked by its own banner.
+  ELMER_DEB_SHA256: '7e80e5204e642418c2cb19e7210b35f1e7cbb647cd2f0cc6b8b78632b533d499'
 
 concurrency:
   group: runner-elmer-${{ github.ref }}
