@@ -122,8 +122,8 @@ test('reading Elmer output: points (metres) in another order than the mesh (mm) 
   const check = (v) => { assert.deepEqual(Array.from(v.pointData.temperature.data), [300, 301, 302, 303, 304]); assert.ok(Math.abs(v.points[3 * 4] - 0.01) < 1e-8); };
   check(alignToMesh({ points: pts, cells, pointData: { temperature: T, geometryids: { ncomp: 1, data: Float64Array.from(perm, (q) => q + 1) } } }, nodes, tets));
   check(alignToMesh({ points: pts, cells, pointData: { temperature: T } }, nodes, tets));
-  check(alignToMesh({ points: pts, cells: null, pointData: { temperature: T } }, nodes, tets));
-  const same = { points: Float64Array.from(nodes, (v) => v * 1e-3), cells: null, pointData: {} }; assert.equal(alignToMesh(same, nodes, tets), same, 'already in order: unchanged');
+  const byPos = alignToMesh({ points: pts, cells: null, pointData: { temperature: T } }, nodes, tets); check(byPos); assert.equal(byPos.order, 'position');
+  const same = { points: Float64Array.from(nodes, (v) => v * 1e-3), cells: null, pointData: {} }; const kept = alignToMesh(same, nodes, tets); assert.equal(kept.points, same.points, 'already in order: unchanged'); assert.equal(kept.order, 'same');
   assert.throws(() => alignToMesh({ points: Float64Array.of(0, 0, 0, 0.005, 0, 0, 0, 0.01, 0, 0, 0, 0.01, 0.01, 0.01, 0.01), cells: null, pointData: {} }, nodes, tets), /could not be matched to the mesh/);
   assert.throws(() => alignToMesh({ points: new Float64Array(3), cells: null, pointData: {} }, nodes, tets), /has 1 nodes; the mesh has 5/);
 });

@@ -77,7 +77,7 @@ test('RN-1 structural (real Elmer): a bar in tension gives sigma = F/A, extensio
   }
   assert.ok(worstU <= 0.005 * EXT, `nodal displacement differs from the exact field by up to ${worstU} mm (0.5 % of the extension is ${0.005 * EXT} mm)`);
   assert.ok(worstS <= 0.005 * SIGMA, `nodal von Mises differs from F/A by up to ${worstS} MPa`);
-  console.log(`# RN-1 fields in Elmer's own VTU: ${(res.info.elmer_fields || []).join(', ')}`);
+  console.log(`# RN-1 fields in Elmer's own VTU: ${(res.info.elmer_fields || []).join(', ')}; its points matched the mesh by: ${res.info.elmer_point_order}`);
   report('bar in tension', [['von Mises MPa', vm, SIGMA], ['stiffness N/mm', k, F / EXT], ['max displacement mm', umax, Math.hypot(EXT, LAT, LAT)]]);
 });
 

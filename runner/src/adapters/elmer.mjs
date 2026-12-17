@@ -34,9 +34,11 @@ export function readStructural(vtu, nodeCount) {
  * Put Elmer's result in the mesh's node order. The readers map fields to nodes by index, and Elmer's VTU writer does not keep the
  * order of mesh.nodes (seen in the first real run: the points come out permuted). Elmer writes points in metres; `nodes` are in mm.
  * `tets` are the mesh's tetrahedra (global node indices, in the order of mesh.elements). Tried in turn, each checked against the
- * coordinates: the same order; Elmer's GeometryIds point field (the mesh node numbers, from "Save Geometry Ids"); the tetrahedra in
- * element order (cell i of type tetra is element i); the coordinates alone. A point must lie within 1e-4 of the model size of its node
- * (room for ASCII rounding; nodes are a good part of an element apart). Returns { points, pointData } in mesh order, or throws.
+ * coordinates: the same order; a GeometryIds point field (mesh node numbers), if Elmer wrote one (asking for it with Save Geometry Ids gave none in Elmer 9.0);
+ * the tetrahedra in element order (cell i of type tetra is element i); the coordinates alone. The coordinates must be undeformed:
+ * the structural .sif sets Displace Mesh = False, because by default StressSolve writes the moved mesh. A point must lie within 1e-4 of the model size of its node
+ * (room for ASCII rounding; nodes are a good part of an element apart). Returns the parsed VTU with points and pointData in mesh order
+ * and `order` naming the way that matched, or throws.
  */
 export function alignToMesh(vtu, nodes, tets) {
   const n = nodes.length / 3;
@@ -68,13 +70,14 @@ export function alignToMesh(vtu, nodes, tets) {
     }
     return perm;
   };
-  for (const make of [identity, geometryIds, byElements, byCoordinates]) {
+  const ways = [['same', identity], ['geometry ids', geometryIds], ['element order', byElements], ['position', byCoordinates]];
+  for (const [order, make] of ways) {
     const perm = make(); if (!valid(perm)) continue;
-    if (make === identity) return vtu;
+    if (make === identity) return { ...vtu, order };
     const points = new Float64Array(3 * n), pointData = {};
     for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) points[3 * perm[i] + k] = vtu.points[3 * i + k];
     for (const [name, f] of Object.entries(vtu.pointData)) { const d = new Float64Array(f.data.length); for (let i = 0; i < n; i++) for (let c = 0; c < f.ncomp; c++) d[f.ncomp * perm[i] + c] = f.data[f.ncomp * i + c]; pointData[name] = { ncomp: f.ncomp, data: d }; }
-    return { ...vtu, points, pointData };
+    return { ...vtu, points, pointData, order };
   }
   // say why, so the next real run can be diagnosed from the job's error alone
   const g = geometryIds(), types = {}; if (vtu.cells && vtu.cells.types) for (const t of vtu.cells.types) types[t] = (types[t] || 0) + 1;
@@ -120,7 +123,7 @@ export const elmer = {
       const vtu = alignToMesh(parseVtu(fs.readFileSync(vtus[0])), C.nodes, Int32Array.from(C.bodies.flatMap((b) => Array.from(b.tets))));
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
-      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length, elmer_fields: Object.keys(vtu.pointData) } };
+      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length, elmer_fields: Object.keys(vtu.pointData), elmer_point_order: vtu.order } };
     });
   },
 };

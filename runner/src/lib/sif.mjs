@@ -32,7 +32,6 @@ Solver ${n}
   Vtu Format = Logical True
   Ascii Output = Logical True
   Single Precision = Logical False
-  Save Geometry Ids = Logical True
 End
 `;
 
