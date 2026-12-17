@@ -1,0 +1,15 @@
+{
+  "name": "@alloy/mcp",
+  "version": "0.1.0",
+  "description": "Alloy Forge's tool registry as an MCP server over stdio: read, apply typed ops, build, check, render and export",
+  "type": "module",
+  "private": true,
+  "bin": { "alloy-mcp": "bin/alloy-mcp.mjs" },
+  "scripts": {
+    "start": "node bin/alloy-mcp.mjs",
+    "test": "node --test test/protocol.test.mjs test/mcp.test.mjs"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}
