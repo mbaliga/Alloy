@@ -84,6 +84,17 @@ function instances(f, sc) {
   return { boxes, axis: a, width, area };
 }
 
+/** E8: the world boxes of every built-in cut feature (slot, hole, box) that is not suppressed: [{ name, body, boxes: [{ lo, hi }] }]. A mount keeps clear of them. A tilted cut is left out (its box is not computed). */
+export function cutBoxes(project) {
+  const sc = makeScope(project.params || []), out = [];
+  for (const f of project.features || []) {
+    if (!(f.type === 'slot' || f.type === 'hole' || f.type === 'box') || f.op !== 'cut' || f.suppressed) continue;
+    let inst; try { inst = instances(f, sc); } catch (_) { continue; }
+    if (inst.boxes) out.push({ name: f.name || f.type, body: f.body || 'Body', boxes: inst.boxes });
+  }
+  return out;
+}
+
 /**
  * The openings of the shell, measured from the cut features that go through its wall.
  * project: the document; build: optional result of a build (the shell's real box; without it the enclosure feature's spec is used).

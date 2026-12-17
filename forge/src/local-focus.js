@@ -10,6 +10,7 @@
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
 import { localPlan } from './local-prompt.js';
+import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from './assembly-design.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
 import { PORT_PAD, PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride } from './part-overrides.js';
@@ -412,6 +413,8 @@ function planPartOwn(t, f, project, ctx, raw) {
   const tr = topicReply(t, f, project); if (tr) return tr;
   const label = plainLabel(project, f), comp = componentFor(project, f);
   const pv = partVerbs(t, raw, f, project, label, comp, comp && openingOf(project, comp)); if (pv) return pv;
+  const pm = comp && planMeaning(raw || t, project, { part: comp.name }); // E7: "label this port USB", "add a button here", "tag this as USB-C"
+  if (pm) return { handled: true, ops: pm.ops, say: pm.say, ...(pm.ops.length ? {} : { nochange: true }) };
   if (TEXTY.test(t)) return plan([], `Pointing at ${label}: nothing changed. Text and labels go on the case, not on a part. Tap a spot on the shell, then say "add a label recess here" for a blank pocket.`, { nochange: true, choices: [pickChip] });
   if (enc(project) && /\bwalls?\b/.test(t) && (GROW.test(t) || SHRINK.test(t) || /\b(thick\w*|thin\w*|stronger|sturdier)\b/.test(t))) {
     const ch = [...(comp ? [{ label: 'more room', text: 'more room around this' }] : []), { label: 'thicker walls (whole case)', text: 'thicker walls', focus: { kind: 'body', name: enc(project).body || 'Shell' } }, pickChip];

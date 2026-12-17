@@ -1,0 +1,139 @@
+// E7 in plain words, for the rules reader (no AI model): what a part is, and the button caps, light pipes and labels that follow.
+//   "tag J1 as USB-C", "J1 is a micro-USB", "mark BT1 as a CR2032"   -> set_part_type (then design_enclosure when the part needs room)
+//   "add a button over SW1", "button cap for SW1"                   -> add_button (the switch is tagged first, from its name and size)
+//   "light pipe for LED1", "add a light pipe over LED1"             -> add_light_pipe
+//   "label this port USB", "label J1 USB-C", "label the port PWR"   -> add_text beside the connector's opening
+//   "engrave ACME on the top", "emboss "V2" on the left side"       -> add_text on a face
+// Each plan is tried on a copy of the design first (applyOps), so the reply says what happened or why nothing did. The same ops are what the
+// model emits from the op lines in ai.js.
+import { applyOps } from './model.js';
+import { libraryEntries, partTypeOf, roomBox, requirementText } from './part-types.js';
+import { edgeConnectors } from './port-edges.js';
+import { CHARSET } from './stroke-font.js';
+
+const RULES = ' (Read by rules: no AI model was used.)';
+const norm = (s) => String(s || '').toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9.\-/]/g, '');
+const comps = (P) => ((P && P.pcb && P.pcb.components) || []).filter((c) => c.role !== 'board' && c.box);
+
+/** The pcb part a word names: its exact name (any case), else the one name that contains it. */
+export function partNamed(P, w) {
+  if (!w) return null;
+  const all = comps(P), n = norm(w);
+  return all.find((c) => norm(c.name) === n) || (() => { const m = all.filter((c) => norm(c.name).includes(n) && n.length >= 2); return m.length === 1 ? m[0] : null; })();
+}
+
+/** The library type a phrase names ("usb-c", "a 6x6 tactile switch", "cr2032", "3 mm led"), or null; { many } when it fits several equally. */
+export function typeFromWords(phrase) {
+  const p = norm(phrase).replace(/^(?:an?|the)-/, '').replace(/-(?:receptacle|connector|port|socket|header|holder|cell|battery)$/, (m) => m);
+  if (!p) return null;
+  const scored = libraryEntries().map((e) => {
+    const lab = norm(e.label), id = e.id;
+    let s = 0;
+    if (p === id || p === lab) s = 10;
+    else if (p.includes(id)) s = 6 + id.length / 100;
+    else if (lab.includes(p) && p.length >= 3) s = 4;
+    else if ((e.names || []).some((n) => new RegExp(n, 'i').test(phrase))) s = 2;
+    const dig = (p.match(/\d+(?:x\d+)?/g) || []);
+    if (s && dig.length) s += dig.some((d) => id.includes(d) || lab.includes(d)) ? 1 : -1;
+    return { e, s };
+  }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+  if (!scored.length) return null;
+  const top = scored.filter((x) => x.s === scored[0].s);
+  return top.length === 1 ? top[0].e : { many: top.map((x) => x.e) };
+}
+
+function tryOps(P, ops, done) {
+  try {
+    const r = applyOps(P, ops);
+    return { ops, run: null, say: done(r.project, r.log) + RULES, understood: true };
+  } catch (e) { return { ops: [], run: null, say: `Nothing changed: ${String(e.message || e).replace(/\.$/, '')}.${RULES}`, understood: true }; }
+}
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const QUOTED = /["“”'‘’]([^"“”'‘’]{1,24})["“”'‘’]/;
+
+/** The label a request asks for: quoted text, else the words after the verb and the part, before "on/into/beside". */
+function labelText(raw, stop) {
+  const q = String(raw).match(QUOTED); if (q) return q[1].trim();
+  const t = String(raw).replace(stop, ' ').replace(/\s+/g, ' ').trim();
+  return t;
+}
+
+/**
+ * planMeaning(text, project, { part }) -> { ops, run, say, understood } | null. `part` is the name of the part pointed at (a focus), so
+ * "label this port USB" and "add a button here" work on it. null when the words are not about part types, buttons, light pipes or labels.
+ */
+export function planMeaning(text, project, { part = null } = {}) {
+  const raw = String(text || '').trim(), t = raw.toLowerCase().replace(/[’]/g, "'");
+  if (!project || !t) return null;
+  const pointed = part ? partNamed(project, part) : null;
+
+  // what a part is
+  let m = t.match(/^\s*(?:please\s+)?(?:tag|mark|treat)\s+(?:part\s+)?(this|it|the part|[a-z][\w.-]*)\s+as\s+(?:an?\s+|the\s+)?(.+?)\s*[.!]?$/);
+  const isA = !m && t.match(/^\s*(this|it|[a-z]+\d+[\w-]*)\s+is\s+an?\s+(.+?)\s*[.!]?$/);
+  if (isA) { const c = /^(this|it)$/.test(isA[1]) ? pointed : partNamed(project, isA[1]), e = c && typeFromWords(isA[2]); if (c && e && !e.many) m = isA; } // "J1 is a USB-C" only when both words mean something
+  if (m && !/\b(button|light ?pipe|label|text)\b/.test(m[2])) {
+    const c = /^(this|it|the part)$/.test(m[1]) ? pointed : partNamed(project, m[1]);
+    if (!c) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[1]}"${comps(project).length ? ` (parts: ${comps(project).map((x) => x.name).join(', ')})` : ''}.${RULES}`, understood: true };
+    if (!libraryEntries().length) return { ops: [], run: null, say: `Nothing changed: no component library is installed. Add the Component library package (Settings > Extensions) to tag parts by type.${RULES}`, understood: true };
+    const e = typeFromWords(m[2]);
+    if (!e) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" is not a part type I know. Types: ${libraryEntries().map((x) => x.label).join(', ')}.${RULES}`, understood: true };
+    if (e.many) return { ops: [], run: null, say: `Nothing changed: "${m[2]}" fits ${e.many.map((x) => x.label).join(' and ')}. Say which.${RULES}`, understood: true };
+    const ops = [{ op: 'set_part_type', part: c.name, type: e.id }];
+    const asm = Object.keys(project.assets || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
+    const probe = { ...project, pcb: { ...project.pcb, partTypes: { ...(project.pcb.partTypes || {}), [c.name]: { kind: e.kind, req: e.req } } } };
+    const room = roomBox(probe, c) && asm && (project.features || []).some((f) => f.type === 'enclosure');
+    if (room) ops.push({ op: 'design_enclosure', asset: asm });
+    return tryOps(project, ops, (Q) => { const cc = Q.pcb.components.find((x) => x.name === c.name); return `Tagged ${c.name} as a ${e.label} (${e.quality} values): it needs ${requirementText(cc, partTypeOf(Q.pcb, c.name), Q.pcb)}.${room ? ' Designed the enclosure again to make that room.' : ''} The checks verify it.`; });
+  }
+
+  // a button cap over a switch
+  if (/\bbutton(?:\s*cap)?\b/.test(t) && /\b(add|put|make|give|place|want|need|fit|create)\b|^\s*button/.test(t) && !/\b(remove|delete|drop|no|without)\s+(?:the\s+|a\s+)?button/.test(t) && !/\b(bigger|smaller|larger|taller|shorter|wider|narrower|more|less|thicker|thinner)\b/.test(t)) {
+    const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:switch\s+)?([a-z][\w.-]*)/);
+    let c = mm && !/^(this|it|here|that|the|top|case)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
+    if (!c && (/\b(this|here|it|that)\b/.test(t) || !mm)) c = pointed;
+    if (!c && mm && !/^(this|it|here|that|the|top|case)$/.test(mm[1])) return { ops: [], run: null, say: `Nothing changed: no part is called "${mm[1]}".${RULES}`, understood: true };
+    if (!c) { const sw = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'switch'); if (sw.length === 1) c = sw[0]; }
+    if (!c) return { ops: [], run: null, say: `Nothing changed: which switch? Say "add a button over SW1", or point at the switch.${RULES}`, understood: true };
+    return tryOps(project, [{ op: 'add_button', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'button_cap' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a button cap over ${c.name} (${g ? 'guessed a ' : 'a '}${pt.label}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.`; });
+  }
+
+  // a light pipe over an LED
+  if (/\blight[\s-]?pipe\b/.test(t) && !/\b(remove|delete|drop)\b/.test(t)) {
+    const mm = t.match(/\b(?:over|on|for|above|onto|to|at)\s+(?:the\s+)?(?:led\s+)?([a-z][\w.-]*)/);
+    let c = mm && !/^(this|it|here|that|the)$/.test(mm[1]) ? partNamed(project, mm[1]) : null;
+    if (!c) c = pointed;
+    if (!c) { const leds = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'led'); if (leds.length === 1) c = leds[0]; }
+    if (!c) return { ops: [], run: null, say: `Nothing changed: which LED? Say "light pipe for LED1", or point at it.${RULES}`, understood: true };
+    return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a ${f.d} mm light pipe over ${c.name} (${g ? 'guessed a ' : 'a '}${pt.label}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
+  }
+
+  // a label beside a port
+  m = raw.match(/^\s*(?:please\s+)?label\s+(?:(this|that|the|it)\s+)?(?:(port|connector|socket|jack|opening|plug)\s+)?(?:([A-Za-z]+\d+[\w-]*)\s+)?(?:as\s+|with\s+)?(.+?)\s*[.!]?$/i);
+  if (m) {
+    const words = labelText(m[4], /^\s*$/);
+    let c = m[3] ? partNamed(project, m[3]) : null;
+    if (!c && pointed) c = pointed;
+    if (!c && m[3]) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[3]}".${RULES}`, understood: true };
+    if (!c) {
+      const ext = edgeConnectors(project.pcb || {}).map((x) => x.comp);
+      const typed = ext.filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'connector');
+      const named = ext.filter((x) => norm(x.name).includes(norm(words).slice(0, 3)));
+      c = ext.length === 1 ? ext[0] : typed.length === 1 ? typed[0] : named.length === 1 ? named[0] : null;
+      if (!c) return { ops: [], run: null, say: `Nothing changed: which port? ${ext.length ? `Say "label ${ext[0].name} ${words}" (ports: ${ext.map((x) => x.name).join(', ')})` : 'No connector reaches the board edge'}, or point at it.${RULES}`, understood: true };
+    }
+    if (!words || /^(this|it|that|here|there)$/i.test(words)) return null;
+    return tryOps(project, [{ op: 'add_text', text: words, port: c.name }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `Engraved "${f.text}" ${f.size} mm tall ${f.face === '+y' ? `on the top along ${c.name}'s edge` : `beside ${c.name}'s opening`} (${f.body}, ${f.face} face).`; });
+  }
+
+  // engrave or emboss a label on a face
+  m = raw.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
+  if (m && (/^(engrave|emboss)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
+    const words = labelText(m[2], /^\s*$/), side = m[3].toLowerCase();
+    const face = { top: '+y', lid: '+y', bottom: '-y', base: '-y', underside: '-y', front: '-x', rear: '+x', back: '+x', left: '-z', right: '+z' }[side];
+    const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
+    if (!words) return null;
+    return tryOps(project, [{ op: 'add_text', text: words, face, mode }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.`; });
+  }
+  if (/^\s*(?:engrave|emboss)\b/.test(t)) return { ops: [], run: null, say: `Nothing changed: say what and where, like "engrave ACME on the top" (the font has ${CHARSET}).${RULES}`, understood: true };
+  return null;
+}
