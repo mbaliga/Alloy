@@ -19,6 +19,7 @@ import { HOLE_TYPES, retypeHole } from './hole-types.js'; // HOLES
 import { MEANING_TYPES } from './meaning-fields.js'; // E7: button cap, light pipe, text
 import { meaningOp } from './meaning-types.js'; // E7: the ops that add them
 import { libraryForAI } from './part-types.js'; // E7: the component library types
+import { templateOp, templatesForAI } from './ext/templates.js'; // E8: mounts and style packs from extensions
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -201,7 +202,7 @@ const EXT_TYPES = {};
 export const isExtType = (type) => typeof type === 'string' && type.includes('/');
 export function registerExtTypes(extId, defs) {
   unregisterExtTypes(extId);
-  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
+  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
 }
 export function unregisterExtTypes(extId) { for (const k of Object.keys(EXT_TYPES)) if (EXT_TYPES[k].ext === extId) delete EXT_TYPES[k]; }
 export const extTypes = () => ({ ...EXT_TYPES });
@@ -528,6 +529,7 @@ export function applyOps(project, ops, opts = {}) {
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
       case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
       case 'set_part_type': case 'add_button': case 'add_light_pipe': case 'add_text': { log.push(...meaningOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor })); break; } // E7: what a part is, and the features that follow (src/meaning-types.js)
+      case 'apply_template': case 'remove_template': case 'apply_style': case 'remove_style': { log.push(...templateOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, typeDef })); break; } // E8: mounts and style packs from extensions (src/ext/templates.js)
       case 'ext_set': {
         if (actor === 'ai') throw new Error('ext_set is not available to the AI');
         if (actor === 'ext' && op.id !== opts.extId) throw new Error(`a package may only write its own storage ("${opts.extId}")`);
@@ -655,5 +657,6 @@ export function projectForAI(P) {
     return o;
   });
   const library = libraryForAI(); // E7: listed only when a component library is installed
-  return { name: P.name, ...(library ? { part_library: library } : {}), pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
+  const templates = templatesForAI(P); // E8: listed only when a template or style pack is installed or used
+  return { name: P.name, ...(library ? { part_library: library } : {}), ...(templates ? { templates } : {}), pcb: (P.pcb && (P.pcb.components || []).length) ? P.pcb : undefined, params: P.params.map((p) => (p.locked ? { ...p, locked: true } : { name: p.name, expr: p.expr })), bodies: P.bodies || {}, analysis: (P.analysis && (P.analysis.materials.length || P.analysis.conditions.heat.length || P.analysis.conditions.mounts.length || P.analysis.conditions.loads.length || P.analysis.conditions.duty)) ? P.analysis : undefined, joints: (P.joints || []).length ? P.joints : undefined, enclosure_fit: fitForAI(P), enclosure_stations: stationsForAI(P), features, settings: P.settings, assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, a.kind === 'assembly' ? assemblyForAI(a) : { name: a.name, tris: a.tris, bbox: a.bbox }])) };
 }

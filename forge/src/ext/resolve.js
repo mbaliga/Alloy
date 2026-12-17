@@ -11,18 +11,20 @@ import { TYPES, typeDef, isExtType, defaultFeature, normalizeFeatureFields, fiel
 import { makeScope } from '../expr.js';
 import { enabledIn, projectEntry } from './registry.js';
 import { sha256Hex } from './loader.js';
+import { enclosureFrame } from './templates.js'; // E8: where a mount goes
 
 const ALLOWED_CHILD = (t) => TYPES[t] && !TYPES[t].occt && !['import', 'split', 'enclosure'].includes(t);
 const MAX_CHILDREN = 64;
 const stripAssets = (P) => ({ ...JSON.parse(JSON.stringify({ ...P, assets: {} })), assets: Object.fromEntries(Object.entries(P.assets || {}).map(([k, a]) => [k, { name: a.name, tris: a.tris, bbox: a.bbox }])) });
-const bodySummary = (b) => [...(b?.bodies || []).map((x) => ({ name: x.name, ref: false, bbox: x.bbox, volume_mm3: x.volume || 0, tris: x.tris || 0 })), ...(b?.refs || []).map((x) => ({ name: x.name, ref: true, bbox: x.bbox, volume_mm3: 0, tris: x.tris || 0 }))];
+const bodySummary = (b) => [...(b?.bodies || []).map((x) => ({ name: x.name, ref: false, bbox: x.bbox, volume_mm3: x.volume || 0, tris: x.tris || 0, ...(Number.isInteger(x.solids) ? { solids: x.solids } : {}) })), ...(b?.refs || []).map((x) => ({ name: x.name, ref: true, bbox: x.bbox, volume_mm3: 0, tris: x.tris || 0 }))];
 export const hasExtFeatures = (P) => (P.features || []).some((f) => isExtType(f.type));
 
 export function createResolver({ registry, host, analysis = null }) {
   const cache = new Map();
 
-  function valuesFor(P, f) {
+  function valuesFor(P, f, frameOf) {
     const sc = makeScope(P.params), out = {};
+    if (typeDef(f.type) && typeDef(f.type).frame === 'enclosure') out.frame = frameOf(); // E8: a mount is placed on the enclosure (null when there is none)
     for (const fd of fieldsFor(f.type)) {
       if (['name', 'body', 'op'].includes(fd.k)) continue;
       const v = f[fd.k];
@@ -49,6 +51,7 @@ export function createResolver({ registry, host, analysis = null }) {
     const prep = { project: P, warnings: [], children: {}, errors: {}, derived: false };
     if (!hasExtFeatures(P)) return prep;
     const features = [];
+    let frame; const frameOf = () => (frame === undefined ? (frame = enclosureFrame(P)) : frame);
     for (const f of P.features) {
       if (!isExtType(f.type)) { features.push(f); continue; }
       if (f.suppressed) continue;
@@ -57,7 +60,7 @@ export function createResolver({ registry, host, analysis = null }) {
       if (!pkg || !typeDef(f.type)) { prep.warnings.push({ id: f.id, feature: f.name, kind: 'missing', message: `"${f.name}" needs the extension "${label}", which is not installed. It is kept as it is and skipped in the build.` }); continue; }
       if (!enabledIn(P, pkg.manifest.id)) { prep.warnings.push({ id: f.id, feature: f.name, kind: 'disabled', message: `"${f.name}" needs "${pkg.manifest.name}", which is switched off in this project. It is skipped in the build.` }); continue; }
       try {
-        const values = valuesFor(P, f);
+        const values = valuesFor(P, f, frameOf);
         const key = `${pkg.packageSha}|${f.type}|${JSON.stringify(values)}`;
         let specs = cache.get(key);
         if (!specs) {
@@ -98,7 +101,8 @@ export function createResolver({ registry, host, analysis = null }) {
    */
   async function checkRows(P, { signal, build, runAnalyses = false, budget } = {}) {
     const rows = [];
-    const input = { project: stripAssets(P), bodies: bodySummary(build) };
+    let frame = null; try { frame = enclosureFrame(P); } catch (_) { frame = null; }
+    const input = { project: stripAssets(P), bodies: bodySummary(build), frame }; // E8: frame = where the enclosure is (null without one)
     for (const { ext, pkg, item } of registry.contributions('checks')) {
       if (!enabledIn(P, ext)) continue;
       const base = { id: `${ext}:${item.id}`, label: item.label, ext };
@@ -125,7 +129,8 @@ export function createResolver({ registry, host, analysis = null }) {
   function mergeChecks(res, rows) {
     if (!rows.length) return res;
     const hard = rows.filter((c) => c.severity === 'hard');
-    return { ...res, checks: [...res.checks, ...rows], passed: res.passed && hard.every((c) => c.pass), failed: [...res.failed, ...hard.filter((c) => !c.pass).map((c) => c.id)] };
+    const last = res.checks.length - 1, keepLast = last >= 0 && res.checks[last].label === 'solid bodies are valid'; // E8: the enclosure scorecard's last row stays last
+    return { ...res, checks: keepLast ? [...res.checks.slice(0, last), ...rows, res.checks[last]] : [...res.checks, ...rows], passed: res.passed && hard.every((c) => c.pass), failed: [...res.failed, ...hard.filter((c) => !c.pass).map((c) => c.id)] };
   }
 
   /** Tools the packages switched on in P offer to the AI / MCP server: [{ ext, id, description, schema }]. */

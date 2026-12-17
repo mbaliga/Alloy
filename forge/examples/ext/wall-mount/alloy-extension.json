@@ -1,0 +1,47 @@
+{
+  "id": "xyz.mdhv.wall-mount",
+  "name": "Wall mount",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "A template. Puts four ears on the sides of the enclosure's base, flush with its bottom face, so the case screws flat to a wall: round clearance holes, or keyhole slots to hang it on screw heads. Screw sizes are typical pan-head values.",
+  "main": "main.js",
+  "permissions": ["doc.ops", "checks"],
+  "contributes": {
+    "featureTypes": [
+      {
+        "id": "wall-ears", "label": "Wall mount ears", "icon": "⊢", "frame": "enclosure",
+        "desc": "Four screw ears on the base's sides, flush with the bottom face, placed clear of the openings",
+        "fields": [
+          { "k": "hole", "kind": "enum", "opts": ["round", "keyhole"], "def": "round", "tip": "round = a clearance hole, screw through it; keyhole = hang it on screw heads left standing out of the wall, then slide it" },
+          { "k": "screw", "kind": "enum", "opts": ["M3", "M4", "M5"], "def": "M4", "tip": "Screw size (pan head, typical sizes)" },
+          { "k": "thickness", "kind": "num", "def": "3", "tip": "Ear thickness (mm); a keyhole ear is made thick enough for the head pocket" },
+          { "k": "earLength", "kind": "num", "def": "0", "tip": "Length of each ear along the case (mm); 0 = sized for the screw" }
+        ]
+      }
+    ],
+    "checks": [
+      { "id": "wall-screw", "label": "Screw passes and its head seats (typical sizes)" },
+      { "id": "wall-fused", "label": "Ears are fused to the base and leave the openings clear" }
+    ],
+    "templates": [
+      {
+        "id": "wall-mount", "label": "Wall mount ears", "kind": "mount", "featureType": "wall-ears",
+        "checks": ["wall-screw", "wall-fused"],
+        "words": ["wall mount", "wall-mount", "wall mounted", "wall-mounted", "mount it on a wall", "mount on the wall", "screw to the wall", "screw ears", "mounting ears", "mounting tabs", "keyhole"],
+        "options": [
+          { "words": ["keyhole", "keyholes", "keyhole slots", "hang it", "hang on screws"], "set": { "hole": "keyhole" } },
+          { "words": ["round holes", "screw holes", "through holes"], "set": { "hole": "round" } },
+          { "words": ["m3 screw", "m3 screws", "m3 bolts"], "set": { "screw": "M3" } },
+          { "words": ["m4 screw", "m4 screws", "m4 bolts"], "set": { "screw": "M4" } },
+          { "words": ["m5 screw", "m5 screws", "m5 bolts"], "set": { "screw": "M5" } }
+        ],
+        "architectures": ["sleeve", "clamshell", "snap", "slide"],
+        "quality": "typical",
+        "source": "ISO 273 medium clearance holes and ISO 7045 / ISO 14583 pan-head screw heads (head diameter and height), typical values.",
+        "ai": "Four ears on the base's sides (z), flush with the bottom face, so the case screws flat to a wall; placed clear of every opening. Fields: hole round|keyhole (keyhole = hang on screw heads, slide toward the rear), screw M3|M4|M5, thickness mm, earLength mm (0 = sized for the screw)."
+      }
+    ]
+  }
+}

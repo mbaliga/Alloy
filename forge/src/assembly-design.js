@@ -18,6 +18,7 @@ import { ARCHITECTURES, sizeClamshell, fitClamshellVents, CLAM } from './clamshe
 import { sizeSnap } from './snap-design.js'; // E4: snap-fit halves
 import { sizeSlide } from './slide-design.js'; // E4: sliding lid
 import { SLIDE } from '../templates/pcb-enclosure/slide.js';
+import { reapplyStyle } from './ext/templates.js'; // E8: a style pack keeps its corners when the enclosure is redesigned
 
 /** E4: the two other two-part cases; each is built at the normal size with walls of at least minWall (the clamshell's rule is below, as it was). */
 const ARCH_E4 = { snap: { minWall: CLAM.minWall, label: 'snap-fit', why: 'its lip and snap hooks need', wallWhy: "the snap-fit's lip and groove each take half of it" },
@@ -257,7 +258,7 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (level > 0) { const d = Math.max(0.2, Math.min(0.7, Math.floor((meta.minWall - 0.6) * 20) / 20)); meta.textureDepth = d; if (d < 0.7 || prevDepth) set.textureDepth = String(d); if (style === 'cell' && d < 0.7) log.push(`cell pattern ${d} mm deep, so 0.6 mm of wall is left under it`); }
   else if (prevDepth) set.textureDepth = '0.7';
   if (opts.architecture != null || (f && f.architecture)) set.architecture = arch; // written only when asked or already there: a sleeve made before E3 stays as it was
-  if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); }
+  if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); const sp = reapplyStyle(f); if (sp) log.push(sp); }
   else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
   // the feature says what is built: a push-fit cap has no screws, so it carries no fastener size (it comes back when screws do)
   if (f.cap === 'push-fit') delete f.fastener; else if (f.cap !== 'none' && !f.fastener) f.fastener = fastener;

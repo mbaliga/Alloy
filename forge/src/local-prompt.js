@@ -10,6 +10,7 @@ import { planTools } from './local-tools.js'; // F8 modelling tools in plain sen
 import { organicPlan } from './organic-ai.js'; // ORGANIC
 import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
+import { planTemplates, hasTemplates } from './ext/templates.js'; // E8: mounts and style packs from installed extensions
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 
@@ -44,6 +45,28 @@ function clamshellNote(project, asm, o) {
 
 /** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project) {
+  if (!hasTemplates()) return basePlan(text, project); // no template or style pack installed: exactly the rules there were before E8
+  const pt = planTemplates(text, project); if (!pt) return basePlan(text, project);
+  // E8: the words of an installed template or style pack. The rest of the request is read as before; generic words ("add it to the case")
+  // do not redesign an enclosure that is already there.
+  const RULED = ' (Read by rules: no AI model was used.)';
+  const enc = ((project && project.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed);
+  const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
+  const rest = enc ? pt.rest.replace(/\b(?:enclosure|case|housing|box|shell|design|make|build|add|put|give|fit|mount(?:ed|ing)?|attach|with|to|on|onto|under|for|the|a|an|it|this|please|and|style|look|pack)\b/g, ' ') : pt.rest;
+  const r = rest.trim() ? basePlan(rest, project) : { ops: [], understood: false, say: '', run: null };
+  const ops = r.understood ? [...r.ops] : [];
+  const needsEnc = pt.ops.some((o) => o.op === 'apply_template' || o.op === 'apply_style');
+  if (needsEnc && !enc && !ops.some((o) => o.op === 'design_enclosure')) {
+    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ')} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
+    ops.push({ op: 'design_enclosure', asset: asm });
+  }
+  ops.push(...pt.ops);
+  const did = pt.ops.every((o) => o.op === 'remove_template' || o.op === 'remove_style') ? `Taken off: ${pt.said.join(', ').replace(/^no /, '').replace(/, no /g, ', ')}.` : `Added ${pt.said.join(', ')}.`;
+  const say = r.understood && r.say ? r.say.replace(RULED, ` ${did}${RULED}`) : `${!enc && ops[0] && ops[0].op === 'design_enclosure' ? 'Designed a fitted enclosure (default settings). ' : ''}${did}${RULED}`;
+  return { ops, run: r.understood ? r.run : null, say, understood: true };
+}
+
+function basePlan(text, project) {
   const og = organicPlan(text, project); if (og) return og; // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js)
   const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
   const pw = planParts(text, project); if (pw) return pw; // delete / hide / move / rename a part of the imported assembly (src/part-words.js)
