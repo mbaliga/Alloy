@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildCase, autoMeshSize, surfaceBodies } from '../src/lib/casebuild.mjs';
 import { validateJob } from '../src/protocol.mjs';
-import { elmer, readStructural, readThermal, pickField } from '../src/adapters/elmer.mjs';
+import { elmer, readStructural, readThermal, pickField, checkPointOrder } from '../src/adapters/elmer.mjs';
 import { parseVtu, writeVtu, VTK } from '../src/lib/vtu.js';
 import { structuralSif } from '../src/lib/sif.mjs';
 import { barJob, thermalJob, testConfig, tmpDir, hasGmsh, boxStl, b64 } from './helpers.mjs';
@@ -112,6 +112,13 @@ test('reading Elmer output: field name variants, separate components, a stress t
   assert.throws(() => readStructural(mk({}), 3), /has 2 nodes; the mesh has 3/);
   assert.throws(() => readThermal(mk({}), 2), /no temperature field/);
   assert.equal(pickField(mk({ Temperature: { ncomp: 1, data: [1, 2] } }), ['temperature'], 1)[1], 2, 'names are matched without regard to case');
+});
+
+test('reading Elmer output: points in metres must match the mesh nodes (mm) in order, or the fields cannot be mapped', () => {
+  const nodes = Float64Array.of(0, 0, 0, 10, 0, 0, 10, 10, 5);
+  checkPointOrder({ points: Float64Array.from(nodes, (v) => v * 1e-3 * (1 + 1e-7)) }, nodes); // ASCII rounding is accepted
+  assert.throws(() => checkPointOrder({ points: Float64Array.of(0.01, 0, 0, 0, 0, 0, 0.01, 0.01, 0.005) }, nodes), /node 1 at a different place/);
+  checkPointOrder({ points: Float64Array.of(0, 0, 0) }, nodes); // a count mismatch is left to the readers' own message
 });
 
 test('elmer availability explains what is missing', g, async () => {

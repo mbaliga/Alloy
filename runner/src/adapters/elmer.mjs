@@ -30,6 +30,16 @@ export function readStructural(vtu, nodeCount) {
   if (!vm) throw new Error(`Elmer's result has no von Mises or stress field (fields: ${Object.keys(vtu.pointData).join(', ')})`);
   return { u: Float64Array.from(u, (v) => v * 1e3), vm: Float64Array.from(vm, (v) => v / 1e6) };
 }
+/**
+ * Check that Elmer's result lists the mesh nodes in the order the adapter wrote them (the readers map fields by index). Elmer writes
+ * points in metres; `nodes` are in mm. Throws when a point is further than 1e-4 of the model size from its node (room for ASCII output rounding; nodes are an element apart).
+ */
+export function checkPointOrder(vtu, nodes) {
+  if (vtu.points.length !== nodes.length) return; // the readers report a count mismatch with their own message
+  let lo = Infinity, hi = -Infinity; for (const v of nodes) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const tol = 1e-4 * Math.max(hi - lo, 1e-9);
+  for (let i = 0; i < nodes.length; i++) if (Math.abs(vtu.points[i] * 1e3 - nodes[i]) > tol) throw new Error(`Elmer's result lists node ${Math.floor(i / 3) + 1} at a different place than the mesh (did Elmer renumber the mesh?); its fields cannot be mapped`);
+}
 export function readThermal(vtu, nodeCount) {
   if (vtu.points.length !== 3 * nodeCount) throw new Error(`Elmer's result has ${vtu.points.length / 3} nodes; the mesh has ${nodeCount}`);
   const T = pickField(vtu, ['temperature'], 1); if (!T) throw new Error(`Elmer's result has no temperature field (fields: ${Object.keys(vtu.pointData).join(', ')})`);
@@ -65,6 +75,7 @@ export const elmer = {
       sub.progress(0.9);
       const vtus = fs.readdirSync(dir).filter((f) => /\.vtu$/.test(f)).sort(); if (!vtus.length) throw new Error('ElmerSolver finished but wrote no .vtu file');
       const vtu = parseVtu(fs.readFileSync(path.join(dir, vtus[vtus.length - 1])));
+      checkPointOrder(vtu, C.nodes);
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
       return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length } };
