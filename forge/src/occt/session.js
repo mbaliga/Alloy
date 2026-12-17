@@ -46,6 +46,22 @@ export function orientShape(shape, asset) {
 /** The two-part architectures and their generators (E3, E4); anything else is the sleeve. */
 const TWO_PART = Object.assign(Object.create(null), { clamshell: generateClamshell, snap: generateSnap, slide: generateSlide }); // no prototype: a stray name is the sleeve
 
+/**
+ * CR-1 (11a): the stray-solid row. Each named body must be one connected solid; a body in several pieces fails with the pieces' volumes, so
+ * the loose ones can be found (a wall so thick the inner cut splits the shell, a cut that severs a tab). Bodies that are absent are left out.
+ */
+export function strayRow(k, bodies) {
+  const cm3 = (v) => (v >= 50 ? `${(Math.round(v / 100) / 10).toFixed(1)} cm³` : `${Math.round(v * 10) / 10} mm³`); // a small loose piece in mm³, so it never reads 0.0
+  const have = bodies.filter(([, sh]) => sh && sh.solids && sh.solids.length), many = [];
+  for (const [name, sh] of have) {
+    if (sh.solids.length < 2) continue;
+    const vols = sh.solids.map((s) => { try { return k.volume(s); } catch (_) { return 0; } }).sort((a, b) => b - a);
+    many.push(`${name} is ${sh.solids.length} separate solids (${cm3(vols[0])} and ${vols.slice(1).map(cm3).join(', ')} loose)`);
+  }
+  const names = have.map(([n]) => n);
+  return { check: 'every body is one solid (no stray pieces)', pass: many.length === 0, detail: many.length ? many.join('; ') : `${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || 'no body'} ${names.length > 1 ? 'are one solid each' : 'is one solid'}` };
+}
+
 export function createSession(k, { log = () => {} } = {}) {
   const { R } = k;
   const builds = new Map();
@@ -356,6 +372,11 @@ export function createSession(k, { log = () => {} } = {}) {
       scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact });
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
+      // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
+      // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
+      const stray = strayRow(k, [[fb, rec.bodies.get(fb) || (clam ? null : enc.gen.shell)], [fc, rec.bodies.get(fc) || (clam ? null : enc.gen.cap)]]);
+      const at = scorecard.checks.findIndex((c) => c.check === 'solid bodies are valid');
+      scorecard.checks.splice(at < 0 ? scorecard.checks.length : at, 0, stray); scorecard.pass = scorecard.checks.every((c) => c.pass);
       const t = scorecardToChecks(scorecard);
       for (const c of t.checks) add(c);
       Object.assign(metrics, t.metrics);
