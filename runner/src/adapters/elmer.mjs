@@ -31,14 +31,52 @@ export function readStructural(vtu, nodeCount) {
   return { u: Float64Array.from(u, (v) => v * 1e3), vm: Float64Array.from(vm, (v) => v / 1e6) };
 }
 /**
- * Check that Elmer's result lists the mesh nodes in the order the adapter wrote them (the readers map fields by index). Elmer writes
- * points in metres; `nodes` are in mm. Throws when a point is further than 1e-4 of the model size from its node (room for ASCII output rounding; nodes are an element apart).
+ * Put Elmer's result in the mesh's node order. The readers map fields to nodes by index, and Elmer's VTU writer does not keep the
+ * order of mesh.nodes (seen in the first real run: the points come out permuted). Elmer writes points in metres; `nodes` are in mm.
+ * `tets` are the mesh's tetrahedra (global node indices, in the order of mesh.elements). Tried in turn, each checked against the
+ * coordinates: the same order; Elmer's GeometryIds point field (the mesh node numbers, from "Save Geometry Ids"); the tetrahedra in
+ * element order (cell i of type tetra is element i); the coordinates alone. A point must lie within 1e-4 of the model size of its node
+ * (room for ASCII rounding; nodes are a good part of an element apart). Returns { points, pointData } in mesh order, or throws.
  */
-export function checkPointOrder(vtu, nodes) {
-  if (vtu.points.length !== nodes.length) return; // the readers report a count mismatch with their own message
+export function alignToMesh(vtu, nodes, tets) {
+  const n = nodes.length / 3;
+  if (vtu.points.length !== nodes.length) throw new Error(`Elmer's result has ${vtu.points.length / 3} nodes; the mesh has ${n} (did Elmer renumber or partition the mesh?)`);
   let lo = Infinity, hi = -Infinity; for (const v of nodes) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const tol = 1e-4 * Math.max(hi - lo, 1e-9);
-  for (let i = 0; i < nodes.length; i++) if (Math.abs(vtu.points[i] * 1e3 - nodes[i]) > tol) throw new Error(`Elmer's result lists node ${Math.floor(i / 3) + 1} at a different place than the mesh (did Elmer renumber the mesh?); its fields cannot be mapped`);
+  const tol = 1e-4 * Math.max(hi - lo, 1e-9), P = (i, k) => vtu.points[3 * i + k] * 1e3;
+  const near = (i, q) => Math.abs(P(i, 0) - nodes[3 * q]) <= tol && Math.abs(P(i, 1) - nodes[3 * q + 1]) <= tol && Math.abs(P(i, 2) - nodes[3 * q + 2]) <= tol;
+  const valid = (perm) => { if (!perm) return false; const seen = new Uint8Array(n); for (let i = 0; i < n; i++) { const q = perm[i]; if (!(q >= 0 && q < n) || seen[q] || !near(i, q)) return false; seen[q] = 1; } return true; };
+  const identity = () => Int32Array.from({ length: n }, (_, i) => i);
+  const geometryIds = () => { const g = pickField(vtu, ['geometryids', 'geometry ids'], 1); return g ? Int32Array.from(g, (v) => Math.round(v) - 1) : null; };
+  const byElements = () => {
+    const c = vtu.cells; if (!c || !c.types) return null;
+    const perm = new Int32Array(n).fill(-1); let e = 0;
+    for (let k = 0; k < c.types.length && e < tets.length / 4; k++) {
+      if (c.types[k] !== 10) continue; const end = c.offsets[k];
+      for (let j = 0; j < 4; j++) { const vi = c.connectivity[end - 4 + j], q = tets[4 * e + j]; if (perm[vi] >= 0 && perm[vi] !== q) return null; perm[vi] = q; }
+      e++;
+    }
+    return e === tets.length / 4 ? perm : null;
+  };
+  const byCoordinates = () => {
+    const cell = 4 * tol, key = (x, y, z) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`, grid = new Map();
+    for (let q = 0; q < n; q++) { const k = key(nodes[3 * q], nodes[3 * q + 1], nodes[3 * q + 2]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(q); }
+    const perm = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      const cx = Math.floor(P(i, 0) / cell), cy = Math.floor(P(i, 1) / cell), cz = Math.floor(P(i, 2) / cell); let hit = -1, count = 0;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const q of grid.get(`${cx + a},${cy + b},${cz + d}`) || []) if (near(i, q)) { hit = q; count++; }
+      if (count !== 1) return null; perm[i] = hit;
+    }
+    return perm;
+  };
+  for (const make of [identity, geometryIds, byElements, byCoordinates]) {
+    const perm = make(); if (!valid(perm)) continue;
+    if (make === identity) return vtu;
+    const points = new Float64Array(3 * n), pointData = {};
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) points[3 * perm[i] + k] = vtu.points[3 * i + k];
+    for (const [name, f] of Object.entries(vtu.pointData)) { const d = new Float64Array(f.data.length); for (let i = 0; i < n; i++) for (let c = 0; c < f.ncomp; c++) d[f.ncomp * perm[i] + c] = f.data[f.ncomp * i + c]; pointData[name] = { ncomp: f.ncomp, data: d }; }
+    return { ...vtu, points, pointData };
+  }
+  throw new Error("Elmer's result lists its points in an order that could not be matched to the mesh (not by GeometryIds, element order or position); its fields cannot be mapped");
 }
 export function readThermal(vtu, nodeCount) {
   if (vtu.points.length !== 3 * nodeCount) throw new Error(`Elmer's result has ${vtu.points.length / 3} nodes; the mesh has ${nodeCount}`);
@@ -76,8 +114,7 @@ export const elmer = {
       // Elmer may resolve the results directory against the mesh directory, so look in both (the case folder first).
       const vtus = [dir, path.join(dir, 'mesh')].flatMap((d) => fs.readdirSync(d).filter((f) => /\.vtu$/.test(f)).sort().map((f) => path.join(d, f)));
       if (!vtus.length) throw new Error(`ElmerSolver finished but wrote no .vtu file; its last lines: ${r.out.trim().split('\n').slice(-6).map((l) => l.trim()).join(' | ').slice(0, 1200)}`);
-      const vtu = parseVtu(fs.readFileSync(vtus[0]));
-      checkPointOrder(vtu, C.nodes);
+      const vtu = alignToMesh(parseVtu(fs.readFileSync(vtus[0])), C.nodes, Int32Array.from(C.bodies.flatMap((b) => Array.from(b.tets))));
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
       return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), sif_bytes: sif.length } };
