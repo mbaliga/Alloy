@@ -66,7 +66,15 @@ No file in `forge/src` changed.
 
 I reread the Done list and checked each item against the tests above. A fresh agent did not verify it: this session ran as the Codex lane inside one task.
 
-## Open questions for the owner
+## Owner decisions (Dec 18, 2026: "Go with your defaults")
+
+All three keep the v1 behaviour described below; each can be revisited in DR-2 (CX-12) once Draft's UI uses the solver.
+
+1. Exactly degenerate starting poses keep reporting a conflict; Draft avoids drawing exact collinear starts.
+2. `free` stays per point (directions a point can move), not per independent freedom.
+3. Blame for coincident merges stays structural for v1.
+
+## Questions as they were put to the owner
 
 1. **Exactly degenerate starting poses.** A sketch drawn with three corners exactly in line cannot leave the line and reports a conflict. Should the solver nudge such a pose (deterministically) before solving, or should Draft avoid drawing exact collinear starts? Today it reports, as the note says.
 2. **`free` per point** says how many directions a point can move, possibly carrying other points, so the counts do not add up to `dof`. Is that what Draft's UI wants, or should it be per independent freedom?
