@@ -1,0 +1,52 @@
+{
+  "name": "distance between two fixed points that disagrees with them",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "p": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "q": {
+        "x": 5,
+        "y": 0
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "fq",
+        "type": "fixed",
+        "refs": [
+          "q"
+        ]
+      },
+      {
+        "id": "k",
+        "type": "distance",
+        "refs": [
+          "p",
+          "q"
+        ],
+        "value": 10
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 0,
+    "conflicts": [
+      {
+        "constraint": "k",
+        "against": [
+          "fq"
+        ],
+        "entities": [
+          "p",
+          "q"
+        ]
+      }
+    ]
+  }
+}

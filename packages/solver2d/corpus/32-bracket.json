@@ -1,0 +1,263 @@
+{
+  "name": "L bracket with an inside fillet and a hole, fully constrained",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "O": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "A": {
+        "x": 59,
+        "y": 1
+      },
+      "B": {
+        "x": 61,
+        "y": 9
+      },
+      "C": {
+        "x": 14,
+        "y": 11
+      },
+      "E": {
+        "x": 16,
+        "y": 14
+      },
+      "D": {
+        "x": 11,
+        "y": 16
+      },
+      "F": {
+        "x": 9,
+        "y": 49
+      },
+      "G": {
+        "x": 1,
+        "y": 51
+      },
+      "H": {
+        "x": 29,
+        "y": 6
+      }
+    },
+    "entities": {
+      "oa": {
+        "type": "line",
+        "p1": "O",
+        "p2": "A"
+      },
+      "ab": {
+        "type": "line",
+        "p1": "A",
+        "p2": "B"
+      },
+      "bc": {
+        "type": "line",
+        "p1": "B",
+        "p2": "C"
+      },
+      "fil": {
+        "type": "arc",
+        "c": "E",
+        "p1": "D",
+        "p2": "C"
+      },
+      "df": {
+        "type": "line",
+        "p1": "D",
+        "p2": "F"
+      },
+      "fg": {
+        "type": "line",
+        "p1": "F",
+        "p2": "G"
+      },
+      "go": {
+        "type": "line",
+        "p1": "G",
+        "p2": "O"
+      },
+      "hole": {
+        "type": "circle",
+        "c": "H",
+        "r": 1.5
+      }
+    },
+    "constraints": [
+      {
+        "id": "h1",
+        "type": "horizontal",
+        "refs": [
+          "oa"
+        ]
+      },
+      {
+        "id": "v1",
+        "type": "vertical",
+        "refs": [
+          "ab"
+        ]
+      },
+      {
+        "id": "h2",
+        "type": "horizontal",
+        "refs": [
+          "bc"
+        ]
+      },
+      {
+        "id": "v2",
+        "type": "vertical",
+        "refs": [
+          "df"
+        ]
+      },
+      {
+        "id": "h3",
+        "type": "horizontal",
+        "refs": [
+          "fg"
+        ]
+      },
+      {
+        "id": "v3",
+        "type": "vertical",
+        "refs": [
+          "go"
+        ]
+      },
+      {
+        "id": "t1",
+        "type": "tangent",
+        "refs": [
+          "bc",
+          "fil"
+        ]
+      },
+      {
+        "id": "t2",
+        "type": "tangent",
+        "refs": [
+          "df",
+          "fil"
+        ]
+      },
+      {
+        "id": "len",
+        "type": "distance",
+        "refs": [
+          "O",
+          "A"
+        ],
+        "value": 60
+      },
+      {
+        "id": "foot",
+        "type": "distance",
+        "refs": [
+          "A",
+          "B"
+        ],
+        "value": 10
+      },
+      {
+        "id": "web",
+        "type": "distance",
+        "refs": [
+          "F",
+          "G"
+        ],
+        "value": 10
+      },
+      {
+        "id": "tall",
+        "type": "distance",
+        "refs": [
+          "G",
+          "O"
+        ],
+        "value": 50
+      },
+      {
+        "id": "fr",
+        "type": "radius",
+        "refs": [
+          "fil"
+        ],
+        "value": 5
+      },
+      {
+        "id": "hx",
+        "type": "distance",
+        "refs": [
+          "O",
+          "H"
+        ],
+        "value": 30,
+        "axis": "x"
+      },
+      {
+        "id": "hy",
+        "type": "distance",
+        "refs": [
+          "O",
+          "H"
+        ],
+        "value": 5,
+        "axis": "y"
+      },
+      {
+        "id": "hd",
+        "type": "radius",
+        "refs": [
+          "hole"
+        ],
+        "value": 4,
+        "diameter": true
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "free": [],
+    "positions": {
+      "A": [
+        60,
+        0
+      ],
+      "B": [
+        60,
+        10
+      ],
+      "C": [
+        15,
+        10
+      ],
+      "E": [
+        15,
+        15
+      ],
+      "D": [
+        10,
+        15
+      ],
+      "F": [
+        10,
+        50
+      ],
+      "G": [
+        0,
+        50
+      ],
+      "H": [
+        30,
+        5
+      ]
+    },
+    "radii": {
+      "hole": 2
+    }
+  }
+}

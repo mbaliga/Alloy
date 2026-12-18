@@ -1,0 +1,39 @@
+{
+  "name": "an arc whose start is its centre",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "s": {
+        "x": 0,
+        "y": 0
+      },
+      "e": {
+        "x": 5,
+        "y": 0
+      }
+    },
+    "entities": {
+      "a": {
+        "type": "arc",
+        "c": "c",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": []
+  },
+  "expect": {
+    "ok": false,
+    "degenerate": [
+      {
+        "constraint": null,
+        "entity": "a"
+      }
+    ]
+  }
+}

@@ -15,6 +15,7 @@
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
 import { plainMsg } from '../../src/occt/plain.js';
+import { offsetPoly, clipRect } from '../../src/part-shapes.js'; // E5: keep-outs that follow the part's outline
 
 export const FASTENERS = {
   M2: { pilotR: 0.8, clearR: 1.1, headR: 2.1 },
@@ -84,7 +85,27 @@ export function throughBox(co, pcb, bound, b = co.box) {
   return out;
 }
 
-function cavityShapes(k, pcb, enc, ref, bound) {
+/** E5: the component's outline (its y-z shadow, clipped to its box) when it has one and is a plain box part, else null. */
+export function outlineOf(c) {
+  if (c.kind === 'cylinder' || !Array.isArray(c.outline) || c.outline.length < 3 || c.insert === 'bottom' || c.edgeSlot) return null;
+  const b = c.box, P = clipRect(c.outline, b[2], b[3], b[4], b[5]);
+  return P.length >= 3 ? P : null;
+}
+/**
+ * E5: the outline grown by `grow` (mitre joins) and extruded along x from x0 to x1: a cavity, a keep-out or a plug that follows the part. Null when
+ * the component has no outline. A prism the kernel cannot make, or makes invalid, is null too and the warning names the part: the box is used.
+ */
+export function outlinePrism(k, c, grow, x0, x1, warn) {
+  const P = outlineOf(c); if (!P) return null;
+  try {
+    const s = k.prism('x', offsetPoly(P, grow), x0, x1);
+    if (s && s.solids && s.solids.length && k.isValid(s) !== false) return s;
+  } catch (_) { /* below */ }
+  warn && warn(`${c.name}: its outline did not make a valid solid, so its box was used`);
+  return null;
+}
+
+function cavityShapes(k, pcb, enc, ref, bound, warn) {
   const c = enc.clearance, yB = enc.yBottom, xr = ref.xRear + REAR_OVERRUN;
   const out = [];
   for (const comp of pcb.components || []) {
@@ -99,7 +120,8 @@ function cavityShapes(k, pcb, enc, ref, bound) {
       x0 -= cc; z0 -= cc; z1 += cc; y1 += cc; y0 -= cc; x1 += cc;
       if (comp.insert === 'rear') x1 = xr;
       if (comp.insert === 'bottom') y0 = yB - 1;
-      out.push(k.box(x0, x1, y0, y1, z0, z1));
+      const op = outlinePrism(k, comp, cc, x0, x1, warn); // E5: the outline moved out by the clearance, run along x (to the rear overrun for a rear insert)
+      out.push(op || k.box(x0, x1, y0, y1, z0, z1));
       if (comp.edgeSlot) {
         const es = comp.edgeSlot;
         out.push(k.box(x0, xr, es.y[0], es.y[1], b[4] - cc - es.depth, b[5] + cc + es.depth));
@@ -135,12 +157,12 @@ function cradleShapes(k, pcb, enc, ref) {
   return out;
 }
 
-/** Keep-out solids, no clearance (used by the checks and as ghost references). */
-export function keepoutShapes(k, pcb) {
+/** Keep-out solids, no clearance (used by the checks and as ghost references). E5: a component with an outline gets its outline prism. */
+export function keepoutShapes(k, pcb, warn) {
   const o = {};
   for (const c of pcb.components || []) {
     if (c.kind === 'cylinder') { const cy = c.cyl; o[c.name] = k.cyl(cy.axis || 'x', cy.r, cy.a0, cy.a1, cy.c[0], cy.c[1]); }
-    else o[c.name] = k.box(...c.box);
+    else o[c.name] = outlinePrism(k, c, 0, c.box[0], c.box[1], warn) || k.box(...c.box);
   }
   return o;
 }
@@ -208,7 +230,7 @@ function buildCap(k, pcb, enc, ref, st, warn, bound) {
     const comp = comps.find((x) => x.name === nm); if (!comp) { warn(`cap: no component "${nm}" for the plug`); continue; }
     const cc = enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
     const [, , y0, y1, z0, z1] = componentBox(comp);
-    plugs.push(k.box(ref.xRear - plugD, ref.xRear, y0 - cc + shrink, y1 + cc - shrink, z0 - cc + shrink, z1 + cc - shrink));
+    plugs.push(outlinePrism(k, comp, cc - shrink, ref.xRear - plugD, ref.xRear, warn) || k.box(ref.xRear - plugD, ref.xRear, y0 - cc + shrink, y1 + cc - shrink, z0 - cc + shrink, z1 + cc - shrink)); // E5: the plug follows the outline, or it hits the shell
   }
   let body = plate;
   if (plugs.length) {
@@ -263,7 +285,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   // the box of all body material (the outer loft and any kept region): an opening runs out past it (throughBox)
   let bound = null; try { const bb = k.bounds(shell); bound = [bb.min[0], bb.max[0], bb.min[1], bb.max[1], bb.min[2], bb.max[2]]; } catch (_) { bound = null; }
   shell = stage('subtract void', () => shell.cut(voidS));
-  const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound)));
+  const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound, warn)));
   shell = stage('subtract cavity', () => shell.cut(cavity));
 
   if (style === 'cell') {
@@ -306,5 +328,5 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
     try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }
   }
-  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings };
+  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb, warn), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings };
 }

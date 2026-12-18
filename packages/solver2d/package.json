@@ -1,0 +1,15 @@
+{
+  "name": "@alloy/solver2d",
+  "version": "0.1.0",
+  "description": "Alloy's 2D sketch constraint solver: plain ES modules, no dependencies, synchronous",
+  "type": "module",
+  "private": true,
+  "main": "src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "scripts": {
+    "test": "node --test test/solver2d.test.mjs test/corpus.test.mjs"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,293 @@
+{
+  "name": "rounded rectangle: a large change of width keeps every side and arc",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "C1": {
+        "x": 5,
+        "y": 5,
+        "fixed": true
+      },
+      "C2": {
+        "x": 45,
+        "y": 5
+      },
+      "C3": {
+        "x": 45,
+        "y": 25
+      },
+      "C4": {
+        "x": 5,
+        "y": 25
+      },
+      "P1": {
+        "x": 5,
+        "y": 0.2
+      },
+      "P2": {
+        "x": 44,
+        "y": 0
+      },
+      "P3": {
+        "x": 50,
+        "y": 5.5
+      },
+      "P4": {
+        "x": 50.5,
+        "y": 25
+      },
+      "P5": {
+        "x": 45,
+        "y": 30
+      },
+      "P6": {
+        "x": 5.5,
+        "y": 29.5
+      },
+      "P7": {
+        "x": 0,
+        "y": 24
+      },
+      "P8": {
+        "x": 0.3,
+        "y": 5
+      }
+    },
+    "entities": {
+      "b": {
+        "type": "line",
+        "p1": "P1",
+        "p2": "P2"
+      },
+      "r": {
+        "type": "line",
+        "p1": "P3",
+        "p2": "P4"
+      },
+      "t": {
+        "type": "line",
+        "p1": "P5",
+        "p2": "P6"
+      },
+      "l": {
+        "type": "line",
+        "p1": "P7",
+        "p2": "P8"
+      },
+      "BR": {
+        "type": "arc",
+        "c": "C2",
+        "p1": "P2",
+        "p2": "P3"
+      },
+      "TR": {
+        "type": "arc",
+        "c": "C3",
+        "p1": "P4",
+        "p2": "P5"
+      },
+      "TL": {
+        "type": "arc",
+        "c": "C4",
+        "p1": "P6",
+        "p2": "P7"
+      },
+      "BL": {
+        "type": "arc",
+        "c": "C1",
+        "p1": "P8",
+        "p2": "P1"
+      }
+    },
+    "constraints": [
+      {
+        "id": "hb",
+        "type": "horizontal",
+        "refs": [
+          "b"
+        ]
+      },
+      {
+        "id": "ht",
+        "type": "horizontal",
+        "refs": [
+          "t"
+        ]
+      },
+      {
+        "id": "vr",
+        "type": "vertical",
+        "refs": [
+          "r"
+        ]
+      },
+      {
+        "id": "vl",
+        "type": "vertical",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "t1",
+        "type": "tangent",
+        "refs": [
+          "b",
+          "BR"
+        ]
+      },
+      {
+        "id": "t2",
+        "type": "tangent",
+        "refs": [
+          "r",
+          "BR"
+        ]
+      },
+      {
+        "id": "t3",
+        "type": "tangent",
+        "refs": [
+          "r",
+          "TR"
+        ]
+      },
+      {
+        "id": "t4",
+        "type": "tangent",
+        "refs": [
+          "t",
+          "TR"
+        ]
+      },
+      {
+        "id": "t5",
+        "type": "tangent",
+        "refs": [
+          "t",
+          "TL"
+        ]
+      },
+      {
+        "id": "t6",
+        "type": "tangent",
+        "refs": [
+          "l",
+          "TL"
+        ]
+      },
+      {
+        "id": "t7",
+        "type": "tangent",
+        "refs": [
+          "l",
+          "BL"
+        ]
+      },
+      {
+        "id": "t8",
+        "type": "tangent",
+        "refs": [
+          "b",
+          "BL"
+        ]
+      },
+      {
+        "id": "e1",
+        "type": "equal",
+        "refs": [
+          "BR",
+          "TR"
+        ]
+      },
+      {
+        "id": "e2",
+        "type": "equal",
+        "refs": [
+          "TR",
+          "TL"
+        ]
+      },
+      {
+        "id": "e3",
+        "type": "equal",
+        "refs": [
+          "TL",
+          "BL"
+        ]
+      },
+      {
+        "id": "rad",
+        "type": "radius",
+        "refs": [
+          "BL"
+        ],
+        "value": 5
+      },
+      {
+        "id": "width",
+        "type": "distance",
+        "refs": [
+          "P3",
+          "l"
+        ],
+        "value": 50
+      },
+      {
+        "id": "height",
+        "type": "distance",
+        "refs": [
+          "P5",
+          "b"
+        ],
+        "value": 30
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0
+  },
+  "then": [
+    {
+      "setValue": [
+        "width",
+        200
+      ]
+    },
+    {
+      "solve": {
+        "ok": true,
+        "dof": 0,
+        "positions": {
+          "P3": [
+            200,
+            5
+          ],
+          "C2": [
+            195,
+            5
+          ]
+        }
+      }
+    },
+    {
+      "setValue": [
+        "height",
+        12
+      ]
+    },
+    {
+      "solve": {
+        "ok": true,
+        "dof": 0,
+        "positions": {
+          "P5": [
+            195,
+            12
+          ]
+        }
+      }
+    }
+  ]
+}

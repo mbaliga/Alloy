@@ -12,7 +12,8 @@
 //     keep       "keep from original": the solid's volume stays in the shell (a clamp region of the original casing)
 import { clone, emptyPcb, defaultFeature } from './model.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
-import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
+import { orientOf, orientBox, turn, IDENTITY, previewCache } from './assembly.js';
+import { shapesMode, outlineOfVerts, partVerts } from './part-shapes.js'; // E5: keep-outs that follow the part's shadow
 import { effAsset, live, offOf } from './part-ops.js';
 import { MAX_COMPONENTS, clusterBoxes, kindOfPart, NO_AUTO_OPENING } from './device.js';
 
@@ -66,13 +67,23 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
   const flags = (p) => ({ ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }), ...(p.face ? { openDir: p.face } : {}) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
   const wrapped = []; // components made from tag "component": the ones that may be merged
+  // E5: with real part shapes (pcb.partShapes 'real') and the preview mesh in memory, a part's box is the true box of its vertices as drawn
+  // (a turned part no longer gets the box of its turned box) and it gets an outline: its y-z shadow. No mesh: boxes, as before.
+  const real = shapesMode(pcb) === 'real', pv = real ? previewCache.get(assetId, a) : null, shapeOf = new Map();
+  const shaped = (idx) => {
+    if (!pv || !pv.parts[idx]) return null;
+    if (!shapeOf.has(idx)) { let r = null; try { r = outlineOfVerts(partVerts(a, pv, idx)); } catch (_) { r = null; } shapeOf.set(idx, r && r.box ? r : null); }
+    return shapeOf.get(idx);
+  };
+  const realBox = (idx, box) => { const r = shaped(idx); return r ? r.box : box; };
+  const withOutline = (idx) => { const r = shaped(idx); return r && r.outline ? { outline: r.outline } : {}; };
   for (const [idx, p0] of a.parts.entries()) {
     if (!live(p0)) continue;
     const p = { ...p0, bbox: orientBox(ea.parts[idx].bbox, M) }; // the enclosure frame
     if (p.tag === 'board' || p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') kept.push({ source: assetId, part: idx });
     if (p.tag === 'board') comps.push({ _o: idx, name: uniq(safe(p.name, p.i)), kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
-    else if (p.tag === 'component') wrapped.push({ idx, p, box: boxOf(p.bbox) });
-    else if (p.tag === 'keepout') comps.push({ _o: idx, name: uniq(safe(p.name, p.i)), kind: 'box', role: 'keepout', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal' });
+    else if (p.tag === 'component') wrapped.push({ idx, p, box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox) });
+    else if (p.tag === 'keepout') comps.push({ _o: idx, name: uniq(safe(p.name, p.i)), kind: 'box', role: 'keepout', box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox), ...(real ? withOutline(idx) : {}), source: assetId, part: idx, clearance: 'normal' });
     else if (p.tag === 'keep') keeps.push({ name: uniq(safe(p.name, p.i)), source: assetId, pi: idx, ...(offOf(p0).some((v) => v) ? { offset: offOf(p0).slice() } : {}), part: { bbox: { min: p0.bbox.min, max: p0.bbox.max } }, boxes: [boxOf(p.bbox)] }); // part.bbox stays in the STEP frame: the kernel finds the solid by it, then turns it
   }
   // which wrapped parts get a keep-out of their own
@@ -87,7 +98,7 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
     const cover = [...comps.map((c) => c.box), ...single.map((w) => w.box)];
     merge = merge.filter((w) => !cover.some((b) => inside(w.box, b, 0.2)));
   }
-  for (const w of single) comps.push({ _o: w.idx, name: uniq(safe(w.p.name, w.p.i)), kind: 'box', role: 'component', box: w.box, source: assetId, part: w.idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 }, ...flags(w.p) });
+  for (const w of single) comps.push({ _o: w.idx, name: uniq(safe(w.p.name, w.p.i)), kind: 'box', role: 'component', box: w.box, ...(real ? withOutline(w.idx) : {}), source: assetId, part: w.idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 }, ...flags(w.p) });
   if (merge.length) {
     const cl = clusterBoxes(merge.map((w) => ({ i: w.idx, box: w.box })), Math.max(1, MAX_COMPONENTS - comps.length));
     cl.forEach((c, k) => comps.push({ _o: Math.min(...c.members), name: uniq(`Small parts ${k + 1} x${c.members.length}`), kind: 'box', role: 'component', box: c.box, source: assetId, members: c.members, clearance: 'normal', insert: 'rear', wall: { extra: 1.0 } }));

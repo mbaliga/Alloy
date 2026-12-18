@@ -22,7 +22,9 @@ import { bedDetail, bedState } from '../bed.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
-import { effAsset } from '../part-ops.js';
+import { effAsset, offOf, rotOf } from '../part-ops.js';
+import { assetSig, bindParts, shapesMode, MAX_FACES } from '../part-shapes.js'; // E5: one binding of parts to B-rep solids per file; real part shapes in the checks
+import { outlineOf } from '../../templates/pcb-enclosure/generate.js';
 import { RAW, plainMsg } from './plain.js';
 import { meaningStep, meaningRows } from './meaning-build.js'; // E7: button cap, light pipe, label; and what tagged parts need
 
@@ -70,13 +72,38 @@ export function createSession(k, { log = () => {} } = {}) {
   let nextId = 1;
 
   async function loadSource(id, asset) {
-    const sig = (asset.stepB64 || '').length + ':' + id;
+    const sig = assetSig(asset) + ':' + id; // E5: a hash of the whole file, so a re-import of the same length is read again
     const c = sources.get(id);
     if (c && c.sig === sig) return c.shape;
     const bytes = b64ToBytes(asset.stepB64);
     const shape = await R.importSTEP(new Blob([bytes]));
     sources.set(id, { sig, shape });
     return shape;
+  }
+
+  /**
+   * E5: parts bound to the B-rep solids of their file, once per file (signature) and list of parts: unique, greedy by box difference (part-shapes.js
+   * bindParts). Split pieces are not bound. -> { bind: [solid index | -1], unbound: [part index], solids: [Shape], ms }
+   */
+  const bindings = new Map();
+  function bindingOf(a, comp) {
+    const key = assetSig(a) + '|' + a.parts.length + '|' + a.parts.map((p) => (p.raw != null ? 's' : '')).join('');
+    let b = bindings.get(key);
+    if (b && b.comp === comp) return b;
+    const t0 = Date.now(), sol = boundsOf(comp);
+    const r = bindParts(a.parts.map((p) => ({ bbox: p.bbox, vol: p.vol, skip: p.raw != null })), sol.map((x) => ({ box: x.b })), (j) => k.volume(sol[j].s));
+    b = { ...r, solids: sol.map((x) => x.s), comp, ms: Date.now() - t0 };
+    bindings.set(key, b); if (bindings.size > 8) bindings.delete(bindings.keys().next().value);
+    return b;
+  }
+  const boundSolid = (a, comp, i) => { if (!a || !comp || !a.parts[i]) return null; const b = bindingOf(a, comp); return b.bind[i] >= 0 ? b.solids[b.bind[i]] : null; };
+  /** A bound solid in the enclosure frame as the preview draws its part: the file's orientation, then rot about the middle of its box, then offset. A new shape. */
+  function placedSolid(sol, a, p) {
+    let s = orientShape(sol, a); if (s === sol) s = s.clone();
+    const rot = rotOf(p), off = offOf(p);
+    if (rot.some((v) => v)) { const { angle, axis } = axisAngle(eulerZYX(rot)), c = apply3(orientOf(a), [0, 1, 2].map((q) => (p.bbox.min[q] + p.bbox.max[q]) / 2)); s = s.rotate(angle, c, axis); }
+    if (off.some((v) => v)) s = s.translate(off[0], off[1], off[2]);
+    return s;
   }
 
   /** Pick the solid of an imported compound that matches a part's bounding box (names do not survive the B-rep reader). The boxes are measured once per compound. */
@@ -93,15 +120,38 @@ export function createSession(k, { log = () => {} } = {}) {
     }
     return bd < tolMax ? best : null;
   }
+  /**
+   * E5 (real part shapes): what the interference and wall rows measure for each component. A component made from one part whose solid is bound gets
+   * that solid as drawn ('shape'); one whose solid has over MAX_FACES faces, or is not bound, its outline prism ('outline', the keep-out) or its box
+   * ('box'), with the reason. -> { shapes: { name: { shape?, how, why? } }, made: [Shape], summary: { shape, outline, box, unbound: [names] } }
+   */
+  function realShapes(project, pcb, src) {
+    const shapes = {}, made = [], summary = { shape: 0, outline: 0, box: 0, unbound: [] };
+    for (const c of pcb.components || []) {
+      const fallback = outlineOf(c) ? 'outline' : 'box';
+      const a = c.source && project.assets && project.assets[c.source], comp = a && src[c.source];
+      if (a && a.kind === 'assembly' && !comp && Number.isInteger(c.part)) { // the bytes were left out of the saved project (over the storage limit) or could not be read
+        shapes[c.name] = { how: fallback, why: a.stepDropped ? 'the STEP file is not in this saved project: import it again to check its solids' : !a.stepB64 ? 'no STEP file behind this assembly' : 'the STEP file could not be read as B-rep' }; summary[fallback]++; summary.unbound.push(c.name); continue;
+      }
+      if (!a || !comp || !Number.isInteger(c.part) || Array.isArray(c.members)) { shapes[c.name] = { how: fallback, ...(Array.isArray(c.members) ? { why: 'several small parts in one box' } : {}) }; summary[fallback]++; continue; }
+      const p = a.parts[c.part], sol = boundSolid(a, comp, c.part);
+      if (!sol) { shapes[c.name] = { how: fallback, why: 'no B-rep solid bound to this part' }; summary[fallback]++; summary.unbound.push(c.name); continue; }
+      let nf = 0; try { nf = sol.faces.length; } catch (_) { nf = 0; }
+      if (nf > MAX_FACES) { shapes[c.name] = { how: fallback, why: `its solid has ${nf} faces (over ${MAX_FACES})` }; summary[fallback]++; continue; }
+      const sh = placedSolid(sol, a, p); made.push(sh);
+      shapes[c.name] = { shape: sh, how: 'shape' }; summary.shape++;
+    }
+    return { shapes, made, summary };
+  }
   /** The solids of every wrapped part, in the enclosure frame and moved by their offsets, for the exact "kept part is inside" check. */
   function keptSolids(project, src) {
     const out = [], eff = {};
     for (const kp of (project.pcb && project.pcb.kept) || []) {
       const a = project.assets && project.assets[kp.source], p = a && a.parts && a.parts[kp.part]; if (!p || p.deleted) continue;
       const e = eff[kp.source] || (eff[kp.source] = effAsset(a)), ob = orientBox(e.parts[kp.part].bbox, orientOf(a)), box = [ob.min[0], ob.max[0], ob.min[1], ob.max[1], ob.min[2], ob.max[2]];
-      const comp = src[kp.source], off = Array.isArray(p.offset) ? p.offset : null, turned = Array.isArray(p.rot) && p.rot.some((v) => v);
+      const comp = src[kp.source];
       let shape = null;
-      if (comp && !turned) { const sol = pickPart(comp, p) || pickPart(comp, p, 3); if (sol) { shape = orientShape(sol, a); if (off && off.some((v) => v)) shape = shape.translate(off[0], off[1], off[2]); } }
+      if (comp) { const sol = boundSolid(a, comp, kp.part); if (sol) shape = placedSolid(sol, a, p); } // E5: the bound solid, turned and moved as drawn
       const stick = p.role === 'sticks' && p.tag !== 'case' ? { stick: true } : {}; // a Sticks-out part always gets the exact interference test (its tip is in an opening)
       if (!shape) { out.push({ name: p.name, shape: k.box(...box), byBox: true, box, ...stick }); continue; }
       out.push({ name: p.name, shape, box, ...stick });
@@ -209,7 +259,7 @@ export function createSession(k, { log = () => {} } = {}) {
     const idx = resolveParts(a, f.part), b = featureBox(f, num);
     let region = null;
     for (const i of idx) {
-      const solid = pickPart(src[f.asset], a.parts[i]) || pickPart(src[f.asset], a.parts[i], 3); // a curved solid's B-rep box can be a little looser than the preview mesh box
+      const solid = boundSolid(a, src[f.asset], i); // E5: the part's bound solid (one solid per part, never guessed)
       if (!solid) { warnings.push(`${f.name}: part "${a.parts[i].name}" was not found in the B-rep`); continue; }
       let piece;
       const os = orientShape(solid, a);
@@ -232,6 +282,25 @@ export function createSession(k, { log = () => {} } = {}) {
     bodies.set(tn, merged);
     if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
     status[f.id].kept_mm3 = r2(k.volume(region));
+  }
+
+  /**
+   * E5: an imported STEP model as a B-rep solid (so fillet, hollow and the rest work on it): its solids fused one at a time, scaled, then placed like
+   * any primitive. STL and OBJ stay on the Manifold kernel.
+   */
+  function importSolid(f, project, src, num) {
+    const a = project.assets && project.assets[f.asset];
+    if (!a) throw new Error(`asset "${f.asset}" missing (re-import the file)`);
+    if (!a.stepB64) throw new Error(`"${f.name || 'Import'}" is a mesh (STL or OBJ): a mesh builds on the Manifold kernel only. Switch the kernel to Manifold, or import the part as a STEP file`);
+    const comp = src[f.asset]; if (!comp) throw new Error(`"${f.name || 'Import'}": the STEP file could not be read as B-rep (re-import the file)`);
+    const sol = comp.solids && comp.solids.length ? comp.solids : [comp];
+    if (sol.length > 20) throw new Error(`"${f.name || 'Import'}" has ${sol.length} solids: a model import is joined into one body of at most 20 solids. Import it as a PCB assembly instead`);
+    let s = sol[0].clone();
+    for (const x of sol.slice(1)) s = s.fuse(x);
+    if (!s.solids || !s.solids.length || k.isValid(s) === false) throw new Error(`"${f.name || 'Import'}": the solids of this STEP file do not join into a valid body`);
+    const sc = num(f.scale || '1');
+    if (!(sc > 0)) throw new Error('scale must be above 0');
+    return Math.abs(sc - 1) > 1e-12 ? s.scale(sc, [0, 0, 0]) : s;
   }
 
   /** Build a document. Async only because STEP sources load through the B-rep reader. */
@@ -263,7 +332,8 @@ export function createSession(k, { log = () => {} } = {}) {
     const bodies = new Map(), refs = [], status = {}, warnings = [], extra = {};
     let fatal = null;
     const src = {};
-    for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.kind === 'assembly' && a.stepB64) { // a model import's STEP bytes are only there to be read again as an assembly
+    const imported = new Set(project.features.filter((f) => f.type === 'import' && !f.suppressed).map((f) => f.asset)); // E5: a STEP model in an import feature is read as B-rep too
+    for (const [aid, a] of Object.entries(project.assets || {})) if (a && a.stepB64 && (a.kind === 'assembly' || imported.has(aid))) {
       try { const comp = await loadSource(aid, a); src[aid] = comp; } catch (e) { warnings.push(`asset "${aid}" could not be read as B-rep: ${plainMsg(e, 'the file is not a readable solid model')}`); }
     }
     const mctx = { project, num, vec, bodies, refs, warnings, bounds: (n) => (bodies.get(n) ? k.bounds(bodies.get(n)) : null) };
@@ -280,7 +350,7 @@ export function createSession(k, { log = () => {} } = {}) {
           const enc = encParams(project, f, num);
           if (!enc.stations) throw new Error('enclosure.spec.stations is missing');
           const sourcesById = {};
-          for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape(pickPart(src[kp.source], kp.part) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
+          for (const kp of pcb.keep || []) if (src[kp.source]) { const o = orientShape((Number.isInteger(kp.pi) ? boundSolid(project.assets[kp.source], src[kp.source], kp.pi) : pickPart(src[kp.source], kp.part)) || src[kp.source], project.assets[kp.source]), t = Array.isArray(kp.offset) ? kp.offset : null; sourcesById[kp.source] = t && t.some((v) => v) ? o.translate(t[0], t[1], t[2]) : o; } // a moved part keeps its offset (part-ops.js)
           const gen = (TWO_PART[enc.architecture] || generateEnclosure)(k, withTypeRoom(pcb), enc, /* E7: the cavity makes room for an internal plug and a pouch's swell; the same pcb when no part is tagged */ { sources: sourcesById, warn: (m) => warnings.push(`${f.name}: ${m}`) });
           bodies.set(f.body || 'Shell', gen.shell);
           if (gen.cap && (f.capBody || TWO_PART[enc.architecture])) bodies.set(f.capBody || 'Cap', gen.cap); // the lid of a two-part case is always a body
@@ -310,7 +380,7 @@ export function createSession(k, { log = () => {} } = {}) {
         }
         if (TYPES[f.type] && TYPES[f.type].meaning) { meaningStep(f, { k, project, num, bodies, extra }); return; } // E7
         if (isModelling(f.type) && mod.step(f, mctx)) return;
-        const m = placed(f, num, vec, PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
+        const m = placed(f, num, vec, f.type === 'import' ? importSolid(f, project, src, num) : PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
         for (const t of targets) {
@@ -369,7 +439,11 @@ export function createSession(k, { log = () => {} } = {}) {
       // the clamshell is checked as it is printed: its halves after every later feature (vents and cuts can reach a screw boss)
       const clam = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
       const gen = clam ? { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: rec.bodies.get(fc) || enc.gen.cap, emptied: [[fb, 'base'], [fc, 'lid']].filter(([n]) => !rec.bodies.get(n)).map(([, h]) => h) } : enc.gen; // a half a later feature emptied fails the clamshell rows
-      scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact });
+      const real = shapesMode(enc.pcb) === 'real' ? realShapes(P, enc.pcb, rec.extra.src || {}) : null; // E5: the parts' own solids for the interference and wall rows
+      try {
+        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, ...(real ? { shapes: real.shapes } : {}) });
+      } finally { if (real) k.dispose(...real.made); }
+      if (real) scorecard.metrics.part_shapes = real.summary;
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
@@ -453,5 +527,5 @@ export function createSession(k, { log = () => {} } = {}) {
     } finally { k.dispose(...made); }
   }
   /** Check helper for the loop: fills in the build status (the loop passes it because status lives in the build result). */
-  return { build, check, stepBytes, dispose, space, builds, k };
+  return { build, check, stepBytes, dispose, space, builds, k, bindingOf };
 }

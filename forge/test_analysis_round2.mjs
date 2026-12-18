@@ -8,6 +8,7 @@ import { airflowPreflight, ventWidths, secondsAt } from './src/analysis/airflow-
 import { remainingText, etaSeconds } from './src/analysis/eta.js';
 import { validateResult, finalizeResult } from './src/analysis/result.js';
 import { applyOps } from './src/model.js';
+import { machineSpeed, speedAfterRun, scaledLimit, describeLimit } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
 
 const load = (f) => { const c = {}; new Function('__core', fs.readFileSync(f, 'utf8'))(c); return c; };
 const AF = load('examples/ext/airflow/main.js'), T1 = load('examples/ext/thermal-estimate/main.js'), T3 = load('examples/ext/thermal-3d/main.js'), ST = load('examples/ext/structural/main.js');
@@ -21,8 +22,9 @@ test('airflow preflight (the UI) and the planner (the package) agree: the starte
   const { input, build } = await starter(), set = { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', detail: 'more' }; // the slow, fully resolved plan refuses a 30 s limit; the fast default does not (test_airflow.mjs)
   const bodies = build.bodies.map((b) => ({ name: b.name, bbox: b.bbox }));
   assert.deepEqual(ventWidths(input.project), AF.ventInfo(input));
+  machineSpeed(); // TF-1: the file's speed check, before the timed run (a second reading follows the run; the slower counts)
   const pf = airflowPreflight({ bodies, project: input.project, settings: set }), t0 = Date.now(), r = await AF.runAirflow(withExt(input, 'xyz.mdhv.airflow', set), ctx());
-  assert.ok(Date.now() - t0 < 3000, 'refused in a moment'); assert.ok(pf && pf.capNeed > 100, JSON.stringify(pf)); assert.equal(r.fix.settings.max_seconds, pf.capNeed, 'the same fix in the UI before the run and in the result');
+  { const ms = Date.now() - t0, sp = speedAfterRun(), lim = scaledLimit(3000, sp); console.log(describeLimit(`refused auto plan, took ${ms} ms`, 3000, sp, 'ms')); assert.ok(ms < lim, `refused in a moment: ${ms} ms, limit ${lim.toFixed(0)} ms`); } assert.ok(pf && pf.capNeed > 100, JSON.stringify(pf)); assert.equal(r.fix.settings.max_seconds, pf.capNeed, 'the same fix in the UI before the run and in the result');
   assert.match(pf.text, /Airflow would not run: the 2\.4 mm vents need 1\.20 mm voxels/); assert.match(r.invalid, /too coarse to see the vents/); assert.match(r.invalid, /Heat and Heat 3D give the temperatures and the vent flow/);
   assert.ok(!r.summary.some((x) => ['through_flow', 'dead_zone_fraction', 'max_speed'].includes(x.metric)), 'no normal-looking zero rows'); assert.deepEqual(r.fields, []);
   const plan = AF.autoPlan(input, { ...AF.parseSettings(set).settings, freeSpeed: 0 }, { natural: true, gpu: false, device: 'laptop' });
