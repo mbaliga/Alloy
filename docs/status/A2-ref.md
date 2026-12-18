@@ -74,6 +74,8 @@ The A2 code, the case, its tolerance and A2's validity record were not touched.
 | A2 enclosure against a fresh Elmer reference | success: reference made at 2 and 1.5 mm, harness 31 of 31 checks pass, `enclosure-vs-elmer-fine` PASS at 1.38 % |
 | A3 bracket against a fresh Elmer reference | success |
 
+With the reference committed (commit b5b4e7f, run 50313980221), the reference cases passed again (57 pass, 1 skipped). The enclosure job made the same values again, to the last digit (104.62578 and 104.64566 °C), and compared A2 with them: PASS at 1.38 %, 31 of 31 checks. The bracket job was skipped because nothing it depends on changed.
+
 ## Still open (owner decisions)
 
 1. **A2 `validated`.** The spec's rule (A2 "validated once the cases pass") is now met by the case file: 16 of 16 cases, 31 of 31 checks. A2's validity record in `forge/analysis/thermal-3d/package-main.js` still says `suite_passes: false`, and its `blocked_by` names this case with the old 98.8 °C. The case's `expectedDivergence` sentence (in `gen-thermal-3d-cases.mjs` and the case file) also describes the old reference; a passing case with that sentence is reported as a plain PASS. This session changed none of them. Moving A2 to `validated` for the reference inputs, and updating those three texts, is the owner's call.
