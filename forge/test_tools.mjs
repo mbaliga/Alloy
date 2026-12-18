@@ -142,3 +142,25 @@ test('the caller cannot choose who it is: the registry applies as "ai" (or as th
   const owner = createToolRegistry({ actor: 'user', client, getProject: () => h.P, setProject: (n) => { h.P = n; } });
   assert.equal((await owner.call('apply_ops', { ops: ext })).ok, true, 'the host that owns the registry can act as the user');
 });
+
+test('CR-1 export: a file written from a build with a failed feature says so, one plain line per failure, and the failed feature is not in the file', async () => {
+  let P = mk([['box', { name: 'a', body: 'A', size: [10, 10, 4] }], ['fillet', { name: 'round a', body: 'A', radius: 3 }], ['box', { name: 'c', body: 'C', size: [2, 2, 2], pos: [30, 0, 0] }]]);
+  const h = holder(P);
+  const b = (await h.reg.call('build', {})).result; assert.equal(b.ok, false); assert.equal(b.failing.length, 1);
+  for (const format of ['step', '3mf', 'stl']) {
+    const x = await h.reg.call('export', { format }); assert.equal(x.ok, true, format);
+    assert.equal(x.result.notes.length, 1, format + ': ' + JSON.stringify(x.result.notes));
+    assert.match(x.result.notes[0], /^round a failed and is not in this file: /); assert.doesNotMatch(x.result.notes[0], /WebAssembly|object /);
+  }
+  const clean = holder(BOX()); await clean.reg.call('build', {});
+  for (const format of ['step', 'stl']) assert.deepEqual((await clean.reg.call('export', { format })).result.notes, [], 'a clean build has no notes');
+});
+
+test('CR-1 empty result: a cut that consumes a whole body fails that feature plainly, rolls back, and the build is not ok', async () => {
+  const h = holder(mk([['box', { name: 'a', body: 'A', size: [10, 10, 4] }], ['box', { name: 'b', body: 'B', size: [10, 10, 4], pos: [30, 0, 0] }], ['box', { name: 'big', body: 'A', op: 'cut', size: [50, 50, 50] }]]));
+  const b = (await h.reg.call('build', {})).result;
+  assert.equal(b.ok, false); assert.equal(b.failing.length, 1); assert.match(b.failing[0].error, /"big" left nothing of A/);
+  assert.deepEqual(b.bodies.map((x) => x.name).sort(), ['A', 'B'], 'A is left as it was, it does not vanish');
+  const c = (await h.reg.call('check', {})).result; assert.equal(c.passed, false);
+  const x = (await h.reg.call('export', { format: 'step' })).result; assert.match(x.notes.join(' '), /big failed and is not in this file: .*left nothing of A/);
+});

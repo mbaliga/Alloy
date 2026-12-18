@@ -10,6 +10,13 @@ name: Runner with real Elmer
 # - The Elmer build is PINNED (owner's decision, CX-8): the PPA publishes dated nightlies and lists only the newest, so
 #   runner/ci/install-elmer.sh installs exactly ELMER_PIN, from the Actions cache or the PPA, and fails with a message when that build
 #   is gone instead of taking a newer one. Moving the pin is a deliberate change: re-run, re-check, record (runner/README.md).
+#
+# When each job runs (owner's decision, A3-fix, 2026-12-18): the bracket job takes about 13 minutes, so it runs only when A3's code or the
+# bracket case changes, or on demand (workflow_dispatch), not on every push that touches the runner or the validation folder. The
+# workflow's paths below are the union of both jobs' paths; the "changes" job then decides per job from the files the push or the pull
+# request changed (BRACKET_PATHS and RUNNER_PATHS). A manual dispatch runs both.
+# The A2 enclosure job (CX-9) follows the same rule: it runs when A2's code (the package, its bundle, the voxel-core and shared files
+# bundled into it), the enclosure case or its stored reference and inputs hash, or the runner change, or on demand (ENCLOSURE_PATHS).
 on:
   push:
     paths:
@@ -19,6 +26,10 @@ on:
       - 'forge/examples/ext/runner/**'
       - 'forge/examples/ext/structural/**'
       - 'forge/examples/ext/thermal-3d/**'
+      - 'forge/analysis/structural/**'
+      - 'forge/analysis/voxel-core/**'
+      - 'forge/analysis/thermal-3d/**'
+      - 'forge/analysis/shared/use-profile.js'
       - '.github/workflows/runner-elmer.yml'
   pull_request:
     paths:
@@ -28,6 +39,10 @@ on:
       - 'forge/examples/ext/runner/**'
       - 'forge/examples/ext/structural/**'
       - 'forge/examples/ext/thermal-3d/**'
+      - 'forge/analysis/structural/**'
+      - 'forge/analysis/voxel-core/**'
+      - 'forge/analysis/thermal-3d/**'
+      - 'forge/analysis/shared/use-profile.js'
       - '.github/workflows/runner-elmer.yml'
   workflow_dispatch:
     inputs:
@@ -54,8 +69,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Which jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.which.outputs.runner }}
+      bracket: ${{ steps.which.outputs.bracket }}
+      enclosure: ${{ steps.which.outputs.enclosure }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: which
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          # the runner reference cases: as before A3-fix
+          RUNNER_PATHS: '^(runner/|forge/analysis-validation/|forge/tools/make-reference\.mjs$|forge/examples/ext/runner/|forge/examples/ext/structural/|\.github/workflows/runner-elmer\.yml$)'
+          # the A3 bracket: A3's code (the package, its bundle and manifest, the voxel core it is built from) and the bracket case
+          # (the case file and its generator, and the tool that makes the Elmer reference)
+          BRACKET_PATHS: '^(forge/analysis/structural/|forge/analysis/voxel-core/(grid|cg|elastic|gpu-elastic)\.js$|forge/examples/ext/structural/|forge/analysis-validation/cases/structural\.json$|forge/analysis-validation/gen-structural-cases\.mjs$|forge/tools/make-reference\.mjs$)'
+          # the A2 enclosure (CX-9): A2's code (the package, its bundle, the voxel core and the shared use profile it is built from), the
+          # enclosure case (the case file, its generator, the stored reference and the inputs hash with the runner package it uses), the tool
+          # that makes the Elmer reference, and the runner itself
+          ENCLOSURE_PATHS: '^(runner/|forge/analysis/thermal-3d/|forge/analysis/voxel-core/(correlations|grid|cg|gpu)\.js$|forge/analysis/shared/use-profile\.js$|forge/examples/ext/thermal-3d/|forge/examples/ext/runner/|forge/analysis-validation/cases/thermal-3d\.json$|forge/analysis-validation/gen-thermal-3d-cases\.mjs$|forge/analysis-validation/reference/enclosure-elmer\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/tools/make-reference\.mjs$)'
+        run: |
+          set -eu
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "Dispatched by hand: every job runs."
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="${PR_BASE:-$BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # a new branch (no previous commit) or a base that is not in the clone: compare with where the branch left main
+            base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+          fi
+          if [ -z "$base" ]; then
+            echo "No base to compare with: every job runs."
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files="$(git diff --name-only "$base" HEAD)"
+          echo "Changed since $base:"; echo "$files"
+          runner=false; bracket=false; enclosure=false
+          if echo "$files" | grep -Eq "$RUNNER_PATHS"; then runner=true; fi
+          if echo "$files" | grep -Eq "$BRACKET_PATHS"; then bracket=true; fi
+          if echo "$files" | grep -Eq "$ENCLOSURE_PATHS"; then enclosure=true; fi
+          echo "runner=$runner bracket=$bracket enclosure=$enclosure"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"; echo "bracket=$bracket" >> "$GITHUB_OUTPUT"; echo "enclosure=$enclosure" >> "$GITHUB_OUTPUT"
+
   reference-cases:
     name: Runner reference cases (real gmsh and ElmerSolver)
+    needs: changes
+    if: needs.changes.outputs.runner == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -89,6 +156,8 @@ jobs:
   # Mesh sizes are tried coarsest first; the first whose study converges makes the reference. Nothing here was loosened.
   bracket-vs-elmer:
     name: A3 bracket against a fresh Elmer reference
+    needs: changes
+    if: needs.changes.outputs.bracket == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -155,6 +224,8 @@ jobs:
   # 5 % tolerance unchanged. The file is uploaded as an artifact; committing it is a separate, reviewed step.
   enclosure-vs-elmer:
     name: A2 enclosure against a fresh Elmer reference
+    needs: changes
+    if: needs.changes.outputs.enclosure == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

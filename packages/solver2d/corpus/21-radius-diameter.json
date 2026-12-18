@@ -1,0 +1,66 @@
+{
+  "name": "radius on a circle and diameter on an arc",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "c2": {
+        "x": 20,
+        "y": 0,
+        "fixed": true
+      },
+      "s": {
+        "x": 23,
+        "y": 1
+      },
+      "e": {
+        "x": 19,
+        "y": 4
+      }
+    },
+    "entities": {
+      "ci": {
+        "type": "circle",
+        "c": "c1",
+        "r": 3
+      },
+      "a": {
+        "type": "arc",
+        "c": "c2",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "radius",
+        "refs": [
+          "ci"
+        ],
+        "value": 7.5
+      },
+      {
+        "id": "k2",
+        "type": "radius",
+        "refs": [
+          "a"
+        ],
+        "value": 8,
+        "diameter": true
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "radii": {
+      "ci": 7.5,
+      "a": 4
+    }
+  }
+}

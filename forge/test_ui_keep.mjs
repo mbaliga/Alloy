@@ -61,6 +61,13 @@ await page.locator('[data-keep-slider=x1]').evaluate((el) => { el.value = String
 const d1 = await page.evaluate(() => window.__af.S.keepDraft.box.slice());
 assert.ok(Math.abs(d1[1] - (d0[1] - 2)) < 0.01 || d1[1] === d1[0], 'the slider moves the box side live: ' + d0 + ' -> ' + d1);
 assert.equal(await page.inputValue('[data-keep=x1]'), String(Math.round(d1[1] * 10) / 10), 'the number field follows the slider');
+{ // r17 dry1: the readout beside each slider is a number box (step 0.1), outside any label, so a click on it never moves the slider; typing sets the slider
+  const nb = await page.$$eval('.keepsl', (rs) => rs.map((r) => { const n = r.querySelector('input[type=number]'); return n && { step: n.step, inLabel: !!n.closest('label'), keep: n.dataset.keep }; }));
+  assert.deepEqual(nb.map((x) => x && x.keep), names, 'a number box beside every slider'); assert.ok(nb.every((x) => x.step === '0.1' && !x.inLabel), JSON.stringify(nb));
+  const s0 = await page.inputValue('[data-keep-slider=x0]'); await page.click('.keepsl [data-keep=x0]'); assert.equal(await page.inputValue('[data-keep-slider=x0]'), s0, 'a click on the number box leaves the slider');
+  const v = Math.round((Number(s0) - 1.3) * 10) / 10; await page.fill('[data-keep=x0]', String(v)); await page.press('[data-keep=x0]', 'Tab');
+  assert.equal(Number(await page.inputValue('[data-keep-slider=x0]')), v, 'typing a number moves the slider to it'); assert.equal(await page.evaluate(() => window.__af.S.keepDraft.box[0]), v);
+}
 for (const sel of ['[data-act=keep-whole]', '[data-act=keep-end]', '[data-keep-slider=x0]']) { const bb = await page.locator(sel).boundingBox(); assert.ok(bb.height >= 43.5, sel + ' is a 44 px target: ' + bb.height); }
 await page.click('[data-act=keep-end]');
 const dEnd = await page.evaluate(() => window.__af.S.keepDraft.box.slice()); await page.click('[data-act=keep-whole]');

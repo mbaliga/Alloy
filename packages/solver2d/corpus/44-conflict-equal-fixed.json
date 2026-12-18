@@ -1,0 +1,74 @@
+{
+  "name": "equal radii where both radii are already fixed",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 20,
+        "y": 0
+      },
+      "s": {
+        "x": 26,
+        "y": 0
+      },
+      "e": {
+        "x": 20,
+        "y": 6
+      }
+    },
+    "entities": {
+      "ci": {
+        "type": "circle",
+        "c": "c1",
+        "r": 4
+      },
+      "a": {
+        "type": "arc",
+        "c": "c2",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "ci",
+          "c2",
+          "s"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "equal",
+        "refs": [
+          "ci",
+          "a"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 1,
+    "conflicts": [
+      {
+        "constraint": "k1",
+        "against": [
+          "f"
+        ],
+        "entities": [
+          "ci",
+          "a",
+          "c2",
+          "s"
+        ]
+      }
+    ]
+  }
+}

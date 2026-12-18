@@ -361,7 +361,7 @@
     "cap": {
       "thickness": 1.8,
       "plugDepth": 1.6,
-      "plugShrink": 0.15,
+      "plugShrink": 0.2,
       "plugComponents": [
         "battery",
         "pcb"

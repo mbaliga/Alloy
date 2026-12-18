@@ -1,0 +1,52 @@
+{
+  "name": "tangent: two circles touching outside",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 12,
+        "y": 3
+      }
+    },
+    "entities": {
+      "a": {
+        "type": "circle",
+        "c": "c1",
+        "r": 5
+      },
+      "b": {
+        "type": "circle",
+        "c": "c2",
+        "r": 4
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "a"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "tangent",
+        "refs": [
+          "a",
+          "b"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "signs": {
+      "k1": 1
+    }
+  }
+}

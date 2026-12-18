@@ -165,7 +165,7 @@ export function storable(project, limit = 4e6) {
   const j = JSON.stringify(project);
   if (j.length < limit) return j;
   const assets = {};
-  for (const [id, a] of Object.entries(project.assets || {})) assets[id] = a && a.kind === 'assembly' && a.stepB64 ? { ...a, stepB64: '', stepDropped: true } : a;
+  for (const [id, a] of Object.entries(project.assets || {})) assets[id] = a && a.stepB64 ? { ...a, stepB64: '', stepDropped: true } : a; // a model import keeps its STEP bytes too (to be read again as an assembly)
   const j2 = JSON.stringify({ ...project, assets });
   return j2.length < limit ? j2 : JSON.stringify({ ...project, assets: {} });
 }

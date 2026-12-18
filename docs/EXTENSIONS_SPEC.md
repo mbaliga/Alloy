@@ -103,6 +103,7 @@ Status: built (PR for milestone X0). Deviations and deferred items are listed un
 - **Mounting:** contact faces with a contact conductance (thermal), fixed faces (structural). For the rail-mount family this is the clamp region.
 - **Structural loads:** forces, pressures, body acceleration in g (recoil and drop become equivalent quasi-static g-loads, with the assumption shown).
 - Inputs are SI internally. The UI shows mm, °C, W, N and g.
+- **Use profile (how the device is used over time; Heat and Heat 3D).** `conditions.use` is absent or `null` (continuous: today's behaviour, byte-identical results) or `{ mode, on_s, off_s?, assumed? }`; a heat source may carry its own `use`, which overrides the global one (`{ mode: 'continuous' }` overrides a global cycle). `cycle` = on for `on_s`, off for `off_s`, repeating, starting on from cold (covers intervals and "once in a while": 30 s every 30 min is `on_s` 30, `off_s` 1770); `once` = one burst of `on_s` from cold, then cooling. `power_W` stays the power WHILE ON. Validation: `on_s` 0.1 s to 7 days, `off_s` 0 to 7 days (0 is continuous), one period at most 7 days. One typed op, `set_use` (`{ use }` global, `{ source, use }` per heat source, `use: null` clears; undo is the previous document), also in the AI prompt, `projectForAI` and the no-key prompt ("runs 10 minutes on and 20 off", "on for 30 seconds every 5 minutes", "once in a while: 20 s every hour", "a single 15 minute run", "continuous"). A profile the person did not choose (`assumed: true`, e.g. a vague "once in a while" with no numbers) is listed ASSUMED; with no use set the Use control says "Always on" and "default". The physics is `analysis/shared/use-profile.js`, bundled into both packages; see A1 and A2.
 
 ### 3.3 Result model
 
@@ -157,6 +158,7 @@ A thermal resistance network, solved in milliseconds:
 Outputs: internal air temperature, each component's temperature, and the vent area needed to meet a target. The AI tool is `thermal_estimate(target_C)` → vent area suggestion.
 Validation: a sealed box with a known answer from a heat-transfer textbook case (cite it), and agreement with A2 within 15% on three reference enclosures.
 Validity: `estimate`.
+**Use profile (transient on top of the steady solution).** The steady network keeps its solution at the power while on: that is the "left running" bound. For a non-continuous use a lumped chain of up to three nodes is calibrated from that steady result, hottest first: the parts that carry heat, the board with the air (and parts that carry none), the enclosure. Conductances `G = (heat that passes) / (temperature step)` from the steady temperatures; heat capacities `C = sum(mass x cp)`: board FR-4 (1850 kg/m³, 1100 J/(kg·K), `analysis/materials.json` `fr4`), a part from its `mass_g` or its keep-out box as mould compound (2300, 800; an upper bound), the enclosure from its bodies' materials (`cp` is a property of every material, quality-labelled, listed and overridable with the other properties), the air inside. A constant power has the exact solution `x(t) = x_inf + exp(A t)(x_0 - x_inf)`, so the square wave is propagated exactly segment by segment: one repeating profile is solved as its exact periodic state (fixed point of the period map, periods to settle from powers of that map); mixed profiles are marched to several slow time constants and say so. Per node it reports the peak, the mean (exactly the steady state at the average power for a cycle; over the run for a burst), the time to settle, and for a burst the time to cool to within 2 K of ambient. The check rows (`max_component_temp`, `max_outer_surface_temp`) are the PEAK during use, so the checks judge the peak; `continuous_*` rows are the left-running bound, `avg_*` the average, `average_heat`, `use_period`, `use_settle_time`, `use_cool_time`, `use_settled` the rest; the result carries `use` (words, kind, assumed, settled) and the verdict says the profile in words. A small hot part gets its own node because it heats in seconds while the board takes minutes (a two-node model would call a 30 s burst nearly harmless). Vent area needed is for continuous running. Estimate.
 
 ### A1 done
 
@@ -187,6 +189,8 @@ Status: built on branch `forge-a1-thermal-estimate` (PR open, not merged). Packa
   - fin efficiency (analytic)
   - a 3D enclosure compared with an Elmer reference within 5% max-temperature error at "fine"
 - Validity: `validated` once the cases pass; otherwise `estimate`.
+
+**Use profile.** With a non-continuous use Heat 3D solves the voxel field once: a cycle at its TIME-AVERAGED power (`power x on / (on + off)` per source), a single burst at the power while on (the field is then the bound). The peak during use is that field scaled by the peak-to-mean ratio of the same lumped chain as A1, calibrated on this solve (nodes: the cells that carry heat, the rest of the board and parts, the rest of the bodies; capacities from the voxel materials); `max_temp`, `max_component_temp`, `max_outer_surface_temp` and the part rows (`part_peak` = peak during use, `part_mean` = average over time) are those peaks, `continuous_*` scales the field linearly to the power while on (a little high), `avg_*` is the field itself (a cycle) or the mean of the run (a burst). The legend note says what the field is. A transient run (`mode: transient`) applies the power while on from the start and ignores the profile, and says so. Estimate.
 
 ### A2 done
 
@@ -295,6 +299,9 @@ Validation table of A3 (`npm run test:analysis`, 2026-11-27; the reference colum
 | bracket-vs-elmer | (all) | - | - | - | - | SKIPPED (needs the runner, not a pass) |
 | cantilever-fine (on demand, `npm run test:analysis:slow`) | tip deflection at the free end | -0.01024 mm | -0.010273 mm | 0.323 % | 3.00 % | PASS |
 | cantilever-fine (on demand) | largest displacement | 0.01024 mm | 0.0103217 mm | 0.798 % | 3.00 % | PASS |
+
+
+**Update, A3-fix (2026-12-18, `docs/status/A3-fix.md`):** the defaults are now the **hybrid voxelizer** (the volume-preserving centre fill plus the voxels a wall thinner than a voxel touches) and the **stress recovered at the true surface** (a linear least-squares fit over the elements wholly inside the mesh within 2.5 voxels, evaluated at the nearest point of the mesh). The conservative voxelizer and the nodal recovery stay as settings; modal and shock still use them. Kirsch with the defaults: 310.58 MPa, 3.84 % low, **PASS** (the declared divergence moved to the new case `plate-hole-kirsch-conservative-voxelizer`, still 12.9 % low). The bracket against the CX-8 Elmer reference at fine: displacement +3.94 %, stiffness -3.79 %, peak von Mises 7.554 MPa against 9.110 (-17.1 %), all within the unchanged 5 / 5 / 25 %. Validity stays `estimate` (one validity per result; the bracket is still SKIPPED in the default run).
 
 ### A4 · Alloy Runner (extension, `compute.remote`) + server · medium
 

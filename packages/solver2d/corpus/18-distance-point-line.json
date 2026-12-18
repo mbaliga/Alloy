@@ -1,0 +1,58 @@
+{
+  "name": "distance from a point to a line, on the side drawn",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 10,
+        "y": 0
+      },
+      "q": {
+        "x": 4,
+        "y": -2
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "distance",
+        "refs": [
+          "q",
+          "l"
+        ],
+        "value": 6
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "signs": {
+      "k1": -1
+    },
+    "free": [
+      {
+        "point": "q",
+        "dof": 1
+      }
+    ]
+  }
+}

@@ -6,17 +6,22 @@
 // displacement normal to the face (a symmetry plane or a frictionless support). Loads: a force or a pressure on the selected faces
 // of a body, a body force from an acceleration (rho a, toward the stated direction, like gravity), self weight, an equivalent
 // acceleration preset (drop or recoil), and a simplified bolt preload (two equal and opposite compressive discs). Output: displacement,
-// von Mises stress smoothed over a neighbourhood of 2 voxels, safety factor against yield with an FDM inter-layer knock-down.
+// von Mises stress recovered at the true surface (or, with stress_recovery 'nodal', smoothed over a neighbourhood of 2 voxels), safety
+// factor against yield with an FDM inter-layer knock-down.
 const STR_ID = 'xyz.mdhv.structural';
 const FACE_LIST = ['+x', '-x', '+y', '-y', '+z', '-z'];
 const FACE_N = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const G_STD = 9.80665;
 const SF_CAP = 10;      // the safety-factor field is drawn up to this value
 const SF_BIG = 1000;    // the summary row when nothing is stressed
+// The voxel fill of each voxelizer setting (buildVoxelModel's `conservative`). hybrid (the default, A3-fix): the volume-preserving centre fill
+// plus only the surface voxels a wall thinner than a voxel needs (paintMeshTouchThin); conservative: every voxel a surface touches (thickens
+// curved surfaces by up to a voxel); centre: the parity fill alone (a wall thinner than a voxel can vanish).
+const VOXEL_FILL = { hybrid: 'thin', conservative: true, centre: false };
 
 const DEFAULT_SETTINGS = {
   quality: 'auto', backend: 'auto', print_axis: 'z', self_weight: 'off', preset: 'none', preset_g: 1000, drop_m: 1, drop_stop_mm: 2, preset_dir: '-z',
-  voxelizer: 'conservative', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
+  voxelizer: 'hybrid', stress_recovery: 'surface', h_mm: 0, smooth_voxels: 2, knockdown: 'on', tol: 0, preloads: [],
 };
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
@@ -25,7 +30,7 @@ function parseSettings(raw) {
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
   en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
-  en('voxelizer', ['conservative', 'centre']); en('knockdown', ['on', 'off']);
+  en('voxelizer', ['hybrid', 'conservative', 'centre']); en('stress_recovery', ['surface', 'nodal']); en('knockdown', ['on', 'off']);
   nu('preset_g', 0, 100000); nu('drop_m', 0.01, 100); nu('drop_stop_mm', 0.05, 1000); nu('h_mm', 0, 200); nu('smooth_voxels', 0, 4); nu('tol', 0, 1e-2);
   if (r.preloads !== undefined) {
     const out = [];
@@ -58,19 +63,25 @@ function bboxOfBodies(bodies) {
  * each axis (a 10 mm bar at 0.317 mm becomes 10.16 mm: 5 % too stiff in bending). So the chosen size is snapped so that the thinnest
  * dimension of the model is a whole number of voxels. A size given by the user (h_mm) is used as it is.
  */
-function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive }) {
+function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive, planEnvelope = false }) {
   const isSolid = (m) => m !== 0 && m !== CAVITY, smin = Math.min(...[0, 1, 2].map((k) => bbox.hi[k] - bbox.lo[k]));
   const snap = (hh) => smin / Math.max(1, Math.round(smin / hh));
   const solidOf = (v) => { let s = 0; for (let i = 0; i < v.mat.length; i++) if (isSolid(v.mat[i])) s++; return s; };
-  let vm = buildVoxelModel({ meshes, bbox, h, budget, conservative, maxActive: Infinity }), tries = 0;
+  // planEnvelope (the automatic CPU screening): the size is searched with the conservative fill (every voxel the surface touches, the
+  // design's envelope) and the model is then built with the chosen fill at that size. The screening budget is a time promise, set when the
+  // conservative fill was the default; the volume-preserving fills lose up to a voxel per wall, so on a thin-walled case a search on their
+  // count refines the grid and the solve takes several times longer (the starter: 0.82 mm instead of 1.17 mm, 25 s instead of 5 s).
+  const fill = planEnvelope && !h ? true : conservative;
+  let vm = buildVoxelModel({ meshes, bbox, h, budget, conservative: fill, maxActive: Infinity }), tries = 0;
   if (!h) {
-    try { const hs = snap(vm.grid.h); if (Math.abs(hs - vm.grid.h) > 1e-9 * hs) vm = buildVoxelModel({ meshes, bbox, h: hs, budget, conservative, maxActive: Infinity }); } catch (_) { /* the snapped size makes too many cells: keep the budget's */ }
+    try { const hs = snap(vm.grid.h); if (Math.abs(hs - vm.grid.h) > 1e-9 * hs) vm = buildVoxelModel({ meshes, bbox, h: hs, budget, conservative: fill, maxActive: Infinity }); } catch (_) { /* the snapped size makes too many cells: keep the budget's */ }
   }
   let solid = solidOf(vm);
   if (!h) while (tries < 3 && (solid / budget > 1.15 || solid / budget < 0.6) && solid > 0) {
     const hh = snap(vm.grid.h * Math.min(1.6, Math.max(0.5, Math.cbrt(solid / budget))));
-    try { vm = buildVoxelModel({ meshes, bbox, h: hh, budget, conservative, maxActive: Infinity }); } catch (_) { break; } solid = solidOf(vm); tries++;
+    try { vm = buildVoxelModel({ meshes, bbox, h: hh, budget, conservative: fill, maxActive: Infinity }); } catch (_) { break; } solid = solidOf(vm); tries++;
   }
+  if (fill !== conservative) { vm = buildVoxelModel({ meshes, bbox, h: vm.grid.h, budget, conservative, maxActive: Infinity }); solid = solidOf(vm); }
   if (solid > maxActive) throw new Error(`${solid.toLocaleString('en')} solid voxels exceed the limit of ${maxActive.toLocaleString('en')}; choose a coarser quality or a larger voxel size`);
   return { vm, solid };
 }
@@ -100,12 +111,20 @@ function buildModel(input, settings, ctx) {
   const boardLoad = boardLoadOf(S);
   const pcbParts = ((S.pcb && S.pcb.components) || []).filter((c) => (c.role || 'component') === 'component' || c.role === 'board');
   const massParts = pcbParts.filter(isLumpedPart);
-  if (pcbParts.length || (cond.heat || []).length) warnings.push(`PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`);
+  // the parts line is said once the loads are applied, so its count is the parts whose mass was actually applied (a part with no face to bear on is named there, not counted)
+  const partsLineAt = pcbParts.length || (cond.heat || []).length ? warnings.push('') - 1 : -1, massSkipped = new Map(); let accelerated = false;
+  const partsLine = () => {
+    const rest = pcbParts.length - massParts.length, restText = rest > 0 ? (boardLoad ? `, the other ${rest} are weighed with the board estimate` : `, the other ${rest} have no mass_g and carry none`) : '';
+    if (!massParts.length || !accelerated) return `PCB parts and heat sources are not structural: parts on the board have no stiffness here${massParts.length ? `; ${massParts.length} of ${pcbParts.length} carry a mass (mass_g) that is applied as a lumped mass on the faces each bears on${pcbParts.length > massParts.length ? (boardLoad ? `, the other ${pcbParts.length - massParts.length} are weighed with the board estimate` : `, the other ${pcbParts.length - massParts.length} have no mass_g and carry none`) : ''}` : (boardLoad ? '' : (pcbParts.length ? ', and none has a mass (set mass_g on a PCB part to include it as a lumped mass)' : ''))}.`;
+    const applied = new Set(lumpedParts.map((p) => p.name)), skipped = [...massSkipped].filter(([n]) => !applied.has(n)), them = skipped.length === 1;
+    return `PCB parts and heat sources are not structural: parts on the board have no stiffness here; ${applied.size} of ${pcbParts.length} carry a mass (mass_g) applied as a lumped mass on the faces each bears on${skipped.length ? `; ${skipped.map(([n, g]) => `"${n}" (${g} g)`).join(' and ')} ${them ? 'has' : 'have'} a mass but no exposed face ahead of ${them ? 'it' : 'them'} in the acceleration direction, so ${them ? 'it is' : 'they are'} not applied` : ''}${restText}.`;
+  };
+  if (partsLineAt >= 0) warnings[partsLineAt] = partsLine();
   const bb = bboxOfBodies(bodies), meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
   const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   let budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
   if (ctx.maxBudget > 0) budget = Math.min(budget, ctx.maxBudget); // ctx.maxBudget: A6c caps the CPU eigen solve (hundreds of matrix products)
-  const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: settings.voxelizer !== 'centre', maxActive: GRID_HARD_LIMIT.active });
+  const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: VOXEL_FILL[settings.voxelizer], maxActive: GRID_HARD_LIMIT.active, planEnvelope: settings.screenScale > 0 && settings.screenScale < 1 });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
   if (ne === 0) throw new Error('the model has no solid voxels');
@@ -213,10 +232,11 @@ function buildModel(input, settings, ctx) {
   };
   const addLumped = (aVec) => {
     const aMag = Math.hypot(aVec[0], aVec[1], aVec[2]); let mTot = 0; if (!(aMag > 0)) return 0;
+    accelerated = true;
     for (const c of massParts) {
       const bg = bearing(c, aVec); if (!bg) return 0;
       const { pick, fb } = bg, mKg = c.mass_g / 1000;
-      if (!pick.length) { warnings.push(`PCB part "${c.name}" (${c.mass_g} g) has no exposed face ahead of it in the acceleration direction; its mass is not applied.`); continue; }
+      if (!pick.length) { massSkipped.set(c.name, c.mass_g); continue; } // named in the parts line, which counts only the masses applied
       const F3 = [aVec[0] * mKg, aVec[1] * mKg, aVec[2] * mKg];
       for (const e of pick) addFaceForce(e, fb, F3[0] / pick.length, F3[1] / pick.length, F3[2] / pick.length);
       mTot += mKg; lumpedParts.push({ name: c.name, mass_g: c.mass_g, faces: pick.length, F: Math.hypot(...F3) });
@@ -277,6 +297,7 @@ function buildModel(input, settings, ctx) {
     for (const e of B) addPre(e, minusF, p.force_N * e3[0] / B.length, p.force_N * e3[1] / B.length, p.force_N * e3[2] / B.length);
     loads.push({ label: `bolt preload ${p.force_N} N (${p.axis})`, kind: 'preload', total_N: [0, 0, 0], faces: A.length + B.length });
   }
+  if (partsLineAt >= 0) warnings[partsLineAt] = partsLine(); // now that the loads are applied
   const Fall = Float64Array.from(F), Ftot = [0, 0, 0]; for (let q = 0; q < nd; q++) Ftot[q % 3] += F[q]; // the whole applied load, also what lands on held dofs
   let Fabs = 0; for (let q = 0; q < nd; q++) Fabs += Math.abs(F[q]);
   for (let q = 0; q < nd; q++) if (held[q]) F[q] = 0; // a load on a held dof goes straight into the support
@@ -362,6 +383,108 @@ function solveDense4(M, X) {
   for (let t = 0; t < 6; t++) for (let c = 3; c >= 0; c--) { let v = X[4 * t + c]; for (let k = c + 1; k < 4; k++) v -= A[4 * c + k] * X[4 * t + k]; X[4 * t + c] = A[5 * c] > 1e-300 ? v / A[5 * c] : 0; }
 }
 
+/**
+ * Stress recovery AT THE TRUE SURFACE (A3-fix, stress_recovery 'surface', the default). The nodal fit above reads a surface node of the voxel
+ * staircase, which on a curved face is up to a voxel away from the real surface, and its window mixes in the voxels the surface cuts through,
+ * whose element-centre stress the staircase spoils. Both read low at a stress concentration on a curved face: 13 % on the Kirsch plate and
+ * 32 % at the bracket's fillet against Elmer (docs/status/A3-fix.md). Here, for every node on the voxel surface:
+ *   1. P = the nearest point of the body's own mesh (the real surface), searched within 3 voxels;
+ *   2. the element-centre stress tensors of the TRUSTED elements of that body within R voxels of P are fitted by a linear field (least
+ *      squares). Trusted: the voxel's centre is inside the mesh and no triangle passes through the open voxel, so the whole voxel is
+ *      material (on a face that lies on voxel faces, the layer under it is trusted);
+ *   3. the fit is evaluated at P (extrapolated to the real surface) and replaces the node's value.
+ * A node with no surface point within 3 voxels or fewer than 8 trusted elements in its window keeps the nodal fit (a wall a voxel or two
+ * thick has no trusted interior). Only for the volume-preserving fills (hybrid, centre): the conservative fill is thicker than the mesh, so
+ * the stress at the mesh's surface is the stress inside its thicker solid (it read 23 % low on Kirsch); it keeps the nodal fit.
+ * Returns { fitted, kept } node counts.
+ */
+function recoverSurface(model, sig, sigN, R = 2.5) {
+  const { grid, st, own, nodeOwner, onSurface, h, nn, ne, bodies, bodyOwner } = model, [nx, ny, nz] = grid.dims, lo = grid.origin;
+  const meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
+  const { inside, cut } = surfaceCells(grid, meshes), trusted = new Uint8Array(ne);
+  for (let e = 0; e < ne; e++) { const v = st.elemCell[e]; trusted[e] = inside[v] === own[e] && !cut[v] ? 1 : 0; }
+  const ix = triangleBuckets(meshes, 4 * h), P = new Float64Array(3), N = new Float64Array(16), M = new Float64Array(16), rhs = new Float64Array(24), pw = new Float64Array(4), r = Math.ceil(R) + 1;
+  let fitted = 0, kept = 0;
+  for (let q = 0; q < nn; q++) {
+    if (!onSurface[q]) continue;
+    const o = nodeOwner[q], x0 = lo[0] + st.nodeIJK[3 * q] * h, y0 = lo[1] + st.nodeIJK[3 * q + 1] * h, z0 = lo[2] + st.nodeIJK[3 * q + 2] * h;
+    if (!nearestOnMesh(ix, x0, y0, z0, 3 * h, o, P)) { kept++; continue; }
+    const ci = Math.floor((P[0] - lo[0]) / h), cj = Math.floor((P[1] - lo[1]) / h), ck = Math.floor((P[2] - lo[2]) / h);
+    N.fill(0); rhs.fill(0); let cnt = 0;
+    for (let dk = -r; dk <= r; dk++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const a = ci + di, b = cj + dj, c = ck + dk; if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
+      const e = st.elemOf[a + nx * (b + ny * c)]; if (e < 0 || own[e] !== o || !trusted[e]) continue;
+      const ex = (lo[0] + (a + 0.5) * h - P[0]) / h, ey = (lo[1] + (b + 0.5) * h - P[1]) / h, ez = (lo[2] + (c + 0.5) * h - P[2]) / h;
+      if (ex * ex + ey * ey + ez * ez > R * R) continue;
+      pw[0] = 1; pw[1] = ex; pw[2] = ey; pw[3] = ez; cnt++;
+      for (let u = 0; u < 4; u++) { for (let v = 0; v < 4; v++) N[4 * u + v] += pw[u] * pw[v]; for (let t = 0; t < 6; t++) rhs[4 * t + u] += pw[u] * sig[6 * e + t]; }
+    }
+    if (cnt < 8) { kept++; continue; }
+    M.set(N); for (let u = 1; u < 4; u++) M[5 * u] += 1e-6 * cnt;
+    solveDense4(M, rhs);
+    for (let t = 0; t < 6; t++) sigN[6 * q + t] = rhs[4 * t];
+    fitted++;
+  }
+  return { fitted, kept };
+}
+
+/** Is the surface recovery used for these settings? (stress_recovery 'surface' with a volume-preserving fill) */
+const surfaceRecoveryOn = (settings) => settings.stress_recovery === 'surface' && settings.voxelizer !== 'conservative';
+
+/** Triangles of the meshes in buckets of `cell` mm, for nearest-point queries. */
+function triangleBuckets(meshes, cell) {
+  let n = 0; for (const m of meshes) n += m.indices.length / 3;
+  const T = new Float64Array(9 * n), tid = new Uint8Array(n), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let t = 0;
+  for (const m of meshes) for (let i = 0; i < m.indices.length; i += 3, t++) {
+    tid[t] = m.id;
+    for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) { const v = m.positions[3 * m.indices[i + c] + k]; T[9 * t + 3 * c + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+  }
+  for (let k = 0; k < 3; k++) lo[k] -= cell;
+  const dims = [0, 1, 2].map((k) => Math.max(1, Math.ceil((hi[k] + cell - lo[k]) / cell))), count = new Int32Array(dims[0] * dims[1] * dims[2] + 1);
+  const range = (t, k) => [Math.floor((Math.min(T[9 * t + k], T[9 * t + 3 + k], T[9 * t + 6 + k]) - lo[k]) / cell), Math.floor((Math.max(T[9 * t + k], T[9 * t + 3 + k], T[9 * t + 6 + k]) - lo[k]) / cell)];
+  const each = (t, f) => { const [a0, a1] = range(t, 0), [b0, b1] = range(t, 1), [c0, c1] = range(t, 2); for (let c = c0; c <= c1; c++) for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) f(a + dims[0] * (b + dims[1] * c)); };
+  for (let i = 0; i < n; i++) each(i, (key) => count[key + 1]++);
+  for (let i = 0; i < count.length - 1; i++) count[i + 1] += count[i];
+  const start = count.slice(), list = new Int32Array(count[count.length - 1]), fill = count.slice(0, -1);
+  for (let i = 0; i < n; i++) each(i, (key) => { list[fill[key]++] = i; });
+  return { T, tid, lo, cell, dims, start, list, stamp: new Int32Array(n), mark: 0 };
+}
+
+/** Nearest point (written to `out`) of the triangles of owner `id` to (x, y, z) within maxD mm; false when there is none. */
+function nearestOnMesh(ix, x, y, z, maxD, id, out) {
+  const { T, tid, lo, cell, dims, start, list, stamp } = ix, rr = Math.ceil(maxD / cell), p = [x, y, z], c0 = [0, 1, 2].map((k) => Math.floor((p[k] - lo[k]) / cell)), q = new Float64Array(3);
+  const mark = ++ix.mark; let best = maxD * maxD, found = false;
+  for (let c = c0[2] - rr; c <= c0[2] + rr; c++) for (let b = c0[1] - rr; b <= c0[1] + rr; b++) for (let a = c0[0] - rr; a <= c0[0] + rr; a++) {
+    if (a < 0 || b < 0 || c < 0 || a >= dims[0] || b >= dims[1] || c >= dims[2]) continue;
+    const key = a + dims[0] * (b + dims[1] * c);
+    for (let s = start[key]; s < start[key + 1]; s++) {
+      const t = list[s]; if (stamp[t] === mark || tid[t] !== id) continue; stamp[t] = mark;
+      closestOnTriangle(x, y, z, T, 9 * t, q);
+      const d = (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2; if (d <= best) { best = d; out[0] = q[0]; out[1] = q[1]; out[2] = q[2]; found = true; }
+    }
+  }
+  return found;
+}
+
+/** Closest point of the triangle stored at T[o..o+8] to (px, py, pz) (Ericson, Real-Time Collision Detection, 5.1.5). */
+function closestOnTriangle(px, py, pz, T, o, out) {
+  const ax = T[o], ay = T[o + 1], az = T[o + 2], abx = T[o + 3] - ax, aby = T[o + 4] - ay, abz = T[o + 5] - az, acx = T[o + 6] - ax, acy = T[o + 7] - ay, acz = T[o + 8] - az;
+  const set = (u, v) => { out[0] = ax + u * abx + v * acx; out[1] = ay + u * aby + v * acy; out[2] = az + u * abz + v * acz; };
+  const apx = px - ax, apy = py - ay, apz = pz - az, d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) return set(0, 0);
+  const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz, d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) return set(1, 0);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return set(d1 / (d1 - d3), 0);
+  const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz, d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) return set(0, 1);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return set(0, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return set(1 - w, w); }
+  const den = 1 / (va + vb + vc); return set(vb * den, vc * den);
+}
+
 /** Per node: von Mises of the recovered stress, the effective stress with the inter-layer knock-down, and the safety factor. */
 function utilisation(model, sigN, settings) {
   const { nn, nodeOwner, owners } = model, ax = 'xyz'.indexOf(settings.print_axis), vm = new Float32Array(nn), eff = new Float32Array(nn), sf = new Float32Array(nn), s = new Float64Array(6);
@@ -387,7 +510,9 @@ function solveSync(input, override) {
 }
 
 function recover(model, settings, u, solveInfo) {
-  const sig = elementStresses(model, u), sigN = recoverNodal(model, sig, settings.smooth_voxels), ut = utilisation(model, sigN, settings), rawVm = new Float32Array(model.ne), s = new Float64Array(6);
+  const sig = elementStresses(model, u), sigN = recoverNodal(model, sig, settings.smooth_voxels);
+  const surface = surfaceRecoveryOn(settings) ? recoverSurface(model, sig, sigN) : null;
+  const ut = utilisation(model, sigN, settings), rawVm = new Float32Array(model.ne), s = new Float64Array(6);
   for (let e = 0; e < model.ne; e++) { for (let t = 0; t < 6; t++) s[t] = sig[6 * e + t]; rawVm[e] = vonMises(s); }
   let maxU = 0, maxN = -1;
   const mag = new Float32Array(model.nn);
@@ -400,7 +525,7 @@ function recover(model, settings, u, solveInfo) {
   const reac = reactions(model, u);
   const pos = (e) => cellCentre(model.grid, model.st.elemCell[e]);
   const nodePos = (q) => [0, 1, 2].map((c) => model.grid.origin[c] + model.st.nodeIJK[3 * q + c] * model.h);
-  return { u, sig, sigN, ut, rawVm, mag, maxU, maxNode: maxN, vmMax, nVm, rawMax, eRaw, sfMin: nSf >= 0 ? sfMin : SF_BIG, nSf, energy: 0.5 * fu, fu, reac, pos, nodePos, boundaryNode: (q) => model.onSurface[q] === 1, solve: solveInfo };
+  return { u, sig, sigN, ut, rawVm, mag, maxU, maxNode: maxN, vmMax, nVm, rawMax, eRaw, sfMin: nSf >= 0 ? sfMin : SF_BIG, nSf, energy: 0.5 * fu, fu, reac, pos, nodePos, boundaryNode: (q) => model.onSurface[q] === 1, surface, solve: solveInfo };
 }
 
 // ───────────────────────── sampling at points (surface fields and probes) ─────────────────────────
@@ -506,10 +631,10 @@ const sectionForceNodal = (input, override, axis, plane, comp) => {
 
 const ASSUMPTIONS = [
   'Linear elastic, small displacements, isotropic material (Young\'s modulus and Poisson\'s ratio of the material of each body); no plasticity, contact, buckling, creep or fatigue. Bodies that touch are bonded where their voxels touch.',
-  'Every solid voxel is one 8-node hexahedron (trilinear displacement plus condensed incompatible modes); enclosed air and outside air carry no load. Voxel stair-steps inflate stress at curved edges and corners and thicken thin walls by up to one voxel (stiffness is overstated there).',
-  'Stress is computed at the centre of each element and recovered at the nodes by a local linear least-squares fit over the elements of the same body within 2 voxels (the tensor, then von Mises), which smooths stair-step noise and reads the value at the surface node. A sharp feature smaller than a few voxels is still under-resolved; a peak on a surface node is flagged as an edge artefact likely.',
+  'Every solid voxel is one 8-node hexahedron (trilinear displacement plus condensed incompatible modes); enclosed air and outside air carry no load. The default (hybrid) voxelizer keeps the voxels whose centres are inside the mesh, which keeps the volume, plus the voxels a wall thinner than a voxel touches; the conservative voxelizer keeps every voxel the surface touches and thickens curved and thin walls by up to one voxel (stiffness is overstated there, stress understated).',
+  'Stress is computed at the centre of each element. With the default stress_recovery (surface) and a volume-preserving voxelizer, each surface node takes a linear least-squares fit of the stress tensor over the elements of its body that lie wholly inside the mesh within 2.5 voxels, evaluated at the nearest point of the true surface, so the stair-steps do not set the value; otherwise (nodal, or the conservative voxelizer) the fit is over the elements within 2 voxels and read at the node. A sharp feature smaller than a few voxels is still under-resolved and a re-entrant corner has no finite stress; a peak on a surface node is flagged as an edge artefact likely.',
   'Supports: a fixed mount holds all three displacements at the nodes of the selected faces; a slider mount holds only the displacement normal to the face (symmetry plane or frictionless support). Faces are picked by direction on a body\'s bounding-box face, or inside a box, not in the viewport.',
-  'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. Parts on the board have no mass here.',
+  'Acceleration loads (including drop and recoil presets and self weight) are quasi-static body forces rho a toward the stated direction, as for gravity: the part is held while loaded as if accelerating. Impact, vibration and stress waves are not modelled. The parts on the board carry no stiffness; which of them carry a mass is stated with the loads.',
   'The safety factor is the yield strength (the tensile strength if there is no yield) over the von Mises stress, with an FDM knock-down: tension across the printed layers (along the print axis, default z) is divided by the material\'s inter-layer factor before it is compared. Stiffness is taken isotropic; real printed parts are weaker and softer across the layers.',
   'A bolt preload is two equal and opposite compressive discs on the outermost faces around a point, a simplification of a bolt and washer (no thread, no contact).',
 ];
@@ -602,7 +727,7 @@ async function runStructural(input, ctx) {
   for (const o of owners.slice(1)) if (o.assumed) warnings.push(`Body "${o.name}" has no material; ${o.material} is assumed (E ${(o.E / 1000).toFixed(2)} GPa, ${o.strengthKind} ${o.strength.toFixed(0)} MPa).`);
   if (!r.converged) warnings.push(`The solve did not fully converge (relative residual ${r.rel.toExponential(1)}); treat the numbers as approximate.`);
   if (sim.reac.applied > 0 && sim.reac.balance > 1e-3 * sim.reac.applied) warnings.push(`Equilibrium of the reactions and the loads is off by ${sim.reac.balance.toExponential(1)} N (${(100 * sim.reac.balance / sim.reac.applied).toFixed(2)} % of the load).`);
-  if (sim.boundaryNode(sim.nVm)) warnings.push(`Edge artefact likely: the peak recovered stress (${sim.vmMax.toFixed(2)} MPa, element-centre peak ${sim.rawMax.toFixed(2)} MPa) sits on a boundary voxel. Voxel stair-steps inflate stress at curved edges and corners, and a sharp feature smaller than a few voxels is under-resolved: use the stress to compare designs, not as a sign-off, and use the Alloy Runner (A4, Elmer) for final numbers.`);
+  if (sim.boundaryNode(sim.nVm)) warnings.push(`Edge artefact likely: the peak recovered stress (${sim.vmMax.toFixed(2)} MPa, element-centre peak ${sim.rawMax.toFixed(2)} MPa) sits on a boundary voxel. ${sim.surface ? `It is read at the true surface from the elements inside the mesh (${sim.surface.fitted.toLocaleString('en')} surface nodes fitted, ${sim.surface.kept.toLocaleString('en')} kept the nodal value), but a sharp feature smaller than a few voxels is under-resolved and a re-entrant corner has no finite stress` : 'Voxel stair-steps inflate stress at curved edges and corners, and a sharp feature smaller than a few voxels is under-resolved'}: use the stress to compare designs, not as a sign-off, and use the Alloy Runner (A4, Elmer) for final numbers.`);
   else warnings.push(`The peak recovered stress (${sim.vmMax.toFixed(2)} MPa) is inside the material, away from the surface. Final numbers at stress concentrations still need the Alloy Runner (A4).`);
   if (model.preset) warnings.push(`Preset ${settings.preset}: ${model.preset.text}; equivalent acceleration ${(model.preset.a / G_STD).toFixed(1)} g toward ${settings.preset_dir}. Quasi-static: impact dynamics are not modelled (run Shock, A6d, for the shock response spectrum of a recoil pulse or a drop on this design).`);
   for (const lp of model.lumpedParts) warnings.push(`Lumped mass ${lp.name}: ${lp.mass_g} g, ${lp.F.toFixed(2)} N at the acceleration, spread over ${lp.faces} faces it bears on.`);

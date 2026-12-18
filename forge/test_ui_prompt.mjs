@@ -66,7 +66,7 @@ for (const [name, vp, touch] of VIEWS) {
   page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
   const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}-${n}.png`) }); };
   const tap = (sel) => (touch ? page.tap(sel) : page.click(sel));
-  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+  await page.goto(base + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
   assert.equal(await page.evaluate(() => window.__af.S.cfg.key), '', 'no model is configured');
 
   // ── (3) first load: nothing but the canvas in the middle; one slim row above the bar holds the hint and the no-key note
@@ -195,7 +195,7 @@ for (const [name, vp, touch] of VIEWS) {
 for (const [name, vp, touch] of VIEWS) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }); const page = await ctx.newPage();
   page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
-  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(800);
+  await page.goto(base + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(800);
   if (touch) { // a phone reaches Templates by touch: the header "..." first, then Template, then the item
     await page.tap('#hmore'); await page.waitForSelector('#hsec.open #tmpl', { state: 'visible' }); await page.tap('#tmpl');
     await page.waitForSelector('#tmplm:not([hidden]) [data-tmpl="pcb-enclosure"]', { state: 'visible' }); await page.tap('#tmplm [data-tmpl="pcb-enclosure"]');
@@ -267,6 +267,31 @@ for (const [name, vp, touch] of VIEWS) {
     assert.equal(await page.$$eval('#pf-acts .pact', (b) => new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size), 1, `${label}: one row`);
   };
   for (const [bn, view] of [['Base', 'top'], ['Lid', 'top'], ['Base', 'front']]) { const at = await pickOn(bn, view); await checkRow(`${name} ${bn} ${view}`, at); }
+  // r16 Q2: "add vents here" on Base's front answers in the reply ("Added … vent slots", or "Nothing changed: there is no room for vents there." where they do
+  // not fit, which has no Undo). On a phone any such reply takes the actions' row: it never starts above 75 % + 4 px, its words are not cut, and it hides by
+  // itself after a few seconds so the actions come back (a reply without Undo used to sit above them, at 71 %). The no-Undo reply is checked below too.
+  if (touch) {
+    await tap('#pf-acts .pact:has-text("add vents here")');
+    await page.waitForFunction(() => /vent/i.test(document.querySelector('#reply').textContent) && !document.querySelector('#reply').hidden, null, { timeout: 30000 }).catch(async (e) => { throw new Error(`no reply about the vents: ${await page.evaluate(() => [document.querySelector('#reply').hidden, document.querySelector('#reply').textContent, JSON.stringify(window.__af.S.focus)].join(' | '))}`); });
+    for (const when of ['at once', 'after 3 s']) {
+      if (when !== 'at once') await page.waitForTimeout(3000);
+      const rp = await R(page, '#reply'); if (!rp.vis) break;
+      assert.ok(rp.t >= H * 0.75 + 4 - 0.5, `${name} vents reply ${when}: top ${rp.t} is below 75 % + 4 px`);
+      assert.deepEqual(await grid5(page), {}, `${name} vents reply ${when}: the 5x5 grid is all canvas`);
+      const cut = await page.evaluate(() => { const s = document.querySelector('#reply .txt span'); return s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1; });
+      assert.equal(cut, false, `${name} vents reply ${when}: the words are whole, not "Nothing chang…"`);
+    }
+    await page.waitForFunction(() => document.querySelector('#reply').hidden, null, { timeout: 15000 });
+    assert.equal((await R(page, '#pf-acts')).vis, true, `${name}: the reply hid itself and the actions are back`);
+    // the reply the testers saw (no op, so no Undo and no next steps), said the way the focus plan says it
+    await page.evaluate(() => window.__af.replyCard.show('Nothing changed: there is no room for vents there.')); await page.waitForTimeout(400);
+    const rp = await R(page, '#reply'), cut = await page.evaluate(() => { const s = document.querySelector('#reply .txt span'); return s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1; });
+    assert.ok(rp.vis && rp.t >= H * 0.75 + 4 - 0.5, `${name} "Nothing changed": top ${rp.t} is below 75 % + 4 px`);
+    assert.equal(cut, false, `${name} "Nothing changed": the words are whole`); assert.deepEqual(await grid5(page), {}, `${name} "Nothing changed": the grid is all canvas`);
+    await page.waitForFunction(() => document.querySelector('#reply').hidden, null, { timeout: 15000 });
+    assert.equal((await R(page, '#pf-acts')).vis, true, `${name}: the actions are back`);
+    await tap('#undo').catch(() => {}); await page.waitForTimeout(800); // the vents go again: the rest of this scene starts from the box
+  }
   // a draft left in the box: the folded bar stays one line (the box scrolls), the stack does not grow upward
   await page.fill('#ask', 'make the walls thicker and add vents on the lid and a bigger usb opening please, and then check the fit');
   await page.waitForTimeout(300);
@@ -316,7 +341,7 @@ for (const [name, vp, touch] of VIEWS) {
 //     (its text fits its button, and the button lies inside the row of actions) from 390 down to 320 px wide.
 for (const [w, hh] of [[390, 844], [360, 740], [320, 640]]) {
   const ctx = await browser.newContext({ viewport: { width: w, height: hh }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.goto(base + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
   await page.fill('#ask', 'compact enclosure for this board, 1.5 W'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
   await page.waitForFunction(() => window.__af.S.result?.bodies?.length >= 2 && window.__af.S.project.features.some((f) => f.type === 'enclosure') && document.querySelector('#reply .rc-acts .lnk'), null, { timeout: 120000 }); await page.waitForTimeout(600);
   const m = await page.evaluate(() => { const u = document.querySelector('#reply .rc-acts .lnk'), a = document.querySelector('#reply .rc-acts'), r = document.querySelector('#reply'), x = document.querySelector('#reply .rc-x'), ub = u.getBoundingClientRect(), ab = a.getBoundingClientRect(), xb = x.getBoundingClientRect(), t = document.querySelector('#reply .txt').getBoundingClientRect(), hit = document.elementFromPoint(ub.left + ub.width / 2, ub.top + ub.height / 2);
@@ -332,7 +357,7 @@ for (const [w, hh] of [[390, 844], [360, 740], [320, 640]]) {
   const FULL = 'No AI key: working offline with simple rules. Add one in Settings.';
   for (const [vp, touch] of [[{ width: 1440, height: 900 }, false], [{ width: 390, height: 844 }, true]]) {
     const ctx = await browser.newContext({ viewport: vp, hasTouch: touch, isMobile: touch }), page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(base); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
+    await page.goto(base + 'index.html?start=pizero'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(1200);
     const nk = () => page.evaluate(() => { const e = document.querySelector('#nokey'), t = e.querySelector('.nk-t'), b = e.getBoundingClientRect(); return { title: t.title, text: t.textContent, sw: t.scrollWidth, cw: t.clientWidth, exp: t.getAttribute('aria-expanded'), r: b.right, l: b.left, b: b.bottom, W: innerWidth }; });
     const T = (touch ? 'phone' : 'desktop') + ' no-key line';
     let m = await nk(); assert.equal(m.title, FULL, T + ': the whole text is in the tooltip'); assert.ok(m.sw > m.cw, T + ': shortened with an ellipsis ' + JSON.stringify(m));

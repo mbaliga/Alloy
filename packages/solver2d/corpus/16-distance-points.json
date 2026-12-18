@@ -1,0 +1,39 @@
+{
+  "name": "distance between two points",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 3,
+        "y": 3
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 10
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "point": "b",
+        "dof": 1
+      }
+    ]
+  }
+}

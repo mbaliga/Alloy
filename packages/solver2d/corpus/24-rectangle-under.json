@@ -1,0 +1,100 @@
+{
+  "name": "rectangle without its height: one freedom",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 38,
+        "y": 1
+      },
+      "c": {
+        "x": 41,
+        "y": 22
+      },
+      "d": {
+        "x": -1,
+        "y": 19
+      }
+    },
+    "entities": {
+      "bot": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "right": {
+        "type": "line",
+        "p1": "b",
+        "p2": "c"
+      },
+      "top": {
+        "type": "line",
+        "p1": "c",
+        "p2": "d"
+      },
+      "left": {
+        "type": "line",
+        "p1": "d",
+        "p2": "a"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h1",
+        "type": "horizontal",
+        "refs": [
+          "bot"
+        ]
+      },
+      {
+        "id": "v1",
+        "type": "vertical",
+        "refs": [
+          "right"
+        ]
+      },
+      {
+        "id": "h2",
+        "type": "horizontal",
+        "refs": [
+          "top"
+        ]
+      },
+      {
+        "id": "v2",
+        "type": "vertical",
+        "refs": [
+          "left"
+        ]
+      },
+      {
+        "id": "w",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 40
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "point": "c",
+        "dof": 1
+      },
+      {
+        "point": "d",
+        "dof": 1
+      }
+    ]
+  }
+}

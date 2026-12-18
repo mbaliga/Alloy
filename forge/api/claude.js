@@ -28,13 +28,13 @@ export function matchCode(given, codes) {
   for (const c of codes) if (timingSafeEqual(g, digest(c.code))) hit = c; // check all, no early exit
   return hit;
 }
-function allowedOrigin(origin, host, list) {
+export function allowedOrigin(origin, host, list) {
   if (!origin) return false;
   const allowed = (list || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (allowed.includes(origin)) return true;
   try { return new URL(origin).host === host; } catch (_) { return false; }
 }
-function rateOk(name, now = Date.now()) {
+export function rateOk(name, now = Date.now()) {
   const a = (hits.get(name) || []).filter((t) => now - t < 60_000);
   if (a.length >= PER_MINUTE) { hits.set(name, a); return false; }
   a.push(now); hits.set(name, a); return true;

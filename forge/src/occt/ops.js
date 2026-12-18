@@ -86,7 +86,7 @@ export function makeOps(R, oc) {
   function edgeTreat(shape, r, filter, warn) {
     try { return shape.fillet(r, filter); } catch (e1) {
       try { const s = shape.chamfer(r, filter); warn && warn(`fillet ${r} mm failed, used a chamfer instead`); return s; } catch (e2) {
-        warn && warn(`fillet/chamfer ${r} mm skipped: ${e2.message || e2}`); return shape;
+        warn && warn(`fillet/chamfer ${r} mm skipped: the kernel could not round these edges`); return shape;
       }
     }
   }
