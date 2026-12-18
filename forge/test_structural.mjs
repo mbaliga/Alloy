@@ -367,6 +367,15 @@ test('strength: the resolution is automatic: the small grid without WebGPU, said
   assert.ok(!(await core.runStructural(inputOf(P2), { progress() {}, signal: { aborted: false } })).warnings.some((w) => /Resolution is automatic/.test(w)));
 });
 
+test('strength: the automatic CPU screening sizes its grid on the design\'s envelope, so the volume-preserving default fill does not refine a thin-walled case past the 30 s promise', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P); // 1.2 mm walls
+  const at = (o) => { const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu', ...o }); return core.buildModel(input, { ...settings, ...(o.screenScale ? { screenScale: o.screenScale } : {}) }, { backendKind: 'cpu', device: 'laptop' }); };
+  const hyb = at({ screenScale: 0.65 }), con = at({ screenScale: 0.65, voxelizer: 'conservative' }), full = at({});
+  assert.equal(hyb.h, con.h, 'the screening grid is the one the envelope gives, whatever the fill');
+  assert.ok(hyb.solid < con.solid, 'the hybrid fill is built at that size (thinner walls than the conservative fill)');
+  assert.ok(full.h < hyb.h, 'an explicit draft is sized on the fill\'s own solid count, as before');
+});
+
 test('strength: a board with mass_g is applied once, as a lumped mass (not also as an estimated board weight); a board without it keeps its estimated weight', async () => {
   const P = starterEnclosure(), { input } = await occtInput(P);
   const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu' });

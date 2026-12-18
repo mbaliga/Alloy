@@ -1097,19 +1097,25 @@ function bboxOfBodies(bodies) {
  * each axis (a 10 mm bar at 0.317 mm becomes 10.16 mm: 5 % too stiff in bending). So the chosen size is snapped so that the thinnest
  * dimension of the model is a whole number of voxels. A size given by the user (h_mm) is used as it is.
  */
-function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive }) {
+function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive, planEnvelope = false }) {
   const isSolid = (m) => m !== 0 && m !== CAVITY, smin = Math.min(...[0, 1, 2].map((k) => bbox.hi[k] - bbox.lo[k]));
   const snap = (hh) => smin / Math.max(1, Math.round(smin / hh));
   const solidOf = (v) => { let s = 0; for (let i = 0; i < v.mat.length; i++) if (isSolid(v.mat[i])) s++; return s; };
-  let vm = buildVoxelModel({ meshes, bbox, h, budget, conservative, maxActive: Infinity }), tries = 0;
+  // planEnvelope (the automatic CPU screening): the size is searched with the conservative fill (every voxel the surface touches, the
+  // design's envelope) and the model is then built with the chosen fill at that size. The screening budget is a time promise, set when the
+  // conservative fill was the default; the volume-preserving fills lose up to a voxel per wall, so on a thin-walled case a search on their
+  // count refines the grid and the solve takes several times longer (the starter: 0.82 mm instead of 1.17 mm, 25 s instead of 5 s).
+  const fill = planEnvelope && !h ? true : conservative;
+  let vm = buildVoxelModel({ meshes, bbox, h, budget, conservative: fill, maxActive: Infinity }), tries = 0;
   if (!h) {
-    try { const hs = snap(vm.grid.h); if (Math.abs(hs - vm.grid.h) > 1e-9 * hs) vm = buildVoxelModel({ meshes, bbox, h: hs, budget, conservative, maxActive: Infinity }); } catch (_) { /* the snapped size makes too many cells: keep the budget's */ }
+    try { const hs = snap(vm.grid.h); if (Math.abs(hs - vm.grid.h) > 1e-9 * hs) vm = buildVoxelModel({ meshes, bbox, h: hs, budget, conservative: fill, maxActive: Infinity }); } catch (_) { /* the snapped size makes too many cells: keep the budget's */ }
   }
   let solid = solidOf(vm);
   if (!h) while (tries < 3 && (solid / budget > 1.15 || solid / budget < 0.6) && solid > 0) {
     const hh = snap(vm.grid.h * Math.min(1.6, Math.max(0.5, Math.cbrt(solid / budget))));
-    try { vm = buildVoxelModel({ meshes, bbox, h: hh, budget, conservative, maxActive: Infinity }); } catch (_) { break; } solid = solidOf(vm); tries++;
+    try { vm = buildVoxelModel({ meshes, bbox, h: hh, budget, conservative: fill, maxActive: Infinity }); } catch (_) { break; } solid = solidOf(vm); tries++;
   }
+  if (fill !== conservative) { vm = buildVoxelModel({ meshes, bbox, h: vm.grid.h, budget, conservative, maxActive: Infinity }); solid = solidOf(vm); }
   if (solid > maxActive) throw new Error(`${solid.toLocaleString('en')} solid voxels exceed the limit of ${maxActive.toLocaleString('en')}; choose a coarser quality or a larger voxel size`);
   return { vm, solid };
 }
@@ -1144,7 +1150,7 @@ function buildModel(input, settings, ctx) {
   const { budget: budget0, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   let budget = Math.round(budget0 * (settings.screenScale || 1)); // screenScale: the automatic CPU draft is a screening grid
   if (ctx.maxBudget > 0) budget = Math.min(budget, ctx.maxBudget); // ctx.maxBudget: A6c caps the CPU eigen solve (hundreds of matrix products)
-  const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: VOXEL_FILL[settings.voxelizer], maxActive: GRID_HARD_LIMIT.active });
+  const { vm, solid } = fitSolidModel({ meshes, bbox: bb, h: settings.h_mm > 0 ? settings.h_mm : null, budget, conservative: VOXEL_FILL[settings.voxelizer], maxActive: GRID_HARD_LIMIT.active, planEnvelope: settings.screenScale > 0 && settings.screenScale < 1 });
   const { grid, mat } = vm, h = grid.h, hM = h * 1e-3;
   const st = buildElastic(grid, mat, (m) => m !== 0 && m !== CAVITY), ne = st.ne, nn = st.nn, nd = 3 * nn;
   if (ne === 0) throw new Error('the model has no solid voxels');
