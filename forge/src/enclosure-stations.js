@@ -17,7 +17,7 @@ function refOf(P, f) {
   const sp = f.spec || {}, wall = num(f.wall, 1.6), clearance = num(f.clearance, 0.3);
   return { ref: frameOf(P.pcb || {}, { wall, clearance, xRear: sp.xRear ?? null, xFront: sp.xFront ?? null }), wall, clearance };
 }
-const tableKey = (style) => (style === 'bullet' ? 'bullet' : 'monolith');
+const tableKey = (style) => (style === 'bullet' ? 'bullet' : style === 'organic' ? 'organic' : 'monolith');
 
 /** The station table in numbers with labels, for projectForAI. undefined when there is no enclosure. */
 export function stationsForAI(P) {

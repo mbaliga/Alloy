@@ -44,6 +44,7 @@ export function createLayersPanel(env) {
   }
   function menuAt(el, key) {
     const r = el.getBoundingClientRect(), x = r.right, y = r.bottom;
+    S.gzQuiet = key; // opening the tray selects the row, it does not ask to move it: no lock pill until Move or Rotate is pressed (src/main.js updateGizmo)
     if (!(S.multi.has(key))) { S.multi = new Set(); const [k, id] = [key[0], key.slice(2)]; if (k === 'f') { const f = S.project.features.find((q) => q.id === id); S.sel = id; S.selBody = f && f.body !== ALL ? f.body : null; } else { S.sel = null; S.selBody = id; } env.refreshSel(); }
     env.openMenu(x - 190, y + 2);
   }

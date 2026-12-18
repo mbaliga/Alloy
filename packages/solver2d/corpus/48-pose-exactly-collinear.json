@@ -1,0 +1,69 @@
+{
+  "name": "a 3-4-5 triangle drawn exactly in line cannot leave the line: read as a conflict",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "A": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "B": {
+        "x": 3,
+        "y": 0
+      },
+      "C": {
+        "x": 6,
+        "y": 0
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "ab",
+        "type": "distance",
+        "refs": [
+          "A",
+          "B"
+        ],
+        "value": 3
+      },
+      {
+        "id": "bc",
+        "type": "distance",
+        "refs": [
+          "B",
+          "C"
+        ],
+        "value": 4
+      },
+      {
+        "id": "ac",
+        "type": "distance",
+        "refs": [
+          "A",
+          "C"
+        ],
+        "value": 5
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 2,
+    "conflicts": [
+      {
+        "constraint": "ac",
+        "against": [
+          "ab",
+          "bc"
+        ],
+        "entities": [
+          "A",
+          "C",
+          "B"
+        ]
+      }
+    ]
+  }
+}

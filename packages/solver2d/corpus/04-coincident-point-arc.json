@@ -1,0 +1,59 @@
+{
+  "name": "coincident: point on a fixed arc's circle",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c": {
+        "x": 0,
+        "y": 0
+      },
+      "s": {
+        "x": 5,
+        "y": 0
+      },
+      "e": {
+        "x": 0,
+        "y": 5
+      },
+      "q": {
+        "x": 3,
+        "y": 3
+      }
+    },
+    "entities": {
+      "a": {
+        "type": "arc",
+        "c": "c",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "a"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "coincident",
+        "refs": [
+          "q",
+          "a"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "point": "q",
+        "dof": 1
+      }
+    ]
+  }
+}

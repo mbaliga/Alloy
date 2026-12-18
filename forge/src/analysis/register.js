@@ -6,7 +6,7 @@
 // RANK. Flags that are not data gaps first: severity (high, medium, low, info), then margin (smallest first), then id. Data-gap flags are a
 // separate group after them, severity then id, marked as a data gap in every export: a gap is a missing input, not a measured margin.
 // RESOLVED. Flags the history says an analysis no longer raises (see risk-history.js) come last as their own group, from the slim history record.
-import { SEVERITIES, FLAG_COLUMNS, gates } from './risk.js';
+import { SEVERITIES, FLAG_COLUMNS, gates, flagKind } from './risk.js';
 import { flagKey, slimFlags, historyOf, statusText } from './risk-history.js';
 import { materialOf, LOW_QUALITIES } from './materials.js';
 import { dropPulse, DUTY_NOTE, DROP_SURFACES } from './durability.js';
@@ -14,6 +14,22 @@ import { dropPulse, DUTY_NOTE, DROP_SURFACES } from './durability.js';
 const sevRank = (s) => SEVERITIES.indexOf(s);
 export const REGISTER_COLUMNS = ['row_type', 'rank', 'group', 'status', 'source', 'id', 'mechanism', 'severity', 'confidence', 'body', 'where', 'metric', 'value', 'limit', 'margin', 'why', 'fix', 'fix_proposals', 'history'];
 export const FLAG_SHAPE_COLUMNS = ['id', 'mechanism', 'severity', 'body', 'where', 'metric', 'value', 'limit', 'margin', 'why', 'fix', 'confidence'];
+
+/** One visible line per register row, never two alike: "DATA GAP · medium · Cap / joint CAP1", "DATA GAP · low · Cap / material assumed",
+ *  "info · fatigue · Shell". A true repeat gets the source, then the id tail. Returns Map item -> text. */
+export function registerLabels(items) {
+  const out = new Map(), seen = new Map();
+  for (const x of items) {
+    const f = x.flag, gap = x.group === 'data_gap', what = [f.body, flagKind(f)].filter(Boolean).join(' / ');
+    const t = gap ? `DATA GAP · ${f.severity} · ${what || 'data'}` : [f.severity, f.mechanism.replace('_', ' '), what].filter(Boolean).join(' · ');
+    out.set(x, t); seen.set(t, (seen.get(t) || []).concat(x));
+  }
+  for (const [t, xs] of seen) if (xs.length > 1) {
+    const srcs = new Set(xs.map((x) => x.source));
+    xs.forEach((x) => out.set(x, srcs.size === xs.length ? `${t} · ${x.source}` : `${t} · ${String(x.flag.id).split(':').slice(1).join(' ')}${srcs.size > 1 ? ' · ' + x.source : ''}`));
+  }
+  return out;
+}
 
 /** Merge the flags of every entry into one ranked list, attach history status. `log` is the project's `risk` field (or null). */
 export function buildRegister(entries, log = null) {
@@ -39,9 +55,10 @@ export function buildRegister(entries, log = null) {
   const earlier = hist.items.filter((i) => i.status !== 'resolved' && !liveKeys.has(i.key) && !have.has(i.analysis)).map((i) => ({ key: i.key, source: i.analysis, analysis: i.analysis, validity: null, flag: null, group: 'earlier', status: i.status, hist: i, slim: i.slim }));
   const items = [...ranked, ...gaps].map((x, i) => ({ ...x, rank: i + 1 }));
   const counts = Object.fromEntries(SEVERITIES.map((s) => [s, ranked.filter((x) => x.flag.severity === s).length]));
+  const listed = Object.fromEntries(SEVERITIES.map((s) => [s, items.filter((x) => x.flag.severity === s).length])); // every listed flag, data gaps included: what the register's header counts (r17: the header must equal the rows)
   const stat = { new: 0, open: 0, worsened: 0, improved: 0, resolved: resolved.length };
   for (const x of live) if (x.status && x.status in stat) stat[x.status]++;
-  return { items, resolved, earlier, counts, gaps: gaps.length, status: stat, revisions: hist.revisions, latest: hist.latest, sources: (entries || []).map((e) => ({ key: e.key, label: e.label, validity: e.validity, flags: (e.flags || []).length })) };
+  return { items, resolved, earlier, counts, listed, gaps: gaps.length, status: stat, revisions: hist.revisions, latest: hist.latest, sources: (entries || []).map((e) => ({ key: e.key, label: e.label, validity: e.validity, flags: (e.flags || []).length })) };
 }
 
 const num = (x) => (x === null || x === undefined || !Number.isFinite(x) ? '' : String(+Number(x).toPrecision(6)));

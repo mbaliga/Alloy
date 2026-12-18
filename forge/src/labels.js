@@ -3,6 +3,7 @@
 // This module is pure (no DOM) so it is unit tested headless (test_labels.mjs). The UI calls it where an id would otherwise be printed;
 // anything it does not know is humanised (snake_case to a sentence) rather than shown raw. Where a term has to stay, TERMS gives it a one-line
 // explanation for an `i` tip (STYLE.md: explanatory copy lives behind an i tip, never on the surface).
+import { fmtDur } from '../analysis/shared/use-profile.js';
 
 /** snake_case / kebab-case / SCREAMING_CASE id to a short sentence: "max_component_temp" -> "Max component temp". */
 export function humanize(id) {
@@ -12,10 +13,10 @@ export function humanize(id) {
 
 // metric id -> [name, unit hint]. The unit hint only decides the number format when the package gives no unit.
 const METRICS = {
-  max_component_temp: 'Hottest part', max_outer_surface_temp: 'Outer surface (touch)', board_temp: 'Board temperature', internal_air_temp: 'Air inside the case',
+  max_component_temp: 'Hottest part', max_outer_surface_temp: 'Outer surface (touch)', max_exposed_part_temp: 'Hottest part sticking out of the case', board_temp: 'Board temperature', internal_air_temp: 'Air inside the case',
   total_heat: 'Heat produced', heat_out_convection: 'Heat lost to the air', heat_out_radiation: 'Heat radiated', heat_out_contact: 'Heat into the mount (contact)',
-  heat_out_fixed_temp: 'Heat into the fixed-temperature face', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Designed vent area', vent_area_needed: 'Vent area needed', vent_area_listed: 'Designed vent area', vent_area_found: 'Openings resolved by the grid (area)',
-  vents: 'Openings resolved by the grid (count)', vent_count_design: 'Openings listed in the model (count)', vent_area_design: 'Openings listed in the model (area)', vent_area_grid: 'Grid opened to match the model (area)', max_temperature: 'Hottest solid (not conduction-resolved)', vent_flow: 'Air through the vents', target_temp: 'Target temperature', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
+  heat_out_fixed_temp: 'Heat into the fixed-temperature face', heat_through_vents: 'Heat out through vents', vent_area_installed: 'Designed vent area', vent_area_needed: 'Vent area for the sizing target', vent_area_listed: 'Designed vent area', vent_area_found: 'Openings resolved by the grid (area)',
+  time_limit: 'Time limit', vents: 'Openings resolved by the grid (count)', vent_count_design: 'Openings listed in the model (count)', vent_area_design: 'Openings listed in the model (area)', vent_area_grid: 'Grid cells given to the model openings (area)', max_temperature: 'Hottest solid (not conduction-resolved)', vent_flow: 'Air through the vents', target_temp: 'Vent sizing target (hottest part)', max_temp: 'Hottest point', end_max_temp: 'Hottest point at the end', time_to_limit: 'Time to reach the limit',
   limit_reached: 'Limit reached', run_time: 'Run time', energy_balance_error: 'Heat balance residual', equilibrium_error: 'Force balance residual',
   max_von_mises: 'Peak stress', max_von_mises_unsmoothed: 'Peak stress (raw)', min_safety_factor: 'Lowest safety factor', max_displacement: 'Largest movement',
   stiffness: 'Stiffness', strain_energy: 'Strain energy', applied_force: 'Applied force', reaction_force: 'Support force', stress_over_linear_limit: 'Stress over the linear limit',
@@ -23,16 +24,24 @@ const METRICS = {
   solver_residual: 'Solver residual', solver_iterations: 'Solver steps', solve_seconds: 'Solve time', dofs: 'Unknowns solved', voxel_size: 'Grid cell size', voxel_budget: 'Grid cell budget',
   active_voxels: 'Grid cells used', thread_engagement_mm: 'Screw thread engagement', material_assumed: 'Material (assumed)', material_data: 'Material data', duty_profile: 'Duty cycle', joints: 'Joints',
   modes_found: 'Modes found', q_factor: 'Damping (Q, assumed)', pulses_evaluated: 'Pulses evaluated', dynamic_amplification_recoil: 'Dynamic amplification, recoil', dynamic_amplification_drop: 'Dynamic amplification, drop', shock_recoil_over_a3_static: 'Shock stress over the Structural stress',
+  continuous_max_component_temp: 'Hottest part, left running', avg_max_component_temp: 'Hottest part, average', continuous_max_outer_surface_temp: 'Outer surface, left running', avg_max_outer_surface_temp: 'Outer surface, average',
+  continuous_max_temp: 'Hottest point, left running', avg_max_temp: 'Hottest point, average', average_heat: 'Average heat', use_period: 'One on and off period', use_settle_time: 'Time to settle', use_cool_time: 'Time to cool (within 2 K)', use_settled: 'Settled',
   plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
 };
 // The same metric id can mean a slightly different thing in each analysis: say which, in one clause, on the card that shows it.
 const BY_ANALYSIS = {
-  'thermal-3d': { max_component_temp: 'Hottest part (board excluded)', max_temp: 'Hottest point (board included)' },
-  'thermal-estimate': { max_component_temp: 'Hottest part (board included)' },
+  'thermal-3d': { max_component_temp: 'Hottest part (board excluded)', max_temp: 'Hottest point (board included)', continuous_max_component_temp: 'Hottest part, left running (board excluded)', avg_max_component_temp: 'Hottest part, average (board excluded)', continuous_max_temp: 'Hottest point, left running (board included)', avg_max_temp: 'Hottest point, average (board included)' },
+  'thermal-estimate': { max_component_temp: 'Hottest part (board included)', continuous_max_component_temp: 'Hottest part, left running (board included)', avg_max_component_temp: 'Hottest part, average (board included)' },
   airflow: { max_temperature: 'Hottest solid (not conduction-resolved)' },
 };
 /** The label of a result row on one analysis's card. */
-export function rowLabel(analysisId, id) { const o = BY_ANALYSIS[String(analysisId || '').split('.').pop()]; return (o && o[String(id).toLowerCase()]) || metricLabel(id); }
+// With a use profile the temperature rows are the PEAK during use: the card says so
+const PEAK_ROWS = /^(?:max_temp|max_component_temp|max_outer_surface_temp|max_exposed_part_temp|internal_air_temp|board_temp|component_temp[_:].+)$/i;
+export function rowLabel(analysisId, id, use = false) {
+  const o = BY_ANALYSIS[String(analysisId || '').split('.').pop()], base = (o && o[String(id).toLowerCase()]) || metricLabel(id);
+  if (!use || !PEAK_ROWS.test(String(id))) return base;
+  return / \(/.test(base) ? base.replace(' (', ', peak (') : `${base}, peak`;
+}
 /** "max_component_temp" -> "Hottest part". Unknown ids are humanised, never printed raw. */
 export function metricLabel(id) {
   const raw = String(id || ''), k = raw.toLowerCase();
@@ -133,15 +142,23 @@ export const TERMS = {
   experimental: 'Experimental: shown for information; it never decides a pass or fail.',
   energy_balance_error: 'Heat in versus heat out. A tiny number means the solve closed.',
   cached: 'Nothing changed since the last run, so this is the saved result.',
+  target_temp: 'The temperature the vent sizing aims the hottest part at (default 60 °C). It is not the pass limit: the verdict compares with the part limits (85 °C by default).',
   ref: TAGS.ref.tip,
 };
 
 const DEC = { '°C': 1, '°': 1, K: 1, W: 2, mW: 1, 'W/m²K': 0, 'mm²': 0, mm: 2, 'mm³': 0, cm3: 1, 'cm³': 1, g: 1, N: 1, MPa: 1, Pa: 0, '%': 0, s: 1, 'm/s': 2, 'm³/s': 4 };
 /** A number at the precision a person reads: 60.144 °C -> "60.1 °C"; a residual like 4.4e-7 W -> "about 0 W". */
-const YESNO = new Set(['converged', 'coarse', 'limit_reached', 'peak_on_boundary']);
+const YESNO = new Set(['converged', 'coarse', 'limit_reached', 'peak_on_boundary', 'use_settled']);
+/** A summary row in words: fmtValue, and a capped row ({ capped: true }: the true value is above it) reads "over 100 000 years (capped)". */
+export function fmtRow(row, unit = row && row.unit) {
+  if (!row || !row.capped || typeof row.value !== 'number' || !Number.isFinite(row.value)) return fmtValue(row && row.metric, row && row.value, unit || '');
+  const v = row.value, n = v >= 1e6 ? (([m, e]) => `${+m}e${+e}`)(v.toExponential(2).split('e')) : Math.round(v).toLocaleString('en').replace(/,/g, ' ');
+  return `over ${n}${unit ? ' ' + unit : ''} (capped)`;
+}
 export function fmtValue(metric, value, unit) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '' : String(value);
   const u = unit ? ' ' + unit : '';
+  if (/^use_(?:period|settle_time|cool_time)$/i.test(String(metric))) return fmtDur(value); // a time in the words a person uses: 10 min, 1.5 h
   if (YESNO.has(String(metric).toLowerCase()) && (value === 0 || value === 1)) return value ? 'yes' : 'no'; // a flag reads as a word, never as 1 or 0
   if (/(error|residual)/i.test(String(metric)) && Math.abs(value) < 1e-3) return 'about 0' + u;
   const d = unit in DEC ? DEC[unit] : null;
@@ -196,3 +213,15 @@ export function partLabel(name, max = 22) {
   FULL.set(text, full); return { text, title: full };
 }
 export function expandNames(line) { let s = String(line == null ? '' : line); for (const [short, full] of FULL) if (s.includes(short)) s = s.split(short).join(full); return s; }
+
+/** What a replace would lose, in one line: 'Project "board-in-case": 6 solids in 1 assembly, 3 steps, 2 bodies' (r17: an imported assembly read
+ *  "0 steps, 0 bodies, 0 parameters"). A count of zero is left out; nothing at all reads "nothing modelled yet". */
+export function projectSummaryLine(P, nBodies = 0) {
+  const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const asms = Object.values((P && P.assets) || {}).filter((a) => a && a.kind === 'assembly'), solids = asms.reduce((t, a) => t + ((a.parts || []).length), 0);
+  const parts = [];
+  if (asms.length) parts.push(`${pl(solids, 'solid', 'solids')} in ${pl(asms.length, 'assembly', 'assemblies')}`);
+  const nf = ((P && P.features) || []).length, np = ((P && P.params) || []).length;
+  if (nf) parts.push(pl(nf, 'step', 'steps')); if (nBodies) parts.push(pl(nBodies, 'body', 'bodies')); if (np) parts.push(pl(np, 'parameter', 'parameters'));
+  return `Project "${(P && P.name) || 'Untitled'}": ${parts.length ? parts.join(', ') : 'nothing modelled yet'}`;
+}

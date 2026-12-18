@@ -60,6 +60,9 @@ async function runKind(kind, label, { timeout = 600000, watchRemaining = false }
   console.log(`  ${label}: ${wall.toFixed(1)} s · ${v.level} · ${v.text.slice(0, 130)}`);
   assert.ok(!v.invalid && v.level !== 'invalid', `${label}: a real result, not a refusal (${v.invalid})`); assert.ok(v.summary > 0, `${label}: numbers`);
   assert.ok(v.assumed.length > 0 && v.assumed.every((t) => /^ASSUMED/.test(t)), `${label}: ASSUMED items in All numbers: ${JSON.stringify(v.assumed)}`);
+  // r15: the material (PLA for a body with none) and the 25 °C room are assumptions too, tagged ASSUMED on every card, as the report lists them
+  assert.ok(v.assumed.some((t) => /^ASSUMED\s*Body "Shell" has no material[;:] PLA is assumed/.test(t)), `${label}: the assumed material is an ASSUMED item: ${JSON.stringify(v.assumed)}`);
+  assert.ok(v.assumed.some((t) => /^ASSUMED\s*ambient 25 °C: room temperature, nothing was set/.test(t)), `${label}: the assumed room temperature is an ASSUMED item: ${JSON.stringify(v.assumed)}`);
   return out[label];
 }
 
@@ -87,15 +90,39 @@ assert.ok(grid.length > 0, 'the grid note says what was chosen and whether it se
 
 // Strength: fixed base and the 1 m drop
 const str = await runKind('structural', 'strength', { timeout: 600000 });
-assert.match(str.text, /^Strength: (it survives a 1 m drop onto its flat side|at risk)/); assert.match(str.assumed.join(' '), /fixed mount on Shell -y/); assert.match(str.assumed.join(' '), /1 m drop onto the -y face/);
+assert.match(str.text, /^Strength: (it survives a 1 m drop onto its flat side|at risk)/);
+{ // r15: every row of the FIELDS list shows its name (a long grid line squeezed it to 0 px), and no two rows read the same
+  const rows = await page.evaluate(() => [...document.querySelectorAll('#an-result [data-frow]')].map((r) => { const n = r.querySelector('.nm'); return { name: n.textContent, w: n.getBoundingClientRect().width, text: r.innerText.replace(/\s+/g, ' ').trim() }; }));
+  assert.ok(rows.length >= 2, 'Strength lists its fields');
+  for (const r of rows) assert.ok(r.w >= 40, `the field name "${r.name}" is visible (${r.w.toFixed(0)} px)`);
+  assert.equal(new Set(rows.map((r) => r.text)).size, rows.length, 'every field row reads differently: ' + rows.map((r) => r.text).join(' | '));
+} assert.match(str.assumed.join(' '), /fixed mount on Shell -y/); assert.match(str.assumed.join(' '), /1 m drop onto the -y face/);
 
 // Fatigue: Strength is used (stored) or run first with the same defaults; the headline starts with a verdict
 const fat = await runKind('fatigue', 'fatigue');
 assert.match(fat.text, /^(Likely to last the target life|At risk: |Not enough data)/, fat.text); assert.doesNotMatch(fat.text, /^Result:/); assert.match(fat.text, /Target life [\d.]+ years, service life [\d.]+ years/);
-assert.ok(await page.locator('.rflag[data-severity]').count() >= 1, 'risks are listed'); assert.ok(/margin [\d.]+/.test(await page.locator('.rflag[data-flag^="fatigue:"] .tag').first().textContent()), 'a real margin on the fatigue risk');
+assert.ok(await page.locator('.rflag[data-severity]').count() >= 1, 'risks are listed');
+{ // the fatigue risk shows a real margin; a capped one reads "over 1000" like the headline (r15: it read 1.00e+3), never in e-notation
+  const tag = await page.locator('.rflag[data-flag^="fatigue:"] .tag').first().textContent();
+  assert.ok(/margin (over 1000|[\d.]+)/.test(tag), 'a real margin on the fatigue risk: ' + tag); assert.doesNotMatch(tag, /\de[+-]\d/, 'no e-notation margin: ' + tag);
+  if (/over 1000/.test(fat.text)) assert.match(tag, /margin over 1000/, 'the risk entry and the headline say the capped margin the same way');
+}
 assert.match(fat.assumed.join(' '), /duty profile/);
 assert.equal(await page.evaluate(() => window.__af.S.undo.length), seeded.undo, 'the defaults and switching an analysis on added no undo step');
 
+// r15: a refusal whose Converged row is no (Airflow natural, set by hand) says NOT CONVERGED on its badge; a new run removes the stale refusal and its fix button at once
+const refusal = await page.evaluate(() => {
+  const st = window.__af.analyze.state, r = st.result;
+  st.result = { ...r, invalid: 'a snapshot, not an answer (test)', fix: { label: 'Allow 45 s and run', settings: {} }, summary: [...r.summary.filter((m) => m.metric !== 'converged'), { metric: 'converged', value: 0, unit: '' }] }; // the shape of a natural-convection run that did not settle, on the card in front
+  window.__af.analyze.render();
+  const out = { badge: (document.querySelector('#an-validity') || {}).textContent || '', fix: !!document.querySelector('#an-fix') };
+  window.__af.analyze.run(); // starts the run and paints synchronously
+  out.running = st.running; out.during = { result: !!document.querySelector('#an-result'), fix: !!document.querySelector('#an-fix') };
+  return out;
+});
+assert.match(refusal.badge, /NOT CONVERGED/, 'the refusal badge says NOT CONVERGED: ' + refusal.badge); assert.ok(refusal.fix, 'the refusal offers its fix');
+assert.ok(refusal.running, 'the new run started'); assert.deepEqual(refusal.during, { result: false, fix: false }, 'the stale refusal and its button are gone while the new run goes');
+await page.waitForFunction(() => !window.__af.analyze.state.running, null, { timeout: 120000 });
 // a stale message clears: force an error, change the setup, it goes away
 await page.evaluate(() => { const st = window.__af.analyze.state; st.error = 'nothing drives the air (test)'; st.errKey = 'old-setup'; window.__af.analyze.run && 0; });
 await page.evaluate(() => window.__af.analyze.select('xyz.mdhv.airflow', 'airflow'));

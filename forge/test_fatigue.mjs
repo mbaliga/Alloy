@@ -97,6 +97,20 @@ test('package: the manifest is a plugin (doc.read only), the bundle is fresh, th
   assert.deepEqual(Object.keys(a6a.BOLTS), Object.keys(core.BOLTS)); assert.equal(core.MIN_KEEP_FRACTION, 0.25);
 });
 
+// r17 Q3: a run-out life showed "100000 years" beside "1000000000000 shots" (1e12 shots at 100 a day is 2.7e7 years) and neither said it was a cap;
+// the life field's legend read 49.5..50.5 years beside a row of 100 000 years.
+test('caps: a capped life says so on every row, years and shots agree, the field carries its draw cap as a labelled range', () => {
+  const r = core.evaluateFatigue(synth({ sigPeak: 0.5 })), sm = Object.fromEntries(r.summary.map((s) => [s.metric, s]));
+  assert.equal(sm.life_years_min.value, 1e5); assert.equal(sm.life_years_min.capped, true, 'the years row is marked capped'); assert.equal(sm['life_years.Part'].capped, true);
+  assert.equal(sm.life_shots_min.capped, true, 'the shots row is marked capped'); assert.equal(sm['life_shots.Part'].capped, true);
+  const perYear = 1e5 / 5; assert.ok(Math.abs(sm.life_shots_min.value - sm.life_years_min.value * perYear) / sm.life_shots_min.value < 1e-6, `years and shots are the same capped life: ${sm.life_years_min.value} years, ${sm.life_shots_min.value} shots`);
+  const f = flagOf(r, 'fatigue:Part'); assert.match(f.why, /over 100 000 years \(capped\)/); assert.match(f.why, /over 2e9 shots, capped/);
+  const fld = r.fields.find((x) => x.name === 'fatigue_life_years:Part'); assert.deepEqual(fld.range, [0, 50], 'the colour scale runs to the draw cap, 10 x the target'); assert.match(fld.brief, /drawn up to 50 years \(capped\)/); assert.match(fld.note, /10 x the target/);
+  // a life under the cap carries no mark
+  const u = core.evaluateFatigue(synth({ sigPeak: 40 })), us = Object.fromEntries(u.summary.map((s) => [s.metric, s]));
+  assert.ok(us.life_years_min.value < 1e5 && !us.life_years_min.capped && !us.life_shots_min.capped);
+});
+
 // ───────── maths
 test('maths: the S-N law is monotone and inverts, Goodman is stricter than Gerber, a compressive mean is not corrected, Miner adds, the thermal block follows sigma = -E dAlpha dT', () => {
   const pts = [[1e3, 60], [1e5, 30], [1e7, 20]];

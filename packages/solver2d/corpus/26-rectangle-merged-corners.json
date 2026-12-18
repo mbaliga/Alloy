@@ -1,0 +1,165 @@
+{
+  "name": "rectangle from four separate lines joined by coincident constraints",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 38,
+        "y": 1
+      },
+      "b2": {
+        "x": 39,
+        "y": 0
+      },
+      "c": {
+        "x": 41,
+        "y": 22
+      },
+      "c2": {
+        "x": 40,
+        "y": 21
+      },
+      "d": {
+        "x": -1,
+        "y": 19
+      },
+      "d2": {
+        "x": 0,
+        "y": 20
+      },
+      "a2": {
+        "x": 1,
+        "y": 1
+      }
+    },
+    "entities": {
+      "bot": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "right": {
+        "type": "line",
+        "p1": "b2",
+        "p2": "c"
+      },
+      "top": {
+        "type": "line",
+        "p1": "c2",
+        "p2": "d"
+      },
+      "left": {
+        "type": "line",
+        "p1": "d2",
+        "p2": "a2"
+      }
+    },
+    "constraints": [
+      {
+        "id": "m1",
+        "type": "coincident",
+        "refs": [
+          "b",
+          "b2"
+        ]
+      },
+      {
+        "id": "m2",
+        "type": "coincident",
+        "refs": [
+          "c",
+          "c2"
+        ]
+      },
+      {
+        "id": "m3",
+        "type": "coincident",
+        "refs": [
+          "d",
+          "d2"
+        ]
+      },
+      {
+        "id": "m4",
+        "type": "coincident",
+        "refs": [
+          "a2",
+          "a"
+        ]
+      },
+      {
+        "id": "h1",
+        "type": "horizontal",
+        "refs": [
+          "bot"
+        ]
+      },
+      {
+        "id": "v1",
+        "type": "vertical",
+        "refs": [
+          "right"
+        ]
+      },
+      {
+        "id": "h2",
+        "type": "horizontal",
+        "refs": [
+          "top"
+        ]
+      },
+      {
+        "id": "v2",
+        "type": "vertical",
+        "refs": [
+          "left"
+        ]
+      },
+      {
+        "id": "w",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 40
+      },
+      {
+        "id": "h",
+        "type": "distance",
+        "refs": [
+          "b",
+          "c"
+        ],
+        "value": 20
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "b2": [
+        40,
+        0
+      ],
+      "c2": [
+        40,
+        20
+      ],
+      "d2": [
+        0,
+        20
+      ],
+      "a2": [
+        0,
+        0
+      ]
+    }
+  }
+}

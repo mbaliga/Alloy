@@ -1,0 +1,53 @@
+{
+  "name": "equal: two circles",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 20,
+        "y": 0
+      }
+    },
+    "entities": {
+      "a": {
+        "type": "circle",
+        "c": "c1",
+        "r": 4
+      },
+      "b": {
+        "type": "circle",
+        "c": "c2",
+        "r": 6
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "a",
+          "c2"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "equal",
+        "refs": [
+          "a",
+          "b"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "radii": {
+      "b": 4
+    }
+  }
+}

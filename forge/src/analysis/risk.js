@@ -68,6 +68,8 @@ const sevRank = (s) => SEVERITIES.indexOf(s);
 export const sortFlags = (flags) => flags.slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || (a.margin ?? -1) - (b.margin ?? -1) || a.id.localeCompare(b.id));
 
 const r = (x) => (x === null || x === undefined ? '' : Math.abs(x) >= 1000 || (Math.abs(x) < 0.01 && x !== 0) ? x.toExponential(2) : String(+x.toPrecision(4)));
+/** A margin as people read it: one at the cap is "over 1000", as in the verdict headline (src/analysis/verdict.js), not 1.00e+3. */
+export const marginText = (m) => (m === null || m === undefined ? 'n/a' : m >= MARGIN_CAP ? `over ${MARGIN_CAP}` : r(m));
 /** The flags as a table: columns and string rows (the same cells the CSV and markdown exports use). */
 export function flagsTable(flags) {
   return { columns: FLAG_COLUMNS, rows: sortFlags(flags).map((f) => [f.id, f.mechanism, f.severity, f.confidence, f.body, f.where.map((v) => +v.toFixed(2)).join(' '), f.metric, r(f.value), r(f.limit), r(f.margin), f.why, f.fix.text]) };
@@ -93,7 +95,7 @@ export function flagRows(res, { ext, analysis, label }) {
   return sortFlags(serious).map((f) => {
     const hard = gates(f, res.validity);
     return { ...base, id: `${ext}:${analysis}:flag:${f.id}`, label: `${f.mechanism.replace('_', ' ')}: ${f.body || 'part'}`, severity: hard ? 'hard' : 'advisory', pass: false, validity: res.validity,
-      detail: `${f.severity} · ${f.why} (margin ${f.margin === null ? 'n/a' : r(f.margin)}, confidence ${f.confidence}${hard ? '' : f.severity === 'high' ? ', advisory' : ''}) · ${res.validity}`, items: [{ where: f.where, flag: f.id }] };
+      detail: `${f.severity} · ${f.why} (margin ${marginText(f.margin)}, confidence ${f.confidence}${hard ? '' : f.severity === 'high' ? ', advisory' : ''}) · ${res.validity}`, items: [{ where: f.where, flag: f.id }] };
   });
 }
 

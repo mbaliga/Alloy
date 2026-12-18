@@ -1,0 +1,96 @@
+{
+  "name": "equilateral triangle given all three turning angles: the third is redundant",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "A": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "B": {
+        "x": 10,
+        "y": 0.5
+      },
+      "C": {
+        "x": 5.5,
+        "y": 8
+      }
+    },
+    "entities": {
+      "ab": {
+        "type": "line",
+        "p1": "A",
+        "p2": "B"
+      },
+      "bc": {
+        "type": "line",
+        "p1": "B",
+        "p2": "C"
+      },
+      "ca": {
+        "type": "line",
+        "p1": "C",
+        "p2": "A"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "ab"
+        ]
+      },
+      {
+        "id": "len",
+        "type": "distance",
+        "refs": [
+          "A",
+          "B"
+        ],
+        "value": 10
+      },
+      {
+        "id": "x1",
+        "type": "angle",
+        "refs": [
+          "ab",
+          "bc"
+        ],
+        "value": 120
+      },
+      {
+        "id": "x2",
+        "type": "angle",
+        "refs": [
+          "bc",
+          "ca"
+        ],
+        "value": 120
+      },
+      {
+        "id": "x3",
+        "type": "angle",
+        "refs": [
+          "ca",
+          "ab"
+        ],
+        "value": 120
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "redundant": [
+      "x3"
+    ],
+    "positions": {
+      "C": [
+        5,
+        8.660254037844386
+      ]
+    }
+  }
+}
