@@ -141,6 +141,7 @@ test('reference inputs (RN-2): the inputs hash ignores the adapter, label and me
     const h = (over) => inputsHash(referenceRequest('thermal', P, b, over).req), base = h({});
     assert.match(base, /^[0-9a-f]{64}$/);
     assert.equal(h({ adapter: 'elmer', mesh_study: 'on', mesh_size_mm: 1.5, keep: 'on' }), base, 'the mesh is the reference\'s own business');
+    { const r = referenceRequest('thermal', P, b, {}).req; r.options.element_order = 2; r.options.part_layers = 4; assert.equal(inputsHash(r), base, 'element order and part layers are mesh options too (A2-ref)'); }
     assert.notEqual(h({ h_conv_W_m2K: 11 }), base);
     const P2 = bar({ heat: [{ id: 'chip', target: { body: 'Bar' }, power_W: 3.5 }] }), b2 = build(P2, wasm);
     try { assert.notEqual(inputsHash(referenceRequest('thermal', P2, b2).req), base); } finally { b2.dispose(); }
@@ -151,6 +152,11 @@ test('reference inputs (RN-2): the inputs hash ignores the adapter, label and me
   assert.throws(() => referenceFromResult(real, spec, { provenance: { elmer_pin: 'x' } }), /no inputs hash/);
   const ok = referenceFromResult(real, spec, { caseId: 'thermal-3d/enclosure-vs-elmer-fine', produced: '2030-01-01', provenance: { request_kind: 'thermal', elmer_pin: 'pin', commit: 'abc', inputs_hash: 'a'.repeat(64) } });
   assert.deepEqual(ok.values, { max_temp_C: 40 }); assert.equal(ok.source.inputs_hash, 'a'.repeat(64)); assert.equal(ok.source.elmer_pin, 'pin'); assert.equal(ok.source.mesh_size_mm, 1); assert.deepEqual(ok.source.info, { 'part_peak.mcu': 40 }); assert.equal(ok.source.regions.length, 1);
+  // A2-ref: a linear solve's file says nothing new; second-order elements and finer PCB parts are recorded in the source and the mesh text
+  assert.equal(ok.source.element_order, undefined); assert.equal(ok.source.part_sizes_mm, undefined); assert.equal(ok.source.mesh, 'tetrahedral, 5000 elements, element size 1 mm');
+  const p2 = referenceFromResult({ ...real, info: { ...real.info, element_order: 2, part_sizes_mm: { board: 0.4, mcu: 0.5 } } }, spec, { provenance: { inputs_hash: 'a'.repeat(64) } });
+  assert.equal(p2.source.element_order, 2); assert.deepEqual(p2.source.part_sizes_mm, { board: 0.4, mcu: 0.5 });
+  assert.equal(p2.source.mesh, 'tetrahedral, 5000 elements, element size 1 mm, second-order (p:2) elements, inside the PCB parts board 0.4 mm, mcu 0.5 mm');
 });
 
 // ───────── surface mapping

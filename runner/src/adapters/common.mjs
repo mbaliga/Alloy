@@ -27,7 +27,8 @@ export async function withStudy(job, ctx, solveAt) {
   if (!study) return { ...first, study: null };
   const hFine = +(h / STUDY_FACTOR).toPrecision(3);
   ctx.log(`mesh study: second solve at ${hFine} mm`);
-  const second = await solveAt(hFine, { progress: tick(0.5, 1), tag: 'b' });
+  // refine: the factor the second mesh is finer by, so local sizes (options.part_layers) are refined with the global size (A2-ref)
+  const second = await solveAt(hFine, { progress: tick(0.5, 1), tag: 'b', refine: STUDY_FACTOR });
   const cfg = STUDY_TOL[job.kind];
   return { ...first, study: compareStudy({ summary: first.summary, h }, { summary: second.summary, h: hFine }, cfg.names, cfg.tol) };
 }

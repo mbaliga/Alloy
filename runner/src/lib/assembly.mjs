@@ -16,8 +16,13 @@ import { compactMesh, orientTets, tetVolume } from './tetmesh.mjs';
 
 const fmt = (v) => Number(v.toPrecision(12)).toString();
 
-/** The .geo text: faceted OCC solids from STL triangles, boxes for parts and the bounding box, all fragmented, meshed at size h. */
-export function assemblyGeo({ solids, boxes, bbox, h, msh }) {
+/**
+ * The .geo text: faceted OCC solids from STL triangles, boxes for parts and the bounding box, all fragmented, meshed at size h.
+ * `local` (A2-ref, optional): [{ box: [x0,x1,y0,y1,z0,z1], size }], a smaller element size inside each box. Each becomes a gmsh Box
+ * size field (size inside, h outside, growing back to h over a distance h around the box); the smallest field wins. Without `local`
+ * the script is exactly what it was before (one global size h), so existing jobs mesh the same.
+ */
+export function assemblyGeo({ solids, boxes, bbox, h, msh, local = [] }) {
   // Points and lines carry explicit tags; curve loops, surfaces and volumes take the next free tag (OpenCASCADE keeps wires in its own
   // numbering, so explicit curve-loop tags can collide with the wires of earlier surfaces).
   const L = ['SetFactory("OpenCASCADE");', 'V[] = {};'];
@@ -50,7 +55,14 @@ export function assemblyGeo({ solids, boxes, bbox, h, msh }) {
   for (const b of boxes) L.push(`v = newv; Box(v) = {${fmt(b[0])}, ${fmt(b[2])}, ${fmt(b[4])}, ${fmt(b[1] - b[0])}, ${fmt(b[3] - b[2])}, ${fmt(b[5] - b[4])}}; V[] += v;`);
   L.push(`bb = newv; Box(bb) = {${fmt(bbox.min[0])}, ${fmt(bbox.min[1])}, ${fmt(bbox.min[2])}, ${fmt(bbox.max[0] - bbox.min[0])}, ${fmt(bbox.max[1] - bbox.min[1])}, ${fmt(bbox.max[2] - bbox.min[2])}};`);
   L.push('BooleanFragments{ Volume{bb}; Delete; }{ Volume{V[]}; Delete; }');
-  L.push(`Mesh.MeshSizeMax = ${h};`, `Mesh.MeshSizeMin = ${h / 4};`, 'Mesh.MeshSizeFromPoints = 0;', 'Mesh.MeshSizeExtendFromBoundary = 0;', 'Mesh.MshFileVersion = 2.2;', 'Mesh.Algorithm3D = 1;', `Save "${msh}";`, '');
+  const fine = local.filter((f) => f.size < h);
+  fine.forEach((f, i) => {
+    const b = f.box, n = i + 1;
+    L.push(`Field[${n}] = Box;`, `Field[${n}].VIn = ${fmt(f.size)};`, `Field[${n}].VOut = ${h};`, `Field[${n}].XMin = ${fmt(Math.min(b[0], b[1]))};`, `Field[${n}].XMax = ${fmt(Math.max(b[0], b[1]))};`, `Field[${n}].YMin = ${fmt(Math.min(b[2], b[3]))};`, `Field[${n}].YMax = ${fmt(Math.max(b[2], b[3]))};`, `Field[${n}].ZMin = ${fmt(Math.min(b[4], b[5]))};`, `Field[${n}].ZMax = ${fmt(Math.max(b[4], b[5]))};`, `Field[${n}].Thickness = ${h};`);
+  });
+  if (fine.length) L.push(`Field[${fine.length + 1}] = Min;`, `Field[${fine.length + 1}].FieldsList = {${fine.map((_, i) => i + 1).join(', ')}};`, `Background Field = ${fine.length + 1};`);
+  const hMin = Math.min(h / 4, ...fine.map((f) => f.size));
+  L.push(`Mesh.MeshSizeMax = ${h};`, `Mesh.MeshSizeMin = ${fine.length ? fmt(hMin) : h / 4};`, 'Mesh.MeshSizeFromPoints = 0;', 'Mesh.MeshSizeExtendFromBoundary = 0;', 'Mesh.MshFileVersion = 2.2;', 'Mesh.Algorithm3D = 1;', `Save "${msh}";`, '');
   return L.join('\n');
 }
 
@@ -110,7 +122,7 @@ const inBox = (p, b, tol) => p[0] > Math.min(b[0], b[1]) + tol && p[0] < Math.ma
  * Mesh bodies + parts + enclosed air as one conforming tetrahedral mesh. bodies: [{ name, bytes (STL) }]; parts: [{ name, box }].
  * Returns { nodes, regions: [{ kind: 'body'|'part'|'air', name, tets (global node ids), volume }], warnings, cells }.
  */
-export async function meshAssembly({ bodies, parts, keepAir, h, dir, bin = 'gmsh', signal, onLine }) {
+export async function meshAssembly({ bodies, parts, keepAir, h, local = [], dir, bin = 'gmsh', signal, onLine }) {
   dir = path.resolve(dir); fs.mkdirSync(dir, { recursive: true });
   const solids = bodies.map((b) => { const m = parseStl(b.bytes); return { name: b.name, positions: m.positions, indices: m.indices, stats: meshStats(m.positions, m.indices) }; });
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -118,7 +130,7 @@ export async function meshAssembly({ bodies, parts, keepAir, h, dir, bin = 'gmsh
   for (const p of parts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p.box[2 * k], p.box[2 * k + 1]); hi[k] = Math.max(hi[k], p.box[2 * k], p.box[2 * k + 1]); }
   const bbox = { min: lo, max: hi }, diag = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), tol = 1e-6 * diag;
   const geo = path.join(dir, 'assembly.geo'), msh = path.join(dir, 'assembly.msh');
-  fs.writeFileSync(geo, assemblyGeo({ solids, boxes: parts.map((p) => p.box), bbox, h, msh: 'assembly.msh' }));
+  fs.writeFileSync(geo, assemblyGeo({ solids, boxes: parts.map((p) => p.box), bbox, h, msh: 'assembly.msh', local }));
   let r;
   try { r = await run(bin, [geo, '-3', '-format', 'msh2', '-o', msh, '-v', '2'], { cwd: dir, signal, onLine }); }
   catch (e) { if (e.code === 'ENOENT') throw Object.assign(new Error(`gmsh was not found ("${bin}"); install it or run the container image`), { code: 'NO_SOLVER' }); throw e; }

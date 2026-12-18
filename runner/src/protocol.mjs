@@ -129,6 +129,19 @@ export function validateJob(req, config) {
   if (typeof o !== 'object' || Array.isArray(o)) bad('options must be an object');
   const options = { mesh_size_mm: o.mesh_size_mm === undefined ? 0 : o.mesh_size_mm, mesh_study: o.mesh_study === true, keep: o.keep === true };
   if (!isNum(options.mesh_size_mm, 0, 1000)) bad('options.mesh_size_mm must be 0 (automatic) to 1000');
+  // A2-ref: two opt-in refinements for thermal jobs. Left out, a job meshes and solves exactly as before (linear tetrahedra, one size).
+  //   element_order 2: Elmer solves with second-order (p:2) elements on the same tetrahedra; the result is read at the mesh nodes.
+  //   part_layers N: every PCB part gets at least N elements across its thinnest side (a finer size inside its box, lib/casebuild.mjs).
+  if (o.element_order !== undefined && o.element_order !== null) {
+    if (o.element_order !== 1 && o.element_order !== 2) bad('options.element_order must be 1 (linear) or 2 (quadratic)');
+    if (o.element_order === 2 && req.kind !== 'thermal') bad('options.element_order 2 is accepted in a thermal job only');
+    if (o.element_order === 2) options.element_order = 2;
+  }
+  if (o.part_layers !== undefined && o.part_layers !== null) {
+    if (!(Number.isInteger(o.part_layers) && o.part_layers >= 0 && o.part_layers <= 16)) bad('options.part_layers must be a whole number from 0 (off) to 16');
+    if (o.part_layers > 0 && req.kind !== 'thermal') bad('options.part_layers is accepted in a thermal job only');
+    if (o.part_layers > 0) { options.part_layers = o.part_layers; if (!(Array.isArray(req.pcb) && req.pcb.length)) warnings.push('options.part_layers has no effect: the job has no PCB parts.'); }
+  }
   if (adapter === 'fake' || adapter === 'auto') { if (o.fake_delay_ms !== undefined) options.fake_delay_ms = isNum(o.fake_delay_ms, 0, 5000) ? o.fake_delay_ms : bad('options.fake_delay_ms must be 0 to 5000'); if (o.fake_mesh_dependence !== undefined) options.fake_mesh_dependence = isNum(o.fake_mesh_dependence, 0, 10) ? o.fake_mesh_dependence : bad('options.fake_mesh_dependence must be 0 to 10'); }
   if (req.kind === 'structural') warnings.push('The FDM inter-layer knock-down is not applied by the runner (isotropic material); the safety factor is against yield.');
   if (req.kind === 'flow') warnings.push('Flow jobs use the bodies as closed walls in a box of air; materials and structural or thermal conditions are ignored.');

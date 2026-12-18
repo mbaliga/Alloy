@@ -162,3 +162,42 @@ test('CX-9 thermal assembly (real Elmer): a body with k(T) and a bonded anisotro
   assert.ok(res.info.assembly && res.info.assembly.regions.length === 2, `two regions: ${JSON.stringify(res.info.assembly)}`);
   report('body and bonded part', [['top rise K', top, tt], ['base rise K', bottom, tb], ['heat out W', metric(res, 'heat_out'), 1]]);
 });
+
+// --- A2-ref: second-order elements (options.element_order 2) and thin-part refinement (options.part_layers) --------------------------
+// The same two problems as above, solved with Elmer's p:2 elements; the second also with 4 elements across the 2 mm part. These check
+// that Elmer accepts the keyword, that its VTU still carries one temperature per mesh node (the vertex values of the p:2 solution) and
+// that the answer is right. Quadratic elements represent the slab's quadratic profile exactly, so at a coarse 5 mm (two elements through
+// 10 mm) the top rise is held to 0.5 % of 7.5 K; the assembly case keeps its 1 % (its interface and table terms are as above).
+test('A2-ref thermal (real Elmer): p:2 elements on a coarse mesh give the slab\'s 1D answer', r, async () => {
+  const { res } = await solve({
+    protocol: 1, kind: 'thermal', adapter: 'elmer', label: 'A2-ref slab p2',
+    bodies: [{ name: 'Slab', format: 'stl', data_b64: b64(boxStl(20, 20, 10)), material: { k: 10, rho: 1000, cp: 1000 } }],
+    conditions: { ambient_K: AMB, h_conv_W_m2K: 0, mounts: [{ id: 'sink', kind: 'contact', body: 'Slab', face: '-z', conductance_W_m2K: 1000 }], heat: [{ id: 'gen', body: 'Slab', power_W: 2 }] },
+    options: { mesh_size_mm: 5, element_order: 2 },
+  });
+  honest(res); assert.equal(res.info.element_order, 2);
+  const amb = AMB - 273.15, top = metric(res, 'max_temp') - amb, bottom = metric(res, 'min_temp') - amb;
+  near(top, 7.5, 0.005, 'max temperature rise (K)');
+  near(bottom, 5, 0.005, 'base temperature rise (K)');
+  near(metric(res, 'heat_out'), 2, 0.01, 'heat leaving through the contact (W, from the vertex temperatures)');
+  report('slab on a sink, p:2 at 5 mm', [['top rise K', top, 7.5], ['base rise K', bottom, 5], ['heat out W', metric(res, 'heat_out'), 2]]);
+});
+
+test('A2-ref thermal assembly (real Elmer): p:2 elements and 4 elements across the bonded part match 1D conduction; the study refines both sizes', r, async () => {
+  const kOf = (T) => 10 * (1 + 0.01 * (T - AMB));
+  const { res } = await solve({
+    protocol: 1, kind: 'thermal', adapter: 'elmer', label: 'A2-ref body and part',
+    bodies: [{ name: 'Base', format: 'stl', data_b64: b64(boxStl(20, 20, 5)), material: { k_table: [[AMB - 50, kOf(AMB - 50)], [AMB + 100, kOf(AMB + 100)]], rho: 1000, cp: 1000 } }],
+    pcb: [{ name: 'chip', role: 'component', box: [0, 20, 0, 20, 5, 7], material: { k_xyz: [50, 50, 2], rho: 2000, cp: 900 } }],
+    conditions: { ambient_K: AMB, h_conv_W_m2K: 0, mounts: [{ id: 'sink', kind: 'contact', body: 'Base', face: '-z', conductance_W_m2K: 1000 }], heat: [{ id: 'gen', pcb: 'chip', power_W: 1 }] },
+    options: { mesh_size_mm: 2, element_order: 2, part_layers: 4, mesh_study: true },
+  });
+  honest(res); assert.equal(res.info.element_order, 2); assert.deepEqual(res.info.part_sizes_mm, { chip: 0.5 });
+  const tb = 2.5, ti = (-1 + Math.sqrt(1 + 4 * 0.005 * (1.25 + tb + 0.005 * tb * tb))) / 0.01, tt = ti + 1.25;
+  const amb = AMB - 273.15, top = metric(res, 'max_temp') - amb, bottom = metric(res, 'min_temp') - amb;
+  near(top, tt, 0.01, 'max temperature rise, top of the part (K)');
+  near(bottom, tb, 0.01, 'base temperature rise (K)');
+  near(metric(res, 'heat_out'), 1, 0.01, 'heat leaving through the contact (W)');
+  assert.deepEqual(res.study.sizes_mm, [2, 1.33]); assert.equal(res.study.converged, true, JSON.stringify(res.study.metrics));
+  report('body and bonded part, p:2, 4 layers', [['top rise K', top, tt], ['base rise K', bottom, tb], ['heat out W', metric(res, 'heat_out'), 1]]);
+});
