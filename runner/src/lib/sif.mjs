@@ -100,8 +100,20 @@ Boundary Condition ${bc.id}
   return s;
 }
 
-/** Thermal case. bodies[i]: { k, rho, cp, source_W_per_kg }. bcs: [{ id, h, T_ext }] Robin conditions (convection, contact conductance to a sink). */
+/** The conductivity lines of a thermal material: a scalar `k`, a diagonal tensor `k_xyz` [kx, ky, kz], or a table `k_table` [[T_K, k], ...] against temperature. */
+export function conductivityLines(b) {
+  if (b.k_table) return `  Heat Conductivity = Variable Temperature\n    Real\n${b.k_table.map(([T, k]) => `      ${num(T)} ${num(k)}`).join('\n')}\n    End`;
+  if (b.k_xyz) { const [x, y, z] = b.k_xyz; return `  Heat Conductivity(3,3) = ${num(x)} 0 0  0 ${num(y)} 0  0 0 ${num(z)}`; }
+  return `  Heat Conductivity = ${num(b.k)}`;
+}
+
+/**
+ * Thermal case. bodies[i]: { k, k_xyz?, k_table?, rho, cp, source_W_per_kg }. bcs: [{ id, h, T_ext }] Robin conditions (convection, contact
+ * conductance to a sink). A conductivity that depends on temperature makes the problem nonlinear: then Elmer iterates (Picard) until the
+ * relative change of the temperature is below 1e-8, at most 50 times.
+ */
 export function thermalSif({ bodies, bcs, resultsDir = '.' }) {
+  const nonlinear = bodies.some((b) => b.k_table);
   let s = HEADER(resultsDir) + `
 Solver 1
   Equation = "Heat Equation"
@@ -109,7 +121,7 @@ Solver 1
   Variable = Temperature
   Exec Solver = Always
 ${LINSYS}
-  Nonlinear System Max Iterations = 1
+${nonlinear ? '  Nonlinear System Max Iterations = 50\n  Nonlinear System Convergence Tolerance = 1.0e-8\n  Nonlinear System Relaxation Factor = 1.0' : '  Nonlinear System Max Iterations = 1'}
 End
 ` + OUTPUT_SOLVER(2) + `
 Equation 1
@@ -120,7 +132,7 @@ End
     s += `
 Material ${i + 1}
   Density = ${num(b.rho)}
-  Heat Conductivity = ${num(b.k)}
+${conductivityLines(b)}
   Heat Capacity = ${num(b.cp)}
 End
 `;

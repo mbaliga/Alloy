@@ -6,27 +6,39 @@
 // It builds the case's design with the Forge kernel, sends it to the runner (this command IS the explicit user action: you named the
 // runner), and writes the file ONLY IF the solve was done by a real solver (adapter "elmer", never the simulated one), a two-mesh study
 // ran and every study metric converged. A simulated, unconverged or failed result is refused and nothing is written, so a reference can
-// never come out of the protocol-test solver. Today it supports the structural bracket case; the enclosure case needs PCB heat
-// sources, which the runner protocol does not carry yet (docs/EXTENSIONS_SPEC.md, A4 done).
+// never come out of the protocol-test solver. It supports the structural bracket and (CX-9) the thermal enclosure with its PCB parts and
+// enclosed air. The file records where it came from: the Elmer pin (--elmer-pin or ELMER_PIN), the commit, the inputs hash and the mesh.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import Module from 'manifold-3d';
 import { build } from '../src/kernel.js';
-import { prepareInput } from '../src/analysis/setup.js';
 import { projectFor, loadCaseFiles } from '../analysis-validation/harness.mjs';
+import { referenceRequest, inputsHash } from '../analysis-validation/reference-inputs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SUPPORTED = { 'structural/bracket-vs-elmer': { kind: 'structural', map: { max_displacement_mm: ['max_displacement', 1], stiffness_N_per_mm: ['stiffness', 1], max_von_mises_MPa: ['max_von_mises', 1] } } };
+// Each supported case: the runner job kind and the map from reference keys to the runner's summary metrics (value x factor).
+// thermal-3d/enclosure-vs-elmer-fine (CX-9): the case, the board and the 1 W part and the air inside, one bonded mesh (runner/src/lib/assembly.mjs).
+export const SUPPORTED = {
+  'structural/bracket-vs-elmer': { kind: 'structural', map: { max_displacement_mm: ['max_displacement', 1], stiffness_N_per_mm: ['stiffness', 1], max_von_mises_MPa: ['max_von_mises', 1] } },
+  'thermal-3d/enclosure-vs-elmer-fine': { kind: 'thermal', map: { max_temp_C: ['max_temp', 1] }, info: ['part_peak.mcu', 'part_peak.board', 'enclosed_air_max_temp', 'min_temp', 'heat_in', 'heat_out', 'energy_balance_error'] },
+};
 
-/** The reference file contents for a finished job result, or throws why it must not be made. */
-export function referenceFromResult(res, spec, { runnerVersion = '?', caseId, produced = new Date().toISOString().slice(0, 10) } = {}) {
+/**
+ * The reference file contents for a finished job result, or throws why it must not be made. `provenance` (RN-2) is recorded in the
+ * source block: the solver build (elmer_pin), the commit the inputs came from, the inputs hash (analysis-validation/reference-inputs.mjs)
+ * and the mesh. A reference is refused without an inputs hash: the harness could not tell whether it still belongs to its case.
+ */
+export function referenceFromResult(res, spec, { runnerVersion = '?', caseId, produced = new Date().toISOString().slice(0, 10), provenance = null } = {}) {
   if (!res || res.solver_real !== true || res.simulated || res.adapter !== 'elmer') throw new Error(`refused: the result is not from a real Elmer solve (adapter "${res && res.adapter}", simulated ${!!(res && res.simulated)}). A reference file is never made from the simulated solver.`);
   if (!res.study) throw new Error('refused: no mesh study ran (use a runner job with mesh_study on); a reference needs to say how mesh-dependent it is');
   if (!res.study.converged) throw new Error(`refused: the mesh study did not converge (${res.study.metrics.map((m) => `${m.metric} ${(100 * m.change).toFixed(2)} %`).join(', ')}); refine the mesh (--mesh-mm) until it does`);
   const values = {}, get = (m) => (res.summary.find((s) => s.metric === m) || {}).value;
   for (const [key, [metric, mul]] of Object.entries(spec.map)) { const v = get(metric); if (!Number.isFinite(v)) throw new Error(`refused: the result has no metric ${metric}`); values[key] = v * mul; }
-  return { source: { tool: 'Elmer FEM', runner: `Alloy Runner ${runnerVersion}`, solver: res.info && res.info.solver || 'elmer', case: caseId, produced, mesh: `tetrahedral, ${get('mesh_elements')} elements, element size ${get('mesh_size')} mm`, where_mm: Object.fromEntries(res.summary.filter((m) => Array.isArray(m.where) && Object.values(spec.map).some(([k]) => k === m.metric)).map((m) => [m.metric, m.where])), study: { sizes_mm: res.study.sizes_mm, changes: Object.fromEntries(res.study.metrics.map((m) => [m.metric, m.change])), tolerance: res.study.tolerance }, qualification: res.qualification || null, note: 'Produced by tools/make-reference.mjs from a runner whose Elmer install the operator vouches for; re-run it after changing the runner, Elmer or the mesh settings.' }, values };
+  if (provenance && !/^[0-9a-f]{64}$/.test(provenance.inputs_hash || '')) throw new Error('refused: no inputs hash; a reference must say which inputs it answers');
+  const info = Object.fromEntries((spec.info || []).map((m) => [m, get(m)]).filter(([, v]) => Number.isFinite(v)));
+  return { source: { tool: 'Elmer FEM', runner: `Alloy Runner ${runnerVersion}`, solver: res.info && res.info.solver || 'elmer', case: caseId, produced, ...(provenance || {}), mesh_size_mm: get('mesh_size'), mesh_elements: get('mesh_elements'), ...(Object.keys(info).length ? { info } : {}), ...(res.info && res.info.assembly ? { regions: res.info.assembly.regions } : {}), mesh: `tetrahedral, ${get('mesh_elements')} elements, element size ${get('mesh_size')} mm`, where_mm: Object.fromEntries(res.summary.filter((m) => Array.isArray(m.where) && Object.values(spec.map).some(([k]) => k === m.metric)).map((m) => [m.metric, m.where])), study: { sizes_mm: res.study.sizes_mm, changes: Object.fromEntries(res.study.metrics.map((m) => [m.metric, m.change])), tolerance: res.study.tolerance }, qualification: res.qualification || null, note: 'Produced by tools/make-reference.mjs from a runner whose Elmer install the operator vouches for; re-run it after changing the runner, Elmer or the mesh settings.' }, values };
 }
 
 async function main() {
@@ -46,16 +58,17 @@ async function main() {
     }
   };
   const health = await j('GET', '/v1/health'); if (!health.adapters || !health.adapters.elmer || !health.adapters.elmer.ok) { console.error(`refused: this runner has no working Elmer (${health.adapters && health.adapters.elmer ? health.adapters.elmer.reason : 'not authenticated'}); nothing was sent`); process.exit(1); }
-  const wasm = await Module(); wasm.setup(); const P = projectFor(c), B = build(P, wasm), core = {};
-  new Function('__core', fs.readFileSync(path.join(ROOT, 'examples/ext/runner/main.js'), 'utf8'))(core);
-  const settings = { ...core.DEFAULT_SETTINGS, adapter: 'elmer', mesh_study: 'on', mesh_size_mm: +arg('--mesh-mm', 0) };
-  const { req } = core.buildRequest(SUPPORTED[caseRef].kind, prepareInput(P, B), settings); B.dispose();
-  console.log(`sending case ${caseRef} (${req.bodies.length} body, ${req.bodies.map((b) => b.data_b64.length).join('+')} base64 bytes) to ${url}`);
+  const wasm = await Module(); wasm.setup(); const P = projectFor(c), B = build(P, wasm);
+  const { req, warnings } = referenceRequest(SUPPORTED[caseRef].kind, P, B, { adapter: 'elmer', mesh_study: 'on', mesh_size_mm: +arg('--mesh-mm', 0) }); B.dispose();
+  for (const w of warnings) console.log('note:', w);
+  const commit = process.env.GITHUB_SHA || (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch (_) { return null; } })();
+  const provenance = { request_kind: SUPPORTED[caseRef].kind, elmer_pin: arg('--elmer-pin', process.env.ELMER_PIN || null), elmer_deb_sha256: arg('--elmer-sha256', process.env.ELMER_DEB_SHA256 || null), commit, inputs_hash: inputsHash(req), produced_by: process.env.GITHUB_RUN_ID ? `GitHub Actions run ${process.env.GITHUB_RUN_ID} (${process.env.GITHUB_WORKFLOW || 'workflow'})` : 'tools/make-reference.mjs, by hand' };
+  console.log(`sending case ${caseRef} (${req.bodies.length} body, ${(req.pcb || []).length} PCB part(s), ${req.bodies.map((b) => b.data_b64.length).join('+')} base64 bytes; inputs ${provenance.inputs_hash.slice(0, 16)}) to ${url}`);
   const { id: jobId } = await j('POST', '/v1/jobs', req); let job;
   for (;;) { job = await j('GET', `/v1/jobs/${jobId}`); process.stdout.write(`\r${job.state} ${job.stage} ${Math.round(job.progress * 100)} %   `); if (['done', 'failed', 'cancelled'].includes(job.state)) break; await new Promise((r) => setTimeout(r, 1000)); }
   console.log(); if (job.state !== 'done') { console.error(`refused: the job ${job.state}: ${job.error ? job.error.message : ''}`); process.exit(1); }
   const res = await j('GET', `/v1/jobs/${jobId}/result`); await fetch(`${url}/v1/jobs/${jobId}/files/result.vtu`, { headers: H }).then((r) => r.arrayBuffer()).catch((e) => console.log(`note: the VTU was not downloaded (${e.message}); the runner deletes the job after its retention time`)); // download the rest so the runner deletes the job
-  let ref; try { ref = referenceFromResult(res, SUPPORTED[caseRef], { runnerVersion: health.version, caseId: caseRef }); } catch (e) { console.error(e.message); process.exit(1); }
+  let ref; try { ref = referenceFromResult(res, SUPPORTED[caseRef], { runnerVersion: health.version, caseId: caseRef, provenance }); } catch (e) { console.error(e.message); process.exit(1); }
   fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(ref, null, 2) + '\n'); console.log('wrote', path.relative(process.cwd(), out), JSON.stringify(ref.values)); console.log(`mesh ${ref.source.mesh}; where (mm) ${JSON.stringify(ref.source.where_mm)}; study ${JSON.stringify(ref.source.study)}`);
 }
 if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message || e); process.exit(1); });

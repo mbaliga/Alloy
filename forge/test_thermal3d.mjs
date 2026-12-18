@@ -22,7 +22,7 @@ import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS } from './tools/bundle-ext.mjs';
-import { runValidation, lintCaseFile, renderTable } from './analysis-validation/harness.mjs';
+import { runValidation, lintCaseFile, renderTable, projectFor, loadCaseFiles } from './analysis-validation/harness.mjs';
 
 let wasm; const HOSTS = [];
 before(async () => { wasm = await Module(); wasm.setup(); });
@@ -165,7 +165,7 @@ test('package: runs in a Worker with progress, returns an estimate with the grid
   const s = await rig(enclosure({ watts: 1 }));
   try {
     const seen = []; const r = await s.runner.run(s.box.P, s.box.build, EXT, 'thermal-3d', { onProgress: (v) => seen.push(v) });
-    assert.equal(r.validity, 'estimate', 'the Elmer reference case does not exist yet, so never validated');
+    assert.equal(r.validity, 'estimate', 'these inputs are not those of the Elmer reference case, so never validated');
     assert.ok(seen.length >= 3 && seen.every((v, i) => i === 0 || v >= seen[i - 1]) && seen[seen.length - 1] > 0.5, `progress ${seen}`);
     const m = Object.fromEntries(r.summary.map((x) => [x.metric, x]));
     for (const k of ['max_temp', 'max_component_temp', 'max_outer_surface_temp', 'total_heat', 'heat_out_convection', 'heat_out_radiation', 'energy_balance_error', 'voxel_size', 'active_voxels', 'voxel_budget', 'solver_iterations', 'solve_seconds']) assert.ok(m[k], k);
@@ -240,12 +240,18 @@ test('harness: a reference case without its data file is SKIPPED, is not a pass,
   fs.rmSync(dir, { recursive: true });
 });
 
-test('harness: the committed case file is well formed, every case has a reference and a tolerance, and the Elmer case is pending, not passing', () => {
+test('harness: the committed case file is well formed, every case has a reference and a tolerance, and the Elmer case carries its provenance when it exists', () => {
   const data = JSON.parse(fs.readFileSync('analysis-validation/cases/thermal-3d.json', 'utf8'));
   assert.deepEqual(lintCaseFile(data), []);
   const ids = data.cases.map((c) => c.id);
   for (const id of ['slab-1d-convection', 'slab-generation-convection', 'cylinder-generation', 'fin-efficiency', 'transient-lumped', 'transient-slab', 'energy-balance-steady', 'energy-balance-transient', 'enclosure-1-small-abs', 'enclosure-2-handheld-pc', 'enclosure-3-aluminium-rail', 'enclosure-vs-elmer-fine']) assert.ok(ids.includes(id), id);
-  const el = data.cases.find((c) => c.id === 'enclosure-vs-elmer-fine'); assert.equal(el.kind, 'reference'); assert.ok(!fs.existsSync(el.referenceFile), 'the reference file is produced by the Alloy Runner (A4) and does not exist yet');
+  const el = data.cases.find((c) => c.id === 'enclosure-vs-elmer-fine'); assert.equal(el.kind, 'reference'); assert.deepEqual(el.expect.map((e) => [e.metric, e.refKey, e.tol]), [['max_temp', 'max_temp_C', { rel: 0.05 }]], 'the spec tolerance: 5 % on the max temperature');
+  if (fs.existsSync(el.referenceFile)) { // produced by the Alloy Runner (A4) with Elmer in CI: it must say what it answers and how it was made
+    const ref = JSON.parse(fs.readFileSync(el.referenceFile, 'utf8'));
+    assert.match(ref.source.inputs_hash, /^[0-9a-f]{64}$/); assert.ok(ref.source.elmer_pin && ref.source.commit && ref.source.produced, 'Elmer pin, commit and date');
+    assert.ok(ref.source.mesh_size_mm > 0 && ref.source.study.sizes_mm.length >= 2 && Object.values(ref.source.study.changes).every((c) => c <= ref.source.study.tolerance), 'a converged mesh study');
+    assert.ok(Number.isFinite(ref.values.max_temp_C));
+  }
   for (const id of ['enclosure-1-small-abs', 'enclosure-2-handheld-pc', 'enclosure-3-aluminium-rail']) { const c = data.cases.find((x) => x.id === id); assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); assert.equal(c.b.analysis, `${A1}/thermal-estimate`); }
 });
 
@@ -283,4 +289,30 @@ test('harness: a compare case with a documented expected divergence is reported 
   for (const c of data.cases.filter((x) => x.expectedDivergence)) { assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); }
   const rows = [{ case: 'x', metric: 'm', pass: false, diverges: true, note: 'n', computed: 1, expected: 1, error: 1, tolerance: '1 %' }, { case: 'y', metric: 'm', pass: true, computed: 1, expected: 1, error: 0, tolerance: '1 %' }];
   const t = renderTable({ rows, summary: [] }); assert.match(t, /DIVERGES \(documented expected divergence, NOT a pass\)/); assert.match(t, /1 of 2 checks pass, 1 DIVERGE/);
+});
+
+test('validity (RN-2): a run is validated only for the inputs of the Elmer reference case AND only while every thermal-3d case passes; today it stays an estimate', () => {
+  const cf = loadCaseFiles('thermal-3d.json').find((f) => f.name === 'thermal-3d.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-vs-elmer-fine');
+  const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
+  // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
+  assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
+  assert.equal(V.case, 'thermal-3d/enclosure-vs-elmer-fine'); assert.equal(V.reference, c.referenceFile);
+  // today: the inputs match but the case file does not pass (enclosure-2 diverges), so the rule keeps it an estimate
+  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-2-handheld-pc diverges); only a harness run where every case passes may change this');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /every case/);
+  // the validated path, with a record whose suite passes: exactly these inputs are validated ...
+  const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
+  assert.equal(yes.validity, 'validated'); assert.match(yes.why, /enclosure-elmer\.json/);
+  // ... and any change of input is not: power, a setting, the resolution, the geometry, the board model
+  const P2 = projectFor(c); P2.analysis.conditions.heat[0].power_W = 2;
+  const cases = [
+    ['power', inputOf(P2), settings],
+    ['convection setting', I, { ...settings, convection: 'correlation' }],
+    ['resolution', I, { ...settings, quality: 'normal' }],
+    ['board in-plane k', I, { ...settings, board_k_inplane: 30 }],
+    ['geometry', { ...I, bodies: I.bodies.map((b) => ({ ...b, positions: b.positions.map((x, i) => (i === 0 ? x + 0.01 : x)) })) }, settings],
+  ];
+  for (const [what, input, s] of cases) { const g = core.validityFor(input, s, ok); assert.equal(g.validity, 'estimate', what); assert.match(g.why, /inputs differ/, what); }
+  // without a record nothing is validated
+  assert.equal(core.validityFor(I, settings, null).validity, 'estimate');
 });

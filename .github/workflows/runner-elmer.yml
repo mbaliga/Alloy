@@ -18,6 +18,7 @@ on:
       - 'forge/tools/make-reference.mjs'
       - 'forge/examples/ext/runner/**'
       - 'forge/examples/ext/structural/**'
+      - 'forge/examples/ext/thermal-3d/**'
       - '.github/workflows/runner-elmer.yml'
   pull_request:
     paths:
@@ -26,12 +27,16 @@ on:
       - 'forge/tools/make-reference.mjs'
       - 'forge/examples/ext/runner/**'
       - 'forge/examples/ext/structural/**'
+      - 'forge/examples/ext/thermal-3d/**'
       - '.github/workflows/runner-elmer.yml'
   workflow_dispatch:
     inputs:
       bracket_mesh_mm:
         description: 'Mesh sizes (mm) to try for the bracket reference, coarsest first; the first whose study converges is used'
         default: '0.8 0.6 0.4'
+      enclosure_mesh_mm:
+        description: 'Mesh sizes (mm) to try for the enclosure reference (case, board, part and enclosed air meshed together), coarsest first'
+        default: '2 1.5 1'
 
 permissions:
   contents: read
@@ -138,6 +143,71 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bracket-elmer-reference
+          path: ${{ runner.temp }}/reference/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # RN-2 (CX-9): the A2 validation case that waits for an Elmer reference (forge/analysis-validation/cases/thermal-3d.json,
+  # enclosure-vs-elmer-fine). The runner meshes the ABS case, the board, the 1 W part and the enclosed air together (one bonded mesh) with
+  # the properties A2 assumes for them, so the reference carries the board's heat source like for like. make-reference writes the file
+  # only for a real Elmer solve whose two-mesh study converged (max temperature within the runner's 2 %), and records the Elmer pin,
+  # the commit and the hash of the inputs; the harness refuses the file if the case changes later. The harness then compares A2 with it,
+  # 5 % tolerance unchanged. The file is uploaded as an artifact; committing it is a separate, reviewed step.
+  enclosure-vs-elmer:
+    name: A2 enclosure against a fresh Elmer reference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Keep the pinned Elmer build (cache, keyed on the pin)
+        uses: actions/cache@v4
+        with:
+          path: ~/elmer-deb
+          key: elmerfem-csc-${{ env.ELMER_PIN }}-noble-amd64
+      - name: Install gmsh (Ubuntu archive) and the pinned ElmerSolver (Elmer CSC PPA)
+        run: bash runner/ci/install-elmer.sh
+      - name: Install Forge (node_modules is not committed)
+        working-directory: forge
+        run: npm ci
+      - name: Start the runner on 127.0.0.1 with a throwaway token
+        run: |
+          set -eu
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "ALLOY_RUNNER_TOKEN=$token" >> "$GITHUB_ENV"
+          ALLOY_RUNNER_TOKEN="$token" ALLOY_RUNNER_MAX_TETS=4000000 ALLOY_RUNNER_DATA="$RUNNER_TEMP/runner-data" nohup node runner/bin/alloy-runner.mjs > "$RUNNER_TEMP/runner.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/v1/health && break; sleep 1; done
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/v1/health | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const h=JSON.parse(s);console.log(JSON.stringify(h.adapters.elmer));if(!h.adapters.elmer.ok)process.exit(1);})'
+      - name: Make the enclosure reference with real Elmer (first mesh size whose study converges)
+        working-directory: forge
+        env:
+          MESH_MM: ${{ inputs.enclosure_mesh_mm }}
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/reference"
+          for h in ${MESH_MM:-2 1.5 1}; do
+            echo "--- mesh size $h mm"
+            if node tools/make-reference.mjs --case thermal-3d/enclosure-vs-elmer-fine --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --elmer-pin "$ELMER_PIN" --elmer-sha256 "$ELMER_DEB_SHA256" --out "$RUNNER_TEMP/reference/enclosure-elmer.json"; then exit 0; fi
+          done
+          echo "No mesh size gave a converged study, so no reference was made (make-reference's rule)."
+          exit 1
+      - name: A2 thermal-3d cases, enclosure-vs-elmer-fine compared with that reference (SKIPPED when none was made)
+        if: always()
+        working-directory: forge
+        run: node analysis-validation/harness.mjs --only thermal-3d.json --reference-dir "$RUNNER_TEMP/reference" --md "$RUNNER_TEMP/reference/thermal-3d-table.md"
+      - name: Runner log
+        if: always()
+        run: tail -n 80 "$RUNNER_TEMP/runner.log" || true
+      - name: Keep the reference and the table (evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enclosure-elmer-reference
           path: ${{ runner.temp }}/reference/
           if-no-files-found: warn
           retention-days: 30

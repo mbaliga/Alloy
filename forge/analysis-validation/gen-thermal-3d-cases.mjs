@@ -131,11 +131,18 @@ cmp('enclosure-2-handheld-pc', 'Enclosure 2: 140 x 70 x 30 mm polycarbonate case
 cmp('enclosure-3-aluminium-rail', 'Enclosure 3: 100 x 60 x 30 mm aluminium case, 5 W part, rail-mount contact 150 W/m2K on the bottom, 25 C',
   encl([100, 60, 30], 2, 'al6061', [-40, 40, -22, 22, 5, 6.6], [['pa', [-6, 6, -6, 6, 6.6, 9]]], [{ id: 'h1', target: { pcb: 'pa' }, power_W: 5 }], 25, [{ id: 'rail', kind: 'contact', body: 'Case', face: '-z', conductance_W_m2K: 150 }]), 'Conductive metal case with a contact to a sink.');
 
-// ── the fourth spec case: needs the Alloy Runner
+// ── the fourth spec case: against an Elmer reference made by the Alloy Runner
+// The physics is the part both solvers model the same way (CX-9): conduction through the ABS case, the board (anisotropic: FR-4 through
+// its thickness, 20 W/(m K) in its plane), the 1 W part (a lumped block) and the enclosed air as STILL air (cavity "conduction": the
+// conductivity of air at its temperature, no convection or radiation inside), and one film coefficient of 10 W/(m2 K) on the outside
+// without radiation. Elmer cannot run A2's correlations or its effective-cavity model, so the default physics (correlation, radiation,
+// cavity "effective") would not be like for like; this case therefore checks A2's 3D conduction with PCB parts, the voxel staircase and
+// the enclosed-air detection against a conforming finite-element solution, and says nothing about the correlations.
+const ELMER_LIKE = { quality: 'fine', backend: 'cpu', convection: 'fixed', h_W_m2K: 10, radiation: false, cavity: 'conduction' };
 cases.push({ id: 'enclosure-vs-elmer-fine', kind: 'reference', title: '3D enclosure against an Elmer reference, max-temperature error within 5 % at fine',
-  reference: 'Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): "a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine". The reference numbers are produced once by the Alloy Runner (step A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md). That file does not exist yet, so this case is SKIPPED: it is not a pass, and A2 therefore returns validity "estimate". It cannot be produced yet: the enclosure is heated by PCB parts, and the runner protocol carries heat only on bodies. Adding PCB heat sources to the runner is CX-9 (RN-2, docs/BUILD_PLAN.md), by the owner\'s decision on CX-8 (2026-12-17).',
+  reference: 'Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): "a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine". The enclosure is enclosure 1 (60 x 40 x 25 mm ABS case, 2 mm wall, a 50 x 32 x 1.6 mm board with an 8 x 8 x 2 mm part making 1 W, still air at 25 C). The reference is produced by the Alloy Runner (A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md): the case, the board, the part and the enclosed air are meshed together (one bonded tetrahedral mesh) with the same assumed board, part and still-air properties as A2, and a mesh study must have converged. Physics shared by both (CX-9): conduction everywhere, the enclosed air as still air (A2 cavity "conduction"), one film coefficient of 10 W/(m2 K) outside, no radiation; this checks the 3D conduction solve with PCB parts, not the correlations or the effective-cavity model. The file carries the hash of the inputs it was made for; the harness refuses it if the case has changed since.',
   referenceFile: 'analysis-validation/reference/enclosure-elmer.json',
-  setup: { ...E1, ext: S({ quality: 'fine', backend: 'cpu' }) },
+  setup: { ...E1, ext: S(ELMER_LIKE) },
   expect: [{ metric: 'max_temp', unit: '°C', refKey: 'max_temp_C', tol: { rel: 0.05 } }] });
 
 fs.writeFileSync('analysis-validation/cases/thermal-3d.json', JSON.stringify({ analysis: `${ID}/thermal-3d`, package: 'examples/ext/thermal-3d', cases }, null, 1) + '\n');

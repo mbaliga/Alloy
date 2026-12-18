@@ -565,6 +565,49 @@ const ASSUMPTIONS = [
   'Part temperatures (mean and peak per PCB part) are read from the cells inside the part\'s keep-out box. A part is one lumped block, so its peak is a block temperature, not a junction temperature. Heat powers marked assumed are guesses, not data sheet values.',
 ];
 
+// ───────────────────────── validity: when may a run be called "validated" (RN-2, CX-9) ─────────────────────────
+// Spec 3.3 and 4 (A2): "validated once the cases pass; otherwise estimate", and an analysis returning validated must pass every one of
+// its cases (the harness fails the run otherwise). A result is validated only for inputs a reference answers: this run's inputs must be
+// exactly those of the case compared with the Elmer reference (same geometry, materials, PCB parts, heat, conditions and every A2
+// setting, resolution and solver included), AND the whole case file analysis-validation/cases/thermal-3d.json must pass. The signature
+// is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure); test_thermal3d.mjs recomputes
+// it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the harness; it is false while
+// the case enclosure-2-handheld-pc (A2 against A1) diverges, so no run is validated yet even when its inputs match.
+const VALIDATION = {
+  case: 'thermal-3d/enclosure-vs-elmer-fine', reference: 'analysis-validation/reference/enclosure-elmer.json',
+  signature: '0f835e7a6264690df008d064c44c',
+  suite_passes: false,
+  blocked_by: 'enclosure-2-handheld-pc (A2 129.2 °C against A1 107.0 °C, 28.8 % apart, tolerance 15 %) diverges, so the case file does not pass',
+};
+const canonicalJson = (v) => Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
+function hash53(str, seed) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+/** The identity of a run's inputs: geometry (vertices to 1 µm), materials, PCB parts, conditions, vents and the parsed settings. */
+function inputsSignature(input, settings) {
+  const setup = input.setup || {}, cond = setup.conditions || {};
+  const doc = {
+    bodies: input.bodies.map((b) => ({ name: b.name, positions: Array.from(b.positions, (x) => Math.round(x * 1000)), indices: Array.from(b.indices) })),
+    materials: (setup.bodies || []).map((b) => ({ name: b.name, props: b.material && b.material.props })),
+    conditions: { ambient: cond.ambient, heat: cond.heat, mounts: cond.mounts },
+    pcb: setup.pcb ? (setup.pcb.components || []).map((c) => ({ name: c.name, kind: c.kind, role: c.role, box: c.box, material: c.material })) : [],
+    vents: ventListOf(input), settings,
+  };
+  const t = canonicalJson(doc);
+  return hash53(t, 1) + hash53(t, 2);
+}
+/** { validity, why } of a run under the rule above; `record` is injectable for tests. */
+function validityFor(input, settings, record = VALIDATION) {
+  const sig = inputsSignature(input, settings);
+  if (!record || !record.signature || sig !== record.signature) return { validity: 'estimate', signature: sig, why: 'Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json), and only a run whose inputs are exactly those of the 3D enclosure compared with the Elmer reference could be validated; this run\'s inputs differ, so the result is not claimed as validated.' };
+  if (!record.suite_passes) return { validity: 'estimate', signature: sig, why: `Validity "estimate": this run's inputs are those of the case compared with the Elmer reference (${record.case}), but A2 is validated only once every case of analysis-validation/cases/thermal-3d.json passes, and ${record.blocked_by}.` };
+  return { validity: 'validated', signature: sig, why: `Validity "validated": this run's inputs are exactly those of ${record.case}, which agrees with the Elmer reference ${record.reference}, and every case of analysis-validation/cases/thermal-3d.json passes.` };
+}
+
 /** The analysis run (in the Worker). */
 async function runThermal3D(input, ctx) {
   const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input);
@@ -647,9 +690,10 @@ async function runThermal3D(input, ctx) {
     warnings.push('Transient boundary coefficients are lagged one step; the max temperature rows report the peak over the run, end_max_temp the final state.');
   }
   for (const o of owners.slice(1)) if (o.kind !== 'body') warnings.push(`Part "${o.name}" (${o.kind}): ${o.material}.`);
-  warnings.push('Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json) but the 3D enclosure reference from the Alloy Runner (Elmer) does not exist yet, so the result is not claimed as validated.');
+  const grade = validityFor(input, settings);
+  warnings.push(grade.why);
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate' };
+  return { summary: rows, fields, warnings, validity: grade.validity };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
@@ -664,4 +708,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { probeT, probeOf, parseSettings, buildModel, simulateGen, simulateSync, summarise, cellAt, sampleCells, cavityState, hTables, lookupH, settingsOf, runThermal3D, driveSync, driveAsync, cpuOperatorSync, airProps, hFace, hRadiation, orientOf, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, gridBudget, buildVoxelModel, pcgSteps, runSync, stencilApply, wgslSource, KERNELS, GRID_BUDGETS });
+if (typeof __core !== 'undefined') Object.assign(__core, { probeT, probeOf, parseSettings, buildModel, simulateGen, simulateSync, summarise, cellAt, sampleCells, cavityState, hTables, lookupH, settingsOf, runThermal3D, driveSync, driveAsync, cpuOperatorSync, airProps, hFace, hRadiation, orientOf, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, gridBudget, buildVoxelModel, pcgSteps, runSync, stencilApply, wgslSource, KERNELS, GRID_BUDGETS , BOARD_PROPS, PART_PROPS, VALIDATION, inputsSignature, validityFor });

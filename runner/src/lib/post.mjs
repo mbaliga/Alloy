@@ -10,7 +10,7 @@ const hypot3 = (a, i) => Math.hypot(a[3 * i], a[3 * i + 1], a[3 * i + 2]);
 export function resultVtu(C, nodalFields) {
   const nt = C.bodies.reduce((a, b) => a + b.tets.length / 4, 0), conn = new Int32Array(4 * nt), off = new Int32Array(nt), types = new Uint8Array(nt).fill(VTK.TETRA), body = new Float64Array(nt), bodyNode = new Float64Array(C.nodeCount);
   let e = 0;
-  for (const b of C.bodies) { for (let k = 0; k < b.tets.length; k += 4) { conn.set(b.tets.subarray(k, k + 4), 4 * e); off[e] = 4 * (e + 1); body[e] = b.index; e++; } for (let q = b.nodeRange[0]; q < b.nodeRange[1]; q++) bodyNode[q] = b.index; }
+  for (const b of C.bodies) { for (let k = 0; k < b.tets.length; k += 4) { conn.set(b.tets.subarray(k, k + 4), 4 * e); off[e] = 4 * (e + 1); body[e] = b.index; e++; } if (b.nodeRange) for (let q = b.nodeRange[0]; q < b.nodeRange[1]; q++) bodyNode[q] = b.index; else for (const q of b.tets) bodyNode[q] = b.index; } // shared nodes (an assembly): the last region that uses a node names it
   return writeVtu({ points: C.nodes, cells: { types, connectivity: conn, offsets: off }, pointData: { ...nodalFields, body: { ncomp: 1, data: bodyNode } }, cellData: { body: { ncomp: 1, data: body } } });
 }
 
@@ -74,6 +74,8 @@ export function postThermal(C, T) {
     { metric: 'energy_balance_error', value: Math.abs(out - P), unit: 'W' },
     { metric: 'mesh_elements', value: C.tets, unit: '' }, { metric: 'mesh_nodes', value: C.nodeCount, unit: '' }, { metric: 'mesh_size', value: C.h, unit: 'mm' },
   ];
+  // an assembly: the hottest node of every PCB part (the same rows A2 gives, part_peak.<name>) and of the enclosed air
+  for (const b of C.bodies) if (b.kind === 'part' || b.kind === 'air') { let m = -Infinity, q0 = 0; for (const q of b.tets) if (T[q] > m) { m = T[q]; q0 = q; } summary.push({ metric: b.kind === 'part' ? `part_peak.${b.name}` : 'enclosed_air_max_temp', value: m, unit: '°C', where: where(C, q0) }); }
   return { fields: { temperature: { ncomp: 1, data: T } }, summary, warnings };
 }
 
