@@ -1,5 +1,5 @@
 // Validation harness for analyses (docs/EXTENSIONS_SPEC.md section 3.5).
-//   node analysis-validation/harness.mjs [--json out.json] [--md out.md] [--only <part of a case file name>] [--slow]
+//   node analysis-validation/harness.mjs [--json out.json] [--md out.md] [--only <part of a case file name>] [--slow] [--reference-dir <dir>]
 //   npm run test:analysis
 // A case file names an analysis (and the package folder that provides it), then lists cases: a design (features and materials, built
 // through typed ops and the real kernel), and the expected values with an explicit tolerance and the reference they come from.
@@ -85,7 +85,9 @@ export function projectFor(c) {
   return P;
 }
 
-export async function runValidation({ caseFiles, wasm, log = () => {} }) {
+// `referenceDir` (CLI --reference-dir): read the data files of `reference` cases from this folder (by file name) instead of
+// analysis-validation/reference/. The CI job with a real Elmer uses it for a reference it has just produced and does not commit.
+export async function runValidation({ caseFiles, wasm, log = () => {}, referenceDir = null }) {
   wasm = wasm || await Module(); if (!wasm.__ready) { wasm.setup(); wasm.__ready = true; }
   const rows = [], summary = [];
   const registry = new ExtRegistry({ store: memoryStore() });
@@ -146,9 +148,9 @@ export async function runValidation({ caseFiles, wasm, log = () => {} }) {
         }
         let expect = c.expect;
         if (c.kind === 'reference') {
-          const refPath = path.resolve(ROOT, c.referenceFile);
+          const refPath = referenceDir ? path.resolve(referenceDir, path.basename(c.referenceFile)) : path.resolve(ROOT, c.referenceFile);
           if (!fs.existsSync(refPath)) {
-            rows.push({ file: file.name, case: c.id, metric: '(all)', reference: c.reference, computed: '-', error: '-', tolerance: '-', pass: false, skipped: true, note: `skipped: needs runner (reference file ${c.referenceFile} not found)` });
+            rows.push({ file: file.name, case: c.id, metric: '(all)', reference: c.reference, computed: '-', error: '-', tolerance: '-', pass: false, skipped: true, note: `skipped: needs runner (reference file ${referenceDir ? refPath : c.referenceFile} not found)` });
             continue;
           }
           let ref; try { ref = JSON.parse(fs.readFileSync(refPath, 'utf8')); } catch (e) { fail('(reference)', `cannot read ${c.referenceFile}: ${e.message}`); continue; }
@@ -213,7 +215,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
   const caseFiles = loadCaseFiles(arg('--only'), process.argv.includes('--slow'));
   if (!caseFiles.length) { console.error('no case files found'); process.exit(2); }
-  const out = await runValidation({ caseFiles });
+  const out = await runValidation({ caseFiles, referenceDir: arg('--reference-dir') });
   const md = renderTable(out);
   console.log(md);
   if (arg('--md')) fs.writeFileSync(arg('--md'), md + '\n');

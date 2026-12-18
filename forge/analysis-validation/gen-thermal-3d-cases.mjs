@@ -133,7 +133,7 @@ cmp('enclosure-3-aluminium-rail', 'Enclosure 3: 100 x 60 x 30 mm aluminium case,
 
 // ── the fourth spec case: needs the Alloy Runner
 cases.push({ id: 'enclosure-vs-elmer-fine', kind: 'reference', title: '3D enclosure against an Elmer reference, max-temperature error within 5 % at fine',
-  reference: 'Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): "a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine". The reference numbers are produced once by the Alloy Runner (step A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md). That file does not exist yet, so this case is SKIPPED: it is not a pass, and A2 therefore returns validity "estimate".',
+  reference: 'Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): "a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine". The reference numbers are produced once by the Alloy Runner (step A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md). That file does not exist yet, so this case is SKIPPED: it is not a pass, and A2 therefore returns validity "estimate". It cannot be produced yet: the enclosure is heated by PCB parts, and the runner protocol carries heat only on bodies. Adding PCB heat sources to the runner is CX-9 (RN-2, docs/BUILD_PLAN.md), by the owner\'s decision on CX-8 (2026-12-17).',
   referenceFile: 'analysis-validation/reference/enclosure-elmer.json',
   setup: { ...E1, ext: S({ quality: 'fine', backend: 'cpu' }) },
   expect: [{ metric: 'max_temp', unit: '°C', refKey: 'max_temp_C', tol: { rel: 0.05 } }] });

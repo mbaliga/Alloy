@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildCase, autoMeshSize, surfaceBodies } from '../src/lib/casebuild.mjs';
 import { validateJob } from '../src/protocol.mjs';
-import { elmer, readStructural, readThermal, pickField } from '../src/adapters/elmer.mjs';
+import { elmer, readStructural, readThermal, pickField, alignToMesh } from '../src/adapters/elmer.mjs';
 import { parseVtu, writeVtu, VTK } from '../src/lib/vtu.js';
 import { structuralSif } from '../src/lib/sif.mjs';
 import { barJob, thermalJob, testConfig, tmpDir, hasGmsh, boxStl, b64 } from './helpers.mjs';
@@ -112,6 +112,20 @@ test('reading Elmer output: field name variants, separate components, a stress t
   assert.throws(() => readStructural(mk({}), 3), /has 2 nodes; the mesh has 3/);
   assert.throws(() => readThermal(mk({}), 2), /no temperature field/);
   assert.equal(pickField(mk({ Temperature: { ncomp: 1, data: [1, 2] } }), ['temperature'], 1)[1], 2, 'names are matched without regard to case');
+});
+
+test('reading Elmer output: points (metres) in another order than the mesh (mm) are put back in mesh order, by GeometryIds, element order or position', () => {
+  const nodes = Float64Array.of(0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10, 10, 10, 10), tets = Int32Array.of(0, 1, 2, 3, 1, 2, 3, 4), perm = [3, 0, 4, 1, 2]; // vtu point i is mesh node perm[i]
+  const pts = Float64Array.from(perm.flatMap((q) => [nodes[3 * q] * 1e-3 * (1 + 1e-7), nodes[3 * q + 1] * 1e-3, nodes[3 * q + 2] * 1e-3]));
+  const T = { ncomp: 1, data: Float64Array.from(perm, (q) => 300 + q) }, inv = (q) => perm.indexOf(q);
+  const cells = { types: Uint8Array.of(5, 10, 10), offsets: Int32Array.of(3, 7, 11), connectivity: Int32Array.from([0, 1, 2, ...[0, 1, 2, 3].map(inv), ...[1, 2, 3, 4].map(inv)]) }; // a boundary triangle first, then the tets in element order
+  const check = (v) => { assert.deepEqual(Array.from(v.pointData.temperature.data), [300, 301, 302, 303, 304]); assert.ok(Math.abs(v.points[3 * 4] - 0.01) < 1e-8); };
+  check(alignToMesh({ points: pts, cells, pointData: { temperature: T, geometryids: { ncomp: 1, data: Float64Array.from(perm, (q) => q + 1) } } }, nodes, tets));
+  check(alignToMesh({ points: pts, cells, pointData: { temperature: T } }, nodes, tets));
+  const byPos = alignToMesh({ points: pts, cells: null, pointData: { temperature: T } }, nodes, tets); check(byPos); assert.equal(byPos.order, 'position');
+  const same = { points: Float64Array.from(nodes, (v) => v * 1e-3), cells: null, pointData: {} }; const kept = alignToMesh(same, nodes, tets); assert.equal(kept.points, same.points, 'already in order: unchanged'); assert.equal(kept.order, 'same');
+  assert.throws(() => alignToMesh({ points: Float64Array.of(0, 0, 0, 0.005, 0, 0, 0, 0.01, 0, 0, 0, 0.01, 0.01, 0.01, 0.01), cells: null, pointData: {} }, nodes, tets), /could not be matched to the mesh/);
+  assert.throws(() => alignToMesh({ points: new Float64Array(3), cells: null, pointData: {} }, nodes, tets), /has 1 nodes; the mesh has 5/);
 });
 
 test('elmer availability explains what is missing', g, async () => {

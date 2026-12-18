@@ -1,0 +1,200 @@
+name: Runner with real Elmer
+
+# RN-1 (docs/BUILD_PLAN.md): the Alloy Runner against a REAL ElmerSolver, on a GitHub-hosted machine (the owner's choice: no Docker
+# machine of his). The ordinary "Forge" workflow's runner job has no Elmer and only skips these cases.
+#
+# Where the programs come from:
+# - gmsh: Ubuntu 24.04's archive (as in forge.yml).
+# - ElmerSolver: Ubuntu 24.04's archive has no Elmer package, so it comes from the official PPA of CSC, Elmer's developers:
+#   ppa:elmer-csc-ubuntu/elmer-csc-ppa, package elmerfem-csc. Both run as separate processes (GPL; never linked).
+# - The Elmer build is PINNED (owner's decision, CX-8): the PPA publishes dated nightlies and lists only the newest, so
+#   runner/ci/install-elmer.sh installs exactly ELMER_PIN, from the Actions cache or the PPA, and fails with a message when that build
+#   is gone instead of taking a newer one. Moving the pin is a deliberate change: re-run, re-check, record (runner/README.md).
+#
+# When each job runs (owner's decision, A3-fix, 2026-12-18): the bracket job takes about 13 minutes, so it runs only when A3's code or the
+# bracket case changes, or on demand (workflow_dispatch), not on every push that touches the runner or the validation folder. The
+# workflow's paths below are the union of both jobs' paths; the "changes" job then decides per job from the files the push or the pull
+# request changed (BRACKET_PATHS and RUNNER_PATHS). A manual dispatch runs both.
+on:
+  push:
+    paths:
+      - 'runner/**'
+      - 'forge/analysis-validation/**'
+      - 'forge/tools/make-reference.mjs'
+      - 'forge/examples/ext/runner/**'
+      - 'forge/examples/ext/structural/**'
+      - 'forge/analysis/structural/**'
+      - 'forge/analysis/voxel-core/**'
+      - '.github/workflows/runner-elmer.yml'
+  pull_request:
+    paths:
+      - 'runner/**'
+      - 'forge/analysis-validation/**'
+      - 'forge/tools/make-reference.mjs'
+      - 'forge/examples/ext/runner/**'
+      - 'forge/examples/ext/structural/**'
+      - 'forge/analysis/structural/**'
+      - 'forge/analysis/voxel-core/**'
+      - '.github/workflows/runner-elmer.yml'
+  workflow_dispatch:
+    inputs:
+      bracket_mesh_mm:
+        description: 'Mesh sizes (mm) to try for the bracket reference, coarsest first; the first whose study converges is used'
+        default: '0.8 0.6 0.4'
+
+permissions:
+  contents: read
+
+env:
+  # elmerfem-csc from the Elmer CSC PPA: the build every number in docs/status/CX-8.md was produced with (Elmer 9.0, revision e2cb29aa0,
+  # built 2026-12-17 11:02). See runner/ci/install-elmer.sh.
+  ELMER_PIN: '9.0-0ppa0-202612171102~e2cb29aa0~ubuntu24.04.1'
+  # sha256 of that .deb as the PPA served it on 2026-12-17 (logged by install-elmer.sh in run 50177659267). ElmerSolver itself
+  # reports "Version: 26.2-unknown (Rev: unknown)", so it cannot be checked by its own banner.
+  ELMER_DEB_SHA256: '7e80e5204e642418c2cb19e7210b35f1e7cbb647cd2f0cc6b8b78632b533d499'
+
+concurrency:
+  group: runner-elmer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Which jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.which.outputs.runner }}
+      bracket: ${{ steps.which.outputs.bracket }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: which
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          # the runner reference cases: as before A3-fix
+          RUNNER_PATHS: '^(runner/|forge/analysis-validation/|forge/tools/make-reference\.mjs$|forge/examples/ext/runner/|forge/examples/ext/structural/|\.github/workflows/runner-elmer\.yml$)'
+          # the A3 bracket: A3's code (the package, its bundle and manifest, the voxel core it is built from) and the bracket case
+          # (the case file and its generator, and the tool that makes the Elmer reference)
+          BRACKET_PATHS: '^(forge/analysis/structural/|forge/analysis/voxel-core/(grid|cg|elastic|gpu-elastic)\.js$|forge/examples/ext/structural/|forge/analysis-validation/cases/structural\.json$|forge/analysis-validation/gen-structural-cases\.mjs$|forge/tools/make-reference\.mjs$)'
+        run: |
+          set -eu
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "Dispatched by hand: every job runs."
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="${PR_BASE:-$BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # a new branch (no previous commit) or a base that is not in the clone: compare with where the branch left main
+            base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+          fi
+          if [ -z "$base" ]; then
+            echo "No base to compare with: every job runs."
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files="$(git diff --name-only "$base" HEAD)"
+          echo "Changed since $base:"; echo "$files"
+          runner=false; bracket=false
+          if echo "$files" | grep -Eq "$RUNNER_PATHS"; then runner=true; fi
+          if echo "$files" | grep -Eq "$BRACKET_PATHS"; then bracket=true; fi
+          echo "runner=$runner bracket=$bracket"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"; echo "bracket=$bracket" >> "$GITHUB_OUTPUT"
+
+  reference-cases:
+    name: Runner reference cases (real gmsh and ElmerSolver)
+    needs: changes
+    if: needs.changes.outputs.runner == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Keep the pinned Elmer build (cache, keyed on the pin)
+        uses: actions/cache@v4
+        with:
+          path: ~/elmer-deb
+          key: elmerfem-csc-${{ env.ELMER_PIN }}-noble-amd64
+      - name: Install gmsh (Ubuntu archive) and the pinned ElmerSolver (Elmer CSC PPA)
+        working-directory: .
+        run: bash runner/ci/install-elmer.sh
+      - name: Real-Elmer reference cases (closed-form hand answers; a missing solver fails here instead of skipping)
+        env:
+          ALLOY_RUNNER_REQUIRE_ELMER: '1'
+        run: node --test --test-reporter=spec test/elmer-real.test.mjs
+      - name: All runner tests
+        run: npm test
+
+  # The A3 validation case that waits for an Elmer reference (forge/analysis-validation/cases/structural.json, bracket-vs-elmer).
+  # tools/make-reference.mjs asks this runner for the bracket with a two-mesh study and writes the file only if a real Elmer solved it
+  # and the study converged (its rules, unchanged). The file goes to the job's temporary folder, is uploaded as an artifact and is NOT
+  # committed: storing it in the repository is RN-2. The harness then compares A3 with it, tolerances unchanged.
+  # The bracket has a 4 mm inside fillet (owner's decision, CX-8): the sharp corner it had was a stress singularity and no study converged.
+  # Mesh sizes are tried coarsest first; the first whose study converges makes the reference. Nothing here was loosened.
+  bracket-vs-elmer:
+    name: A3 bracket against a fresh Elmer reference
+    needs: changes
+    if: needs.changes.outputs.bracket == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Keep the pinned Elmer build (cache, keyed on the pin)
+        uses: actions/cache@v4
+        with:
+          path: ~/elmer-deb
+          key: elmerfem-csc-${{ env.ELMER_PIN }}-noble-amd64
+      - name: Install gmsh (Ubuntu archive) and the pinned ElmerSolver (Elmer CSC PPA)
+        working-directory: .
+        run: bash runner/ci/install-elmer.sh
+      - name: Install Forge (node_modules is not committed)
+        working-directory: forge
+        run: npm ci
+      - name: Start the runner on 127.0.0.1 with a throwaway token
+        run: |
+          set -eu
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "ALLOY_RUNNER_TOKEN=$token" >> "$GITHUB_ENV"
+          ALLOY_RUNNER_TOKEN="$token" ALLOY_RUNNER_MAX_TETS=4000000 ALLOY_RUNNER_DATA="$RUNNER_TEMP/runner-data" nohup node runner/bin/alloy-runner.mjs > "$RUNNER_TEMP/runner.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/v1/health && break; sleep 1; done
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/v1/health | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const h=JSON.parse(s);console.log(JSON.stringify(h.adapters.elmer));if(!h.adapters.elmer.ok)process.exit(1);})'
+      - name: Make the bracket reference with real Elmer (first mesh size whose study converges)
+        working-directory: forge
+        env:
+          MESH_MM: ${{ inputs.bracket_mesh_mm }}
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/reference"
+          for h in ${MESH_MM:-0.8 0.6 0.4}; do
+            echo "--- mesh size $h mm"
+            if node tools/make-reference.mjs --case structural/bracket-vs-elmer --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --out "$RUNNER_TEMP/reference/bracket-elmer.json"; then exit 0; fi
+          done
+          echo "No mesh size gave a converged study, so no reference was made (make-reference's rule)."
+          exit 1
+      - name: A3 structural cases, bracket-vs-elmer compared with that reference (SKIPPED when none was made)
+        if: always()
+        working-directory: forge
+        run: node analysis-validation/harness.mjs --only structural.json --reference-dir "$RUNNER_TEMP/reference" --md "$RUNNER_TEMP/reference/structural-table.md"
+      - name: Runner log
+        if: always()
+        run: tail -n 60 "$RUNNER_TEMP/runner.log" || true
+      - name: Keep the reference and the table (evidence; not committed)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bracket-elmer-reference
+          path: ${{ runner.temp }}/reference/
+          if-no-files-found: warn
+          retention-days: 30

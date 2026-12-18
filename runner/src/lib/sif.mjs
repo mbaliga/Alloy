@@ -1,6 +1,6 @@
 // Elmer solver input files (.sif), SI units throughout (the mesh is written in metres, see tetmesh.writeElmerMesh).
-// NOTE: these files are generated from the Elmer documentation and are checked here only as text. No ElmerSolver was available when this
-// was written, so they have NOT been accepted by a real ElmerSolver; docs/EXTENSIONS_SPEC.md (A4 done) says so.
+// Generated from the Elmer documentation. The unit tests check them as text; RN-1 (docs/status/CX-8.md) ran them through the real Elmer 9.0
+// in CI on simple cases with hand answers (test/elmer-real.test.mjs). Nothing more complex has been compared.
 import { FACE_N } from './tetmesh.mjs';
 
 const num = (v) => { if (!Number.isFinite(v)) throw new Error(`sif: ${v} is not a finite number`); return Number(v.toPrecision(12)).toString(); };
@@ -54,6 +54,7 @@ Solver 1
   Variable = -dofs 3 Displacement
   Calculate Stresses = Logical True
   Calculate Principal = Logical False
+  Displace Mesh = Logical False
   Exec Solver = Always
 ${LINSYS}
 End
