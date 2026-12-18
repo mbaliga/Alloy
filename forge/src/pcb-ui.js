@@ -7,6 +7,7 @@ import { originalCase } from './assembly-design.js';
 import { clone, applyOps, COMPONENT_STIFFNESS } from './model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
 import { hasLibrary, libraryEntries, partTypeOf, requirementText } from './part-types.js'; // E7
+import { shapesMode, realOffer } from './part-shapes.js'; // E5
 import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
 
 export const KSTATE = {
@@ -98,6 +99,7 @@ function renderAssembly(box, host, id, a) {
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
     h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
   if (turnTip[1]) box.append(turnTip[1]);
+  box.append(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
   const st = S.asmPrev[id];
   if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the STEP data was dropped to fit browser storage.'),
     h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 're-import to preview')));
@@ -114,6 +116,24 @@ function renderAssembly(box, host, id, a) {
       catch (e) { host.say('✕ ' + e.message); }
     } , title: 'Keep-outs from tagged parts, then enclosure' }, 'Fit the case')));
   box.append(det);
+}
+
+// E5: PART SHAPES  BOX | REAL. The same op the prompt uses (set_part_shapes): validated, one undoable step; the enclosure is fitted again with the
+// same settings. A file over 8 MB or 400 solids is not offered real shapes until asked: the reason is shown, and a tap on REAL is the asking.
+function shapesRow(host, id, a) {
+  const { h, S, commit, blip } = host;
+  const mode = shapesMode(S.project.pcb), off = realOffer(a);
+  const [ib, it] = host.tip ? host.tip(`Box: every part is kept out by its box (fast, the default). Real: each part is kept out by its outline seen along the length, grown by the space around it, and the interference and wall checks measure the part's own solid. Real can make a smaller case around round, tilted or turned parts; the Check rows say what each one measured (shape, outline or box).`) : [null, null];
+  const set = (m) => {
+    if (m === mode) return;
+    try { commit(applyOps(S.project, [{ op: 'set_part_shapes', mode: m }], { actor: 'user' }).project); blip(m === 'real' ? 820 : 520); host.say && host.say(m === 'real' ? 'Part shapes: real. Keep-outs follow each part\'s outline; the checks measure the parts\' own solids.' : 'Part shapes: boxes.'); }
+    catch (e) { host.say && host.say('✕ ' + e.message); blip(200, 0.08); }
+  };
+  const chip = (m, label) => h('button', { class: 'chip tg' + (mode === m ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === m), 'data-part-shapes': m, title: m === 'real' ? 'Keep-outs and checks from the parts\' real shapes' : 'Keep-outs from the parts\' boxes', onclick: () => set(m) }, label);
+  const out = [h('div', { class: 'chips asmctl', id: 'part-shapes', 'data-mode': mode }, h('span', { class: 'tag' }, 'part shapes'), chip('box', 'box'), chip('real', 'real'), ib)];
+  if (it) out.push(it);
+  if (!off.ok && mode === 'box' && a.stepB64) out.push(h('div', { class: 'hint', id: 'part-shapes-why' }, `Real shapes are not offered for this file: ${off.why}. Tap real to use them anyway.`));
+  return out;
 }
 
 // "Design enclosure": orient, tag, fit and generate in one press, with the space around the parts, the style/pattern and the board heat.

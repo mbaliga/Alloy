@@ -24,6 +24,7 @@
 //      that keeps it at least N. The rear chamfer starts 1.2 mm in front of the rear plane and the board's end is already g >= 1.2 mm
 //      from it, so it never matters.
 import { componentBox } from './generate.js';
+import { sectionPoints } from '../../src/part-shapes.js'; // E5: a part's section points are its outline when it has one
 
 export const LEVEL_NAMES = ['normal', 'compact', 'tightest'];
 export const WALL_FLOOR = 1.2;          // thinnest nominal wall that prints reliably; the exact check itself accepts 1.0 mm
@@ -36,11 +37,15 @@ const floor2 = (v) => Math.floor(v * 100 + 1e-6) / 100;
 /** The part boxes the margins are taken from. */
 export function partBoxes(pcb) {
   const comps = pcb.components || [];
-  const parts = comps.map((c) => ({ name: c.name, role: c.role, insert: c.insert, box: componentBox(c), extra: c.wall && Number.isFinite(+c.wall.extra) ? +c.wall.extra : 1.0, rule: !!c.wall && !c.exposed, ...(c.through && c.wall && !c.exposed ? { through: c.through } : {}) }));
+  const parts = comps.map((c) => { const box = componentBox(c), pts = Array.isArray(c.outline) && c.kind !== 'cylinder' && c.insert !== 'bottom' && !c.edgeSlot ? sectionPoints(c, box) : null; return { name: c.name, role: c.role, insert: c.insert, box, extra: c.wall && Number.isFinite(+c.wall.extra) ? +c.wall.extra : 1.0, rule: !!c.wall && !c.exposed, ...(c.through && c.wall && !c.exposed ? { through: c.through } : {}), ...(pts && pts.length > 4 || (pts && !isBoxPts(pts, box)) ? { pts } : {}) }; }); // E5: pts = the outline's [y, z] points
   if (!parts.length) throw new Error('the pcb block has no components');
   const inner = parts.filter((p) => p.insert !== 'bottom');
   return { parts, body: inner.length ? inner : parts };
 }
+
+const isBoxPts = (P, b) => P.length === 4 && P.every((q) => (q[0] === b[2] || q[0] === b[3]) && (q[1] === b[4] || q[1] === b[5]));
+/** The (y, z) points of a part's section: its outline, or the 4 corners of its box. */
+const secPts = (p) => p.pts || [[p.box[2], p.box[4]], [p.box[2], p.box[5]], [p.box[3], p.box[4]], [p.box[3], p.box[5]]];
 
 /** Distance from a point (z, y) inside a section to its outline: a rectangle half-width hw, y from yB to yT, with filleted corners rb (bottom) and rt (top). */
 export function inwardDistance(z, y, { hw, yB, yT, rb, rt }) {
@@ -90,6 +95,7 @@ function minSkin(parts, st) {
   let m = Infinity;
   for (const p of parts) {
     const [x0, x1, y0, y1, z0, z1] = p.box;
+    if (p.pts) { for (const x of [x0, x1]) for (const [y, z] of p.pts) m = Math.min(m, surfaceDistance(st, x, y, z)); continue; } // E5: the outline's points (exact: the distance to the skin is concave inside a convex section)
     for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) m = Math.min(m, surfaceDistance(st, x, y, z));
   }
   return m;
@@ -105,7 +111,7 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
   const raw = partBoxes(pcb);
   // the section is symmetric about its own centre line: work in z measured from the middle of the parts (zc), put it back in the stations
   const zc = (Math.min(...raw.parts.map((p) => p.box[4])) + Math.max(...raw.parts.map((p) => p.box[5]))) / 2;
-  const shift = (p) => ({ ...p, box: [p.box[0], p.box[1], p.box[2], p.box[3], p.box[4] - zc, p.box[5] - zc] });
+  const shift = (p) => ({ ...p, box: [p.box[0], p.box[1], p.box[2], p.box[3], p.box[4] - zc, p.box[5] - zc], ...(p.pts ? { pts: p.pts.map(([y, z]) => [y, z - zc]) } : {}) });
   const parts = raw.parts.map(shift), body = raw.body.map((p) => parts[raw.parts.indexOf(p)]);
   const c = clearance, w = wall, g = c + w;
   const extra = Math.max(CHECK_WALL, ...parts.filter((p) => p.rule).map((p) => p.extra));
@@ -129,13 +135,18 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
     const s = sec(), d = p.through, a = 'xyz'.indexOf(d[1]), hi = d[0] === '+', n = c + p.extra, b = p.box.slice();
     const face = a === 0 ? (hi ? xR : xF) : a === 1 ? (hi ? s.yT : s.yB) : (hi ? s.hw : -s.hw);
     if (hi) b[2 * a + 1] = Math.max(b[2 * a + 1], face - n); else b[2 * a] = Math.min(b[2 * a], face + n);
-    return { ...p, box: b, n };
+    return { ...p, box: b, n, pts: undefined }; // measured as the exact check measures it: its box, run out to the aperture
   };
   const thruOk = (list, test) => list.every((p) => test(reach(p)) >= p.extra + c - 1e-6);
   const biggest = (which) => { for (let q = 2.6; ; q = Math.max(rMin, Math.round((q - 0.1) * 100) / 100)) { if (cornerDist(body, which, { ...sec(), rb: q, rt: q }) >= want && thruOk(thruBody, (p) => cornerDist([p], which, { ...sec(), rb: q, rt: q }))) return q; if (q <= rMin + 1e-9) return null; } };
+  const shaped = parts.some((p) => p.pts); // E5: with any outline the margins grow per side; with none the plan is what it always was
   for (let grow = 0; grow < 80; grow++) {
     // 1. corner radius: the biggest from 2.6 mm down to rMin that keeps every part corner at least N from the arc (bottom and top on their own)
     const qb = biggest('b'), qt = biggest('t');
+    if (shaped && (qb == null || qt == null)) { // a failing bottom corner grows the side and bottom margins, a failing top corner the side and top
+      mz = r2(mz + 0.05); if (qb == null) mb = r2(mb + 0.05); if (qt == null) mt = r2(mt + 0.05);
+      continue;
+    }
     if (qb != null && qt != null) {
       rb = qb; rt = qt;
       // 2. front and rear chamfers: the biggest inset that keeps every part vertex at least N from the skin of the lofted table
@@ -156,7 +167,11 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
 /** Smallest distance of the parts' bottom ('b') or top ('t') corners to the outline. */
 function cornerDist(body, which, sec) {
   let m = Infinity;
-  for (const p of body) { const [, , y0, y1, z0, z1] = p.box; for (const z of [z0, z1]) m = Math.min(m, inwardDistance(z, which === 'b' ? y0 : y1, sec)); }
+  const mid = (sec.yB + sec.yT) / 2;
+  for (const p of body) {
+    if (p.pts) { for (const [y, z] of p.pts) if ((which === 'b') === (y <= mid)) m = Math.min(m, inwardDistance(z, y, sec)); continue; } // E5: outline points on that half of the section
+    const [, , y0, y1, z0, z1] = p.box; for (const z of [z0, z1]) m = Math.min(m, inwardDistance(z, which === 'b' ? y0 : y1, sec));
+  }
   return m;
 }
 
