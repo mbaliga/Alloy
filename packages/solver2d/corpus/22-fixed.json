@@ -1,0 +1,53 @@
+{
+  "name": "fixed on a line and a circle",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 1,
+        "y": 2
+      },
+      "b": {
+        "x": 5,
+        "y": 7
+      },
+      "c": {
+        "x": 9,
+        "y": 9
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "ci": {
+        "type": "circle",
+        "c": "c",
+        "r": 2
+      }
+    },
+    "constraints": [
+      {
+        "id": "f1",
+        "type": "fixed",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "f2",
+        "type": "fixed",
+        "refs": [
+          "ci"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "free": []
+  }
+}

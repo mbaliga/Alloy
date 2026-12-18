@@ -1,0 +1,146 @@
+{
+  "name": "slot: two tangent arcs and two lines, fully constrained",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "c2": {
+        "x": 29,
+        "y": 1
+      },
+      "s1": {
+        "x": 0.5,
+        "y": -5
+      },
+      "e1": {
+        "x": 0,
+        "y": 5.5
+      },
+      "s2": {
+        "x": 30,
+        "y": -5
+      },
+      "e2": {
+        "x": 31,
+        "y": 5
+      }
+    },
+    "entities": {
+      "L": {
+        "type": "arc",
+        "c": "c1",
+        "p1": "e1",
+        "p2": "s1"
+      },
+      "R": {
+        "type": "arc",
+        "c": "c2",
+        "p1": "s2",
+        "p2": "e2"
+      },
+      "top": {
+        "type": "line",
+        "p1": "e2",
+        "p2": "e1"
+      },
+      "bot": {
+        "type": "line",
+        "p1": "s1",
+        "p2": "s2"
+      }
+    },
+    "constraints": [
+      {
+        "id": "t1",
+        "type": "tangent",
+        "refs": [
+          "top",
+          "L"
+        ]
+      },
+      {
+        "id": "t2",
+        "type": "tangent",
+        "refs": [
+          "top",
+          "R"
+        ]
+      },
+      {
+        "id": "t3",
+        "type": "tangent",
+        "refs": [
+          "bot",
+          "L"
+        ]
+      },
+      {
+        "id": "t4",
+        "type": "tangent",
+        "refs": [
+          "bot",
+          "R"
+        ]
+      },
+      {
+        "id": "hz",
+        "type": "horizontal",
+        "refs": [
+          "c1",
+          "c2"
+        ]
+      },
+      {
+        "id": "len",
+        "type": "distance",
+        "refs": [
+          "c1",
+          "c2"
+        ],
+        "value": 30
+      },
+      {
+        "id": "r",
+        "type": "radius",
+        "refs": [
+          "L"
+        ],
+        "value": 5
+      },
+      {
+        "id": "eq",
+        "type": "equal",
+        "refs": [
+          "L",
+          "R"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "s1": [
+        0,
+        -5
+      ],
+      "e1": [
+        0,
+        5
+      ],
+      "s2": [
+        30,
+        -5
+      ],
+      "e2": [
+        30,
+        5
+      ]
+    }
+  }
+}

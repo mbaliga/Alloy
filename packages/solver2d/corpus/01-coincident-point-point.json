@@ -1,0 +1,39 @@
+{
+  "name": "coincident: two points merge onto the fixed one",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "p": {
+        "x": 1,
+        "y": 2,
+        "fixed": true
+      },
+      "q": {
+        "x": 3,
+        "y": 4
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "coincident",
+        "refs": [
+          "q",
+          "p"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "free": [],
+    "positions": {
+      "q": [
+        1,
+        2
+      ]
+    }
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "name": "rectangle dimensioned twice with the same width: the second is redundant",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 38,
+        "y": 1
+      },
+      "c": {
+        "x": 41,
+        "y": 22
+      },
+      "d": {
+        "x": -1,
+        "y": 19
+      }
+    },
+    "entities": {
+      "bot": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "right": {
+        "type": "line",
+        "p1": "b",
+        "p2": "c"
+      },
+      "top": {
+        "type": "line",
+        "p1": "c",
+        "p2": "d"
+      },
+      "left": {
+        "type": "line",
+        "p1": "d",
+        "p2": "a"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h1",
+        "type": "horizontal",
+        "refs": [
+          "bot"
+        ]
+      },
+      {
+        "id": "v1",
+        "type": "vertical",
+        "refs": [
+          "right"
+        ]
+      },
+      {
+        "id": "h2",
+        "type": "horizontal",
+        "refs": [
+          "top"
+        ]
+      },
+      {
+        "id": "v2",
+        "type": "vertical",
+        "refs": [
+          "left"
+        ]
+      },
+      {
+        "id": "w",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 40
+      },
+      {
+        "id": "h",
+        "type": "distance",
+        "refs": [
+          "b",
+          "c"
+        ],
+        "value": 20
+      },
+      {
+        "id": "w2",
+        "type": "distance",
+        "refs": [
+          "d",
+          "c"
+        ],
+        "value": 40
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "redundant": [
+      "w2"
+    ],
+    "conflicts": []
+  }
+}

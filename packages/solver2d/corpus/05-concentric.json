@@ -1,0 +1,61 @@
+{
+  "name": "concentric: coincident centres, the second radius stays free",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 0.4,
+        "y": -0.3
+      }
+    },
+    "entities": {
+      "o": {
+        "type": "circle",
+        "c": "c1",
+        "r": 10
+      },
+      "i": {
+        "type": "circle",
+        "c": "c2",
+        "r": 4
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "o"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "coincident",
+        "refs": [
+          "c2",
+          "c1"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "entity": "i",
+        "param": "r"
+      }
+    ],
+    "positions": {
+      "c2": [
+        0,
+        0
+      ]
+    }
+  }
+}
