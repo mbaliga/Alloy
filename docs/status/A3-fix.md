@@ -96,6 +96,37 @@ A3 in that run: 12 of 13 cases pass, 1 DIVERGE (the declared conservative Kirsch
 
 The Forge workflow runs only on pushes to main and on pull requests, so it did not run here; the local `npm test` above stands in for it.
 
+## Follow-up: the automatic screening's time and the starter's stress
+
+CI on dbb21a17f failed `test_analysis_round2.mjs` "strength: the automatic CPU run is a quick screening": 48 s against the 32 s limit (the run promises about 30 s). The limit was not changed.
+
+**Cause.** The screening budget (draft x 0.65 = 26 000 solid voxels) was set when the conservative fill was the default. The starter enclosure has 1.2 mm walls. At 1.17 mm voxels the conservative fill keeps 16 346 solid voxels (63 % of the budget, accepted); the hybrid fill keeps a 1.2 mm wall at one voxel and has 9 390 (36 %), so the size search refined to 0.82 mm (26 442 voxels, 134 727 dofs). The one-voxel walls also condition the solve worse, so the CG iterations at 1e-3 rose from 467 to 1 574. Nothing in the stress recovery was involved (`stress_recovery: 'nodal'` gave the same time and the same peak).
+
+**Fix** (`fitSolidModel`, `planEnvelope`): the automatic CPU screening, and only it, searches the voxel size with the conservative fill (the design's envelope, an upper bound of the hybrid count at any size) and then builds the hybrid model at that size. Explicit qualities and `h_mm` are unchanged, so Kirsch and the bracket are unchanged. New test in `test_structural.mjs`.
+
+| Starter, `{ preset: 'drop', preset_dir: '-y', backend: 'cpu' }` (local, 4 CPUs) | voxel | CG iterations | time | max von Mises | max displacement |
+| --- | --- | --- | --- | --- | --- |
+| cx-8 base (conservative) | 1.171 mm | 467 | 4.6 s | 0.352 MPa | 0.0060 mm |
+| dbb21a17f (hybrid, refined) | 0.820 mm | 1 574 | 24.4 to 26.0 s | 3.549 MPa | 0.085 mm |
+| this fix (hybrid at the envelope's size) | 1.171 mm | 1 068 | 6.6 s | 2.414 MPa | 0.122 mm |
+
+On CI (run on 456916006) the round2 strength test passed (38 s for the test, which also runs a tight solve).
+
+**The stress change is real, not a spike.** The Shell has an outer floor (y -3.65 to -2.45) and, 0.8 mm above it, the shelf the board rests on (y -1.65 to -0.45, with vent slots), which reaches the side walls and the rear end. The fixed mount is the outer floor's underside. The conservative fill bridges the 0.8 mm gap at 1.17 and 0.82 mm voxels, welding the shelf to the held floor, and thickens each 1.2 mm wall to 2 or 3 voxels. With the gap closed, the board's weight (9.2 g at 500 g, 45 N) goes straight into the support and the shelf never bends. The hybrid fill keeps the gap, so the shelf carries the board as a plate spanning about 33 mm between the side walls. Refinement study at tol 1e-8 (local, not committed):
+
+| voxel | conservative: max displacement / max von Mises | hybrid: max displacement / max von Mises |
+| --- | --- | --- |
+| 1.171 mm | 0.0060 mm / 0.35 MPa | 0.122 mm / 2.41 MPa |
+| 0.820 mm | 0.0090 mm / 0.54 MPa | 0.085 mm / 3.55 MPa |
+| 0.600 mm | 0.050 mm / 2.46 MPa (gap resolved, shelf 1.8 mm thick) | 0.181 mm / 5.65 MPa (shelf exactly 2 voxels, 1.2 mm) |
+| 0.400 mm | 0.171 mm / 6.32 MPa | 0.439 mm / 12.2 MPa |
+
+The conservative fill's own refined answer moves 28 times in displacement and 18 times in stress from 1.17 to 0.4 mm, toward the hybrid's, as soon as its voxels are small enough to leave the gap open. A hand check agrees on the order: the shelf as a 1.2 mm PLA strip clamped along 33 mm under the board's 45 N over its footprint plus its own weight (about 0.04 MPa) gives about 0.25 mm and 15 MPa at the clamped edges. So the old 0.35 MPa was about 20 times low, and the new screening value (2.4 MPa) is still low against the refined grids; the result already says the automatic grid is coarse and to set Normal or Fine for a closer look. The study does not converge at 0.4 mm: the peak moves to the shelf's joins and the rear end, where the Cap (a separate body, bonded only where voxels touch, with 0.45 mm clearance) is held differently at each voxel size. That is a modelling limit (no contact), not a recovery artefact, and nothing was changed for it.
+
+**Checks after the fix (local).** `test_analysis_round2.mjs` 6 of 6; `test_structural.mjs` 25 of 25; `test_analysis_defaults.mjs` 4 of 4; `harness.mjs --only structural`: 29 of 30 checks pass, the declared conservative Kirsch DIVERGE, the bracket SKIPPED (Kirsch default 310.578 MPa, 3.84 %). CI's bracket job on 456916006: 3.94 % / 3.79 % / 17.1 %, PASS, the same as before.
+
+**CI's other failure.** On both 456916006 and dbb21a17f, `test_analysis_defaults.mjs` "the five analyses on the fresh template" failed: natural convection took 46.3 s and 47.9 s against 45 s. The airflow code is the same as on the base (the bundle only gained the unused voxelizer functions), and locally, with the round2, defaults and structural files run together as `node --test` does, airflow took 21.4 s with this branch's structural bundle and 21.6 s with the base's. Both CI runs were on slow runners: the sum of all test durations was 4 611 s and 4 688 s, against 3 130 s for the base and 4 970 s for an unrelated branch (cc-4b) the same morning. The 45 s limit was not changed; TF-1 (#79) is about these limits.
+
 ## Validity
 
 A3 still returns `estimate`. The spec gives `estimate` for stress peaks and `validated` for displacement and stiffness, but one result has one validity and the spec defines no per-metric validity, so `estimate` stays. In the default run (`npm run test:analysis`) `bracket-vs-elmer` is still SKIPPED, because no reference file is committed (that is RN-2), and a skipped case blocks `validated` anyway.
