@@ -47,7 +47,16 @@ Run 3, with the final code. All three files ran together under `node --test`: 44
 
 Earlier local runs, which used a single reading: the template run took 34.8 s and 43.7 s, with factors from 0.66 to 2.22, and every limit held. In the 43.7 s run (factor 0.91, limit 45 s) a single reading came within 1.3 s of the limit. That run is why the reading after the run was added.
 
-CI: see the pull request or the session report for the factors that CI logs.
+**CI** (GitHub `ubuntu-24.04`, Forge workflow run by hand on commit `1b634c9`, job "npm test and npm run build"): success. The whole `node --test` list passed (1022 pass, 0 fail), and `npm test` took about 22 min.
+
+| Timed run | Took | Factor before / after | Limit |
+| --- | --- | --- | --- |
+| Refused auto plan (`test_airflow.mjs`) | 1 ms | 1.18 / 1.24 | 3716 ms |
+| Fast default, starter enclosure (valid) | 25.1 s | 1.18 / 1.21 | 48.3 s |
+| Fast default, STEP assembly (honest invalid: time limit used up) | 38.2 s | 1.18 / 0.87 | 141.6 s |
+| Sealed enclosure | 25.6 s | 1.18 / 1.35 | 54.1 s |
+| Natural convection on the template | 22.5 s | 0.76 / 1.33 | 59.7 s |
+| Refused auto plan (`test_analysis_round2.mjs`) | 2 ms | 1.28 / 1.33 | 3995 ms |
 
 ## Other fixed wall-clock limits in the tests (not changed unless noted)
 
