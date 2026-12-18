@@ -1,0 +1,89 @@
+{
+  "name": "tangent: line and arc meeting at a shared end",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": -10,
+        "y": 0.5
+      },
+      "c": {
+        "x": 0,
+        "y": 5
+      },
+      "s": {
+        "x": 0.3,
+        "y": 0
+      },
+      "e": {
+        "x": 5,
+        "y": 5.2
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "s"
+      },
+      "arc": {
+        "type": "arc",
+        "c": "c",
+        "p1": "s",
+        "p2": "e"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "c"
+        ]
+      },
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "r",
+        "type": "radius",
+        "refs": [
+          "arc"
+        ],
+        "value": 5
+      },
+      {
+        "id": "k1",
+        "type": "tangent",
+        "refs": [
+          "l",
+          "arc"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "free": [
+      {
+        "point": "a",
+        "dof": 1
+      },
+      {
+        "point": "e",
+        "dof": 1
+      }
+    ],
+    "positions": {
+      "s": [
+        0,
+        0
+      ]
+    }
+  }
+}

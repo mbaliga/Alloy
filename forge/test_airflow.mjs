@@ -25,6 +25,7 @@ import { kernelSource, rewrite } from './tools/gen-lbm-kernel.mjs';
 import { lintCaseFile, loadCaseFiles } from './analysis-validation/harness.mjs';
 import * as LBM from './analysis/voxel-core/lbm.js';
 import * as GLBM from './analysis/voxel-core/gpu-lbm.js';
+import { machineSpeed, speedAfterRun, scaledLimit, describeLimit, REF_RATE } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
 
 let wasm; const HOSTS = [];
 before(async () => { wasm = await Module(); wasm.setup(); });
@@ -301,14 +302,24 @@ import { starterEnclosure, inputOf as occtInput } from './tools/analysis-fixture
 const ctxOf = () => ({ progress() {}, signal: { aborted: false } });
 const withSettings = (input, s) => { const i = { ...input, project: JSON.parse(JSON.stringify(input.project)) }; i.project.ext['xyz.mdhv.airflow'] = { ...(i.project.ext['xyz.mdhv.airflow'] || {}), settings: s }; return i; };
 
+// ───────── TF-1: the speed check that scales this file's wall-clock limits
+test('speed check (TF-1): the machine factor is the reference rate over the measured lattice rate, and a scaled limit is never below the written one', () => {
+  const ref = 3.9e6, at = (rate) => ({ rate, ref, factor: ref / rate });
+  assert.equal(scaledLimit(40, at(ref)), 40); assert.equal(scaledLimit(40, at(2 * ref)), 40, 'a faster machine never tightens or loosens: the written limit'); assert.equal(scaledLimit(40, at(ref / 2)), 80, 'twice as slow: twice the limit');
+  assert.equal(REF_RATE, ref); assert.equal(+/const LBM_RATE = \{ cpuNatural: ([\d.e]+),/.exec(fs.readFileSync('analysis/airflow/package-main.js', 'utf8'))[1], REF_RATE, 'the reference is the rate the airflow work budget assumes (LBM_RATE.cpuNatural)');
+  const sp = machineSpeed(); assert.ok(sp.rate > 0 && Number.isFinite(sp.factor) && Math.abs(sp.factor - ref / sp.rate) < 1e-12, JSON.stringify(sp)); assert.equal(sp.samples.length, 5);
+  assert.equal(machineSpeed(), sp, 'measured once per file'); console.log(describeLimit('this file', 40, sp));
+});
+
 test('auto resolution: the narrowest vent sets the voxel (half of it); when the time limit cannot afford that the run is refused with a plain reason, in a moment, and shows no flow numbers', async () => {
   const P = starterEnclosure(), { input } = await occtInput(P);
   assert.deepEqual(core.ventInfo(input), { count: 12, minWidth: 2.4 });
   const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30, detail: 'more' }).settings, freeSpeed: 0 };
   const pl = core.autoPlan(input, set, { natural: true, gpu: false, device: 'laptop' });
   assert.equal(pl.refuse, true); assert.ok(Math.abs(pl.hNeed - 1.2) < 1e-9 && pl.hTime > 1.9 && pl.secsNeed > 100, JSON.stringify(pl));
+  machineSpeed(); // TF-1: the file's speed check (already made by the test above), before the first timed run; each timed run adds a reading after it
   const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', detail: 'more', max_seconds: 30, backend: 'cpu' }), ctxOf());
-  assert.ok(Date.now() - t0 < 3000, 'it does not spend the time limit to show nothing');
+  { const ms = Date.now() - t0, sp = speedAfterRun(), lim = scaledLimit(3000, sp); console.log(describeLimit(`refused auto plan, took ${ms} ms`, 3000, sp, 'ms')); assert.ok(ms < lim, `it does not spend the time limit to show nothing: ${ms} ms, limit ${lim.toFixed(0)} ms`); }
   assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Allow \d+ min to run it properly/); assert.equal(r.fix.settings.max_seconds, pl.capNeed); assert.ok(r.fix.settings.max_seconds > pl.secsNeed && r.fix.settings.max_seconds < 1.3 * pl.secsNeed, 'the one tap gives the grid the vents need, with a little to spare'); assert.match(r.warnings[0], /too coarse/);
   assert.deepEqual(r.fields, []); assert.ok(!r.summary.some((x) => ['max_speed', 'through_flow', 'dead_zone_fraction'].includes(x.metric)), 'no normal-looking zero rows');
   assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']); assert.equal(r.validity, 'experimental');
@@ -345,7 +356,9 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.equal(core.ventInfo(input).minWidth, 2.4);
     const i = withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), t0 = Date.now();
     const r = await core.runAirflow(i, ctxOf()), secs = (Date.now() - t0) / 1000;
-    assert.ok(secs < (r.invalid ? 120 : 40), `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s`);
+    // TF-1: the limits (40 s for a valid result, 120 s for an honest invalid) were written for a machine at the reference rate; on a slower one they are scaled by the measured factor, never lowered
+    const base = r.invalid ? 120 : 40, sp = speedAfterRun(), lim = scaledLimit(base, sp); console.log(describeLimit(`fast default, ${label}, ${r.invalid ? 'invalid' : 'valid'} result, took ${secs.toFixed(1)} s`, base, sp));
+    assert.ok(secs < lim, `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s, limit ${lim.toFixed(1)} s (${base} s x max(1, speed factor ${sp.factor.toFixed(2)}))`);
     if (r.invalid) { // a slower machine than the planner's calibration may still run out of time: then it must say so, correctly, with the one tap that gives more
       assert.match(r.invalid, /the 30 s time limit was used up \(counted in lattice updates, not by the clock\)/, 'the honest alternative is the time limit, not a mislabelled step limit: ' + r.invalid);
       assert.ok(r.fix && r.fix.settings.max_seconds > 30, 'with a More time fix'); assert.equal(rowOf(r, 'converged'), 0, 'never settled and valid at once'); return;
@@ -427,7 +440,8 @@ test('sealed enclosure (a closed box, no vents, no ports): the result says in pl
   const P = enclosure({ vents: false, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', streamlines: 0 } }), input = inputOf(P);
   assert.equal(core.ventInfo(input).count, 0, 'no vents in the design');
   const t0 = Date.now(), r = await core.runAirflow(input, ctxOf());
-  assert.match(r.invalid, /^This enclosure has no openings/); assert.match(r.invalid, /add vents/i); assert.match(r.warnings[0], /no openings/); assert.ok(Date.now() - t0 < 40000);
+  assert.match(r.invalid, /^This enclosure has no openings/); assert.match(r.invalid, /add vents/i); assert.match(r.warnings[0], /no openings/);
+  { const ms = Date.now() - t0, sp = speedAfterRun(), lim = scaledLimit(40000, sp); console.log(describeLimit(`sealed enclosure, took ${(ms / 1000).toFixed(1)} s`, 40000, sp, 'ms')); assert.ok(ms < lim, `sealed enclosure took ${ms} ms, limit ${lim.toFixed(0)} ms`); }
 });
 
 test('More detail (slower) is still there: the same enclosure with detail "more" and a short limit is refused with the time it needs and a one-tap fix', async () => {

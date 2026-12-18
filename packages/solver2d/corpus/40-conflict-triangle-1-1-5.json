@@ -1,0 +1,67 @@
+{
+  "name": "triangle with sides 1, 1 and 5 cannot close",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "A": {
+        "x": 0,
+        "y": 0
+      },
+      "B": {
+        "x": 1,
+        "y": 0.3
+      },
+      "C": {
+        "x": 2,
+        "y": 0
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "ab",
+        "type": "distance",
+        "refs": [
+          "A",
+          "B"
+        ],
+        "value": 1
+      },
+      {
+        "id": "bc",
+        "type": "distance",
+        "refs": [
+          "B",
+          "C"
+        ],
+        "value": 1
+      },
+      {
+        "id": "ac",
+        "type": "distance",
+        "refs": [
+          "A",
+          "C"
+        ],
+        "value": 5
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "conflicts": [
+      {
+        "constraint": "ac",
+        "against": [
+          "ab",
+          "bc"
+        ],
+        "entities": [
+          "A",
+          "C",
+          "B"
+        ]
+      }
+    ]
+  }
+}

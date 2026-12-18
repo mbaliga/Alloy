@@ -1,0 +1,54 @@
+{
+  "name": "coincident: point on a fixed line slides along it",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 10,
+        "y": 5
+      },
+      "q": {
+        "x": 4,
+        "y": 6
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "coincident",
+        "refs": [
+          "q",
+          "l"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "free": [
+      {
+        "point": "q",
+        "dof": 1
+      }
+    ]
+  }
+}

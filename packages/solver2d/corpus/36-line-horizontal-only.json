@@ -1,0 +1,46 @@
+{
+  "name": "a line with only horizontal: three freedoms",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 5,
+        "y": 1
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "l"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 3,
+    "free": [
+      {
+        "point": "a",
+        "dof": 2
+      },
+      {
+        "point": "b",
+        "dof": 2
+      }
+    ]
+  }
+}

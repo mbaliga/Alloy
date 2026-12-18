@@ -1,0 +1,56 @@
+{
+  "name": "tangent: circle above a fixed line keeps its side",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 20,
+        "y": 0
+      },
+      "c": {
+        "x": 8,
+        "y": 6
+      }
+    },
+    "entities": {
+      "l": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "ci": {
+        "type": "circle",
+        "c": "c",
+        "r": 4
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "tangent",
+        "refs": [
+          "l",
+          "ci"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 2,
+    "signs": {
+      "k1": 1
+    }
+  }
+}

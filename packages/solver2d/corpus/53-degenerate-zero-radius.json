@@ -1,0 +1,39 @@
+{
+  "name": "radius 0 is reported",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      }
+    },
+    "entities": {
+      "ci": {
+        "type": "circle",
+        "c": "c",
+        "r": 3
+      }
+    },
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "radius",
+        "refs": [
+          "ci"
+        ],
+        "value": 0
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "degenerate": [
+      {
+        "constraint": "k1",
+        "entity": "ci"
+      }
+    ]
+  }
+}

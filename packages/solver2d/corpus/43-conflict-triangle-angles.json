@@ -1,0 +1,101 @@
+{
+  "name": "triangle whose three turning angles do not sum to 360",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "A": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "B": {
+        "x": 10,
+        "y": 0.5
+      },
+      "C": {
+        "x": 5.5,
+        "y": 8
+      }
+    },
+    "entities": {
+      "ab": {
+        "type": "line",
+        "p1": "A",
+        "p2": "B"
+      },
+      "bc": {
+        "type": "line",
+        "p1": "B",
+        "p2": "C"
+      },
+      "ca": {
+        "type": "line",
+        "p1": "C",
+        "p2": "A"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "ab"
+        ]
+      },
+      {
+        "id": "len",
+        "type": "distance",
+        "refs": [
+          "A",
+          "B"
+        ],
+        "value": 10
+      },
+      {
+        "id": "x1",
+        "type": "angle",
+        "refs": [
+          "ab",
+          "bc"
+        ],
+        "value": 120
+      },
+      {
+        "id": "x2",
+        "type": "angle",
+        "refs": [
+          "bc",
+          "ca"
+        ],
+        "value": 120
+      },
+      {
+        "id": "x3",
+        "type": "angle",
+        "refs": [
+          "ca",
+          "ab"
+        ],
+        "value": 100
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 0,
+    "conflicts": [
+      {
+        "constraint": "x3",
+        "against": [
+          "x1",
+          "x2"
+        ],
+        "entities": [
+          "ca",
+          "ab",
+          "bc"
+        ]
+      }
+    ]
+  }
+}

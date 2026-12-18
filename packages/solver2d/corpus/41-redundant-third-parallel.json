@@ -1,0 +1,83 @@
+{
+  "name": "three lines each parallel to the others: the third relation is redundant",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 10,
+        "y": 1
+      },
+      "c": {
+        "x": 0,
+        "y": 5
+      },
+      "d": {
+        "x": 9,
+        "y": 6
+      },
+      "e": {
+        "x": 1,
+        "y": 10
+      },
+      "f": {
+        "x": 10,
+        "y": 12
+      }
+    },
+    "entities": {
+      "l1": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "l2": {
+        "type": "line",
+        "p1": "c",
+        "p2": "d"
+      },
+      "l3": {
+        "type": "line",
+        "p1": "e",
+        "p2": "f"
+      }
+    },
+    "constraints": [
+      {
+        "id": "p12",
+        "type": "parallel",
+        "refs": [
+          "l1",
+          "l2"
+        ]
+      },
+      {
+        "id": "p23",
+        "type": "parallel",
+        "refs": [
+          "l2",
+          "l3"
+        ]
+      },
+      {
+        "id": "p13",
+        "type": "parallel",
+        "refs": [
+          "l1",
+          "l3"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 8,
+    "redundant": [
+      "p13"
+    ]
+  }
+}

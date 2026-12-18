@@ -1,0 +1,211 @@
+{
+  "name": "bolt circle: four equal holes at 90 degrees on a 40 mm pitch circle",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "O": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "H1": {
+        "x": 19,
+        "y": 1
+      },
+      "H2": {
+        "x": 1,
+        "y": 21
+      },
+      "H3": {
+        "x": -20,
+        "y": -1
+      },
+      "H4": {
+        "x": 0.5,
+        "y": -19
+      }
+    },
+    "entities": {
+      "pc": {
+        "type": "circle",
+        "c": "O",
+        "r": 18
+      },
+      "s1": {
+        "type": "line",
+        "p1": "O",
+        "p2": "H1"
+      },
+      "s2": {
+        "type": "line",
+        "p1": "O",
+        "p2": "H2"
+      },
+      "s3": {
+        "type": "line",
+        "p1": "O",
+        "p2": "H3"
+      },
+      "s4": {
+        "type": "line",
+        "p1": "O",
+        "p2": "H4"
+      },
+      "h1": {
+        "type": "circle",
+        "c": "H1",
+        "r": 3
+      },
+      "h2": {
+        "type": "circle",
+        "c": "H2",
+        "r": 2.5
+      },
+      "h3": {
+        "type": "circle",
+        "c": "H3",
+        "r": 3.2
+      },
+      "h4": {
+        "type": "circle",
+        "c": "H4",
+        "r": 3
+      }
+    },
+    "constraints": [
+      {
+        "id": "pd",
+        "type": "radius",
+        "refs": [
+          "pc"
+        ],
+        "value": 40,
+        "diameter": true
+      },
+      {
+        "id": "o1",
+        "type": "coincident",
+        "refs": [
+          "H1",
+          "pc"
+        ]
+      },
+      {
+        "id": "o2",
+        "type": "coincident",
+        "refs": [
+          "H2",
+          "pc"
+        ]
+      },
+      {
+        "id": "o3",
+        "type": "coincident",
+        "refs": [
+          "H3",
+          "pc"
+        ]
+      },
+      {
+        "id": "o4",
+        "type": "coincident",
+        "refs": [
+          "H4",
+          "pc"
+        ]
+      },
+      {
+        "id": "hz",
+        "type": "horizontal",
+        "refs": [
+          "s1"
+        ]
+      },
+      {
+        "id": "a12",
+        "type": "angle",
+        "refs": [
+          "s1",
+          "s2"
+        ],
+        "value": 90
+      },
+      {
+        "id": "a23",
+        "type": "angle",
+        "refs": [
+          "s2",
+          "s3"
+        ],
+        "value": 90
+      },
+      {
+        "id": "a34",
+        "type": "angle",
+        "refs": [
+          "s3",
+          "s4"
+        ],
+        "value": 90
+      },
+      {
+        "id": "q12",
+        "type": "equal",
+        "refs": [
+          "h1",
+          "h2"
+        ]
+      },
+      {
+        "id": "q23",
+        "type": "equal",
+        "refs": [
+          "h2",
+          "h3"
+        ]
+      },
+      {
+        "id": "q34",
+        "type": "equal",
+        "refs": [
+          "h3",
+          "h4"
+        ]
+      },
+      {
+        "id": "hr",
+        "type": "radius",
+        "refs": [
+          "h1"
+        ],
+        "value": 3
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "H1": [
+        20,
+        0
+      ],
+      "H2": [
+        0,
+        20
+      ],
+      "H3": [
+        -20,
+        0
+      ],
+      "H4": [
+        0,
+        -20
+      ]
+    },
+    "radii": {
+      "h2": 3,
+      "h4": 3
+    }
+  }
+}

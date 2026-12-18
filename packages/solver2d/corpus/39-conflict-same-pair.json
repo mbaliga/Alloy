@@ -1,0 +1,54 @@
+{
+  "name": "one pair of points given two distances",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": 10,
+        "y": 1
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 10
+      },
+      {
+        "id": "k2",
+        "type": "distance",
+        "refs": [
+          "b",
+          "a"
+        ],
+        "value": 12
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 1,
+    "conflicts": [
+      {
+        "constraint": "k2",
+        "against": [
+          "k1"
+        ],
+        "entities": [
+          "b",
+          "a"
+        ]
+      }
+    ]
+  }
+}
