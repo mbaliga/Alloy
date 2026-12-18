@@ -87,6 +87,32 @@ test('physics: no heat leaves everything at ambient; a bar with a source and one
   assert.ok(e1.maxCK > e1.maxSK + 5 && e1.maxSK > 298.15, 'part hotter than the outer surface, hotter than the room');
 });
 
+/** Two aluminium blocks A and B with a PCB board painted between them; A has a fixed temperature, B a contact to ambient, everything else adiabatic. */
+function boardStack({ a, b, board, fixed, mount, h_mm }) {
+  let P = applyOps(migrate(emptyProject()), [{ op: 'add_feature', feature: { type: 'box', body: 'A', size: a.size, anchor: 'bottom', pos: a.pos } }, { op: 'add_feature', feature: { type: 'box', body: 'B', size: b.size, anchor: 'bottom', pos: b.pos } }, { op: 'set_material', material: mat('al', 200) }, { op: 'set_body_material', body: 'A', material: 'al' }, { op: 'set_body_material', body: 'B', material: 'al' }, { op: 'set_ambient', ambient: { temperature_K: 293.15 } }, { op: 'set_condition', list: 'mounts', item: mount }]).project;
+  P.pcb = { ...P.pcb, components: [{ name: 'board', kind: 'box', role: 'board', box: board }] };
+  P.ext = { [EXT]: { settings: { backend: 'cpu', h_mm, convection: 'fixed', h_W_m2K: 0, radiation: false, board_k_inplane: 20, voxelizer: 'centre', fixed } } };
+  return P;
+}
+test('thin board (A2-fix): series conduction through a 1.6 mm board and along its plane match the analytic resistance network whatever the voxel size, with the board split into layers', () => {
+  const hc = 1e5;
+  for (const h of [1, 0.7, 0.45, 0.3]) {
+    // through the thickness: 10 x 10 mm blocks of 8.3 and 10.1 mm on either side of the board (z 8.3 to 9.9): 1.6 mm never divides h
+    const z = run(boardStack({ a: { size: [10, 10, 8.3], pos: [0, 0, 0] }, b: { size: [10, 10, 10.1], pos: [0, 0, 9.9] }, board: [-5, 5, -5, 5, 8.3, 9.9], fixed: [{ face: '-z', T_C: 100, body: 'A' }], mount: { id: 'm', kind: 'contact', body: 'B', face: '+z', conductance_W_m2K: hc }, h_mm: h }));
+    const Qz = 80 / ((0.0184 / 200 + 0.0016 / 0.29 + 1 / hc) / 1e-4);
+    assert.ok(Math.abs(z.q.contact / Qz - 1) < 1e-3, `through the board at ${h} mm: ${z.q.contact} W against ${Qz} W`);
+    assert.equal(z.model.boardLayers.length, 1, `the board is split at ${h} mm`); assert.ok(z.model.boardLayers[0].layers > z.model.boardLayers[0].voxels);
+    // the operator stays symmetric with the added layers, and every watt is accounted for
+    const { struct } = z.model, g = new Float64Array(6 * struct.n); core.faceConductancesExt(struct, z.model.k, z.model.hM, g, z.model.kAxis, z.model.ext, z.model.tie);
+    for (let i = 0; i < struct.n; i++) for (let f = 0; f < 6; f++) { const j = struct.nbr[6 * i + f]; if (j >= 0) assert.ok(Math.abs(g[6 * i + f] - g[6 * j + (f ^ 1)]) <= 1e-12 * g[6 * i + f]); }
+    assert.ok(z.balance < 1e-6);
+    // along the plane: a 20 x 10 x 1.6 mm board clamped at both edges in 5 mm aluminium blocks of the same section
+    const x = run(boardStack({ a: { size: [5, 10, 1.6], pos: [-12.5, 0, 0] }, b: { size: [5, 10, 1.6], pos: [12.5, 0, 0] }, board: [-10, 10, -5, 5, 0, 1.6], fixed: [{ face: '-x', T_C: 100, body: 'A' }], mount: { id: 'm', kind: 'contact', body: 'B', face: '+x', conductance_W_m2K: hc }, h_mm: h }));
+    const A = 10e-3 * 1.6e-3, Qx = 80 / (0.010 / (200 * A) + 0.020 / (20 * A) + 1 / (hc * A));
+    assert.ok(Math.abs(x.q.contact / Qx - 1) < 0.01, `along the board at ${h} mm: ${x.q.contact} W against ${Qx} W`);
+  }
+});
+
 test('energy: every watt is accounted for, steady and transient, with convection, radiation and a contact all present', () => {
   const P = enclosure({ watts: 2, ops: [{ op: 'set_condition', list: 'mounts', item: { id: 'rail', kind: 'contact', body: 'Case', face: '-z', conductance_W_m2K: 100 } }] });
   const s = run(P, { quality: 'draft' }); assert.ok(s.balance < 1e-6, `steady balance ${s.balance}`); assert.ok(s.q.conv > 0 && s.q.rad > 0 && s.q.contact > 0);
@@ -308,9 +334,10 @@ test('validity (RN-2): a run is validated only for the inputs of the Elmer refer
   // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
   assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
   assert.equal(V.case, 'thermal-3d/enclosure-vs-elmer-fine'); assert.equal(V.reference, c.referenceFile);
-  // today: the inputs match but the case file does not pass (enclosure-2 diverges), so the rule keeps it an estimate
-  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-vs-elmer-fine and enclosure-2-handheld-pc diverge); only a harness run where every case passes may change this');
-  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /enclosure-vs-elmer-fine \(A2 111\.5/); assert.match(now.why, /every case/);
+  // today: the inputs match but the case file does not pass (enclosure-vs-elmer-fine diverges), so the rule keeps it an estimate
+  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-vs-elmer-fine diverges); only a harness run where every case passes may change this');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.doesNotMatch(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /enclosure-vs-elmer-fine \(A2 106\.1/); assert.match(now.why, /every case/);
+  assert.ok(!cf.data.cases.find((x) => x.id === 'enclosure-2-handheld-pc').expectedDivergence, 'enclosure-2-handheld-pc passes since A2-fix: it no longer carries a documented divergence, so a regression fails the run');
   // the validated path, with a record whose suite passes: exactly these inputs are validated ...
   const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
   assert.equal(yes.validity, 'validated'); assert.match(yes.why, /enclosure-elmer\.json/);
