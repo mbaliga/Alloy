@@ -39,7 +39,7 @@ function clamshellNote(project, asm, o) {
   try {
     const { asset, op, ...opts } = o;
     const log = designEnclosure(project, asm, opts).log;
-    const clamps = log.find((l) => /^edge clamps:/.test(l)), screws = log.find((l) => /^screws:/.test(l)), gaps = log.filter((l) => /^clamshell: no screw/.test(l));
+    const clamps = log.find((l) => /^edge clamps:/.test(l)), screws = log.find((l) => /^screws:/.test(l)), gaps = log.filter((l) => /^clamshell: (?:no screw|the case is [\d.]+ mm wider)/.test(l));
     const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1), rest = [screws && cap(screws.replace(/^screws:\s*/, '')), ...gaps.map((g) => cap(g.replace(/^clamshell:\s*/, '')))].filter(Boolean).map((x) => x + '.').join(' ');
     if (clamps) return `This board has no mounting holes, so it gets edge clamps: ${clamps.replace(/^edge clamps:\s*the board has no (?:usable )?mounting holes, so /, '')}. ${rest}`.trim();
     return rest;
