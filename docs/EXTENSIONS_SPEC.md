@@ -296,6 +296,9 @@ Validation table of A3 (`npm run test:analysis`, 2026-11-27; the reference colum
 | cantilever-fine (on demand, `npm run test:analysis:slow`) | tip deflection at the free end | -0.01024 mm | -0.010273 mm | 0.323 % | 3.00 % | PASS |
 | cantilever-fine (on demand) | largest displacement | 0.01024 mm | 0.0103217 mm | 0.798 % | 3.00 % | PASS |
 
+
+**Update, A3-fix (2026-12-18, `docs/status/A3-fix.md`):** the defaults are now the **hybrid voxelizer** (the volume-preserving centre fill plus the voxels a wall thinner than a voxel touches) and the **stress recovered at the true surface** (a linear least-squares fit over the elements wholly inside the mesh within 2.5 voxels, evaluated at the nearest point of the mesh). The conservative voxelizer and the nodal recovery stay as settings; modal and shock still use them. Kirsch with the defaults: 310.58 MPa, 3.84 % low, **PASS** (the declared divergence moved to the new case `plate-hole-kirsch-conservative-voxelizer`, still 12.9 % low). The bracket against the CX-8 Elmer reference at fine: displacement +3.94 %, stiffness -3.79 %, peak von Mises 7.554 MPa against 9.110 (-17.1 %), all within the unchanged 5 / 5 / 25 %. Validity stays `estimate` (one validity per result; the bracket is still SKIPPED in the default run).
+
 ### A4 · Alloy Runner (extension, `compute.remote`) + server · medium
 
 For results an engineer will sign off on. The customer runs it on their own machine or server. Nothing goes anywhere else.
