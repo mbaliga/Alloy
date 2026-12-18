@@ -6,7 +6,7 @@
 //   enclosureScorecard(k, gen, pcb, enc, opts) -> { variant, checks: [{check, pass, detail}], metrics, pass }
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
-import { componentBox, coord, CLEARANCE_CLASS, insetStations } from '../../templates/pcb-enclosure/generate.js';
+import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../templates/pcb-enclosure/generate.js';
 import { inwardDistance } from '../../templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../checks.js';
 import { partExtra, portOverride } from '../part-overrides.js';
@@ -148,15 +148,21 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const comps = pcb.components || [];
   const hit = (ko) => overlapVol(k, ko, shell) + overlapVol(k, ko, cap);
 
+  // E5: with real part shapes (opts.shapes) each row measures the part's own solid ('shape'), else its outline prism ('outline') or its box ('box'), and says which
+  const SAID = { shape: "the part's shape", outline: 'its outline', box: 'its box' };
   for (const c of comps) {
-    const ko = keepouts[c.name], th = Date.now();
-    try { const v = hit(ko); R.timings.hit = (R.timings.hit || 0) + Date.now() - th; chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, `${r2(v)} mm³ of the keep-out overlaps material`); } catch (e) { chk(`no interference: ${c.name}`, false, unmeasured(e)); }
+    const ko = keepouts[c.name], th = Date.now(), rs = opts.shapes ? opts.shapes[c.name] || { how: 'box' } : null, meas = rs && rs.shape ? rs.shape : ko;
+    const said = rs ? ` (measured on ${SAID[rs.how] || rs.how}${rs.why ? `: ${rs.why}` : ''})` : '', tag = rs ? { measured: rs.how } : undefined;
+    try { const v = hit(meas); R.timings.hit = (R.timings.hit || 0) + Date.now() - th; chk(`no interference: ${c.name}`, v <= OVERLAP_TOL, rs ? `${r2(v)} mm³ overlaps material${said}` : `${r2(v)} mm³ of the keep-out overlaps material`, tag); } catch (e) { chk(`no interference: ${c.name}`, false, unmeasured(e), tag); }
     if (c.exposed || !c.wall) continue; // exposed contacts are flush with the outside by design; no wall rule
     const need = enc.clearance + partExtra(pcb, c) + (c.wall.extra ?? 1.0);
     const minY = c.wall.minY != null ? c.wall.minY : yB + 0.05;
     const [x0, x1, y0, y1, z0, z1] = boxOf(c);
-    let part = ko;
-    if (y0 < minY) { part = c.kind === 'cylinder' ? ko : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1); }
+    let part = meas;
+    if (y0 < minY) {
+      if (rs && (rs.shape || meas !== ko || rs.how === 'outline')) { try { const cut = meas.cut(k.box(x0 - 1, x1 + 1, y0 - 1, minY, z0 - 1, z1 + 1)); part = cut.solids.length ? cut : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1); } catch (e) { chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e), tag); continue; } } // the part above minY: a boolean with a half-space box
+      else part = c.kind === 'cylinder' ? ko : k.box(x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1);
+    }
     const ts = Date.now();
     // a Sticks-out part goes through its opening: measured without the opening's own aperture (throughWallPart), so the skin around the opening
     // must still keep `need` from the part everywhere else (CR-1 8a; a port closed on request has no aperture and is measured whole)
@@ -166,10 +172,10 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       const tp = thru ? throughWallPart(k, part, c.opening, outer, need) : part;
       if (tp !== part) how = `exact distance to the outer skin outside its ${c.opening} opening`;
       const tb = tp === part ? null : k.bounds(tp);
-      d = skinDistance(k, tp, outer, tb ? [tb.min[0], tb.max[0], tb.min[1], tb.max[1], tb.min[2], tb.max[2]] : tp === ko ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
-    } catch (e) { R.timings.skin = (R.timings.skin || 0) + Date.now() - ts; chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e)); continue; }
+      d = skinDistance(k, tp, outer, tb ? [tb.min[0], tb.max[0], tb.min[1], tb.max[1], tb.min[2], tb.max[2]] : tp === ko || tp === meas ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
+    } catch (e) { R.timings.skin = (R.timings.skin || 0) + Date.now() - ts; chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e), tag); continue; }
     R.timings.skin = (R.timings.skin || 0) + Date.now() - ts;
-    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how})`);
+    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})`, tag);
   }
 
   lap('parts');
@@ -237,7 +243,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     let tot = 0, unmR = null;
     try { for (const c of rear) {
       const b = boxOf(c); const xe = ref.xRear - 0.05;
-      const sweep = c.kind === 'cylinder' ? k.cyl(c.cyl.axis || 'x', c.cyl.r, b[0], xe, c.cyl.c[0], c.cyl.c[1]) : k.box(b[0], xe, b[2], b[3], b[4], b[5]);
+      const sweep = c.kind === 'cylinder' ? k.cyl(c.cyl.axis || 'x', c.cyl.r, b[0], xe, c.cyl.c[0], c.cyl.c[1]) : outlinePrism(k, c, 0, b[0], xe) || k.box(b[0], xe, b[2], b[3], b[4], b[5]); // E5: a part with an outline slides out along its outline
       tot += overlapVol(k, sweep, shell);
     } } catch (e) { unmR = unmeasured(e); }
     chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, !unmR && tot <= OVERLAP_TOL, unmR || `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
@@ -254,11 +260,11 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     try {
       if (!(pcb.keep || []).length && gen.stations && gen.stations.length > 1) {
         vst = insetStations(gen.stations, enc.wall, ref);
-        for (const c of comps) { const cc = enc.clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1) + partExtra(pcb, c), b = boxOf(c); cavities.push([b[0] - cc, c.insert === 'rear' ? Infinity : b[1] + cc, b[2] - cc, b[3] + cc, b[4] - cc, b[5] + cc]); }
-        if (!comps.some((c) => c.cradle) && !(pcb.supports || []).length) cavities.length = 0;
+        for (const c of comps) { if (c.outline && c.kind !== 'cylinder') continue; /* E5: an outline cavity is not its box: a part there gets the exact boolean */ const cc = enc.clearance * (CLEARANCE_CLASS[c.clearance || 'normal'] ?? 1) + partExtra(pcb, c), b = boxOf(c); cavities.push([b[0] - cc, c.insert === 'rear' ? Infinity : b[1] + cc, b[2] - cc, b[3] + cc, b[4] - cc, b[5] + cc]); }
       }
     } catch (_) { vst = null; }
-    const inCavity = (b) => !cavities.length || cavities.some((q) => b[0] >= q[0] - 1e-6 && b[1] <= q[1] + 1e-6 && b[2] >= q[2] - 1e-6 && b[3] <= q[3] + 1e-6 && b[4] >= q[4] - 1e-6 && b[5] <= q[5] + 1e-6);
+    const anyCradle = comps.some((c) => c.cradle) || (pcb.supports || []).length > 0;
+    const inCavity = (b) => !anyCradle || cavities.some((q) => b[0] >= q[0] - 1e-6 && b[1] <= q[1] + 1e-6 && b[2] >= q[2] - 1e-6 && b[3] <= q[3] + 1e-6 && b[4] >= q[4] - 1e-6 && b[5] <= q[5] + 1e-6);
     const noCradle = !comps.some((c) => c.cradle) && !(pcb.supports || []).length;
     for (const kp of opts.kept) {
       if (Date.now() - t0 > budget) break;
@@ -329,7 +335,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
 
 /** Adapt a scorecard to the design loop's runChecks() result shape. */
 export function scorecardToChecks(sc, features = {}) {
-  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: 'hard', pass: c.pass, detail: c.detail }));
+  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: 'hard', pass: c.pass, detail: c.detail, ...(c.measured ? { measured: c.measured } : {}) })); // E5: shape, outline or box
   const failed = checks.filter((c) => !c.pass).map((c) => c.id);
   return { passed: failed.length === 0, checks, failed, metrics: { ...sc.metrics, kernel: 'occt' } };
 }
