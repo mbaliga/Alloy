@@ -16,6 +16,7 @@ import { packDir } from './tools/pack-ext.mjs';
 import { seedOps, withDefaults, assumedOf, assumedFor, boardPart, holdingBody } from './src/analysis/defaults.js';
 import { verdictFor } from './src/analysis/verdict.js';
 import { fillNotRun } from './src/analysis/scorecard.js';
+import { machineSpeed, speedAfterRun, scaledLimit, describeLimit } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
 
 const X = { heat: 'xyz.mdhv.thermal-estimate', heat3d: 'xyz.mdhv.thermal-3d', air: 'xyz.mdhv.airflow', str: 'xyz.mdhv.structural', fat: 'xyz.mdhv.fatigue' };
 const DIR = { [X.heat]: 'thermal-estimate', [X.heat3d]: 'thermal-3d', [X.air]: 'airflow', [X.str]: 'structural', [X.fat]: 'fatigue' };
@@ -68,8 +69,9 @@ test('the five analyses on the fresh template, nothing set: each gives a number,
   assert.ok(!heat.warnings.some((w) => /imported file/.test(w)), 'no imported file is claimed on a template: ' + heat.warnings.slice(0, 3).join(' | '));
   assert.ok(heat.warnings.some((w) => /^The board power is ASSUMED, not known \(the template's board power is assumed\)/.test(w)), heat.warnings.slice(0, 3).join(' | '));
   assert.equal(box.P.analysis.conditions.heat[0].basis, 'template');
+  machineSpeed(); // TF-1: the file's speed check, here, before the timed run (a second reading follows the run; the slower counts)
   const t0 = Date.now(), air = await run('air'); const secs = (Date.now() - t0) / 1000;
-  assert.ok(!air.invalid, air.invalid); assert.ok(secs <= 45, `natural convection took ${secs.toFixed(1)} s on the template`); assert.ok(val(air, 'max_air_temperature_rise') > 0, 'a real temperature rise');
+  assert.ok(!air.invalid, air.invalid); { const sp = speedAfterRun(), lim = scaledLimit(45, sp); console.log(describeLimit(`natural convection on the template, took ${secs.toFixed(1)} s`, 45, sp)); assert.ok(secs <= lim, `natural convection took ${secs.toFixed(1)} s on the template, limit ${lim.toFixed(1)} s (45 s x max(1, speed factor ${sp.factor.toFixed(2)}))`); } assert.ok(val(air, 'max_air_temperature_rise') > 0, 'a real temperature rise');
   assert.ok(air.warnings.some((w) => /^ASSUMED: natural convection/.test(w)) && air.warnings.some((w) => /^ASSUMED: 1 W of heat/.test(w)));
   assert.ok(air.warnings.some((w) => /^Resolution: (fast|COARSE)/.test(w)), 'the grid note says what was chosen: ' + air.warnings.slice(0, 6).join(' | '));
   const str = await run('str'); assert.ok(!str.invalid, str.invalid);
