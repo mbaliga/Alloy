@@ -2245,8 +2245,7 @@
    "info": [
     "max_outer_surface_temp",
     "internal_air_temp"
-   ],
-   "expectedDivergence": "Documented expected divergence, tolerance NOT loosened: A2 gives a rise 20.8 % above A1 (A2 129.2 C vs A1 112.1 C at the time of writing). The cause is not isolated: A1 is a resistance network without board spreading and with its own cavity model, A2 treats the enclosed air as an effective conductor (called coarse in its warnings), and neither is a measurement. The case stays red as a check and does not count as a pass; the Elmer reference of step A4 is the arbiter."
+   ]
   },
   {
    "id": "enclosure-3-aluminium-rail",
@@ -2481,7 +2480,7 @@
      }
     }
    ],
-   "expectedDivergence": "A2 at fine reads 111.5 C against the Elmer reference 98.8 C (12.8 % high; tolerance 5 %, unchanged). A2 converges from above as its voxels shrink (118.5 C at 1 mm, 111.5 C at 0.62 mm) and an independent finite-volume solve of the same problem reads 116.4, 109.4, 108.1 and 107.1 C at 1, 0.5, 0.33 and 0.25 mm, while Elmer converges from below (93.3 C at 2 mm, 98.8 C at 0.75 mm): the fine voxel grid is too coarse for this enclosure (2 mm wall, 1.6 mm board, 2 to 4 mm air gaps). Not a pass; A2 stays estimate (docs/status/CX-9.md)."
+   "expectedDivergence": "A2 at fine reads 106.1 C against the Elmer reference 98.8 C (7.3 % high; tolerance 5 %, unchanged). The reference itself is under-resolved: the board conducts 69 times better in its plane than through it, and linear tetrahedra on the runner's uniform mesh converge slowly from below (93.3 C at 2 mm, 98.8 C at 0.75 mm, 99.5 C at 0.5 mm in an independent P1 solve on the same gmsh mesh, which matches Elmer at 2 and 0.75 mm; 100.9 C with the boards refined to 0.3 mm), while graded structured solves bracket the converged value near 105 C (finite volume 107.2, 106.2, 105.7 C from above; trilinear finite elements 104.6 and 104.9 C from below at 2 and 1 mm). A2 is within about 1 % of that value; the case stays a divergence until the reference is regenerated with the boards refined, which the runner's single global mesh size cannot do within its 4,000,000-tetrahedron cap. Not a pass; A2 stays estimate (docs/status/A2-fix.md)."
   }
  ]
 }
