@@ -19,6 +19,20 @@ function b64(s, what, maxBytes) {
   return new Uint8Array(Buffer.from(s, 'base64'));
 }
 
+// Optional thermal material data (protocol 1, CX-9): `k_xyz` [kx, ky, kz] W/(m K), a diagonal anisotropic conductivity along the axes
+// (a PCB: low through its thickness, high in its plane); `k_table` [[T_K, k], ...], a conductivity that varies with temperature (still
+// air), at least 2 rows with T strictly increasing, interpolated linearly by Elmer. Either replaces `k` in the solve.
+function thermalExtras(m, mat, w) {
+  if (m.k_xyz !== undefined && m.k_xyz !== null) { if (!(Array.isArray(m.k_xyz) && m.k_xyz.length === 3 && m.k_xyz.every((v) => isNum(v, 1e-3, 1e4)))) bad(`${w}.k_xyz must be [kx, ky, kz], each 0.001 to 10000 W/(m K)`); mat.k_xyz = m.k_xyz.slice(); }
+  if (m.k_table !== undefined && m.k_table !== null) {
+    const t = m.k_table;
+    if (!(Array.isArray(t) && t.length >= 2 && t.length <= 200 && t.every((r) => Array.isArray(r) && r.length === 2 && isNum(r[0], 1, 5000) && isNum(r[1], 1e-4, 1e4)) && t.every((r, i) => i === 0 || r[0] > t[i - 1][0]))) bad(`${w}.k_table must be 2 to 200 rows [T_K, k] with T increasing (1 to 5000 K) and k 0.0001 to 10000 W/(m K)`);
+    mat.k_table = t.map((r) => r.slice());
+  }
+  if (mat.k_xyz && mat.k_table) bad(`${w}: give k_xyz or k_table, not both`);
+  if (!(mat.k > 0) && (mat.k_xyz || mat.k_table)) mat.k = mat.k_xyz ? Math.max(...mat.k_xyz) : mat.k_table[0][1];
+}
+
 export function validateJob(req, config) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) bad('the body must be a JSON object');
   if (req.protocol !== PROTOCOL) bad(`protocol must be ${PROTOCOL}`);
@@ -50,6 +64,7 @@ export function validateJob(req, config) {
       if (m[k] === undefined || m[k] === null) continue;
       if (!isNum(m[k], lo, hi)) bad(`${w}.material.${k} must be a number from ${lo} to ${hi}`); mat[k] = m[k];
     }
+    thermalExtras(m, mat, `${w}.material`);
     if (req.kind === 'structural' && !(mat.E_Pa > 0 && mat.nu !== undefined)) bad(`${w}.material needs E_Pa and nu for a structural job`);
     if (req.kind === 'thermal' && !(mat.k > 0)) bad(`${w}.material needs k (W/m K) for a thermal job`);
     return { name: b.name, format: b.format, bytes, stats, material: mat };
@@ -79,7 +94,37 @@ export function validateJob(req, config) {
     else { if (!FACES.includes(l.direction)) bad(`${w}.direction must be one of ${FACES.join(', ')}`); if (!isNum(l.accel_ms2, 0, 9.80665e5)) bad(`${w}.accel_ms2 must be 0 to 980665`); }
     cond.loads.push({ id: l.id, kind: l.kind, body: l.body, face: l.face, box: l.box || null, vector_N: l.vector_N, pressure_Pa: l.pressure_Pa, direction: l.direction, accel_ms2: l.accel_ms2 });
   });
-  (c.heat || []).forEach((x, i) => { const w = `conditions.heat[${i}]`; uniq(x.id, w); if (typeof x.body !== 'string') bad(`${w}.body is required`); if (!isNum(x.power_W, 0, 1e5)) bad(`${w}.power_W must be 0 to 100000`); cond.heat.push({ id: x.id, body: x.body, power_W: x.power_W }); });
+  (c.heat || []).forEach((x, i) => { const w = `conditions.heat[${i}]`; uniq(x.id, w); if ((typeof x.body === 'string') === (typeof x.pcb === 'string')) bad(`${w} needs exactly one of body or pcb (the name of a PCB part)`); if (!isNum(x.power_W, 0, 1e5)) bad(`${w}.power_W must be 0 to 100000`); cond.heat.push(typeof x.pcb === 'string' ? { id: x.id, pcb: x.pcb, power_W: x.power_W } : { id: x.id, body: x.body, power_W: x.power_W }); });
+  // PCB parts and the enclosed air (thermal only, CX-9). A part is a box with its own material; the air enclosed by the bodies is a
+  // conducting region when `enclosed_air` is given. Either makes the runner mesh everything together (lib/assembly.mjs).
+  let pcb = [];
+  if (req.pcb !== undefined && req.pcb !== null) {
+    if (req.kind !== 'thermal') bad('pcb parts are accepted in a thermal job only');
+    if (!Array.isArray(req.pcb) || req.pcb.length > 200) bad('pcb must be an array of at most 200 parts');
+    const pn = new Set();
+    pcb = req.pcb.map((p, i) => {
+      const w = `pcb[${i}]`;
+      if (!p || typeof p !== 'object' || typeof p.name !== 'string' || !NAME.test(p.name)) bad(`${w}.name must be 1 to 60 characters of letters, digits, space and _.()-`);
+      if (pn.has(p.name) || names.has(p.name)) bad(`${w}.name "${p.name}" is used twice (parts and bodies share one namespace)`); pn.add(p.name);
+      if (!['board', 'component'].includes(p.role)) bad(`${w}.role must be board or component`);
+      if (!(Array.isArray(p.box) && p.box.length === 6 && p.box.every((v) => isNum(v)) && [0, 1, 2].every((k) => p.box[2 * k + 1] - p.box[2 * k] > 1e-3))) bad(`${w}.box must be [x0,x1,y0,y1,z0,z1] in mm with x1 > x0, y1 > y0, z1 > z0`);
+      const m = p.material || {}, mat = {};
+      for (const [k, lo, hi] of [['k', 1e-3, 1e4], ['rho', 1e-3, 3e4], ['cp', 1, 1e5]]) { if (m[k] === undefined || m[k] === null) continue; if (!isNum(m[k], lo, hi)) bad(`${w}.material.${k} must be a number from ${lo} to ${hi}`); mat[k] = m[k]; }
+      thermalExtras(m, mat, `${w}.material`);
+      if (!(mat.k > 0)) bad(`${w}.material needs k (or k_xyz) in W/(m K)`);
+      return { name: p.name, role: p.role, box: p.box.slice(), material: mat };
+    });
+    for (const x of cond.heat) if (x.pcb !== undefined && !pn.has(x.pcb)) bad(`conditions.heat "${x.id}" names the PCB part "${x.pcb}", which is not in pcb`);
+  }
+  if (cond.heat.some((x) => x.pcb !== undefined) && !pcb.length) bad('a heat source on a PCB part needs the part in pcb');
+  if (c.enclosed_air !== undefined && c.enclosed_air !== null) {
+    if (req.kind !== 'thermal') bad('conditions.enclosed_air is accepted in a thermal job only');
+    const a = c.enclosed_air, m = (a && a.material) || {}, mat = {};
+    for (const [k, lo, hi] of [['k', 1e-3, 1e4], ['rho', 1e-3, 3e4], ['cp', 1, 1e5]]) { if (m[k] === undefined || m[k] === null) continue; if (!isNum(m[k], lo, hi)) bad(`conditions.enclosed_air.material.${k} must be a number from ${lo} to ${hi}`); mat[k] = m[k]; }
+    thermalExtras(m, mat, 'conditions.enclosed_air.material');
+    if (!(mat.k > 0)) bad('conditions.enclosed_air.material needs k or k_table');
+    cond.enclosed_air = { material: { rho: 1.16, cp: 1007, ...mat } };
+  }
   const o = req.options || {};
   if (typeof o !== 'object' || Array.isArray(o)) bad('options must be an object');
   const options = { mesh_size_mm: o.mesh_size_mm === undefined ? 0 : o.mesh_size_mm, mesh_study: o.mesh_study === true, keep: o.keep === true };
@@ -87,5 +132,5 @@ export function validateJob(req, config) {
   if (adapter === 'fake' || adapter === 'auto') { if (o.fake_delay_ms !== undefined) options.fake_delay_ms = isNum(o.fake_delay_ms, 0, 5000) ? o.fake_delay_ms : bad('options.fake_delay_ms must be 0 to 5000'); if (o.fake_mesh_dependence !== undefined) options.fake_mesh_dependence = isNum(o.fake_mesh_dependence, 0, 10) ? o.fake_mesh_dependence : bad('options.fake_mesh_dependence must be 0 to 10'); }
   if (req.kind === 'structural') warnings.push('The FDM inter-layer knock-down is not applied by the runner (isotropic material); the safety factor is against yield.');
   if (req.kind === 'flow') warnings.push('Flow jobs use the bodies as closed walls in a box of air; materials and structural or thermal conditions are ignored.');
-  return { protocol: PROTOCOL, kind: req.kind, adapter, label, bodies, conditions: cond, options, warnings, flow };
+  return { protocol: PROTOCOL, kind: req.kind, adapter, label, bodies, conditions: cond, options, warnings, flow, pcb };
 }

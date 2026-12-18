@@ -22,7 +22,7 @@ import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS } from './tools/bundle-ext.mjs';
-import { runValidation, lintCaseFile, renderTable } from './analysis-validation/harness.mjs';
+import { runValidation, lintCaseFile, renderTable, projectFor, loadCaseFiles } from './analysis-validation/harness.mjs';
 
 let wasm; const HOSTS = [];
 before(async () => { wasm = await Module(); wasm.setup(); });
@@ -85,6 +85,32 @@ test('physics: no heat leaves everything at ambient; a bar with a source and one
   const e1 = run(enclosure({ watts: 1 })), e2 = run(enclosure({ watts: 2 }));
   assert.ok(e2.maxCK - 298.15 > e1.maxCK - 298.15 && e2.maxCK - 298.15 < 2 * (e1.maxCK - 298.15) + 1, 'natural convection and radiation grow with the temperature, so the rise is less than proportional');
   assert.ok(e1.maxCK > e1.maxSK + 5 && e1.maxSK > 298.15, 'part hotter than the outer surface, hotter than the room');
+});
+
+/** Two aluminium blocks A and B with a PCB board painted between them; A has a fixed temperature, B a contact to ambient, everything else adiabatic. */
+function boardStack({ a, b, board, fixed, mount, h_mm }) {
+  let P = applyOps(migrate(emptyProject()), [{ op: 'add_feature', feature: { type: 'box', body: 'A', size: a.size, anchor: 'bottom', pos: a.pos } }, { op: 'add_feature', feature: { type: 'box', body: 'B', size: b.size, anchor: 'bottom', pos: b.pos } }, { op: 'set_material', material: mat('al', 200) }, { op: 'set_body_material', body: 'A', material: 'al' }, { op: 'set_body_material', body: 'B', material: 'al' }, { op: 'set_ambient', ambient: { temperature_K: 293.15 } }, { op: 'set_condition', list: 'mounts', item: mount }]).project;
+  P.pcb = { ...P.pcb, components: [{ name: 'board', kind: 'box', role: 'board', box: board }] };
+  P.ext = { [EXT]: { settings: { backend: 'cpu', h_mm, convection: 'fixed', h_W_m2K: 0, radiation: false, board_k_inplane: 20, voxelizer: 'centre', fixed } } };
+  return P;
+}
+test('thin board (A2-fix): series conduction through a 1.6 mm board and along its plane match the analytic resistance network whatever the voxel size, with the board split into layers', () => {
+  const hc = 1e5;
+  for (const h of [1, 0.7, 0.45, 0.3]) {
+    // through the thickness: 10 x 10 mm blocks of 8.3 and 10.1 mm on either side of the board (z 8.3 to 9.9): 1.6 mm never divides h
+    const z = run(boardStack({ a: { size: [10, 10, 8.3], pos: [0, 0, 0] }, b: { size: [10, 10, 10.1], pos: [0, 0, 9.9] }, board: [-5, 5, -5, 5, 8.3, 9.9], fixed: [{ face: '-z', T_C: 100, body: 'A' }], mount: { id: 'm', kind: 'contact', body: 'B', face: '+z', conductance_W_m2K: hc }, h_mm: h }));
+    const Qz = 80 / ((0.0184 / 200 + 0.0016 / 0.29 + 1 / hc) / 1e-4);
+    assert.ok(Math.abs(z.q.contact / Qz - 1) < 1e-3, `through the board at ${h} mm: ${z.q.contact} W against ${Qz} W`);
+    assert.equal(z.model.boardLayers.length, 1, `the board is split at ${h} mm`); assert.ok(z.model.boardLayers[0].layers > z.model.boardLayers[0].voxels);
+    // the operator stays symmetric with the added layers, and every watt is accounted for
+    const { struct } = z.model, g = new Float64Array(6 * struct.n); core.faceConductancesExt(struct, z.model.k, z.model.hM, g, z.model.kAxis, z.model.ext, z.model.tie);
+    for (let i = 0; i < struct.n; i++) for (let f = 0; f < 6; f++) { const j = struct.nbr[6 * i + f]; if (j >= 0) assert.ok(Math.abs(g[6 * i + f] - g[6 * j + (f ^ 1)]) <= 1e-12 * g[6 * i + f]); }
+    assert.ok(z.balance < 1e-6);
+    // along the plane: a 20 x 10 x 1.6 mm board clamped at both edges in 5 mm aluminium blocks of the same section
+    const x = run(boardStack({ a: { size: [5, 10, 1.6], pos: [-12.5, 0, 0] }, b: { size: [5, 10, 1.6], pos: [12.5, 0, 0] }, board: [-10, 10, -5, 5, 0, 1.6], fixed: [{ face: '-x', T_C: 100, body: 'A' }], mount: { id: 'm', kind: 'contact', body: 'B', face: '+x', conductance_W_m2K: hc }, h_mm: h }));
+    const A = 10e-3 * 1.6e-3, Qx = 80 / (0.010 / (200 * A) + 0.020 / (20 * A) + 1 / (hc * A));
+    assert.ok(Math.abs(x.q.contact / Qx - 1) < 0.01, `along the board at ${h} mm: ${x.q.contact} W against ${Qx} W`);
+  }
 });
 
 test('energy: every watt is accounted for, steady and transient, with convection, radiation and a contact all present', () => {
@@ -165,7 +191,7 @@ test('package: runs in a Worker with progress, returns an estimate with the grid
   const s = await rig(enclosure({ watts: 1 }));
   try {
     const seen = []; const r = await s.runner.run(s.box.P, s.box.build, EXT, 'thermal-3d', { onProgress: (v) => seen.push(v) });
-    assert.equal(r.validity, 'estimate', 'the Elmer reference case does not exist yet, so never validated');
+    assert.equal(r.validity, 'estimate', 'these inputs are not those of the Elmer reference case, so never validated');
     assert.ok(seen.length >= 3 && seen.every((v, i) => i === 0 || v >= seen[i - 1]) && seen[seen.length - 1] > 0.5, `progress ${seen}`);
     const m = Object.fromEntries(r.summary.map((x) => [x.metric, x]));
     for (const k of ['max_temp', 'max_component_temp', 'max_outer_surface_temp', 'total_heat', 'heat_out_convection', 'heat_out_radiation', 'energy_balance_error', 'voxel_size', 'active_voxels', 'voxel_budget', 'solver_iterations', 'solve_seconds']) assert.ok(m[k], k);
@@ -237,15 +263,32 @@ test('harness: a reference case without its data file is SKIPPED, is not a pass,
   assert.equal(viaDir.rows[0].pass, true); assert.equal(viaDir.rows[0].skipped, undefined);
   const notInDir = await runValidation({ caseFiles: mk([slabCase({ referenceFile: 'analysis-validation/reference/nope.json' })]), wasm, referenceDir: dir });
   assert.equal(notInDir.rows[0].skipped, true); assert.ok(notInDir.rows[0].note.includes(path.join(dir, 'nope.json')), 'the skip names the folder it looked in');
+  // RN-2: a reference that names the inputs it answers is refused when the case builds other inputs (stale), even in a case whose
+  // documented divergence would otherwise turn a missed number into DIVERGES; a matching hash is compared as usual
+  const { referenceRequest, inputsHash } = await import('./analysis-validation/reference-inputs.mjs');
+  const P0 = projectFor(slabCase()), B0 = build(P0, wasm), hash = inputsHash(referenceRequest('thermal', P0, B0).req); B0.dispose();
+  const fresh = await runValidation({ caseFiles: mk([slabCase({ referenceFile: file('fresh.json', { source: { tool: 'test', inputs_hash: hash, request_kind: 'thermal' }, values: { max_temp_C: truth } }) })]), wasm });
+  assert.equal(fresh.rows[0].pass, true, JSON.stringify(fresh.rows));
+  const why = 'a documented divergence with a long enough reason';
+  const stale = await runValidation({ caseFiles: mk([slabCase({ expectedDivergence: why, referenceFile: file('stale.json', { source: { tool: 'test', inputs_hash: 'f'.repeat(64), request_kind: 'thermal' }, values: { max_temp_C: truth } }) })]), wasm });
+  assert.equal(stale.pass, false, 'a stale reference fails the run'); assert.equal(stale.rows[0].metric, '(run)'); assert.match(stale.rows[0].note, /stale reference/); assert.ok(!stale.rows[0].diverges, 'and is never reported as a divergence');
+  const div = await runValidation({ caseFiles: mk([slabCase({ expectedDivergence: why, referenceFile: file('div.json', { source: { tool: 'test', inputs_hash: hash, request_kind: 'thermal' }, values: { max_temp_C: truth + 10 } }) })]), wasm });
+  assert.equal(div.rows[0].diverges, true); assert.equal(div.pass, true, 'a documented divergence of a number does not fail the run'); assert.deepEqual(div.summary.map((x) => [x.cases, x.passed]), [[1, 0]], 'and is not a pass');
   fs.rmSync(dir, { recursive: true });
 });
 
-test('harness: the committed case file is well formed, every case has a reference and a tolerance, and the Elmer case is pending, not passing', () => {
+test('harness: the committed case file is well formed, every case has a reference and a tolerance, and the Elmer case carries its provenance when it exists', () => {
   const data = JSON.parse(fs.readFileSync('analysis-validation/cases/thermal-3d.json', 'utf8'));
   assert.deepEqual(lintCaseFile(data), []);
   const ids = data.cases.map((c) => c.id);
   for (const id of ['slab-1d-convection', 'slab-generation-convection', 'cylinder-generation', 'fin-efficiency', 'transient-lumped', 'transient-slab', 'energy-balance-steady', 'energy-balance-transient', 'enclosure-1-small-abs', 'enclosure-2-handheld-pc', 'enclosure-3-aluminium-rail', 'enclosure-vs-elmer-fine']) assert.ok(ids.includes(id), id);
-  const el = data.cases.find((c) => c.id === 'enclosure-vs-elmer-fine'); assert.equal(el.kind, 'reference'); assert.ok(!fs.existsSync(el.referenceFile), 'the reference file is produced by the Alloy Runner (A4) and does not exist yet');
+  const el = data.cases.find((c) => c.id === 'enclosure-vs-elmer-fine'); assert.equal(el.kind, 'reference'); assert.deepEqual(el.expect.map((e) => [e.metric, e.refKey, e.tol]), [['max_temp', 'max_temp_C', { rel: 0.05 }]], 'the spec tolerance: 5 % on the max temperature');
+  if (fs.existsSync(el.referenceFile)) { // produced by the Alloy Runner (A4) with Elmer in CI: it must say what it answers and how it was made
+    const ref = JSON.parse(fs.readFileSync(el.referenceFile, 'utf8'));
+    assert.match(ref.source.inputs_hash, /^[0-9a-f]{64}$/); assert.ok(ref.source.elmer_pin && ref.source.commit && ref.source.produced, 'Elmer pin, commit and date');
+    assert.ok(ref.source.mesh_size_mm > 0 && ref.source.study.sizes_mm.length >= 2 && Object.values(ref.source.study.changes).every((c) => c <= ref.source.study.tolerance.default), 'a converged mesh study');
+    assert.ok(Number.isFinite(ref.values.max_temp_C));
+  }
   for (const id of ['enclosure-1-small-abs', 'enclosure-2-handheld-pc', 'enclosure-3-aluminium-rail']) { const c = data.cases.find((x) => x.id === id); assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); assert.equal(c.b.analysis, `${A1}/thermal-estimate`); }
 });
 
@@ -280,7 +323,34 @@ test('harness: a compare case with a documented expected divergence is reported 
   const data = JSON.parse(fs.readFileSync('analysis-validation/cases/thermal-3d.json', 'utf8'));
   assert.deepEqual(lintCaseFile(data), []);
   const bad = JSON.parse(JSON.stringify(data)); bad.cases.find((c) => c.id === 'enclosure-2-handheld-pc').expectedDivergence = 'x'; assert.ok(lintCaseFile(bad).length, 'a one-word reason is refused');
-  for (const c of data.cases.filter((x) => x.expectedDivergence)) { assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); }
+  for (const c of data.cases.filter((x) => x.expectedDivergence)) { if (c.kind === 'reference') { assert.equal(c.id, 'enclosure-vs-elmer-fine'); assert.deepEqual(c.expect.map((e) => e.tol), [{ rel: 0.05 }]); continue; } assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); }
   const rows = [{ case: 'x', metric: 'm', pass: false, diverges: true, note: 'n', computed: 1, expected: 1, error: 1, tolerance: '1 %' }, { case: 'y', metric: 'm', pass: true, computed: 1, expected: 1, error: 0, tolerance: '1 %' }];
   const t = renderTable({ rows, summary: [] }); assert.match(t, /DIVERGES \(documented expected divergence, NOT a pass\)/); assert.match(t, /1 of 2 checks pass, 1 DIVERGE/);
+});
+
+test('validity (RN-2): a run is validated only for the inputs of the Elmer reference case AND only while every thermal-3d case passes; today it stays an estimate', () => {
+  const cf = loadCaseFiles('thermal-3d.json').find((f) => f.name === 'thermal-3d.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-vs-elmer-fine');
+  const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
+  // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
+  assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
+  assert.equal(V.case, 'thermal-3d/enclosure-vs-elmer-fine'); assert.equal(V.reference, c.referenceFile);
+  // today: the inputs match but the case file does not pass (enclosure-vs-elmer-fine diverges), so the rule keeps it an estimate
+  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-vs-elmer-fine diverges); only a harness run where every case passes may change this');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.doesNotMatch(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /enclosure-vs-elmer-fine \(A2 106\.1/); assert.match(now.why, /every case/);
+  assert.ok(!cf.data.cases.find((x) => x.id === 'enclosure-2-handheld-pc').expectedDivergence, 'enclosure-2-handheld-pc passes since A2-fix: it no longer carries a documented divergence, so a regression fails the run');
+  // the validated path, with a record whose suite passes: exactly these inputs are validated ...
+  const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
+  assert.equal(yes.validity, 'validated'); assert.match(yes.why, /enclosure-elmer\.json/);
+  // ... and any change of input is not: power, a setting, the resolution, the geometry, the board model
+  const P2 = projectFor(c); P2.analysis.conditions.heat[0].power_W = 2;
+  const cases = [
+    ['power', inputOf(P2), settings],
+    ['convection setting', I, { ...settings, convection: 'correlation' }],
+    ['resolution', I, { ...settings, quality: 'normal' }],
+    ['board in-plane k', I, { ...settings, board_k_inplane: 30 }],
+    ['geometry', { ...I, bodies: I.bodies.map((b) => ({ ...b, positions: b.positions.map((x, i) => (i === 0 ? x + 0.01 : x)) })) }, settings],
+  ];
+  for (const [what, input, s] of cases) { const g = core.validityFor(input, s, ok); assert.equal(g.validity, 'estimate', what); assert.match(g.why, /inputs differ/, what); }
+  // without a record nothing is validated
+  assert.equal(core.validityFor(I, settings, null).validity, 'estimate');
 });

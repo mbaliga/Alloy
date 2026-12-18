@@ -41,7 +41,7 @@ export const fake = {
         for (const b of C.bodies) {
           let hA = 0; for (const bc of C.bcs) if (C.groups[b.index].some((g) => g.bc === bc.id)) hA += bc.h * bc.area_mm2 * 1e-6;
           const rise = hA > 0 ? (b.power_W || 0) / hA * drift : 0;
-          for (let q = b.nodeRange[0]; q < b.nodeRange[1]; q++) T[q] = amb + rise;
+          if (b.nodeRange) for (let q = b.nodeRange[0]; q < b.nodeRange[1]; q++) T[q] = amb + rise; else for (const q of b.tets) T[q] = Math.max(T[q] || -Infinity, amb + rise); // an assembly shares nodes
         }
         post = postThermal(C, T);
       }

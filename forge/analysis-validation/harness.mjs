@@ -19,6 +19,7 @@ import { createAnalysisRunner } from '../src/analysis/runner.js';
 import { prepareInput } from '../src/analysis/setup.js';
 import { createResultCache, memoryStore as memResults } from '../src/analysis/cache.js';
 import { packDir } from '../tools/pack-ext.mjs';
+import { referenceRequest, inputsHash } from './reference-inputs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -146,7 +147,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
           if (casePass) stats.passed++;
           continue;
         }
-        let expect = c.expect;
+        let expect = c.expect, refInputs = null;
         if (c.kind === 'reference') {
           const refPath = referenceDir ? path.resolve(referenceDir, path.basename(c.referenceFile)) : path.resolve(ROOT, c.referenceFile);
           if (!fs.existsSync(refPath)) {
@@ -158,11 +159,14 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
           expect = c.expect.map((e) => ({ ...e, value: ref.values[e.refKey] }));
           if (expect.some((e) => !Number.isFinite(e.value))) { fail('(reference)', `${c.referenceFile} has no number for ${expect.filter((e) => !Number.isFinite(e.value)).map((e) => e.refKey).join(', ')}`); continue; }
           if (ref.setup) c = { ...c, setup: { ...c.setup, ...ref.setup } };
+          if (ref.source.inputs_hash) refInputs = { hash: ref.source.inputs_hash, kind: ref.source.request_kind || 'thermal' };
         }
         try {
           const P = projectFor(c);
           P.extensions = [{ id: ext, name: registry.get(ext).manifest.name, version: registry.get(ext).manifest.version, enabled: true }];
           const built = build(P, wasm); current = { P, build: built };
+          // a reference that names its inputs (RN-2) must have been made for exactly this case's inputs: otherwise it is stale
+          if (refInputs) { let got; try { got = inputsHash(referenceRequest(refInputs.kind, P, built).req); } catch (e) { got = `(could not be computed: ${e.message})`; } if (got !== refInputs.hash) { built.dispose(); throw new Error(`stale reference: ${c.referenceFile} answers inputs ${refInputs.hash.slice(0, 16)}, this case now builds inputs ${String(got).slice(0, 16)}; make the reference again (tools/make-reference.mjs)`); } }
           let res;
           try { res = await runner.run(P, built, ext, analysisId, { force: true, timeoutMs: 300000 }); } finally { built.dispose(); }
           stats.validity.add(res.validity);
@@ -185,10 +189,11 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
       summary.push(stats);
     }
   } finally { host.stopAll(); }
-  // a case that declares expectedDivergence (any kind): its missed rows are reported as DIVERGES (not a pass, does not fail the run, blocks "validated")
+  // a case that declares expectedDivergence (any kind): its missed rows are reported as DIVERGES (not a pass, does not fail the run, blocks "validated").
+  // Only number rows: a run that crashed, a broken or STALE reference file (metric "(run)", "(reference)") still FAILS (CX-9).
   for (const file of caseFiles) for (const c of file.data.cases || []) {
     if (!c.expectedDivergence || c.kind === 'compare') continue;
-    for (const r of rows) if (r.file === file.name && r.case === c.id && !r.pass && !r.skipped && !r.info) { r.diverges = true; r.note = c.expectedDivergence; }
+    for (const r of rows) if (r.file === file.name && r.case === c.id && !r.pass && !r.skipped && !r.info && !String(r.metric).startsWith('(')) { r.diverges = true; r.note = c.expectedDivergence; }
   }
   // an analysis may only claim "validated" if every one of its cases passes
   for (const s of summary) if (s.validity.includes('validated') && s.passed !== s.cases) rows.push({ file: s.file, case: '(rule)', metric: 'validity', reference: 'docs/EXTENSIONS_SPEC.md 3.3', computed: '-', error: '-', tolerance: '-', pass: false, note: `${s.analysis} returns "validated" but ${s.cases - s.passed} of ${s.cases} cases do not pass` });

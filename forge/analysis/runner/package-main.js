@@ -11,14 +11,23 @@ const RUN_ID = 'xyz.mdhv.runner';
 const KINDS = { 'runner-structural': 'structural', 'runner-thermal': 'thermal' };
 const PROTOCOL = 1;
 
-const DEFAULT_SETTINGS = { adapter: 'auto', mesh_size_mm: 0, mesh_study: 'off', keep: 'off', self_weight: 'off', h_conv_W_m2K: 10, poll_ms: 500, timeout_s: 1800 };
+const DEFAULT_SETTINGS = { adapter: 'auto', mesh_size_mm: 0, mesh_study: 'off', keep: 'off', self_weight: 'off', h_conv_W_m2K: 10, board_k_inplane: 20, enclosed_air: 'conduction', poll_ms: 500, timeout_s: 1800 };
+// PCB parts (CX-9): the same assumed properties as Thermal 3D (A2, analysis/thermal-3d/package-main.js), so a runner solve of a board is
+// like-for-like with A2's (a test checks they are equal): the board is FR-4 through its thickness and board_k_inplane in its plane, a
+// component a lumped block. The enclosed air conducts with the conductivity of still air at its temperature, A2's airProps().k
+// (0.0260 (T/300)^0.85 W/(m K)), sent as a table that Elmer interpolates.
+const PCB_BOARD = { k: 0.29, rho: 1850, cp: 1100 };
+const PCB_PART = { k: 5, rho: 2300, cp: 800 };
+const airK = (T) => 0.0260 * Math.pow(T / 300, 0.85);
+const AIR_TABLE = Array.from({ length: 51 }, (_, i) => [200 + 10 * i, +airK(200 + 10 * i).toPrecision(10)]);
+const RUNNER_NAME = /^[A-Za-z0-9 _.()-]{1,60}$/;
 
 function parseSettings(raw) {
   const s = { ...DEFAULT_SETTINGS }, warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
-  en('adapter', ['auto', 'elmer', 'fake']); en('mesh_study', ['off', 'on']); en('keep', ['off', 'on']); en('self_weight', ['off', 'on']);
-  nu('mesh_size_mm', 0, 1000); nu('h_conv_W_m2K', 0, 100000); nu('poll_ms', 20, 10000); nu('timeout_s', 10, 86400);
+  en('adapter', ['auto', 'elmer', 'fake']); en('mesh_study', ['off', 'on']); en('keep', ['off', 'on']); en('self_weight', ['off', 'on']); en('enclosed_air', ['conduction', 'none']);
+  nu('mesh_size_mm', 0, 1000); nu('h_conv_W_m2K', 0, 100000); nu('board_k_inplane', 0.29, 400); nu('poll_ms', 20, 10000); nu('timeout_s', 10, 86400);
   return { settings: s, warnings };
 }
 
@@ -56,12 +65,27 @@ function buildRequest(kind, input, settings) {
     if (!names.has(l.body)) { warnings.push(`Load "${l.id}" names the body "${l.body}", which is not in the build; it is not sent.`); continue; }
     conditions.loads.push(l.kind === 'force' ? { id: l.id, kind: 'force', body: l.body, face: l.face, ...(l.box ? { box: l.box } : {}), vector_N: l.vector_N } : { id: l.id, kind: 'pressure', body: l.body, face: l.face, ...(l.box ? { box: l.box } : {}), pressure_Pa: l.pressure_Pa });
   }
+  // PCB parts (thermal, CX-9): boxes with the properties A2 assumes; the runner meshes them with the bodies and the enclosed air
+  const pcb = [];
+  if (kind === 'thermal') for (const c of (S.pcb && S.pcb.components) || []) {
+    const role = c.role || 'component';
+    if (role !== 'board' && role !== 'component') continue;
+    if (!Array.isArray(c.box) || c.box.length !== 6) { warnings.push(c.cyl ? `PCB part "${c.name}" is a cylinder; the runner takes box parts only, so it is NOT sent.` : `PCB part "${c.name}" has no box, so it is NOT sent.`); continue; }
+    if (!RUNNER_NAME.test(String(c.name)) || names.has(c.name) || pcb.some((p) => p.name === c.name)) { warnings.push(`PCB part "${c.name}" has a name the runner cannot take (empty, unusual characters, or the name of a body or another part), so it is NOT sent.`); continue; }
+    const box = [Math.min(c.box[0], c.box[1]), Math.max(c.box[0], c.box[1]), Math.min(c.box[2], c.box[3]), Math.max(c.box[2], c.box[3]), Math.min(c.box[4], c.box[5]), Math.max(c.box[4], c.box[5])];
+    const base = role === 'board' ? PCB_BOARD : PCB_PART, material = { k: base.k, rho: base.rho, cp: base.cp };
+    if (role === 'board') { const d = [box[1] - box[0], box[3] - box[2], box[5] - box[4]], thin = d.indexOf(Math.min(...d)); material.k_xyz = [0, 1, 2].map((q) => (q === thin ? base.k : Math.max(base.k, settings.board_k_inplane))); }
+    pcb.push({ name: c.name, role, box, material });
+  }
+  const parts = new Set(pcb.map((p) => p.name));
   for (const h of cond.heat) {
     if (h.target && h.target.body != null && names.has(h.target.body)) conditions.heat.push({ id: h.id, body: h.target.body, power_W: h.power_W });
-    else if (kind === 'thermal') warnings.push(`Heat source "${h.id}" is on ${h.target && h.target.pcb != null ? `PCB part "${h.target.pcb}"` : 'a body that is not in the build'}; the runner has no PCB model, so it is NOT sent and the result leaves out ${h.power_W} W. Put the power on a body to include it.`);
+    else if (kind === 'thermal' && h.target && h.target.pcb != null && parts.has(h.target.pcb)) conditions.heat.push({ id: h.id, pcb: h.target.pcb, power_W: h.power_W });
+    else if (kind === 'thermal') warnings.push(`Heat source "${h.id}" is on ${h.target && h.target.pcb != null ? `PCB part "${h.target.pcb}", which is NOT sent` : 'a body that is not in the build'}, so the result leaves out ${h.power_W} W.`);
   }
+  if (pcb.length && settings.enclosed_air === 'conduction') conditions.enclosed_air = { material: { k_table: AIR_TABLE.map((r) => r.slice()), rho: 1.16, cp: 1007 } };
   if (kind === 'structural' && S.pcb && (S.pcb.components || []).length) warnings.push('Parts on a PCB are not sent (no stiffness or mass is modelled for them).');
-  const req = { protocol: PROTOCOL, kind, adapter: settings.adapter, label: `Forge ${kind}`, bodies, conditions, options: { mesh_size_mm: settings.mesh_size_mm, mesh_study: settings.mesh_study === 'on', keep: settings.keep === 'on' } };
+  const req = { protocol: PROTOCOL, kind, adapter: settings.adapter, label: `Forge ${kind}`, bodies, ...(pcb.length ? { pcb } : {}), conditions, options: { mesh_size_mm: settings.mesh_size_mm, mesh_study: settings.mesh_study === 'on', keep: settings.keep === 'on' } };
   return { req, warnings };
 }
 
@@ -234,4 +258,4 @@ if (typeof forge !== 'undefined') {
     return { reachable: true, name: h.name, version: h.version, protocol: h.protocol, authenticated: !!h.authenticated, adapters: h.adapters ? Object.fromEntries(Object.entries(h.adapters).map(([k, v]) => [k, { ok: v.ok, real: v.real, reason: v.reason || null }])) : null, note: 'Reads the runner health only. No geometry is sent.' };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { parseSettings, buildRequest, toBase64, mapToSurface, bodySurfaceFields, validityOf, runRunner, DEFAULT_SETTINGS });
+if (typeof __core !== 'undefined') Object.assign(__core, { parseSettings, buildRequest, toBase64, mapToSurface, bodySurfaceFields, validityOf, runRunner, DEFAULT_SETTINGS, PCB_BOARD, PCB_PART, airK, AIR_TABLE });

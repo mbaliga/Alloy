@@ -95,13 +95,15 @@ JSON over HTTP. Everything except the first call needs `Authorization: Bearer <t
 solve ends. Failed and cancelled jobs are deleted by Forge right away.
 
 **A job** (`POST /v1/jobs`): `{ protocol: 1, kind: "structural" | "thermal", adapter: "auto" | "elmer" | "fake", label, bodies: [{ name, format: "stl", data_b64, material: { E_Pa, nu, rho, yield_Pa, tensile_Pa, k, cp } }], conditions: { ambient_K, h_conv_W_m2K, gravity, self_weight, mounts: [{ id, kind: fixed|slider|contact, body, face: "+x".."-z", box?: [x0,x1,y0,y1,z0,z1], conductance_W_m2K? }], loads: [{ id, kind: force|pressure|acceleration, ... }], heat: [{ id, body, power_W }] }, options: { mesh_size_mm (0 = automatic), mesh_study, keep } }`.
+**Thermal extras (CX-9).** A thermal body's `material` may give `k_xyz: [kx, ky, kz]` (anisotropic, axes of the model) or `k_table: [[T_K, k], ...]` (k as a function of temperature, 2 to 200 rows, temperatures increasing; Elmer interpolates and the solve becomes nonlinear) instead of `k`. A thermal job may also carry
+`pcb: [{ name, role: "board" | "component", box: [x0,x1,y0,y1,z0,z1], material: { k | k_xyz | k_table, rho, cp } }]` (at most 200 box parts; names unique and not a body's), heat on a part as `heat: [{ id, pcb: "<part>", power_W }]` (each heat entry names exactly one of `body` or `pcb`), and `conditions.enclosed_air: { material: { k | k_table, rho?, cp? } }`, the air the bodies enclose as a still-air conductor (no convection, no radiation inside).
 The STL must be closed and wound outward (it is checked). Faces are the same vocabulary as Forge's Analyze pane: a direction of a body's bounding box, optionally inside a box.
 `step` is accepted by the schema but **refused in this version** (send STL).
 
 **A flow job** (`kind: "flow"`, adapter `auto` or `openfoam`): `flow: { speed_ms, dir: "+x".."-z", nu_m2s?, margin_mm?, planes: [{ id, point_mm, normal, bounds_mm }] }`; the bodies are closed walls (no material), the box of air is their bounding box plus a margin (upstream and sides `margin_mm`, downstream twice that), and each plane yields a summary row `plane_<id>_flow` in L/s (the sum of `phi` over it, signed by its normal). There is no `result.vtu` for a flow job.
 
 **Mesh study.** With `options.mesh_study` the runner solves twice, at the mesh size and at a size 1.5 times finer, and reports the relative change of
-displacement, stiffness and von Mises (tolerances 2 %, 2 %, 10 %) in `study`. `study.converged` is true only when all are within tolerance.
+displacement, stiffness and von Mises (tolerances 2 %, 2 %, 10 %), or for a thermal job of the max temperature (2 %), in `study`. `study.converged` is true only when all are within tolerance.
 
 **Qualification.** A result is `validated` in Forge only when a real solver ran, the mesh study converged **and** the runner's operator
 has attested that it reproduces the reference cases: a JSON file `{ "passed": true, "cases": [...], "note": "..." }` named by `ALLOY_RUNNER_QUALIFICATION`.
@@ -110,7 +112,8 @@ It is a statement by whoever runs the runner, shown in every result; this reposi
 ## What it does to a job
 
 1. Validates the request (sizes, names, closed STL, materials, faces).
-2. Meshes each body on its own with gmsh. First it re-meshes the surface at the element size; if that fails (surfaces with needle triangles, typical after boolean
+2. A thermal job with PCB parts or enclosed air is meshed as **one assembly** (CX-9, `src/lib/assembly.mjs`): every body's STL becomes a faceted OpenCASCADE solid (a hollow case keeps its cavity as a hole), the parts are boxes, the bounding box is added and gmsh fragments them all, so touching regions share nodes (bonded, conforming). Each cell is classified by a point inside it (part box, then inside a body, else air); air that touches the bounding box is outside air and is dropped, the rest is the enclosed air (or dropped, with a warning, without `enclosed_air`). Each region's volume is checked against its STL or box (5 %). Outer surfaces get the film coefficient; heat goes uniformly into the named body or part.
+   Otherwise it meshes each body on its own with gmsh. First it re-meshes the surface at the element size; if that fails (surfaces with needle triangles, typical after boolean
    operations) it keeps the STL triangles as the boundary mesh and says so in the result.
 3. Finds the boundary faces and attaches the mounts and loads to them. Writes the Elmer mesh (metres) and the `.sif`.
 4. Runs `ElmerSolver case.sif` as a child process, killed on cancel or timeout.
@@ -119,10 +122,12 @@ It is a statement by whoever runs the runner, shown in every result; this reposi
 ## Known limits
 
 - **Bodies are meshed separately and are not bonded** where they touch (no shared nodes, no contact model); every body needs its own fixed mount
-  (structural) and exchanges no heat with a neighbour (thermal).
+  (structural) and exchanges no heat with a neighbour (thermal), except in a thermal assembly (PCB parts or enclosed air), where everything is bonded.
+- **Thermal assembly:** PCB parts are boxes (no cylinders), each a lumped block; no traces, vias or junction-to-case resistance. The enclosed air
+  only conducts. The faceted solids keep the STL triangles, so a curved body is as faceted as Forge's tessellation.
 - **Structural:** linear elasticity, one load case, isotropic material (no FDM knock-down). Mounts: `fixed` and `slider`.
-- **Thermal:** steady state; free surfaces lose heat by a single film coefficient (`h_conv_W_m2K`, default 10); no separate radiation. Heat sources must be on bodies:
-  Forge does not send PCB parts, and says how many watts it left out.
+- **Thermal:** steady state; free surfaces lose heat by a single film coefficient (`h_conv_W_m2K`, default 10); no separate radiation. Heat sources are on bodies or on PCB box parts;
+  Forge sends box parts with the properties A2 assumes (board FR-4 through its thickness, `board_k_inplane` in its plane; parts k 5) and says which parts and watts it left out (cylinders, unusual names).
 - **Mesh:** first-order tetrahedra only; stress at sharp corners depends on the mesh (the study shows how much).
 - Not implemented: `chtMultiRegionFoam`, a Forge client for flow jobs, OpenFOAM in the image, STEP input, transient thermal, contact, GPU.
 

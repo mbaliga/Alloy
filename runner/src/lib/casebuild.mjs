@@ -1,10 +1,12 @@
 // From a validated job to a meshed case: every body is meshed on its own with gmsh, the boundary faces are found, and the mounts and
 // loads are attached to boundary groups. Adapters (Elmer, the in-process fake) take it from there.
 // Bodies are meshed SEPARATELY and are not bonded where they touch (no shared nodes, no contact model): each body needs its own fixed
-// mount (structural) and exchanges no heat with a neighbour (thermal). The result says so.
+// mount (structural) and exchanges no heat with a neighbour (thermal). The result says so. The exception (CX-9): a thermal job with PCB
+// parts or enclosed air is meshed as ONE conforming assembly (lib/assembly.mjs), bodies, parts and air bonded where they touch.
 import path from 'node:path';
 import { parseStl, meshStats } from './stl.js';
 import { meshStl } from './gmsh.mjs';
+import { meshAssembly } from './assembly.mjs';
 import { boundaryFaces, selectFaces, bboxOf, FACE_N } from './tetmesh.mjs';
 import { pressureTraction } from './sif.mjs';
 
@@ -29,7 +31,42 @@ export function surfaceBodies(job) {
 
 /** Mesh every body at size h and attach boundary groups. `ctx`: { dir, signal, log, progress(lo, hi) -> (frac) => void, config }. */
 export async function buildCase(job, h, ctx) {
-  const warnings = [], bodies = [], kind = job.kind, cond = job.conditions || {};
+  const warnings = [], kind = job.kind, cond = job.conditions || {};
+  const assembly = kind === 'thermal' && ((job.pcb || []).length > 0 || !!cond.enclosed_air);
+  const r = assembly ? await assemblyBodies(job, h, ctx, warnings) : await separateBodies(job, h, ctx, warnings);
+  return { ...attachConditions(job, h, { ...r, warnings, assembly }), cells: r.assemblyInfo || null };
+}
+
+/** Thermal with PCB parts or enclosed air: one conforming mesh of bodies, parts and air (lib/assembly.mjs); regions become "bodies". */
+async function assemblyBodies(job, h, ctx, warnings) {
+  const cond = job.conditions || {}, parts = job.pcb || [];
+  ctx.log(`meshing ${job.bodies.length} body(ies), ${parts.length} PCB part(s)${cond.enclosed_air ? ' and the enclosed air' : ''} together with gmsh at ${h} mm`);
+  const A = await meshAssembly({ bodies: job.bodies, parts, keepAir: !!cond.enclosed_air, h, dir: path.join(ctx.dir, 'mesh-assembly'), bin: ctx.config.gmshBin, signal: ctx.signal, onLine: (l) => { if (/Error/.test(l)) ctx.log('gmsh: ' + l.slice(0, 200)); } });
+  warnings.push(...A.warnings);
+  const tetCount = A.regions.reduce((a, r) => a + r.tets.length / 4, 0);
+  if (tetCount > ctx.config.maxTets) throw Object.assign(new Error(`the mesh would have more than ${ctx.config.maxTets.toLocaleString('en')} tetrahedra; give a larger mesh_size_mm`), { code: 'TOO_LARGE' });
+  ctx.progress(0.3);
+  // boundary faces of the whole assembly (interfaces between regions are inside it and conduct), each owned by the region of its tet
+  const all = new Int32Array(4 * tetCount); { let o = 0; for (const r of A.regions) { all.set(r.tets, o); o += r.tets.length; } }
+  const bf = boundaryFaces(A.nodes, all), start = []; { let o = 0; for (const r of A.regions) { start.push(o); o += r.tets.length / 4; } }
+  const owner = (e) => { let i = start.length - 1; while (start[i] > e) i--; return i; };
+  const per = A.regions.map(() => []); for (let i = 0; i < bf.area.length; i++) per[owner(bf.parent[i])].push(i);
+  const pick = (arr, list, n) => Float64Array.from(list.flatMap((i) => Array.from(arr.subarray(n * i, n * i + n))));
+  const matOf = (r) => (r.kind === 'body' ? job.bodies.find((b) => b.name === r.name).material : r.kind === 'part' ? parts.find((p) => p.name === r.name).material : cond.enclosed_air.material);
+  const bodies = A.regions.map((r, ri) => {
+    const list = per[ri];
+    return { index: ri, name: r.name, kind: r.kind, material: matOf(r), tets: r.tets, nodeRange: null,
+      bf: { tri: Int32Array.from(list.flatMap((i) => Array.from(bf.tri.subarray(3 * i, 3 * i + 3)))), parent: Int32Array.from(list, (i) => bf.parent[i] - start[ri]), normal: pick(bf.normal, list, 3), area: pick(bf.area, list, 1), centroid: pick(bf.centroid, list, 3) },
+      bbox: bboxOf(A.nodes, r.tets), volume: r.volume, stlVolume: r.stlVolume };
+  });
+  warnings.push(`Bodies, ${parts.length} PCB part(s)${cond.enclosed_air ? ' and the enclosed air' : ''} are meshed together and bonded where they touch (shared nodes): heat crosses every interface with no contact resistance.`);
+  if (cond.enclosed_air) warnings.push('The enclosed air conducts only (still air: no convection or radiation inside the case), so internal temperatures read higher than where the air moves.');
+  return { bodies, nodes: A.nodes, nOff: A.nodes.length / 3, tetCount, assemblyInfo: A.cells };
+}
+
+/** The per-body path: every body is meshed on its own and nothing is bonded. */
+async function separateBodies(job, h, ctx, warnings) {
+  const bodies = [];
   const nodesAll = []; let nOff = 0, tetCount = 0;
   const total = job.bodies.length;
   for (let bi = 0; bi < total; bi++) {
@@ -46,10 +83,16 @@ export async function buildCase(job, h, ctx) {
     ctx.progress(0.05 + 0.25 * (bi + 1) / total);
   }
   const nodes = new Float64Array(nOff * 3); { let o = 0; for (const a of nodesAll) { nodes.set(a, o); o += a.length; } }
+  return { bodies, nodes, nOff, tetCount };
+}
+
+/** Boundary groups, mounts, loads and heat on a meshed case (either path). */
+function attachConditions(job, h, { bodies, nodes, nOff, tetCount, warnings, assembly }) {
+  const kind = job.kind, cond = job.conditions || {};
   for (const b of bodies) if (b.stlVolume > 0 && Math.abs(b.volume - b.stlVolume) / b.stlVolume > 0.03) warnings.push(`Body "${b.name}": the tetrahedral mesh volume (${b.volume.toFixed(1)} mm3) differs from the STL volume (${b.stlVolume.toFixed(1)} mm3) by ${(100 * Math.abs(b.volume - b.stlVolume) / b.stlVolume).toFixed(1)} %; the surface was re-meshed and curved features lose some volume at this mesh size.`);
 
   // boundary groups. Face tolerance: a fraction of the mesh size, so a face on the bounding-box plane is found even with a re-meshed surface.
-  const tol = Math.max(1e-6, 0.05 * h), bodyByName = new Map(bodies.map((b) => [b.name, b]));
+  const tol = Math.max(1e-6, 0.05 * h), bodyByName = new Map(bodies.filter((b) => !b.kind || b.kind === 'body').map((b) => [b.name, b]));
   const bcs = [], groups = bodies.map(() => []), loads = [], taken = bodies.map((b) => new Uint8Array(b.bf.area.length));
   let nextBc = 1;
   const claim = (item, label) => {
@@ -112,16 +155,17 @@ export async function buildCase(job, h, ctx) {
         bcs.push({ id, name: `air ${b.name}`, h: hConv, T_ext: Tamb, area_mm2: area });
       }
     }
-    const heat = cond.heat || [];
+    const heat = cond.heat || [], partNames = new Set(bodies.filter((b) => b.kind === 'part').map((b) => b.name));
+    const heatOn = (b) => heat.filter((x) => (b.kind === 'part' ? x.pcb === b.name : (!b.kind || b.kind === 'body') && x.body === b.name));
     for (const b of bodies) {
-      const P = heat.filter((x) => x.body === b.name).reduce((a, x) => a + x.power_W, 0), mass = (b.material.rho || 0) * b.volume * 1e-9;
+      const P = heatOn(b).reduce((a, x) => a + x.power_W, 0), mass = (b.material.rho || 0) * b.volume * 1e-9;
       b.power_W = P; b.source_W_per_kg = P > 0 && mass > 0 ? P / mass : 0;
-      if (P > 0 && !(mass > 0)) throw Object.assign(new Error(`Body "${b.name}" has heat but no density to turn it into a source`), { code: 'UNSUPPORTED' });
+      if (P > 0 && !(mass > 0)) throw Object.assign(new Error(`${b.kind === 'part' ? 'PCB part' : 'Body'} "${b.name}" has heat but no density to turn it into a source`), { code: 'UNSUPPORTED' });
     }
-    for (const x of heat) if (!bodyByName.has(x.body)) warnings.push(`Heat source "${x.id}" names the body "${x.body}", which is not in the job; it is ignored.`);
-    if (!heat.some((x) => bodyByName.has(x.body))) warnings.push('There is no heat source on any body; the temperature is the ambient everywhere.');
-    if (bodies.length > 1) warnings.push('Bodies are meshed separately and exchange no heat where they touch.');
+    for (const x of heat) if (x.body !== undefined && !bodyByName.has(x.body)) warnings.push(`Heat source "${x.id}" names the body "${x.body}", which is not in the job; it is ignored.`);
+    if (!heat.some((x) => bodyByName.has(x.body) || partNames.has(x.pcb))) warnings.push('There is no heat source on any body or PCB part; the temperature is the ambient everywhere.');
+    if (bodies.length > 1 && !assembly) warnings.push('Bodies are meshed separately and exchange no heat where they touch.');
   }
   if (bodies.length > 1 && kind === 'structural') warnings.push('Bodies are meshed separately and are not bonded where they touch (no shared nodes, no contact).');
-  return { kind, h, nodes, bodies, bcs, groups, loads, warnings, tets: tetCount, nodeCount: nOff, ambient_K: cond.ambient_K };
+  return { kind, h, nodes, bodies, bcs, groups, loads, warnings, tets: tetCount, nodeCount: nOff, ambient_K: cond.ambient_K, assembly };
 }

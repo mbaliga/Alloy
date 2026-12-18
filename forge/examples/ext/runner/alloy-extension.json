@@ -105,7 +105,7 @@
         "id": "runner-thermal",
         "label": "Thermal (Runner)",
         "validity": "estimate",
-        "description": "Steady heat conduction with Elmer on your Alloy Runner. Heat sources must be on bodies; contact mounts conduct to the ambient.",
+        "description": "Steady heat conduction with Elmer on your Alloy Runner. Heat on bodies and on box PCB parts; with PCB parts the case, the parts and the air inside are meshed together. Contact mounts conduct to the ambient.",
         "fields": [
           "runner_temperature"
         ],
@@ -162,6 +162,27 @@
             "min": 0,
             "max": 100000,
             "tip": "Convection from every surface that is not a contact mount. Still indoor air is about 5 to 10."
+          },
+          {
+            "key": "enclosed_air",
+            "label": "Air inside",
+            "kind": "enum",
+            "opts": [
+              "conduction",
+              "none"
+            ],
+            "def": "conduction",
+            "tip": "With PCB parts, the air enclosed by the case is meshed and conducts heat as still air (no convection or radiation inside), so internal temperatures read high where the air would move. None leaves the space empty."
+          },
+          {
+            "key": "board_k_inplane",
+            "label": "Board k in plane",
+            "kind": "num",
+            "unit": "W/(m K)",
+            "def": 20,
+            "min": 0.29,
+            "max": 400,
+            "tip": "Conductivity of the PCB along its plane (copper planes); through its thickness it is FR-4, 0.29 W/(m K). The same assumption as Thermal 3D."
           }
         ],
         "checks": [

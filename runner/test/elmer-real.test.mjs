@@ -131,3 +131,34 @@ test('RN-1 thermal (real Elmer): a conductive block cooled by convection matches
   near(metric(res, 'heat_out'), 1, 0.01, 'heat leaving by convection (W)');
   report('lumped block', [['rise K', rise, 62.5], ['heat out W', metric(res, 'heat_out'), 1]]);
 });
+
+// --- Thermal assembly (CX-9): a body and a PCB part meshed together, bonded, with an anisotropic part and a conductivity table -----
+// A 20 x 20 x 5 mm body whose conductivity rises linearly with temperature, k = 10 (1 + 0.01 (T - T_amb)) W/mK (given as a two-row
+// table; Elmer interpolates it linearly, so the table is exact), carries a 20 x 20 x 2 mm PCB "part" on its top face (k_xyz 50, 50, 2:
+// low through the thickness, as a board). The part makes 1 W uniformly; the body's -z face sits on a contact mount (1000 W/m2K to the
+// ambient); h_conv is 0, so every other face is adiabatic. The heat flows in z only, through the bonded interface:
+//   base:  theta_b = P / (h_c A) = 1 / (1000 x 4e-4) = 2.5 K;
+//   body:  the Kirchhoff transform, integral of k from theta_b to theta_i = q L: 10 [(theta_i - theta_b) + 0.005 (theta_i^2 - theta_b^2)] = 2500 x 0.005;
+//   part:  uniform generation with an adiabatic top, theta_t = theta_i + q t / (2 k_z) = theta_i + 2500 x 0.002 / (2 x 2) = theta_i + 1.25 K.
+// Kirchhoff's variable is linear in z in the body (exact for linear tetrahedra), the part's profile is quadratic (nodal error a fraction
+// of a percent of its 1.25 K at h = 0.5 mm through 2 mm). Tolerance 1 % of each rise and of the heat out, written before the run.
+test('CX-9 thermal assembly (real Elmer): a body with k(T) and a bonded anisotropic PCB part with 1 W match 1D conduction', r, async () => {
+  const kOf = (T) => 10 * (1 + 0.01 * (T - AMB));
+  const { res } = await solve({
+    protocol: 1, kind: 'thermal', adapter: 'elmer', label: 'CX-9 body and part',
+    bodies: [{ name: 'Base', format: 'stl', data_b64: b64(boxStl(20, 20, 5)), material: { k_table: [[AMB - 50, kOf(AMB - 50)], [AMB + 100, kOf(AMB + 100)]], rho: 1000, cp: 1000 } }],
+    pcb: [{ name: 'chip', role: 'component', box: [0, 20, 0, 20, 5, 7], material: { k_xyz: [50, 50, 2], rho: 2000, cp: 900 } }],
+    conditions: { ambient_K: AMB, h_conv_W_m2K: 0, mounts: [{ id: 'sink', kind: 'contact', body: 'Base', face: '-z', conductance_W_m2K: 1000 }], heat: [{ id: 'gen', pcb: 'chip', power_W: 1 }] },
+    options: { mesh_size_mm: 0.5 },
+  });
+  honest(res);
+  const tb = 2.5, ti = (-1 + Math.sqrt(1 + 4 * 0.005 * (1.25 + tb + 0.005 * tb * tb))) / 0.01, tt = ti + 1.25;
+  const amb = AMB - 273.15, top = metric(res, 'max_temp') - amb, bottom = metric(res, 'min_temp') - amb;
+  near(top, tt, 0.01, 'max temperature rise, top of the part (K)');
+  near(metric(res, 'part_peak.chip') - amb, tt, 0.01, 'part peak rise (K)');
+  near(bottom, tb, 0.01, 'base temperature rise (K)');
+  near(metric(res, 'heat_in'), 1, 1e-9, 'heat in (W)');
+  near(metric(res, 'heat_out'), 1, 0.01, 'heat leaving through the contact (W)');
+  assert.ok(res.info.assembly && res.info.assembly.regions.length === 2, `two regions: ${JSON.stringify(res.info.assembly)}`);
+  report('body and bonded part', [['top rise K', top, tt], ['base rise K', bottom, tb], ['heat out W', metric(res, 'heat_out'), 1]]);
+});

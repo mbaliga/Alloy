@@ -47,16 +47,25 @@ design and settings the reference solver used. If the file does not exist the ca
 A skipped case is **not** counted as a pass, does not fail the run, and, because the analysis then has a case that has not passed,
 blocks the analysis from returning `validated`. The count appears in the summary line (`N case(s) SKIPPED`).
 
-**Producing a reference file.** `node tools/make-reference.mjs --case structural/bracket-vs-elmer --runner <url> --token <token> [--mesh-mm n]` (`npm run reference:make -- ...`)
+**Producing a reference file.** `node tools/make-reference.mjs --case <structural/bracket-vs-elmer|thermal-3d/enclosure-vs-elmer-fine> --runner <url> --token <token> [--mesh-mm n] [--elmer-pin p]` (`npm run reference:make -- ...`)
 builds the case's design, sends it to **your** Alloy Runner with a two-mesh study, and writes the file only when the solve was done by a real Elmer (adapter `elmer`, never the
-simulated solver) and the study converged; otherwise it refuses and writes nothing. It supports the structural bracket today; the enclosure case needs PCB heat sources, which the
-runner protocol does not carry yet; that is CX-9 (RN-2), the owner's decision on CX-8. **No reference file exists in this repository**, so both Elmer cases stay SKIPPED in the
-default run until one is committed (RN-2).
+simulated solver) and the study converged; otherwise it refuses and writes nothing.
+
+**Provenance and the inputs hash (RN-2, CX-9).** The file's `source` records the Elmer build (`elmer_pin`, `elmer_deb_sha256`), the commit, the date, how it was produced,
+the mesh size and element count, the study, and `inputs_hash`: the SHA-256 of the canonical JSON of the runner request for the case (bodies, materials, PCB parts,
+conditions; not the adapter, label or mesh options), computed by `reference-inputs.mjs`. When a reference carries `inputs_hash`, the harness rebuilds the request for the
+case and **refuses a file made for other inputs** (FAIL: "stale reference"), so a changed case is never compared with an old answer. A2 (`thermal-3d`) carries the same
+idea on its side: it returns `validated` only for a run whose inputs are exactly those of `enclosure-vs-elmer-fine` and only while every case of `thermal-3d.json` passes
+(`VALIDATION` in its package; `test_thermal3d.mjs` recomputes its signature from the case).
+
+The enclosure case now carries the board's heat source like for like (CX-9): the runner meshes the case, the board, the part and the enclosed air together (bonded) with the
+properties A2 assumes for them, and the case sets the physics both solvers share (conduction, still enclosed air, a 10 W/(m2 K) film outside, no radiation).
 
 `--reference-dir <dir>` makes the harness read reference files from `<dir>` (by file name) instead of `reference/`. The job
 "A3 bracket against a fresh Elmer reference" in `.github/workflows/runner-elmer.yml` uses it on every push that touches the runner or
 these cases: it runs make-reference against a runner with the pinned Elmer build (Elmer 9.0, CSC PPA), tries the mesh sizes 0.8, 0.6 and
-0.4 mm, keeps the file as a build artifact (not committed) and runs `--only structural.json` against it.
+0.4 mm, keeps the file as a build artifact (not committed) and runs `--only structural.json` against it. The job "A2 enclosure against a fresh Elmer reference" does the
+same for `enclosure-vs-elmer-fine`; it runs every mesh size (2, 1 and 0.75 mm by default) and uses the finest whose study converged.
 
 The bracket has a **4 mm fillet in its inside corner** (CX-8, owner's decision). Without it the corner is a stress singularity: in the
 first run the von Mises peak grew with every refinement and no study converged. With it, the study converges at 0.4 mm (fine solve
@@ -75,7 +84,7 @@ A case of any kind may carry `"expectedDivergence": "<why, one sentence or more>
 it is counted separately in the summary line (`N DIVERGE`), and, like a skipped case, it blocks the analysis from returning `validated`. If the case
 passes, it is a plain PASS.
 
-Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % apart, 15 % tolerance) and `structural.json` / `plate-hole-kirsch-conservative-voxelizer` (A3 plate with a hole at the conservative voxelizer, the default before A3-fix, 12.9 % under the Kirsch reference against 10 %; the default since A3-fix, the hybrid voxelizer with the surface recovery, passes as `plate-hole-kirsch-default-voxelizer`). Both are listed in the summary line as DIVERGE and are not passes.
+Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % apart, 15 % tolerance) and `structural.json` / `plate-hole-kirsch-conservative-voxelizer` (A3 plate with a hole at the conservative voxelizer, the default before A3-fix, 12.9 % under the Kirsch reference against 10 %; the default since A3-fix, the hybrid voxelizer with the surface recovery, passes as `plate-hole-kirsch-default-voxelizer`). Since CX-9 also `thermal-3d.json` / `enclosure-vs-elmer-fine` (A2 106.1 °C against the committed Elmer reference 98.8 °C, 7.3 % against 5 % since A2-fix; `docs/status/CX-9.md`, `docs/status/A2-fix.md`). A divergence covers missed numbers only: a crash or a broken or stale reference file still FAILS. All are listed in the summary line as DIVERGE and are not passes.
 
 ### Slow cases
 
