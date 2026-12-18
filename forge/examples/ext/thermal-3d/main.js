@@ -1195,12 +1195,12 @@ const ASSUMPTIONS = [
 // setting, resolution and solver included), AND the whole case file analysis-validation/cases/thermal-3d.json must pass. The signature
 // is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure); test_thermal3d.mjs recomputes
 // it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the harness; it is false while
-// the case enclosure-2-handheld-pc (A2 against A1) diverges, so no run is validated yet even when its inputs match.
+// enclosure-vs-elmer-fine (A2 against Elmer) and enclosure-2-handheld-pc (A2 against A1) diverge, so no run is validated yet.
 const VALIDATION = {
   case: 'thermal-3d/enclosure-vs-elmer-fine', reference: 'analysis-validation/reference/enclosure-elmer.json',
   signature: '0f835e7a6264690df008d064c44c',
   suite_passes: false,
-  blocked_by: 'enclosure-2-handheld-pc (A2 129.2 °C against A1 107.0 °C, 28.8 % apart, tolerance 15 %) diverges, so the case file does not pass',
+  blocked_by: 'two cases do not pass: enclosure-vs-elmer-fine (A2 111.5 °C against the Elmer reference 98.8 °C, 12.8 % high, tolerance 5 %) and enclosure-2-handheld-pc (A2 against A1, 28.8 % apart, tolerance 15 %)',
 };
 const canonicalJson = (v) => Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
 function hash53(str, seed) {

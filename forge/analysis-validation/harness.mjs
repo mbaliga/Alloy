@@ -189,10 +189,11 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
       summary.push(stats);
     }
   } finally { host.stopAll(); }
-  // a case that declares expectedDivergence (any kind): its missed rows are reported as DIVERGES (not a pass, does not fail the run, blocks "validated")
+  // a case that declares expectedDivergence (any kind): its missed rows are reported as DIVERGES (not a pass, does not fail the run, blocks "validated").
+  // Only number rows: a run that crashed, a broken or STALE reference file (metric "(run)", "(reference)") still FAILS (CX-9).
   for (const file of caseFiles) for (const c of file.data.cases || []) {
     if (!c.expectedDivergence || c.kind === 'compare') continue;
-    for (const r of rows) if (r.file === file.name && r.case === c.id && !r.pass && !r.skipped && !r.info) { r.diverges = true; r.note = c.expectedDivergence; }
+    for (const r of rows) if (r.file === file.name && r.case === c.id && !r.pass && !r.skipped && !r.info && !String(r.metric).startsWith('(')) { r.diverges = true; r.note = c.expectedDivergence; }
   }
   // an analysis may only claim "validated" if every one of its cases passes
   for (const s of summary) if (s.validity.includes('validated') && s.passed !== s.cases) rows.push({ file: s.file, case: '(rule)', metric: 'validity', reference: 'docs/EXTENSIONS_SPEC.md 3.3', computed: '-', error: '-', tolerance: '-', pass: false, note: `${s.analysis} returns "validated" but ${s.cases - s.passed} of ${s.cases} cases do not pass` });

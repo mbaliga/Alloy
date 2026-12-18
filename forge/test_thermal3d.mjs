@@ -237,6 +237,17 @@ test('harness: a reference case without its data file is SKIPPED, is not a pass,
   assert.equal(viaDir.rows[0].pass, true); assert.equal(viaDir.rows[0].skipped, undefined);
   const notInDir = await runValidation({ caseFiles: mk([slabCase({ referenceFile: 'analysis-validation/reference/nope.json' })]), wasm, referenceDir: dir });
   assert.equal(notInDir.rows[0].skipped, true); assert.ok(notInDir.rows[0].note.includes(path.join(dir, 'nope.json')), 'the skip names the folder it looked in');
+  // RN-2: a reference that names the inputs it answers is refused when the case builds other inputs (stale), even in a case whose
+  // documented divergence would otherwise turn a missed number into DIVERGES; a matching hash is compared as usual
+  const { referenceRequest, inputsHash } = await import('./analysis-validation/reference-inputs.mjs');
+  const P0 = projectFor(slabCase()), B0 = build(P0, wasm), hash = inputsHash(referenceRequest('thermal', P0, B0).req); B0.dispose();
+  const fresh = await runValidation({ caseFiles: mk([slabCase({ referenceFile: file('fresh.json', { source: { tool: 'test', inputs_hash: hash, request_kind: 'thermal' }, values: { max_temp_C: truth } }) })]), wasm });
+  assert.equal(fresh.rows[0].pass, true, JSON.stringify(fresh.rows));
+  const why = 'a documented divergence with a long enough reason';
+  const stale = await runValidation({ caseFiles: mk([slabCase({ expectedDivergence: why, referenceFile: file('stale.json', { source: { tool: 'test', inputs_hash: 'f'.repeat(64), request_kind: 'thermal' }, values: { max_temp_C: truth } }) })]), wasm });
+  assert.equal(stale.pass, false, 'a stale reference fails the run'); assert.equal(stale.rows[0].metric, '(run)'); assert.match(stale.rows[0].note, /stale reference/); assert.ok(!stale.rows[0].diverges, 'and is never reported as a divergence');
+  const div = await runValidation({ caseFiles: mk([slabCase({ expectedDivergence: why, referenceFile: file('div.json', { source: { tool: 'test', inputs_hash: hash, request_kind: 'thermal' }, values: { max_temp_C: truth + 10 } }) })]), wasm });
+  assert.equal(div.rows[0].diverges, true); assert.equal(div.pass, true, 'a documented divergence of a number does not fail the run'); assert.deepEqual(div.summary.map((x) => [x.cases, x.passed]), [[1, 0]], 'and is not a pass');
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -249,7 +260,7 @@ test('harness: the committed case file is well formed, every case has a referenc
   if (fs.existsSync(el.referenceFile)) { // produced by the Alloy Runner (A4) with Elmer in CI: it must say what it answers and how it was made
     const ref = JSON.parse(fs.readFileSync(el.referenceFile, 'utf8'));
     assert.match(ref.source.inputs_hash, /^[0-9a-f]{64}$/); assert.ok(ref.source.elmer_pin && ref.source.commit && ref.source.produced, 'Elmer pin, commit and date');
-    assert.ok(ref.source.mesh_size_mm > 0 && ref.source.study.sizes_mm.length >= 2 && Object.values(ref.source.study.changes).every((c) => c <= ref.source.study.tolerance), 'a converged mesh study');
+    assert.ok(ref.source.mesh_size_mm > 0 && ref.source.study.sizes_mm.length >= 2 && Object.values(ref.source.study.changes).every((c) => c <= ref.source.study.tolerance.default), 'a converged mesh study');
     assert.ok(Number.isFinite(ref.values.max_temp_C));
   }
   for (const id of ['enclosure-1-small-abs', 'enclosure-2-handheld-pc', 'enclosure-3-aluminium-rail']) { const c = data.cases.find((x) => x.id === id); assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); assert.equal(c.b.analysis, `${A1}/thermal-estimate`); }
@@ -286,7 +297,7 @@ test('harness: a compare case with a documented expected divergence is reported 
   const data = JSON.parse(fs.readFileSync('analysis-validation/cases/thermal-3d.json', 'utf8'));
   assert.deepEqual(lintCaseFile(data), []);
   const bad = JSON.parse(JSON.stringify(data)); bad.cases.find((c) => c.id === 'enclosure-2-handheld-pc').expectedDivergence = 'x'; assert.ok(lintCaseFile(bad).length, 'a one-word reason is refused');
-  for (const c of data.cases.filter((x) => x.expectedDivergence)) { assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); }
+  for (const c of data.cases.filter((x) => x.expectedDivergence)) { if (c.kind === 'reference') { assert.equal(c.id, 'enclosure-vs-elmer-fine'); assert.deepEqual(c.expect.map((e) => e.tol), [{ rel: 0.05 }]); continue; } assert.equal(c.kind, 'compare'); assert.deepEqual(c.tol, { rel: 0.15 }); }
   const rows = [{ case: 'x', metric: 'm', pass: false, diverges: true, note: 'n', computed: 1, expected: 1, error: 1, tolerance: '1 %' }, { case: 'y', metric: 'm', pass: true, computed: 1, expected: 1, error: 0, tolerance: '1 %' }];
   const t = renderTable({ rows, summary: [] }); assert.match(t, /DIVERGES \(documented expected divergence, NOT a pass\)/); assert.match(t, /1 of 2 checks pass, 1 DIVERGE/);
 });
@@ -298,8 +309,8 @@ test('validity (RN-2): a run is validated only for the inputs of the Elmer refer
   assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
   assert.equal(V.case, 'thermal-3d/enclosure-vs-elmer-fine'); assert.equal(V.reference, c.referenceFile);
   // today: the inputs match but the case file does not pass (enclosure-2 diverges), so the rule keeps it an estimate
-  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-2-handheld-pc diverges); only a harness run where every case passes may change this');
-  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /every case/);
+  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-vs-elmer-fine and enclosure-2-handheld-pc diverge); only a harness run where every case passes may change this');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /enclosure-vs-elmer-fine \(A2 111\.5/); assert.match(now.why, /every case/);
   // the validated path, with a record whose suite passes: exactly these inputs are validated ...
   const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
   assert.equal(yes.validity, 'validated'); assert.match(yes.why, /enclosure-elmer\.json/);
