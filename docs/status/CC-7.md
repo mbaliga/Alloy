@@ -37,7 +37,7 @@ Peak RSS 684 MB. Targets in the note: outlines under 100 ms (43), binding under 
 `npm run benchmark`: rules 9/9 (real-model run skipped, no key). `node tools/benchmark/run.mjs --architecture clamshell --no-real`: 9/9. Same as before this branch.
 
 ## Tests
-- `npm test` headless list (76 files incl. new `test_shapes.mjs`, 11 tests): see the final run in the PR; before the last fix 1041 of 1043 pass, 1 skipped, the one failure (stale preview on swapped bytes, `test_assembly.mjs`) fixed by always hashing the bytes. `test_kernel.mjs`: exit 0.
+- `npm test` headless list (76 files incl. new `test_shapes.mjs`, 11 tests): 1043 tests, 1042 pass, 0 fail, 1 skipped (as on main), exit 0 (`node --test --test-concurrency=4`). One failure on the way (a stale preview for swapped bytes under a stored signature, `test_assembly.mjs`) was fixed by always hashing the bytes. `test_kernel.mjs`: exit 0.
 - Playwright: `test_ui_shapes.mjs` (phone 390 x 844, touch: import a code-made STEP, design, tap REAL then BOX, rows change, plan comes back) is in the `npm test` chain. **Not run here: no Chromium in this sandbox; it skips without Playwright.** CI must run it.
 
 ## Not done / limits
