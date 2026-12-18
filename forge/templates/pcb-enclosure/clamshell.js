@@ -7,11 +7,12 @@
 // Frame as the sleeve (generate.js): x = length, y = up, z = width. The base is returned as `shell` and the lid as `cap`, so the bodies keep
 // their names (Shell, Cap) and everything that reads them keeps working.
 //
-//   clamshellPlan(pcb, enc, st, ref) -> { mode, yp, board, bolts, clamps, lip, need: { dyTop, dyBottom }, margin, notes }   (pure numbers)
+//   clamshellPlan(pcb, enc, st, ref) -> { mode, yp, board, bolts, clamps, lip, need: { dyTop, dyBottom }, margin, blocked, notes }   (pure numbers)
 //   generateClamshell(k, pcb, enc, ctx) -> { shell, cap, outer, keepouts, xFront, xRear, stations, warnings, timings, plan, architecture }
 //
 // enc.clamshell (from the enclosure's spec.clamshell, written by design_enclosure): { holes: [{ x, z, d, name }], lipH, lipGap, bossR, screwL }.
 // Every number past `holes` is optional; lipGap, bossR and screwL exist so a deliberately bad value can be tried, and the checks catch it.
+// widen ({ mm, side, ends, by }, CC-4b) records that sizeClamshell made the case wider so the case screws fit beside an opening through an end wall.
 import { FASTENERS, CLEARANCE_CLASS, coord, componentBox, frameOf, stationsFor, keepoutShapes, cellPrism } from './generate.js';
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
@@ -50,18 +51,22 @@ export function stationAt(st, x, key) {
 export const boardOf = (pcb) => (pcb.components || []).find((c) => c.role === 'board' && c.box) || null;
 export const ccOf = (pcb, enc, comp) => enc.clearance * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp);
 
-/** Every cut-out as a box in the x-z plane (resolved coordinates), for keeping screws away from the openings. */
-export function cutoutBoxes(pcb, ref) {
+/** Every cut-out as { name, box } (resolved coordinates, box = [x0, x1, y0, y1, z0, z1]). */
+export function cutoutList(pcb, ref) {
   const out = [];
   for (const co of pcb.cutouts || []) {
     if (co.shape === 'cylinder') {
       const ax = co.axis || 'x', ce = co.center.map((v) => coord(v, ref)), h = co.length / 2;
       const lo = ce.map((v, i) => ('xyz'[i] === ax ? v - h : v - co.r)), hi = ce.map((v, i) => ('xyz'[i] === ax ? v + h : v + co.r));
-      out.push([lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]]);
-    } else if (co.box) out.push(co.box.map((v) => coord(v, ref)));
+      out.push({ name: co.name || 'opening', box: [lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]] });
+    } else if (co.box) out.push({ name: co.name || 'opening', box: co.box.map((v) => coord(v, ref)) });
   }
   return out;
 }
+/** Every cut-out as a box in the x-z plane (resolved coordinates), for keeping screws away from the openings. */
+export const cutoutBoxes = (pcb, ref) => cutoutList(pcb, ref).map((c) => c.box);
+/** The name of an opening as the log says it ("port: PAD" -> "PAD"). */
+const openingName = (n) => String(n || 'opening').replace(/^port:\s*/, '');
 const circleHitsRect = (x, z, r, b) => { const dx = Math.max(b[0] - x, 0, x - b[1]), dz = Math.max(b[4] - z, 0, z - b[5]); return dx * dx + dz * dz < r * r; };
 
 /** Is the point (y, v) inside the filleted trapezoid of polySection (v measured from the centre line), with `inset` mm to spare? */
@@ -150,7 +155,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
   }
   const mode = !cs.noScrews && usable.length >= 2 ? 'holes' : 'clamps'; // cs.noScrews (E4 snap-fit): edge clamps and no screws at all
   if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) notes.push('only one usable mounting hole: one screw cannot locate the board, so it is held by edge clamps');
-  let bolts = [], clamps = [], margin = 0;
+  let bolts = [], clamps = [], margin = 0; const blocked = []; // blocked: the ends where an opening takes a case screw's place
   const fastener = FASTENERS[enc.fastener] ? enc.fastener : 'M2';
   if (mode === 'holes') bolts = usable;
   else {
@@ -168,10 +173,12 @@ export function clamshellPlan(pcb, enc, st, ref) {
     margin = r2(2 * bossR + 1);
     const boxes = (pcb.components || []).map((c) => [componentBox(c), ccOf(pcb, enc, c)]);
     const cavFront = Math.min(...boxes.map(([b, cc2]) => b[0] - cc2)), cavRear = Math.max(...boxes.map(([b, cc2]) => b[1] + cc2));
-    const cuts = cutoutBoxes(pcb, ref);
+    const cuts = cutoutList(pcb, ref), xa = st[0].x, xb = st[st.length - 1].x;
     const yLow = stationAt(st, 0, 'yb') + HEAD_H[fastener] + CLAM.headGap + 0.8; // the plinth (head counterbore) stays under this
     // a screw position is clear of an opening when the boss misses it, and the plinth too where the opening reaches that low
-    const clear = (x, z) => !cuts.some((b) => circleHitsRect(x, z, bossR + 0.3, b) || (b[2] < yLow && circleHitsRect(x, z, plinthR + 0.3, b)));
+    const hits = (x, z, b) => circleHitsRect(x, z, bossR + 0.3, b) || (b[2] < yLow && circleHitsRect(x, z, plinthR + 0.3, b));
+    const clear = (x, z) => !cuts.some((c) => hits(x, z, c.box));
+    const widen = cs.widen && Number.isFinite(cs.widen.mm) && cs.widen.mm > 0 ? cs.widen : null, widened = []; // widen: set by sizeClamshell (CC-4b)
     for (const [end, x] of [['front', cavFront - bossR - 0.5], ['rear', cavRear + bossR + 0.5]]) {
       const zc = stationAt(st, x, 'zc'), hb = stationAt(st, x, 'hb'), ht = stationAt(st, x, 'ht');
       // the head seats on the flat of the floor, the pilot stays under the flat of the top, the boss stands inside the wall
@@ -179,10 +186,17 @@ export function clamshellPlan(pcb, enc, st, ref) {
       const cand = zMax >= plinthR + 0.5 ? [zc - zMax, zc + zMax] : [zc];
       let pick = cand.filter((z) => clear(x, z));
       if (!pick.length && cand.length > 1 && clear(x, zc)) pick = [zc];
+      if (pick.length < cand.length) {
+        // which openings take the room, and whether one runs out through this end wall (then sizeClamshell widens the case for the screws)
+        const by = cuts.filter((c) => cand.some((z) => hits(x, z, c.box)));
+        const through = by.filter((c) => (end === 'rear' ? c.box[1] >= xb - 1e-6 : c.box[0] <= xa + 1e-6));
+        blocked.push({ end, through: through.length > 0, by: [...new Set((through.length ? through : by).map((c) => openingName(c.name)))], screws: pick.length, positions: cand.length });
+      } else if (widen && (widen.ends || []).includes(end)) widened.push(end);
       if (!pick.length) notes.push(`no screw in the ${end} margin: a connector opening takes the room, so the lip alone holds the halves at that end`);
       else if (pick.length < cand.length) notes.push(`${end} margin: ${cand.length - pick.length} screw position${cand.length - pick.length > 1 ? 's' : ''} left out, a connector opening is there`);
       pick.forEach((z, i) => bolts.push({ kind: 'case', name: `${end} ${i + 1}`, x: r2(x), z: r2(z), fastener }));
     }
+    if (widened.length) { const by = widen.by || []; notes.push(`the case is ${widen.mm} mm wider (${widen.side} mm each side) so the ${widened.join(' and ')} case screws fit beside the ${by.join(' and ') || 'connector'} opening${by.length > 1 ? 's' : ''}`); }
     }
   }
   bolts = bolts.map((b) => boltLevels(b, st, cs, yp, bb));
@@ -190,7 +204,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
   let dyBottom = 0, dyTop = 0;
   for (const b of bolts) dyBottom = Math.max(dyBottom, b.yHS + 1.0 - b.ySplitBase);
   for (const b of bolts) if (b.tip != null) dyTop = Math.max(dyTop, b.tip + CLAM.tipGap + CLAM.topSkin - b.yt);
-  return { mode, yp, board: bb, bolts, clamps, lip, margin, need: { dyTop: r2(Math.max(dyTop, 0)), dyBottom: r2(Math.max(dyBottom, 0)) }, notes, fastener };
+  return { mode, yp, board: bb, bolts, clamps, lip, margin, blocked, need: { dyTop: r2(Math.max(dyTop, 0)), dyBottom: r2(Math.max(dyBottom, 0)) }, notes, fastener };
 }
 
 /** Section values of one station, shrunk by d (the closed inset, without the sleeve's move of the end stations). */

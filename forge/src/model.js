@@ -5,6 +5,7 @@ import { defaultConditions, validateConditions } from './analysis/conditions.js'
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
+import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the keep-outs again
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
@@ -529,6 +530,24 @@ export function applyOps(project, ops, opts = {}) {
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
       case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
+      case 'set_part_shapes': {
+        // E5: keep-outs from the parts' boxes (the fast default) or from their real shapes (outline keep-outs, exact checks on the parts' own solids).
+        // The keep-outs are made again from the tags; an enclosure is fitted again with the same settings (as a button cap does).
+        if (!['box', 'real'].includes(op.mode)) throw new Error('mode must be "box" or "real"');
+        P.pcb = Object.assign(emptyPcb(), P.pcb || {});
+        const was = P.pcb.partShapes === 'real' ? 'real' : 'box';
+        if (op.mode === 'box') delete P.pcb.partShapes; else P.pcb.partShapes = 'real';
+        log.push(`~ part shapes: ${op.mode === 'real' ? 'real (outline keep-outs, checks on the parts\' own solids)' : 'boxes'}`);
+        if (was === op.mode) break;
+        const srcs = [...new Set((P.pcb.components || []).map((c) => c.source).filter((id) => P.assets?.[id]?.kind === 'assembly'))];
+        const ef = P.features.find((f) => f.type === 'enclosure');
+        for (const id of srcs) {
+          if (ef && featureLocked(P, ef)) { log.push('! the enclosure is locked, so it was not fitted again'); break; }
+          if (ef) { const d = designEnclosure(P, id, {}); P = d.project; log.push('~ the enclosure was fitted again with the same settings'); }
+          else P = pcbFromTags(P, id, { addFeature: false }).project;
+        }
+        break;
+      }
       case 'set_part_type': case 'add_button': case 'add_light_pipe': case 'add_text': {
         log.push(...meaningOp(P, op, { defaultFeature, normalizeFeatureFields, featureLocked, guardBody, actor })); // E7: what a part is, and the features that follow (src/meaning-types.js)
         // a cap or pipe over a part that has an opening (a device part that sticks out): the enclosure is fitted again with that part inside, so the

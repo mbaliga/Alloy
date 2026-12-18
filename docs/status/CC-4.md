@@ -37,3 +37,31 @@ Verify role: no subagent tool was available to this session, so I did a separate
 - S09 (connector on the rear edge, no holes): the opening takes the rear margin, so the rear has no case screw and the lip alone holds that end. The log, the warnings and the reply say so. Owner call: accept this, or widen the margin.
 - The clamshell lid is the `Cap` body. `cap` and `fastener` settings still show; `fastener` sets the case screws in clamps mode, and in holes mode the size comes from the holes.
 - Expect conflicts with PR #63 in `forge/src/occt/session.js`, `forge/src/occt/checks.js`, `forge/templates/pcb-enclosure/generate.js` (one `export`), `forge/src/assembly-design.js`, `forge/src/model.js`, `forge/src/ai.js`, `forge/src/local-prompt.js`, `forge/tools/benchmark/run.mjs` and `forge/package.json` (test list). Most of the logic is in the new files.
+
+## CC-4b: widen the case when an end opening blocks its case screws
+
+Branch `claude/cc-4b-s09-rear-screw`, from `main` at 4e5a4f5f (includes CR-1). Owner decision (2026-12-18): widen the case by the minimum needed whenever an opening through an end wall blocks that end's case screws. A general rule, not an S09 special case.
+
+### What changed
+- `clamshellPlan` (`forge/templates/pcb-enclosure/clamshell.js`) now reports `blocked`: each end where an opening takes a case screw's place, which openings, and whether one runs out through that end wall. `cutoutList` gives the openings with their names (`cutoutBoxes` is kept).
+- `sizeClamshell` (`forge/src/clamshell-design.js`): after the end margins, when an end is blocked by an opening through its end wall, `widenForEndScrews` finds the least widening a side (0.1 mm steps, at most 10 mm a side) that lets every screw position at those ends fit. Both half widths of every station table grow by it; an opening through a side wall grows with the wall. It is recorded as `spec.clamshell.widen = { mm, side, ends, by }`.
+- The log, the build warnings and the rules reply say it, e.g. "the case is 3.8 mm wider (1.9 mm each side) so the rear case screws fit beside the PAD opening". If no widening up to 10 mm a side helps, the old note ("the lip alone holds the halves at that end") stays.
+- No check, threshold or tolerance changed. Bed fit is still measured on the built (wider) case.
+
+### S09: the premise moved under CR-1
+On current `main`, CR-1's port rules open S09's pad upward (+y), not through the rear, so S09 already gets 4 case screws (rear ones at z ±7.1) and needs no widening. It keeps its size exactly. The geometry the earlier run saw (the pad reaching past the rear edge, so its opening runs out through the rear face at z −6.3 to +6.3) is kept as a test board, "S09 with its rear opening".
+
+| Board (clamshell, "two-part case with screws") | Before (main) | After |
+| --- | --- | --- |
+| S09 on `main` | 45.4 × 11.3 × 24.2 mm, 4 case screws, 18/18 rows pass | unchanged, byte for byte |
+| S09 with its rear opening (pad past the rear edge) | 45.9 × 11.3 × 24.2 mm, 2 front screws only, the lip alone holds the rear | 45.9 × 11.3 × 28.0 mm (3.8 mm wider, 1.9 a side; 1.8 a side is not enough), 4 M2 × 8 screws, rear at z ±9.0, 18/18 rows pass |
+| S07 without its holes (two USB openings through the rear) | 75.4 × 16.5 × 34.2 mm, 2 front screws, 22/22 rows pass | 75.4 × 16.5 × 36.2 mm (2 mm wider, 1 a side), 4 screws, 22/22 rows pass |
+| USB through both ends, plus a jack (30 × 18 test board) | 45.4 × 11.4 × 24.7 mm, no case screws at all; fails "boss wall" and "screw engagement" | 45.4 × 11.4 × 28.5 mm (3.8 mm wider), 4 screws front and rear, 20/20 rows pass |
+
+### Evidence
+- `forge/test_clamshell.mjs`: three new tests (a board whose screws fit is unchanged; S09 with its rear opening: rear screws, the reported minimum, every row passes, log, warnings and reply say it; the rule on two rear openings, on both ends, and a side opening that follows the wall). 17/17 pass.
+- A dump of the say, log, features, pcb, checks, metrics and warnings of all 9 benchmark boards as clamshell, and the snap and slide designs, is byte-identical to `main`: no benchmark board changes.
+- `npm run benchmark` 9/9 PASS; `--architecture clamshell` 9/9 PASS.
+
+### Not done
+- Nothing from the CC-4 "Not done" list was taken up here (screw joints for A6, the private benchmark with holes, bed fit per half).

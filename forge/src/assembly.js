@@ -9,6 +9,7 @@
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
 import { bytesToB64 } from './kernel.js';
 import { applySplits } from './part-ops.js';
+import { partKeys, sigOfString, assetSig } from './part-shapes.js'; // E5: stable part keys and the signature of the whole file
 
 export const STEP_OPTS = { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.001, angularDeflection: 0.3 };
 
@@ -120,14 +121,16 @@ export function readAssembly(occt, bytes, name) {
 export function assemblyFromMeshes(meshes, bytes, name) {
   const preview = mergeMeshes(meshes);
   const parts = meshes.map((m, i) => ({ i, name: m.name || `part ${i + 1}`, tris: preview.parts[i].tn, bbox: preview.parts[i].box, vol: Math.round(meshVolume(m.attributes.position.array, m.index.array)), tag: '' }));
+  partKeys(parts).forEach((k, i) => { parts[i].key = k; }); // E5: name#ordinal, what a re-import and the B-rep binding go by
   const mn = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.bbox.min[k]))), mx = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.bbox.max[k])));
-  const asset = { kind: 'assembly', name, tris: preview.tris, bbox: { min: mn, max: mx }, parts, stepB64: bytes ? bytesToB64(bytes) : '' };
+  const stepB64 = bytes ? bytesToB64(bytes) : '';
+  const asset = { kind: 'assembly', name, tris: preview.tris, bbox: { min: mn, max: mx }, parts, stepB64, ...(stepB64 ? { sig: sigOfString(stepB64) } : {}) };
   return { asset, preview };
 }
 
 // ── the cache: asset id -> { sig, preview }. The signature ties a preview to the bytes it came from.
 const cache = new Map(); // id -> { sig, by: Map(layout -> preview) }; a layout is the list of parts (a split changes it, undoing the split brings the old one back)
-const sigOf = (asset) => (asset && asset.stepB64 ? asset.stepB64.length + ':' + asset.stepB64.slice(0, 64) + asset.stepB64.slice(-64) : '');
+const sigOf = (asset) => assetSig(asset); // E5: a hash of the whole base64 string (the length and both ends let a re-import of the same size through)
 const layoutOf = (asset) => (asset.parts.some((p) => p.raw != null) ? asset.parts.map((p) => (p.raw == null ? '' : p.raw + '.' + p.comp)).join('|') : String(asset.parts.length));
 export const previewCache = {
   put(id, asset, preview) { let c = cache.get(id); const sig = sigOf(asset); if (!c || c.sig !== sig) { c = { sig, by: new Map() }; cache.set(id, c); } c.by.set(layoutOf(asset), preview); },
