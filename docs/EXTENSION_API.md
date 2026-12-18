@@ -519,6 +519,14 @@ set_part_role { asset?, family? | part?, role: "inside" | "sticks" | "case" | "o
 
 Give one family of solids (project.assets.*.families[].key, or its label such as "pin") or one solid (`part`: number, name, or an array of them) a role. `inside` is kept and wrapped; `sticks` is kept, wrapped and gets an opening through the wall so it can be reached from outside (a pogo pin tip, a switch, a connector); `case` is the old case (ghost, compared against, never wrapped); `out` is ignored. The board keeps being the board. The enclosure is out of date until `design_enclosure` runs again.
 
+### `set_part_shapes`
+
+```
+set_part_shapes { mode: "box" | "real" }
+```
+
+How the keep-outs follow the parts of an imported STEP assembly. `box` (the default) uses each part's box. `real` uses each part's outline seen along the length (a convex shadow of up to 12 points, grown by the clearance) and checks interference and walls against the part's own B-rep solid. The keep-outs are made again and an enclosure is fitted again with the same settings.
+
 ### `design_enclosure`
 
 ```

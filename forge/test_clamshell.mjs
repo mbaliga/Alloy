@@ -12,7 +12,7 @@ import { HOLES, BOARDS, boardProject, projectFromParts } from './tools/synth-boa
 import { applyOps, defaultFeature, emptyProject } from './src/model.js';
 import { localPlan } from './src/local-prompt.js';
 import { designEnclosure } from './src/assembly-design.js';
-import { mountingHoles } from './src/clamshell-design.js';
+import { mountingHoles, sizeClamshell, widenTable } from './src/clamshell-design.js';
 import { clamshellPlan, fastenerForHole, CLAM, SCREW_LENGTHS } from './templates/pcb-enclosure/clamshell.js';
 import { frameOf, stationsFor } from './templates/pcb-enclosure/generate.js';
 import { CLAMSHELL_CHECKS } from './src/occt/clamshell-checks.js';
@@ -255,4 +255,81 @@ test('the sleeve is unchanged: no clamshell rows, its rear insertion row is ther
   for (const label of CLAMSHELL_CHECKS) assert.equal(row(a, label), undefined);
   assert.deepEqual(a.checks.map((c) => [c.id, c.label, c.pass, c.detail]), b.checks.map((c) => [c.id, c.label, c.pass, c.detail]));
   assert.deepEqual(a.metrics, b.metrics);
+});
+
+// ── CC-4b (owner decision 2026-12-18): an opening through an end wall that takes an end's case screws widens the case by the minimum
+// that lets them fit; a board whose screws already fit keeps its size exactly. Not an S09 special case: the rule is tried on the front,
+// the rear and both, and on a board with two rear openings.
+const THIN = BOARDS['thin board, no tall parts (30 x 18)'];
+// S09 as the earlier CC-4 run saw it: the pad reaches past the rear edge, so its opening runs out through the rear face (z -6.3 to +6.3)
+const S09_REAR = THIN.map(([n, b]) => (n === 'PAD' ? [n, [11, 15.5, ...b.slice(2)]] : [n, b]));
+const REAR_USB = BOARDS['connectors on the rear edge (60 x 28)']; // S07 without its mounting holes: two USB openings through the rear
+const BOTH_ENDS = [['BOARD', [-15, 15, -9, 9, 0, 1.6]], ['USB_F', [-15.5, -10, -6, 6, 1.6, 4.6]], ['USB_R', [10, 15.5, -6, 6, 1.6, 4.6]]];
+const planOf = (P, stations) => {
+  const f = encOf(P), e = { wall: +f.wall, clearance: +f.clearance, fastener: f.fastener || 'M2', stations: stations || f.spec.stations, xFront: f.spec.xFront, xRear: f.spec.xRear, yBottom: f.spec.yBottom, clamshell: f.spec.clamshell };
+  const ref = frameOf(P.pcb, e); return clamshellPlan(P.pcb, e, stationsFor(e, ref, f.style || 'monolith'), ref);
+};
+const by = (stations, d) => Object.fromEntries(Object.entries(stations).map(([k, t]) => [k, widenTable(t, d)]));
+const halfOf = (P) => Math.max(...encOf(P).spec.stations.monolith.map((r) => Math.max(r[1], r[2])));
+
+test('CC-4b: a board whose case screws fit keeps its size exactly (S09 on main: 4 case screws, rear ones too, no widening)', async () => {
+  const s09 = syntheticBoards().find((b) => b.id === 'S09');
+  const { lp, r } = byPrompt(s09.build());
+  const f = encOf(r.project), plan = planOf(r.project);
+  assert.equal(f.spec.clamshell.widen, undefined);
+  assert.deepEqual(plan.blocked, []);
+  assert.deepEqual(plan.bolts.map((b) => b.name), ['front 1', 'front 2', 'rear 1', 'rear 2']);
+  assert.doesNotMatch(r.log.join('|'), /mm wider/); assert.doesNotMatch(lp.say, /mm wider/);
+  const { sc, warnings } = await check(r.project);
+  assert.deepEqual(sc.checks.filter((c) => !c.pass).map((c) => c.label), []);
+  assert.deepEqual(sc.metrics.envelope_mm, [45.4, 11.3, 24.2], 'S09 is the size it was before CC-4b');
+  assert.doesNotMatch(warnings.join('|'), /mm wider|lip alone/);
+  // a board with a rear opening that leaves room for the screws is not widened either
+  const roomy = byPrompt(projectFromParts([['BOARD', [-15, 15, -9, 9, 0, 1.6]], ['USB', [10, 16, -4, 4, 1.6, 4.6]]], 'narrow rear USB')).r.project;
+  assert.equal(encOf(roomy).spec.clamshell.widen, undefined); assert.equal(planOf(roomy).bolts.length, 4);
+});
+
+test('CC-4b: S09 with its rear opening through the rear face gets rear case screws, the case wider by the reported minimum, and passes every row', async () => {
+  const { lp, r } = byPrompt(projectFromParts(S09_REAR, 'thin board, pad over the rear edge'));
+  const P = r.project, f = encOf(P), wd = f.spec.clamshell.widen, plan = planOf(P);
+  assert.deepEqual(wd, { mm: 3.8, side: 1.9, ends: ['rear'], by: ['PAD'] });
+  assert.ok(P.pcb.cutouts.some((c) => c.name === 'port: PAD' && c.cap && c.box[1] > f.spec.xRear), 'the opening runs out through the rear');
+  assert.deepEqual(plan.blocked, []);
+  const rear = plan.bolts.filter((b) => /^rear/.test(b.name));
+  assert.equal(rear.length, 2); assert.equal(plan.bolts.length, 4);
+  assert.deepEqual(rear.map((b) => Math.abs(b.z)), [9, 9], 'beside the opening (|z| 6.3 + boss 2.4 + 0.3)');
+  // the minimum: the same case 1.9 mm narrower a side is blocked at the rear (only the front screws), 0.1 mm less widening still is
+  const narrow = by(f.spec.stations, -1.9);
+  const p0 = planOf(P, narrow); assert.deepEqual(p0.blocked.map((b) => [b.end, b.through, b.by]), [['rear', true, ['PAD']]]); assert.equal(p0.bolts.length, 2);
+  assert.equal(planOf(P, by(narrow, 1.8)).blocked.length, 1); assert.equal(planOf(P, by(narrow, 1.9)).blocked.length, 0);
+  // the log, the warnings and the reply say so
+  const line = 'the case is 3.8 mm wider (1.9 mm each side) so the rear case screws fit beside the PAD opening';
+  assert.ok(r.log.some((l) => l.endsWith('clamshell: ' + line)), r.log.join('|')); assert.match(lp.say, /The case is 3\.8 mm wider \(1\.9 mm each side\) so the rear case screws fit beside the PAD opening/);
+  assert.doesNotMatch(lp.say + r.log.join('|'), /lip alone/);
+  const { sc, warnings } = await check(P);
+  assert.ok(warnings.some((w) => w.includes(line)), warnings.join('|'));
+  assert.deepEqual(sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`), []); assert.equal(sc.passed, true);
+  for (const label of CLAMSHELL_CHECKS) assert.ok(row(sc, label), label);
+  assert.match(row(sc, 'screw engagement').detail, /^4 screws/); assert.match(row(sc, 'screw engagement').detail, /case screw rear 1 .*case screw rear 2/);
+  assert.ok(Math.abs(sc.metrics.envelope_mm[2] - 2 * (halfOf(P) - 1.9) - 3.8) < 0.05, 'the built case is 3.8 mm wider than the unwidened section');
+  assert.match(row(sc, 'fits A1 mini build volume (180³)').detail, /45\.9 × 11\.3 × 28 mm/, 'bed fit is measured on the wider case');
+});
+
+test('CC-4b: the rule is general: two rear openings, openings through both ends; a side opening still reaches through the moved wall', () => {
+  const two = byPrompt(projectFromParts(REAR_USB, 'rear USB, no holes')).r;
+  assert.deepEqual(encOf(two.project).spec.clamshell.widen, { mm: 2, side: 1, ends: ['rear'], by: ['USB_REAR_1', 'USB_REAR_2'] });
+  assert.equal(planOf(two.project).bolts.length, 4);
+  assert.match(two.log.join('|'), /the case is 2 mm wider \(1 mm each side\) so the rear case screws fit beside the USB_REAR_1 and USB_REAR_2 openings/);
+  const both = byPrompt(projectFromParts(BOTH_ENDS, 'USB through both ends')).r;
+  assert.deepEqual(encOf(both.project).spec.clamshell.widen, { mm: 3.8, side: 1.9, ends: ['front', 'rear'], by: ['USB_F', 'USB_R'] });
+  assert.equal(planOf(both.project).bolts.length, 4);
+  assert.match(both.log.join('|'), /so the front and rear case screws fit beside the USB_F and USB_R openings/);
+  // sizeClamshell on a sleeve design with a hand-made opening through the +z side wall: it grows with the wall, an inner one does not
+  const s = designEnclosure(projectFromParts(S09_REAR, 'pad over the rear edge'), 'a1', {}).project, f = encOf(s);
+  const spec = structuredClone(f.spec), pcb = structuredClone(s.pcb);
+  pcb.cutouts.push({ name: 'side slot', shape: 'box', box: [-3, 3, 0, 1, 5, 20] }, { name: 'inside', shape: 'box', box: [-3, 3, 0, 1, -2, 2] });
+  const out = sizeClamshell(s, 'a1', spec, pcb, { wall: 1.6, clearance: 0.3 });
+  assert.equal(spec.clamshell.widen.side, 1.9); assert.equal(out.plan.bolts.length, 4);
+  assert.deepEqual(pcb.cutouts.find((c) => c.name === 'side slot').box, [-3, 3, 0, 1, 5, 21.9]);
+  assert.deepEqual(pcb.cutouts.find((c) => c.name === 'inside').box, [-3, 3, 0, 1, -2, 2]);
 });

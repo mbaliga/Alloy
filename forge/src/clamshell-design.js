@@ -40,11 +40,26 @@ export function mountingHoles(project, assetId) {
 /** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
 export const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
 export const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
+/** Widen a station table by d on each side: both half widths (hb, columns 1 and 2) grow by d, nothing else moves. */
+export const widenTable = (tab, d) => shiftCol(shiftCol(tab, 1, d), 2, d);
+export const WIDEN_STEP = 0.1, WIDEN_MAX = 10; // mm a side: the search step and the most it will widen
 
 /**
- * Size the case for the clamshell: write spec.clamshell, lengthen the ends for the case screws when the board has no mounting holes, and
- * raise the top or lower the floor until every screw reaches two diameters into the lid with its head sunk in the floor.
- * Mutates `spec` and `pcb` (a rear opening grows with the rear margin). Returns { plan, log }.
+ * The least widening (mm a side, in WIDEN_STEP steps) that lets every case screw position fit at each end where an opening through that
+ * end wall takes the room now; null when no end is blocked that way, or when WIDEN_MAX a side is not enough. Pure: plans only.
+ */
+export function widenForEndScrews(pcb, enc, style = 'monolith') {
+  const planAt = (d) => { const e = d ? { ...enc, stations: Object.fromEntries(Object.entries(enc.stations).map(([k, t]) => [k, widenTable(t, d)])) } : enc, ref = frameOf(pcb, e); return clamshellPlan(pcb, e, stationsFor(e, ref, style), ref); };
+  if (!planAt(0).blocked.some((b) => b.through)) return null;
+  for (let i = 1; i * WIDEN_STEP <= WIDEN_MAX + 1e-9; i++) { const d = r2(i * WIDEN_STEP); if (!planAt(d).blocked.some((b) => b.through)) return d; }
+  return null;
+}
+
+/**
+ * Size the case for the clamshell: write spec.clamshell, lengthen the ends for the case screws when the board has no mounting holes, widen
+ * it by the minimum when an opening through an end wall takes that end's screws (CC-4b), and raise the top or lower the floor until every
+ * screw reaches two diameters into the lid with its head sunk in the floor.
+ * Mutates `spec` and `pcb` (a rear opening grows with the rear margin, a side opening with the widening). Returns { plan, log }.
  */
 export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fastener = 'M2', style = 'monolith' }) {
   const log = [];
@@ -62,6 +77,20 @@ export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fa
     // an opening through the rear end must now reach through the rear wall where it moved to
     pcb.cutouts = (pcb.cutouts || []).map((c) => (c.cap && c.box ? { ...c, box: [c.box[0], r2(Math.max(c.box[1], c.box[1] + m)), ...c.box.slice(2)] } : c));
     ({ plan, ref } = planNow());
+    // CC-4b (owner decision 2026-12-18): an opening through an end wall that takes an end's case screws widens the case by the minimum that
+    // lets every screw position of that end fit beside it. A case whose screws already fit keeps its size exactly.
+    const ends = plan.blocked.filter((b) => b.through);
+    if (ends.length) {
+      const w0 = widenForEndScrews(pcb, encOf(), style);
+      if (w0) {
+        const st0 = stationsFor(encOf(), ref, style), zc = st0[0].zc || 0, half = Math.max(...st0.map((q) => Math.max(q.hb, q.ht)));
+        for (const key of Object.keys(spec.stations)) spec.stations[key] = widenTable(spec.stations[key], w0);
+        // an opening through a side wall must still reach through it where it moved to
+        pcb.cutouts = (pcb.cutouts || []).map((c) => (c.box ? { ...c, box: c.box.map((v, i) => (i === 5 && v > zc + half - wall ? r2(v + w0) : i === 4 && v < zc - half + wall ? r2(v - w0) : v)) } : c));
+        spec.clamshell.widen = { mm: r2(2 * w0), side: w0, ends: ends.map((b) => b.end), by: [...new Set(ends.flatMap((b) => b.by))] };
+        ({ plan, ref } = planNow());
+      }
+    }
   }
   if (plan.need.dyBottom > 0) { for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftCol(spec.stations[key], 3, -plan.need.dyBottom); spec.yBottom = r2(spec.yBottom - plan.need.dyBottom); log.push(`clamshell: the floor is ${plan.need.dyBottom} mm lower so the screw heads sink into it`); ({ plan, ref } = planNow()); }
   if (plan.need.dyTop > 0) { const dy = plan.need.dyTop; for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftCol(spec.stations[key], 4, dy); log.push(`clamshell: the top is ${dy} mm higher so every screw reaches two diameters into the lid`); ({ plan, ref } = planNow()); }
