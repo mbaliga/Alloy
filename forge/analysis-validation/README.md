@@ -75,7 +75,7 @@ A case of any kind may carry `"expectedDivergence": "<why, one sentence or more>
 it is counted separately in the summary line (`N DIVERGE`), and, like a skipped case, it blocks the analysis from returning `validated`. If the case
 passes, it is a plain PASS.
 
-Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % apart, 15 % tolerance) and `structural.json` / `plate-hole-kirsch-default-voxelizer` (A3 plate with a hole at the default conservative voxelizer, 12.9 % under the Kirsch reference against 10 %). Both are listed in the summary line as DIVERGE and are not passes.
+Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % apart, 15 % tolerance) and `structural.json` / `plate-hole-kirsch-conservative-voxelizer` (A3 plate with a hole at the conservative voxelizer, the default before A3-fix, 12.9 % under the Kirsch reference against 10 %; the default since A3-fix, the hybrid voxelizer with the surface recovery, passes as `plate-hole-kirsch-default-voxelizer`). Both are listed in the summary line as DIVERGE and are not passes.
 
 ### Slow cases
 

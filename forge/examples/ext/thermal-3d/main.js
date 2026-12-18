@@ -181,6 +181,68 @@ function paintMeshTouch(grid, mat, mesh, id) {
   return touched;
 }
 
+/**
+ * Thin-wall pass of the hybrid fill (A3): run after every body's parity fill instead of paintMeshTouch. A still-empty voxel a triangle
+ * passes through is added only when that triangle has no solid voxel behind it: none of the voxel's 26 neighbours that lie on the inner
+ * side of the triangle (within 60 degrees of the inward normal: face, edge and corner neighbours alike) is solid after the fill. A thick
+ * body therefore keeps its volume-preserving centre fill (every surface voxel, on a flat face or on a curved staircase, has solid
+ * behind it, so no voxel hangs on the solid by an edge or a corner, which would make the solve slow), and a wall or a fin thinner than
+ * a voxel, which the centre fill can lose, keeps the voxels it touches. Decisions read the fill only (voxels added by this pass do not
+ * count as support), so the result does not depend on the order of the triangles. Returns the count.
+ */
+function paintMeshTouchThin(grid, mat, mesh, id) {
+  const { origin: lo, h, dims: [nx, ny, nz] } = grid, pos = mesh.positions, idx = mesh.indices, nt = idx.length / 3, add = [];
+  const e = h * 0.5 * (1 - 1e-3), nb = [];
+  for (let dk = -1; dk <= 1; dk++) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (di || dj || dk) nb.push([di, dj, dk, Math.hypot(di, dj, dk)]);
+  for (let t = 0; t < nt; t++) {
+    const a = idx[3 * t] * 3, b = idx[3 * t + 1] * 3, c = idx[3 * t + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], nl = Math.hypot(n[0], n[1], n[2]); if (!(nl > 0)) continue;
+    const inner = nb.filter(([di, dj, dk, dl]) => -(di * n[0] + dj * n[1] + dk * n[2]) >= 0.5 * nl * dl); // cos >= 0.5 with the inward normal
+    const rng = [0, 1, 2].map((k) => {
+      const mn = Math.min(pos[a + k], pos[b + k], pos[c + k]), mx = Math.max(pos[a + k], pos[b + k], pos[c + k]);
+      return [Math.max(0, Math.floor((mn - lo[k]) / h)), Math.min(grid.dims[k] - 1, Math.ceil((mx - lo[k]) / h) - 1)];
+    });
+    for (let k = rng[2][0]; k <= rng[2][1]; k++) for (let j = rng[1][0]; j <= rng[1][1]; j++) for (let i = rng[0][0]; i <= rng[0][1]; i++) {
+      const v = i + nx * (j + ny * k); if (mat[v] !== 0) continue;
+      if (!triBoxOverlap(lo[0] + (i + 0.5) * h, lo[1] + (j + 0.5) * h, lo[2] + (k + 0.5) * h, e, pos, a, b, c)) continue;
+      let backed = false;
+      for (const [di, dj, dk] of inner) {
+        const a2 = i + di, b2 = j + dj, c2 = k + dk; if (a2 < 0 || b2 < 0 || c2 < 0 || a2 >= nx || b2 >= ny || c2 >= nz) continue;
+        const m2 = mat[a2 + nx * (b2 + ny * c2)]; if (m2 !== 0 && m2 !== CAVITY) { backed = true; break; }
+      }
+      if (!backed) add.push(v);
+    }
+  }
+  let touched = 0; for (const v of add) if (mat[v] === 0) { mat[v] = id; touched++; }
+  return touched;
+}
+
+/**
+ * Where the true surface runs through the grid (A3's stress recovery at the surface): `inside[v]` is the owner id of the body whose mesh
+ * holds the centre of voxel v (parity, as paintMeshFill; 0 = none) and `cut[v]` is 1 when a triangle of any mesh passes through the open
+ * voxel (a face that only lies on the voxel's boundary does not cut it). A voxel with its centre inside and no cut lies wholly in the solid.
+ */
+function surfaceCells(grid, meshes) {
+  const { origin: lo, h, dims: [nx, ny] } = grid, inside = new Uint8Array(grid.total), cut = new Uint8Array(grid.total), e = h * 0.5 * (1 - 1e-3);
+  for (const m of meshes) paintMeshFill(grid, inside, m, m.id);
+  for (const m of meshes) {
+    const pos = m.positions, idx = m.indices, nt = idx.length / 3;
+    for (let t = 0; t < nt; t++) {
+      const a = idx[3 * t] * 3, b = idx[3 * t + 1] * 3, c = idx[3 * t + 2] * 3;
+      const rng = [0, 1, 2].map((k) => {
+        const mn = Math.min(pos[a + k], pos[b + k], pos[c + k]), mx = Math.max(pos[a + k], pos[b + k], pos[c + k]);
+        return [Math.max(0, Math.floor((mn - lo[k]) / h)), Math.min(grid.dims[k] - 1, Math.ceil((mx - lo[k]) / h) - 1)];
+      });
+      for (let k = rng[2][0]; k <= rng[2][1]; k++) for (let j = rng[1][0]; j <= rng[1][1]; j++) for (let i = rng[0][0]; i <= rng[0][1]; i++) {
+        const v = i + nx * (j + ny * k); if (cut[v]) continue;
+        if (triBoxOverlap(lo[0] + (i + 0.5) * h, lo[1] + (j + 0.5) * h, lo[2] + (k + 0.5) * h, e, pos, a, b, c)) cut[v] = 1;
+      }
+    }
+  }
+  return { inside, cut };
+}
+
 /** Paint an axis-aligned box [x0,x1,y0,y1,z0,z1] (mm) into empty voxels whose centres lie inside it. At least one voxel (the one holding the centre) is painted. Returns the voxel count. */
 function paintBox(grid, mat, box, id) {
   const { origin: lo, h, dims: [nx, ny, nz] } = grid;
@@ -320,7 +382,9 @@ function buildVoxelModel({ meshes, bbox, paint = null, h = null, budget = 600000
     }
     const mat = new Uint8Array(grid.total), paints = meshes.map((m) => ({ id: m.id, ...paintMeshFill(grid, mat, m, m.id), touched: 0 }));
     // all interiors first, then every conservative pass into the voxels still empty, so the result does not depend on body order
-    if (conservative) meshes.forEach((m, i) => { paints[i].touched = paintMeshTouch(grid, mat, m, m.id); });
+    // conservative 'thin' (A3's hybrid fill): only the touched voxels a thin wall needs, see paintMeshTouchThin
+    if (conservative === 'thin') meshes.forEach((m, i) => { paints[i].touched = paintMeshTouchThin(grid, mat, m, m.id); });
+    else if (conservative) meshes.forEach((m, i) => { paints[i].touched = paintMeshTouch(grid, mat, m, m.id); });
     if (paint) paint(grid, mat);
     const air = classifyAir(grid, mat), struct = buildStructure(grid, mat);
     out = { grid, mat, struct, air, stats: { paints, active: struct.n, attempts: tries + 1 } };
