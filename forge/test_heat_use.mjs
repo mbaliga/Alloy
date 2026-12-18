@@ -243,9 +243,11 @@ test('Heat 3D: continuous is unchanged; a cycle solves at the average power, rep
     assert.deepEqual(rs.summary.filter((s) => s.metric !== 'solve_seconds'), rc.summary.filter((s) => s.metric !== 'solve_seconds')); assert.equal(rc.use, undefined);
     const r = await cyc.runner.run(cyc.box.P, cyc.box.build, E3, 'thermal-3d'), c = rows(rc), u = rows(r);
     assert.equal(r.use.kind, 'periodic'); assert.equal(r.use.text, '10 min on, 20 min off, repeating');
-    // the field is the steady state at the time-averaged power: the average rise of the hottest point is near a third of the continuous one (less than a third: convection improves when hotter)
+    // the field is the steady state at the time-averaged power, a third of the continuous power. The average rise of the hottest point is a little MORE than a third
+    // of the continuous rise: natural convection gets weaker as the case gets cooler (h grows as dT^0.25, so dT grows as power^0.8), and (1/3)^0.8 = 0.415.
+    // Radiation and the fixed conduction paths pull it back toward 1/3, so the rise ratio sits between 1/3 and about 0.42; 0.42 is the pure-convection limit.
     const rise = (v) => v - 25;
-    assert.ok(rise(u.avg_max_temp) < rise(c.max_temp) * 0.36 && rise(u.avg_max_temp) > rise(c.max_temp) * 0.25, `avg ${u.avg_max_temp} against ${c.max_temp}`);
+    assert.ok(rise(u.avg_max_temp) < rise(c.max_temp) * 0.42 && rise(u.avg_max_temp) > rise(c.max_temp) * 0.25, `avg ${u.avg_max_temp} against ${c.max_temp}`);
     assert.ok(u.max_temp > u.avg_max_temp && u.max_temp < u.continuous_max_temp && u.max_outer_surface_temp < u.continuous_max_outer_surface_temp);
     assert.ok(Math.abs(u.continuous_max_temp - c.max_temp) < 0.25 * rise(c.max_temp), `the scaled bound ${u.continuous_max_temp} is close to the real continuous ${c.max_temp}`);
     assert.ok(u.continuous_max_temp >= c.max_temp - 0.05, 'and errs high, never low: convection improves with temperature');
