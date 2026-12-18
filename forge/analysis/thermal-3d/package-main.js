@@ -566,9 +566,42 @@ const ASSUMPTIONS = [
 ];
 
 /** The analysis run (in the Worker). */
+/**
+ * A use profile for the steady run: the power each heat source is solved at. A cycle runs at its time average (power x on / (on + off)), a single burst and a
+ * continuous source at the power while on (the field of a burst is then the bound; the peak of the burst comes from the lumped model). null for all-continuous.
+ */
+function useSolveInput(input) {
+  const cond = (input.setup && input.setup.conditions) || {}, heat = cond.heat || [];
+  const srcs = heat.map((h) => ({ id: h.id, p_W: h.power_W, use: useOfHeat(cond, h) }));
+  if (!srcs.some((x) => normUse(x.use) !== null) || !(srcs.reduce((a, x) => a + x.p_W, 0) > 0)) return null;
+  const scaled = heat.map((h, i) => ({ ...h, power_W: h.power_W * dutyOf(srcs[i].use) }));
+  return { srcs, input: { ...input, setup: { ...input.setup, conditions: { ...cond, heat: scaled } } } };
+}
+
+/**
+ * Calibrate the lumped chain from a finished steady solve and run the profile. Hottest first: the cells that carry the heat (a part's watts or a body's), the rest of the
+ * board and parts, the rest of the bodies (the shell). A node's temperature is the capacity-weighted mean of its cells, its capacity the sum of rho cp V of them.
+ */
+function useFromSim(model, sim, srcs) {
+  const { n, own, owners, cap, qCell } = model, acc = [0, 1, 2].map(() => ({ C: 0, CT: 0, q: 0 }));
+  for (let a = 0; a < n; a++) {
+    if (own[a] === CAVITY) continue;
+    const k = qCell[a] > 0 ? 0 : owners[own[a]].kind !== 'body' ? 1 : 2;
+    acc[k].C += cap[a]; acc[k].CT += cap[a] * sim.T[a]; acc[k].q += qCell[a];
+  }
+  const names = ['hot', 'mid', 'shell'], list = acc.map((x, k) => (x.C > 0 ? { name: names[k], T: x.CT / x.C, C: x.C, q: x.q } : null)).filter(Boolean);
+  if (!list.length || list[0].name !== 'hot') return null; // no heated cell: nothing to run the profile on
+  const iMid = list.findIndex((x) => x.name === 'mid'), iShell = list.findIndex((x) => x.name === 'shell');
+  const par = calibrateChain(list, model.Tamb), sources = srcs.map((s) => ({ ...s, node: 0 })), resp = useResponse(par, sources), f = useFactors(par, resp, sources);
+  return { resp, f, Ta: model.Tamb, nodes: list.length, idx: { hot: 0, mid: iMid >= 0 ? iMid : 0, shell: iShell >= 0 ? iShell : list.length - 1 } };
+}
+
 async function runThermal3D(input, ctx) {
   const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input);
   const warnings = [...sw];
+  const useRun = settings.mode === 'steady' ? useSolveInput(input) : null; // a transient run is the power while on, started cold: the profile applies to the steady field only
+  if (settings.mode !== 'steady' && useSolveInput(input)) warnings.push('A use profile is set; a transient run applies the power while on from the start and ignores it.');
+  const solveInput = useRun ? useRun.input : input;
   ctx.progress(0.02);
   // backend: WebGPU first (when allowed and the grid is big enough to be worth it), otherwise the CPU
   let backend = cpuBackend, gpuNote = null;
@@ -577,8 +610,8 @@ async function runThermal3D(input, ctx) {
   if (wantGpu) { gpu = await gpuBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuBackend.lastError ? ` (${gpuBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
   if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in about half a minute'}). Set Resolution to Fine for a closer look; it takes longer.`); }
-  let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
-  if (gpu && settings.backend === 'auto' && model.n < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
+  let model = buildModel(solveInput, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
+  if (gpu && settings.backend === 'auto' && model.n < 20000) { gpu = null; model = buildModel(solveInput, settings, { backendKind: 'cpu', device }); }
   if (gpu) backend = gpu;
   if (gpuNote) warnings.push(gpuNote);
   if (ctx.signal.aborted) throw new Error('cancelled');
@@ -590,7 +623,7 @@ async function runThermal3D(input, ctx) {
     if (!gpu) throw e;
     // the device refused the buffers (too large for this GPU): fall back to the CPU with the smaller CPU grid and say so
     warnings.push(`WebGPU could not allocate this grid (${String((e && e.message) || e).slice(0, 120)}); the CPU solver is used with a smaller grid.`);
-    gpu = null; backend = cpuBackend; model = buildModel(input, settings, { backendKind: 'cpu', device }); op = await mkOp();
+    gpu = null; backend = cpuBackend; model = buildModel(solveInput, settings, { backendKind: 'cpu', device }); op = await mkOp();
   }
   const t1 = Date.now();
   let sim;
@@ -598,7 +631,7 @@ async function runThermal3D(input, ctx) {
   const tSolve = (Date.now() - t1) / 1000;
   const sm = summarise(model, sim, settings), { grid, owners } = model, C = (x) => x - KELVIN;
   const q = sim.q, Qout = q.conv + q.rad + q.contact + q.fixed + q.vent;
-  const rows = [
+  let rows = [
     { metric: 'max_temp', value: C(settings.mode === 'transient' ? sim.hist.peakK : sm.maxT), unit: '°C', where: sm.where(sm.maxA) },
     { metric: 'max_component_temp', value: C(sm.maxC), unit: '°C', where: sm.where(sm.maxCa) },
     { metric: 'max_outer_surface_temp', value: C(sm.maxS), unit: '°C', where: sm.maxSa >= 0 ? sm.where(sm.maxSa) : undefined },
@@ -620,15 +653,48 @@ async function runThermal3D(input, ctx) {
     { metric: 'solver_iterations', value: sim.iters, unit: '' }, { metric: 'solve_seconds', value: +(tSolve).toFixed(3), unit: 's' });
   void Qout;
   rows.push(...partTemperatureRows(model, sim, input));
+  // a use profile: the field above is the steady state at the time-averaged power; the peak during use is that field scaled by the lumped peak-to-mean ratio of the same design
+  let useInfo = null, fieldNote = null, fieldBrief = null; const uu = useRun ? useFromSim(model, sim, useRun.srcs) : null;
+  if (uu) {
+    const { resp, f, Ta, idx } = uu, TaC = Ta - KELVIN, at = (v, k, a) => TaC + a[k] * (v - TaC), node = { max_temp: idx.hot, max_component_temp: idx.hot, max_outer_surface_temp: idx.shell, max_exposed_part_temp: idx.shell }, extra = [];
+    const partNode = (m) => { const part = (rows.find((r) => r.metric === 'part_mean.' + m) || {}).part; return part && part.power_W > 0 ? idx.hot : idx.mid; }; // a part that carries heat follows the hot node, the others the board
+    rows = rows.map((row) => {
+      const m = row.metric;
+      if (m in node) {
+        if (m !== 'max_exposed_part_temp') extra.push({ metric: `continuous_${m}`, value: at(row.value, node[m], f.cont), unit: '°C' }, { metric: `avg_${m}`, value: at(row.value, node[m], f.mean), unit: '°C' });
+        return { ...row, value: at(row.value, node[m], f.peak) };
+      }
+      let mm = /^part_peak\.(.+)$/.exec(m); if (mm) return { ...row, value: at(row.value, partNode(mm[1]), f.peak) };
+      mm = /^part_mean\.(.+)$/.exec(m); if (mm) return { ...row, value: at(row.value, partNode(mm[1]), f.mean) };
+      if (m === 'total_heat') return { ...row, value: resp.Q };
+      return row;
+    });
+    if (resp.kind === 'periodic') extra.push({ metric: 'average_heat', value: useRun.srcs.reduce((a, x) => a + x.p_W * (normUse(x.use) && normUse(x.use).mode === 'once' ? 0 : dutyOf(x.use)), 0), unit: 'W' });
+    if (resp.kind === 'periodic' && !resp.mixed) extra.push({ metric: 'use_period', value: resp.window_s, unit: 's' });
+    if (resp.settled && resp.kind === 'periodic') extra.push({ metric: 'use_settle_time', value: resp.settle_s, unit: 's' });
+    if (resp.kind === 'once' && resp.cool_s !== null) extra.push({ metric: 'use_cool_time', value: resp.cool_s, unit: 's' });
+    extra.push({ metric: 'use_settled', value: resp.settled ? 1 : 0, unit: '' });
+    rows.push(...extra);
+    const text = useSummaryText(useRun.srcs), assumed = useRun.srcs.some((x) => x.use && x.use.assumed) || !!(input.setup.conditions.use && input.setup.conditions.use.assumed);
+    useInfo = { text, kind: resp.kind, assumed, settled: resp.settled, mixed: !!resp.mixed, ...(resp.kind === 'once' && resp.cool_s !== null ? { cool_s: resp.cool_s } : {}), ...(resp.settle_s ? { settle_s: resp.settle_s } : {}), peakFactor: { hot: f.peak[idx.hot], shell: f.peak[idx.shell] }, nodes: uu.nodes };
+    const pk = rows.find((r) => r.metric === 'max_temp').value, cn = rows.find((r) => r.metric === 'continuous_max_temp').value;
+    fieldNote = resp.kind === 'periodic'
+      ? `Steady state at the average power (${+model.Qin.toPrecision(3)} W of ${+resp.Q.toPrecision(3)} W while on): the middle of the swing. Peak during use about ${pk.toFixed(0)} °C (estimate); left running ${cn.toFixed(0)} °C.`
+      : `Steady state at the power while on: the bound for ${text}. The burst itself peaks lower, about ${pk.toFixed(0)} °C (estimate).`;
+    fieldBrief = resp.kind === 'periodic' ? `Average power field · peak ~${pk.toFixed(0)} °C (estimate)` : `Power-on field · burst peak ~${pk.toFixed(0)} °C (estimate)`; // the phone legend has room for one line
+    warnings.push(`Use profile: ${text}. The field is the steady state at ${resp.kind === 'periodic' ? 'the time-averaged power' : 'the power while on'}; the peak rows are that field scaled by the peak-to-mean ratio of a lumped chain of nodes calibrated on this run (the parts that carry heat; the board and parts; the enclosure), with heat capacity from the voxel materials. The left-running rows scale the same field linearly (a little high: convection improves with temperature). Heat flow rows are at ${resp.kind === 'periodic' ? 'the average' : 'the on'} power. Estimate.`);
+    if (resp.kind === 'periodic' && !resp.settled) warnings.push(`The profile had not settled after ${fmtDur(resp.simulated_s)} of simulated use; the peak shown may still rise.`);
+    if (resp.mixed) warnings.push('Heat sources with different profiles: the peak is the highest in the last window of the longest period (the worst overlap may not be in it).');
+  } else if (useRun) warnings.push('A use profile is set but the model has no board or part to heat; it was ignored.');
   // fields: voxel temperature (outside air has no value) and a per-vertex surface temperature on each body
   const total = grid.total, vox = new Float32Array(total).fill(NaN);
   for (let a = 0; a < model.n; a++) vox[model.struct.cells[a]] = C(sim.T[a]);
   const gridInfo = { origin: grid.origin, h: grid.h, dims: grid.dims, active: model.n, budget: model.budget };
-  const fields = [{ name: 'temperature', unit: '°C', kind: 'voxel', data: vox, grid: gridInfo }];
+  const fields = [{ name: 'temperature', unit: '°C', kind: 'voxel', data: vox, grid: gridInfo, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) }];
   for (const b of input.bodies) {
     const pos = b.positions, nv = pos.length / 3, d = new Float32Array(nv);
     for (let i = 0; i < nv; i++) d[i] = C(sampleCells(model, sim.T, pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], model.Tamb));
-    fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d });
+    fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) });
   }
   // honest statements
   const gridLine = `Grid: ${grid.dims.join('×')} voxels of ${grid.h.toFixed(3)} mm, ${model.n.toLocaleString('en')} active (budget ${model.budget.toLocaleString('en')} for ${settings.quality} on ${gpu ? (device === 'phone' ? 'a phone GPU' : 'a laptop GPU') : settings.backend === 'cpu' ? 'the CPU' : 'the CPU fallback'}; hard limit ${GRID_HARD_LIMIT.active.toLocaleString('en')} active, ${GRID_HARD_LIMIT.total.toLocaleString('en')} cells).`;
@@ -649,7 +715,7 @@ async function runThermal3D(input, ctx) {
   for (const o of owners.slice(1)) if (o.kind !== 'body') warnings.push(`Part "${o.name}" (${o.kind}): ${o.material}.`);
   warnings.push('Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json) but the 3D enclosure reference from the Alloy Runner (Elmer) does not exist yet, so the result is not claimed as validated.');
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate' };
+  return { summary: rows, fields, warnings, validity: 'estimate', ...(useInfo ? { use: useInfo } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

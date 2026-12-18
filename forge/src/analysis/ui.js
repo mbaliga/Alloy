@@ -3,7 +3,7 @@
 // manage materials, export a report. Same style as the rest of the editor (docs/STYLE.md): glass, mono labels, explanations behind `i`
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
 import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from './materials.js';
-import { units, FACES, ACCEL_ASSUMPTION, G0 } from './conditions.js';
+import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from './conditions.js';
 import { VALIDITY_TEXT, compare } from './result.js';
 import { resolveSetup } from './setup.js';
 import { buildReport } from './report.js';
@@ -19,9 +19,9 @@ import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
 import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from './defaults.js';
-import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, TERMS } from '../labels.js';
+import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, TERMS } from '../labels.js';
 
-const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0 && !r.invalid; // a run that has not settled says so on its badge
+const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
 // The analyses that ship with Forge, always offered by plain name (a pick installs and switches one on from the app's own files: no Settings step).
 export const BUILT_IN = [
@@ -36,7 +36,7 @@ const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 export function mountAnalyze(env) {
   const { h, S, tip, say, blip, runner, extUi, client } = env;
   const st = { sel: '', running: false, userRun: false, jobs: null, jobsError: '', jobsBusy: false, progress: 0, result: null, rows: [], error: '', ac: null, shown: new Set(), slice: { axis: 'z', frac: 0.5 }, setup: null, recent: {} };
-  let box = null, bar = null, remEl = null;
+  let box = null, bar = null, remEl = null, rendering = false, renderAgain = false;
   const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render(), repaintRegister: () => paintRegister() });
   // ───────── the risk register (A6e): the flags of every durability result that matches this design (read from the cache; nothing is run for it)
   let regBox = null, regBusy = false;
@@ -67,7 +67,7 @@ export function mountAnalyze(env) {
   // ───────── time before a run, and the one sentence after it
   const hasGpu = () => typeof navigator !== 'undefined' && !!navigator.gpu;
   const etaOf = (d) => { const q = ((((S.project.ext || {})[d.ext] || {}).settings || {}).quality) ?? ((d.item.settings || []).find((x) => x.key === 'quality') || {}).def ?? 'auto'; const e = etaSeconds({ id: d.item.id, quality: q, gpu: hasGpu(), history: loadHistory() }), cap = d.item.id === 'airflow' ? ((((S.project.ext || {})[d.ext] || {}).settings || {}).max_seconds) : 0; if (d.item.id === 'airflow') { const lim = cap > 0 ? cap : 90; return { seconds: lim, measured: false, key: e.key }; } return e; }; // ONE estimate for an airflow run: its time limit (the run stops by a work budget at that limit and by the clock at 1.6 x it); the note under the card says the same number
-  const STR_UP = 'xyz.mdhv.structural/structural', SHORT = { heat: 'board heat', airflow: 'natural convection', mount: 'fixed base', preset: '1 m drop', duty: 'default duty' };
+  const STR_UP = 'xyz.mdhv.structural/structural', SHORT = { heat: 'board heat', airflow: 'natural convection', mount: 'fixed base', preset: '1 m drop', duty: 'default duty', use: 'assumed use' };
   /** Write the defaults nothing was set for (analysis/defaults.js) into the project as one step that is not an undo entry: they are shown, editable and marked ASSUMED. */
   function materialize() {
     const d = current(), { ops: o } = seedOps(S.project, S.result, d ? ASSUMED_FOR[d.item.id] || null : null); if (!o.length) return false;
@@ -157,7 +157,7 @@ export function mountAnalyze(env) {
       st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
       st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
       refreshOverlays(); dur.setResult(r); recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
-      const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtValue(m.metric, m.value, m.unit || '')}`).join(' · ');
+      const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtRow(m)}`).join(' · ');
       const vd0 = r.invalid ? null : verdictData(r), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
       const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
       const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
@@ -233,11 +233,11 @@ export function mountAnalyze(env) {
     if (f.kind === 'surface') {
       const b = S.result && S.result.bodies.find((x) => x.name === f.body); if (!b) return null;
       const m = b.mesh || b.view;
-      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null };
+      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: f.range || null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null, brief: f.brief || null };
     }
     if (f.kind === 'voxel') {
       const n = f.grid.dims['xyz'.indexOf(st.slice.axis)];
-      return { kind: 'slice', label: f.name, unit: f.unit, field: { data: f.data, grid: f.grid }, axis: st.slice.axis, index: Math.round(st.slice.frac * (n - 1)), validity: st.result.validity, range: null,
+      return { kind: 'slice', label: f.name, unit: f.unit, field: { data: f.data, grid: f.grid }, axis: st.slice.axis, index: Math.round(st.slice.frac * (n - 1)), validity: st.result.validity, range: null, note: f.note || null, brief: f.brief || null,
         // the slice IS the section plane: moving it moves the cut, and the section bar moves it (secLink)
         onSlice: (axis, frac) => {
           const g = { data: f.data, grid: f.grid }, idx = Math.round(frac * (sliceCountOf(f.grid, axis) - 1));
@@ -326,7 +326,7 @@ export function mountAnalyze(env) {
     }
     if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, stageText(d, st.progress) + remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: d ? etaOf(d).seconds : null })); sec.append(remEl); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
-    if (st.result) sec.append(resultBlock());
+    if (st.result && !(st.running && st.result.invalid)) sec.append(resultBlock()); // a refusal is not left on screen (with its fix button) while a new run is going: it answered the old inputs
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
     if (d) parts.inner.push(checksBlock(d));
     return sec;
@@ -337,7 +337,7 @@ export function mountAnalyze(env) {
   function settingsBlock(d) {
     const stored = (S.project.ext && S.project.ext[d.ext] && S.project.ext[d.ext].settings) || {}, cur = (k, def) => (stored[k] !== undefined ? stored[k] : def);
     const ASSUME = { mode: 'assumed_mode', preset: 'assumed_preset', drop_m: 'assumed_preset', preset_dir: 'assumed_preset', preset_g: 'assumed_preset', drop_stop_mm: 'assumed_preset' };
-    const set = (key, value) => { const next = { ...stored, [key]: value }; if (ASSUME[key]) delete next[ASSUME[key]]; return ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: next }]); }; // an edit of a seeded setting is the person's own now
+    const set = (key, value) => { const now = (S.project.ext && S.project.ext[d.ext] && S.project.ext[d.ext].settings) || {}, next = { ...now, [key]: value }; if (ASSUME[key]) delete next[ASSUME[key]]; return ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: next }]); }; // an edit of a seeded setting is the person's own now; the settings are read as they are now, not as they were when this field was drawn
     const wrap = h('div', { class: 'asettings', id: 'an-settings' });
     const [ib, it] = tip('Saved with the project. A changed setting means a new run.');
     wrap.append(h('div', { class: 'sub' }, 'Settings', ib), it);
@@ -366,26 +366,26 @@ export function mountAnalyze(env) {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
       const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
       if (/^dead_zone_/.test(c.metric) && (r.summary.find((x) => x.metric === 'converged') || {}).value === 0) return h('div', { class: 'verdict', 'data-verdict': c.id }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'n/a (not settled)'));
-      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtValue(c.metric, m.value, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
+      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtRow(m, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
     const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
     const unsettled = (r.summary.find((x) => x.metric === 'converged') || {}).value === 0, nAt = (s) => unsettled && /^dead_zone_/.test(s.metric); // a snapshot's dead-air share is not a number to quote
-    nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': nAt(s) ? 'n/a' : typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '' }, h('span', {}, rowLabel((current() || { item: {} }).item.id, s.metric)), h('b', {}, nAt(s) ? 'n/a (not settled)' : fmtValue(s.metric, s.value, s.unit || ''))))));
+    nums.append(h('div', { class: 'facts' }, r.summary.filter((s) => !/^part_(mean|peak)\./.test(s.metric)).map((s) => h('div', { title: s.where ? `at ${s.where.map((v) => +v.toFixed(1)).join(', ')} mm` : TERMS[s.metric] || '', 'data-metric': s.metric, 'data-value': nAt(s) ? 'n/a' : typeof s.value === 'number' ? String(+s.value.toPrecision(5)) : String(s.value), 'data-unit': s.unit || '', ...(s.capped ? { 'data-capped': '1' } : {}) }, h('span', {}, rowLabel((current() || { item: {} }).item.id, s.metric, !!r.use)), h('b', {}, nAt(s) ? 'n/a (not settled)' : fmtRow(s))))));
     const pt = partTempTable(r, h); if (pt) wrap.append(pt);
     const mb = modesBlock(r); if (mb) wrap.append(mb);
     const sb = shockBlock(r); if (sb) wrap.append(sb);
     const rk = dur.riskBlock(r, (current() || {}).item); if (rk) wrap.append(rk);
-    const allW = [...new Set(r.warnings)], asmW = allW.filter((w) => /^ASSUMED: /.test(w));
+    const allW = [...new Set(r.warnings)], isAsm = (w) => /^ASSUMED: /.test(w) || /^Body ".*?" has no material\b/.test(w), asmW = allW.filter(isAsm); // a body with no material runs as PLA: an assumption, tagged like the others (the report lists it so too)
     for (const w of asmW) nums.append(h('div', { class: 'errbox warn assumed', 'data-warning': '', 'data-assumed': '' }, h('span', { class: 'tag' }, 'ASSUMED'), ' ', w.replace(/^ASSUMED: /, '')));
-    for (const w of allW) if (!/^ASSUMED: /.test(w)) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
+    for (const w of allW) if (!isAsm(w)) nums.append(h('div', { class: 'errbox warn', 'data-warning': '' }, w));
     wrap.append(nums);
     if (r.invalid) nums.open = true; // when the numbers must not be read as an answer, the reasons are not folded away
     if (r.fields.length) {
       wrap.append(h('div', { class: 'sub' }, 'Fields'));
       for (const f of r.fields) {
         const on = st.shown.has(f.name), drawable = true;
-        wrap.append(h('div', { class: 'row' + (on ? ' sel' : '') },
+        wrap.append(h('div', { class: 'row frow' + (on ? ' sel' : ''), 'data-frow': f.name }, // the name keeps its room; the grid line wraps under it (r15: a long grid line squeezed the name to nothing)
           h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm', title: f.name }, fieldLabel(f.name)),
           h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} vertices${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
           h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
@@ -457,6 +457,46 @@ export function mountAnalyze(env) {
     return wrap;
   }
 
+  // ───────── how the device is used over time (analysis/shared/use-profile.js): the global profile and, per heat source, its own
+  const U_UNITS = [['s', 1], ['min', 60], ['h', 3600]];
+  const unitOf = (sec) => (sec >= 3600 && sec % 360 === 0 ? 'h' : sec >= 60 && sec % 60 === 0 ? 'min' : 's');
+  const sameUse = (a, b) => JSON.stringify(a ? { mode: a.mode, on_s: a.on_s, off_s: a.off_s } : null) === JSON.stringify(b ? { mode: b.mode, on_s: b.on_s, off_s: b.off_s } : null);
+  /** The controls of one profile: a preset list, and the numbers (with units) once it is not "Always on". `set(use)` receives a whole new profile (a person's edit is never ASSUMED). */
+  function useEditor(cur, set, key, own) {
+    const norm = normUse(cur), hit = USE_PRESETS.find((p) => sameUse(p.use, norm)), wrap = h('div', { class: 'usectl', 'data-use': key });
+    const opts = [...USE_PRESETS.map((p) => ({ value: p.id, label: p.label })), ...(hit ? [] : [{ value: 'custom', label: `Custom (${useWords(cur)})` }])];
+    const pick = (id) => { const p = USE_PRESETS.find((x) => x.id === id); if (!p) return; set(p.use ? { ...p.use } : own ? { mode: 'continuous' } : null); };
+    const ps = sel(opts, hit ? hit.id : 'custom', pick, own ? 'Own use' : 'Use'); ps.dataset.useKind = 'preset';
+    wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'use')), ps));
+    if (norm) {
+      const one = norm.mode === 'once', numUnit = (sec, lbl, fn) => {
+        const u = unitOf(sec), f = U_UNITS.find((x) => x[0] === u)[1], inp = num(+(sec / f).toFixed(4), () => {}, { label: lbl, style: 'width:76px' }), us = sel(U_UNITS.map((x) => x[0]), u, () => {}, `${lbl} unit`);
+        const go = () => { const v = parseFloat(inp.value); if (Number.isFinite(v)) fn(v * U_UNITS.find((x) => x[0] === us.value)[1]); };
+        inp.onchange = go; us.onchange = go; return h('span', { class: 'xrow', style: 'margin:0;flex-wrap:nowrap' }, inp, us);
+      };
+      const kind = sel([{ value: 'cycle', label: 'On and off' }, { value: 'once', label: 'One burst' }], norm.mode, (v) => set(v === 'once' ? { mode: 'once', on_s: norm.on_s } : { mode: 'cycle', on_s: norm.on_s, off_s: norm.off_s ?? Math.max(norm.on_s, 60) }), 'Kind of use');
+      wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'kind')), kind));
+      wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, one ? 'run' : 'on')), numUnit(norm.on_s, one ? 'Run length' : 'Time on', (sec) => set(one ? { mode: 'once', on_s: sec } : { mode: 'cycle', on_s: sec, off_s: norm.off_s }))));
+      if (!one) wrap.append(h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'off')), numUnit(norm.off_s, 'Time off', (sec) => set({ mode: 'cycle', on_s: norm.on_s, off_s: sec }))));
+    }
+    return wrap;
+  }
+  function useControl(c) {
+    const cur = c.use || null, norm = normUse(cur), box = h('div', { class: 'ause', id: 'use-ctl' });
+    const [ub, ut] = tip('Power is the power while on; always on is the default. Heat reports peak, average and left-running figures.');
+    box.append(h('div', { class: 'sub' }, 'Use', ub), ut);
+    box.append(useEditor(cur, (u) => ops([{ op: 'set_use', use: u }]), 'all', false));
+    box.append(h('div', { class: 'fld' }, h('span', { class: 'lb' }), h('span', { class: 'rv', id: 'use-note', style: 'margin:0' }, cur && cur.assumed ? h('span', { class: 'tag assumed' }, 'ASSUMED') : null, cur && cur.assumed ? ' ' : '', cur ? useWords(cur) : 'always on', !cur ? h('span', { class: 'tag', style: 'margin-left:6px' }, 'default') : null)));
+    return box;
+  }
+  function ownUseRow(c, hs) {
+    const has = hs.use != null, row = h('div', { class: 'xrow own-use', 'data-own-use': hs.id });
+    const eff = useOfHeat(c, hs), label = has ? 'own use' : 'follows the use above';
+    row.append(h('button', { class: 'chip' + (has ? ' on' : ''), 'aria-pressed': has ? 'true' : 'false', 'aria-label': `Own use for ${hs.target.pcb != null ? hs.target.pcb : hs.target.body}`, title: 'Give this source its own use', onclick: () => ops([{ op: 'set_use', source: hs.id, use: has ? null : (eff ? { ...eff } : { mode: 'continuous' }) }]) }, 'own use'), h('span', { class: 'tag' }, has ? (hs.use.assumed ? 'ASSUMED ' : '') + useWords(hs.use) : label));
+    if (has) { const e = useEditor(hs.use, (u) => ops([{ op: 'set_use', source: hs.id, use: u }]), hs.id, true); e.style.flexBasis = '100%'; row.append(e); }
+    return row;
+  }
+
   function conditionsSection() {
     const c = conds(), sec = h('div', { class: 'asec' });
     const [ib, it] = tip('Loads and conditions are saved in the project and shared by all analyses. Shown in °C, W, N, Pa, m/s and g; positions in mm.');
@@ -467,10 +507,11 @@ export function mountAnalyze(env) {
     // heat sources
     const pcb = ((S.project.pcb && S.project.pcb.components) || []).map((x) => x.name), bs = bodies();
     sec.append(h('div', { class: 'sub' }, 'Heat sources'));
-    for (const hs of c.heat) sec.append(h('div', { class: 'row', 'data-heat': hs.id }, h('span', { class: 'ico' }, '♨'), h('span', { class: 'nm' }, hs.target.pcb != null ? `PCB ${hs.target.pcb}` : `Body ${hs.target.body}`), num(hs.power_W, (v) => ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, v) }]), { label: 'Power W', style: 'width:76px' }), h('span', { class: 'tag' }, hs.assumed ? 'W · assumed' : 'W'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'heat', id: hs.id }]) }, '✕')));
+    for (const hs of c.heat) { sec.append(h('div', { class: 'row', 'data-heat': hs.id }, h('span', { class: 'ico' }, '♨'), h('span', { class: 'nm' }, hs.target.pcb != null ? `PCB ${hs.target.pcb}` : `Body ${hs.target.body}`), num(hs.power_W, (v) => ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, v) }]), { label: 'Power W', style: 'width:76px' }), h('span', { class: 'tag' }, hs.assumed ? 'W · assumed' : 'W'), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'heat', id: hs.id }]) }, '✕'))); sec.append(ownUseRow(c, hs)); }
     const hTarget = h('select', { id: 'heat-target', 'aria-label': 'Heat source target' }, [...pcb.map((n) => h('option', { value: `pcb:${n}` }, `PCB ${n}`)), ...bs.map((n) => h('option', { value: `body:${n}` }, `Body ${n}`))]);
     const hW = h('input', { type: 'number', step: 'any', value: '1', id: 'heat-w', 'aria-label': 'Power W', style: 'width:76px' });
     sec.append(h('div', { class: 'xrow' }, hTarget, hW, h('button', { class: 'chip', id: 'heat-add', disabled: !hTarget.options.length, onclick: () => { const [k, ...r] = hTarget.value.split(':'); const w = parseFloat(hW.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); ops([{ op: 'set_condition', list: 'heat', item: { id: nextId('h', c.heat), target: { [k]: r.join(':') }, power_W: w } }]); } }, '+ add')));
+    sec.append(useControl(c));
     // mounts
     sec.append(h('div', { class: 'sub' }, 'Mounts'));
     for (const m of c.mounts) sec.append(h('div', { class: 'row', 'data-mount': m.id }, h('span', { class: 'ico' }, m.kind === 'fixed' ? '⏚' : m.kind === 'slider' ? '⇔' : '≋'), h('span', { class: 'nm' }, `${m.kind} · ${m.body} ${m.face}`), h('span', { class: 'tag' }, m.kind === 'contact' ? `${m.conductance_W_m2K} W/m²K` : m.assumed ? `${m.kind} · assumed` : m.kind), h('button', { class: 'g', title: 'Remove', onclick: () => ops([{ op: 'remove_condition', list: 'mounts', id: m.id }]) }, '✕')));
@@ -528,7 +569,31 @@ export function mountAnalyze(env) {
   function render(target) {
     if (target) box = target;
     if (!box) return;
+    if (rendering) { renderAgain = true; return; } // a render started from inside a render (a change event fired while the old fields are taken out) runs once the outer one is done, never into the same box at the same time
+    rendering = true;
+    try { do { renderAgain = false; renderOnce(); } while (renderAgain); } finally { rendering = false; }
+  }
+  // Every commit rebuilds the model and the landed build re-renders this pane (main.js applyResult -> renderPanes), often seconds after
+  // the commit that started it. That redraw must not take the field the person is in away from them: the focused field keeps its focus
+  // and the number still being typed (not half-committed by the redraw); its change is sent on blur as the browser would have.
+  function renderOnce() {
+    const ae = document.activeElement, keepSel = (el) => (el.dataset.setting ? `[data-setting="${el.dataset.setting}"]` : el.id ? '#' + CSS.escape(el.id) : null);
+    const own = window.event && window.event.type === 'change' && window.event.target === ae; // the field's own change (Tab, Enter, a tap elsewhere): focus goes where the person sent it
+    const keep = !own && ae && box.contains(ae) && ae.tagName === 'INPUT' && /^(number|text)$/.test(ae.type) && keepSel(ae) ? { sel: keepSel(ae), value: ae.value, dirty: ae.value !== ae.defaultValue } : null;
+    if (keep && keep.dirty) ae.value = ae.defaultValue; // so taking the old field out does not fire its change with the half-typed number
     bar = null; remEl = null; box.textContent = '';
+    renderBody();
+    if (keep) restoreEdit(keep);
+  }
+  function restoreEdit(keep) {
+    const el = box.querySelector(keep.sel); if (!el || el.tagName !== 'INPUT') return;
+    const shown = el.value; el.focus({ preventScroll: true });
+    if (!keep.dirty || el.value === keep.value) { el.select(); return; } // just entered (nothing typed yet): as if tabbed into, so typing replaces the number
+    el.value = keep.value;
+    let sent = false; el.addEventListener('change', () => { sent = true; }, { once: true });
+    el.addEventListener('blur', () => { if (!sent && el.value !== shown) el.dispatchEvent(new Event('change', { bubbles: true })); }, { once: true });
+  }
+  function renderBody() {
     if (st.error && st.errKey !== undefined && !st.running && st.errKey !== inputKey()) st.error = ''; // a message about the old setup goes away when the setup changed (a new run clears it too)
     if (!list().length) {
       box.append(h('div', { class: 'hint' }, 'Built in; nothing is sent; tap one to switch it on.'),

@@ -42,7 +42,9 @@ export function pcbEnclosureProject(over = {}) {
   P.features = [defaultFeature('enclosure', { ...clone(demo.enclosure), spec: clone(demo.spec), ...(over.enclosure || {}) })];
   const f = P.features[0];
   P.joints = templateJoints(f, f.spec, P.pcb);
-  applySeed(P, seedOps(P, null).ops); // 1 W on the board, natural convection, a fixed base, the 1 m drop and the default duty: all marked ASSUMED, all editable under Analyze, so every analysis runs on a fresh template
+  applySeed(P, seedOps(P, null).ops);
+  for (const h of (P.analysis && P.analysis.conditions && P.analysis.conditions.heat) || []) if (h.assumed) h.basis = 'template'; // the words say the template's board power is assumed, not that a file lacks it
+  // 1 W on the board, natural convection, a fixed base, the 1 m drop and the default duty: all marked ASSUMED, all editable under Analyze, so every analysis runs on a fresh template
   return P;
 }
 export { generateEnclosure } from './generate.js';
@@ -90,7 +92,7 @@ export function autoSpec(pcb, { wall = 1.6, clearance = 0.3, level = 0, screws =
   return {
     yBottom: r(yB), xFront: r(xF),
     stations: { monolith: mono, bullet },
-    cap: { thickness: thick, plugDepth, plugShrink: 0.15, plugComponents: (pcb.components || []).filter((c) => c.insert === 'rear' && c.kind !== 'cylinder').map((c) => c.name), edgeFillet: 0.8, screwPositions, pilotLen: 9 },
+    cap: { thickness: thick, plugDepth, plugShrink: 0.2, plugComponents: (pcb.components || []).filter((c) => c.insert === 'rear' && c.kind !== 'cylinder').map((c) => c.name), edgeFillet: 0.8, screwPositions, pilotLen: 9 },
     texture: { window: [r(xF + 3.6), r(mx(1) - 4), r(yB + 2.4), r(yT - 2.4)], nx: 8, ny: 3, keepClearHalfWidth: r(hw - 3) },
     print: { up: [-1, 0, 0] }, bedName: 'A1 mini',
   };

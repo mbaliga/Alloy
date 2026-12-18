@@ -7,7 +7,7 @@ import Module from 'manifold-3d';
 import { wizardProject, applyOps, migrate, emptyProject } from './src/model.js';
 import { validateFlag, flagRows, gates } from './src/analysis/risk.js';
 import { makeDuty } from './src/analysis/durability.js';
-import { buildRegister, registerToCsv, registerToMarkdown, registerTable, registerContext, registerDigest, riskFindingLines, parseCsv, csvCell, REGISTER_COLUMNS, FLAG_SHAPE_COLUMNS } from './src/analysis/register.js';
+import { buildRegister, registerLabels, registerToCsv, registerToMarkdown, registerTable, registerContext, registerDigest, riskFindingLines, parseCsv, csvCell, REGISTER_COLUMNS, FLAG_SHAPE_COLUMNS } from './src/analysis/register.js';
 import { docHash, flagKey, slimFlags, recordRevision, validateRiskLog, historyOf, emptyRiskLog, MAX_REVISIONS, MAX_FLAGS_PER_REVISION, MAX_BYTES, statusText } from './src/analysis/risk-history.js';
 import { buildTestPlan, jointCriterion, selectMethods, auditSchedule, METHODS, THRESHOLDS } from './src/analysis/testplan.js';
 import { runDesignLoop } from './src/design-loop.js';
@@ -39,6 +39,26 @@ test('register: the flags of every package are merged and ranked by severity the
   assert.deepEqual(gaps.map((g) => g.flag.id), ['gap:duty', 'gap:density'], 'gaps by severity');
   assert.deepEqual(reg.counts, { high: 3, medium: 2, low: 1, info: 1 }); assert.equal(reg.gaps, 2); assert.deepEqual(reg.items.map((x) => x.rank), reg.items.map((_, i) => i + 1));
   assert.equal(reg.sources.length, 4); assert.equal(buildRegister([], null).items.length, 0);
+});
+
+// r17 Q3: the Fatigue card's register listed three pairs of data gaps that read alike (the joint and the gap kind were dropped) and its header
+// counted only the ranked flags (0 medium, 0 low) while listing medium and low data gaps under it.
+test('register: every row reads differently (body, joint or gap kind) and the header counts equal the rows listed', () => {
+  const e = [entry(FAT, [
+    gap({ id: 'gap:joint:CAP1', body: 'Cap', severity: 'medium' }), gap({ id: 'gap:joint:CAP2', body: 'Cap', severity: 'medium' }),
+    gap({ id: 'gap:material:Cap', body: 'Cap', severity: 'low' }), gap({ id: 'gap:wet:Cap', body: 'Cap', severity: 'low' }),
+    gap({ id: 'gap:material:Shell', body: 'Shell', severity: 'low' }), gap({ id: 'gap:wet:Shell', body: 'Shell', severity: 'low' }),
+    flag({ id: 'fatigue:Shell', severity: 'info', margin: 1000 }), flag({ id: 'fatigue:Cap', body: 'Cap', severity: 'info', margin: 1000 })])];
+  const reg = buildRegister(e, null), L = registerLabels(reg.items), texts = reg.items.map((x) => L.get(x));
+  assert.equal(new Set(texts).size, texts.length, 'no two rows alike: ' + texts.join(' | '));
+  assert.ok(texts.includes('DATA GAP · medium · Cap / joint CAP1') && texts.includes('DATA GAP · medium · Cap / joint CAP2'), texts.join(' | '));
+  assert.ok(texts.includes('DATA GAP · low · Cap / material assumed') && texts.includes('DATA GAP · low · Shell / moisture data'), texts.join(' | '));
+  const flags = e[0].flags, all = Object.fromEntries(['high', 'medium', 'low', 'info'].map((s) => [s, flags.filter((f) => f.severity === s).length]));
+  assert.deepEqual(reg.listed, all, 'the header counts every listed row, the same as the card\'s RISK header'); assert.deepEqual(reg.listed, { high: 0, medium: 2, low: 4, info: 2 });
+  assert.deepEqual(reg.counts, { high: 0, medium: 0, low: 0, info: 2 }, 'counts stays the ranked-only tally the exports use'); assert.equal(reg.gaps, 6);
+  // a true repeat across two analyses gets the source
+  const two = buildRegister([entry(FAT, [gap({ id: 'gap:duty', body: '' })]), entry(SHK, [gap({ id: 'gap:duty', body: '' })], { label: 'Shock' })], null), L2 = registerLabels(two.items);
+  assert.equal(new Set(two.items.map((x) => L2.get(x))).size, 2, [...L2.values()].join(' | '));
 });
 
 // ───────── export ─────────

@@ -12,6 +12,7 @@
 //   pcb.components[] and pcb.keep[] made from tags carry part (the index) so a move or a delete finds them without a name match.
 //   pcb.stale = { parts: [name], why, board } is set when a part the design was built around moved or went: the shell is out of date.
 import { orientOf, orientBox, apply3, rotInFile, mergeMeshes, boxOf, meshVolume, previewCache } from './assembly.js';
+import { ROLES, ROLE_LABEL, findFamily, applyRole, roleOf } from './device.js';
 
 export const live = (p) => !p.deleted;
 export const offOf = (p) => (Array.isArray(p && p.offset) && p.offset.length === 3 ? p.offset : [0, 0, 0]);
@@ -128,7 +129,7 @@ export function resolvePart(P, op, { allowDeleted = false } = {}) {
   return { id, a, i, p: a.parts[i] };
 }
 
-const compOf = (P, id, i) => ((P.pcb && P.pcb.components) || []).find((c) => c.source === id && c.part === i);
+const compOf = (P, id, i) => ((P.pcb && P.pcb.components) || []).find((c) => c.source === id && (c.part === i || (Array.isArray(c.members) && c.members.includes(i)))); // a part inside a cluster box is found by its member list
 const keepOf = (P, id, i) => ((P.pcb && P.pcb.keep) || []).find((k) => k.source === id && k.pi === i);
 const hasEnclosure = (P) => P.features.some((f) => f.type === 'enclosure');
 const markStale = (P, name, why, board) => {
@@ -151,7 +152,7 @@ function checkLocks(P, id, i, p, verb) {
 /** After a part moved by delta (oriented frame): its keep-out, its connector opening and its kept region move with it. */
 function followMove(P, id, i, p, delta, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
-  if (c && Array.isArray(c.box)) {
+  if (c && Array.isArray(c.box) && !c.members) {
     c.box = shiftBox(c.box, delta);
     for (const cu of (P.pcb.cutouts || [])) if (cu.name === 'port: ' + c.name && Array.isArray(cu.box)) cu.box = shiftBox(cu.box, delta);
     log.push(`~ keep-out "${c.name}" moved with the part`);
@@ -162,7 +163,7 @@ function followMove(P, id, i, p, delta, log) {
 /** After a part was deleted: its keep-out, opening, kept region and the heat it gave off go; the design is flagged. */
 function followDelete(P, id, i, p, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
-  if (c) {
+  if (c && !c.members) {
     P.pcb.components = P.pcb.components.filter((x) => x !== c);
     P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name);
     const heat = P.analysis && P.analysis.conditions && P.analysis.conditions.heat;
@@ -195,6 +196,29 @@ export function partOp(P, op, actor = 'ai') {
       if (!p.deleted) throw new Error(`part "${p.name}" is not deleted`);
       delete p.deleted; log.push(`+ part "${p.name}" back`);
       if (p.tag && hasEnclosure(P)) { markStale(P, p.name, 'restored', false); log.push('! it is tagged: press generate keep-outs or redesign to use it again'); }
+      break;
+    }
+    case 'set_part_role': {
+      // one role for a family of solids (or one solid): inside | sticks | case | out. The board keeps being the board; a locked part is refused.
+      const ids = assemblyIds(P), id = op.asset || ids[ids.length - 1], a = id && P.assets[id];
+      if (!a || a.kind !== 'assembly') throw new Error('there is no imported assembly (Import > PCB assembly first)');
+      const role = String(op.role || '').toLowerCase().replace(/[ -]/g, '_'), map = { sticks_out: 'sticks', stick_out: 'sticks', old_case: 'case', leave_out: 'out', keep: 'inside' }, r = map[role] || role;
+      if (!ROLES.includes(r)) throw new Error(`role must be one of ${ROLES.join(', ')} (Inside, Sticks out, Old case, Leave out)`);
+      const face = op.face == null || op.face === '' ? null : String(op.face);
+      if (face != null && !['+x', '-x', '+y', '-y', '+z', '-z'].includes(face)) throw new Error('face must be one of +x, -x, +y, -y, +z, -z. It is the side of the enclosure the opening faces.');
+      if (face != null && r !== 'sticks') throw new Error('face goes with role "sticks" only');
+      let idx, label;
+      if (op.family != null) { const f = findFamily(a, op.family); idx = f.idx; label = `${f.count} ${f.label}${f.count > 1 && !/s$/.test(f.label) ? 's' : ''}`; }
+      else { const list = Array.isArray(op.part) ? op.part : [op.part]; if (!list.length) throw new Error('part is an empty list: name at least one part (or give a family)'); idx = list.map((x) => resolvePart(P, { asset: id, part: x }).i); label = idx.length === 1 ? `"${a.parts[idx[0]].name}"` : `${idx.length} parts`; }
+      const todo = idx.filter((i) => live(a.parts[i]) && a.parts[i].tag !== 'board'), boards = idx.length - todo.length;
+      if (!todo.length) throw new Error(op.family != null ? `${label} are the board and keep their role. Tag another solid as the board to change that.` : `"${a.parts[idx[0]].name}" is the board and keeps its role. Tag another solid as the board to change that.`);
+      const locked = todo.filter((i) => a.parts[i].locked);
+      if (locked.length === todo.length) throw new Error(`${label} ${todo.length === 1 ? 'is' : 'are'} locked by the user — cannot change the role. Tell the user it needs unlocking.`);
+      const go = todo.filter((i) => !a.parts[i].locked);
+      let changed = 0;
+      for (const i of go) { const p = a.parts[i], was = roleOf(p) + '|' + (p.roleSet ? 1 : 0); applyRole(p, r, true); if (face && p.face !== face) { p.face = face; changed++; } else if (roleOf(p) + '|1' !== was) changed++; }
+      log.push(`~ ${label}: ${ROLE_LABEL[r]}${face ? ` (opening on ${face})` : ''}${locked.length ? ` (${locked.length} locked part${locked.length === 1 ? '' : 's'} left as they were)` : ''}${boards ? ' (the board keeps its role)' : ''}`);
+      if (changed && hasEnclosure(P)) { markStale(P, label.replace(/"/g, ''), 'changed', false); log.push('! the enclosure was designed with the old roles: it is out of date until you press redesign'); }
       break;
     }
     case 'move_part': {
@@ -286,8 +310,9 @@ function splitPart(P, op) {
   const log = [`~ split "${p.name}" into ${pm.length} separate solids`], n = pm.length;
   const c = compOf(P, id, i), k = keepOf(P, id, i);
   if (P.pcb) {
-    for (const x of [...(P.pcb.components || []), ...(P.pcb.keep || [])]) { if (x.source !== id) continue; const key = 'part' in x && typeof x.part === 'number' ? 'part' : 'pi'; if (typeof x[key] === 'number' && x[key] > i) x[key] += n - 1; }
-    if (c || k) { if (c) { P.pcb.components = P.pcb.components.filter((x) => x !== c); P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name); } if (k) P.pcb.keep = P.pcb.keep.filter((x) => x !== k); markStale(P, p.name, 'split', c && c.role === 'board'); log.push('! it was part of the design: press generate keep-outs or redesign to use the pieces'); }
+    if (Array.isArray(P.pcb.kept)) P.pcb.kept = P.pcb.kept.filter((kp) => !(kp.source === id && kp.part === i)).map((kp) => (kp.source === id && kp.part > i ? { ...kp, part: kp.part + n - 1 } : kp));
+    for (const x of [...(P.pcb.components || []), ...(P.pcb.keep || [])]) { if (x.source !== id) continue; if (Array.isArray(x.members)) x.members = x.members.map((m) => (m > i ? m + n - 1 : m)); const key = 'part' in x && typeof x.part === 'number' ? 'part' : 'pi'; if (typeof x[key] === 'number' && x[key] > i) x[key] += n - 1; }
+    if (c || k) { if (c && !c.members) { P.pcb.components = P.pcb.components.filter((x) => x !== c); P.pcb.cutouts = (P.pcb.cutouts || []).filter((x) => x.name !== 'port: ' + c.name); } if (k) P.pcb.keep = P.pcb.keep.filter((x) => x !== k); markStale(P, p.name, 'split', c && c.role === 'board'); log.push('! it was part of the design: press generate keep-outs or redesign to use the pieces'); }
   }
   return log;
 }

@@ -201,5 +201,34 @@ const ghosts = (page) => page.evaluate(() => window.__af.view.ghostCount());
   assert.deepEqual(errors, [], errors.join('\n'));
   await ctx.close();
 }
+// ───────────── phone, touch, r17 Q4: the status bar's "..." panel never stays open over the tool tray
+// Reproduction from the report: Pi Zero example, tap "..." (#sb-more), tap Tools (#dock-more): the panel stayed open over the tray and a real tap on Draw hit the units readout.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await ctx.addInitScript(() => { window.__ALLOY_START_EMPTY__ = true; }); const page = await ctx.newPage(); // the report's route starts at the example on the empty start card
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
+  await page.goto(url.replace('?start=box', '')); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 });
+  await page.tap('#sc-example'); await page.waitForFunction(() => Object.keys(window.__af.S.project.assets).length === 1 && !!window.__af.view.asmBox(), null, { timeout: 60000 }); await page.waitForTimeout(500);
+  const tapAt = async (sel) => { const b = await page.locator(sel).boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(250); };
+  const sbOpen = () => page.evaluate(() => document.querySelector('#sbitems').classList.contains('open') && getComputedStyle(document.querySelector('#sbitems')).display !== 'none');
+  await tapAt('#sb-more'); assert.ok(await sbOpen(), 'the status panel opens');
+  await tapAt('#dock-more');
+  assert.equal(await sbOpen(), false, 'tapping Tools closes the status panel');
+  assert.equal(await page.getAttribute('#sb-more', 'aria-expanded'), 'false');
+  assert.equal(await page.getAttribute('#dock-more', 'aria-expanded'), 'true', 'the tool tray is open');
+  const hits = await page.evaluate(() => [...document.querySelectorAll('#dock .dfly button')].filter((b) => b.offsetParent).map((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [b.id || b.title, !!e && (e === b || b.contains(e))]; }));
+  assert.ok(hits.length >= 6 && hits.every(([, ok]) => ok), 'every tool in the tray is on top and hit-testable: ' + JSON.stringify(hits));
+  await tapAt('#t-draw'); assert.equal(await page.getAttribute('#t-draw', 'aria-expanded'), 'true', 'a real tap on Draw opens its menu');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  // the panel also closes on Escape, on a second tap of "...", and on a tap of another control (the panel itself covers the prompt row, so the header "..." stands in)
+  await tapAt('#sb-more'); assert.ok(await sbOpen()); await page.keyboard.press('Escape'); assert.equal(await sbOpen(), false, 'Escape closes the status panel');
+  await tapAt('#sb-more'); assert.ok(await sbOpen()); await tapAt('#sb-more'); assert.equal(await sbOpen(), false, 'a second tap of "..." closes the status panel');
+  await tapAt('#sb-more'); assert.ok(await sbOpen()); await tapAt('#hmore'); assert.equal(await sbOpen(), false, 'tapping another control (the header "...") closes the status panel'); await tapAt('#hmore'); assert.equal(await page.getAttribute('#hmore', 'aria-expanded'), 'false');
+  // opening the panel while the tray is open closes the tray, so the two never overlap
+  await tapAt('#dock-more'); assert.equal(await page.getAttribute('#dock-more', 'aria-expanded'), 'true');
+  await tapAt('#sb-more'); assert.ok(await sbOpen()); assert.equal(await page.getAttribute('#dock-more', 'aria-expanded'), 'false', 'the "..." panel closes the tool tray');
+  if (shots) await page.screenshot({ path: path.join(shots, '08-phone-sbmore-tools.png') });
+  assert.deepEqual(errors, [], errors.join('\n'));
+  await ctx.close();
+}
 await browser.close(); srv.close();
 console.log('test_ui_tools: ok');

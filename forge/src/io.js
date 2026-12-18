@@ -1,6 +1,6 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
 import { bytesToB64 } from './kernel.js';
-import { readAssembly, previewCache, STEP_OPTS } from './assembly.js';
+import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
 
 export function toSTL(bodies) {
@@ -249,12 +249,23 @@ function loadOcct(base = '') {
  * Read a STEP assembly keeping its solids apart (names + bounding boxes) so they can be tagged as pcb parts. The original bytes are
  * kept for the B-rep kernel. The per-part meshes go to the in-memory preview cache under `id`, never into the asset (see assembly.js).
  */
-export async function importAssembly(file, base = '', id = null) {
-  const buf = await file.arrayBuffer();
-  const occt = await loadOcct(base);
-  const { asset, preview } = readAssembly(occt, new Uint8Array(buf), file.name.replace(/\.[^.]+$/, ''));
-  if (id) previewCache.put(id, asset, preview);
-  return asset;
+/** Read STEP bytes in a worker (src/step-worker.js) so the page stays responsive. Resolves to meshes ({ name, attributes.position.array, index.array }) or rejects. */
+function readInWorker(bytes, base) {
+  return new Promise((res, rej) => {
+    if (typeof Worker === 'undefined') { rej(new Error('no worker')); return; }
+    let w; try { w = new Worker(base + 'step-worker.js'); } catch (e) { rej(e); return; }
+    w.onmessage = (e) => { w.terminate(); if (e.data.ok) res(e.data.meshes.map((m) => ({ name: m.name, attributes: { position: { array: m.pos } }, index: { array: m.idx } }))); else rej(new Error(e.data.error)); };
+    w.onerror = (e) => { w.terminate(); rej(new Error(e.message || 'worker failed')); };
+    w.postMessage({ id: 1, bytes: bytes.slice(), base });
+  });
+}
+export async function importAssembly(file, base = '', id = null, { onStage } = {}) {
+  const buf = await file.arrayBuffer(), bytes = new Uint8Array(buf), name = file.name.replace(/\.[^.]+$/, '');
+  let r;
+  try { const meshes = await readInWorker(bytes, base); onStage && onStage(meshes.length); r = assemblyFromMeshes(meshes, bytes, name); }
+  catch (e) { if (/could not be read/.test(String(e.message))) throw e; const occt = await loadOcct(base); r = readAssembly(occt, bytes, name); } // no worker (or it failed to start): read on this thread
+  if (id) previewCache.put(id, r.asset, r.preview);
+  return r.asset;
 }
 export { loadOcct };
 
@@ -293,7 +304,8 @@ export async function importFile(file, base = '') {
       for (const i of m.index.array) idx.push(i + off);
       off += p.length / 3;
     }
-    return packAsset(nm, pos, idx);
+    // the STEP bytes stay with the model, so "design an enclosure" can read it again as an assembly (its solids apart) instead of guessing sizes
+    return { ...packAsset(nm, pos, idx), solids: r.meshes.length, stepB64: bytesToB64(new Uint8Array(buf)) };
   }
   throw new Error('Supported imports: .stp .step .stl .obj');
 }

@@ -260,6 +260,7 @@ test('package: natural convection is experimental, CPU only, reports a hotter so
   try {
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'airflow'); assert.equal(r.validity, 'experimental');
     assert.ok(get(r, 'max_temperature_rise') > 0.5 && get(r, 'max_temperature') > 25, `rise ${get(r, 'max_temperature_rise')}`); assert.equal(get(r, 'heat_in'), 3); assert.ok(r.fields.some((f) => f.name === 'temperature' && f.unit === 'C'));
+    assert.equal(r.summary.find((x) => x.metric === 'max_temperature').unit, '°C', 'the hottest-solid row reads in °C like every other temperature row');
     assert.match(r.warnings.join('\n'), /EXPERIMENTAL/); assert.match(r.warnings.join('\n'), /CPU only/); assert.match(r.warnings.join('\n'), /Radiation is not modelled/);
     const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.deepEqual(rows, [], 'a passive case has no forced-flow criteria (dead zone, through flow), so there is no row that could fail'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
   } finally { s.box.build.dispose(); }
@@ -354,8 +355,19 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.ok(rowOf(r, 'vent_area_grid') > 0.5 * rowOf(r, 'vent_area_design') && rowOf(r, 'vent_area_grid') < 2 * rowOf(r, 'vent_area_design'), 'the opened area stays near the design area');
     assert.match(r.warnings[0], /^COARSE RESULT, lower confidence: \d\.\d\d mm voxels/);
     assert.ok(r.warnings.some((w) => /Resolution: COARSE/.test(w)));
+    // r17: the lattice line said "budget … for normal" on a COARSE fast run; the fast plan sets the voxel, not the budget
+    const lat = r.warnings.find((w) => /^Lattice: /.test(w)); assert.match(lat, /voxel set by the fast plan, a coarse grid, not by a cell budget/); assert.ok(!/for normal/.test(lat), lat);
   });
 }
+
+// r17: a 5 s time limit made the flow blow up on every retry and the card showed the solver's own words ("lattice speed 0.00 … smagorinsky constant")
+test('unstable on every retry: a plain invalid result, no solver jargon, and a one-tap fix to the default limit when the limit was short', () => {
+  const r = core.unstableResult(core.parseSettings({ max_seconds: 5 }).settings, true, ['earlier note']);
+  assert.match(r.invalid, /^Airflow did not finish: the air flow went unstable on the grid 5 s allows, so there are no numbers\. Allow 18 s and run again/);
+  assert.ok(!/lattice speed|smagorinsky|step \d/i.test(r.invalid), r.invalid);
+  assert.deepEqual(r.fix.settings, { max_seconds: 18 }); assert.equal(r.fix.label, 'Allow 18 s and run'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
+  const l = core.unstableResult(core.parseSettings({ max_seconds: 90 }).settings, false, []); assert.equal(l.fix, undefined); assert.match(l.invalid, /finer resolution or a lower air speed/);
+});
 
 test('fast planner is deterministic given a rate: a slower measured rate gives a coarser voxel with the same predicted time, a faster one never a finer voxel than assumed', async () => {
   const { input } = await occtInput(starterEnclosure());
@@ -376,15 +388,15 @@ test('time limit vs step limit: a run that ends because the time ran out says "t
   assert.ok(rowOf(slow, 'voxel_size') > 2.5, 'an injected slow rate gives a coarse voxel: ' + rowOf(slow, 'voxel_size'));
 });
 
-test('wall-clock guard: a run on a machine slower than assumed stops at 1.6 x the limit (the whole run, repeats included), says NOT SETTLED with the reason, and the budget stays the primary stop', async () => {
+test('wall-clock guard: a run on a machine slower than assumed stops at 2.9 x the limit (the whole run, repeats included), says NOT SETTLED with the reason, and the budget stays the primary stop', async () => {
   const { input } = await occtInput(starterEnclosure());
   let fake = 0; const ctx = { progress() { fake += 2000; }, signal: { aborted: false }, now: () => fake }; // a fake clock: every progress call (one solver chunk) is 2 s of wall time, the work budget never trips (rate_override huge)
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 1e10 }), ctx);
-  assert.equal(core.WALL_GUARD, 1.6, 'the emergency guard is 1.6 x the limit, no fixed extra');
+  assert.equal(core.WALL_GUARD, 2.9, 'the emergency guard is 2.9 x the limit, no fixed extra'); // raised on purpose from 1.6: the guard must sit well above the budget so a loaded machine still stops on the budget (round-13 Q3)
   const ns = r.warnings.find((w) => /^NOT SETTLED/.test(w)); assert.ok(ns, 'a NOT SETTLED line');
-  assert.match(ns, /^NOT SETTLED: the run was stopped by the wall-clock guard after .* \(1\.6x the 30 s limit\), before the flow settled: this machine is slower than the time limit assumes/);
-  { const at = +/after (\d+) s/.exec(ns)[1]; assert.ok(at >= 48 && at <= 48 + 6, `the run ended at the guard: ${at} s of (fake) wall time for a 30 s limit, 1.6 x = 48 s`); }
-  assert.equal(rowOf(r, 'converged'), 0, 'never presented as settled'); assert.ok(r.warnings.some((w) => /stopped by the wall-clock guard \(48 s\): NOT settled/.test(w)), 'the Solver line says the same');
+  assert.match(ns, /^NOT SETTLED: the run was stopped by the wall-clock guard after .* \(2\.9x the 30 s limit\), before the flow settled: this machine is slower than the time limit assumes/);
+  { const at = +/after (\d+) s/.exec(ns)[1]; assert.ok(at >= 87 && at <= 87 + 6, `the run ended at the guard: ${at} s of (fake) wall time for a 30 s limit, 2.9 x = 87 s`); }
+  assert.equal(rowOf(r, 'converged'), 0, 'never presented as settled'); assert.ok(r.warnings.some((w) => /stopped by the wall-clock guard \(87 s\): NOT settled/.test(w)), 'the Solver line says the same');
   if (r.invalid) assert.match(r.invalid, /the wall-clock guard stopped it/);
   // the budget is the primary stop: at the assumed rate the same run ends by the lattice-update budget long before the guard, with the old wording and no guard text
   let fake2 = 0; const ctx2 = { progress() { fake2 += 10; }, signal: { aborted: false }, now: () => fake2 };
@@ -399,16 +411,16 @@ test('airflow estimate: the note says the time limit (the one estimate the run b
   assert.match(note, /about 12 s: the time limit, counted in lattice updates/); assert.ok(!/predicted about/.test(note));
 });
 
-test('the opening account is said once: no two different areas share the word grid, the COARSE line points to the Openings line, the Vent area line carries no grid count', async () => {
+test('the opening account is said once: no two different areas share the word grid, the COARSE line says nothing about openings, the designed-vent clause is inside the Openings note', async () => {
   const { input } = await occtInput(starterEnclosure());
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), ctxOf());
   const coarse = r.warnings.find((w) => /^COARSE RESULT/.test(w)), open = r.warnings.filter((w) => /^Openings: /.test(w)), vent = r.warnings.find((w) => /^Vent area: /.test(w));
   assert.equal(open.length, 1);
-  if (coarse) { assert.ok(!/mm² in the (grid|model)/.test(coarse), 'the COARSE line carries no areas: ' + coarse); assert.match(coarse, /the Openings line has the areas/); }
-  assert.match(open[0], /the grid resolves \d+ openings?, \d+ mm² \(small ones merge or fall under the/); assert.ok(!/the grid was opened to/.test(open[0]));
-  if (/opened in the coarse grid/.test(open[0])) assert.match(open[0], /area opened in the coarse grid to match the model: \d+ mm² \(\d+ voxel columns\)/);
-  assert.ok(vent && !/grid/.test(vent), 'the Vent area line says nothing about the grid: ' + vent);
-  const withGrid = open[0].match(/\d+ mm²/g); assert.ok(new Set(withGrid).size === withGrid.length || withGrid.length < 3, 'each area figure is named once');
+  if (coarse) assert.ok(!/mm²|opening/.test(coarse), 'the COARSE line says nothing about the openings (the Openings note does): ' + coarse);
+  assert.match(open[0], /the grid resolves (\d+ openings?, \d+ mm²|those cells as \d+ openings?)/); assert.ok(!/the grid was opened to|small ones merge/.test(open[0]), 'no claim that merging makes the grid area larger');
+  if (/were given to them/.test(open[0])) assert.match(open[0], /so \d+ cells? of wall, \d+ mm², were given to them/);
+  assert.equal(vent, undefined, 'the designed-vent clause is inside the one Openings note: ' + vent); assert.match(open[0], /^Openings: designed vents \d+ mm²/);
+  const withGrid = open[0].match(/\d+ mm²/g); assert.ok(new Set(withGrid).size === withGrid.length || withGrid.length < 3, "each area figure is named once");
 });
 
 test('sealed enclosure (a closed box, no vents, no ports): the result says in plain words that there are no openings and what to do, not a bare invalid', async () => {

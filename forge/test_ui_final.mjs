@@ -1,6 +1,6 @@
 // Browser test (Playwright): four last fit problems of the client demo, each pinned at the sizes it was seen at.
 //   (1) phone: pick a spot, act ("Nothing changed" reply), pick again: the stale reply is dropped on the new pick, and while a reply and the one-tap actions
-//       coexist they sit on separate rows, so the chip and the first two actions are whole, >= 44 px and on screen (390x844 and 360x740);
+//       would coexist the reply takes the actions' row (r16: never above 75 % + 4 px) and the actions come back whole, >= 44 px and on screen (390x844 and 360x740);
 //   (2) the transient pill #gzhint ("Locked: unlock to move") lies wholly outside the central 50 % x 50 % of the view on Layers, Params, Check and Analysis,
 //       desktop and phone, and a 5x5 grid over the central region hits only the canvas (docked panels aside);
 //   (3) the phone Analysis result: the sheet's close x has a row of its own, so the heading and the timing ("0.8 S") never sit under it, scrolled or not.
@@ -21,7 +21,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME || un
 const errors = [];
 const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null; if (shots) fs.mkdirSync(shots, { recursive: true });
 
-async function visit(w, h, touch, q = '') {
+async function visit(w, h, touch, q = 'index.html?start=pizero') {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
   const page = await ctx.newPage(); page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)) errors.push(e.message); });
   await page.goto(url + q); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 60000 }); await page.waitForTimeout(400);
@@ -66,13 +66,19 @@ for (const [w, h] of [[390, 844], [360, 740]]) {
   whole(await rowFit(), 'first pick');
   // an action whose reply is "Nothing changed": the reply and the actions coexist
   await page.evaluate(() => { const a = document.querySelector('#ask'); a.value = 'make these vents bigger'; a.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#send').click(); });
-  await page.waitForFunction(() => !document.querySelector('#reply').hidden && /Nothing changed/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 });
+  await page.waitForFunction(() => !document.querySelector('#reply').hidden && /Nothing changed/.test(document.querySelector('#reply').textContent), null, { timeout: 30000 }).catch(async () => { throw new Error(T + ': no "Nothing changed" reply: ' + (await page.evaluate(() => [document.querySelector('#reply').hidden, document.querySelector('#reply').textContent, JSON.stringify(window.__af.S.focus)].join(' | ')))); });
   await page.waitForTimeout(500);
   const both = await rowFit();
   assert.ok(both.reply, T + ': the reply is showing');
-  whole(both, 'reply and actions together');
-  assert.ok(both.reply.b <= both.actsTop + 1, `${T}: the reply (bottom ${both.reply.b}) is on a row above the actions (top ${both.actsTop})`);
+  // r16 Q2 (changed on purpose): a reply above the actions started at 71 % of the height, inside the middle of the view. Now any reply takes the actions'
+  // row while it shows (never above 75 % + 4 px) and the actions return, whole, when it is dismissed or hides itself
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#pf-acts')).display), 'none', `${T}: the actions give their row to the reply while it shows`);
   assert.ok(both.reply.l >= 0 && both.reply.r <= both.W, `${T}: the reply is on screen`);
+  await page.tap('#reply .rc-x'); await page.waitForTimeout(300);
+  const back = await rowFit(); whole(back, 'reply dismissed, actions back');
+  // on 390x844 that row is below 75 % + 4 px; a 360x740 phone has less room under the middle (chip row, prompt and page bar), so there the reply sits exactly on the actions' row, never above it
+  assert.ok(both.reply.t >= Math.min(h * 0.75 + 4, back.actsTop) - 1, `${T}: the reply (top ${both.reply.t}) starts on the actions' row (${back.actsTop}) or below 75 % + 4 px`);
+  if (h >= 844) assert.ok(both.reply.t >= h * 0.75 + 4 - 0.5, `${T}: the reply (top ${both.reply.t}) starts below 75 % + 4 px`);
   if (shots) await page.screenshot({ path: path.join(shots, `final-${T}-reply.png`) });
   // pick again: the stale reply is dropped; the chip and the actions are whole
   await pickAt(spots[1]);
