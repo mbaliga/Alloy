@@ -36,7 +36,7 @@ on:
         default: '0.8 0.6 0.4'
       enclosure_mesh_mm:
         description: 'Mesh sizes (mm) to try for the enclosure reference (case, board, part and enclosed air meshed together), coarsest first'
-        default: '2 1.5 1'
+        default: '2 1 0.75'
 
 permissions:
   contents: read
@@ -183,26 +183,34 @@ jobs:
           ALLOY_RUNNER_TOKEN="$token" ALLOY_RUNNER_MAX_TETS=4000000 ALLOY_RUNNER_DATA="$RUNNER_TEMP/runner-data" nohup node runner/bin/alloy-runner.mjs > "$RUNNER_TEMP/runner.log" 2>&1 &
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/v1/health && break; sleep 1; done
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/v1/health | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const h=JSON.parse(s);console.log(JSON.stringify(h.adapters.elmer));if(!h.adapters.elmer.ok)process.exit(1);})'
-      - name: Make the enclosure reference with real Elmer (first mesh size whose study converges)
+      # Every size is run (not only the first that converges): a two-mesh study on a coarse tetrahedral mesh can change by less than 2 %
+      # while the answer is still moving (CX-9: 2 mm and 1.33 mm gave 93.3 °C and agreed within 1.2 %; a finite-volume check at 1, 0.5
+      # and 0.33 mm gave 116.4, 109.4 and 108.1 °C). The reference is made from the FINEST size whose study converged, and every size's
+      # file is printed so the trend is on the record.
+      - name: Make the enclosure reference with real Elmer (every mesh size; the finest whose study converges is used)
         working-directory: forge
         env:
           MESH_MM: ${{ inputs.enclosure_mesh_mm }}
         run: |
           set -u
-          mkdir -p "$RUNNER_TEMP/reference"
-          for h in ${MESH_MM:-2 1.5 1}; do
+          mkdir -p "$RUNNER_TEMP/reference" "$RUNNER_TEMP/sizes"
+          best=""
+          for h in ${MESH_MM:-2 1 0.75}; do
             echo "--- mesh size $h mm"
-            if node tools/make-reference.mjs --case thermal-3d/enclosure-vs-elmer-fine --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --elmer-pin "$ELMER_PIN" --elmer-sha256 "$ELMER_DEB_SHA256" --out "$RUNNER_TEMP/reference/enclosure-elmer.json"; then exit 0; fi
+            if node tools/make-reference.mjs --case thermal-3d/enclosure-vs-elmer-fine --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --elmer-pin "$ELMER_PIN" --elmer-sha256 "$ELMER_DEB_SHA256" --out "$RUNNER_TEMP/sizes/enclosure-elmer-$h.json"; then best="$h"; fi
           done
-          echo "No mesh size gave a converged study, so no reference was made (make-reference's rule)."
-          exit 1
+          if [ -z "$best" ]; then echo "No mesh size gave a converged study, so no reference was made (make-reference's rule)."; exit 1; fi
+          echo "finest converged size: $best mm"
+          cp "$RUNNER_TEMP/sizes/enclosure-elmer-$best.json" "$RUNNER_TEMP/reference/enclosure-elmer.json"
       - name: A2 thermal-3d cases, enclosure-vs-elmer-fine compared with that reference (SKIPPED when none was made)
         if: always()
         working-directory: forge
         run: node analysis-validation/harness.mjs --only thermal-3d.json --reference-dir "$RUNNER_TEMP/reference" --md "$RUNNER_TEMP/reference/thermal-3d-table.md"
       - name: Print the enclosure reference (the file as made, for the record)
         if: always()
-        run: cat "$RUNNER_TEMP/reference/enclosure-elmer.json" || true
+        run: |
+          for f in "$RUNNER_TEMP"/sizes/*.json; do echo "=== $f"; node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({values:r.values,mesh:r.source.mesh,study:r.source.study,info:r.source.info,inputs_hash:r.source.inputs_hash}))' "$f"; done || true
+          echo "=== the reference used"; cat "$RUNNER_TEMP/reference/enclosure-elmer.json" || true
       - name: Runner log
         if: always()
         run: tail -n 80 "$RUNNER_TEMP/runner.log" || true
@@ -211,6 +219,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: enclosure-elmer-reference
-          path: ${{ runner.temp }}/reference/
+          path: |
+            ${{ runner.temp }}/reference/
+            ${{ runner.temp }}/sizes/
           if-no-files-found: warn
           retention-days: 30
