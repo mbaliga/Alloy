@@ -8,11 +8,13 @@
 //
 // Kept free of model.js on purpose (model.js imports assembly-design.js, which uses this file).
 import { makeDuty } from './durability.js';
+import { useWords } from '../../analysis/shared/use-profile.js';
 
 export const ASSUMED_POWER_W = 1.0;
 export const DEFAULT_DUTY = 'handheld-light';
-/** The time limit seeded for the assumed natural-convection run: the grid is sized to it and the run stops at it, so the whole run is done in well under 45 s. */
-export const AIRFLOW_SECONDS = 35;
+/** The time limit seeded for the assumed natural-convection run: the grid is sized to it and the run stops at it (a lattice-update budget, not the clock), so on the PCB enclosure template
+ *  the run ends on its budget in about 16 s here (the Pi Zero starter with 6 mm vents settles in 14 s), stops on the same step with the same numbers on a loaded machine, and the wall-clock guard (2.9 x, 52 s) stays well above it: under a minute. */
+export const AIRFLOW_SECONDS = 18;
 const AF = 'xyz.mdhv.airflow', ST = 'xyz.mdhv.structural';
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const vol = (b) => { const s = [0, 1, 2].map((k) => Math.max(0, b[2 * k + 1] - b[2 * k])); return s[0] * s[1] * s[2]; };
@@ -86,12 +88,18 @@ export function assumedOf(P) {
   const out = [], c = (P && P.analysis && P.analysis.conditions) || {}, ext = (P && P.ext) || {};
   for (const h of c.heat || []) if (h.assumed) out.push({ kind: 'heat', text: `${h.power_W} W of heat in ${h.target && h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + (h.target && h.target.body)}: nothing was set (change it under Analyze > Conditions > Heat sources)` });
   for (const m of c.mounts || []) if (m.assumed) out.push({ kind: 'mount', text: `fixed mount on ${m.body} ${m.face}: the board base is held (edit under Conditions > Mounts)` });
+  // the use profile: only one the user did not choose is an assumption (an empty use is "continuous", which is what Heat always did, and is said in the control)
+  if (c.use && c.use.assumed) out.push({ kind: 'use', text: `use: ${useWords(c.use)}: a preset you did not choose (change it under Analyze > Conditions > Use)` });
+  for (const h of c.heat || []) if (h.use && h.use.assumed) out.push({ kind: 'use', text: `use of ${h.target && h.target.pcb != null ? h.target.pcb : 'body ' + (h.target && h.target.body)}: ${useWords(h.use)}: a preset you did not choose (change it under Analyze > Conditions > Use)` });
   const st = (ext[ST] || {}).settings; if (st && st.assumed_preset && st.preset === 'drop') out.push({ kind: 'preset', text: `${st.drop_m || 1} m drop onto the ${st.preset_dir || '-z'} face (quasi-static; change the preset under Analyze > Settings)` });
   const af = (ext[AF] || {}).settings; if (af && af.assumed_mode && af.mode === 'natural') out.push({ kind: 'airflow', text: 'natural convection: no air speed or fan is set (change the mode under Analyze > Settings)' });
+  // the room: 25 °C (the default) until a set_ambient with a temperature marks it as set (src/model.js)
+  const amb = c.ambient || {}; if (!amb.temperature_set) out.push({ kind: 'ambient', text: `ambient ${+((amb.temperature_K != null ? amb.temperature_K : 298.15) - 273.15).toFixed(1)} °C: room temperature, nothing was set (change it under Analyze > Conditions)` });
   if (c.duty && c.duty.assumed) out.push({ kind: 'duty', text: `duty profile "${c.duty.label || c.duty.preset}": a placeholder preset (set your own under Analyze > Duty profile)` });
   return out;
 }
 
 /** Which kinds of assumption each analysis uses (a result lists only its own). Unknown analyses list them all. */
-export const ASSUMED_FOR = { 'thermal-estimate': ['heat'], 'thermal-3d': ['heat'], airflow: ['heat', 'airflow'], structural: ['mount', 'preset'], fatigue: ['mount', 'preset', 'duty'], modal: ['mount', 'duty'], shock: ['mount', 'preset', 'duty'] };
+export const ASSUMED_FOR = { 'thermal-estimate': ['heat', 'use', 'ambient'], 'thermal-3d': ['heat', 'use', 'ambient'], airflow: ['heat', 'airflow', 'ambient'], structural: ['mount', 'preset', 'ambient'], fatigue: ['mount', 'preset', 'duty', 'ambient'], modal: ['mount', 'duty', 'ambient'], shock: ['mount', 'preset', 'duty', 'ambient'] };
+// (a body with no material is ASSUMED too: the setup and each package say it per body, "Body ... has no material; PLA is assumed", and the card tags that note ASSUMED, src/analysis/ui.js)
 export const assumedFor = (analysisId, list) => (list || []).filter((a) => !ASSUMED_FOR[analysisId] || ASSUMED_FOR[analysisId].includes(a.kind));

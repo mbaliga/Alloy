@@ -220,7 +220,8 @@ test('break: thin boss, too-short screw, zero lip clearance, too-low top, a vent
   assert.equal(row(onBoss, 'boss wall around every screw pilot').pass, false, 'the checks measure the printed lid, after the vents');
 
   const gone = (await check(applyOps(good, [{ op: 'add_feature', feature: defaultFeature('box', { name: 'cut all', body: 'Cap', op: 'cut', size: ['500', '500', '500'] }) }], { actor: 'user' }).project)).sc;
-  for (const label of CLAMSHELL_CHECKS) { assert.equal(row(gone, label).pass, false, label); assert.match(row(gone, label).detail, /lid body is empty/); }
+  // CR-1 (T1, a body never vanishes): the cut that would empty the lid fails its own feature, the lid is kept as it was, and the build does not pass
+  assert.equal(gone.passed, false); assert.match(gone.checks.find((c) => c.id === 'features').detail, /"cut all" left nothing of Cap/);
   assert.equal(gone.passed, false);
 });
 

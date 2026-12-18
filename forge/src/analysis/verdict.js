@@ -12,6 +12,7 @@ export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); cons
 
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
 const deg = (v) => `${Math.round(v)} °C`;
+const durText = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${+(s / 60).toFixed(s < 600 ? 1 : 0)} min` : s < 2 * 86400 ? `${+(s / 3600).toFixed(1)} h` : `${+(s / 86400).toFixed(1)} days`);
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
 // Stated uncertainty of each heat model, in K: Heat is a lumped estimate, Heat 3D follows the real walls.
 export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
@@ -21,9 +22,11 @@ const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[i
 export function assumedPower(setup) {
   const heat = ((setup && setup.conditions && setup.conditions.heat) || []).filter((h) => h.assumed);
   if (!heat.length) return null;
-  return { kind: 'power', watts: heat.reduce((t, h) => t + h.power_W, 0), heatId: heat[0].id };
+  return { kind: 'power', watts: heat.reduce((t, h) => t + h.power_W, 0), heatId: heat[0].id, ...(heat[0].basis ? { basis: heat[0].basis } : {}) };
 }
-const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat (the file has no power information).` : '');
+/** Why the board power is a guess, from the heat item's basis: an imported file carries none; a template's demo board has none of its own. */
+export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
+const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat (${powerWhy(a.basis)}).` : '');
 
 const HEAT_LABEL = { heat: 'Heat (estimate)', heat3d: 'Heat 3D' };
 /** One heat analysis read on its own numbers: its own hottest part, its own outside, its own model margin. */
@@ -41,8 +44,13 @@ function heatOwn(kind, { result: r, setup, limits }) {
   const state = (v, L) => (v === null ? 'ok' : v > L + unc ? 'over' : v >= L - unc ? 'close' : 'ok');
   const hotS = state(hot, hotLim), outS = state(out, outLim), hotOver = hotS === 'over', outOver = outS === 'over';
   const num = (v) => String(+v.toFixed(2));
-  const parts = [`${subject} reaches about ${deg(hot)} (limit ${deg(hotLim)})`];
-  if (out !== null) parts.push(`the outside about ${deg(out)} (touch limit ${deg(outLim)})`);
+  // a use profile (analysis/shared/use-profile.js): the rows are the PEAK during use; the average and the left-running figure come from their own rows and stay in the sentence
+  const use = r.use && r.use.text ? r.use : null, pick = (k) => rowOf(r, `${k}_${hotKey}`) ?? rowOf(r, `${k}_max_component_temp`), avgHot = use ? pick('avg') : null, contHot = use ? pick('continuous') : null;
+  const avgOut = use ? rowOf(r, 'avg_max_outer_surface_temp') : null, contOut = use ? rowOf(r, 'continuous_max_outer_surface_temp') : null, once = use && use.kind === 'once';
+  const parts = use
+    ? [`${subject.toLowerCase()} peaks at about ${deg(hot)}${once ? ' by the end of the run' : ''} (${avgHot !== null ? `${once ? 'average during the run' : 'average'} ${deg(avgHot)}, ` : ''}limit ${deg(hotLim)})`]
+    : [`${subject} reaches about ${deg(hot)} (limit ${deg(hotLim)})`];
+  if (out !== null) parts.push(use ? `the outside peaks at about ${deg(out)}${avgOut !== null ? ` (average ${deg(avgOut)}, touch limit ${deg(outLim)})` : ` (touch limit ${deg(outLim)})`}` : `the outside about ${deg(out)} (touch limit ${deg(outLim)})`);
   let text, level;
   if (hotOver && outOver) { text = `${parts.join(' and ')}: too hot inside and too hot to touch. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
   else if (hotOver) { text = `${parts.join(' and ')}: the part is too hot. It needs bigger vents, a heat path out, or less power.`; level = 'bad'; }
@@ -51,6 +59,12 @@ function heatOwn(kind, { result: r, setup, limits }) {
     const bits = [hotS === 'close' ? `the part ${num(hot)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(out)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
     text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
   } else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
+  if (use) {
+    const bound = contHot !== null ? ` Left running it would reach ${deg(contHot)}${contOut !== null ? ` inside and ${deg(contOut)} outside` : ''}.` : '';
+    const cool = once && Number.isFinite(use.cool_s) ? ` It is within 2 K of the room again after ${durText(use.cool_s)}.` : use.kind === 'periodic' && use.settled && Number.isFinite(use.settle_s) ? ` It settles into this after about ${durText(use.settle_s)}.` : use.kind === 'periodic' && use.settled === false ? ' It had not settled in the time simulated, so the peak may still rise.' : '';
+    text = `Assuming ${use.text}: ${text}${bound}${cool}${use.assumed ? ' The use is ASSUMED, a preset you did not choose.' : ''}`;
+    return { level, headline: text, text: text + assumedText(assumed), assumed, hot, out };
+  }
   return { level, headline: text, text: text + assumedText(assumed), assumed, hot, out };
 }
 
@@ -97,7 +111,7 @@ function heatVerdict(kind, o) {
       const dHot = own.hot !== null && ov.hot !== null ? Math.abs(own.hot - ov.hot) : 0, dOut = own.out !== null && ov.out !== null ? Math.abs(own.out - ov.out) : 0, gap = Math.max(dHot, dOut);
       if (own.level === 'invalid') also = null;
       else if (gap <= 5) notes.push(`Heat and Heat 3D agree within ${Math.max(1, Math.round(gap))} K, so this reading is firmer. Heat 3D is more detailed.`);
-      else notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K on this design. Each is shown with its own verdict. Heat 3D is more detailed; Heat is a quick estimate. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
+      else notes.push(`Heat and Heat 3D differ by ${Math.round(gap)} K ${dOut >= dHot ? `on the outside (the hottest point by ${Math.round(dHot)} K)` : `on the hottest point (the outside by ${Math.round(dOut)} K)`} on this design. Each is shown with its own verdict. Heat 3D is more detailed; Heat is a quick estimate. Trust Heat 3D for hot spots on the outside and next to parts (it follows the real walls, ports and air gaps); Heat is a quick lumped estimate that averages each face.`);
     }
   }
   if (own.level !== 'invalid') notes.push(...gapNotes(kind, own.hot, o, ['heat', 'heat3d']));
@@ -114,7 +128,7 @@ function airflowVerdict(o) {
     const bits = [];
     if (rise !== null) bits.push(`the air inside rises about ${Math.round(rise)} K above the room`);
     if (maxT !== null) bits.push(`the hottest solid reaches about ${deg(maxT)} (not conduction-resolved: trust Heat 3D for part temperatures)`);
-    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through ${vents != null ? `${vents} grid-resolved opening${vents === 1 ? '' : 's'}${rowOf(r, 'vent_area_found') !== null ? ` (${sig(rowOf(r, 'vent_area_found'))} mm²)` : ''}` : 'the openings'}${rowOf(r, 'vent_area_listed') === 0 ? ' (no designed vents)' : ''}`);
+    if (q !== null) bits.push(`about ${sig(q * 1000)} mL/s of air moves through the openings`); // their count and area are the rows and the one Openings note, not repeated here
     const body = bits.length ? bits.join(', ') : 'the air moves slowly';
     notes.push(...gapNotes('airflow', maxT, o));
     return { level: conv === 0 ? 'warn' : 'info', label: 'Airflow', headline: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental): ${body}.`, text: `${conv === 0 ? 'NOT CONVERGED. ' : ''}Natural convection (experimental, informational): ${body}. A passive case has no pass or fail here.${sure}${notes.length ? ' ' + notes.join(' ') : ''}`, notes, assumed: null };

@@ -4,6 +4,8 @@
 // document coordinates in millimetres, like the rest of the document.
 
 import { validateDuty } from './durability.js';
+import { validateUse } from '../../analysis/shared/use-profile.js';
+export { USE_PRESETS, useWords, normUse, useOfHeat, fmtDur, hasUse } from '../../analysis/shared/use-profile.js';
 
 export const G0 = 9.80665;
 export const units = {
@@ -18,7 +20,7 @@ export const dirVector = (d) => dirVec[d];
 
 export const defaultConditions = () => ({
   ambient: { temperature_K: units.cToK(25), airspeed_ms: 0, gravity: '-z' },
-  heat: [],      // { id, target: { pcb: 'U1' } | { body: 'Shell' }, power_W }
+  heat: [],      // { id, target: { pcb: 'U1' } | { body: 'Shell' }, power_W (while on), use? }; `conditions.use` (absent = continuous) and a source's own `use` say how the device is used over time (analysis/shared/use-profile.js)
   mounts: [],    // { id, kind: 'contact' | 'fixed' | 'slider', body, face, box?: [x0,x1,y0,y1,z0,z1] (mm), conductance_W_m2K? (contact) }; slider = holds only the displacement normal to the face (symmetry plane, frictionless support)
   loads: [],     // { id, kind: 'force' | 'pressure' | 'acceleration', body?, face?, vector_N?, direction?, pressure_Pa?, accel_ms2? }
   duty: null,    // the A6 duty profile (analysis/durability.js): life, shots, vibration, temperature, humidity, safety factor; null = not set
@@ -40,7 +42,8 @@ export function validateConditions(c, project) {
   const bodies = new Set(Object.keys((project && project.bodies) || {}));
   for (const h of c.heat || []) {
     seen(h.id, 'heat');
-    num(h.power_W, `heat source ${h.id}: power (W)`, 0, 5000);
+    num(h.power_W, `heat source ${h.id}: power while on (W)`, 0, 5000);
+    validateUse(h.use, `heat source ${h.id}: use`);
     const t = h.target || {};
     if (t.pcb == null === (t.body == null)) throw new Error(`heat source ${h.id}: give exactly one of target.pcb or target.body`);
     if (t.pcb != null && project && !pcb.has(t.pcb)) throw new Error(`heat source ${h.id}: no PCB component "${t.pcb}"`);
@@ -69,6 +72,7 @@ export function validateConditions(c, project) {
       if (!DIRS.includes(l.direction)) throw new Error(`load ${l.id}: direction must be one of ${DIRS.join(', ')}`);
     }
   }
+  validateUse(c.use, 'use');
   validateDuty(c.duty == null ? null : c.duty);
   for (const [k, v] of Object.entries(c.limits || {})) { if (!/^[\w.-]+:[\w.-]+:[\w.-]+$/.test(k)) throw new Error(`limit key "${k}" must look like <extension>:<analysis>:<check>`); num(v, `limit ${k}`, -1e12, 1e12); }
   return c;

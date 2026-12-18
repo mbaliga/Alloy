@@ -39,6 +39,8 @@ test('airflow: a natural-convection run that had not settled when its time ran o
   const r = await AF.runAirflow(withExt(input, 'xyz.mdhv.airflow', { mode: 'natural', quality: 'normal', h_mm: 2.0, max_seconds: 5, backend: 'cpu', streamlines: 0 }), ctx());
   assert.match(r.invalid || '', /had not settled when the run ended/); assert.ok(r.fix && r.fix.settings.max_seconds >= 30, JSON.stringify(r.fix));
   assert.match(r.invalid, /warmed by \d+ K and [\d.e-]+ mL\/s/, 'what it did compute is said');
+  // r17: the dead-zone note gave "85 interior cells, 53 dead" while the dead-zone rows read n/a: an unsettled run gives no count, in the same words as the rows
+  const dz = r.warnings.find((w) => /^Dead zone: /.test(w)); assert.match(dz, /n\/a \(not settled\)/); assert.ok(!/interior cells|dead\b(?! zone|-air)/.test(dz.replace(/^Dead zone/, '')), dz);
 });
 
 test('heat 3D: vents carry heat out of the enclosed air (stack flow, the same formula and vents as Heat) and the balance closes; the touch surface is the case, not a connector seen through a port', async () => {

@@ -324,3 +324,22 @@ test('strength: a board with mass_g is applied once, as a lumped mass (not also 
   assert.equal(m2.boardLoad, null); assert.ok(!m2.loads.some((l) => /board weight/.test(l.label)));
   assert.ok(m2.lumpedParts.length > 0);
 });
+
+import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
+test('Q3 strength card: the parts line counts only the masses applied, names the ones that are not, matches the Lumped mass lines and the row, and nothing says the parts have no mass', async () => {
+  let P = pcbEnclosureProject();
+  P = applyOps(P, [{ op: 'set_condition', list: 'mounts', item: { id: 'base', kind: 'fixed', body: 'Shell', face: '-y' } },
+    { op: 'ext_set', id: EXT, key: 'settings', value: { quality: 'draft', backend: 'cpu', preset: 'drop', preset_dir: '-y' } }], { actor: 'user' }).project;
+  const { input } = await occtInput(P), r = await core.runStructural(input, { progress() {}, signal: { aborted: false } }), W = r.warnings;
+  assert.ok(!W.some((w) => /no mass here/.test(w)), 'no line says the parts have no mass when masses are applied');
+  const line = W.filter((w) => /^PCB parts and heat sources are not structural/.test(w)); assert.equal(line.length, 1, 'one parts line');
+  const m = /; (\d+) of (\d+) carry a mass \(mass_g\) applied/.exec(line[0]); assert.ok(m, line[0]);
+  const applied = [...new Set(W.map((w) => /^Lumped mass (.+?): ([\d.]+) g,/.exec(w)).filter(Boolean).map((x) => x[1] + '=' + x[2]))];
+  assert.equal(+m[1], applied.length, `the count (${m[1]}) is the parts whose mass is applied: ${applied.join(', ')}`);
+  const sum = applied.reduce((t, x) => t + +x.split('=')[1], 0), row = (r.summary.find((s) => s.metric === 'lumped_mass') || {}).value;
+  assert.ok(Math.abs(row - sum) < 1e-9, `Lumped mass row ${row} g = the applied parts ${sum} g`);
+  const massed = P.pcb.components.filter((c) => c.mass_g > 0).map((c) => c.name), skipped = massed.filter((n) => !applied.some((a) => a.startsWith(n + '=')));
+  for (const n of skipped) assert.match(line[0], new RegExp(`"${n}" \\([\\d.]+ g\\).*not applied`), `${n} is named as not applied in the parts line`);
+  assert.ok(!W.some((w) => /its mass is not applied/.test(w)), 'not said again in a line of its own');
+  if (skipped.length) assert.ok(+m[1] < massed.length, 'a part whose mass is not applied is not counted as applied');
+});

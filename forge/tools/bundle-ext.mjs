@@ -14,13 +14,14 @@ const strip = (s) => s.replace(/^export (async function|function\*|function|cons
 
 // Files outside voxel-core that a package bundles: shared by the Runner server and the Forge client (one parser for both sides).
 const VENT_SHARED = ['analysis/shared/vent-account.js'];
+const USE_SHARED = ['analysis/shared/use-profile.js']; // the heat use profile: validation words and the lumped transient, shared by Heat and Heat 3D
 const RUNNER_SHARED = ['../runner/src/lib/stl.js', '../runner/src/lib/vtu.js'];
 
 export const TARGETS = {
-  'thermal-3d': { src: 'analysis/thermal-3d/package-main.js', out: 'examples/ext/thermal-3d/main.js', core: CORE },
+  'thermal-3d': { src: 'analysis/thermal-3d/package-main.js', out: 'examples/ext/thermal-3d/main.js', core: CORE, extra: USE_SHARED },
   'structural': { src: 'analysis/structural/package-main.js', out: 'examples/ext/structural/main.js', core: CORE_STRUCTURAL },
   'airflow': { src: 'analysis/airflow/package-main.js', out: 'examples/ext/airflow/main.js', core: CORE_AIRFLOW, extra: VENT_SHARED },
-  'thermal-estimate': { src: 'analysis/thermal-estimate/package-main.js', out: 'examples/ext/thermal-estimate/main.js', core: [], extra: VENT_SHARED },
+  'thermal-estimate': { src: 'analysis/thermal-estimate/package-main.js', out: 'examples/ext/thermal-estimate/main.js', core: [], extra: [...VENT_SHARED, ...USE_SHARED] },
   'runner': { src: 'analysis/runner/package-main.js', out: 'examples/ext/runner/main.js', core: [], extra: RUNNER_SHARED },
   // A6b: the joint model of the A6a package (everything above its end-of-library marker) plus the fatigue code
   'fatigue': { src: 'analysis/fatigue/package-main.js', out: 'examples/ext/fatigue/main.js', core: [], lib: 'examples/ext/joint-creep/main.js' },

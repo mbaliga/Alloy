@@ -7,6 +7,10 @@ import { resolveParts } from './keep-region.js';
 
 const AXES = ['x0', 'x1', 'y0', 'y1', 'z0', 'z1'];
 const r1 = (v) => Math.round(v * 10) / 10;
+// The draft's controls are kept across redraws of the Layers pane: a build that lands while a person drags a slider (or a test measures a button) redraws the
+// pane, and rebuilding the controls then would detach the very slider or button in use. The same draft (same version: bumped by every change that is not made
+// live by the controls themselves) re-attaches the same elements; anything else builds them again.
+const draftDom = new WeakMap();
 const boxOfFeature = (f) => { const b = [f.min[0], f.max[0], f.min[1], f.max[1], f.min[2], f.max[2]].map(Number); return b.every(Number.isFinite) ? b : null; };
 
 const ovl = (a0, a1, b0, b1) => [Math.max(a0, b0), Math.min(a1, b1)];
@@ -175,44 +179,57 @@ export function renderKeepRegions(box, host) {
   }
 
   // the draft: which solid, the box, optional gizmo, keep / cancel
-  const draftFrom = box.lastChild; // everything appended after this is the draft's controls: gone the moment it is kept
   const a2 = P.assets[draft.asset];
+  const sig = [draft.v || 0, aid, a2.parts.length, keeps.map((f) => f.id + (f.locked ? 'L' : '') + (f.suppressed ? 'S' : '')).join(',')].join('|'), kept = draftDom.get(draft);
+  if (kept && kept.sig === sig && kept.asset === a2) { // the same draft: the same elements (their handlers read S at the time of the press)
+    if (it && kept.it) it.replaceWith(kept.it);
+    box.append(...kept.nodes); if (draft.gizmo && view && view.attachGizmo) kept.sync();
+    return;
+  }
+  const draftFrom = box.lastChild; // everything appended after this is the draft's controls: gone the moment it is kept
+  const bump = () => { draft.v = (draft.v || 0) + 1; };
   const sync = () => { show(); if (draft.gizmo && view && view.attachGizmo) attach(); };
   const attach = () => {
     const c = [(draft.box[0] + draft.box[1]) / 2, (draft.box[2] + draft.box[3]) / 2, (draft.box[4] + draft.box[5]) / 2], half = [(draft.box[1] - draft.box[0]) / 2, (draft.box[3] - draft.box[2]) / 2, (draft.box[5] - draft.box[4]) / 2];
     view.attachGizmo(c, [0, 0, 0], 'translate', { t: 0.5, r: 5 }, { change: (p) => { draft.box = [p.pos[0] - half[0], p.pos[0] + half[0], p.pos[1] - half[1], p.pos[1] + half[1], p.pos[2] - half[2], p.pos[2] + half[2]].map(r1); show(); },
       end: () => { host.renderPanes(); } });
   };
-  const partSel = h('select', { 'aria-label': 'Solid to keep from', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part, shellContext(S)); host.renderPanes(); } },
+  const partSel = h('select', { 'aria-label': 'Solid to keep from', 'data-keep-part': '', onchange: (e) => { draft.part = +e.target.value; draft.box = defaultKeepBox(a2, draft.part, shellContext(S)); bump(); host.renderPanes(); } },
     a2.parts.map((p, i) => h('option', { value: i, selected: draft.part === i }, `${p.name}${p.tag === 'case' ? ' (original case)' : ''}`)));
   box.append(withTip(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, 'solid'), partSel)));
-  const ctx = shellContext(S), pv = previewCache.get(draft.asset, a2), pbx = partBox(a2, draft.part), SIDE = ['left', 'right', 'bottom', 'top', 'back', 'front'];
-  const setBox = (nb) => { draft.box = nb; host.renderPanes(); show(); };
+  const pbx = partBox(a2, draft.part), SIDE = ['left', 'right', 'bottom', 'top', 'back', 'front'];
+  const preset = (kind) => presetKeepBox(a2, draft.part, kind, shellContext(S), previewCache.get(draft.asset, a2)); // read when pressed: the shell may have been rebuilt since
+  const setBox = (nb) => { draft.box = nb; bump(); host.renderPanes(); show(); };
   const [pi, pt] = tip ? tip('The box is the part of the old case that is kept. Drag a slider to move a side; the cyan box follows.') : [null, null];
   box.append(h('div', { class: 'chips keeppresets' },
-    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-whole', onclick: () => setBox(presetKeepBox(a2, draft.part, 'whole', ctx, pv)) }, 'Keep the whole part'),
-    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(presetKeepBox(a2, draft.part, 'end', ctx, pv)) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
+    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-whole', onclick: () => setBox(preset('whole')) }, 'Keep the whole part'),
+    h('button', { class: 'chip', type: 'button', 'data-act': 'keep-end', onclick: () => setBox(preset('end')) }, 'Keep just the clamp end'), pi), ...(pt ? [pt] : []));
+  // each side: a slider and its number box (type it for an exact value). The row is a div, not a label, so a tap on the number box never moves the slider (r17).
   const sliders = h('div', { class: 'keepsliders' }, AXES.map((nm, k) => {
-    const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10), readout = h('span', { class: 'tag' }, String(r1(draft.box[k])));
+    const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10);
+    const clampSide = (v) => { const other = draft.box[k ^ 1]; return k % 2 === 0 ? Math.min(v, other) : Math.max(v, other); };
+    const num = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: String(r1(draft.box[k])), 'aria-label': `Keep box ${nm} (mm)`, 'data-keep': nm,
+      onchange: (e) => { const v0 = Number(e.target.value); if (!Number.isFinite(v0) || e.target.value === '') { e.target.value = String(r1(draft.box[k])); return; } const v = v0; draft.box[k] = v; e.target.value = String(r1(v)); inp.value = String(r1(v)); show(); } });
     const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move ${SIDE[k]} side (${nm})`,
-      oninput: (e) => { let v = Number(e.target.value); const other = draft.box[k ^ 1]; if (k % 2 === 0) v = Math.min(v, other); else v = Math.max(v, other); draft.box[k] = v; readout.textContent = String(r1(v)); const num = box.querySelector(`[data-keep=${nm}]`); if (num) num.value = String(r1(v)); show(); } });
-    return h('label', { class: 'keepsl' }, h('span', { class: 'lb' }, `${SIDE[k]} (${nm})`), inp, readout);
+      oninput: (e) => { const v = clampSide(Number(e.target.value)); draft.box[k] = v; num.value = String(r1(v)); show(); } });
+    return h('div', { class: 'keepsl' }, h('span', { class: 'lb' }, `${SIDE[k]} (${nm})`), inp, num);
   }));
   box.append(sliders);
-  box.append(boxFields(draft.box, () => { show(); }));
   const keepIt = () => {
     try {
       if (view && view.detachGizmo) view.detachGizmo();
       const op = { op: 'keep_from', asset: draft.asset, part: a2.parts[draft.part].name, box: draft.box };
       resolveParts(a2, op.part);
       const np = applyOps(S.project, [op], { actor: 'user' }).project;
-      S.keepDraft = null; for (let n = draftFrom ? draftFrom.nextSibling : box.firstChild; n;) { const nx = n.nextSibling; n.remove(); n = nx; } commit(np); blip(900); say(`Kept the region of ${op.part}. It is locked; unlock it in the list to move the box.`);
+      S.keepDraft = null; draftDom.delete(draft); for (const n of nodes) n.remove(); commit(np); blip(900); say(`Kept the region of ${op.part}. It is locked; unlock it in the list to move the box.`);
     } catch (e) { say(String(e.message || e)); blip(180, 0.08); }
   };
   box.append(h('div', { class: 'chips' },
     h('button', { class: 'chip tg' + (draft.gizmo ? ' on' : ''), type: 'button', 'aria-pressed': String(!!draft.gizmo), 'data-act': 'keep-gizmo', title: 'Drag the box in the view',
-      onclick: () => { draft.gizmo = !draft.gizmo; if (draft.gizmo && view && view.attachGizmo) attach(); else if (view && view.detachGizmo) view.detachGizmo(); blip(620); host.renderPanes(); } }, 'move in view'),
+      onclick: () => { draft.gizmo = !draft.gizmo; bump(); if (draft.gizmo && view && view.attachGizmo) attach(); else if (view && view.detachGizmo) view.detachGizmo(); blip(620); host.renderPanes(); } }, 'move in view'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-apply', onclick: keepIt }, 'Keep it'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'keep-cancel', onclick: () => { if (view && view.detachGizmo) view.detachGizmo(); S.keepDraft = null; blip(300); host.renderPanes(); } }, 'cancel')));
+  const nodes = []; for (let n = draftFrom ? draftFrom.nextSibling : box.firstChild; n; n = n.nextSibling) nodes.push(n);
+  draftDom.set(draft, { sig, asset: a2, nodes, it, sync });
   if (draft.gizmo && view && view.attachGizmo) sync();
 }

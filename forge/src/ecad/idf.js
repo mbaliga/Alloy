@@ -348,7 +348,7 @@ export async function buildIdfProject(data, { CrossSection }, id) {
   return { project: tagged, asset: tagged.assets[id], preview };
 }
 
-export function mountBoardImport(input, { onFile, onIdf, onError, hint }) {
+export function mountBoardImport(input, { onFile, onIdf, onError, hint, accepts = {} }) {
   let kind;
   if (hint) hint.textContent = 'STEP assembly or an IDF .emn and .emp pair';
   input.addEventListener('change', async () => {
@@ -369,7 +369,7 @@ export function mountBoardImport(input, { onFile, onIdf, onError, hint }) {
   return (selection) => {
     kind = selection;
     input.multiple = kind === 'assembly';
-    input.accept = kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json';
+    input.accept = accepts[kind] || (kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json');
     input.click();
   };
 }

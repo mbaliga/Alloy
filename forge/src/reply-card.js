@@ -20,6 +20,9 @@ export function splitReply(text, max = 260) {
   let t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   let note = '';
   const m = t.match(NOTE_RE); if (m) { note = 'Read by rules: no AI model was used.'; t = t.slice(0, m.index).trim(); }
+  // a failure ("✕ …") said after a lead-in ("Read <file> as an assembly …. ✕ The new body does not contain …") leads the card: the headline is never the neutral part
+  const fx = t.search(/(^|\s)✕\s/);
+  if (fx > 0) t = (t.slice(fx).trim() + ' ' + t.slice(0, fx).trim()).trim();
   const problem = PROBLEM_RE.test(t);
   // first sentence: up to the first . ! ? : followed by a space (so 1.2 mm and 0.45 stay whole)
   const cut = t.search(/[.!?](\s|$)/);
@@ -37,6 +40,56 @@ export function splitReply(text, max = 260) {
 
 export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, more }) {
   const box = $('#reply');
+  // a slim reply whose one-tap chips do not fit its one row on a window 600 px or wider (a phone keeps one slim line that scrolls sideways, and gives Undo and the next steps a line of their own): the chips get a line of their own, so none is cut
+  // A reply that carries next steps gets their line at once (late chips and the measured headline arrive seconds later: Q4, a pointer resting on a chip must
+  // still hit it), and a reply's line, once given, is kept until the next reply, so nothing that is shown re-lays the row under the pointer.
+  const fitChips = () => {
+    if (box.dataset.wrapRid !== box.dataset.rid) box.classList.remove('wrap2');
+    if (!box.hidden && box.dataset.slim === '1' && box.dataset.head === '1') { box.classList.add('wrap2'); box.dataset.wrapRid = box.dataset.rid; return; } // a headline that must read whole (an import: solids and board) keeps its own line on any width, the chips the line under it
+    // a passive hint (the example's "Describe the enclosure you want, or tap one" and its prompts) stays ONE slim row on every width: from 600 px its words
+    // are one short line (ellipsis) and the no-key note is its short chip (src/page-tabs.js), so the three prompts show whole at rest (r19 dry0: at 1440 px all
+    // three were cut and hidden) and the row still ends below the middle of the view
+    if (!box.hidden && box.dataset.passive === '1') { box.classList.remove('wrap2'); return; }
+    if (box.hidden || box.dataset.slim !== '1' || innerWidth < 600) { box.classList.remove('wrap2'); return; }
+    const a = box.querySelector('.rc-acts'); if (a && (a.querySelector('.nextstrip') || a.scrollWidth > a.clientWidth + 1)) { box.classList.add('wrap2'); box.dataset.wrapRid = box.dataset.rid; }
+  };
+  // A phone has room for ONE 44 px row between the middle of the view (it ends at 75 % of the height) and the prompt row: a reply with next steps
+  // puts its words at the start of the sideways-scrolling chip row (DETAILS and the x keep their own slots at the end), never on a line of their own above it.
+  // The opened sheet and a wider window keep the words in the top row.
+  const placeTxt = () => {
+    const txt = box.querySelector('.txt:not(.note)'), top = box.querySelector('.rc-top'), acts = box.querySelector('.rc-acts');
+    if (!txt || !top) return;
+    const one = innerWidth < 600 && box.dataset.slim === '1' && box.dataset.head !== '1' && !!acts && !!acts.querySelector('.nextstrip, .chip, .lnk, .tag'); // any reply with a button row (a review's status and Cancel too): one row, DETAILS and the x never over a chip
+    box.classList.toggle('one', one);
+    if (one && txt.parentElement !== acts) acts.prepend(txt);
+    else if (!one && txt.parentElement !== top) top.prepend(txt);
+  };
+  // The slim row scrolls sideways; at rest only WHOLE chips show (r17 dry1: "Sli" of Slimmer, "Design an er" and "Co" were cut against the DETAILS slot or the x).
+  // A chip that runs past either edge of the scrolling slot is hidden (it keeps its place, so a swipe brings it in whole); while the row moves every chip shows.
+  let cutTimer = 0;
+  // the "building… N s" badge is a status, not a chip: it is never hidden (a phone showed no build cue at all while it was marked cut)
+  const unitsOf = (a) => [...a.children].flatMap((c) => (c.matches('.chips,.nextstrip') ? [...c.children] : [c])).filter((u) => !u.matches('.txt,.nsb,[role=status]'));
+  const markCut = () => {
+    const a = box.querySelector('.rc-acts'); if (!a) return;
+    const on = !box.hidden && (box.dataset.slim === '1' || box.dataset.passive === '1') && box.dataset.sheet !== '1' && a.scrollWidth > a.clientWidth + 1;
+    const ar = a.getBoundingClientRect();
+    for (const u of unitsOf(a)) { const r = u.getBoundingClientRect(); u.classList.toggle('rc-cut', on && r.width > 0 && r.width <= ar.width && (r.left < ar.left - 0.5 || r.right > ar.right + 0.5)); }
+  };
+  const cutSoon = () => { cancelAnimationFrame(cutTimer); cutTimer = requestAnimationFrame(markCut); };
+  // a tap on a hidden (cut) chip: if the row has since moved it in whole, it acts; otherwise the row brings it in and the tap does nothing else.
+  // Only a person's own tap: a queued tap replayed when the build lands (dataset.passed) or any other programmatic click always acts, wherever the chip sits by then
+  // (the chip's label shrinks from "… · waiting for the build…" back to its name, which moves it, so the replay used to be swallowed and Heat never opened)
+  box.addEventListener('click', (e) => {
+    const u = e.target.closest && e.target.closest('.rc-cut'); if (!u) return;
+    if (!e.isTrusted || u.dataset.passed) { u.classList.remove('rc-cut'); return; }
+    const a = box.querySelector('.rc-acts'), ar = a.getBoundingClientRect(), r = u.getBoundingClientRect();
+    if (r.left >= ar.left - 0.5 && r.right <= ar.right + 0.5) { u.classList.remove('rc-cut'); return; }
+    e.preventDefault(); e.stopImmediatePropagation(); u.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+  }, true);
+  box.addEventListener('scroll', (e) => { if (!e.target.classList || !e.target.classList.contains('rc-acts')) return; for (const u of e.target.querySelectorAll('.rc-cut')) u.classList.remove('rc-cut'); clearTimeout(box._cutRest); box._cutRest = setTimeout(markCut, 140); }, true);
+  box.addEventListener('replyshown', () => requestAnimationFrame(() => { fitChips(); cutSoon(); })); addEventListener('resize', () => requestAnimationFrame(() => { placeTxt(); fitChips(); cutSoon(); }));
+  if (typeof MutationObserver === 'function') new MutationObserver(() => requestAnimationFrame(() => { fitChips(); cutSoon(); })).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-slim', 'data-passive', 'data-sheet'] });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(cutSoon).observe(box);
   box.classList.add('rc');
   const timing = { compactMs: 7000, openMs: 14000 };
   let timer = 0, tick = 0, rid = 0, undoDepth = -1;
@@ -52,16 +105,17 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     }
   }
   function paintStrip() {
-    const st = gate.state();
-    for (const s of box.querySelectorAll('.nextstrip')) {
-      s.classList.toggle('waiting', st.building);
-      let b = s.querySelector('.nsb');
-      if (st.building) {
-        if (!b) { b = h('span', { class: 'nsb', role: 'status' }); s.insertBefore(b, s.children[1] || null); }
-        b.textContent = `building… ${Math.round(st.seconds)} s`;
-        b.title = 'Building; your tap will wait';
-      } else if (b) b.remove();
-    }
+    const st = gate.state(), strips = [...box.querySelectorAll('.nextstrip')], phone = innerWidth < 600;
+    let b = box.querySelector('.nsb');
+    if (!st.building || !strips.length) { if (b) b.remove(); for (const s of strips) s.classList.remove('waiting'); return; }
+    for (const s of strips) s.classList.add('waiting');
+    if (!b) b = h('span', { class: 'nsb', role: 'status' });
+    // the badge goes after the chips from 600 px (Q4): when the build lands it is removed, and nothing before it moves under a resting pointer.
+    // A phone gives it a slot of its own in the reply row, before DETAILS (r18 dry1: inside the sideways-scrolling chips it was cut to "bu" behind DETAILS)
+    if (phone) { const top = box.querySelector('.rc-top'), det = top && top.querySelector('.rc-det, .rc-x'); if (top && b.parentElement !== top) top.insertBefore(b, det || null); }
+    else if (b.parentElement !== strips[0]) strips[0].append(b);
+    b.textContent = `building… ${Math.round(st.seconds)} s`;
+    b.title = 'Building; your tap will wait';
   }
   gate.subscribe(() => { paintStrip(); if (!gate.isBuilding()) clearInterval(tick), tick = 0; else if (!tick) tick = setInterval(paintStrip, 1000); });
 
@@ -101,17 +155,17 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     timer = setTimeout(() => {
       if (box.hidden || box.dataset.problem === '1') return;
       if (matchMedia('(hover:hover)').matches && box.matches(':hover')) return arm(2000); // a mouse resting on the card keeps it; on touch :hover sticks after a tap, so it is ignored
-      if (matchMedia('(max-width:899px)').matches && document.body.classList.contains('hasfocus') && box.dataset.undo === '1') { box.hidden = true; closeSheet(); return; } // phone with a spot held: the reply gave the actions' row up while it showed; now they return
+      if (matchMedia('(max-width:899px)').matches && document.body.classList.contains('hasfocus')) { box.hidden = true; closeSheet(); return; } // phone with a spot held: the reply took the actions' row while it showed (any reply, so the stack never rises into the middle); now they return
       box.classList.remove('open'); box.classList.add('mini'); closeSheet();
       const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false');
     }, ms);
   }
   // a reply is one slim line (src/page-tabs.js); a tap on its words opens it as a bottom sheet, a second tap, the timer or a new reply closes it
-  function closeSheet() { if (box.dataset.sheet !== '1') return; box.dataset.sheet = ''; box.dataset.slim = '1'; const b = box.querySelector('.rc-body'); if (b) b.hidden = true; box.classList.remove('open'); const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false'); }
+  function closeSheet() { if (box.dataset.sheet !== '1') return; box.dataset.sheet = ''; box.dataset.slim = '1'; const b = box.querySelector('.rc-body'); if (b) b.hidden = true; box.classList.remove('open'); const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false'); placeTxt(); }
   function toggleSheet() {
     const body = box.querySelector('.rc-body'), det = box.querySelector('.rc-det');
     if (box.dataset.sheet === '1') { closeSheet(); arm(timing.compactMs); return; }
-    box.dataset.sheet = '1'; box.dataset.slim = ''; box.classList.remove('mini');
+    box.dataset.sheet = '1'; box.dataset.slim = ''; box.classList.remove('mini'); placeTxt();
     if (body && det) { body.hidden = false; box.classList.add('open'); det.setAttribute('aria-expanded', 'true'); }
     arm(timing.openMs);
   }
@@ -119,6 +173,8 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     clearTimeout(timer); // a queued next step is not tied to this card: a newer message must not drop it
     rid++; box.dataset.rid = String(rid); // a late note (addNote) belongs to the reply it was made for, not to whichever card is showing then
     box.textContent = ''; box.hidden = !text; box.classList.remove('mini', 'open', 'full');
+    box.dataset.yield = ''; // a new reply takes the bottom row back from the selection bar
+    box.dataset.head = text && opts && opts.head ? '1' : '';
     box.dataset.passive = text && opts && opts.passive ? '1' : ''; box.dataset.slim = text && !box.dataset.passive ? '1' : ''; box.dataset.sheet = ''; // a hint (first screen, a template loaded): one slim line above the bar, src/hint-row.js
     if (!text) { box.dispatchEvent(new CustomEvent('replyshown')); return; }
     const { summary, rest, note, problem } = splitReply(text);
@@ -176,7 +232,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const toggleMini = () => toggleSheet();
     txt.addEventListener('click', toggleMini);
     txt.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleMini(); } });
-    box.append(top); if (row) box.append(row); box.append(body);
+    box.append(top); if (row) box.append(row); box.append(body); placeTxt();
     paintStrip(); paintChips();
     if (!problem) arm(timing.compactMs);
     box.dispatchEvent(new CustomEvent('replyshown'));
@@ -199,17 +255,36 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const n = det.querySelector('.rc-n'); if (n) n.textContent = String((+n.textContent || 0) + 1);
     return true;
   }
+  /** A block (a list, a form) behind "details" of the reply `forRid`, after the notes; counted like a note. */
+  function addBody(el, forRid) {
+    if (!el || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
+    if (!note(' ', null, forRid)) return false; // makes the details toggle and counts it; the blank line is replaced by the block
+    const body = box.querySelector('.rc-body'), blank = body && body.querySelector('[data-note=compact]');
+    if (blank && blank.textContent.trim() === '') blank.replaceWith(el); else if (body) body.append(el);
+    return true;
+  }
+  /** Open the details of the reply showing (a review card wants its lists seen). */
+  function openDetails() { if (innerWidth < 900) return; /* under 900 px the opened card lies over the model: only the person opens it (a tap on the words or DETAILS) */ const det = box.querySelector('.rc-det'), body = box.querySelector('.rc-body'); if (!det || !body || box.hidden) return; if (box.dataset.slim === '1') { toggleSheet(); return; } body.hidden = false; box.classList.add('open'); box.classList.remove('mini'); det.setAttribute('aria-expanded', 'true'); arm(timing.openMs); }
   /** Replace the first line of the reply showing as `forRid` once the result is known ("Designed a fitted enclosure." becomes the measured sentence). */
   function headline(text, forRid) {
     if (!text || box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return false;
-    const txt = box.querySelector('.rc-top .txt'), sp = txt && txt.querySelector('span'); if (!sp) return false;
-    sp.textContent = text; txt.setAttribute('aria-label', text); return true;
+    const txt = box.querySelector('.txt:not(.note)'), sp = txt && txt.querySelector('span'); if (!sp) return false;
+    sp.textContent = text; txt.setAttribute('aria-label', text);
+    if (box.dataset.problem !== '1') { box.dataset.yield = ''; if (box.classList.contains('mini')) { box.classList.remove('mini'); arm(timing.compactMs); } } // the measured sentence is news: it shows again and takes the row back from the selection bar
+    return true;
   }
   /** One more chip on the reply's next-step row (a lever the reply just named), for the reply `forRid`. */
-  function addChip(label, tip, fn, extra, forRid) {
+  function addChip(label, tip, fn, extra, forRid, first) {
     if (box.hidden || (forRid != null && String(forRid) !== box.dataset.rid)) return null;
     const host = box.querySelector('.nextstrip') || box.querySelector('.rc-acts'); if (!host) return null;
-    const c = chip(label, tip, fn, extra); host.append(c); return c;
+    // a lever named late goes first on a phone (its row scrolls sideways and is tapped, not hovered); from 600 px it goes last, so the chips already shown keep their place
+    const c = chip(label, tip, fn, extra);
+    if (first && innerWidth < 600) host.prepend(c);
+    else if (first) { const prev = host.querySelector('[data-late-first]'); if (prev) host.insertBefore(c, prev); else host.append(c); c.dataset.lateFirst = '1'; } // in the same order as on a phone, after the chips shown
+    else host.append(c);
+    return c;
   }
-  return { show, note, headline, addChip, id: () => rid, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
+  /** A newer selection takes the reply's place (the selection bar and the reply share one row): the reply settles and yields the row until a new reply or its measured sentence. Its own timer only settles it; it keeps the row. */
+  function settle() { if (box.hidden || box.dataset.passive === '1') return; box.dataset.yield = '1'; clearTimeout(timer); closeSheet(); box.classList.remove('open'); box.classList.add('mini'); const d = box.querySelector('.rc-det'); if (d) d.setAttribute('aria-expanded', 'false'); }
+  return { show, note, addBody, settle, openDetails, headline, addChip, id: () => rid, paintStrip, setDelays(c, o) { timing.compactMs = c; timing.openMs = o; }, gate, queue };
 }
