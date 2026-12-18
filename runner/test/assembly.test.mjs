@@ -49,6 +49,11 @@ test('the .sif writes a scalar, a diagonal tensor or a table conductivity, and i
   assert.match(conductivityLines({ k_table: [[250, 0.0223], [400, 0.0332]] }), /Variable Temperature\n {4}Real\n {6}250 0\.0223\n {6}400 0\.0332\n {4}End/);
   assert.match(thermalSif({ bodies: [{ k: 1, rho: 1, cp: 1 }], bcs: [] }), /Nonlinear System Max Iterations = 1\n/);
   assert.match(thermalSif({ bodies: [{ k: 1, k_table: [[1, 1], [2, 2]], rho: 1, cp: 1 }], bcs: [] }), /Nonlinear System Max Iterations = 50/);
+  // the start is the ambient (not Elmer's 0 K, where an extrapolated k(T) can be negative), and body forces are numbered 1, 2, ...
+  const t = thermalSif({ bodies: [{ name: 'Case', k: 1, rho: 1, cp: 1 }, { name: 'board', k: 1, rho: 1, cp: 1, source_W_per_kg: 0 }, { name: 'mcu', k: 1, rho: 1, cp: 1, source_W_per_kg: 9 }], bcs: [], T0: 298.15 });
+  assert.match(t, /Initial Condition 1\n  Temperature = 298\.15\nEnd/); assert.equal((t.match(/Initial Condition = 1/g) || []).length, 3);
+  assert.match(t, /Body Force 1\n  Heat Source = 9\nEnd/); assert.ok(!/Body Force 3/.test(t)); assert.match(t, /Name = "mcu"\n  Equation = 1\n  Material = 3\n  Body Force = 1\n/);
+  assert.ok(!/Initial Condition/.test(thermalSif({ bodies: [{ k: 1, rho: 1, cp: 1 }], bcs: [] })), 'no T0, no initial condition');
 });
 
 test('a hollow case is two shells: one outward (the solid) and one inward (its cavity); a point in the wall is inside, one in the cavity is not', () => {

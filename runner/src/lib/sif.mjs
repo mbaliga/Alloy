@@ -110,9 +110,11 @@ export function conductivityLines(b) {
 /**
  * Thermal case. bodies[i]: { k, k_xyz?, k_table?, rho, cp, source_W_per_kg }. bcs: [{ id, h, T_ext }] Robin conditions (convection, contact
  * conductance to a sink). A conductivity that depends on temperature makes the problem nonlinear: then Elmer iterates (Picard) until the
- * relative change of the temperature is below 1e-8, at most 50 times.
+ * relative change of the temperature is below 1e-8, at most 50 times. `T0` (K, the ambient) is the initial temperature of every body: Elmer
+ * starts from 0 K otherwise, where a k(T) table extrapolated linearly can give a negative conductivity on the first iteration (CX-9: the
+ * conjugate gradients then fail with "Too many iterations"). Body forces are numbered 1, 2, ... in the order of the bodies that have one.
  */
-export function thermalSif({ bodies, bcs, resultsDir = '.' }) {
+export function thermalSif({ bodies, bcs, resultsDir = '.', T0 = null }) {
   const nonlinear = bodies.some((b) => b.k_table);
   let s = HEADER(resultsDir) + `
 Solver 1
@@ -128,7 +130,14 @@ Equation 1
   Active Solvers(2) = 1 2
 End
 `;
+  if (Number.isFinite(T0)) s += `
+Initial Condition 1
+  Temperature = ${num(T0)}
+End
+`;
+  let nf = 0;
   bodies.forEach((b, i) => {
+    const f = b.source_W_per_kg > 0 ? ++nf : 0;
     s += `
 Material ${i + 1}
   Density = ${num(b.rho)}
@@ -136,8 +145,8 @@ ${conductivityLines(b)}
   Heat Capacity = ${num(b.cp)}
 End
 `;
-    if (b.source_W_per_kg > 0) s += `
-Body Force ${i + 1}
+    if (f) s += `
+Body Force ${f}
   Heat Source = ${num(b.source_W_per_kg)}
 End
 `;
@@ -146,7 +155,7 @@ Body ${i + 1}
   Target Bodies(1) = ${i + 1}
   Name = "${b.name || 'body' + (i + 1)}"
   Equation = 1
-  Material = ${i + 1}${b.source_W_per_kg > 0 ? `\n  Body Force = ${i + 1}` : ''}
+  Material = ${i + 1}${f ? `\n  Body Force = ${f}` : ''}${Number.isFinite(T0) ? '\n  Initial Condition = 1' : ''}
 End
 `;
   });

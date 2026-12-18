@@ -200,6 +200,9 @@ jobs:
         if: always()
         working-directory: forge
         run: node analysis-validation/harness.mjs --only thermal-3d.json --reference-dir "$RUNNER_TEMP/reference" --md "$RUNNER_TEMP/reference/thermal-3d-table.md"
+      - name: Print the enclosure reference (the file as made, for the record)
+        if: always()
+        run: cat "$RUNNER_TEMP/reference/enclosure-elmer.json" || true
       - name: Runner log
         if: always()
         run: tail -n 80 "$RUNNER_TEMP/runner.log" || true

@@ -108,7 +108,7 @@ export const elmer = {
       const m = (b) => b.material;
       const sif = job.kind === 'structural'
         ? structuralSif({ bodies: C.bodies.map((b) => ({ name: b.name, E_Pa: m(b).E_Pa, nu: m(b).nu, rho: m(b).rho || 0, accel: b.accel })), bcs: C.bcs })
-        : thermalSif({ bodies: C.bodies.map((b) => ({ name: b.name, k: m(b).k, k_xyz: m(b).k_xyz || null, k_table: m(b).k_table || null, rho: m(b).rho || 1, cp: m(b).cp || 1, source_W_per_kg: b.source_W_per_kg })), bcs: C.bcs.map((x) => ({ id: x.id, name: x.name, h: x.h, T_ext: x.T_ext })) });
+        : thermalSif({ bodies: C.bodies.map((b) => ({ name: b.name, k: m(b).k, k_xyz: m(b).k_xyz || null, k_table: m(b).k_table || null, rho: m(b).rho || 1, cp: m(b).cp || 1, source_W_per_kg: b.source_W_per_kg })), bcs: C.bcs.map((x) => ({ id: x.id, name: x.name, h: x.h, T_ext: x.T_ext })), T0: (job.conditions && job.conditions.ambient_K) || null });
       fs.writeFileSync(path.join(dir, 'case.sif'), sif); fs.writeFileSync(path.join(dir, 'ELMERSOLVER_STARTINFO'), 'case.sif\n');
       sub.progress(0.45); ctx.log(`ElmerSolver: ${mesh.elements} elements, ${mesh.nodes} nodes`);
       ctx.stage('solving');
