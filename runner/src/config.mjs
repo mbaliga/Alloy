@@ -24,6 +24,7 @@ export function loadConfig(env = process.env, overrides = {}) {
     gmshBin: env.ALLOY_RUNNER_GMSH || 'gmsh',
     elmerBin: env.ALLOY_RUNNER_ELMER || 'ElmerSolver',
     openfoamBin: env.ALLOY_RUNNER_OPENFOAM_BIN || '',
+    openfoamDir: env.ALLOY_RUNNER_OPENFOAM_DIR || '', // the OpenFOAM project folder (etc/controlDict); default WM_PROJECT_DIR, then /usr/share/openfoam
     qualificationFile: env.ALLOY_RUNNER_QUALIFICATION || '',
     ...overrides,
   };

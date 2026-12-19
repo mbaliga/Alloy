@@ -1,0 +1,80 @@
+{
+  "source": {
+    "tool": "OpenFOAM (simpleFoam, k-omega SST)",
+    "runner": "Alloy Runner 0.1.0",
+    "solver": "openfoam simpleFoam",
+    "case": "airflow/enclosure-forced-vs-openfoam",
+    "produced": "2026-12-19",
+    "request_kind": "flow",
+    "openfoam_pin": "1912.200626-2build3",
+    "openfoam_deb_sha256": "356f9a583fcb6c57c9972e835f2167b489ea2b6a974644947296049f20db78a6",
+    "libopenfoam_deb_sha256": "7ec560c410bfd37723febb5477da086c7432ae05c522a2a5b654f557860fd77d",
+    "commit": "1bea84cef0f3f3c3ccd81f2d27811379a2568da3",
+    "inputs_hash": "e74365be1baff0c26b3329382965ee94f2ac83998e6825b0e8f7fbe40e48b04c",
+    "produced_by": "GitHub Actions run 50450563233 (Runner with real Elmer)",
+    "mesh_size_mm": 2,
+    "mesh_elements": 31514,
+    "study_second": {
+      "plane_vent_minus_x_flow": 0.9568573625616,
+      "plane_vent_minus_x_forward": 0.9568573625616,
+      "plane_vent_minus_x_backward": 0,
+      "plane_vent_minus_x_faces": 264,
+      "plane_vent_minus_x_spread": 0.0014046921825442407,
+      "plane_vent_plus_x_flow": -0.9569321758482001,
+      "plane_vent_plus_x_forward": 0,
+      "plane_vent_plus_x_backward": 0.9569321758482001,
+      "plane_vent_plus_x_faces": 264,
+      "plane_vent_plus_x_spread": 0.0023018597008171745,
+      "plane_interior_mid_flow": 0.9568944104775751,
+      "plane_interior_mid_forward": 1.1050867696525326,
+      "plane_interior_mid_backward": 0.14819235917495768,
+      "plane_interior_mid_faces": 680,
+      "plane_interior_mid_spread": 0.0018676533993798258,
+      "continuity_error": 0.000027412313238250945,
+      "mesh_cells": 88248,
+      "iterations": 2000
+    },
+    "info": {
+      "inlet_flow": 18.231990724299994,
+      "outlet_flow": 18.231801136549997,
+      "continuity_error": 0.000010908010115866994,
+      "iterations": 2000,
+      "converged": 0,
+      "settled": 1,
+      "samples": 5,
+      "mesh_cells": 31514
+    },
+    "mesh": "snappyHexMesh hex-dominant, 31514 cells, 2 mm at the bodies and inside their bounding box grown by two cells, 8 mm background; box {\"lo\":[-68,-53,-28],\"hi\":[110,53,58]} mm, sides velocity, kOmegaSST, 2000 SIMPLE iterations",
+    "where_mm": {},
+    "study": {
+      "sizes_mm": [
+        2,
+        1.33
+      ],
+      "changes": {
+        "plane_vent_minus_x_flow": 0.009109794568612007,
+        "plane_vent_plus_x_flow": 0.009062907341278058,
+        "plane_interior_mid_flow": 0.009091466125367997
+      },
+      "tolerance": {
+        "default": 0.02
+      }
+    },
+    "qualification": null,
+    "note": "Produced by tools/make-reference.mjs from a runner whose OpenFOAM install the operator vouches for; re-run it after changing the runner, OpenFOAM or the mesh settings."
+  },
+  "values": {
+    "through_flow_L_s": 0.9655741365660001,
+    "total_in_L_s": 0.9655741365660001,
+    "total_out_L_s": 0.9656047634898,
+    "plane_vent_minus_x_flow_L_s": 0.9655741365660001,
+    "plane_vent_minus_x_forward_L_s": 0.9655741365660001,
+    "plane_vent_minus_x_backward_L_s": 0,
+    "plane_vent_plus_x_flow_L_s": -0.9656047634898,
+    "plane_vent_plus_x_forward_L_s": 0,
+    "plane_vent_plus_x_backward_L_s": 0.9656047634898,
+    "plane_interior_mid_flow_L_s": 0.9655939835959859,
+    "plane_interior_mid_forward_L_s": 1.118378898840926,
+    "plane_interior_mid_backward_L_s": 0.15278491524494
+  }
+}

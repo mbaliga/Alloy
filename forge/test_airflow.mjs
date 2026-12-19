@@ -22,7 +22,7 @@ import { createResultCache, memoryStore as memResults } from './src/analysis/cac
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS, coreScript } from './tools/bundle-ext.mjs';
 import { kernelSource, rewrite } from './tools/gen-lbm-kernel.mjs';
-import { lintCaseFile, loadCaseFiles } from './analysis-validation/harness.mjs';
+import { lintCaseFile, loadCaseFiles, projectFor } from './analysis-validation/harness.mjs';
 import * as LBM from './analysis/voxel-core/lbm.js';
 import * as GLBM from './analysis/voxel-core/gpu-lbm.js';
 import { machineSpeed, speedAfterRun, scaledLimit, describeLimit, REF_RATE } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
@@ -285,16 +285,83 @@ test('package: Cancel stops a long run quickly; checks join the scorecard as har
 });
 
 // ───────── the validation harness and the case files
-test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the OpenFOAM cases are pending (skipped), and the slow cases are on demand', () => {
+test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the forced OpenFOAM case has its CI reference (a documented divergence) and the natural one is pending, and the slow cases are on demand', () => {
   const file = JSON.parse(fs.readFileSync('analysis-validation/cases/airflow.json', 'utf8')); assert.deepEqual(lintCaseFile(file), []);
   const ids = file.cases.map((c) => c.id);
   for (const id of ['cavity-re100', 'cavity-re1000', 'cylinder-strouhal', 'devahl-ra1e3', 'devahl-ra1e4', 'devahl-ra1e5', 'devahl-ra1e6', 'enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.ok(ids.includes(id), `the spec case ${id}`);
   for (const id of ids.filter((x) => x.startsWith('devahl'))) assert.deepEqual(file.cases.find((c) => c.id === id).calls[0].tol, { rel: 0.02 }, 'de Vahl Davis: Nusselt within 2 %');
   assert.deepEqual(file.cases.find((c) => c.id === 'cylinder-strouhal').calls[0].tol, { rel: 0.05 });
-  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) { const c = file.cases.find((x) => x.id === id); assert.equal(c.kind, 'reference'); assert.ok(!fs.existsSync(c.referenceFile), `no OpenFOAM reference exists for ${id}, so it is skipped`); }
+  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.equal(file.cases.find((x) => x.id === id).kind, 'reference');
+  // CX-10: the forced case's reference was made in CI by a real OpenFOAM with a converged study of steady solves; the package misses it (a documented divergence)
+  const forced = file.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam'), ref = JSON.parse(fs.readFileSync(forced.referenceFile, 'utf8'));
+  assert.deepEqual(forced.expect.map((e) => [e.metric, e.refKey, e.tol]), [['through_flow', 'through_flow_L_s', { rel: 0.1 }]], 'the 10 % written in A5, unchanged');
+  assert.ok(forced.expectedDivergence && /66\.7 %/.test(forced.expectedDivergence), 'the divergence is documented with its number');
+  assert.equal(ref.source.request_kind, 'flow'); assert.equal(ref.source.openfoam_pin, '1912.200626-2build3'); assert.match(ref.source.openfoam_deb_sha256, /^[0-9a-f]{64}$/); assert.match(ref.source.produced_by, /GitHub Actions run \d+/);
+  assert.ok(Object.values(ref.source.study.changes).every((v) => v <= ref.source.study.tolerance.default), 'the study converged'); assert.ok(ref.source.info.converged === 1 || ref.source.info.settled === 1, 'the delivered solve was steady');
+  assert.ok(ref.values.through_flow_L_s > 0.9 && ref.values.through_flow_L_s < 1.0); assert.ok(Math.abs(ref.values.total_in_L_s - ref.values.total_out_L_s) / ref.values.total_in_L_s < 1e-3, 'the air in and out through the vents balance');
+  assert.ok(!fs.existsSync(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').referenceFile), 'no chtMultiRegionFoam reference exists (the runner has no such case), so it is skipped');
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/airflow-slow.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []);
   assert.deepEqual(loadCaseFiles('airflow', true).map((f) => f.name), ['airflow-slow.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'airflow-slow.json'), 'the slow cases are not in the default run');
+});
+
+// ───────── validity (X-7, CX-10): validated only for the inputs of the OpenFOAM reference case, and only while every airflow case passes
+test('validity (X-7): a forced-flow run is validated only for the inputs of the OpenFOAM enclosure case AND only while every airflow case passes; that case diverges, so every run stays an estimate', () => {
+  const cf = loadCaseFiles('airflow.json').find((f) => f.name === 'airflow.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam');
+  const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
+  // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
+  assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
+  assert.equal(V.case, 'airflow/enclosure-forced-vs-openfoam'); assert.equal(V.reference, c.referenceFile);
+  // CX-10: the package misses the OpenFOAM reference (a documented divergence), so the record says the suite does not pass; only the owner flips it
+  assert.equal(V.suite_passes, false, 'the enclosure against OpenFOAM is a documented divergence (docs/status/CX-10.md); suite_passes stays false until every airflow case passes and the owner decides');
+  assert.ok(c.expectedDivergence || !fs.existsSync(c.referenceFile), 'while suite_passes is false the OpenFOAM case is a documented divergence (or has no reference)');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /does not pass/); assert.match(now.why, /every case/);
+  // the validated path, with an injected record whose suite passes: exactly these inputs are validated ...
+  const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
+  assert.equal(yes.validity, 'validated'); assert.match(yes.why, /airflow-enclosure-openfoam\.json/);
+  // ... and any change of input is not: the air speed, a setting, the resolution, the backend, the geometry
+  const P2 = projectFor(c); P2.analysis.conditions.ambient.airspeed_ms = 3;
+  const cases = [
+    ['air speed', inputOf(P2), settings],
+    ['viscosity floor', I, { ...settings, min_tau: 0.52 }],
+    ['resolution', I, { ...settings, quality: 'fine' }],
+    ['backend', I, { ...settings, backend: 'auto' }],
+    ['geometry', { ...I, bodies: I.bodies.map((b) => ({ ...b, positions: b.positions.map((x, i) => (i === 0 ? x + 0.01 : x)) })) }, settings],
+  ];
+  for (const [what, input, s] of cases) { const g = core.validityFor(input, s, ok); assert.equal(g.validity, 'estimate', what); assert.match(g.why, /inputs differ/, what); }
+  assert.equal(core.validityFor(I, settings, null).validity, 'estimate', 'without a record nothing is validated');
+});
+
+// ───────── the OpenFOAM reference (X-7, CX-10): the flow job is like for like with the package's domain, its inputs hash catches a changed case,
+// and make-reference accepts only a real, steady, converged OpenFOAM result with every vent measured
+test('reference (X-7): the flow request mirrors the package (free stream, direction, box, sides, air); its inputs hash changes with the case; make-reference refuses what is not a steady OpenFOAM study and computes the through flow as the package does', async () => {
+  const { flowRequest, referenceRequest, inputsHash, airNu } = await import('./analysis-validation/reference-inputs.mjs');
+  const { referenceFromResult, SUPPORTED } = await import('./tools/make-reference.mjs');
+  const c = loadCaseFiles('airflow.json')[0].data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam');
+  const P = projectFor(c), B = build(P, wasm);
+  let req, h0;
+  try { ({ req } = referenceRequest('flow', P, B, {}, c)); h0 = inputsHash(req); assert.throws(() => flowRequest(P, B, {}, { id: 'x' }), /runnerFlow\.planes/); } finally { B.dispose(); }
+  assert.equal(req.kind, 'flow'); assert.equal(req.adapter, 'openfoam'); assert.equal(req.bodies.length, 1); assert.ok(!('material' in req.bodies[0]));
+  const f = req.flow; assert.deepEqual([f.speed_ms, f.dir, f.sides, f.turbulence, f.margin_mm, f.downstream_mm], [2, '+x', 'velocity', 'kOmegaSST', 28, 70], 'the package: 2 m/s along +x, 0.35 x 80 mm upstream and on the sides, 2.5 margins downstream, the free stream held on the sides');
+  assert.ok(Math.abs(f.nu_m2s - core.airProps(298.15).nu) / f.nu_m2s < 1e-5, 'the same air as the package');
+  assert.deepEqual(f.planes.map((p) => p.id), ['vent_minus_x', 'vent_plus_x', 'interior_mid']); assert.ok(f.planes.every((p) => !('role' in p)), 'the role is the case\'s, not the runner\'s');
+  const P2 = projectFor(c); P2.analysis.conditions.ambient.airspeed_ms = 3; const B2 = build(P2, wasm);
+  try { assert.notEqual(inputsHash(referenceRequest('flow', P2, B2, {}, c).req), h0, 'a changed free stream is another case'); } finally { B2.dispose(); }
+  const B3 = build(P, wasm); try { assert.equal(inputsHash(referenceRequest('flow', P, B3, { mesh_size_mm: 1.33, mesh_study: 'on' }, c).req), h0, 'the mesh options are the reference\'s own'); } finally { B3.dispose(); }
+  // make-reference
+  const spec = SUPPORTED['airflow/enclosure-forced-vs-openfoam'];
+  const row = (metric, value) => ({ metric, value, unit: '' });
+  const sum = [row('plane_vent_minus_x_forward', 0.96), row('plane_vent_minus_x_backward', 0.01), row('plane_vent_minus_x_faces', 112), row('plane_vent_minus_x_flow', 0.95), row('plane_vent_plus_x_forward', 0), row('plane_vent_plus_x_backward', 0.95), row('plane_vent_plus_x_faces', 112), row('plane_vent_plus_x_flow', -0.95), row('plane_interior_mid_flow', 0.95), row('mesh_cells', 31514), row('mesh_size', 2), row('iterations', 2000), row('steady', 1), row('converged', 0), row('settled', 1)];
+  const study = { converged: true, converged_solvers: [true, true], sizes_mm: [2, 1.33], tolerance: { default: 0.02 }, metrics: [{ metric: 'plane_vent_minus_x_flow', change: 0.008 }], second: [] };
+  const real = { solver_real: true, simulated: false, adapter: 'openfoam', summary: sum, study, qualification: null, info: { background_mm: 8, box_mm: {}, sides: 'velocity', turbulence: 'kOmegaSST' } };
+  assert.throws(() => referenceFromResult({ ...real, adapter: 'elmer' }, spec, { caseDef: c }), /not from a real OpenFOAM solve/);
+  assert.throws(() => referenceFromResult({ ...real, study: { ...study, converged: false } }, spec, { caseDef: c }), /did not converge/);
+  assert.throws(() => referenceFromResult({ ...real, study: { ...study, converged_solvers: [true, false] } }, spec, { caseDef: c }), /did not converge or settle/);
+  assert.throws(() => referenceFromResult({ ...real, summary: sum.map((r) => (r.metric === 'steady' ? row('steady', 0) : r)) }, spec, { caseDef: c }), /did not converge or settle/);
+  assert.throws(() => referenceFromResult({ ...real, summary: sum.map((r) => (r.metric === 'plane_vent_plus_x_faces' ? row('plane_vent_plus_x_faces', 0) : r)) }, spec, { caseDef: c }), /no cell face of the mesh crosses the vent plane vent_plus_x/);
+  const ok = referenceFromResult(real, spec, { caseDef: c, caseId: 'airflow/enclosure-forced-vs-openfoam', produced: '2030-01-01' });
+  assert.ok(Math.abs(ok.values.through_flow_L_s - 0.96) < 1e-12, 'in 0.96 (0.96 + 0), out 0.96 (0.01 + 0.95): the smaller of the totals, as the package counts it');
+  assert.equal(ok.values.total_out_L_s, 0.96); assert.equal(ok.source.tool, 'OpenFOAM (simpleFoam, k-omega SST)'); assert.equal(ok.source.mesh_elements, 31514); assert.match(ok.source.mesh, /snappyHexMesh/);
 });
 
 // ───────── resolution from the geometry, and a result that cannot be read as an answer (the starter enclosure, real OCCT build)
