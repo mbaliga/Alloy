@@ -285,13 +285,21 @@ test('package: Cancel stops a long run quickly; checks join the scorecard as har
 });
 
 // ───────── the validation harness and the case files
-test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the OpenFOAM cases are pending (skipped), and the slow cases are on demand', () => {
+test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the forced OpenFOAM case has its CI reference (a documented divergence) and the natural one is pending, and the slow cases are on demand', () => {
   const file = JSON.parse(fs.readFileSync('analysis-validation/cases/airflow.json', 'utf8')); assert.deepEqual(lintCaseFile(file), []);
   const ids = file.cases.map((c) => c.id);
   for (const id of ['cavity-re100', 'cavity-re1000', 'cylinder-strouhal', 'devahl-ra1e3', 'devahl-ra1e4', 'devahl-ra1e5', 'devahl-ra1e6', 'enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.ok(ids.includes(id), `the spec case ${id}`);
   for (const id of ids.filter((x) => x.startsWith('devahl'))) assert.deepEqual(file.cases.find((c) => c.id === id).calls[0].tol, { rel: 0.02 }, 'de Vahl Davis: Nusselt within 2 %');
   assert.deepEqual(file.cases.find((c) => c.id === 'cylinder-strouhal').calls[0].tol, { rel: 0.05 });
-  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) { const c = file.cases.find((x) => x.id === id); assert.equal(c.kind, 'reference'); assert.ok(!fs.existsSync(c.referenceFile), `no OpenFOAM reference exists for ${id}, so it is skipped`); }
+  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.equal(file.cases.find((x) => x.id === id).kind, 'reference');
+  // CX-10: the forced case's reference was made in CI by a real OpenFOAM with a converged study of steady solves; the package misses it (a documented divergence)
+  const forced = file.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam'), ref = JSON.parse(fs.readFileSync(forced.referenceFile, 'utf8'));
+  assert.deepEqual(forced.expect.map((e) => [e.metric, e.refKey, e.tol]), [['through_flow', 'through_flow_L_s', { rel: 0.1 }]], 'the 10 % written in A5, unchanged');
+  assert.ok(forced.expectedDivergence && /66\.7 %/.test(forced.expectedDivergence), 'the divergence is documented with its number');
+  assert.equal(ref.source.request_kind, 'flow'); assert.equal(ref.source.openfoam_pin, '1912.200626-2build3'); assert.match(ref.source.openfoam_deb_sha256, /^[0-9a-f]{64}$/); assert.match(ref.source.produced_by, /GitHub Actions run \d+/);
+  assert.ok(Object.values(ref.source.study.changes).every((v) => v <= ref.source.study.tolerance.default), 'the study converged'); assert.ok(ref.source.info.converged === 1 || ref.source.info.settled === 1, 'the delivered solve was steady');
+  assert.ok(ref.values.through_flow_L_s > 0.9 && ref.values.through_flow_L_s < 1.0); assert.ok(Math.abs(ref.values.total_in_L_s - ref.values.total_out_L_s) / ref.values.total_in_L_s < 1e-3, 'the air in and out through the vents balance');
+  assert.ok(!fs.existsSync(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').referenceFile), 'no chtMultiRegionFoam reference exists (the runner has no such case), so it is skipped');
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/airflow-slow.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []);
   assert.deepEqual(loadCaseFiles('airflow', true).map((f) => f.name), ['airflow-slow.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'airflow-slow.json'), 'the slow cases are not in the default run');

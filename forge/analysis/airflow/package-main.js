@@ -677,8 +677,8 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
 // conditions and every Airflow setting, resolution and backend included), AND the whole case file analysis-validation/cases/airflow.json
 // must pass. The signature is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure);
 // test_airflow.mjs recomputes it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the
-// harness. It is FALSE: the OpenFOAM reference made in CX-10 (docs/status/CX-10.md) gives a through flow the package does not reach
-// within the case's 10 %, so the case is a documented divergence and every forced-flow run stays an estimate. Natural convection is
+// harness. It is FALSE: the OpenFOAM reference made in CX-10 (docs/status/CX-10.md) gives 0.966 L/s through the vents and the package
+// 0.321 L/s at the case's settings (66.7 % low against 10 %), so the case is a documented divergence and every forced-flow run stays an estimate. Natural convection is
 // `experimental` regardless (its own OpenFOAM case does not exist). Flipping suite_passes is the owner's decision, never a code change's.
 const VALIDATION = {
   case: 'airflow/enclosure-forced-vs-openfoam', reference: 'analysis-validation/reference/airflow-enclosure-openfoam.json',
