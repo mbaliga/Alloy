@@ -12,7 +12,7 @@ Branch `claude/cc-9-close-out`, from `main` at `0933f1a8` (PR #82 merged; CI on 
 | --- | --- |
 | `docs/status/CC-8.md` | yes |
 | `docs/status/CX-4.md` | yes |
-| Timing numbers pasted (E9) | **no**: the owner's exception above |
+| Timing numbers pasted (E9) | **partly**: the owner's phone row (Redmagic 11 pro, 19 Dec 2026) is in; the laptop row is pending |
 
 ## Done list (the CC-9 row: "Runs the benchmark on every architecture, records pass rate, rounds and spend, updates the roadmap, and lists anything short of 100%")
 
@@ -22,7 +22,7 @@ Branch `claude/cc-9-close-out`, from `main` at `0933f1a8` (PR #82 merged; CI on 
 | Run the benchmark with a real model on every architecture | **NOT MET** | No model key in this environment. The only real-model numbers are CR-1's one sleeve run (below). |
 | Record pass rate, rounds and spend | MET for the rules reader (spend $0, 0 tokens); **NOT MET** for a real model (no run, so no spend) | Tables below. |
 | Update `docs/FORGE_ROADMAP.md` from the status files on main | MET | Every `docs/status/*.md` on main read (A2-fix, A2-ref, A3-fix, CC-1 to CC-8, CR-1, CX-1 to CX-9, CX-L1, TF-1). Changes listed below. `node --test --test-name-pattern=roadmap tools/timing/timing.test.mjs`: 1 pass (the E9 paste slot still fits the page's rows). |
-| Device timings (E9) pasted in the roadmap | **NOT MET** (pending the owner's rows) | The "Device timings (E9)" table is empty on purpose. |
+| Device timings (E9) pasted in the roadmap | **NOT MET** (phone row in, laptop row pending) | The phone row is the owner's run as the page printed it (`markdownRow` of the record he sent). Note: the Redmagic 11 pro is a high-end gaming phone, not the plan's mid-range phone, and its starter build is 2.37 s. |
 | End with a plain list of anything short of the plan's 100 % | MET | Last section. |
 
 ## Benchmark results (main at `0933f1a8`, 19 Dec 2026, Node 22.23.5, 4 shared CPUs, other sessions running; times are noisy)

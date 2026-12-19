@@ -204,7 +204,8 @@ Marked at the close-out from the status files on main. The plan's 100 % (every b
 | E9 · Measured on real devices | [ ] | [CX-6](status/CX-6.md); `tools/timing/timing.test.mjs` | The page is built; the owner's rows are not pasted yet. |
 
 ## Device timings (E9)
-**Status: waiting for the owner's runs (no rows at the close-out).** Open `/timing.html` on the deployed Forge (`dist/timing.html` in a local build; the full name also works where Forge's offline copy is installed), type the device name and tap RUN TIMINGS. The page times the B-rep kernel load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis on that device, and shows one row. Paste that row below the header, one row per device. Needed: a mid-range phone and a laptop with a real GPU. `forge/tools/timing/timing.test.mjs` checks that pasted rows fit this table.
+**Status: the phone row is in (the owner's run, 19 Dec 2026); the laptop row is still to come.** Open `/timing.html` on the deployed Forge (`dist/timing.html` in a local build; the full name also works where Forge's offline copy is installed), type the device name and tap RUN TIMINGS. The page times the B-rep kernel load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis on that device, and shows one row. Paste that row below the header, one row per device. Needed: a mid-range phone and a laptop with a real GPU. `forge/tools/timing/timing.test.mjs` checks that pasted rows fit this table.
 
 | Date | Device | Browser / OS | CPU / memory | WebGPU | Kernel load s | Starter build s | Rebuild s | Scorecard s | Heat 3D s | Heat 3D run | Guess s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-19 | Redmagic 11 pro (phone) | Chrome 159 / Android 10 | 8 threads, 4 GB | qualcomm adreno-8xx | 0.37 | 2.37 | 2.37 | 1.38 | 2.59 | normal, GPU, 117,007 voxels | 7.20 |
