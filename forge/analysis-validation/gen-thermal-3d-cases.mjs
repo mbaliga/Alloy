@@ -126,8 +126,8 @@ const cmp = (id, title, setup, extra, expectedDivergence) => cases.push({ id, ki
   info: ['max_outer_surface_temp', 'internal_air_temp'], ...(expectedDivergence ? { expectedDivergence } : {}) });
 cmp('enclosure-1-small-abs', 'Enclosure 1: 60 x 40 x 25 mm ABS case, 2 mm wall, 1 W part on a board, still air 25 C', E1, 'Sealed small box, thick plastic wall, no mount.');
 cmp('enclosure-2-handheld-pc', 'Enclosure 2: 140 x 70 x 30 mm polycarbonate case, 3 W SoC and 1 W regulator, still air 30 C',
-  encl([140, 70, 30], 2, 'pc', [-60, 60, -28, 28, 6, 7.6], [['soc', [-8, 8, -8, 8, 7.6, 9.6]], ['reg', [30, 36, -3, 3, 7.6, 9.4]]], [{ id: 'h1', target: { pcb: 'soc' }, power_W: 3 }, { id: 'h2', target: { pcb: 'reg' }, power_W: 1 }], 30), 'Larger plastic hand-held case with two heat sources.',
-  'Documented expected divergence, tolerance NOT loosened: A2 gives a rise 20.8 % above A1 (A2 129.2 C vs A1 112.1 C at the time of writing). The cause is not isolated: A1 is a resistance network without board spreading and with its own cavity model, A2 treats the enclosed air as an effective conductor (called coarse in its warnings), and neither is a measurement. The case stays red as a check and does not count as a pass; the Elmer reference of step A4 is the arbiter.');
+  encl([140, 70, 30], 2, 'pc', [-60, 60, -28, 28, 6, 7.6], [['soc', [-8, 8, -8, 8, 7.6, 9.6]], ['reg', [30, 36, -3, 3, 7.6, 9.4]]], [{ id: 'h1', target: { pcb: 'soc' }, power_W: 3 }, { id: 'h2', target: { pcb: 'reg' }, power_W: 1 }], 30), 'Larger plastic hand-held case with two heat sources.');
+// (A2-fix: with the board layered through its thickness this case passes, 4.4 %, so its old expected-divergence note was dropped from the case file.)
 cmp('enclosure-3-aluminium-rail', 'Enclosure 3: 100 x 60 x 30 mm aluminium case, 5 W part, rail-mount contact 150 W/m2K on the bottom, 25 C',
   encl([100, 60, 30], 2, 'al6061', [-40, 40, -22, 22, 5, 6.6], [['pa', [-6, 6, -6, 6, 6.6, 9]]], [{ id: 'h1', target: { pcb: 'pa' }, power_W: 5 }], 25, [{ id: 'rail', kind: 'contact', body: 'Case', face: '-z', conductance_W_m2K: 150 }]), 'Conductive metal case with a contact to a sink.');
 
@@ -144,8 +144,10 @@ cases.push({ id: 'enclosure-vs-elmer-fine', kind: 'reference', title: '3D enclos
   referenceFile: 'analysis-validation/reference/enclosure-elmer.json',
   setup: { ...E1, ext: S(ELMER_LIKE) },
   expect: [{ metric: 'max_temp', unit: '°C', refKey: 'max_temp_C', tol: { rel: 0.05 } }],
-  // CX-9, first comparison: Elmer at 0.75 mm (study 0.75 -> 0.5 mm, 0.64 %) gives 98.84 °C; A2 at fine (0.62 mm voxels) gives 111.49 °C.
-  expectedDivergence: 'A2 at fine reads 111.5 C against the Elmer reference 98.8 C (12.8 % high; tolerance 5 %, unchanged). A2 converges from above as its voxels shrink (118.5 C at 1 mm, 111.5 C at 0.62 mm) and an independent finite-volume solve of the same problem reads 116.4, 109.4, 108.1 and 107.1 C at 1, 0.5, 0.33 and 0.25 mm, while Elmer converges from below (93.3 C at 2 mm, 98.8 C at 0.75 mm): the fine voxel grid is too coarse for this enclosure (2 mm wall, 1.6 mm board, 2 to 4 mm air gaps). Not a pass; A2 stays estimate (docs/status/CX-9.md).' });
+  // History: CX-9's first Elmer reference (linear tets, 0.75 mm) read 98.84 °C and A2-fix's A2 106.09 °C (7.3 %), a documented divergence.
+  // A2-ref re-solved the reference with second-order elements and 4 elements across each PCB part: 104.65 °C, study 0.23 %. A2 is
+  // 1.38 % high, within the unchanged 5 %, so the case passes and carries no divergence note (owner approved "validated", 19 Dec 2026).
+});
 
 fs.writeFileSync('analysis-validation/cases/thermal-3d.json', JSON.stringify({ analysis: `${ID}/thermal-3d`, package: 'examples/ext/thermal-3d', cases }, null, 1) + '\n');
 console.log(cases.length, 'cases');

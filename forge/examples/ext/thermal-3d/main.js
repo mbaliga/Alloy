@@ -1589,13 +1589,13 @@ const ASSUMPTIONS = [
 // exactly those of the case compared with the Elmer reference (same geometry, materials, PCB parts, heat, conditions and every A2
 // setting, resolution and solver included), AND the whole case file analysis-validation/cases/thermal-3d.json must pass. The signature
 // is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure); test_thermal3d.mjs recomputes
-// it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the harness; it is false while
-// enclosure-vs-elmer-fine (A2 against Elmer) diverges, so no run is validated yet (A2-fix: that reference is itself under-resolved).
+// it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the harness. It was false while
+// enclosure-vs-elmer-fine diverged from an under-resolved reference (A2-fix); since A2-ref (Elmer with second-order elements and 4
+// elements across each PCB part, 104.65 °C) every case passes, A2 106.09 °C is 1.38 % high, and the owner approved "validated" (19 Dec 2026).
 const VALIDATION = {
   case: 'thermal-3d/enclosure-vs-elmer-fine', reference: 'analysis-validation/reference/enclosure-elmer.json',
   signature: '147d481f3c8a5a162b511e2339cf',
-  suite_passes: false,
-  blocked_by: 'one case does not pass: enclosure-vs-elmer-fine (A2 106.1 °C against the Elmer reference 98.8 °C, 7.3 % high, tolerance 5 %; that reference is under-resolved through the board, docs/status/A2-fix.md)',
+  suite_passes: true,
 };
 const canonicalJson = (v) => Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
 function hash53(str, seed) {

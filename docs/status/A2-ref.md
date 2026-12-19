@@ -51,7 +51,7 @@ Heat in 1 W, heat out 0.9995 W (computed by the runner from the vertex temperatu
 | Structured finite volume, 0.5 mm | 105.69 °C | 0.38 % |
 | A2 at fine (0.62 mm), unchanged from A2-fix | 106.09 °C | - |
 
-The A2 code, the case, its tolerance and A2's validity record were not touched.
+The A2 solver, the case's inputs and its tolerance were not touched. A2's validity record was changed only after the owner's decision (below).
 
 ## What was built
 
@@ -78,6 +78,6 @@ With the reference committed (commit b5b4e7f, run 50313980221), the reference ca
 
 ## Still open (owner decisions)
 
-1. **A2 `validated`.** The spec's rule (A2 "validated once the cases pass") is now met by the case file: 16 of 16 cases, 31 of 31 checks. A2's validity record in `forge/analysis/thermal-3d/package-main.js` still says `suite_passes: false`, and its `blocked_by` names this case with the old 98.8 °C. The case's `expectedDivergence` sentence (in `gen-thermal-3d-cases.mjs` and the case file) also describes the old reference; a passing case with that sentence is reported as a plain PASS. This session changed none of them. Moving A2 to `validated` for the reference inputs, and updating those three texts, is the owner's call.
+1. **A2 `validated`: decided.** The owner chose "Merge and validate" (19 Dec 2026). `VALIDATION.suite_passes` is now `true` and `blocked_by` is gone (`forge/analysis/thermal-3d/package-main.js`), the case's `expectedDivergence` is removed from `gen-thermal-3d-cases.mjs` and the case file (the generator also drops the stale handheld note that A2-fix had already taken out of the case file, so regenerating gives the committed file), `test_thermal3d.mjs` now checks that the reference inputs are validated, that no case carries a divergence while `suite_passes` is true, and that a failing record still gives `estimate`. The harness reports `result validity estimate, validated` and 31 of 31 checks. `docs/EXTENSIONS_SPEC.md` (A2) and `analysis-validation/README.md` are updated. Every other input stays `estimate`.
 2. **The reference may still be slightly low.** It is 0.3 % below the structured trilinear solve at 1 mm. A finer study (5 or 6 layers, 1 mm global) would fit the cap and take roughly 15 to 20 more CI minutes. It would not change the verdict: A2 is 1.1 to 1.4 % from every converged value.
 3. **The runner's own `validated`** still needs an operator qualification file, which the repository does not ship (unchanged).

@@ -194,6 +194,8 @@ Status: built on branch `forge-a1-thermal-estimate` (PR open, not merged). Packa
 
 ### A2 done
 
+**Update, A2-ref (2026-12-19, `docs/status/A2-ref.md`):** the Elmer reference for `enclosure-vs-elmer-fine` was re-solved with second-order elements and at least 4 elements across each PCB part (runner options `element_order` and `part_layers`): **104.65 °C**, two-mesh study 0.23 % (rule 2 %), in line with the independent structured solves of A2-fix. A2 at fine reads 106.09 °C, **1.38 % high, within the unchanged 5 % (PASS)**, and every case of `thermal-3d.json` passes (16 of 16, 31 of 31 checks). By the owner's decision A2 now returns **`validated` for exactly the inputs of that case** (`VALIDATION.suite_passes`); every other run stays `estimate`. The "Not met" Elmer item below is therefore met; the text below is the A2 state as built.
+
 Status: built on branch `forge-a2-voxel-thermal`, stacked on `forge-a1-thermal-estimate` (A1 is an open PR, not on main). **Not claimed as validated: the result says `estimate`**, and two of the three A1-against-A2 comparison cases miss their 15 % tolerance. Met items are ticked; everything that is not met is listed with the number.
 
 - [x] **Shared voxel core** (`forge/analysis/voxel-core/`, plain JS and WGSL, no dependency, runs in Node tests and in a package Worker; `tools/bundle-ext.mjs` concatenates it with `analysis/thermal-3d/package-main.js` into the package's single `main.js`, a test fails if the generated file is stale):
