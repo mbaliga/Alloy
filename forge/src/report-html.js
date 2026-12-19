@@ -125,7 +125,8 @@ export function buildReportHtml(d) {
   const sizeNow = d.size || {};
   const verdictPill = !card ? '<span class="pill warn">checks not run</span>' : fails.length ? `<span class="pill bad">${fails.length} check${fails.length === 1 ? '' : 's'} failing</span>${notRun.length ? ` <span class="pill warn">${notRun.length} not run yet</span>` : ''}` : notRun.length ? `<span class="pill warn">incomplete: ${notRun.length} not run yet</span>` : '<span class="pill ok">all checks pass</span>';
   out.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name)} (Alloy Forge report)</title><style>${CSS}</style></head><body><main>`);
-  out.push(`<header><div class="mono dim sub">ALLOY FORGE · REPORT</div><h1 id="r-name">${esc(name)}</h1><div class="dim sub">${esc(when)} ${verdictPill}</div></header>`);
+  // d.edition: the licence edition written into every export of a marked edition (Student, Personal; src/licence.js editionMark)
+  out.push(`<header><div class="mono dim sub">ALLOY FORGE · REPORT${d.edition ? ` · <span id="r-edition">${esc(String(d.edition).replace(/^Alloy Forge\s+/i, '').toUpperCase())}</span>` : ''}</div><h1 id="r-name">${esc(name)}</h1><div class="dim sub">${esc(when)} ${verdictPill}</div></header>`);
 
   if (d.space) out.push(spaceHtml(d.space, { subject: d.subject }));
   // 1 renders

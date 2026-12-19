@@ -75,6 +75,7 @@ import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
 import { mountPageTabs, mountAlign, pageOf } from './page-tabs.js';
 import { mountExports, renderViews, sampledForBuild } from './export-ui.js';
+import { mountLicence } from './licence-ui.js';
 import { mountRender, imageSettings } from './render/ui.js';
 import { renderEnabled } from './render/flag.js'; // the Render page: AI visualizations of the posed model (an image model the user sets)
 import { mountReports } from './reports-page.js';
@@ -1118,7 +1119,15 @@ function saveSettings() {
 }
 
 // ───────────────────────── export / import ─────────────────────────
+// The licence (src/licence-ui.js, rules in src/licence.js): the Settings row and the gate below. Mounted on first use so an early export waits for it.
+let licenceUi = null;
+const licence = () => licenceUi || (licenceUi = mountLicence({ $, h, tip: tipToggle, blip, store, confirmDialog }));
 async function download(blob, name) {
+  // every file the app saves passes the licence gate: after the trial, export of a project that is not a sample board is off (a .json save
+  // always goes); a Student or Personal licence writes its edition into the STEP header. Offline: nothing is sent to check a licence.
+  const gate = await licence().prepare(S.project, blob, name);
+  if (!gate.ok) { say(gate.message); blip(200, 0.08); return; }
+  blob = gate.blob;
   if (nativePlatform()) { // inside the iOS / iPadOS / Android app: no <a download> in a web view, so the share sheet (Save to Files, Drive, AirDrop…)
     try { await saveNative(blob, name); return say('Shared ' + name); }
     catch (e) { return say(e && e.cancelled ? 'Cancelled.' : '✕ Could not save ' + name + ': ' + (e && e.message || e)); }
@@ -1146,7 +1155,7 @@ async function loopImages(build) {
   finally { if (live) view.setResult(live, meta()); }
 }
 let exportsUi = null; // src/export-ui.js: Report (.html), 3MF print plate, the print-orientation field
-const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard }));
+const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard, edition: () => licence().edition() }));
 function doExport(kind, body) {
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
@@ -1470,8 +1479,8 @@ async function boot() {
   const template = async (t) => {
     if (t === 'box') return openWizard(); // the plain box and lid keeps its own dialog; it asks before it replaces anything
     if (!isEmptyProject(S.project) && !await confirmReplace('New from template')) return;
-    if (t === 'pi-zero-2w') { const p = piZeroProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
-    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
+    if (t === 'pi-zero-2w') { const p = piZeroProject(); p.sample = t; S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('Pi Zero 2 W enclosure loaded. Outline, holes and ports are from the official drawing; heights are assumed (templates/pi-zero-2w/SOURCE.md). The first build loads the B-rep kernel once.', undefined, { passive: true }); }
+    if (t === 'pcb-enclosure') { const p = pcbEnclosureProject(); p.sample = t; S.fitted = false; S.sel = null; S.selBody = null; commit(p); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'check'); blip(980); say('PCB enclosure template: an invented demo board on the OCCT kernel. The first build loads the B-rep kernel (once).', undefined, { passive: true }); }
   };
   const pickFile = mountBoardImport($('#file'), {
     hint: $('#impasm small'),
@@ -1517,6 +1526,7 @@ async function boot() {
     item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
     S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
     item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
+    const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { class: 'mh', id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
     if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
     const open = exp.hidden; closePops(); exp.hidden = !open;
   };
@@ -1684,11 +1694,12 @@ async function boot() {
     uploadFile(e.dataTransfer.files[0]);
   });
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
+  licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
   mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
   renderTop(); renderKState(); rebuild(); showSheet(matchMedia('(max-width:899px)').matches ? 'none' : 'layers'); pageTabs.restore();
   starterHint();
-  window.__af = { get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
+  window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });
