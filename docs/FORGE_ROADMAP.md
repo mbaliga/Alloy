@@ -4,10 +4,10 @@ Goal for the client release: give the board (STEP) and a short brief, get severa
 
 Each milestone is one Claude Code session, one branch, one PR. "Done" means every acceptance item is true and tested.
 
-**Status checked against main at `7f7f2aec`.** `[x]` built and tested. `[~]` partly built or verified with a stated gap. `[ ]` open. The browser smoke job runs point-and-improve, modelling, assembly and phone on every pull request (`forge.yml`, PR #59). The phone tests emulate viewports in Chrome. "Not measured" means the acceptance measurement is still open.
+**Status checked against main at `0933f1a8` by the Phase 1 close-out ([CC-9](status/CC-9.md)), from the status files in [`docs/status/`](status/).** `[x]` built and tested. `[~]` partly built or verified with a stated gap. `[ ]` open. The browser smoke job runs point-and-improve, modelling, assembly and phone on every pull request (`forge.yml`, PR #59). The phone tests emulate viewports in Chrome. The other `test_ui_*` scripts skip in CI's headless job (no Playwright there), so a UI test not in the smoke job has run only where a session had a browser. `main` has no branch protection, so a red check does not block a merge by itself. "Not measured" means the acceptance measurement is still open.
 
 ## F0 · Monorepo and core extraction
-**Status: package extraction pending.** Forge owns the existing implementation under `forge/`, including the tool registry and CLI. Shared packages and a root npm workspace are pending. See the data-first plan in [Alloy family](ALLOY_FAMILY.md) (S1 to S5).
+**Status: package extraction pending (CORE-3, CC-11).** Forge owns the existing implementation under `forge/`, including the tool registry and CLI. Two new packages are on main outside Forge: `packages/mcp` (the MCP server, [CX-5](status/CX-5.md)) and `packages/solver2d` (the 2D constraint solver, [CX-7](status/CX-7.md)). `packages/core`, `packages/kernel` and a root npm workspace are pending. See the data-first plan in [Alloy family](ALLOY_FAMILY.md) (S1 to S5).
 
 - Move shared code from `forge/src` into `packages/core` (expr, model/ops, ai, io) and `packages/kernel` (kernel interface + Manifold backend). Forge imports them; behaviour unchanged.
 - Workspace build (npm workspaces), one `npm test` at the root running all packages.
@@ -19,16 +19,17 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - [x] The browser loads OCCT in a Web Worker when a B-rep feature needs it. Tests: `test_ui_modelling.mjs` (switches kernels and builds in Chrome) and `test_offline.mjs` (worker fetch failure and recovery). The phone performance target below still needs measurement.
 - [x] True B-rep STEP export. `test_occt.mjs` re-imports the exported analytic solids and checks their volume.
 - [~] Classic features build on both kernels. `test_occt.mjs` checks the volume comparison at 3%. The original ±0.5% acceptance target still needs evidence.
-- [~] User-facing fillet and chamfer selectors, hollow, loft, sweep, revolve and mirror are available (F8). Per-face shell thickness and draft on existing faces remain open. `test_modelling.mjs` covers feature builds and T1 rollback and plain failure messages. `test_keep.mjs` covers validity for kept-region cuts. The scorecard flags invalid shell or cap geometry from the enclosure template. The template itself still lacks feature-level rollback ([CC-1](status/CC-1.md)).
-- [~] STEP import keeps B-rep when OCCT is active: not yet. STEP import still tessellates through `occt-import-js`; tagged parts then become boxes (below).
+- [~] User-facing fillet and chamfer selectors, hollow, loft, sweep, revolve and mirror are available (F8). Per-face shell thickness and draft on existing faces remain open. `test_modelling.mjs` covers feature builds and T1 rollback and plain failure messages. `test_keep.mjs` covers validity for kept-region cuts. The enclosure template's B-rep steps (all four styles, cap pocket and seat, seam, openings) now go through the same validity guard and fail the feature with a plain message (`test_t1_snapshot.mjs`, [CR-1](status/CR-1.md)). The scorecard also has "every body is one solid (no stray pieces)" before "solid bodies are valid" (`test_stray_solids.mjs`).
+- [x] An imported STEP body keeps its B-rep on the OCCT kernel and can take a fillet: the `import` feature on a 20 × 20 × 10 STEP block takes r 1 and 2.5 vertical-edge fillets, valid, volume within 0.5 % of the closed form (`test_shapes.mjs`, [CC-7](status/CC-7.md)). An STL or OBJ on OCCT fails in plain words.
+- [~] Real part shapes for the board (E5). With `pcb.partShapes: 'real'` (op `set_part_shapes`; box stays the default) the exact interference and wall rows measure each part's bound B-rep solid, and keep-outs follow a convex outline grown by the clearance (`test_shapes.mjs`). Open: the clamshell, snap-fit and slide-lid cavities keep boxes; outlines are convex; the preview read still tessellates through `occt-import-js` on the main thread; the 200-part import was timed in Node only (Chrome not measured); `test_ui_shapes.mjs` has not run in CI.
 
 **Deferred or open (owner's list, plus what was not measured):**
 - Shear, twist, taper, bend and scale, and mesh import, are not built on OCCT. They report a clear error and stay on Manifold.
-- Tagged parts become axis-aligned boxes only, and assemblies must be pre-oriented to the template frame.
+- Tagged parts become axis-aligned boxes by default (real shapes are opt-in, above), and assemblies must be pre-oriented to the template frame.
 - Sampled min-wall is off by default on OCCT (exact distances are used; a global min-wall is only reported when asked).
 - The overhang share is approximate (from the tessellation).
 - The cell style builds in about 20 s in Node (monolith and bullet about 3 s); in the browser the first build also pays the wasm download.
-- Headless Chrome exercises the browser path, including emulated phone viewports. A physical mid-range phone run for the < 2 s, 1.5 mm-fillet target and the FreeCAD cylindrical/toroidal-face check are still open.
+- Headless Chrome exercises the browser path, including emulated phone viewports. A physical mid-range phone run for the < 2 s, 1.5 mm-fillet target and the FreeCAD cylindrical/toroidal-face check are still open. The E9 timing page (below) measures the starter build on real devices; its rows are not pasted yet.
 
 - Add an OCCT backend (opencascade.js or replicad) behind the kernel interface; Manifold stays for fast previews and mesh imports.
 - New features: edge fillet and chamfer (by selector: "vertical edges of body X", "top outer edges"), draft angle, shell with per-face thickness, loft, sweep, revolve, mirror body.
@@ -37,12 +38,14 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - **Done:** a wizard enclosure with 1.5 mm fillets on all outer edges builds in < 2 s on a mid-range phone; exported STEP opens in FreeCAD with cylindrical/toroidal faces; existing features produce the same volumes (±0.5%).
 
 ## F2 · Design document v3 and the board
-**Status: partly built.**
+**Status: built for the enclosure job, with the gaps below.**
 - [x] Document v3 with migration from v1 and v2 (`test_occt.mjs`), carrying a `pcb` block: keep-out components with clearance class, insert side, cradle, edge slot, wall rule and flags (sensitive, emitter, exposed contact, switch paddle), plus cutouts, supports and kept regions.
-- [~] The schema is not the one written above. There is no `requirements` object, no `components` list of real imported parts and no `stylePack` reference; the `pcb` block stands in for them.
-- [~] PCB import and solid tagging are available in Layers (`test_ui_assembly.mjs`). Tagged keep-outs feed the enclosure path (`test_occt.mjs`). Direct tagging of connector, button, LED or mounting-hole faces remains open.
-- [ ] Component library extension format and the seeded library (USB-C, JST-PH, barrel jack, tactile switches, coin cells, LiPo pouches).
-- [ ] **Done criterion not met as written:** importing a board STEP and tagging a USB-C port does not yet produce a requirement the checker can verify. Tagged keep-outs do feed the checker.
+- [~] The schema is not the one written above. There is no `requirements` object and no `components` list of real imported parts; the `pcb` block stands in for them (part types in `pcb.partTypes`, part shapes in `pcb.partShapes`). A style pack is applied to the document by `apply_style` (F6) rather than referenced.
+- [~] PCB import and solid tagging are available in Layers (`test_ui_assembly.mjs`). Tagged keep-outs feed the enclosure path (`test_occt.mjs`). Parts are tagged by type (`set_part_type`, a type select per part in Objects; `test_parts_meaning.mjs`), and mounting holes come from the board asset or the IDF drill table ([CC-4](status/CC-4.md)). Tagging individual faces remains open.
+- [x] Component library extension format and the seeded library: `forge/examples/ext/component-library` (USB-C, micro-USB, JST-PH, barrel jack, tactile switches, LEDs, coin cells, LiPo pouches; 13 entries marked `typical`). `test_parts_meaning.mjs` ([CC-6](status/CC-6.md)). The values are typical, not measured; the owner has not confirmed them.
+- [x] **Done criterion met:** tagging a part as USB-C produces the rows "opening passes the plug" and "plug path clear", which pass on a good opening and fail on a shifted one or a blocked path (`test_parts_meaning.mjs`, [CC-6](status/CC-6.md)).
+- [x] IDF import (E6 part 1): an `.emn`/`.emp` pair becomes the same project a STEP import gives, with mounting holes and keep-outs marked (`test_idf.mjs`, `test_ui_idf.mjs`, [CX-3](status/CX-3.md)).
+- [~] Board diff on re-import (E6 part 2): the ECAD op lists moved, changed, added and removed parts and marks the enclosure out of date (`src/ecad/idf-diff.test.mjs`), and the CLI's `--watch` uses it. The browser's IDF picker does not call it yet (no hook in `src/main.js`), so re-importing in the app does not show the diff ([CX-4](status/CX-4.md)).
 
 - Schema v3 with migration from v2: `requirements` (exposed connectors, buttons, LEDs, keep-outs, min wall, process, target envelope), `components` (imported board + parts with real dimensions), `stylePack` reference.
 - PCB import: assembled-board STEP; tag faces/regions as connector, button, LED, keep-out, mounting hole in the viewport.
@@ -54,8 +57,9 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - [x] Deterministic checks in plain code (OCCT scorecard): interference of keep-outs with shell and cap (exact boolean volume), wall from each part to the outer skin (exact distance), emitter beam path, exposed contacts, switch travel, rear insertion sweep, build volume, plus volume, mass, envelope and overhang share. Reference checker scorecard shape and exact check cases are covered by `test_occt.mjs`. Solid validity is covered by `test_modelling.mjs` (T1).
 - [x] Scorecard with hard checks and metrics and a separate critic score in the loop. Tests: `test_occt.mjs` and `test_loop.mjs`.
 - [x] `test_occt.mjs` checks a blocked emitter, thin wall and interference in deliberately wrong fixtures. Its loop test fails a bad wall round and passes the corrected round.
+- [x] Each architecture adds its own exact rows, inserted before "solid bodies are valid": clamshell boss wall, screw engagement, lip clearance, board held and two halves (`test_clamshell.mjs`, [CC-4](status/CC-4.md)); snap hooks engage, snap strain at assembly (estimate), slide rails, lid slides out and stops (`test_snap_slide.mjs`, [CC-5](status/CC-5.md)); USB-C opening and plug path, button travel and captive cap, light pipe, text prints and flat (`test_parts_meaning.mjs`, [CC-6](status/CC-6.md)); each mount's rows (`test_mounts.mjs`, [CC-8](status/CC-8.md)). Each has break tests that fail the right row.
 - [~] Overhang is approximate (tessellation). The Manifold path has mesh estimates only (interference, a sampled min wall, build volume).
-- [ ] Wall thickness map, fastener and boss rules, bridging and min-feature checks, the whole moulding pack (draft, uniform wall, rib ratios).
+- [~] Fastener and boss rules exist for the clamshell's screws only (boss wall, screw engagement). A wall thickness map, bridging and min-feature checks and the moulding pack (draft, uniform wall, rib ratios; X-1) remain open. Bed fit checks the assembled envelope, not each half.
 - [~] The registry and CLI render four headless SVG views for reports (`test_tools.mjs`, `test_cli.mjs`). The browser loop supplies rendered images to image-capable providers (`test_loop_images.mjs`). A shared worker render path for the critic and a style-pack rubric remain open.
 
 - Deterministic check packs (plain code, no AI): interference with board and components, clearance, wall thickness map, port alignment and access, fastener and boss rules, 3D-print pack (overhang, min feature, bridging), moulding pack (draft, uniform wall, rib ratios).
@@ -68,10 +72,10 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - [x] Loop runner (loop engine pinned at `7a6ea4b`): designer proposes typed ops, the kernel builds, checks run, an optional critic scores, a gateway routes; locks enforced; rounds, token, cost and wall-clock budgets; a human approval gate (approve or rework with a note); N variants in parallel, ranked, one applied as a single undo step. Tests: `test_loop.mjs` and the OCCT loop case in `test_occt.mjs` use a mocked model and the real kernel.
 - [~] Variant list with scorecards and scores in the Loop pane (not a gallery of renders).
 - [~] Loops page: the loop graph central on a dot grid, the model in a window with an outcome selector (previews results and variants without changing the project; rounds are summaries), a Canvas | List switch with a chronological activity list, and a Bloom glow (Settings). Tests: `test_loops_list.mjs` and `test_ui_loops_page.mjs`. A physical phone run is still open.
-- [~] The shared registry and CLI are on main (PR #60). The in-app agent uses the registry for `apply_ops`. Broader in-app routing and MCP are open. Tests: `test_tools.mjs` and `test_cli.mjs`.
-- [~] The critic can receive build renders with supported models (`test_loop_images.mjs`). Style packs and their render rubric are still open.
+- [~] The shared registry and CLI are on main (PR #60), and the MCP server over the same registry (F5). The in-app agent uses the registry for `apply_ops` only; read, build, check, render and export in the app keep their own code ([CC-3](status/CC-3.md)). Tests: `test_tools.mjs` and `test_cli.mjs`.
+- [~] The critic can receive build renders with supported models (`test_loop_images.mjs`). A style pack's rubric reaches the critic through `project.templates` (`test_mounts.mjs` "loop: ..."); the critic's instructions are unchanged and no render rubric with reference images exists.
 - [ ] Per-role model selection (one model setting serves designer and critic).
-- [ ] **Done criterion open:** three green variants from a tagged board and a one-line brief within the cap have no recorded real-model run. `test_loop.mjs` and `test_cli.mjs` cover scripted-model and rules workflows.
+- [ ] **Done criterion open:** three green variants from a tagged board and a one-line brief within the cap. The one real-model CLI run ([CR-1](status/CR-1.md)) asked for two variants on one synthetic board: 2 of 2 passed every hard check, 94,355 tokens, spend not priced. `test_loop.mjs` and `test_cli.mjs` cover scripted-model and rules workflows.
 
 - Shared tool registry used by the in-app agent (and later MCP/CLI): read design, apply ops, build, check, render, export.
 - Loop runner: designer proposes ops > kernel builds > checks run > critic judges renders against the style pack > revise. Stops when hard checks pass and the critic score clears the threshold, or at max rounds / spend cap. Fan-out of N variants in parallel.
@@ -81,19 +85,22 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - **Done:** from a tagged board and a one-line brief, 3 variants come back with all hard checks green within the cap; the run log shows each round's ops and check results.
 
 ## F5 · MCP server and CLI
-**Status: CLI shipped.** MCP transport and PCB revision watch are open.
-- [x] `alloy-forge run` builds, checks and exports STEP, 3MF, scorecard and HTML for up to three variants without a browser. `test_cli.mjs` exercises the rules path on the B-rep kernel. Its model path is tested with an injected loop ([CC-3](status/CC-3.md)).
+**Status: CLI, `--watch` and the stdio MCP server shipped.** HTTP transport, MCP resources and a live model session are open.
+- [x] `alloy-forge run` builds, checks and exports STEP, 3MF, scorecard and HTML for up to three variants without a browser. `test_cli.mjs` exercises the rules path on the B-rep kernel. Its model path is tested with an injected loop ([CC-3](status/CC-3.md)) and ran once against a real model ([CR-1](status/CR-1.md)).
+- [x] `--watch` re-runs the loop when the board (or an IDF pair's library) is saved, and for IDF writes what moved to `summary.json` (`cli/watch.test.mjs`, [CX-4](status/CX-4.md)). A changed STEP board re-runs but gets no diff of what moved.
+- [x] `packages/mcp`: the registry over stdio JSON-RPC, plus `read_ops_reference`, `new_project`, `open_project` and `save_project`. An MCP client builds, checks and exports an enclosure through it alone (`packages/mcp/test/mcp.test.mjs`, [CX-5](status/CX-5.md)). No model session has driven it; no HTTP transport, resources or prompts.
 
 - `packages/mcp`: the tool registry over MCP (stdio; Streamable HTTP behind a token for self-hosting). Resources: design schema, style packs, check catalogue.
 - CLI: `alloy-forge run --board board.step --brief brief.md --variants 3 --out out/`; and `--watch` to re-run when the board file changes (PCB revision loop), writing a diff report.
 - **Done:** Claude Code can build, check and export an enclosure through the MCP server alone; changing the board STEP re-runs the loop and reports what moved.
 
 ## F6 · Extensions, style packs, templates
-**Status: the X0 extension host is on main.** Style packs and template packages remain open.
-- [~] Manifest validation, sandboxed worker, per-project controls and removal/reinstall of an extension-backed project are covered by `test_ext.mjs`. `test_ui_ext.mjs` exercises bundled installation, removal and rejection of corrupt files. URL installation is implemented. The full style-pack and template removal criterion remains open.
-- [ ] Style pack format and any shipped style pack.
-- [ ] The five enclosure templates. One template exists (the PCB enclosure, built in, not an extension).
-- [ ] **Done criterion not met:** no style pack or template ships as an extension yet.
+**Status: built (E8).** The X0 host, template and style-pack packages ship as extensions; the four enclosure architectures are built in.
+- [x] Manifest validation, sandboxed worker, per-project controls and removal/reinstall of an extension-backed project are covered by `test_ext.mjs`. `test_ui_ext.mjs` exercises bundled installation, removal and rejection of corrupt files. URL installation is implemented.
+- [x] Style pack format (`contributes.stylePacks[]`, documented in `docs/EXTENSION_API.md`) and one shipped pack, Workshop (`forge/examples/ext/style-workshop`). `test_mounts.mjs` "style pack: ..." ([CC-8](status/CC-8.md)).
+- [~] Enclosure templates. The clamshell (with the screw-boss four-corner case as its mounting-hole mode), snap-fit two-part and slide lid are built-in architectures, not extensions ([CC-4](status/CC-4.md), [CC-5](status/CC-5.md)). The rail-mount housing ships as the DIN rail clip extension, with wall-mount ears and desk feet (`forge/examples/ext/din-rail`, `wall-mount`, `desk-stand`; `test_mounts.mjs`). There is no Inspector form for templates: they are applied by prompt, model or op.
+- [x] **Done criterion met:** a template and a style pack install, change the loop's output measurably, and uninstall without breaking a saved project (`test_mounts.mjs` "install: ...", "loop: ...", "REMOVAL: ...", [CC-8](status/CC-8.md)). `test_ui_mounts.mjs` has not run in CI.
+- [~] With its default snap latch, the DIN rail clip fails on 3 of 9 benchmark boards as a clamshell; the rows name the fix (`latch: slide`), which passes all 9 (close-out run, [CC-9](status/CC-9.md)).
 
 - Full design in `docs/EXTENSIONS_SPEC.md`: one package system with two tiers (plugin, extension), host and API v1 (milestone X0), analysis framework (A0).
 - Extension manifest (id, version, kinds, permissions), sandboxed host, install from a file or URL, enable/disable per project.
@@ -102,16 +109,16 @@ Each milestone is one Claude Code session, one branch, one PR. "Done" means ever
 - **Done:** a style pack and a template ship as extensions, change the loop's output measurably, and can be removed without breaking a saved project.
 
 ## A · Analysis track (after X0/A0, see `docs/EXTENSIONS_SPEC.md` §4)
-**Status: A0 through A6e are on main.** The shipped manifests are under `forge/examples/ext/`. Analysis results retain their existing validity labels. Passing closed-form fixtures and skipped external comparisons are recorded separately by `npm run test:analysis`.
+**Status: A0 through A6e are on main.** The shipped manifests are under `forge/examples/ext/`. Analysis results retain their existing validity labels; only A2 returns `validated`, and only for its reference inputs. Passing closed-form fixtures and skipped external comparisons are recorded separately by `npm run test:analysis`.
 
 | Milestone | Shipped and tested on main | Open evidence or scope |
 | --- | --- | --- |
 | A0 · Analysis framework | Materials, conditions, progress, result validity and scene overlays; analysis checks can feed the scorecard and loop. `test_analysis.mjs`. | Qualification belongs to each analysis package. |
-| A1 · Thermal estimate | `xyz.mdhv.thermal-estimate` covers convection, conduction, vents and the temperature map. `test_thermal.mjs` and the `thermal-estimate.json` reference cases. | Results carry `estimate`. The A1/A2 enclosure comparison has a documented divergence. |
-| A2 · Voxel core and thermal 3D | `xyz.mdhv.thermal-3d` covers voxelization and conduction through multiple materials. `test_voxel_core.mjs`, `test_thermal3d.mjs` and the `thermal-3d.json` reference cases. | Results carry `estimate`. The enclosure comparison against Elmer is skipped pending a real solver reference. |
-| A3 · Structural | `xyz.mdhv.structural` covers the voxel elasticity solver, supports, loads, recovered stress and safety factor. `test_structural.mjs` and the `structural.json` reference cases. | Results carry `estimate`. The Elmer bracket comparison is skipped. The plate-with-a-hole case using the default voxelizer has a documented divergence. |
-| A4 · Alloy Runner | `runner/` and `xyz.mdhv.runner` are shipped. `test_runner.mjs` and the Forge workflow's Runner job exercise real gmsh with a simulated solver and test Elmer adapter handling with a stub. | No real Elmer qualification or reference result. STEP input and a validated container run remain open. |
-| A5 · Airflow | `xyz.mdhv.airflow` ships forced flow (estimate) and CPU natural convection (experimental). `test_airflow.mjs` and the `airflow.json` reference cases cover cavity flow, the cylinder and the natural-convection cavity. | The two external enclosure comparisons are skipped. OpenFOAM case generation and stub tests exist. A real OpenFOAM run, `chtMultiRegionFoam` and Forge submission of Runner flow jobs are open. |
+| A1 · Thermal estimate | `xyz.mdhv.thermal-estimate` covers convection, conduction, vents and the temperature map. `test_thermal.mjs` and the `thermal-estimate.json` reference cases. | Results carry `estimate`. The A1/A2 handheld comparison now passes (4.4 % against 15 %, [A2-fix](status/A2-fix.md)). |
+| A2 · Voxel core and thermal 3D | `xyz.mdhv.thermal-3d` covers voxelization and conduction through multiple materials, with board sub-layers for anisotropic boards. `test_voxel_core.mjs`, `test_thermal3d.mjs` and the `thermal-3d.json` reference cases (31 of 31 checks pass). Against a converged real-Elmer reference made in CI (`analysis-validation/reference/enclosure-elmer.json`, 104.65 °C) A2 reads 106.09 °C, 1.38 % against a 5 % tolerance. A run whose inputs match that case returns `validated` (owner decision, PR #82; [A2-ref](status/A2-ref.md)). | Every other input returns `estimate`. The reference sits about 0.3 % below an independent structured solve. |
+| A3 · Structural | `xyz.mdhv.structural` covers the voxel elasticity solver, supports, loads, recovered stress (surface recovery and the hybrid voxelizer by default) and safety factor. `test_structural.mjs` and the `structural.json` reference cases; the default Kirsch case passes (3.84 % against 10 %). The CI job "A3 bracket against a fresh Elmer reference" passes: displacement 3.94 %, stiffness 3.79 % (5 %), peak stress 17.1 % (25 %) ([A3-fix](status/A3-fix.md)). | Results carry `estimate`: one result has one validity, and the spec has no per-metric validity. No bracket reference is committed, so the default harness skips `bracket-vs-elmer`. The conservative-voxelizer Kirsch case is a declared divergence. Modal and shock still use the conservative fill. |
+| A4 · Alloy Runner | `runner/` and `xyz.mdhv.runner` are shipped. Real gmsh and the pinned real ElmerSolver run the thermal and structural reference cases in CI (`runner/test/elmer-real.test.mjs`, workflow "Runner with real Elmer"; [CX-8](status/CX-8.md)). Thermal jobs take PCB box parts, heat on parts and enclosed air ([CX-9](status/CX-9.md)), and opt-in second-order elements and thin-part refinement ([A2-ref](status/A2-ref.md)). | Elmer runs in CI only, not in the container or on the owner's machine. The runner's own `validated` needs an operator qualification file the repo does not ship. STEP input remains open. |
+| A5 · Airflow | `xyz.mdhv.airflow` ships forced flow (estimate) and CPU natural convection (experimental). `test_airflow.mjs` and the `airflow.json` reference cases cover cavity flow, the cylinder and the natural-convection cavity. | The two external enclosure comparisons are skipped on main. Open PR #83 (CX-10, not merged) adds a real OpenFOAM reference against which the airflow package reads 66.7 % low (a documented divergence). `chtMultiRegionFoam` and Forge submission of Runner flow jobs are open. |
 | A6a · Joint, preload and creep | `xyz.mdhv.joint-creep` covers duty profiles, joint loads and located risk flags with typed fixes. `test_durability.mjs` and `durability-a6a.json`. | Shipped typical material data gives low confidence. No stock-project gate is claimed. |
 | A6b · Fatigue, thermal cycling and humidity | `xyz.mdhv.fatigue` covers part mass, cycles, stress-life, damage and located advisory flags. `test_fatigue.mjs` and `durability-a6b.json`. | Bimetal-strip curvature and comparison with measured results remain open. Vibration and shock inputs come from A6c and A6d. |
 | A6c · Modes and random vibration | `xyz.mdhv.modal` computes modal response and supplies vibration bands to fatigue. `test_modal.mjs` and `durability-a6c.json`. | Measured or independent solver comparison and real GPU speed are open. Mode shapes are static. Cradle stiffness classes, Q and PSD presets are placeholders. |
@@ -147,26 +154,57 @@ Audit, before this milestone against the list a person expects (checked in the c
 - [x] Every new type either attaches a gizmo or shows a reason (`test_ui_modelling.mjs`); sketches say how to place them.
 - [~] Sketch holes (islands) are not supported: cut a second extrude instead.
 - [~] A sketch on a body face uses the box face of the body as built so far, not a picked curved face.
-- [ ] Variable-radius fillet, face offset, face draft, path pattern, sketch constraints and dimensions.
+- [ ] Variable-radius fillet, face offset, face draft, path pattern (FG-1), sketch constraints and dimensions (DR-3).
+- [~] The 2D constraint solver for those sketches is on main as `packages/solver2d` (53-sketch corpus, over- and under-constrained reports, drag; `packages/solver2d/test/corpus.test.mjs`, [CX-7](status/CX-7.md)). Forge sketches do not use it yet.
 
 ## F7 · White-label and deployment
 **Status: static build and offline support shipped.** A client-branded build driven by `alloy.config.json` remains open.
 - [x] A static build can cache its app, kernels and built-in extensions after the initial visit. `test_offline.mjs` checks cache coverage and same-origin behavior. `test_ui_offline.mjs` exercises the offline design flow.
 - [~] Air-gapped provisioning from first launch and config-only branding still need evidence. Model endpoints and remote extension addresses are user-configured integrations.
+- [x] Licence switch (L-1): the approved Alloy Paid Commercial Licence is in each directory, checked in CI by the "Licences" workflow; the last commit under the old terms is tagged `pre-commercial-licence` (`2dd4b77e`, the first parent of the switch's merge) ([CX-L1](status/CX-L1.md)). Licence keys in Forge (L-2, CC-L2) are open, so Forge cannot be sold yet.
 
 - `alloy.config.json` drives name, wordmark, theme tokens, default providers/models, bundled extensions, feature flags.
 - Static build for self-hosting (intranet, air-gapped option: no external fetches at runtime).
 - **Done:** a client-branded build is produced from config alone, with no source edits.
 
 ## Benchmark (from F3 onward)
-**Status: the synthetic benchmark is on main (PR #58).**
-- [x] Nine synthetic boards have expected checks. The runner reports pass rate, rounds, tokens and spend and supports private board definitions outside the checkout. `tools/benchmark/benchmark.test.mjs` verifies the board set, pass criteria, reporting and private-board redaction.
-- [~] The recorded rules result is 9/9 at default and tightest sizes ([results](../forge/tools/benchmark/RESULTS.md)). A real-model benchmark run and recorded model numbers remain open. Client STEP files stay outside the repository.
+**Status: the synthetic benchmark is on main (PR #58); the rules reader passes every architecture; the model numbers are one old run.**
+- [x] Nine synthetic boards have expected checks. The runner reports pass rate, rounds, tokens and spend and supports private board definitions outside the checkout. `tools/benchmark/benchmark.test.mjs` verifies the board set, pass criteria, reporting and private-board redaction. `--architecture sleeve|clamshell|snap|slide` judges each architecture with its own required rows.
+- [x] Close-out run on main at `0933f1a8` ([CC-9](status/CC-9.md)), rules reader, 1 round per board, 0 tokens, $0:
 
-The client reference set still needs its expected checks and a recorded run. Every loop or kernel PR should report pass rate, rounds and spend against the benchmark.
+| Architecture | Command | Pass rate | Rounds |
+| --- | --- | --- | --- |
+| Sleeve, default size | `npm run benchmark` | 9/9 (100 %) | 1 |
+| Sleeve, `--compact 1` | `node tools/benchmark/run.mjs --no-real --compact 1` | 9/9 (100 %) | 1 |
+| Sleeve, `--compact 2` (tightest) | `node tools/benchmark/run.mjs --no-real --compact 2` | 9/9 (100 %) | 1 |
+| Clamshell (6 on mounting holes, 3 on edge clamps) | `--architecture clamshell` | 9/9 (100 %) | 1 |
+| Snap-fit | `--architecture snap` | 9/9 (100 %) | 1 |
+| Slide lid | `--architecture slide` | 9/9 (100 %) | 1 |
+| Rail mount (DIN rail clip, defaults) on sleeve / clamshell / snap / slide | not a benchmark option; a script outside the repo with the benchmark's own `judge` (see CC-9) | 9/9, 6/9, 9/9, 9/9 (33/36) | 1 |
+| Rail mount on the clamshell with `latch: slide` (the fix the failing rows name) | as above | 9/9 | 1 |
+
+- [~] **First real-model numbers** (recorded by [CR-1](status/CR-1.md) in [RESULTS.md](../forge/tools/benchmark/RESULTS.md), on `claude/cr-1-reconcile` before decision 8a fixed the wall rows): model `claude-sonnet-5-5`, sleeve only, up to 4 rounds: **6/9 pass, 1.33 rounds on average, 276,794 tokens (exact), spend not priced** (no price variables set). Fails: S01 (step cap after 4 rounds), S04 (0 wall rows), S07 (3 wall rows). One run, no variance. No model run exists for the clamshell, snap-fit, slide lid or rail mount, nor on main after 8a: the close-out had no model key.
+- [ ] The private real-board set: client STEP files stay outside the repository; their expected checks and a recorded run (any architecture) are open.
+
+Every loop or kernel PR should report pass rate, rounds and spend against the benchmark.
+
+## Phase 1 milestones (E1 to E9, `docs/BUILD_PLAN.md`)
+Marked at the close-out from the status files on main. The plan's 100 % (every benchmark board, a one-line brief, the requested architecture, all hard checks green within the spend cap, and a pointed follow-up that changes only what was pointed at) is **not yet reached**: see the list at the end of [CC-9](status/CC-9.md).
+
+| Id | Mark | Evidence | Short of done |
+| --- | --- | --- | --- |
+| E1 · Benchmark and a real-model run | [~] | [CC-2](status/CC-2.md), [CR-1](status/CR-1.md); `tools/benchmark/benchmark.test.mjs`; the table above | The model row exists once, for the sleeve, before 8a. |
+| E2 · Tool registry and CLI | [~] | [CC-3](status/CC-3.md); `test_tools.mjs`, `test_cli.mjs` | The in-app agent uses the registry for `apply_ops` only. |
+| E3 · Clamshell | [x] | [CC-4](status/CC-4.md); `test_clamshell.mjs`; benchmark 9/9 | Screw joints are not recorded for A6; bed fit per half. |
+| E4 · Snap-fit and slide lid | [x] | [CC-5](status/CC-5.md); `test_snap_slide.mjs`; benchmark 9/9 each | Strain limits are typical values, not confirmed. |
+| E5 · Real part shapes | [~] | [CC-7](status/CC-7.md); `test_shapes.mjs` | 200-part import not timed in Chrome; two-part cavities keep boxes. |
+| E6 · Read the layout tool | [~] | [CX-3](status/CX-3.md), [CX-4](status/CX-4.md); `test_idf.mjs`, `idf-diff.test.mjs`, `cli/watch.test.mjs` | Re-import in the app does not show the diff. |
+| E7 · Parts with meaning | [~] | [CC-6](status/CC-6.md); `test_parts_meaning.mjs` | "By model" is shown with scripted ops, not a real model. |
+| E8 · Mounts and templates as extensions | [x] | [CC-8](status/CC-8.md); `test_mounts.mjs` | The DIN clip's default latch fails 3 of 9 clamshell boards. |
+| E9 · Measured on real devices | [ ] | [CX-6](status/CX-6.md); `tools/timing/timing.test.mjs` | The page is built; the owner's rows are not pasted yet. |
 
 ## Device timings (E9)
-**Status: waiting for the owner's runs.** Open `/timing.html` on the deployed Forge (`dist/timing.html` in a local build; the full name also works where Forge's offline copy is installed), type the device name and tap RUN TIMINGS. The page times the B-rep kernel load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis on that device, and shows one row. Paste that row below the header, one row per device. Needed: a mid-range phone and a laptop with a real GPU. `forge/tools/timing/timing.test.mjs` checks that pasted rows fit this table.
+**Status: waiting for the owner's runs (no rows at the close-out).** Open `/timing.html` on the deployed Forge (`dist/timing.html` in a local build; the full name also works where Forge's offline copy is installed), type the device name and tap RUN TIMINGS. The page times the B-rep kernel load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis on that device, and shows one row. Paste that row below the header, one row per device. Needed: a mid-range phone and a laptop with a real GPU. `forge/tools/timing/timing.test.mjs` checks that pasted rows fit this table.
 
 | Date | Device | Browser / OS | CPU / memory | WebGPU | Kernel load s | Starter build s | Rebuild s | Scorecard s | Heat 3D s | Heat 3D run | Guess s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
