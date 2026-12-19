@@ -11,9 +11,10 @@ const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const AIR = 3; // mm of air a bottom opening needs under it (rule of thumb)
 const MIN_D = 4; // the thinnest foot the stability row accepts (mm)
 // Foot size auto (diameter left blank, the default since CC-9b): try AUTO_D first, then 0.5 mm smaller each time down to AUTO_MIN, and use
-// the largest that has a clear place for all four feet. AUTO_MIN is above MIN_D on purpose; auto never goes below it by itself. A diameter
+// the largest that has a clear place for all four feet. AUTO_MIN is MIN_D, the thinnest foot the stability row accepts, so auto and that row
+// use one limit (CC-9b: S09's vents leave room for 4.5 mm feet only); auto never goes below it. A diameter
 // the person set (a number or a parameter, and every project saved before auto, which wrote 8) is kept as given.
-const AUTO_D = 8, AUTO_MIN = 5;
+const AUTO_D = 8, AUTO_MIN = MIN_D;
 const CORNER = { fl: 'front left', fr: 'front right', rl: 'rear left', rr: 'rear right' };
 
 function plan(v, F) {

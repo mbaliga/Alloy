@@ -277,7 +277,7 @@ test('S09 + DIN rail clip on a clamshell builds one valid base solid; a snap lat
 
 // ─────────────────────────── CC-9b: the desk feet pick their own size
 
-test('desk feet auto (the default): the largest foot from 8 mm down to 5 mm that has a clear place, said in the placement row and why', async () => {
+test('desk feet auto (the default): the largest foot from 8 mm down to 4 mm that has a clear place, said in the placement row and why', async () => {
   const S = applyOps(designed('sleeve'), [{ op: 'apply_template', template: 'desk-stand' }]).project;
   assert.equal(S.features.find((f) => f.template).diameter, '', 'the default is blank = auto');
   const s = await run(S);
@@ -291,23 +291,24 @@ test('desk feet auto (the default): the largest foot from 8 mm down to 5 mm that
   assert.deepEqual(judged(1, 'clamshell', r.sc), []);
   const m = rowsOf(r.sc, DESK)[2].detail.match(/^feet auto: (\d+(?:\.5)?) mm, an 8 mm foot would sit over (.+?) \((front|rear) (left|right) foot\); 4 feet, one solid/);
   assert.ok(m, rowsOf(r.sc, DESK)[2].detail);
-  assert.ok(+m[1] >= 5 && +m[1] < 8, `the chosen size ${m[1]} mm is within 5 to 8 mm`);
+  assert.ok(+m[1] >= 4 && +m[1] < 8, `the chosen size ${m[1]} mm is within 4 to 8 mm`);
   assert.equal(r.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
   // the chosen size is what is built: four feet of that diameter
   assert.deepEqual([...new Set(r.prep.project.features.filter((f) => f.fromExt).map((f) => f.d))], [m[1]]);
 });
 
-test('desk feet auto on S09 (sleeve, clamshell, slide): no foot from 8 down to 5 mm has a clear place; the rows fail, say what auto tried and name the size that fits', async () => {
-  // S09 is a 30 x 18 board: the bottom vents leave 4.5 mm or less at each end and side, so no foot of 5 mm (the auto floor) or more
-  // has a clear place. Auto never goes below its floor by itself: the rows fail honestly and name the largest size that fits.
+test('desk feet auto on S09 (sleeve, clamshell, slide): the vents leave room for 4.5 mm feet only, and auto takes them (its floor is the stability row\'s 4 mm)', async () => {
+  // S09 is a 30 x 18 board: the bottom vents leave 4.5 mm or less at each end and side. Auto's floor is the package's own minimum (4 mm),
+  // so it picks 4.5 mm, says so, and every row passes, exactly as an explicit 4.5 does.
   for (const arch of ['sleeve', 'clamshell', 'slide']) {
     const r = await run(applyOps(designed(arch, 8), [{ op: 'apply_template', template: 'desk-stand' }]).project);
     assert.equal(r.shell.valid, true, arch); assert.equal(r.shell.solids, 1, arch);
-    for (const k of [0, 2]) assert.equal(rowsOf(r.sc, DESK)[k].pass, false, arch);
-    assert.match(rowsOf(r.sc, DESK)[0].detail, /no clear place for the front feet \(feet auto tried 8 down to 5 mm: the bottom openings leave no room for a 5 mm foot there; a 4\.5 mm foot fits: set diameter 4\.5\)/, arch);
+    assert.equal(r.sc.passed, true, `${arch}: ${failing(r.sc).join('; ')}`);
+    assert.deepEqual(judged(8, arch, r.sc), [], arch);
+    assert.match(rowsOf(r.sc, DESK)[2].detail, /^feet auto: 4\.5 mm, an 8 mm foot would sit over .+? \((front|rear) (left|right) foot\); 4 feet, one solid/, arch);
+    assert.deepEqual([...new Set(r.prep.project.features.filter((f) => f.fromExt).map((f) => f.d))], ['4.5'], arch);
     const small = await run(applyOps(designed(arch, 8), [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 4.5 } }]).project);
-    assert.equal(small.sc.passed, true, `${arch}: ${failing(small.sc).join('; ')}`);
-    assert.deepEqual(judged(8, arch, small.sc), [], arch);
+    assert.equal(small.shell.volume, r.shell.volume, `${arch}: auto builds what an explicit 4.5 builds`);
   }
 });
 
