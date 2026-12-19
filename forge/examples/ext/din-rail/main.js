@@ -14,9 +14,21 @@ const OVERLAP = 0.3; // how far the plate reaches into the floor, so it fuses
 const r2 = (v) => Math.round(v * 100) / 100;
 const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
+// latch: 'snap' and 'slide' are the person's choice and are kept, even when they collide (the "fused" row then fails and names the fix).
+// 'auto' (the default, and any value that is not snap or slide) takes a snap latch where one is clear of every opening, and slide-on
+// where no snap position is clear and slide-on is; plan().auto says which and why, and the latch row prints it every time.
 function plan(v, F) {
   if (!F) return { ok: false, reason: 'there is no enclosure to put the clip on' };
-  const clr = num(v.clearance, 0.3), lip = num(v.lip, 1.5), tp = num(v.plate, 2.5), L = num(v.latchLength, 20), latch = v.latch === 'slide' ? 'slide' : 'snap';
+  if (v.latch === 'snap' || v.latch === 'slide') return layout(v, F, v.latch);
+  const snap = layout(v, F, 'snap');
+  if (snap.arm.clear) return { ...snap, auto: { chose: 'snap' } };
+  const slide = layout(v, F, 'slide');
+  if (!slide.blocked.length) return { ...slide, auto: { chose: 'slide', why: snap.blocked[0] || 'the snap latch is in front of an opening' } };
+  return { ...snap, auto: { chose: 'snap', slideBlocked: slide.blocked[0] } };
+}
+
+function layout(v, F, latch) {
+  const clr = num(v.clearance, 0.3), lip = num(v.lip, 1.5), tp = num(v.plate, 2.5), L = num(v.latchLength, 20);
   const bx = F.bottom.x, bz = F.bottom.z, yB = F.bottom.y;
   const spanX = bx[1] - bx[0], spanZ = bz[1] - bz[0];
   // the rail runs along v; auto: the clip spans the longer side, so the rail runs across the case
@@ -64,8 +76,9 @@ function plan(v, F) {
   // windows: an opening that comes out through the bottom face keeps a way out through the plate (between the hooks); a case screw
   // driven from below gets a hole through the whole clip, hooks included, so the screwdriver reaches it
   const plateLo = adds[0].lo, plateHi = adds[0].hi;
-  const windowed = [];
+  const windowed = [], underRoot = [];
   const latchNames = ['latch root', 'latch arm', 'latch lip'];
+  const root = adds.find((a) => a.name === 'latch root');
   for (const o of F.open || []) {
     const b = o.box; // [x0, x1, y0, y1, z0, z1]
     if (!(b[2] < yB - 0.05)) continue;
@@ -73,16 +86,20 @@ function plan(v, F) {
     const lo = [Math.max(b[0], plateLo[0]), 0, Math.max(b[4], plateLo[2])], hi = [Math.min(b[1], plateHi[0]), 0, Math.min(b[5], plateHi[2])];
     if (!screw) { lo[U] = Math.max(lo[U], uIn0 + 0.01); hi[U] = Math.min(hi[U], uIn1 - 0.01); } // never through a hook wall for a vent
     if (hi[0] - lo[0] < 0.2 || hi[2] - lo[2] < 0.2) continue;
+    // the latch hangs from the plate by its root alone: a window under the root would leave the latch a loose piece (S09 as a clamshell,
+    // CC-9). The plate is left whole there, so the latch stays joined; the screw is then blocked, and "fused" says so.
+    if (root && [0, 2].every((k) => Math.min(root.hi[k], hi[k]) - Math.max(root.lo[k], lo[k]) > 0.01)) { underRoot.push(o.name); continue; }
     cuts.push({ name: `window: ${o.name}`, lo: [r2(lo[0]), r2((screw ? yLow : yP) - 0.5), r2(lo[2])], hi: [r2(hi[0]), r2(yB + OVERLAP + 0.01), r2(hi[2])], op: 'cut' });
     windowed.push(o.name);
   }
   // anything else of the clip in an opening's way
   const blocked = [];
   for (const o of F.open || []) {
+    if (underRoot.includes(o.name)) { blocked.push(`latch root in front of ${o.name} (the clip is left whole over it, so the latch stays joined; no side or end of the clip keeps the latch clear of it: use latch slide or auto, which gets a hole through for it)`); continue; }
     const isWin = windowed.includes(o.name), through = isWin && o.kind === 'screw';
     for (const a of adds) {
       const cutAway = through ? !latchNames.includes(a.name) : a.name === 'plate' && isWin;
-      if (!cutAway && meets(a, o.box)) { blocked.push(`${a.name} in front of ${o.name}${latchNames.includes(a.name) ? ' (no side or end of the clip keeps the latch clear of it: use latch slide, which gets a hole through for it)' : ''}`); break; }
+      if (!cutAway && meets(a, o.box)) { blocked.push(`${a.name} in front of ${o.name}${latchNames.includes(a.name) ? ' (no side or end of the clip keeps the latch clear of it: use latch slide or auto, which gets a hole through for it)' : ''}`); break; }
     }
   }
   return {
@@ -112,6 +129,11 @@ function clipsIn(input) {
   return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ latch: f.latch, axis: f.axis, clearance: n(f.clearance), lip: n(f.lip), plate: n(f.plate), latchLength: n(f.latchLength) }, input.frame) }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no DIN rail clip in this design', items: [] };
+// what latch auto chose and why, said in the latch row on every build (never silently)
+const autoWhy = (p) => !p.auto ? ''
+  : p.auto.chose === 'slide' ? `; latch auto chose slide-on (two hooks, slid on from the rail's end): a snap latch would be in front of an opening on every side and end (first try: ${p.auto.why.replace(/ \(.*$/, '')})`
+  : p.auto.slideBlocked ? `; latch auto kept a snap latch: no snap position is clear, and slide-on is blocked too (${p.auto.slideBlocked.replace(/ \(.*$/, '')})`
+  : '; latch auto chose a snap latch (clear of every opening)';
 
 forge.checks.register('din-fit', (input) => {
   const list = clipsIn(input); if (!list.length) return none;
@@ -135,10 +157,11 @@ forge.checks.register('din-latch', (input) => {
   const bad = [], said = [];
   for (const { f, p } of list) {
     if (!p.ok) { bad.push(`${f.name}: ${p.reason}`); continue; }
-    if (!p.arm) { said.push(`${f.name}: slide-on, no latch to flex`); continue; }
+    const why = autoWhy(p);
+    if (!p.arm) { said.push(`${f.name}: slide-on, no latch to flex${why}`); continue; }
     const pct = Math.round(p.arm.strain * 1000) / 10;
-    if (p.arm.strain > allow) bad.push(`${f.name}: the ${p.arm.length} mm latch arm strains ${pct}% as it passes the flange, more than ${Math.round(allow * 1000) / 10}% for ${mat}: make it longer`);
-    else said.push(`${f.name}: ${pct}% strain on a ${p.arm.length} mm arm (${mat} allows ${Math.round(allow * 1000) / 10}%)`);
+    if (p.arm.strain > allow) bad.push(`${f.name}: the ${p.arm.length} mm latch arm strains ${pct}% as it passes the flange, more than ${Math.round(allow * 1000) / 10}% for ${mat}: make it longer${why}`);
+    else said.push(`${f.name}: ${pct}% strain on a ${p.arm.length} mm arm (${mat} allows ${Math.round(allow * 1000) / 10}%)${why}`);
   }
   return { pass: !bad.length, validity: 'estimate', items: bad, detail: (bad.length ? bad : said).join('; ') };
 });

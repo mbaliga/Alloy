@@ -6,8 +6,9 @@ import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syntheticBoards, privateBoards, REQUIRED_CHECKS } from './boards.mjs';
-import { judge, makeKernel, runRules, runModel, summarise, formatTable, main, modelKey, readPrices, exitCode, redact } from './run.mjs';
+import { judge, makeKernel, runRules, runModel, summarise, formatTable, main, modelKey, readPrices, exitCode, redact, loadMount, MOUNTS } from './run.mjs';
 import { runDesignLoop } from '../../src/design-loop.js';
+import { defaultFeature } from '../../src/model.js';
 import { BOARDS } from '../synth-boards.mjs';
 
 let client;
@@ -187,4 +188,45 @@ test('summarise: pass rate, mean rounds, tokens, estimated flag and spend', () =
   const rows = [{ reader: 'rules', pass: true, rounds: 1, tokens: 0, cost: 0 }, { reader: 'rules', pass: false, rounds: 3, tokens: 10, estimated: true, cost: 0 }];
   assert.deepEqual(summarise(rows, 'rules'), { reader: 'rules', boards: 2, passed: 1, rate: 50, rounds: 2, tokens: 10, estimated: true, cost: 0 });
   assert.equal(summarise(rows, 'model'), null);
+});
+
+// ─────────────────────────── CC-9a: --mount (a mount with its default options, judged like test_mounts.mjs does)
+
+test('--mount: each mount runs with its default options, through the judge plus the architecture\'s rows and every row of the mount', async () => {
+  assert.deepEqual(MOUNTS, ['din-rail', 'wall-mount', 'desk-stand']);
+  const { r, out } = await capture(() => main(['--only', 'S02,S09', '--architecture', 'clamshell', '--mount', 'din-rail', '--no-real'], {}, { client }));
+  assert.equal(r.length, 2);
+  for (const x of r) { assert.equal(x.pass, true, x.id + ': ' + x.why.join(' | ')); assert.equal(x.mount, 'din-rail'); assert.equal(x.architecture, 'clamshell'); }
+  assert.match(out, /READER: rules \(no model, \$0\), mount din-rail \(DIN rail clip, default options\)/);
+  assert.match(out, /S09 .* PASS .*\[clamshell, edge clamps, din-rail\]/);
+  assert.match(out, /rules: 2\/2 pass \(100%\)/);
+  const s = await capture(() => main(['--only', 'S01', '--mount', 'desk-stand', '--no-real'], {}, { client }));
+  assert.equal(s.r[0].pass, true, s.r[0].why.join(' | ')); assert.match(s.out, /\[sleeve, desk-stand\]/);
+});
+
+test('--mount: a mount row that fails, a mount row that did not run, a split base and a warning each FAIL the board', async () => {
+  const S02 = syntheticBoards().find((b) => b.id === 'S02'), S01 = syntheticBoards().find((b) => b.id === 'S01');
+  const m = await loadMount('din-rail');
+  try {
+    // a snap latch asked for in a case screw's way: the clip's own row fails, and the board with it
+    const snap = await runRules(S02, { client, architecture: 'clamshell', mount: { ...m, set: { latch: 'snap' } } });
+    assert.equal(snap.pass, false); assert.match(snap.why.join('|'), /latch root in front of case screw H2/);
+    // a row of the mount that never ran (the package's checks are not reached) is a fail, not a pass
+    const missing = await runRules(S01, { client, mount: { ...m, rows: [...m.rows, `${m.ext}:no-such-row`] } });
+    assert.equal(missing.pass, false); assert.match(missing.why.join('|'), /the check "xyz\.mdhv\.din-rail:no-such-row" did not run/);
+    // a base that comes out as two solids (a loose piece added where the package's features go) is a fail
+    const loose = { ...m.resolver, prepare: async (P) => { const p = await m.resolver.prepare(P); return { ...p, project: { ...p.project, features: [...p.project.features, defaultFeature('box', { name: 'loose', body: 'Shell', op: 'add', size: ['2', '1', '2'], anchor: 'min', pos: ['0', '-60', '0'] })] } }; } };
+    const split = await runRules(S01, { client, mount: { ...m, resolver: loose } });
+    assert.equal(split.pass, false); assert.match(split.why.join('|'), /every body is one solid \(no stray pieces\)/); assert.match(split.why.join('|'), /the base \(Shell\) is not one valid solid \(2 solid\(s\)\)/);
+    // a resolver warning (the package could not be expanded) is a fail
+    const warn = await runRules(S01, { client, mount: { ...m, resolver: { ...m.resolver, prepare: async (P) => ({ ...(await m.resolver.prepare(P)), warnings: [{ message: 'x' }] }) } } });
+    assert.equal(warn.pass, false); assert.match(warn.why.join('|'), /the mount was not expanded cleanly/);
+  } finally { await m.stop(); }
+  for (const argv of [['--mount', 'shelf'], ['--mount']]) await assert.rejects(() => main(argv, {}, { client }), /--mount/, argv.join(' '));
+});
+
+test('--mount: the model reader is skipped with the reason (it does not apply mounts), never run without the mount', async () => {
+  const { r, out } = await capture(() => main(['--only', 'S09', '--mount', 'wall-mount'], { ALLOY_BENCH_KEY: 'k' }, { client, callModel: scripted({ inputTokens: 10, outputTokens: 5 }) }));
+  assert.deepEqual(r.map((x) => x.reader), ['rules']); assert.equal(r[0].pass, true, r[0].why.join(' | '));
+  assert.match(out, /real-model run: SKIPPED\. --mount runs the rules reader only/);
 });

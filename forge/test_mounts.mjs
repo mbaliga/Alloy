@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { makeKernel, judge, CLAMSHELL_REQUIRED, SNAP_REQUIRED, SLIDE_REQUIRED } from './tools/benchmark/run.mjs';
 import { syntheticBoards } from './tools/benchmark/boards.mjs';
-import { applyOps, migrate, emptyProject, projectForAI, typeDef } from './src/model.js';
+import { applyOps, migrate, emptyProject, projectForAI, typeDef, defaultFeature } from './src/model.js';
 import { ExtRegistry, memoryStore } from './src/ext/registry.js';
 import { ExtHost } from './src/ext/host.js';
 import { ExtApi } from './src/ext/api.js';
@@ -76,7 +76,7 @@ test('install: a bad template or style pack refuses the whole install, with the 
   await tryWith((m) => { m.contributes.templates[0].featureType = 'nope'; }, /not declared in contributes.featureTypes/);
   await tryWith((m) => { m.contributes.templates[0].checks = ['nope']; }, /check "nope" is not declared/);
   await tryWith((m) => { m.contributes.templates[0].source = 'see https://example.com/rail'; }, /no link/);
-  await tryWith((m) => { m.contributes.templates[0].options[0].set = { latch: 'glue' }; }, /not one of snap, slide/);
+  await tryWith((m) => { m.contributes.templates[0].options[0].set = { latch: 'glue' }; }, /not one of auto, snap, slide/);
   await tryWith((m) => { m.contributes.templates[0].architectures = ['tent']; }, /architectures/);
   await tryWith((m) => { m.contributes.templates[0].quality = 'guess'; }, /quality/);
   const sp = JSON.parse((await import('node:fs')).readFileSync('examples/ext/style-workshop/alloy-extension.json', 'utf8'));
@@ -207,17 +207,71 @@ test('break (sweep of the nine boards): on a small clamshell whose screws and ve
   // found by sweeping every synthetic board: on S02 (40 x 24 sensor board) the case screws, driven from below, sit where the snap latch
   // and the corner feet go. The clip gets a hole through it for each screw; the latch is never cut (it would come off its root), so a
   // latch in a screw's way fails "fused and clear" and names the fix. The feet move inward until clear, and say so when nothing is.
+  // CC-9a: the default latch (auto) now picks slide-on there by itself (see the next tests); a snap latch the person asked for is kept,
+  // and still fails "fused and clear" with the fix named.
   const P = designed('clamshell', 1);
-  const snap = await run(applyOps(P, [{ op: 'apply_template', template: 'din-rail' }]).project);
+  const snap = await run(applyOps(P, [{ op: 'apply_template', template: 'din-rail', set: { latch: 'snap' } }]).project);
   assert.equal(snap.shell.solids, 1);
-  assert.match(rowsOf(snap.sc, DIN)[2].detail, /latch root in front of case screw H2 \(no side or end of the clip keeps the latch clear of it: use latch slide/);
-  assert.equal(snap.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
+  // the latch root sits where the screw's hole through the clip would go: the plate is left whole there, so the latch stays joined (CC-9a)
+  assert.match(rowsOf(snap.sc, DIN)[2].detail, /latch root in front of case screw H2 \(the clip is left whole over it, so the latch stays joined; no side or end of the clip keeps the latch clear of it: use latch slide or auto/);
+  assert.equal(rowsOf(snap.sc, DIN)[2].pass, false);
   const slide = await run(applyOps(P, [{ op: 'apply_template', template: 'din-rail', set: { latch: 'slide' } }]).project);
   assert.equal(slide.sc.passed, true, failing(slide.sc).join('; '));
+  assert.equal(slide.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
   const big = await res.checkRows(applyOps(P, [{ op: 'apply_template', template: 'desk-stand' }]).project, { build: null });
   assert.match(big.find((r) => r.id === `${DESK}:desk-stable`).detail, /no room for a 8 mm foot there; try a smaller diameter/);
   const small = await run(applyOps(P, [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 5 } }]).project);
   assert.equal(small.sc.passed, true, failing(small.sc).join('; '));
+});
+
+// ─────────────────────────── CC-9a: the latch picks itself, and the clip never leaves a loose piece
+
+const judged = (i, arch, sc) => judge({ ...boards[i], expect: { ...boards[i].expect, requiredChecks: [...(boards[i].expect.requiredChecks || []), ...ARCH_ROWS[arch]] } }, sc);
+
+test('din-rail latch auto (the default): a snap latch where one is clear; slide-on, said and why, where a case screw blocks every snap position', async () => {
+  const S = applyOps(designed('sleeve'), [{ op: 'apply_template', template: 'din-rail' }]).project;
+  assert.equal(S.features.find((f) => f.template).latch, 'auto', 'the default is auto');
+  const s = await run(S);
+  assert.equal(s.sc.passed, true, failing(s.sc).join('; '));
+  assert.match(rowsOf(s.sc, DIN)[1].detail, /strain on a 20 mm arm \(PLA allows 1\.5%\); latch auto chose a snap latch \(clear of every opening\)/);
+  for (const [i, screw] of [[1, 'H2'], [5, 'H4']]) { // S02 and S06, the two CC-8 recorded
+    const P = applyOps(designed('clamshell', i), [{ op: 'apply_template', template: 'din-rail' }]).project;
+    const r = await run(P), id = boards[i].id;
+    assert.deepEqual(r.prep.warnings, [], id);
+    assert.equal(r.shell.valid, true, id); assert.equal(r.shell.solids, 1, id);
+    assert.equal(r.sc.passed, true, `${id}: ${failing(r.sc).join('; ')}`);
+    assert.deepEqual(judged(i, 'clamshell', r.sc), [], id);
+    const latch = rowsOf(r.sc, DIN)[1].detail;
+    assert.match(latch, new RegExp(`latch auto chose slide-on \\(two hooks, slid on from the rail's end\\): a snap latch would be in front of an opening on every side and end \\(first try: latch (root|arm|lip) in front of case screw ${screw}\\)`), `${id}: ${latch}`);
+    assert.equal(r.sc.checks.find((c) => c.label === 'screw engagement').pass, true, `${id}: the counterbores stay open`);
+  }
+});
+
+test('S09 + DIN rail clip on a clamshell builds one valid base solid; a snap latch asked for in a screw\'s way stays joined and is reported; the stray rows still catch a loose piece', async () => {
+  const P0 = designed('clamshell', 8);
+  // the default
+  const A = applyOps(P0, [{ op: 'apply_template', template: 'din-rail' }]).project, a = await run(A);
+  assert.equal(a.shell.valid, true); assert.equal(a.shell.solids, 1, 'one base solid');
+  for (const l of ['two halves, one solid each', 'every body is one solid (no stray pieces)']) assert.equal(a.sc.checks.find((c) => c.label === l).pass, true, l);
+  assert.equal(a.sc.passed, true, failing(a.sc).join('; '));
+  assert.deepEqual(judged(8, 'clamshell', a.sc), []);
+  // root cause: the snap latch's root sat inside the hole cut through the plate for the rear case screw, so nothing held it to the base.
+  // A snap latch the person asked for stays: the plate is left whole over that screw, the latch is joined, and the rows say what blocks what.
+  const N = await run(applyOps(P0, [{ op: 'apply_template', template: 'din-rail', set: { latch: 'snap' } }]).project);
+  assert.equal(N.shell.valid, true); assert.equal(N.shell.solids, 1, 'the latch is joined to the base, never a loose piece');
+  for (const l of ['two halves, one solid each', 'every body is one solid (no stray pieces)']) assert.equal(N.sc.checks.find((c) => c.label === l).pass, true, l);
+  const fused = rowsOf(N.sc, DIN)[2];
+  assert.equal(fused.pass, false);
+  assert.match(fused.detail, /latch root in front of case screw rear 1 \(the clip is left whole over it, so the latch stays joined; no side or end of the clip keeps the latch clear of it: use latch slide or auto/);
+  // the stray-solid row and the two-halves row still catch a loose piece on this design
+  const F = enclosureFrame(A);
+  const L = applyOps(A, [{ op: 'add_feature', feature: defaultFeature('box', { name: 'loose', body: 'Shell', op: 'add', size: ['2', '1', '2'], anchor: 'min', pos: [String(F.outer.min[0] + 3), String(F.bottom.y - 20), String(F.zc)] }) }], { actor: 'user' }).project;
+  const l = await run(L);
+  assert.equal(l.shell.solids, 2, 'the fixture: the base really is two solids');
+  assert.equal(l.sc.checks.find((c) => c.label === 'every body is one solid (no stray pieces)').pass, false);
+  assert.match(l.sc.checks.find((c) => c.label === 'two halves, one solid each').detail, /base: 2 solids/);
+  assert.equal(l.sc.checks.find((c) => c.label === 'two halves, one solid each').pass, false);
+  assert.match(rowsOf(l.sc, DIN)[2].detail, /2 separate solids/);
 });
 
 // ─────────────────────────── the ops: typed, validated, lock-checked
