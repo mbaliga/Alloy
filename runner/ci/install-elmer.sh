@@ -29,9 +29,26 @@ if [ "${#debs[@]}" -eq 0 ]; then
   sudo add-apt-repository -y ppa:elmer-csc-ubuntu/elmer-csc-ppa
   offered="$(apt-cache madison elmerfem-csc | awk -F'|' '{gsub(/ /, "", $2); print $2}' | paste -sd ' ' -)"
   if ! printf '%s\n' $offered | grep -qxF "$ELMER_PIN"; then
+    # The PPA's index drops a build the night after, but Launchpad keeps a superseded build's file for a while under the archive's
+    # +files path. Take it from there only with the recorded sha256 (checked below), so it is exactly the pinned .deb or nothing.
+    if [ -n "${ELMER_DEB_SHA256:-}" ]; then
+      name="elmerfem-csc_${ELMER_PIN}_amd64.deb"
+      url="https://launchpad.net/~elmer-csc-ubuntu/+archive/ubuntu/elmer-csc-ppa/+files/$(printf '%s' "$name" | sed 's/~/%7E/g')"
+      echo "$ELMER_PIN is no longer in the PPA's index; trying Launchpad's copy of the superseded build: $url"
+      if curl -fsSL --retry 3 -o "$dir/$name" "$url"; then
+        got_sha="$(sha256sum "$dir/$name" | cut -d' ' -f1)"
+        [ "$got_sha" = "$ELMER_DEB_SHA256" ] || { rm -f "$dir/$name"; fail "Launchpad's copy of elmerfem-csc $ELMER_PIN has sha256 $got_sha, not the recorded $ELMER_DEB_SHA256"; }
+        offered="$ELMER_PIN"
+      else
+        rm -f "$dir/$name"; echo "Launchpad no longer serves $name"
+      fi
+    fi
+  fi
+  debs=("$dir"/elmerfem-csc_*.deb)
+  if [ "${#debs[@]}" -eq 0 ] && ! printf '%s\n' $offered | grep -qxF "$ELMER_PIN"; then
     fail "elmerfem-csc $ELMER_PIN is no longer offered by the Elmer CSC PPA (it offers: ${offered:-nothing}) and no cached copy exists. The PPA keeps only its newest nightly. Nothing newer was installed on purpose: to move the pin, set ELMER_PIN in .github/workflows/runner-elmer.yml to a new build, re-run this workflow, check the reference cases and the bracket reference again, and record the new version and numbers in runner/README.md and the status file."
   fi
-  (cd "$dir" && apt-get download "elmerfem-csc=$ELMER_PIN")
+  if [ "${#debs[@]}" -eq 0 ]; then (cd "$dir" && apt-get download "elmerfem-csc=$ELMER_PIN"); fi
   debs=("$dir"/elmerfem-csc_*.deb)
 fi
 [ "${#debs[@]}" -eq 1 ] || fail "expected one elmerfem-csc .deb in $dir, found ${#debs[@]}"
