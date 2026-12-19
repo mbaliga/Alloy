@@ -5,7 +5,7 @@
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A template. Puts four round feet under the enclosure's base so it stands on a desk with air under it, or tilts it toward you with taller rear feet. Feet are placed clear of the bottom openings.",
+  "description": "A template. Puts four round feet under the enclosure's base so it stands on a desk with air under it, or tilts it toward you with taller rear feet. Feet are placed clear of the bottom openings; with the foot size left blank (auto) it uses 8 mm feet, or the largest from 8 down to 4 mm that has a clear place, and says which.",
   "main": "main.js",
   "permissions": ["doc.ops", "checks"],
   "contributes": {
@@ -16,7 +16,7 @@
         "fields": [
           { "k": "stand", "kind": "enum", "opts": ["feet", "tilt"], "def": "feet", "tip": "feet = stands level; tilt = the rear feet are taller, so the top faces you" },
           { "k": "height", "kind": "num", "def": "4", "tip": "Height of the front feet (mm): the air gap under the case" },
-          { "k": "diameter", "kind": "num", "def": "8", "tip": "Foot diameter (mm)" },
+          { "k": "diameter", "kind": "num", "def": "", "opt": true, "tip": "Foot diameter (mm). Blank = auto: 8 mm, or the largest from 8 down to 4 mm that has a clear place (the feet row says which and why). A size you type is kept as given" },
           { "k": "tilt", "kind": "num", "def": "15", "tip": "Tilt toward the front in degrees (stand = tilt only)" }
         ]
       }
@@ -39,7 +39,7 @@
         "architectures": ["sleeve", "clamshell", "snap", "slide"],
         "quality": "typical",
         "source": "Stability is estimated from the case's outer box: its centre must stand over the feet with a margin. A rule of thumb, not a measurement.",
-        "ai": "Four round feet under the base so the case stands on a desk with air under it; placed clear of bottom openings. Fields: stand feet|tilt (tilt = taller rear feet, the top faces the person), height mm (front feet, the air gap), diameter mm, tilt degrees (5 to 30 is sensible). The stability row is an estimate."
+        "ai": "Four round feet under the base so the case stands on a desk with air under it; placed clear of bottom openings. Fields: stand feet|tilt (tilt = taller rear feet, the top faces the person), height mm (front feet, the air gap), diameter mm (leave it out = auto: 8 mm, smaller down to 4 mm where the bottom openings leave no room; the feet row says which), tilt degrees (5 to 30 is sensible). The stability row is an estimate."
       }
     ]
   }
