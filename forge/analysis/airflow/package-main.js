@@ -632,7 +632,7 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   if (natural) {
     warnings.push(`Natural convection is EXPERIMENTAL: the temperature lattice (D3Q7, Boussinesq buoyancy, conducting solids in the same lattice) reproduces the de Vahl Davis cavity within 2 %, but the enclosure case against OpenFOAM has not been run (skipped), so this result never drives a pass or fail. Conduction in the solids is solved with a pseudo heat capacity (the steady state is right, the time it takes is not physical). Radiation is not modelled: surface temperatures are overstated where radiation matters. The temperature at the open faces is ambient where air comes in and zero gradient where it leaves. Estimated temperature rise used to set the time step: ${dT.toFixed(0)} K.`);
     if (qInfo && qInfo.Qin > 0) warnings.push(`Heat in ${qInfo.Qin.toFixed(2)} W. No heat balance is checked in this phase.`);
-  } else warnings.push('Validity "estimate": the lid-driven cavity (Ghia), flow past a cylinder (Strouhal number) and a channel flow (Poiseuille) cases pass in analysis-validation/cases/airflow.json, but the enclosure compared with OpenFOAM through the Alloy Runner has not been run (skipped, not a pass), so the velocities are not claimed as validated.');
+  } else warnings.push(validityFor(input, settingsOf(input).settings).why);
   if (run.mean && !natural && D.dims.some((d) => d < 24)) warnings.push('A side of the lattice is under 24 cells: the flow there is coarse.');
   warnings.push(...AF_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   // a result that cannot be read as an answer is marked so, instead of showing a normal-looking zero
@@ -667,7 +667,52 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   else if (natural && !settled) warnings.unshift(`NOT CONVERGED: ${run.converged ? `the kinetic energy settled but the mass balance is ${(massErr * 100).toFixed(0)} % apart, so the flow has not settled` : `the run stopped at ${run.capped ? 'the time limit' : 'its step limit'} before the flow settled`}; the numbers are a snapshot. Run again with a longer time limit or the Fine resolution.`);
   if (invalid) warnings.unshift(invalid);
   ctx.progress(1);
-  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : 'estimate', ...(invalid ? { invalid } : {}), ...(fix ? { fix } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
+  return { summary: rows, fields, warnings, validity: natural ? 'experimental' : invalid ? 'estimate' : validityFor(input, settingsOf(input).settings).validity, ...(invalid ? { invalid } : {}), ...(fix ? { fix } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
+}
+
+// ───────────────────────── validity: when may a forced-flow run be called "validated" (X-7, CX-10) ─────────────────────────
+// Spec 4 (A5 phase 1): "estimate -> validated for velocities once the cases pass", and an analysis returning validated must pass every one
+// of its cases (the harness fails the run otherwise). As for Thermal 3D (A2, RN-2), a result is validated only for inputs a reference
+// answers: this run's inputs must be exactly those of the enclosure compared with OpenFOAM (same geometry, materials, PCB parts,
+// conditions and every Airflow setting, resolution and backend included), AND the whole case file analysis-validation/cases/airflow.json
+// must pass. The signature is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure);
+// test_airflow.mjs recomputes it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the
+// harness. It is FALSE: the OpenFOAM reference made in CX-10 (docs/status/CX-10.md) gives a through flow the package does not reach
+// within the case's 10 %, so the case is a documented divergence and every forced-flow run stays an estimate. Natural convection is
+// `experimental` regardless (its own OpenFOAM case does not exist). Flipping suite_passes is the owner's decision, never a code change's.
+const VALIDATION = {
+  case: 'airflow/enclosure-forced-vs-openfoam', reference: 'analysis-validation/reference/airflow-enclosure-openfoam.json',
+  signature: '0672258b06b54214ee6e2b1112a1',
+  suite_passes: false,
+  blocked_by: 'the enclosure compared with OpenFOAM does not pass (a documented divergence, docs/status/CX-10.md)',
+};
+const afCanonical = (v) => Array.isArray(v) ? `[${v.map(afCanonical).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${afCanonical(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
+function afHash53(str, seed) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+/** The identity of a run's inputs: geometry (vertices to 1 µm), materials, PCB parts, conditions, listed vents and the parsed settings. */
+function inputsSignature(input, settings) {
+  const setup = input.setup || {}, cond = setup.conditions || {}, te = input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
+  const doc = {
+    bodies: input.bodies.map((b) => ({ name: b.name, positions: Array.from(b.positions, (x) => Math.round(x * 1000)), indices: Array.from(b.indices) })),
+    materials: (setup.bodies || []).map((b) => ({ name: b.name, props: b.material && b.material.props })),
+    conditions: { ambient: cond.ambient, heat: cond.heat, mounts: cond.mounts },
+    pcb: setup.pcb ? (setup.pcb.components || []).map((c) => ({ name: c.name, kind: c.kind, role: c.role, box: c.box, material: c.material })) : [],
+    vents: (te && Array.isArray(te.vents)) ? te.vents : [], settings,
+  };
+  const t = afCanonical(doc);
+  return afHash53(t, 1) + afHash53(t, 2);
+}
+/** { validity, why } of a forced-flow run under the rule above; `record` is injectable for tests. */
+function validityFor(input, settings, record = VALIDATION) {
+  const sig = inputsSignature(input, settings);
+  if (!record || !record.signature || sig !== record.signature) return { validity: 'estimate', signature: sig, why: 'Validity "estimate": the lid-driven cavity (Ghia), flow past a cylinder (Strouhal number) and a channel flow (Poiseuille) cases pass in analysis-validation/cases/airflow.json, and only a run whose inputs are exactly those of the vented enclosure compared with OpenFOAM could be validated; this run\'s inputs differ, so the velocities are not claimed as validated.' };
+  if (!record.suite_passes) return { validity: 'estimate', signature: sig, why: `Validity "estimate": this run's inputs are those of the enclosure compared with OpenFOAM through the Alloy Runner (${record.case}), but Airflow is validated only once every case of analysis-validation/cases/airflow.json passes, and ${record.blocked_by}.` };
+  return { validity: 'validated', signature: sig, why: `Validity "validated": this run's inputs are exactly those of ${record.case}, which agrees with the OpenFOAM reference ${record.reference}, and every case of analysis-validation/cases/airflow.json passes.` };
 }
 
 /** The run that was not started: the grid the time allows cannot see the vents. Rows say what is needed; nothing is drawn. */
@@ -798,4 +843,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { WALL_GUARD, ventAccount, autoPlan, fastPlan, openVentsFromProbe, ventInfo, refusedResult, unstableResult, parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });
+if (typeof __core !== 'undefined') Object.assign(__core, { VALIDATION, inputsSignature, validityFor, WALL_GUARD, ventAccount, autoPlan, fastPlan, openVentsFromProbe, ventInfo, refusedResult, unstableResult, parseSettings, airProps, buildDomain, markBoundaries, buildFans, findVents, traceStreamlines, pickSeeds, runAirflow, settingsOf, drive, cpuDevice, refCavity, refCylinder, refPoiseuille, refDeVahl, GHIA, createLbm, lbmAdvance, lbmScaling, lbmStep, lbmKinetic, LBM_BUDGETS, lbmBudget });

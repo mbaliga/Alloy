@@ -371,8 +371,79 @@
    "id": "enclosure-forced-vs-openfoam",
    "kind": "reference",
    "title": "A vented enclosure in a stream against OpenFOAM (flow through the vents within 10 %)",
-   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A5 phase 1): \"one enclosure compared with OpenFOAM via A4\". The reference number is produced once by the Alloy Runner with OpenFOAM (a flow job with one plane across each vent, runner/README.md) and stored in analysis-validation/reference/airflow-enclosure-openfoam.json as the total flow into the enclosure through its vents. The spec gives no tolerance: 10 % of that flow is this repository's choice, written down before any reference exists. NO reference exists in this repository: the case is SKIPPED, and Forge does not submit flow jobs yet.",
+   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A5 phase 1): \"one enclosure compared with OpenFOAM via A4\". The reference is made by the Alloy Runner with OpenFOAM (simpleFoam, k-omega SST, the real viscosity of air; tools/make-reference.mjs, a converged two-mesh study under the runner's 2 % rule, converged SIMPLE iterations on both meshes) and stored in analysis-validation/reference/airflow-enclosure-openfoam.json with the hash of its inputs. Like for like with the package's own domain (analysis-validation/reference-inputs.mjs flowRequest): the same 2 m/s free stream along +x, the same box (28 mm upstream and on the sides, 70 mm downstream) with the free stream held on the four sides, the same air (Sutherland viscosity at 25 C). The runner measures the air crossing each vent from the mesh and the face flux (runner/src/lib/foamread.mjs); a vent plane's normal points into the enclosure. The reference through flow is defined as the package's through_flow row is: the smaller of the total air in and the total air out over the vents. The spec gives no tolerance: 10 % of that flow is this repository's choice, written down before any reference existed (A5).",
    "referenceFile": "analysis-validation/reference/airflow-enclosure-openfoam.json",
+   "runnerFlow": {
+    "planes": [
+     {
+      "id": "vent_minus_x",
+      "role": "vent",
+      "point_mm": [
+       -39,
+       0,
+       15
+      ],
+      "normal": [
+       1,
+       0,
+       0
+      ],
+      "bounds_mm": [
+       -41,
+       -37,
+       -15.5,
+       15.5,
+       6.5,
+       23.5
+      ]
+     },
+     {
+      "id": "vent_plus_x",
+      "role": "vent",
+      "point_mm": [
+       39,
+       0,
+       15
+      ],
+      "normal": [
+       -1,
+       0,
+       0
+      ],
+      "bounds_mm": [
+       37,
+       41,
+       -15.5,
+       15.5,
+       6.5,
+       23.5
+      ]
+     },
+     {
+      "id": "interior_mid",
+      "role": "info",
+      "point_mm": [
+       0,
+       0,
+       15
+      ],
+      "normal": [
+       1,
+       0,
+       0
+      ],
+      "bounds_mm": [
+       -1,
+       1,
+       -23,
+       23,
+       2,
+       28
+      ]
+     }
+    ]
+   },
+   "expectedDivergence": "CX-10 (docs/status/CX-10.md): the package's through flow at this case's settings (normal, CPU, 3.4 mm voxels) is about 0.32 L/s against OpenFOAM's 0.96 L/s, about 67 % low against a 10 % tolerance. The lattice viscosity is held at its stability floor (tau 0.51), about 37 times the real viscosity of air at this voxel, so the 16 mm vents run at a Reynolds number near 60 instead of 2 000 and lose far more pressure; the vents are under five voxels across; and the package's own answer moves by a factor of two between normal and fine (0.65 L/s at 2.5 mm). The tolerance is unchanged and this case does not count as a pass, so forced-flow Airflow stays an estimate.",
    "setup": {
     "features": [
      {

@@ -19,10 +19,10 @@ test('auth: health is open but minimal; everything else needs the exact bearer t
   r = await api(base, T, 'POST', '/v1/jobs', barJob(), { headers: { Authorization: 'Bearer nope' } }); assert.equal(r.status, 401);
 });
 
-test('health with the token lists every adapter, why one is unavailable, the limits; OpenFOAM is reported as not found (no OpenFOAM here)', async () => {
+test('health with the token lists every adapter, why one is unavailable, the limits; a missing OpenFOAM or Elmer is reported as not found', async () => {
   const r = await api(base, T, 'GET', '/v1/health'); assert.equal(r.json.authenticated, true);
   assert.equal(r.json.adapters.fake.ok, true); assert.equal(r.json.adapters.fake.real, false);
-  assert.equal(r.json.adapters.openfoam.ok, false); assert.match(r.json.adapters.openfoam.reason, /not found: blockMesh/);
+  assert.equal(typeof r.json.adapters.openfoam.ok, 'boolean'); if (!r.json.adapters.openfoam.ok) assert.match(r.json.adapters.openfoam.reason, /not found: blockMesh|project folder/); else assert.ok(r.json.adapters.openfoam.project_dir, 'an available OpenFOAM names its project folder'); // CX-10: CI installs OpenFOAM
   assert.equal(typeof r.json.adapters.elmer.ok, 'boolean'); if (!r.json.adapters.elmer.ok) assert.match(r.json.adapters.elmer.reason, /not found/);
   assert.ok(r.json.limits.max_tets > 0); assert.equal(r.json.qualification, null);
 });
