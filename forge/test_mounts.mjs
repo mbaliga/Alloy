@@ -218,7 +218,8 @@ test('break (sweep of the nine boards): on a small clamshell whose screws and ve
   const slide = await run(applyOps(P, [{ op: 'apply_template', template: 'din-rail', set: { latch: 'slide' } }]).project);
   assert.equal(slide.sc.passed, true, failing(slide.sc).join('; '));
   assert.equal(slide.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
-  const big = await res.checkRows(applyOps(P, [{ op: 'apply_template', template: 'desk-stand' }]).project, { build: null });
+  // CC-9b: the default foot size is now auto (see below), so the 8 mm foot this sweep found is asked for explicitly here
+  const big = await res.checkRows(applyOps(P, [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 8 } }]).project, { build: null });
   assert.match(big.find((r) => r.id === `${DESK}:desk-stable`).detail, /no room for a 8 mm foot there; try a smaller diameter/);
   const small = await run(applyOps(P, [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 5 } }]).project);
   assert.equal(small.sc.passed, true, failing(small.sc).join('; '));
@@ -272,6 +273,63 @@ test('S09 + DIN rail clip on a clamshell builds one valid base solid; a snap lat
   assert.match(l.sc.checks.find((c) => c.label === 'two halves, one solid each').detail, /base: 2 solids/);
   assert.equal(l.sc.checks.find((c) => c.label === 'two halves, one solid each').pass, false);
   assert.match(rowsOf(l.sc, DIN)[2].detail, /2 separate solids/);
+});
+
+// ─────────────────────────── CC-9b: the desk feet pick their own size
+
+test('desk feet auto (the default): the largest foot from 8 mm down to 5 mm that has a clear place, said in the placement row and why', async () => {
+  const S = applyOps(designed('sleeve'), [{ op: 'apply_template', template: 'desk-stand' }]).project;
+  assert.equal(S.features.find((f) => f.template).diameter, '', 'the default is blank = auto');
+  const s = await run(S);
+  assert.equal(s.sc.passed, true, failing(s.sc).join('; '));
+  assert.match(rowsOf(s.sc, DESK)[2].detail, /^feet auto: 8 mm \(fits\); 4 feet, one solid with the Shell/);
+  // S02 as a clamshell (the CC-8 sweep's miss): an 8 mm foot sits over the vents or a case screw's room; auto takes the largest that fits
+  const P = applyOps(designed('clamshell', 1), [{ op: 'apply_template', template: 'desk-stand' }]).project, r = await run(P);
+  assert.deepEqual(r.prep.warnings, []);
+  assert.equal(r.shell.valid, true); assert.equal(r.shell.solids, 1);
+  assert.equal(r.sc.passed, true, failing(r.sc).join('; '));
+  assert.deepEqual(judged(1, 'clamshell', r.sc), []);
+  const m = rowsOf(r.sc, DESK)[2].detail.match(/^feet auto: (\d+(?:\.5)?) mm, an 8 mm foot would sit over (.+?) \((front|rear) (left|right) foot\); 4 feet, one solid/);
+  assert.ok(m, rowsOf(r.sc, DESK)[2].detail);
+  assert.ok(+m[1] >= 5 && +m[1] < 8, `the chosen size ${m[1]} mm is within 5 to 8 mm`);
+  assert.equal(r.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
+  // the chosen size is what is built: four feet of that diameter
+  assert.deepEqual([...new Set(r.prep.project.features.filter((f) => f.fromExt).map((f) => f.d))], [m[1]]);
+});
+
+test('desk feet auto on S09 (sleeve, clamshell, slide): no foot from 8 down to 5 mm has a clear place; the rows fail, say what auto tried and name the size that fits', async () => {
+  // S09 is a 30 x 18 board: the bottom vents leave 4.5 mm or less at each end and side, so no foot of 5 mm (the auto floor) or more
+  // has a clear place. Auto never goes below its floor by itself: the rows fail honestly and name the largest size that fits.
+  for (const arch of ['sleeve', 'clamshell', 'slide']) {
+    const r = await run(applyOps(designed(arch, 8), [{ op: 'apply_template', template: 'desk-stand' }]).project);
+    assert.equal(r.shell.valid, true, arch); assert.equal(r.shell.solids, 1, arch);
+    for (const k of [0, 2]) assert.equal(rowsOf(r.sc, DESK)[k].pass, false, arch);
+    assert.match(rowsOf(r.sc, DESK)[0].detail, /no clear place for the front feet \(feet auto tried 8 down to 5 mm: the bottom openings leave no room for a 5 mm foot there; a 4\.5 mm foot fits: set diameter 4\.5\)/, arch);
+    const small = await run(applyOps(designed(arch, 8), [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 4.5 } }]).project);
+    assert.equal(small.sc.passed, true, `${arch}: ${failing(small.sc).join('; ')}`);
+    assert.deepEqual(judged(8, arch, small.sc), [], arch);
+  }
+});
+
+test('desk feet: a diameter the person set (or a project saved before auto, which wrote 8) is kept as given and fails as before', async () => {
+  for (const [i, arch] of [[8, 'sleeve'], [8, 'clamshell'], [8, 'slide'], [1, 'clamshell']]) {
+    const P = applyOps(designed(arch, i), [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 8 } }]).project;
+    assert.equal(P.features.find((f) => f.template).diameter, '8');
+    const r = await run(P), id = `${boards[i].id} ${arch}`;
+    assert.equal(rowsOf(r.sc, DESK)[0].pass, false, id);
+    assert.ok(rowsOf(r.sc, DESK)[0].detail.startsWith('Desk feet: no clear place for the front feet (the bottom openings leave no room for a 8 mm foot there; try a smaller diameter)'), `${id}: ${rowsOf(r.sc, DESK)[0].detail}`);
+    for (const k of [0, 2]) assert.doesNotMatch(rowsOf(r.sc, DESK)[k].detail, /feet auto/, id);
+    assert.equal(r.prep.project.features.filter((f) => f.fromExt).length, 0, `${id}: no feet built`);
+  }
+  // where an 8 mm foot fits, a saved 8 builds exactly what auto builds
+  const saved = await run(applyOps(designed('sleeve'), [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 8 } }]).project);
+  const auto = await run(applyOps(designed('sleeve'), [{ op: 'apply_template', template: 'desk-stand' }]).project);
+  assert.equal(saved.shell.volume, auto.shell.volume);
+  assert.equal(rowsOf(saved.sc, DESK)[2].detail, '4 feet, one solid with the Shell, none in front of an opening');
+  // a parameter is a value the person set, too
+  const Q = applyOps(designed('clamshell', 1), [{ op: 'apply_template', template: 'desk-stand' }]).project;
+  Q.params = [...(Q.params || []), { name: 'footD', expr: '8' }]; Q.features.find((f) => f.template).diameter = 'footD';
+  assert.match((await res.checkRows(Q, { build: null })).find((x) => x.id === `${DESK}:desk-stable`).detail, /no room for a 8 mm foot there; try a smaller diameter/);
 });
 
 // ─────────────────────────── the ops: typed, validated, lock-checked
