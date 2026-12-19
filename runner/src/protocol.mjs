@@ -76,7 +76,14 @@ export function validateJob(req, config) {
     const nu = f.nu_m2s === undefined ? 1.55e-5 : f.nu_m2s; if (!isNum(nu, 1e-7, 1e-3)) bad('flow.nu_m2s must be 1e-7 to 1e-3'); const margin = f.margin_mm === undefined ? 0 : f.margin_mm; if (!isNum(margin, 0, 5000)) bad('flow.margin_mm must be 0 (automatic) to 5000');
     const planes = (f.planes || []).map((p, i) => { const w = `flow.planes[${i}]`; if (!p || typeof p.id !== 'string' || !ID.test(p.id)) bad(`${w}.id must be 1 to 40 characters of A-Z a-z 0-9 _ . -`); const v3 = (a) => Array.isArray(a) && a.length === 3 && a.every((x) => isNum(x)); if (!v3(p.point_mm) || !v3(p.normal) || !(Math.hypot(...p.normal) > 0)) bad(`${w} needs point_mm [x,y,z] and a non-zero normal [x,y,z]`); if (!(Array.isArray(p.bounds_mm) && p.bounds_mm.length === 6 && p.bounds_mm.every((x) => isNum(x)))) bad(`${w}.bounds_mm must be [x0,x1,y0,y1,z0,z1] in mm`); return { id: p.id, point_mm: p.point_mm, normal: p.normal, bounds_mm: p.bounds_mm }; });
     if (planes.length > 32) bad('more than 32 flow planes'); if (new Set(planes.map((p) => p.id)).size !== planes.length) bad('flow.planes ids must be unique');
-    flow = { speed_ms: f.speed_ms, dir: f.dir, nu_m2s: nu, margin_mm: margin, planes };
+    // CX-10, all optional (left out, a job is as before): downstream_mm, the air behind the bodies (default twice the margin); sides,
+    // "slip" (default) or "velocity" (the free stream held on the four sides, as Forge's Airflow does); turbulence, "kOmegaSST"
+    // (default) or "laminar"; iterations, the most SIMPLE iterations (default 2000)
+    const down = f.downstream_mm === undefined ? 0 : f.downstream_mm; if (!isNum(down, 0, 10000)) bad('flow.downstream_mm must be 0 (twice the margin) to 10000');
+    const sides = f.sides === undefined ? 'slip' : f.sides; if (!['slip', 'velocity'].includes(sides)) bad('flow.sides must be slip or velocity');
+    const turbulence = f.turbulence === undefined ? 'kOmegaSST' : f.turbulence; if (!['kOmegaSST', 'laminar'].includes(turbulence)) bad('flow.turbulence must be kOmegaSST or laminar');
+    const iterations = f.iterations === undefined ? 2000 : f.iterations; if (!(Number.isInteger(iterations) && iterations >= 10 && iterations <= 20000)) bad('flow.iterations must be a whole number from 10 to 20000');
+    flow = { speed_ms: f.speed_ms, dir: f.dir, nu_m2s: nu, margin_mm: margin, downstream_mm: down, sides, turbulence, iterations, planes };
   }
   const c = req.conditions || {}, cond = { mounts: [], loads: [], heat: [] };
   if (typeof c !== 'object' || Array.isArray(c)) bad('conditions must be an object');

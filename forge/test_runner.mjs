@@ -270,7 +270,7 @@ test('AI tools: set-runner validates and stores settings; runner-status reads he
     assert.deepEqual(s.resolver.agentTools(s.box.P).map((t) => t.id).sort(), ['runner-status', 'set-runner']);
     await assert.rejects(s.resolver.callAgentTool(s.box.P, EXT, 'set-runner', { mesh_study: 'maybe' }), /mesh_study/);
     const out = await s.resolver.callAgentTool(s.box.P, EXT, 'set-runner', { mesh_study: 'on', mesh_size_mm: 3 }); assert.equal(out.effective.mesh_study, 'on'); assert.equal(s.box.P.ext[EXT].settings.mesh_size_mm, 3); assert.equal(s.box.P.ext[EXT].settings.adapter, 'fake', 'only the keys given change'); assert.match(out.note, /needs the user to confirm/);
-    const st = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st.reachable, true); assert.equal(st.authenticated, true); assert.equal(st.adapters.fake.real, false); assert.equal(st.adapters.openfoam.ok, false);
+    const st = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st.reachable, true); assert.equal(st.authenticated, true); assert.equal(st.adapters.fake.real, false); assert.equal(typeof st.adapters.openfoam.ok, 'boolean'); // CX-10: OpenFOAM may be installed where this runs
     assert.equal(s.post().length, 0); assert.equal(s.box.consents.length, 0);
     s.box.token = 'nope-nope-nope-nope-nope'; const st2 = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st2.authenticated, false);
     s.box.url = 'http://127.0.0.1:9'; const st3 = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st3.reachable, false); assert.match(st3.message, /Cannot reach/);
@@ -281,7 +281,7 @@ test('runner client (host side): connection test, list, cancel and delete go to 
   const s = await rig(bar({ ext: { keep: 'on' } })); const calls = [];
   try {
     const client = createRunnerClient({ getRunner: () => ({ url: s.box.url, token: s.box.token }), fetchFn: (u, i) => { calls.push([i.method, new URL(u).pathname, i.body]); return fetch(u, i); } });
-    const t = await client.test(); assert.equal(t.authenticated, true); assert.equal(t.name, 'alloy-runner'); assert.equal(t.adapters.fake.ok, true); assert.equal(t.adapters.openfoam.ok, false);
+    const t = await client.test(); assert.equal(t.authenticated, true); assert.equal(t.name, 'alloy-runner'); assert.equal(t.adapters.fake.ok, true); assert.equal(typeof t.adapters.openfoam.ok, 'boolean'); // CX-10: OpenFOAM may be installed where this runs
     await s.runner.run(s.box.P, s.box.build, EXT, 'runner-structural'); await new Promise((x) => setTimeout(x, 80));
     const jobs = await client.list(); assert.equal(jobs.length, 1); assert.equal(jobs[0].state, 'done'); assert.equal(jobs[0].keep, true);
     await client.remove(jobs[0].id); assert.deepEqual(await client.list(), []);

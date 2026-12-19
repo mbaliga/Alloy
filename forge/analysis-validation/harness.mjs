@@ -166,7 +166,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
           P.extensions = [{ id: ext, name: registry.get(ext).manifest.name, version: registry.get(ext).manifest.version, enabled: true }];
           const built = build(P, wasm); current = { P, build: built };
           // a reference that names its inputs (RN-2) must have been made for exactly this case's inputs: otherwise it is stale
-          if (refInputs) { let got; try { got = inputsHash(referenceRequest(refInputs.kind, P, built).req); } catch (e) { got = `(could not be computed: ${e.message})`; } if (got !== refInputs.hash) { built.dispose(); throw new Error(`stale reference: ${c.referenceFile} answers inputs ${refInputs.hash.slice(0, 16)}, this case now builds inputs ${String(got).slice(0, 16)}; make the reference again (tools/make-reference.mjs)`); } }
+          if (refInputs) { let got; try { got = inputsHash(referenceRequest(refInputs.kind, P, built, {}, c).req); } catch (e) { got = `(could not be computed: ${e.message})`; } if (got !== refInputs.hash) { built.dispose(); throw new Error(`stale reference: ${c.referenceFile} answers inputs ${refInputs.hash.slice(0, 16)}, this case now builds inputs ${String(got).slice(0, 16)}; make the reference again (tools/make-reference.mjs)`); } }
           let res;
           try { res = await runner.run(P, built, ext, analysisId, { force: true, timeoutMs: 300000 }); } finally { built.dispose(); }
           stats.validity.add(res.validity);
