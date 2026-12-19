@@ -102,13 +102,13 @@ export const elmer = {
     const cfg = ctx.config;
     return withStudy(job, ctx, async (h, sub) => {
       const dir = path.join(ctx.dir, `solve-${sub.tag}`); fs.mkdirSync(dir, { recursive: true });
-      ctx.stage('meshing'); const C = await buildCase(job, h, { ...ctx, dir, progress: (f) => sub.progress(0.4 * f) });
+      ctx.stage('meshing'); const C = await buildCase(job, h, { ...ctx, dir, refine: sub.refine || 1, progress: (f) => sub.progress(0.4 * f) });
       ctx.stage('writing the Elmer case');
       const mesh = writeElmerMesh(path.join(dir, 'mesh'), C.nodes, C.bodies.map((b) => ({ tets: b.tets, boundary: C.groups[b.index] })));
       const m = (b) => b.material;
       const sif = job.kind === 'structural'
         ? structuralSif({ bodies: C.bodies.map((b) => ({ name: b.name, E_Pa: m(b).E_Pa, nu: m(b).nu, rho: m(b).rho || 0, accel: b.accel })), bcs: C.bcs })
-        : thermalSif({ bodies: C.bodies.map((b) => ({ name: b.name, k: m(b).k, k_xyz: m(b).k_xyz || null, k_table: m(b).k_table || null, rho: m(b).rho || 1, cp: m(b).cp || 1, source_W_per_kg: b.source_W_per_kg })), bcs: C.bcs.map((x) => ({ id: x.id, name: x.name, h: x.h, T_ext: x.T_ext })), T0: (job.conditions && job.conditions.ambient_K) || null });
+        : thermalSif({ bodies: C.bodies.map((b) => ({ name: b.name, k: m(b).k, k_xyz: m(b).k_xyz || null, k_table: m(b).k_table || null, rho: m(b).rho || 1, cp: m(b).cp || 1, source_W_per_kg: b.source_W_per_kg })), bcs: C.bcs.map((x) => ({ id: x.id, name: x.name, h: x.h, T_ext: x.T_ext })), T0: (job.conditions && job.conditions.ambient_K) || null, order: job.options.element_order === 2 ? 2 : 1 });
       fs.writeFileSync(path.join(dir, 'case.sif'), sif); fs.writeFileSync(path.join(dir, 'ELMERSOLVER_STARTINFO'), 'case.sif\n');
       sub.progress(0.45); ctx.log(`ElmerSolver: ${mesh.elements} elements, ${mesh.nodes} nodes`);
       ctx.stage('solving');
@@ -123,7 +123,7 @@ export const elmer = {
       const vtu = alignToMesh(parseVtu(fs.readFileSync(vtus[0])), C.nodes, Int32Array.from(C.bodies.flatMap((b) => Array.from(b.tets))));
       ctx.stage('post-processing');
       const post = job.kind === 'structural' ? (({ u, vm }) => postStructural(C, u, vm))(readStructural(vtu, C.nodeCount)) : postThermal(C, readThermal(vtu, C.nodeCount));
-      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), ...(C.assembly ? { assembly: { regions: C.bodies.map((b) => ({ name: b.name, kind: b.kind, tets: b.tets.length / 4, volume_mm3: +b.volume.toFixed(3), power_W: b.power_W || 0 })), cells: C.cells } } : {}), sif_bytes: sif.length, elmer_fields: Object.keys(vtu.pointData), elmer_point_order: vtu.order } };
+      return { summary: post.summary, vtu: resultVtu(C, post.fields), warnings: [...C.warnings, ...post.warnings], h, info: { nodes: C.nodeCount, elements: C.tets, bodies: C.bodies.map((b) => b.name), ...(C.assembly ? { assembly: { regions: C.bodies.map((b) => ({ name: b.name, kind: b.kind, tets: b.tets.length / 4, volume_mm3: +b.volume.toFixed(3), power_W: b.power_W || 0 })), cells: C.cells } } : {}), ...(job.options.element_order === 2 ? { element_order: 2 } : {}), ...(C.local && C.local.length ? { part_sizes_mm: Object.fromEntries(C.local.map((f) => [f.name, f.size])) } : {}), sif_bytes: sif.length, elmer_fields: Object.keys(vtu.pointData), elmer_point_order: vtu.order } };
     });
   },
 };

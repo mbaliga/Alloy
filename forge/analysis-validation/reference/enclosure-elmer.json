@@ -8,65 +8,70 @@
     "request_kind": "thermal",
     "elmer_pin": "9.0-0ppa0-202612171102~e2cb29aa0~ubuntu24.04.1",
     "elmer_deb_sha256": "7e80e5204e642418c2cb19e7210b35f1e7cbb647cd2f0cc6b8b78632b533d499",
-    "commit": "7075e78319cce5b8d50a2909ad9c6267f6b6822c",
+    "commit": "3b7e8e7d7cdcebd05997fdfc4e648071bb362760",
     "inputs_hash": "e25ebeb2b1a854ea000866038955e23f10708b5f47a8150a564a5791b9938e10",
-    "produced_by": "GitHub Actions run 50195146552 (Runner with real Elmer)",
-    "mesh_size_mm": 0.75,
-    "mesh_elements": 669681,
+    "produced_by": "GitHub Actions run 50307535425 (Runner with real Elmer)",
+    "mesh_size_mm": 1.5,
+    "mesh_elements": 407026,
+    "element_order": 2,
+    "part_sizes_mm": {
+      "board": 0.4,
+      "mcu": 0.5
+    },
     "info": {
-      "part_peak.mcu": 98.84143,
-      "part_peak.board": 96.84931,
-      "enclosed_air_max_temp": 98.84143,
-      "min_temp": 26.927750000000003,
+      "part_peak.mcu": 104.64566000000002,
+      "part_peak.board": 102.67177000000004,
+      "enclosed_air_max_temp": 104.64566000000002,
+      "min_temp": 26.929470000000038,
       "heat_in": 1,
-      "heat_out": 1.0000000001513139,
-      "energy_balance_error": 1.5131385033839706e-10
+      "heat_out": 0.99946893326153,
+      "energy_balance_error": 0.0005310667384700318
     },
     "regions": [
       {
         "name": "Case",
         "kind": "body",
-        "tets": 202707,
+        "tets": 28851,
         "volume_mm3": 17664,
         "power_W": 0
       },
       {
         "name": "board",
         "kind": "part",
-        "tets": 33544,
+        "tets": 189788,
         "volume_mm3": 2560,
         "power_W": 0
       },
       {
         "name": "mcu",
         "kind": "part",
-        "tets": 1648,
+        "tets": 6185,
         "volume_mm3": 128,
         "power_W": 1
       },
       {
         "name": "enclosed air",
         "kind": "air",
-        "tets": 431782,
+        "tets": 182202,
         "volume_mm3": 39648,
         "power_W": 0
       }
     ],
-    "mesh": "tetrahedral, 669681 elements, element size 0.75 mm",
+    "mesh": "tetrahedral, 407026 elements, element size 1.5 mm, second-order (p:2) elements, inside the PCB parts board 0.4 mm, mcu 0.5 mm",
     "where_mm": {
       "max_temp": [
-        -0.1383213803149324,
-        0.2918909774879328,
+        -0.1028857677786394,
+        0.2500001446357594,
         9.6
       ]
     },
     "study": {
       "sizes_mm": [
-        0.75,
-        0.5
+        1.5,
+        1
       ],
       "changes": {
-        "max_temp": 0.006420277739914235
+        "max_temp": 0.0023132229536778565
       },
       "tolerance": {
         "default": 0.02
@@ -76,6 +81,6 @@
     "note": "Produced by tools/make-reference.mjs from a runner whose Elmer install the operator vouches for; re-run it after changing the runner, Elmer or the mesh settings."
   },
   "values": {
-    "max_temp_C": 98.84143
+    "max_temp_C": 104.64566000000002
   }
 }

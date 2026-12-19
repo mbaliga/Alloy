@@ -97,6 +97,12 @@ solve ends. Failed and cancelled jobs are deleted by Forge right away.
 **A job** (`POST /v1/jobs`): `{ protocol: 1, kind: "structural" | "thermal", adapter: "auto" | "elmer" | "fake", label, bodies: [{ name, format: "stl", data_b64, material: { E_Pa, nu, rho, yield_Pa, tensile_Pa, k, cp } }], conditions: { ambient_K, h_conv_W_m2K, gravity, self_weight, mounts: [{ id, kind: fixed|slider|contact, body, face: "+x".."-z", box?: [x0,x1,y0,y1,z0,z1], conductance_W_m2K? }], loads: [{ id, kind: force|pressure|acceleration, ... }], heat: [{ id, body, power_W }] }, options: { mesh_size_mm (0 = automatic), mesh_study, keep } }`.
 **Thermal extras (CX-9).** A thermal body's `material` may give `k_xyz: [kx, ky, kz]` (anisotropic, axes of the model) or `k_table: [[T_K, k], ...]` (k as a function of temperature, 2 to 200 rows, temperatures increasing; Elmer interpolates and the solve becomes nonlinear) instead of `k`. A thermal job may also carry
 `pcb: [{ name, role: "board" | "component", box: [x0,x1,y0,y1,z0,z1], material: { k | k_xyz | k_table, rho, cp } }]` (at most 200 box parts; names unique and not a body's), heat on a part as `heat: [{ id, pcb: "<part>", power_W }]` (each heat entry names exactly one of `body` or `pcb`), and `conditions.enclosed_air: { material: { k | k_table, rho?, cp? } }`, the air the bodies enclose as a still-air conductor (no convection, no radiation inside).
+**Refinement options (A2-ref, thermal jobs only, both opt-in).** `options.element_order: 2` has Elmer solve with second-order (p:2)
+elements on the same tetrahedra (the result is still one temperature per mesh node: the vertex values of the quadratic solution).
+`options.part_layers: N` (1 to 16) meshes every PCB part with at least N elements across its thinnest side (a gmsh size field inside
+its box, growing back to the global size over one global size around it). With a mesh study, the second mesh refines the part sizes by
+the same 1.5 as the global size. Left out (or 1 and 0), a job is meshed and solved exactly as before. Why they exist: linear tetrahedra at
+one size converge very slowly through a thin board that conducts 70 times better along its plane than across it (`docs/status/A2-ref.md`).
 The STL must be closed and wound outward (it is checked). Faces are the same vocabulary as Forge's Analyze pane: a direction of a body's bounding box, optionally inside a box.
 `step` is accepted by the schema but **refused in this version** (send STL).
 

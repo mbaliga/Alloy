@@ -51,7 +51,13 @@ on:
         default: '0.8 0.6 0.4'
       enclosure_mesh_mm:
         description: 'Mesh sizes (mm) to try for the enclosure reference (case, board, part and enclosed air meshed together), coarsest first'
-        default: '2 1 0.75'
+        default: '2 1.5'
+      enclosure_part_layers:
+        description: 'Elements across every PCB part (board, components) for the enclosure reference; the study refines them too (A2-ref)'
+        default: '4'
+      enclosure_element_order:
+        description: 'Element order for the enclosure reference: 2 = second-order (p:2) elements, 1 = linear tetrahedra (A2-ref)'
+        default: '2'
 
 permissions:
   contents: read
@@ -258,17 +264,23 @@ jobs:
       # while the answer is still moving (CX-9: 2 mm and 1.33 mm gave 93.3 °C and agreed within 1.2 %; a finite-volume check at 1, 0.5
       # and 0.33 mm gave 116.4, 109.4 and 108.1 °C). The reference is made from the FINEST size whose study converged, and every size's
       # file is printed so the trend is on the record.
+      # A2-ref: linear tetrahedra at one global size converge too slowly through the thin, anisotropic board (CX-9 and A2-fix: 98.8 °C at
+      # 0.75 mm, 99.5 °C at 0.5 mm, against about 105 °C from two structured solves), and finer global sizes do not fit the tetrahedron
+      # cap. So the reference is solved with second-order (p:2) elements and at least 4 elements across the board and the part; the study's
+      # second mesh refines the global size AND the part sizes by 1.5 (docs/status/A2-ref.md). The 2 % study rule is unchanged.
       - name: Make the enclosure reference with real Elmer (every mesh size; the finest whose study converges is used)
         working-directory: forge
         env:
           MESH_MM: ${{ inputs.enclosure_mesh_mm }}
+          PART_LAYERS: ${{ inputs.enclosure_part_layers }}
+          ELEMENT_ORDER: ${{ inputs.enclosure_element_order }}
         run: |
           set -u
           mkdir -p "$RUNNER_TEMP/reference" "$RUNNER_TEMP/sizes"
           best=""
-          for h in ${MESH_MM:-2 1 0.75}; do
-            echo "--- mesh size $h mm"
-            if node tools/make-reference.mjs --case thermal-3d/enclosure-vs-elmer-fine --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --elmer-pin "$ELMER_PIN" --elmer-sha256 "$ELMER_DEB_SHA256" --out "$RUNNER_TEMP/sizes/enclosure-elmer-$h.json"; then best="$h"; fi
+          for h in ${MESH_MM:-2 1.5}; do
+            echo "--- mesh size $h mm, ${PART_LAYERS:-4} elements across each PCB part, element order ${ELEMENT_ORDER:-2}"
+            if node tools/make-reference.mjs --case thermal-3d/enclosure-vs-elmer-fine --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --part-layers "${PART_LAYERS:-4}" --element-order "${ELEMENT_ORDER:-2}" --elmer-pin "$ELMER_PIN" --elmer-sha256 "$ELMER_DEB_SHA256" --out "$RUNNER_TEMP/sizes/enclosure-elmer-$h.json"; then best="$h"; fi
           done
           if [ -z "$best" ]; then echo "No mesh size gave a converged study, so no reference was made (make-reference's rule)."; exit 1; fi
           echo "finest converged size: $best mm"
@@ -280,7 +292,7 @@ jobs:
       - name: Print the enclosure reference (the file as made, for the record)
         if: always()
         run: |
-          for f in "$RUNNER_TEMP"/sizes/*.json; do echo "=== $f"; node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({values:r.values,mesh:r.source.mesh,study:r.source.study,info:r.source.info,inputs_hash:r.source.inputs_hash}))' "$f"; done || true
+          for f in "$RUNNER_TEMP"/sizes/*.json; do echo "=== $f"; node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({values:r.values,mesh:r.source.mesh,study:r.source.study,info:r.source.info,regions:r.source.regions,inputs_hash:r.source.inputs_hash}))' "$f"; done || true
           echo "=== the reference used"; cat "$RUNNER_TEMP/reference/enclosure-elmer.json" || true
       - name: Runner log
         if: always()

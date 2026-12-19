@@ -34,14 +34,29 @@ export async function buildCase(job, h, ctx) {
   const warnings = [], kind = job.kind, cond = job.conditions || {};
   const assembly = kind === 'thermal' && ((job.pcb || []).length > 0 || !!cond.enclosed_air);
   const r = assembly ? await assemblyBodies(job, h, ctx, warnings) : await separateBodies(job, h, ctx, warnings);
-  return { ...attachConditions(job, h, { ...r, warnings, assembly }), cells: r.assemblyInfo || null };
+  return { ...attachConditions(job, h, { ...r, warnings, assembly }), cells: r.assemblyInfo || null, local: r.local || [] };
+}
+
+/**
+ * Local sizes for thin PCB parts (A2-ref, `options.part_layers`): a part whose thinnest side t would get fewer than `layers` elements
+ * across it at the global size h is meshed at t / layers inside its box. `refine` (1, or the study factor for the study's second solve)
+ * divides these sizes as it divides h, so the study refines the parts as well as the rest. Returns [] when layers is 0 or absent.
+ */
+export function thinPartSizes(parts, h, layers, refine = 1) {
+  if (!(layers > 0)) return [];
+  const out = [];
+  for (const p of parts) {
+    const t = Math.min(...[0, 1, 2].map((k) => Math.abs(p.box[2 * k + 1] - p.box[2 * k]))), size = +(t / layers / refine).toPrecision(3);
+    if (size < h) out.push({ name: p.name, box: p.box, size });
+  }
+  return out;
 }
 
 /** Thermal with PCB parts or enclosed air: one conforming mesh of bodies, parts and air (lib/assembly.mjs); regions become "bodies". */
 async function assemblyBodies(job, h, ctx, warnings) {
-  const cond = job.conditions || {}, parts = job.pcb || [];
-  ctx.log(`meshing ${job.bodies.length} body(ies), ${parts.length} PCB part(s)${cond.enclosed_air ? ' and the enclosed air' : ''} together with gmsh at ${h} mm`);
-  const A = await meshAssembly({ bodies: job.bodies, parts, keepAir: !!cond.enclosed_air, h, dir: path.join(ctx.dir, 'mesh-assembly'), bin: ctx.config.gmshBin, signal: ctx.signal, onLine: (l) => { if (/Error/.test(l)) ctx.log('gmsh: ' + l.slice(0, 200)); } });
+  const cond = job.conditions || {}, parts = job.pcb || [], local = thinPartSizes(parts, h, job.options && job.options.part_layers, ctx.refine || 1);
+  ctx.log(`meshing ${job.bodies.length} body(ies), ${parts.length} PCB part(s)${cond.enclosed_air ? ' and the enclosed air' : ''} together with gmsh at ${h} mm${local.length ? `, ${local.length} part(s) finer (${local.map((f) => `${f.name} ${f.size} mm`).join(', ')})` : ''}`);
+  const A = await meshAssembly({ bodies: job.bodies, parts, keepAir: !!cond.enclosed_air, h, local, dir: path.join(ctx.dir, 'mesh-assembly'), bin: ctx.config.gmshBin, signal: ctx.signal, onLine: (l) => { if (/Error/.test(l)) ctx.log('gmsh: ' + l.slice(0, 200)); } });
   warnings.push(...A.warnings);
   const tetCount = A.regions.reduce((a, r) => a + r.tets.length / 4, 0);
   if (tetCount > ctx.config.maxTets) throw Object.assign(new Error(`the mesh would have more than ${ctx.config.maxTets.toLocaleString('en')} tetrahedra; give a larger mesh_size_mm`), { code: 'TOO_LARGE' });
@@ -61,7 +76,7 @@ async function assemblyBodies(job, h, ctx, warnings) {
   });
   warnings.push(`Bodies, ${parts.length} PCB part(s)${cond.enclosed_air ? ' and the enclosed air' : ''} are meshed together and bonded where they touch (shared nodes): heat crosses every interface with no contact resistance.`);
   if (cond.enclosed_air) warnings.push('The enclosed air conducts only (still air: no convection or radiation inside the case), so internal temperatures read higher than where the air moves.');
-  return { bodies, nodes: A.nodes, nOff: A.nodes.length / 3, tetCount, assemblyInfo: A.cells };
+  return { bodies, nodes: A.nodes, nOff: A.nodes.length / 3, tetCount, assemblyInfo: A.cells, local: local.map((f) => ({ name: f.name, size: f.size })) };
 }
 
 /** The per-body path: every body is meshed on its own and nothing is bonded. */

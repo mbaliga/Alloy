@@ -2,6 +2,7 @@
 // section 3.5 describes ("reference results from Elmer are stored as data files, produced once by the runner"):
 //
 //   node tools/make-reference.mjs --case structural/bracket-vs-elmer --runner http://127.0.0.1:8787 --token <token> [--mesh-mm 1.5] [--out file]
+//     [--element-order 2] [--part-layers 4]   (thermal; A2-ref: second-order elements, and at least N elements across every PCB part)
 //
 // It builds the case's design with the Forge kernel, sends it to the runner (this command IS the explicit user action: you named the
 // runner), and writes the file ONLY IF the solve was done by a real solver (adapter "elmer", never the simulated one), a two-mesh study
@@ -38,13 +39,16 @@ export function referenceFromResult(res, spec, { runnerVersion = '?', caseId, pr
   for (const [key, [metric, mul]] of Object.entries(spec.map)) { const v = get(metric); if (!Number.isFinite(v)) throw new Error(`refused: the result has no metric ${metric}`); values[key] = v * mul; }
   if (provenance && !/^[0-9a-f]{64}$/.test(provenance.inputs_hash || '')) throw new Error('refused: no inputs hash; a reference must say which inputs it answers');
   const info = Object.fromEntries((spec.info || []).map((m) => [m, get(m)]).filter(([, v]) => Number.isFinite(v)));
-  return { source: { tool: 'Elmer FEM', runner: `Alloy Runner ${runnerVersion}`, solver: res.info && res.info.solver || 'elmer', case: caseId, produced, ...(provenance || {}), mesh_size_mm: get('mesh_size'), mesh_elements: get('mesh_elements'), ...(Object.keys(info).length ? { info } : {}), ...(res.info && res.info.assembly ? { regions: res.info.assembly.regions } : {}), mesh: `tetrahedral, ${get('mesh_elements')} elements, element size ${get('mesh_size')} mm`, where_mm: Object.fromEntries(res.summary.filter((m) => Array.isArray(m.where) && Object.values(spec.map).some(([k]) => k === m.metric)).map((m) => [m.metric, m.where])), study: { sizes_mm: res.study.sizes_mm, changes: Object.fromEntries(res.study.metrics.map((m) => [m.metric, m.change])), tolerance: res.study.tolerance }, qualification: res.qualification || null, note: 'Produced by tools/make-reference.mjs from a runner whose Elmer install the operator vouches for; re-run it after changing the runner, Elmer or the mesh settings.' }, values };
+  // A2-ref: how the mesh was refined beyond one global size, when it was (absent for a plain linear-tetrahedra solve, so such files are unchanged)
+  const order = res.info && res.info.element_order === 2 ? 2 : 1, parts = res.info && res.info.part_sizes_mm && Object.keys(res.info.part_sizes_mm).length ? res.info.part_sizes_mm : null;
+  const meshText = `tetrahedral, ${get('mesh_elements')} elements, element size ${get('mesh_size')} mm${order === 2 ? ', second-order (p:2) elements' : ''}${parts ? `, inside the PCB parts ${Object.entries(parts).map(([n, s]) => `${n} ${s} mm`).join(', ')}` : ''}`;
+  return { source: { tool: 'Elmer FEM', runner: `Alloy Runner ${runnerVersion}`, solver: res.info && res.info.solver || 'elmer', case: caseId, produced, ...(provenance || {}), mesh_size_mm: get('mesh_size'), mesh_elements: get('mesh_elements'), ...(order === 2 ? { element_order: 2 } : {}), ...(parts ? { part_sizes_mm: parts } : {}), ...(Object.keys(info).length ? { info } : {}), ...(res.info && res.info.assembly ? { regions: res.info.assembly.regions } : {}), mesh: meshText, where_mm: Object.fromEntries(res.summary.filter((m) => Array.isArray(m.where) && Object.values(spec.map).some(([k]) => k === m.metric)).map((m) => [m.metric, m.where])), study: { sizes_mm: res.study.sizes_mm, changes: Object.fromEntries(res.study.metrics.map((m) => [m.metric, m.change])), tolerance: res.study.tolerance }, qualification: res.qualification || null, note: 'Produced by tools/make-reference.mjs from a runner whose Elmer install the operator vouches for; re-run it after changing the runner, Elmer or the mesh settings.' }, values };
 }
 
 async function main() {
   const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
   const caseRef = arg('--case'), url = (arg('--runner') || '').replace(/\/+$/, ''), token = arg('--token', process.env.ALLOY_RUNNER_TOKEN || '');
-  if (!caseRef || !url || !SUPPORTED[caseRef]) { console.error(`usage: node tools/make-reference.mjs --case <${Object.keys(SUPPORTED).join('|')}> --runner <url> --token <token> [--mesh-mm n] [--out file]`); process.exit(2); }
+  if (!caseRef || !url || !SUPPORTED[caseRef]) { console.error(`usage: node tools/make-reference.mjs --case <${Object.keys(SUPPORTED).join('|')}> --runner <url> --token <token> [--mesh-mm n] [--element-order 1|2] [--part-layers n] [--out file]`); process.exit(2); }
   const [file, id] = caseRef.split('/'), cf = loadCaseFiles(file).find((f) => f.name === `${file}.json`), c = cf && cf.data.cases.find((x) => x.id === id);
   if (!c) { console.error('no such case'); process.exit(2); }
   const out = path.resolve(ROOT, arg('--out', c.referenceFile));
@@ -60,6 +64,12 @@ async function main() {
   const health = await j('GET', '/v1/health'); if (!health.adapters || !health.adapters.elmer || !health.adapters.elmer.ok) { console.error(`refused: this runner has no working Elmer (${health.adapters && health.adapters.elmer ? health.adapters.elmer.reason : 'not authenticated'}); nothing was sent`); process.exit(1); }
   const wasm = await Module(); wasm.setup(); const P = projectFor(c), B = build(P, wasm);
   const { req, warnings } = referenceRequest(SUPPORTED[caseRef].kind, P, B, { adapter: 'elmer', mesh_study: 'on', mesh_size_mm: +arg('--mesh-mm', 0) }); B.dispose();
+  // mesh options only (A2-ref): they change how finely the same inputs are solved, not the inputs, so they stay out of the inputs hash
+  // (reference-inputs.mjs leaves out every option) and are recorded beside it, in the mesh description and the study
+  const order = +arg('--element-order', 1), layers = +arg('--part-layers', 0);
+  if (![1, 2].includes(order) || !(Number.isInteger(layers) && layers >= 0 && layers <= 16)) { console.error('--element-order must be 1 or 2 and --part-layers a whole number from 0 to 16'); process.exit(2); }
+  if (order === 2) req.options.element_order = 2;
+  if (layers > 0) req.options.part_layers = layers;
   for (const w of warnings) console.log('note:', w);
   const commit = process.env.GITHUB_SHA || (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch (_) { return null; } })();
   const provenance = { request_kind: SUPPORTED[caseRef].kind, elmer_pin: arg('--elmer-pin', process.env.ELMER_PIN || null), elmer_deb_sha256: arg('--elmer-sha256', process.env.ELMER_DEB_SHA256 || null), commit, inputs_hash: inputsHash(req), produced_by: process.env.GITHUB_RUN_ID ? `GitHub Actions run ${process.env.GITHUB_RUN_ID} (${process.env.GITHUB_WORKFLOW || 'workflow'})` : 'tools/make-reference.mjs, by hand' };

@@ -113,15 +113,18 @@ export function conductivityLines(b) {
  * relative change of the temperature is below 1e-8, at most 50 times. `T0` (K, the ambient) is the initial temperature of every body: Elmer
  * starts from 0 K otherwise, where a k(T) table extrapolated linearly can give a negative conductivity on the first iteration (CX-9: the
  * conjugate gradients then fail with "Too many iterations"). Body forces are numbered 1, 2, ... in the order of the bodies that have one.
+ * `order` 2 (A2-ref, options.element_order) adds `Element = "p:2"`: Elmer's hierarchic second-order elements on the same linear tetrahedra
+ * (edge functions added; the vertex values are still the temperatures at the mesh nodes, which is what the VTU carries). Order 1 writes
+ * the file exactly as before.
  */
-export function thermalSif({ bodies, bcs, resultsDir = '.', T0 = null }) {
+export function thermalSif({ bodies, bcs, resultsDir = '.', T0 = null, order = 1 }) {
   const nonlinear = bodies.some((b) => b.k_table);
   let s = HEADER(resultsDir) + `
 Solver 1
   Equation = "Heat Equation"
   Procedure = "HeatSolve" "HeatSolver"
   Variable = Temperature
-  Exec Solver = Always
+  Exec Solver = Always${order === 2 ? '\n  Element = "p:2"' : ''}
 ${LINSYS}
 ${nonlinear ? '  Nonlinear System Max Iterations = 50\n  Nonlinear System Convergence Tolerance = 1.0e-8\n  Nonlinear System Relaxation Factor = 1.0' : '  Nonlinear System Max Iterations = 1'}
 End

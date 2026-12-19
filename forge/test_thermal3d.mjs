@@ -328,15 +328,19 @@ test('harness: a compare case with a documented expected divergence is reported 
   const t = renderTable({ rows, summary: [] }); assert.match(t, /DIVERGES \(documented expected divergence, NOT a pass\)/); assert.match(t, /1 of 2 checks pass, 1 DIVERGE/);
 });
 
-test('validity (RN-2): a run is validated only for the inputs of the Elmer reference case AND only while every thermal-3d case passes; today it stays an estimate', () => {
+test('validity (RN-2): a run is validated only for the inputs of the Elmer reference case AND only while every thermal-3d case passes; since A2-ref every case passes, so the reference inputs are validated', () => {
   const cf = loadCaseFiles('thermal-3d.json').find((f) => f.name === 'thermal-3d.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-vs-elmer-fine');
   const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
   // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
   assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
   assert.equal(V.case, 'thermal-3d/enclosure-vs-elmer-fine'); assert.equal(V.reference, c.referenceFile);
-  // today: the inputs match but the case file does not pass (enclosure-vs-elmer-fine diverges), so the rule keeps it an estimate
-  assert.equal(V.suite_passes, false, 'the thermal-3d case file does not pass yet (enclosure-vs-elmer-fine diverges); only a harness run where every case passes may change this');
-  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.doesNotMatch(now.why, /enclosure-2-handheld-pc/); assert.match(now.why, /enclosure-vs-elmer-fine \(A2 106\.1/); assert.match(now.why, /every case/);
+  // since A2-ref: the reference is re-solved (104.65 °C), every case passes and no case carries a documented divergence, so the record says so
+  assert.equal(V.suite_passes, true, 'A2-ref: every thermal-3d case passes (enclosure-vs-elmer-fine 1.38 % against 5 %); set this back to false with a blocked_by if a case stops passing');
+  assert.ok(!cf.data.cases.some((x) => x.expectedDivergence), 'with suite_passes true no thermal-3d case may carry a documented divergence');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'validated'); assert.match(now.why, /every case/);
+  // a record whose suite does not pass keeps the same inputs an estimate, and says why
+  const blocked = core.validityFor(I, settings, { ...V, suite_passes: false, blocked_by: 'one case does not pass: x' });
+  assert.equal(blocked.validity, 'estimate'); assert.match(blocked.why, /one case does not pass: x/); assert.match(blocked.why, /every case/);
   assert.ok(!cf.data.cases.find((x) => x.id === 'enclosure-2-handheld-pc').expectedDivergence, 'enclosure-2-handheld-pc passes since A2-fix: it no longer carries a documented divergence, so a regression fails the run');
   // the validated path, with a record whose suite passes: exactly these inputs are validated ...
   const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
