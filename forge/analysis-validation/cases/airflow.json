@@ -370,9 +370,11 @@
   {
    "id": "enclosure-forced-vs-openfoam",
    "kind": "reference",
+   "validates": "forced",
    "title": "A vented enclosure in a stream against OpenFOAM (flow through the vents within 10 %)",
    "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A5 phase 1): \"one enclosure compared with OpenFOAM via A4\". The reference is made by the Alloy Runner with OpenFOAM (simpleFoam, k-omega SST, the real viscosity of air; tools/make-reference.mjs, a converged two-mesh study under the runner's 2 % rule, converged SIMPLE iterations on both meshes) and stored in analysis-validation/reference/airflow-enclosure-openfoam.json with the hash of its inputs. Like for like with the package's own domain (analysis-validation/reference-inputs.mjs flowRequest): the same 2 m/s free stream along +x, the same box (28 mm upstream and on the sides, 70 mm downstream) with the free stream held on the four sides, the same air (Sutherland viscosity at 25 C). The runner measures the air crossing each vent from the mesh and the face flux (runner/src/lib/foamread.mjs); a vent plane's normal points into the enclosure. The reference through flow is defined as the package's through_flow row is: the smaller of the total air in and the total air out over the vents. The spec gives no tolerance: 10 % of that flow is this repository's choice, written down before any reference existed (A5).",
    "referenceFile": "analysis-validation/reference/airflow-enclosure-openfoam.json",
+   "expectValidity": "validated",
    "runnerFlow": {
     "planes": [
      {
@@ -543,6 +545,7 @@
   {
    "id": "enclosure-natural-vs-chtmultiregionfoam",
    "kind": "reference",
+   "validates": "natural",
    "title": "A heated enclosure in still air against OpenFOAM chtMultiRegionFoam (maximum temperature within 10 % of the rise)",
    "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A5 phase 2): \"an enclosure compared with OpenFOAM chtMultiRegionFoam\". The reference is produced once by the Alloy Runner and stored in analysis-validation/reference/airflow-natural-chtmultiregionfoam.json. The spec gives no tolerance for this case: 10 % of the temperature rise above ambient is this repository's choice, written down before any reference exists. NO reference exists in this repository: the case is SKIPPED, and natural convection stays experimental.",
    "referenceFile": "analysis-validation/reference/airflow-natural-chtmultiregionfoam.json",

@@ -1805,24 +1805,26 @@ async function postprocess({ input, D, run, sc, air, settings, fans, bnd, uRef, 
   return { summary: rows, fields, warnings, validity: natural ? 'experimental' : invalid ? 'estimate' : validityFor(input, settingsOf(input).settings).validity, ...(invalid ? { invalid } : {}), ...(fix ? { fix } : {}), ...(natural ? { na: ['dead-zone-fraction', 'through-flow'] } : {}) };
 }
 
-// ───────────────────────── validity: when may a forced-flow run be called "validated" (X-7, CX-10) ─────────────────────────
+// ───────────────────────── validity: when may a forced-flow run be called "validated" (X-7, CX-10, A5-fix) ─────────────────────────
 // Spec 4 (A5 phase 1): "estimate -> validated for velocities once the cases pass", and an analysis returning validated must pass every one
-// of its cases (the harness fails the run otherwise). As for Thermal 3D (A2, RN-2), a result is validated only for inputs a reference
+// of the cases that gate it (the harness fails the run otherwise). As for Thermal 3D (A2, RN-2), a result is validated only for inputs a reference
 // answers: this run's inputs must be exactly those of the enclosure compared with OpenFOAM (same geometry, materials, PCB parts,
-// conditions and every Airflow setting, resolution and backend included), AND the whole case file analysis-validation/cases/airflow.json
-// must pass. The signature is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure);
-// test_airflow.mjs recomputes it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the
-// harness. It is FALSE. The OpenFOAM reference made in CX-10 (docs/status/CX-10.md) gives 0.966 L/s through the vents; CX-10's package gave 0.321 L/s
-// (66.7 % low). Since A5-fix (docs/status/A5-fix.md: openings at their true area, 8 voxels across the narrowest one at Normal, lattice speed 0.08)
-// the package gives 0.940 L/s at the case's settings, 2.6 % low against 10 %, and the forced case passes. Two things still hold the record at false:
-// the owner has not decided, and enclosure-natural-vs-chtmultiregionfoam is SKIPPED (no chtMultiRegionFoam reference exists), which the harness
-// counts as a case that does not pass, so a validated result would fail its "(rule)" row. Natural convection is `experimental` regardless.
-// Flipping suite_passes is the owner's decision, never a code change's.
+// conditions and every Airflow setting, resolution and backend included), AND every case of analysis-validation/cases/airflow.json that gates
+// forced flow must pass. The signature is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure);
+// test_airflow.mjs recomputes it from the case so it cannot go stale. suite_passes is the state of those cases as last run by the harness.
+// The OpenFOAM reference made in CX-10 (docs/status/CX-10.md) gives 0.966 L/s through the vents; CX-10's package gave 0.321 L/s (66.7 % low).
+// Since A5-fix (docs/status/A5-fix.md: openings at their true area, 8 voxels across the narrowest one at Normal, lattice speed 0.08) the package
+// gives 0.940 L/s at the case's settings, 2.6 % low against 10 %, and every forced-flow and reference-problem case passes.
+// Owner's decision (20 Dec 2026): "airflow reads validated for its forced-flow reference case only. The natural-convection case has no reference
+// yet, so it stays out of that label". So suite_passes is TRUE for forced flow: the reference inputs read `validated`, every other input stays
+// `estimate`. enclosure-natural-vs-chtmultiregionfoam is SKIPPED (no chtMultiRegionFoam reference exists) and is scoped `validates: "natural"`
+// in the case file, so it gates natural convection only; natural convection stays `experimental` and is never validated here.
+// Set suite_passes back to false, with a blocked_by, if a forced-flow case stops passing.
 const VALIDATION = {
   case: 'airflow/enclosure-forced-vs-openfoam', reference: 'analysis-validation/reference/airflow-enclosure-openfoam.json',
   signature: '0672258b06b54214ee6e2b1112a1',
-  suite_passes: false,
-  blocked_by: 'the natural-convection enclosure (enclosure-natural-vs-chtmultiregionfoam) is skipped for want of a chtMultiRegionFoam reference, so not every case passes; the forced enclosure now agrees with OpenFOAM within 2.6 % (docs/status/A5-fix.md) and validating it is the owner\'s decision',
+  scope: 'forced',
+  suite_passes: true,
 };
 const afCanonical = (v) => Array.isArray(v) ? `[${v.map(afCanonical).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${afCanonical(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
 function afHash53(str, seed) {
@@ -1849,8 +1851,8 @@ function inputsSignature(input, settings) {
 function validityFor(input, settings, record = VALIDATION) {
   const sig = inputsSignature(input, settings);
   if (!record || !record.signature || sig !== record.signature) return { validity: 'estimate', signature: sig, why: 'Validity "estimate": the lid-driven cavity (Ghia), flow past a cylinder (Strouhal number) and a channel flow (Poiseuille) cases pass in analysis-validation/cases/airflow.json, and only a run whose inputs are exactly those of the vented enclosure compared with OpenFOAM could be validated; this run\'s inputs differ, so the velocities are not claimed as validated.' };
-  if (!record.suite_passes) return { validity: 'estimate', signature: sig, why: `Validity "estimate": this run's inputs are those of the enclosure compared with OpenFOAM through the Alloy Runner (${record.case}), but Airflow is validated only once every case of analysis-validation/cases/airflow.json passes, and ${record.blocked_by}.` };
-  return { validity: 'validated', signature: sig, why: `Validity "validated": this run's inputs are exactly those of ${record.case}, which agrees with the OpenFOAM reference ${record.reference}, and every case of analysis-validation/cases/airflow.json passes.` };
+  if (!record.suite_passes) return { validity: 'estimate', signature: sig, why: `Validity "estimate": this run's inputs are those of the enclosure compared with OpenFOAM through the Alloy Runner (${record.case}), but Airflow forced flow is validated only once every case of analysis-validation/cases/airflow.json that gates it passes, and ${record.blocked_by}.` };
+  return { validity: 'validated', signature: sig, why: `Validity "validated": this run's inputs are exactly those of ${record.case}, which agrees with the OpenFOAM reference ${record.reference} (0.940 against 0.966 L/s through the vents, 2.6 % low, tolerance 10 %), and every case of analysis-validation/cases/airflow.json that gates forced flow passes. The claim covers forced flow at exactly these inputs; any other input is an estimate, and natural convection has no reference yet and stays experimental.` };
 }
 
 /** The run that was not started: the grid the time allows cannot see the vents. Rows say what is needed; nothing is drawn. */

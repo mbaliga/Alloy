@@ -343,23 +343,33 @@ test('harness: the committed case files are well formed, cover every A5 case of 
   assert.ok(Object.values(ref.source.study.changes).every((v) => v <= ref.source.study.tolerance.default), 'the study converged'); assert.ok(ref.source.info.converged === 1 || ref.source.info.settled === 1, 'the delivered solve was steady');
   assert.ok(ref.values.through_flow_L_s > 0.9 && ref.values.through_flow_L_s < 1.0); assert.ok(Math.abs(ref.values.total_in_L_s - ref.values.total_out_L_s) / ref.values.total_in_L_s < 1e-3, 'the air in and out through the vents balance');
   assert.ok(!fs.existsSync(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').referenceFile), 'no chtMultiRegionFoam reference exists (the runner has no such case), so it is skipped');
+  // owner's decision (20 Dec 2026): the forced case validates forced flow (and expects its own run to read validated); the natural case gates natural convection only;
+  // every other case (the reference problems, the closed box, the duct) is unscoped and gates every claim
+  assert.equal(forced.validates, 'forced'); assert.equal(forced.expectValidity, 'validated');
+  assert.equal(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').validates, 'natural');
+  assert.deepEqual(file.cases.filter((c) => c.validates !== undefined).map((c) => c.id), ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam'], 'only the two enclosure cases are scoped');
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/airflow-slow.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []);
   assert.deepEqual(loadCaseFiles('airflow', true).map((f) => f.name), ['airflow-slow.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'airflow-slow.json'), 'the slow cases are not in the default run');
 });
 
-// ───────── validity (X-7, CX-10): validated only for the inputs of the OpenFOAM reference case, and only while every airflow case passes
-test('validity (X-7): a forced-flow run is validated only for the inputs of the OpenFOAM enclosure case AND only while every airflow case passes; that case diverges, so every run stays an estimate', () => {
+// ───────── validity (X-7, CX-10, A5-fix): validated only for the inputs of the OpenFOAM reference case, and only while every case that gates forced flow passes
+test('validity (X-7): a forced-flow run is validated only for the inputs of the OpenFOAM enclosure case AND only while every case that gates forced flow passes; since the owner\'s decision (20 Dec 2026) the reference inputs are validated', () => {
   const cf = loadCaseFiles('airflow.json').find((f) => f.name === 'airflow.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam');
   const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
   // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
   assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
   assert.equal(V.case, 'airflow/enclosure-forced-vs-openfoam'); assert.equal(V.reference, c.referenceFile);
-  // CX-10, A5-fix: the package now passes the OpenFOAM reference, but the natural-convection case is skipped (no reference), so not every case passes; only the owner flips the record
-  assert.equal(V.suite_passes, false, 'suite_passes stays false until every airflow case passes (the natural case is skipped) and the owner decides (docs/status/A5-fix.md)');
-  const nat = cf.data.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam'); assert.ok(!fs.existsSync(nat.referenceFile), 'the natural case has no reference, so it is skipped and the case file cannot pass whole');
-  assert.match(V.blocked_by, /enclosure-natural-vs-chtmultiregionfoam/); assert.match(V.blocked_by, /owner/);
-  const now = core.validityFor(I, settings); assert.equal(now.validity, 'estimate'); assert.match(now.why, /not every case passes/); assert.match(now.why, /every case/);
+  // A5-fix: the package passes the OpenFOAM reference (0.940 against 0.966 L/s) and every unscoped case passes; the natural case is skipped (no reference) and is scoped to natural convection,
+  // so the owner's "validated for its forced-flow reference case only" holds: the record's scope is the forced case's scope, and no forced-gating case carries a divergence note
+  assert.equal(V.suite_passes, true, 'owner\'s decision (20 Dec 2026, docs/status/A5-fix.md); set this back to false with a blocked_by if a case that gates forced flow stops passing');
+  assert.equal(V.scope, 'forced'); assert.equal(c.validates, V.scope);
+  assert.ok(!cf.data.cases.some((x) => x.validates !== 'natural' && x.expectedDivergence), 'with suite_passes true no case that gates forced flow may carry a documented divergence');
+  const nat = cf.data.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam'); assert.ok(!fs.existsSync(nat.referenceFile), 'the natural case has no reference, so it is skipped'); assert.equal(nat.validates, 'natural', 'and it gates natural convection only');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'validated'); assert.match(now.why, /gates forced flow/); assert.match(now.why, /natural convection has no reference yet and stays experimental/);
+  // a record whose suite does not pass keeps the same inputs an estimate, and says why
+  const blocked = core.validityFor(I, settings, { ...V, suite_passes: false, blocked_by: 'one case does not pass: x' });
+  assert.equal(blocked.validity, 'estimate'); assert.match(blocked.why, /one case does not pass: x/); assert.match(blocked.why, /every case/);
   // the validated path, with an injected record whose suite passes: exactly these inputs are validated ...
   const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
   assert.equal(yes.validity, 'validated'); assert.match(yes.why, /airflow-enclosure-openfoam\.json/);

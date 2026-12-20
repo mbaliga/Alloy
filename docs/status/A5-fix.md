@@ -2,14 +2,14 @@
 
 Owner's approval (19 Dec 2026): "fix airflow next: one session for the small vents, then compare against OpenFOAM again". The tolerance stays exactly as it was: 10 % on the through flow of `enclosure-forced-vs-openfoam`.
 
-**Result.** At the case's settings (Normal, CPU, the case file unchanged) Airflow now gives **0.940 L/s against OpenFOAM's 0.966 L/s, 2.6 % low, tolerance 10 % (PASS)**. CX-10 had 0.321 L/s, 66.7 % low. The case carries no divergence note any more, so a regression fails the build. No tolerance, threshold, study criterion or validity label was loosened or flipped. Airflow stays `estimate`: `suite_passes` is still false (the natural-convection case is skipped, and validating is the owner's decision, below).
+**Result.** At the case's settings (Normal, CPU, the case file unchanged) Airflow now gives **0.940 L/s against OpenFOAM's 0.966 L/s, 2.6 % low, tolerance 10 % (PASS)**. CX-10 had 0.321 L/s, 66.7 % low. The case carries no divergence note any more, so a regression fails the build. No tolerance, threshold or study criterion was loosened. **Owner's decision (20 Dec 2026): forced-flow Airflow now returns `validated` for exactly the inputs of the reference case; every other input stays `estimate`, natural convection stays `experimental`** (section "Owner decision", below).
 
 | Done item (from the brief) | Status |
 | --- | --- |
 | 1. Find and fix the vent-area bug (root cause, test) | MET. Root cause below; test "openings (A5-fix)" in `forge/test_airflow.mjs`. |
 | 2. Make the package resolve small vents, chosen from evidence, run time measured | MET: three changes, each from measurements (below). The default (fast) run keeps its time limit; an explicit Normal forced run is slower (below). No time limit was loosened. |
 | 3. Run the package at the case's settings against the committed reference | MET: 0.940036 L/s, 2.64 % (harness). The reference inputs did not change (the inputs hash covers geometry, air, free stream and box, none of which changed), so the reference was not remade; CI made a fresh one anyway and compared (below). |
-| 4. Prepare, do not flip, the validity record; report whether the evidence supports `validated` | MET (prepared, not flipped). Recommendation below. |
+| 4. Prepare, do not flip, the validity record; report whether the evidence supports `validated` | MET. Prepared and reported first; then, on the owner's decision (20 Dec 2026), flipped for the forced-flow reference inputs only, with the harness rule scoped by mode (below). |
 | 5. This file; the case's `expectedDivergence` updated | MET. The note is removed because the case passes; `docs/EXTENSIONS_SPEC.md` (A5) and `analysis-validation/README.md` are updated. |
 
 ## The vent-area "bug": the premise was the other way round
@@ -126,6 +126,14 @@ Every voxel from 2.53 mm down is within the 10 %, but the convergence is not mon
 - `npm run test:analysis` (all case files): 251 of 252 checks pass, 1 DIVERGES (the existing structural `plate-hole-kirsch-conservative-voxelizer` note), 2 cases SKIPPED (the natural airflow case and the bracket, which needs the runner), exit 0.
 - Not run here: the full `npm test` (its browser tests need Playwright; the Forge workflow runs on a pull request) and `test_ui_airflow.mjs`.
 
+### Tests after the owner's decision (20 Dec 2026)
+
+- `node --test test_airflow.mjs`: 36 of 36 pass (the harness test checks the two scopes and the forced case's `expectValidity`; the validity test checks `validated` for the reference inputs, `estimate` for a record whose suite does not pass and for any other input).
+- `node --test test_analysis.mjs`: 14 of 14 pass, including the new "harness: the validated rule and case scopes" (a skipped case scoped to another mode does not block a scoped claim; an unscoped skipped case, a same-mode skipped case, an unscoped claim, an unscoped failing case and a failing claiming case all still fail the rule; the lint refuses a bad scope).
+- `node analysis-validation/harness.mjs --only airflow.json`: 14 of 14 checks pass, 11 of 12 cases, the natural case SKIPPED (not a pass), result validity `estimate, validated`, the forced case 0.940036 L/s (2.64 %) and an INFO row under `(rule)` saying the natural case (scoped to natural) does not gate the forced claim. Exit 0.
+- `npm run test:analysis`: 251 of 252 checks pass, 1 DIVERGES (the existing structural note), 2 cases SKIPPED, exit 0.
+- `test_runner`, `test_thermal3d`, `test_structural`, `test_ext`, `test_analysis_honesty`, `test_report`, `test_verdict`, `test_analysis_defaults`, `test_analysis_round2`, `test_heat_consistency`, `test_vents`: all pass. `npm run build:ext -- --check` and `npm run docs:api -- --check`: current.
+
 ## CI on this branch (commit 15c7f4b)
 
 | Job | Result |
@@ -138,7 +146,20 @@ Every voxel from 2.53 mm down is within the 10 %, but the convergence is not mon
 The Forge workflow (`npm test`, the full harness) runs on pull requests and on main, not on a branch push, so it has not run here.
 
 
-## Validity: prepared, not flipped
+## Owner decision (20 Dec 2026): validated for the forced-flow reference case only
+
+The owner's words: he chose "airflow reads validated for its forced-flow reference case only. The natural-convection case has no reference yet, so it stays out of that label" (answer to questions 1 and 2 below: option (a), scope the rule per mode), and "Yes I confirm merging 86 then 87".
+
+What changed:
+
+- **Case file** (`forge/analysis-validation/cases/airflow.json`, hand-kept; there is no generator for it): `enclosure-forced-vs-openfoam` declares `validates: "forced"` and `expectValidity: "validated"` (the harness fails if its run stops reading validated); `enclosure-natural-vs-chtmultiregionfoam` declares `validates: "natural"`. Every other case (cavity, cylinder, Poiseuille, de Vahl Davis, the closed box, the duct) is unscoped. No tolerance changed.
+- **Harness rule** (`forge/analysis-validation/harness.mjs`): an analysis that returns `validated` must pass every one of its cases except a case scoped to a mode other than the one validated. The validated mode is the scope of the cases whose run returned `validated`; if any of them is unscoped, the claim is for the whole analysis and every case gates it, as before. A skipped, failing or diverging case that is unscoped, or scoped to the validated mode, still fails the `(rule)` row. A scoped case that the scope lets through is still reported (SKIPPED, not a pass) and an INFO row says why it does not gate the claim. The lint refuses a `validates` that is not one lower-case word. Tests: "harness: the validated rule and case scopes" in `forge/test_analysis.mjs`.
+- **Validity record** (`forge/analysis/airflow/package-main.js`, `VALIDATION`): `suite_passes: true`, `scope: 'forced'`, `blocked_by` removed, signature unchanged (`0672258b06b54214ee6e2b1112a1`). A forced run with exactly the case's inputs reads `validated` and its Validity text says 0.940 against 0.966 L/s, 2.6 % low, tolerance 10 %, and that natural convection has no reference yet; any other input reads `estimate`; natural convection reads `experimental` as before. `forge/test_airflow.mjs` checks it as `test_thermal3d.mjs` does for A2 (validated now for the reference inputs; a record whose suite does not pass gives `estimate`; any change of input gives `estimate`).
+- Docs: `forge/analysis-validation/README.md` (the `validates` field) and `docs/EXTENSIONS_SPEC.md` (3.3 and the A5 notes).
+
+The caveat below still holds and the Validity text claims only the case's own inputs: finer voxels than the case's sit about 9 % low, within the 10 %.
+
+## Validity: prepared, not flipped (before the owner's decision)
 
 `VALIDATION` in `forge/analysis/airflow/package-main.js`:
 

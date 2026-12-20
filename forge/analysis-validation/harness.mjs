@@ -42,6 +42,7 @@ export function lintCaseFile(file) {
   for (const c of file.cases || []) {
     if (ids.has(c.id)) problems.push(`duplicate case id ${c.id}`); ids.add(c.id);
     if (!c.reference) problems.push(`${c.id}: every case states its reference (analytic derivation or source)`);
+    if (c.validates !== undefined && !(typeof c.validates === 'string' && /^[a-z][a-z0-9-]*$/.test(c.validates))) problems.push(`${c.id}: validates names the one mode of the analysis this case gates (a lower-case word such as "forced" or "natural")`);
     if (c.kind === 'function' || c.kind === 'core') {
       if (c.kind === 'core' && !(c.setup && (c.setup.features || []).length)) problems.push(`${c.id}: a core case needs a setup with features`);
       if (c.expectedDivergence !== undefined && !(typeof c.expectedDivergence === 'string' && c.expectedDivergence.length > 20)) problems.push(`${c.id}: expectedDivergence is a sentence that says why (the tolerance stays; the case still does not count as a pass)`);
@@ -96,6 +97,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
   const api = new ExtApi({ getProject: () => current.P, getBuild: () => current.build, isEnabled: () => true, onOverlay: () => {} });
   const host = new ExtHost({ createWorker: nodeWorker, api });
   const runner = createAnalysisRunner({ registry, host, cache: createResultCache({ store: memResults() }) });
+  const scopeOf = new Map(); // file name -> { cases, passed: ids of the cases that passed, claims: the `validates` scope (null when none) of each case whose run returned "validated" }
   try {
     for (const file of caseFiles) {
       const problems = lintCaseFile(file.data);
@@ -104,8 +106,10 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
       const pkgPath = path.resolve(ROOT, file.data.package);
       if (!registry.get(ext)) await registry.install(await packDir(pkgPath));
       const stats = { file: file.name, analysis: file.data.analysis, cases: 0, passed: 0, validity: new Set() };
+      const scope = { cases: file.data.cases, passed: new Set(), claims: new Set() }; scopeOf.set(file.name, scope);
       for (let c of file.data.cases) {
         stats.cases++; let casePass = true;
+        const noteValidity = (v) => { stats.validity.add(v); if (v === 'validated') scope.claims.add(typeof c.validates === 'string' ? c.validates : null); };
         const fail = (metric, note, extra = {}) => { casePass = false; rows.push({ file: file.name, case: c.id, metric, reference: c.reference, computed: '-', error: '-', tolerance: '-', pass: false, note, ...extra }); };
         if (c.kind === 'function' || c.kind === 'core') {
           let built = null;
@@ -116,12 +120,12 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
             if (c.kind === 'core') { const P = projectFor(c); P.extensions = [{ id: ext, name: registry.get(ext).manifest.name, version: registry.get(ext).manifest.version, enabled: true }]; built = build(P, wasm); input = prepareInput(P, built); }
             for (const k of c.calls) {
               const args = (k.args || []).map((a) => (a === '$input' ? input : a));
-              const [fnName, ...sel] = k.fn.split('.'); let got = core[fnName](...args); if (got && typeof got.validity === 'string') stats.validity.add(got.validity); for (const key of sel) got = got[key]; got *= k.mul ?? 1; const r = compareValue(got, k.value, k.tol), pass = r.pass && Number.isFinite(got);
+              const [fnName, ...sel] = k.fn.split('.'); let got = core[fnName](...args); if (got && typeof got.validity === 'string') noteValidity(got.validity); for (const key of sel) got = got[key]; got *= k.mul ?? 1; const r = compareValue(got, k.value, k.tol), pass = r.pass && Number.isFinite(got);
               if (!pass) casePass = false;
               rows.push({ file: file.name, case: c.id, metric: k.metric || k.fn, reference: c.reference, unit: k.unit || '', expected: k.value, computed: got, error: r.error, tolerance: r.mode === 'rel' ? `${(r.limit * 100).toPrecision(3)} %` : `${r.limit} ${k.unit || ''}`, errorText: r.mode === 'rel' ? `${(r.error * 100).toPrecision(3)} %` : `${r.error.toPrecision(3)} ${k.unit || ''}`, pass });
             }
           } catch (e) { fail('(run)', String(e.message || e)); } finally { if (built) built.dispose(); }
-          if (casePass) stats.passed++;
+          if (casePass) { stats.passed++; scope.passed.add(c.id); }
           continue;
         }
         if (c.kind === 'compare') {
@@ -133,7 +137,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
             const built = build(P, wasm); current = { P, build: built };
             let ra, rb;
             try { ra = await runner.run(P, built, ext, analysisId, { force: true, timeoutMs: 300000 }); rb = await runner.run(P, built, extB, idB, { force: true, timeoutMs: 300000 }); } finally { built.dispose(); }
-            stats.validity.add(ra.validity);
+            noteValidity(ra.validity);
             const amb = P.analysis.conditions.ambient.temperature_K - 273.15, get = (r, m) => (r.summary.find((x) => x.metric === m) || {}).value;
             const va = get(ra, c.a.metric), vb = get(rb, c.b.metric);
             if (!Number.isFinite(va) || !Number.isFinite(vb)) fail(c.a.metric, `a metric is missing (A: ${va}, B: ${vb})`);
@@ -144,7 +148,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
             }
             for (const m of c.info || []) { const ia = get(ra, m), ib = get(rb, m); if (Number.isFinite(ia) && Number.isFinite(ib)) rows.push({ file: file.name, case: c.id, metric: `${m} (info, not asserted)`, reference: c.reference, unit: 'C', expected: ib, computed: ia, error: '-', tolerance: '-', errorText: `${(100 * Math.abs((ia - amb) - (ib - amb)) / Math.max(Math.abs(ib - amb), 1e-9)).toPrecision(3)} % of rise`, pass: true, info: true }); }
           } catch (e) { fail('(run)', String(e.message || e)); }
-          if (casePass) stats.passed++;
+          if (casePass) { stats.passed++; scope.passed.add(c.id); }
           continue;
         }
         let expect = c.expect, refInputs = null;
@@ -169,7 +173,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
           if (refInputs) { let got; try { got = inputsHash(referenceRequest(refInputs.kind, P, built, {}, c).req); } catch (e) { got = `(could not be computed: ${e.message})`; } if (got !== refInputs.hash) { built.dispose(); throw new Error(`stale reference: ${c.referenceFile} answers inputs ${refInputs.hash.slice(0, 16)}, this case now builds inputs ${String(got).slice(0, 16)}; make the reference again (tools/make-reference.mjs)`); } }
           let res;
           try { res = await runner.run(P, built, ext, analysisId, { force: true, timeoutMs: 300000 }); } finally { built.dispose(); }
-          stats.validity.add(res.validity);
+          noteValidity(res.validity);
           if (c.expectValidity && res.validity !== c.expectValidity) fail('validity', `expected validity "${c.expectValidity}", got "${res.validity}"`);
           for (const e of expect) {
             const m = res.summary.find((s) => s.metric === e.metric);
@@ -183,7 +187,7 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
           }
           for (const re of c.expectWarnings || []) if (!res.warnings.some((w) => new RegExp(re).test(w))) fail('warning', `expected a warning matching /${re}/; got ${JSON.stringify(res.warnings)}`);
         } catch (e) { fail('(run)', String(e.message || e)); }
-        if (casePass) stats.passed++;
+        if (casePass) { stats.passed++; scope.passed.add(c.id); }
       }
       stats.validity = [...stats.validity];
       summary.push(stats);
@@ -195,8 +199,18 @@ export async function runValidation({ caseFiles, wasm, log = () => {}, reference
     if (!c.expectedDivergence || c.kind === 'compare') continue;
     for (const r of rows) if (r.file === file.name && r.case === c.id && !r.pass && !r.skipped && !r.info && !String(r.metric).startsWith('(')) { r.diverges = true; r.note = c.expectedDivergence; }
   }
-  // an analysis may only claim "validated" if every one of its cases passes
-  for (const s of summary) if (s.validity.includes('validated') && s.passed !== s.cases) rows.push({ file: s.file, case: '(rule)', metric: 'validity', reference: 'docs/EXTENSIONS_SPEC.md 3.3', computed: '-', error: '-', tolerance: '-', pass: false, note: `${s.analysis} returns "validated" but ${s.cases - s.passed} of ${s.cases} cases do not pass` });
+  // an analysis may only claim "validated" if every one of its cases passes (a skipped, failing or diverging case blocks it), with one exception:
+  // a case that declares `validates: "<mode>"` gates only that mode of the analysis, so it does not block a claim made only by cases scoped to
+  // other modes (A5, owner's decision 20 Dec 2026: forced flow is validated for its OpenFOAM case, natural convection has no reference yet).
+  // A claim made by any unscoped case is a claim for the whole analysis: then every case gates it, scoped or not, as before.
+  for (const s of summary) {
+    if (!s.validity.includes('validated')) continue;
+    const sc = scopeOf.get(s.file), modes = [...sc.claims], scoped = modes.length > 0 && modes.every((m) => typeof m === 'string');
+    const exempt = sc.cases.filter((c) => scoped && typeof c.validates === 'string' && !modes.includes(c.validates));
+    const blocking = sc.cases.filter((c) => !sc.passed.has(c.id) && !exempt.includes(c)), gating = sc.cases.length - exempt.length;
+    if (blocking.length) rows.push({ file: s.file, case: '(rule)', metric: 'validity', reference: 'docs/EXTENSIONS_SPEC.md 3.3', computed: '-', error: '-', tolerance: '-', pass: false, note: scoped ? `${s.analysis} returns "validated" for ${modes.join(', ')} but ${blocking.length} of the ${gating} cases that gate it do not pass (${blocking.map((c) => c.id).join(', ')})` : `${s.analysis} returns "validated" but ${blocking.length} of ${s.cases} cases do not pass` });
+    else if (exempt.some((c) => !sc.passed.has(c.id))) rows.push({ file: s.file, case: '(rule)', metric: 'validity scope (info, not asserted)', reference: 'docs/EXTENSIONS_SPEC.md 3.3', computed: '-', error: '-', tolerance: '-', pass: true, info: true, note: `${s.analysis} returns "validated" for ${modes.join(', ')} only; every one of the ${gating} cases that gate it passes, and ${exempt.filter((c) => !sc.passed.has(c.id)).map((c) => `${c.id} (scoped to ${c.validates})`).join(', ')} does not gate it` });
+  }
   return { rows, summary, pass: rows.every((r) => r.pass || r.skipped || r.diverges) };
 }
 
