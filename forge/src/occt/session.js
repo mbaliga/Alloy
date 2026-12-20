@@ -27,8 +27,9 @@ import { assetSig, bindParts, shapesMode, MAX_FACES } from '../part-shapes.js'; 
 import { outlineOf } from '../../templates/pcb-enclosure/generate.js';
 import { RAW, plainMsg } from './plain.js';
 import { meaningStep, meaningRows } from './meaning-build.js'; // E7: button cap, light pipe, label; and what tagged parts need
+import { VIEWPORT, bedSize } from '../tokens.js';
 
-const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
+const PALETTE = VIEWPORT.body_palette; // packages/tokens/theme.json
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
 /** Do two boxes touch or overlap? a is { min, max } from k.bounds, b is [x0,x1,y0,y1,z0,z1]. */
@@ -246,7 +247,7 @@ export function createSession(k, { log = () => {} } = {}) {
       ...(f.architecture === 'snap' ? { snap: sp.snap, snapStrain: snapStrainOf(project, f.body || 'Shell') } : {}), ...(f.architecture === 'slide' ? { slide: sp.slide } : {}), // E4: the snaps are checked against the base body's material as it is now
       yBottom: sp.yBottom ?? 0, xFront: sp.xFront ?? null, xRear: sp.xRear ?? null,
       stations: sp.stations, print: sp.print, bedName: sp.bedName, referencePlasticMm3: sp.referencePlasticMm3,
-      bed: project.settings?.printVolume || [180, 180, 180], fastener: f.fastener,
+      bed: project.settings?.printVolume || bedSize(), fastener: f.fastener,
       cap: { ...(sp.cap || {}), type: f.cap === 'none' ? 'none' : 'plug-screws' },
       texture: { ...(sp.texture || {}), density: num(f.textureDensity || '1'), depth: num(f.textureDepth || '0.7'), gap: num(f.textureGap || '1.1'), seed: num(f.textureSeed || '11') },
     };
@@ -461,7 +462,7 @@ export function createSession(k, { log = () => {} } = {}) {
         try { const x = bs.intersect(rs); const v = x.solids.length ? k.volume(x) : 0; if (v > (opts.interferenceTol ?? 0.05)) hits.push({ a: bn, b: rn, volume_mm3: r2(v) }); } catch (_) { /* disjoint */ }
       }
       add({ id: 'interference', label: 'No interference with reference parts', pass: hits.length === 0, detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${rec.refs.size} reference parts clear`, items: hits });
-      const pv = P.settings?.printVolume || [180, 180, 180];
+      const pv = P.settings?.printVolume || bedSize();
       const off = [];
       for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }
       add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0, detail: off.length ? off.map((x) => bedDetail(x.body, x, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState(x, pv) })) }); // too big, below the bed or off the plate, said as such (src/bed.js)

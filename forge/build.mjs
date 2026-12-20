@@ -15,12 +15,15 @@ await build({ entryPoints: ['src/occt/worker.js'], bundle: true, format: 'iife',
 fs.mkdirSync('dist/occt', { recursive: true });
 for (const f of ['replicad_single.js', 'replicad_single.wasm']) fs.copyFileSync('node_modules/replicad-opencascadejs/dist/' + f, 'dist/occt/' + f);
 fs.copyFileSync('node_modules/replicad-opencascadejs/LICENSE', 'dist/occt/LICENSE.replicad-opencascadejs.txt');
-fs.copyFileSync('index.src.html', 'dist/index.html');
+// the shared tokens (packages/tokens, MIT): theme CSS and the theme-color meta go into the page, the ground colour into the manifest
+const { withTokens, manifestWithTokens } = await import('./src/tokens.js');
+fs.writeFileSync('dist/index.html', withTokens(fs.readFileSync('index.src.html', 'utf8')));
 // E9 one-tap timing page (tools/timing): dist/timing.html + timing.js, the same kernel worker and thermal-3d package the app runs; sends nothing
 await build({ entryPoints: ['tools/timing/page.js'], bundle: true, format: 'iife', outfile: 'dist/timing.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info' });
-fs.copyFileSync('tools/timing/index.html', 'dist/timing.html');
+fs.writeFileSync('dist/timing.html', withTokens(fs.readFileSync('tools/timing/index.html', 'utf8')));
 // brand files (the Alloy wordmark, 32 px favicon, 192 and 512 px icons, 180 px apple-touch icon on the Forge ground) and the web app manifest
-for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'manifest.webmanifest']) fs.copyFileSync('brand/' + f, 'dist/' + f);
+for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png']) fs.copyFileSync('brand/' + f, 'dist/' + f);
+fs.writeFileSync('dist/manifest.webmanifest', JSON.stringify(manifestWithTokens(JSON.parse(fs.readFileSync('brand/manifest.webmanifest', 'utf8'))), null, 2) + '\n');
 // sample extension packages (own work, Alloy Paid Commercial Licence) so Settings > Extensions can install them same-origin
 const { packDir } = await import('./tools/pack-ext.mjs');
 fs.mkdirSync('dist/ext-samples', { recursive: true });

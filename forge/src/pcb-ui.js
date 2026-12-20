@@ -181,7 +181,7 @@ export function renderCheckPane(box, host) {
   for (const k of res.checks) {
     const nr = isNotRun(k);
     box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : nr ? 'var(--faint)' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
       nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }

@@ -19,6 +19,7 @@ import { orientOf, orientBox } from './assembly.js';
 import { guessTags, boardInfo } from './assembly-design.js';
 import { presetKeepBox } from './keep-region-ui.js';
 import { extractJSON } from './ai.js';
+import { bedSize, DEFAULT_DENSITY } from './tokens.js';
 
 export const SUMMARY_MAX = 7000;          // characters of JSON the summary may take
 export const REVIEW_MAX_TOKENS = 1200;    // the one call's answer
@@ -52,7 +53,7 @@ export function confidenceOf(f, a) {
  * model import: its bodies' sizes. `opts.bodies` (optional) are the measured built bodies [{ name, size_mm }]. Bounded: at most SUMMARY_MAX characters.
  */
 export function reviewSummary(P, opts = {}) {
-  const pv = (P.settings && P.settings.printVolume) || [180, 180, 180];
+  const pv = (P.settings && P.settings.printVolume) || bedSize();
   const id = assemblyId(P);
   const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
   const out = { kind: id ? 'assembly' : 'model', print_volume_mm: pv.slice(0, 3), units: 'mm, mm3, g' };
@@ -81,7 +82,7 @@ export function reviewSummary(P, opts = {}) {
   if (cb) {
     const d = dims(cb), plastic = cases.reduce((s, { p }) => s + (p.vol || 0), 0), area = 2 * (d[0] * d[1] + d[1] * d[2] + d[0] * d[2]);
     const wall = area > 0 && plastic > 0 ? plastic / area : null; // plastic spread over the envelope's skin: an estimate of the wall
-    out.old_case = { parts: cases.length, envelope_mm: d.map(r1), volume_cm3: r1(vol3(d) / 1000), plastic_cm3: r1(plastic / 1000), mass_g: r1((plastic / 1000) * ((P.settings && P.settings.density) || 1.24)), wall_mm_estimate: wall != null ? r1(wall) : null };
+    out.old_case = { parts: cases.length, envelope_mm: d.map(r1), volume_cm3: r1(vol3(d) / 1000), plastic_cm3: r1(plastic / 1000), mass_g: r1((plastic / 1000) * ((P.settings && P.settings.density) || DEFAULT_DENSITY)), wall_mm_estimate: wall != null ? r1(wall) : null };
     if (kb) out.old_case.clearance_mm = Object.fromEntries(FACES.map((f) => { const k = 'xyz'.indexOf(f[1]), g = f[0] === '-' ? kb.min[k] - cb.min[k] : cb.max[k] - kb.max[k]; return [f, r1(g - (wall || 0))]; }));
   }
   // what reaches out: families that stick out, and other kept parts at a face of the kept envelope

@@ -22,6 +22,7 @@ import { MEANING_TYPES } from './meaning-fields.js'; // E7: button cap, light pi
 import { meaningOp } from './meaning-types.js'; // E7: the ops that add them
 import { libraryForAI } from './part-types.js'; // E7: the component library types
 import { templateOp, templatesForAI } from './ext/templates.js'; // E8: mounts and style packs from extensions
+import { bedSize, DEFAULT_DENSITY } from './tokens.js'; // packages/tokens: the default machine and material
 
 const V3 = (a, b, c) => [String(a), String(b), String(c)];
 
@@ -261,7 +262,7 @@ export function emptyAnalysis() { return { materials: [], conditions: defaultCon
 export function emptyProject() {
   return {
     v: DOC_VERSION, name: 'Untitled', params: [], features: [], assets: {}, bodies: {}, pcb: emptyPcb(),
-    settings: { detail: 48, density: 1.24, printVolume: [180, 180, 180], kernel: 'manifold' },
+    settings: { detail: 48, density: DEFAULT_DENSITY, printVolume: bedSize(), kernel: 'manifold' },
     extensions: [], ext: {}, analysis: emptyAnalysis(), joints: [],
   };
 }
@@ -271,7 +272,7 @@ export const clone = (p) => JSON.parse(JSON.stringify(p));
 /** Bring any saved project (v1, v2, v3) up to the current document version. Never mutates its input. */
 export function migrate(p) {
   const out = Object.assign(emptyProject(), clone(p || {}));
-  out.settings = Object.assign({ detail: 48, density: 1.24, printVolume: [180, 180, 180], kernel: 'manifold' }, out.settings || {});
+  out.settings = Object.assign({ detail: 48, density: DEFAULT_DENSITY, printVolume: bedSize(), kernel: 'manifold' }, out.settings || {});
   if (!KERNELS.includes(out.settings.kernel)) out.settings.kernel = 'manifold';
   out.pcb = Object.assign(emptyPcb(), out.pcb || {});
   out.bodies = out.bodies || {};

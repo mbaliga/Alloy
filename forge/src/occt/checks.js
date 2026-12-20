@@ -15,10 +15,11 @@ import { plainMsg } from './plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
 import { snapChecks } from './snap-checks.js'; // E4
 import { slideChecks } from './slide-checks.js'; // E4
+import { bedSize, BED_NAME, DENSITY } from '../tokens.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
-export const MATERIALS = { pla: 1.24, petg: 1.27 };
+export const MATERIALS = { pla: DENSITY.pla, petg: DENSITY.petg }; // g/cm³, packages/tokens/machines.json
 export const OVERLAP_TOL = 0.01; // mm^3 of shared volume that counts as interference (touching faces give 0)
 
 const vol = (k, s) => (s ? k.volume(s) : 0);
@@ -291,11 +292,11 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const dims = mx.map((v, i) => v - mn[i]);
   const up = enc.print?.up || [-1, 0, 0];
   const ua = up.map(Math.abs).indexOf(Math.max(...up.map(Math.abs)));
-  const bed = opts.bed || enc.bed || [180, 180, 180], margin = opts.bedMargin ?? 5;
+  const bed = opts.bed || enc.bed || bedSize(), margin = opts.bedMargin ?? 5;
   const plate = dims.filter((_, i) => i !== ua).sort((a, b) => b - a), bedPlate = [bed[0], bed[1]].sort((a, b) => b - a);
   const fits = dims[ua] < bed[2] - margin && plate[0] < bedPlate[0] - margin && plate[1] < bedPlate[1] - margin;
   const bedLabel = bed[0] === bed[1] && bed[1] === bed[2] ? `${bed[0]}³` : bed.join('×');
-  chk(`fits ${opts.bedName || enc.bedName || 'A1 mini'} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
+  chk(`fits ${opts.bedName || enc.bedName || BED_NAME} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
 
   lap('volume');
   // metrics

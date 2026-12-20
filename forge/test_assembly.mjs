@@ -15,6 +15,7 @@ import { emptyProject } from './src/model.js';
 import { readAssembly, previewCache, ensurePreview, storable, tintFor, TAG_TINT, turn, mul3, apply3, orientBox, axisAngle, IDENTITY, baseName, groupsOf, boxOf } from './src/assembly.js';
 import { setTag, setTagMany, setOrient, pcbFromTags, TAGS } from './src/pcb-tags.js';
 import { syntheticAssemblyStep, syntheticWithCaseStep } from './tools/synth-assembly.mjs';
+import { withTokens } from './src/tokens.js';
 
 let k, occt, bytes, read;
 before(async () => {
@@ -84,7 +85,7 @@ test('project JSON stays small: names, boxes, tags and the STEP bytes, never the
 });
 
 test('tags: one tint per tag in both themes, from the STYLE.md tokens; untagged is neutral; the select has a placeholder', () => {
-  const html = fs.readFileSync('index.src.html', 'utf8');
+  const html = withTokens(fs.readFileSync('index.src.html', 'utf8')); // the theme comes from packages/tokens
   const root = html.match(/:root\{([^}]*)\}/)[1], light = html.match(/body\.light\{([^}]*)\}/)[1];
   const tok = (block, name) => block.match(new RegExp(`--${name}:(#[0-9a-f]{6})`, 'i'))[1].toLowerCase();
   const want = { board: 'c-all', component: 'c-xf', keepout: 'c-cut', keep: 'c-ref', case: 'c-case', '': 'dim', hover: 'acc' };

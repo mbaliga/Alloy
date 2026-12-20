@@ -8,6 +8,7 @@
 //     one merged buffer; part i owns triangles [t0, t0+tn) of idx and vertices [v0, v0+vn) of pos, in the STEP's own frame
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
 import { bytesToB64 } from './kernel.js';
+import { ui } from './tokens.js';
 import { applySplits } from './part-ops.js';
 import { partKeys, sigOfString, assetSig } from './part-shapes.js'; // E5: stable part keys and the signature of the whole file
 
@@ -65,10 +66,9 @@ export function axisAngle(m) {
 }
 
 // ── tags: one tint per tag, for both themes, from the STYLE.md category tokens. Always paired with the tag word in the row.
-export const TAG_TINT = {
-  dark: { '': '#9db0ba', board: '#cfe46a', component: '#a593ff', keepout: '#f08ac0', keep: '#35e0ff', case: '#e3eaee', hover: '#8ff0c4' },
-  light: { '': '#44555e', board: '#566400', component: '#5b3fd1', keepout: '#a3266f', keep: '#00667d', case: '#1d2a31', hover: '#09694b' },
-};
+const TAG_ROLE = { '': 'dim', board: 'c-all', component: 'c-xf', keepout: 'c-cut', keep: 'c-ref', case: 'c-case', hover: 'acc' };
+const tagTints = (name) => Object.fromEntries(Object.entries(TAG_ROLE).map(([tag, role]) => [tag, ui(name)[role]]));
+export const TAG_TINT = { dark: tagTints('dark'), light: tagTints('light') }; // packages/tokens/theme.json ui roles
 export const tintFor = (tag, theme = 'dark') => { const T = TAG_TINT[theme] || TAG_TINT.dark; return T[tag || ''] || T['']; };
 
 /** Instance-number suffixes stripped, so "M3_NUT_1", "M3_NUT:2" and "M3_NUT (3)" group as "M3_NUT". "R12" stays "R12". */

@@ -15,6 +15,7 @@
 
 import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
+import { bedSize } from './tokens.js';
 
 export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
@@ -146,7 +147,7 @@ export function runChecks(project, result, opts = {}) {
   }
 
   // 5. print volume
-  const pv = project.settings?.printVolume || [180, 180, 180];
+  const pv = project.settings?.printVolume || bedSize();
   const off = bodies.filter((b) => !fitsPrintVolume(b.bbox, pv)).map((b) => ({ body: b.name, size_mm: b.bbox.max.map((v, i) => r2(v - b.bbox.min[i])), min: b.bbox.min.map(r2), max: b.bbox.max.map(r2) }));
   add({ id: 'print_volume', label: `Fits the ${pv.join('×')} mm print volume`, pass: off.length === 0,
     detail: off.length ? off.map((x) => bedDetail(x.body, { min: x.min, max: x.max }, pv)).join('; ') : 'every body fits', items: off.map((x) => ({ ...x, bed: bedState({ min: x.min, max: x.max }, pv) })) }); // "too big" only when it is (src/bed.js)

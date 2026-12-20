@@ -24,11 +24,11 @@ body.pbopen #reply.rc .txt>span{-webkit-line-clamp:1}
  .lnk:not(#_){min-width:44px;padding:0 6px}
 }
 /* ───── menus: opaque enough to read over the inspector ───── */
-.pop{background:var(--pop-bg,rgba(13,18,21,.96))!important;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);z-index:40}
-body.light .pop{--pop-bg:rgba(250,252,253,.97)}
+.pop{background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.96))!important;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);z-index:40}
+body.light .pop{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
 /* ───── toast: in the band under the header, never over the tool row, the prompt or the start card (r19 dry1) ───── */
-#toast{position:fixed;z-index:50;left:50%;transform:translateX(-50%);top:calc(var(--top,64px) + var(--sat,0px));bottom:auto;max-width:min(440px,calc(100vw - 32px));padding:10px 16px;border-radius:16px;font-size:13px;color:var(--ink);background:var(--pop-bg,rgba(13,18,21,.96));box-shadow:0 4px 18px rgba(0,0,0,.35);pointer-events:none;overflow-wrap:anywhere}
-body.light #toast{--pop-bg:rgba(250,252,253,.97)}
+#toast{position:fixed;z-index:50;left:50%;transform:translateX(-50%);top:calc(var(--top,64px) + var(--sat,0px));bottom:auto;max-width:min(440px,calc(100vw - 32px));padding:10px 16px;border-radius:16px;font-size:13px;color:var(--ink);background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.96));box-shadow:0 4px 18px rgba(0,0,0,.35);pointer-events:none;overflow-wrap:anywhere}
+body.light #toast{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
 #toast[hidden]{display:none}
 /* ───── Analyze: the sentence and what to do about it first, the settings behind one disclosure ───── */
 .an-more{margin-top:12px}

@@ -26,7 +26,7 @@ const CSS = `
 .famrow .fexp{grid-column:3;grid-row:1}
 .famroles{grid-column:1 / 4;grid-row:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
 .famroles .chip{min-height:36px;padding:0 4px;justify-content:center;text-align:center;font-size:11.5px;line-height:1.1;white-space:normal}
-.famroles .chip.on{background:var(--acc);color:var(--on-acc,#06231a)}
+.famroles .chip.on{background:var(--acc);color:var(--on-acc,var(--pal-chip-ink))}
 .famrow .frole{grid-column:1 / 4;font-size:11px;color:var(--dim);font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em}
 .famsolids{grid-column:1 / 4;display:flex;flex-direction:column;gap:4px;margin-top:2px}
 .famsolid{display:flex;align-items:center;gap:6px;min-height:36px;font-size:12.5px}

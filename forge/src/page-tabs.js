@@ -16,7 +16,7 @@ export const PAGE_CSS = `
    --rcol-w the right column. The right column (#rcol: readout, view toolkit, navigation bar) is bottom-anchored above the bar and right-aligned to --edge,
    exactly where the header cluster and the Inspector card end. */
 :root{--pth:0px;--edge:16px;--gap:8px;--hdr-b:56px;--top:calc(var(--hdr-b) + var(--gap));--ctl:40px;--bar-pad:4px;--bar-h:calc(var(--ctl) + 2 * var(--bar-pad));--pad-x:calc(var(--bar-pad) + 8px);--bar-r:20px;--rw:364px;--rcol-w:var(--bar-h);--rcol-h:0px;--bar-bottom:var(--edge);--tab-r:14px;--item-r:12px;--tab-h:var(--ctl);--sbh:var(--bar-h);--pt-fill:rgba(255,255,255,.1);--pt-hover:rgba(255,255,255,.06);--pt-shadow:0 2px 10px rgba(0,0,0,.32);--vk:88px;--rcol-reserve:calc(var(--vk) + 4px + 44px + var(--gap))}
-body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shadow:0 2px 8px rgba(30,50,60,.18)}
+body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shadow:0 2px 8px rgba(var(--pal-shadow-slate-rgb),.18)}
 @media(pointer:coarse){:root{--ctl:44px;--rw:400px}} /* 44 px targets on touch, 40 px with a mouse: every bar is --ctl + 2 * --bar-pad high */
 /* with a mouse the Inspector (and the header cluster, one width) stays right of 75 % of the width, 4 px clear, so a selection never puts it over the middle of the model */
 @media(min-width:900px) and (pointer:fine){:root{--rw:clamp(300px,calc(25vw - var(--edge) - var(--sar,0px) - 4px),364px)}}
@@ -30,7 +30,7 @@ body.light{--pt-fill:rgba(255,255,255,.92);--pt-hover:rgba(0,0,0,.05);--pt-shado
 .pgtabs button[aria-selected=true]{color:var(--acc);font-weight:700;background:var(--pt-fill);box-shadow:var(--pt-shadow)}
 .pgtabs button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .pgtabs .pt-l{overflow:hidden;text-overflow:ellipsis}
-.pt-b{position:absolute;top:3px;right:3px;display:inline-flex;align-items:center;justify-content:center;min-width:12px;height:12px;padding:0 2px;border-radius:999px;background:var(--acc);color:var(--bg,#0b1215);font-size:8px;letter-spacing:0;line-height:1}
+.pt-b{position:absolute;top:3px;right:3px;display:inline-flex;align-items:center;justify-content:center;min-width:12px;height:12px;padding:0 2px;border-radius:999px;background:var(--acc);color:var(--bg,var(--pal-tab-dark));font-size:8px;letter-spacing:0;line-height:1}
 .pt-b[hidden]{display:none}
 .pt-b[data-s=run]{background:none;color:var(--acc);animation:ptpulse 1.1s ease-in-out infinite}
 @keyframes ptpulse{50%{opacity:.3}}
@@ -205,8 +205,8 @@ html body #dock #dock-more{display:none}
  html body #dock #dock-more[aria-expanded=true]{color:var(--acc);background:var(--glass2)}
  html body #dock .dfly{display:none}
  html body.toolsopen #sbitems.open{display:none!important} /* the tool tray is always on top: the status panel never stays open under it */
- html body #dock.tools-open .dfly{display:flex;align-items:center;position:absolute;left:0;bottom:calc(100% + var(--gap));z-index:41;padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);box-sizing:border-box;max-width:calc(100vw - 2 * var(--edge));background:var(--pop-bg,rgba(13,18,21,.96));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.35)}
- html body.light #dock.tools-open .dfly{--pop-bg:rgba(250,252,253,.97)}
+ html body #dock.tools-open .dfly{display:flex;align-items:center;position:absolute;left:0;bottom:calc(100% + var(--gap));z-index:41;padding:var(--bar-pad);gap:2px;border-radius:var(--bar-r);box-sizing:border-box;max-width:calc(100vw - 2 * var(--edge));background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.96));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.35)}
+ html body.light #dock.tools-open .dfly{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
  html body #dock .dg+.dg{margin-left:4px;padding-left:4px}
  html body #barrow #dock .dg{flex:none}
 }
@@ -214,8 +214,8 @@ html body #dock #dock-more{display:none}
 html body #bottom>#selbar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 html body #bottom>#selbar::-webkit-scrollbar{display:none}
 html body #bottom>#selbar>*{flex:none;white-space:nowrap}
-html body #bottom>#selbar .sb.x{position:sticky;right:0;background:var(--sb-x-bg,rgba(13,18,21,.92));border-radius:999px}
-html body.light #bottom>#selbar .sb.x{--sb-x-bg:rgba(250,252,253,.94)}
+html body #bottom>#selbar .sb.x{position:sticky;right:0;background:var(--sb-x-bg,rgba(var(--pal-glass-base-rgb),.92));border-radius:999px}
+html body.light #bottom>#selbar .sb.x{--sb-x-bg:rgba(var(--pal-pop-light-rgb),.94)}
 /* the selection bar and the reply share that ONE row: whichever came last holds it. A reply holds it (the bar steps aside) until a NEWER selection, which makes the reply
    yield (src/main.js refreshBar, reply-card.js settle); a new reply or its measured sentence takes the row back. A passive hint always gives way */
 html body #bottom:has(>#selbar:not([hidden]))>#reply:is([data-yield="1"],[data-passive="1"]):not([data-sheet="1"]){display:none!important}
@@ -239,7 +239,7 @@ html body #rcol #rail .rbtn{width:var(--ctl);height:var(--ctl);min-width:var(--c
  html body #rcol #legend{width:min(280px,calc(50vw - var(--stack-w) / 2 - var(--edge) - var(--gap)))}
 }
 html body #vk-cv{filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
-html body.light #vk-cv{filter:drop-shadow(0 1px 2px rgba(30,50,60,.35))}
+html body.light #vk-cv{filter:drop-shadow(0 1px 2px rgba(var(--pal-shadow-slate-rgb),.35))}
 /* the first-run note sits in the free band between the two columns (left panel .. Inspector), on the --top row; on a phone between the left margin and the navigation bar */
 /* a short landscape window has no height for the triad and the readout next to a vertical bar: the navigation bar lies flat under the header, the readout lives in the Layers panel and the Inspector */
 @media(max-height:520px){

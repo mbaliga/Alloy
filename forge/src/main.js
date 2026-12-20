@@ -89,6 +89,7 @@ import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { mountHintRow } from './hint-row.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
+import { DEFAULT_DENSITY } from './tokens.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -1110,7 +1111,7 @@ function saveSettings() {
   store.set('labels', $('#s-labels').checked ? '1' : '0'); store.set('edge', $('#s-edge').checked ? 'vignette' : 'boxes'); store.set('triad', $('#s-triad').checked ? '1' : '0'); store.set('bloom', $('#s-bloom').checked ? '1' : '0'); chrome && (chrome.applyLabels(), chrome.applyEdge(), chrome.applyTriad(), chrome.applyBloom());
   const np = clone(S.project);
   np.settings.detail = Math.max(8, Math.min(160, parseInt($('#s-detail').value) || 48));
-  np.settings.density = parseFloat($('#s-density').value) || 1.24;
+  np.settings.density = parseFloat($('#s-density').value) || DEFAULT_DENSITY;
   const pv = $('#s-pv').value.split(',').map(parseFloat); if (pv.length === 3 && pv.every(Number.isFinite)) np.settings.printVolume = pv;
   if (JSON.stringify(np.settings) !== JSON.stringify(S.project.settings)) commit(np);
   const name = noModel(S.cfg) && S.cfg.provider !== 'rules' ? PROV_NAME.rules : PROV_NAME[S.cfg.provider];
@@ -1646,7 +1647,7 @@ async function boot() {
       const own = !r; if (own) r = runBuild(p);
       try {
         const c = runChecks(p, r), bs = c.metrics.bodies || [], d = [0, 1, 2].map((i) => Math.max(...r.bodies.map((b) => b.bbox.max[i])) - Math.min(...r.bodies.map((b) => b.bbox.min[i])));
-        const vol = bs.reduce((a, b) => a + b.volume_mm3, 0), dens = p.settings.density || 1.24, ok = c.checks.filter((x) => x.pass).length;
+        const vol = bs.reduce((a, b) => a + b.volume_mm3, 0), dens = p.settings.density || DEFAULT_DENSITY, ok = c.checks.filter((x) => x.pass).length;
         return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: '~' + Math.round(vol / 1000 * dens * 10) / 10 + ' g at an assumed ' + dens + ' g/cm³', checks: `${ok}/${c.checks.length} pass` };
       } catch (e) { return { size: 'n/a', mass: 'n/a', checks: 'n/a' }; } finally { if (own && r.dispose) r.dispose(); }
     };

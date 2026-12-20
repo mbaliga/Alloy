@@ -5,10 +5,11 @@ import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelli
 import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
 import { holeManifold } from './hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
+import { VIEWPORT } from './tokens.js';
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
-const PALETTE = ['#a9b9c3', '#c9ad97', '#a9c2a0', '#c3a3ad', '#b2aacb', '#cfc89f', '#98c3bf'];
+const PALETTE = VIEWPORT.body_palette; // packages/tokens/theme.json
 
 const assetCache = new Map(); // asset id -> {sig, manifold}
 

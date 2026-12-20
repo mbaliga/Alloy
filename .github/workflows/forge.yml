@@ -7,6 +7,7 @@ on:
     paths:
       - 'forge/**'
       - 'runner/**'
+      - 'packages/tokens/**'
       - '.github/workflows/forge.yml'
       - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:

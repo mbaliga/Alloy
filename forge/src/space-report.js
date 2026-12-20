@@ -17,6 +17,7 @@
 import { baseName, meshVolume, apply3, orientOf, eulerZYX, isIdentity } from './assembly.js';
 import { samplePoints } from './sampled-checks.js';
 import { offOf, rotOf } from './part-ops.js';
+import { bedSize, DEFAULT_DENSITY } from './tokens.js';
 
 export const SIDES = [['-x', 'front'], ['+x', 'rear'], ['-y', 'floor'], ['+y', 'top'], ['-z', 'side -z'], ['+z', 'side +z']];
 export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]}${/side/.test(s[1]) ? '' : ' ' + id}` : id; };
@@ -343,7 +344,7 @@ export async function spaceReport(input, opts = {}) {
 
   // 7 plastic, mass, centre of mass, print volume
   const mm = { volume: 0, centroid: null }; { let c = 0; const C = [0, 0, 0]; for (let z = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) if (cls[x + st[1] * y + st[2] * z] === MAT) { c++; C[0] += x; C[1] += y; C[2] += z; } mm.volume = c * vox; mm.centroid = c ? C.map((v, k) => o[k] + (v / c + 0.5) * h) : null; } // from the material cells: orientation of the triangles does not matter
-  const dens = +input.density || 1.24, pv = input.printVolume || [180, 180, 180];
+  const dens = +input.density || DEFAULT_DENSITY, pv = input.printVolume || bedSize();
   const sz = ext.map(r2), fitsAsIs = sz.every((v, k) => v <= pv[k] + 1e-6), sorted = [...sz].sort((x, y) => x - y), bed = [...pv].sort((x, y) => x - y), fitsTurned = sorted.every((v, k) => v <= bed[k] + 1e-6);
   const partsVol = parts.reduce((s, p) => s + meshVolume(p.pos, p.idx), 0);
   const vals = clear.filter((c) => c.clearance_mm != null);

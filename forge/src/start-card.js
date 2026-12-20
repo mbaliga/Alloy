@@ -44,7 +44,7 @@ const CSS = `
 #startcard .sc-l{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
 #startcard .sc-t{font-size:13.5px;line-height:1.4;color:var(--ink)}
 #startcard .sc-b{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:14px;font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;border:0;color:inherit;background:none}
-#startcard .sc-b.pri{background:var(--acc);color:var(--on-acc,#06231a)}
+#startcard .sc-b.pri{background:var(--acc);color:var(--on-acc,var(--pal-chip-ink))}
 #startcard .sc-b.alt{background:var(--pt-fill,rgba(255,255,255,.1))}
 #startcard .sc-b:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #startcard .sc-f{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--dim);text-align:center}
