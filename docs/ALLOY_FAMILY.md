@@ -67,7 +67,7 @@ The Slicer is Java and C++, the web apps are JavaScript, and the Slicer is AGPL.
 
 **Not shared, on purpose:** the slicing engine and its AGPL code, the native OCCT binaries, and the two viewport implementations (three.js and OpenGL ES). They share the tokens and the spec, not code.
 
-**D7 · Licence of `packages/tokens/` and the conformance corpus.** Both are covered by the [Alloy Paid Commercial Licence](../LICENSE). Reusing these materials in the AGPL Slicer would require a separate licence decision before the proposed S1 and S2 integrations.
+**D7 · Licence of `packages/tokens/` and the conformance corpus.** `packages/tokens/` is MIT by the owner's decision of 20 Dec 2026 ([its licence](../packages/tokens/LICENSE)), so the AGPL Slicer can read the machines and theme tokens (S1). The conformance corpus stays under the [Alloy Paid Commercial Licence](../LICENSE); reusing it in the AGPL Slicer (S2) still needs a separate licence decision.
 
 **Order and risk.** S1 first: it removes real duplication, touches no engine code and can be reversed by deleting a directory. S2 next because it finds out whether the two OCCT builds actually agree. S3 and S4 wait for Draft (F0), since that is when a second web consumer exists. The risk to watch is drift: every step above ships with a test that fails when the copies disagree.
 

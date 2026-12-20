@@ -17,7 +17,6 @@ COMMERCIAL = (
         "packages/core/LICENSE",
         "packages/kernel/LICENSE",
         "packages/solver2d/LICENSE",
-        "packages/tokens/LICENSE",
         "runner/LICENSE",
     ),
 )
@@ -25,11 +24,16 @@ SLICER = (
     "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6",
     ("android/LICENSE", "slicer-ports/LICENSE"),
 )
+# The shared tokens are MIT by the owner's decision of 20 Dec 2026 (decision D7), so the AGPL Slicer can read them.
+TOKENS_MIT = (
+    "13d6b38854c57bfd154706ca4b95993fe2e875f440a74b988901d2957b50cfb8",
+    ("packages/tokens/LICENSE",),
+)
 
 
 def main(root):
     errors = []
-    for expected, paths in (COMMERCIAL, SLICER):
+    for expected, paths in (COMMERCIAL, SLICER, TOKENS_MIT):
         for name in paths:
             licence = root / name
             if not licence.is_file() or licence.is_symlink():
