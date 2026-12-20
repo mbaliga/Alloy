@@ -17,6 +17,8 @@ name: Runner with real Elmer
 # request changed (BRACKET_PATHS and RUNNER_PATHS). A manual dispatch runs both.
 # The A2 enclosure job (CX-9) follows the same rule: it runs when A2's code (the package, its bundle, the voxel-core and shared files
 # bundled into it), the enclosure case or its stored reference and inputs hash, or the runner change, or on demand (ENCLOSURE_PATHS).
+# The A5 airflow job (CX-10) likewise: Airflow's code, its case file or stored OpenFOAM reference, the reference tools, or the runner
+# (AIRFLOW_PATHS). OpenFOAM comes from Ubuntu 24.04's own archive, pinned by version and sha256 (runner/ci/install-openfoam.sh).
 on:
   push:
     paths:
@@ -30,6 +32,9 @@ on:
       - 'forge/analysis/voxel-core/**'
       - 'forge/analysis/thermal-3d/**'
       - 'forge/analysis/shared/use-profile.js'
+      - 'forge/analysis/airflow/**'
+      - 'forge/examples/ext/airflow/**'
+      - 'forge/analysis/shared/vent-account.js'
       - '.github/workflows/runner-elmer.yml'
   pull_request:
     paths:
@@ -43,6 +48,9 @@ on:
       - 'forge/analysis/voxel-core/**'
       - 'forge/analysis/thermal-3d/**'
       - 'forge/analysis/shared/use-profile.js'
+      - 'forge/analysis/airflow/**'
+      - 'forge/examples/ext/airflow/**'
+      - 'forge/analysis/shared/vent-account.js'
       - '.github/workflows/runner-elmer.yml'
   workflow_dispatch:
     inputs:
@@ -58,6 +66,9 @@ on:
       enclosure_element_order:
         description: 'Element order for the enclosure reference: 2 = second-order (p:2) elements, 1 = linear tetrahedra (A2-ref)'
         default: '2'
+      airflow_mesh_mm:
+        description: 'Cell sizes (mm) at the enclosure for the OpenFOAM airflow reference, coarsest first; each study also solves size / 1.5 (CX-10)'
+        default: '2'
 
 permissions:
   contents: read
@@ -69,6 +80,11 @@ env:
   # sha256 of that .deb as the PPA served it on 2026-12-17 (logged by install-elmer.sh in run 50177659267). ElmerSolver itself
   # reports "Version: 26.2-unknown (Rev: unknown)", so it cannot be checked by its own banner.
   ELMER_DEB_SHA256: '7e80e5204e642418c2cb19e7210b35f1e7cbb647cd2f0cc6b8b78632b533d499'
+  # OpenFOAM (CX-10): ESI OpenCFD's OpenFOAM v1912 as Ubuntu 24.04 packages it (noble/universe, packages openfoam and libopenfoam). The
+  # sha256 values are those Ubuntu's archive lists for the two .debs (apt-cache show, 2026-12-19). See runner/ci/install-openfoam.sh.
+  OPENFOAM_PIN: '1912.200626-2build3'
+  OPENFOAM_DEB_SHA256: '356f9a583fcb6c57c9972e835f2167b489ea2b6a974644947296049f20db78a6'
+  LIBOPENFOAM_DEB_SHA256: '7ec560c410bfd37723febb5477da086c7432ae05c522a2a5b654f557860fd77d'
 
 concurrency:
   group: runner-elmer-${{ github.ref }}
@@ -83,6 +99,7 @@ jobs:
       runner: ${{ steps.which.outputs.runner }}
       bracket: ${{ steps.which.outputs.bracket }}
       enclosure: ${{ steps.which.outputs.enclosure }}
+      airflow: ${{ steps.which.outputs.airflow }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,11 +118,14 @@ jobs:
           # enclosure case (the case file, its generator, the stored reference and the inputs hash with the runner package it uses), the tool
           # that makes the Elmer reference, and the runner itself
           ENCLOSURE_PATHS: '^(runner/|forge/analysis/thermal-3d/|forge/analysis/voxel-core/(correlations|grid|cg|gpu)\.js$|forge/analysis/shared/use-profile\.js$|forge/examples/ext/thermal-3d/|forge/examples/ext/runner/|forge/analysis-validation/cases/thermal-3d\.json$|forge/analysis-validation/gen-thermal-3d-cases\.mjs$|forge/analysis-validation/reference/enclosure-elmer\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/tools/make-reference\.mjs$)'
+          # the A5 airflow enclosure (CX-10): Airflow's code (the package, its bundle, the voxel core and the shared vent code bundled into it),
+          # the airflow case file and its stored OpenFOAM reference, the inputs hash and the tool that makes the reference, and the runner
+          AIRFLOW_PATHS: '^(runner/|forge/analysis/airflow/|forge/analysis/voxel-core/(grid|lbm|gpu-lbm)\.js$|forge/analysis/shared/vent-account\.js$|forge/examples/ext/airflow/|forge/examples/ext/runner/|forge/analysis-validation/cases/airflow\.json$|forge/analysis-validation/reference/airflow-enclosure-openfoam\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/analysis-validation/harness\.mjs$|forge/tools/make-reference\.mjs$|\.github/workflows/runner-elmer\.yml$)'
         run: |
           set -eu
           if [ "$EVENT" = "workflow_dispatch" ]; then
             echo "Dispatched by hand: every job runs."
-            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; echo "airflow=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           base="${PR_BASE:-$BEFORE}"
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
@@ -114,23 +134,24 @@ jobs:
           fi
           if [ -z "$base" ]; then
             echo "No base to compare with: every job runs."
-            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "runner=true" >> "$GITHUB_OUTPUT"; echo "bracket=true" >> "$GITHUB_OUTPUT"; echo "enclosure=true" >> "$GITHUB_OUTPUT"; echo "airflow=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           files="$(git diff --name-only "$base" HEAD)"
           echo "Changed since $base:"; echo "$files"
-          runner=false; bracket=false; enclosure=false
+          runner=false; bracket=false; enclosure=false; airflow=false
           if echo "$files" | grep -Eq "$RUNNER_PATHS"; then runner=true; fi
           if echo "$files" | grep -Eq "$BRACKET_PATHS"; then bracket=true; fi
           if echo "$files" | grep -Eq "$ENCLOSURE_PATHS"; then enclosure=true; fi
-          echo "runner=$runner bracket=$bracket enclosure=$enclosure"
-          echo "runner=$runner" >> "$GITHUB_OUTPUT"; echo "bracket=$bracket" >> "$GITHUB_OUTPUT"; echo "enclosure=$enclosure" >> "$GITHUB_OUTPUT"
+          if echo "$files" | grep -Eq "$AIRFLOW_PATHS"; then airflow=true; fi
+          echo "runner=$runner bracket=$bracket enclosure=$enclosure airflow=$airflow"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"; echo "bracket=$bracket" >> "$GITHUB_OUTPUT"; echo "enclosure=$enclosure" >> "$GITHUB_OUTPUT"; echo "airflow=$airflow" >> "$GITHUB_OUTPUT"
 
   reference-cases:
-    name: Runner reference cases (real gmsh and ElmerSolver)
+    name: Runner reference cases (real gmsh, ElmerSolver and OpenFOAM)
     needs: changes
     if: needs.changes.outputs.runner == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: runner
@@ -151,6 +172,18 @@ jobs:
         env:
           ALLOY_RUNNER_REQUIRE_ELMER: '1'
         run: node --test --test-reporter=spec test/elmer-real.test.mjs
+      - name: Keep the pinned OpenFOAM build (cache, keyed on the pin)
+        uses: actions/cache@v4
+        with:
+          path: ~/openfoam-deb
+          key: openfoam-${{ env.OPENFOAM_PIN }}-noble-amd64
+      - name: Install the pinned OpenFOAM (Ubuntu archive, version and sha256 checked)
+        working-directory: .
+        run: bash runner/ci/install-openfoam.sh
+      - name: Real-OpenFOAM cases (CX-10 commissioning; conservation of mass; a missing OpenFOAM fails here instead of skipping)
+        env:
+          ALLOY_RUNNER_REQUIRE_OPENFOAM: '1'
+        run: node --test --test-reporter=spec test/openfoam-real.test.mjs
       - name: All runner tests
         run: npm test
 
@@ -302,6 +335,82 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: enclosure-elmer-reference
+          path: |
+            ${{ runner.temp }}/reference/
+            ${{ runner.temp }}/sizes/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # X-7 (CX-10): the A5 validation case that waits for an OpenFOAM reference (forge/analysis-validation/cases/airflow.json,
+  # enclosure-forced-vs-openfoam). make-reference asks the runner for a steady simpleFoam solve (k-omega SST, the real viscosity of air) of
+  # the vented enclosure in the same box and free stream as Forge's Airflow package, with a two-mesh study, and writes the file only if a
+  # real OpenFOAM solved it, the study converged (every plane within the runner's 2 %) and both solves were steady (residual targets met,
+  # or every plane's flow within 0.5 % over the last five samples). The harness then compares Airflow with it: 10 % tolerance, unchanged.
+  airflow-vs-openfoam:
+    name: A5 airflow enclosure against a fresh OpenFOAM reference
+    needs: changes
+    if: needs.changes.outputs.airflow == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Keep the pinned OpenFOAM build (cache, keyed on the pin)
+        uses: actions/cache@v4
+        with:
+          path: ~/openfoam-deb
+          key: openfoam-${{ env.OPENFOAM_PIN }}-noble-amd64
+      - name: Install the pinned OpenFOAM (Ubuntu archive, version and sha256 checked)
+        run: bash runner/ci/install-openfoam.sh
+      - name: Install Forge (node_modules is not committed)
+        working-directory: forge
+        run: npm ci
+      - name: Start the runner on 127.0.0.1 with a throwaway token
+        run: |
+          set -eu
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "ALLOY_RUNNER_TOKEN=$token" >> "$GITHUB_ENV"
+          ALLOY_RUNNER_TOKEN="$token" ALLOY_RUNNER_JOB_TIMEOUT_S=3000 ALLOY_RUNNER_DATA="$RUNNER_TEMP/runner-data" nohup node runner/bin/alloy-runner.mjs > "$RUNNER_TEMP/runner.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/v1/health && break; sleep 1; done
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/v1/health | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const h=JSON.parse(s);console.log(JSON.stringify(h.adapters.openfoam));if(!h.adapters.openfoam.ok)process.exit(1);})'
+      # Every size is run; the reference is made from the FINEST size whose study converged (the A2-ref rule), and every size's file is printed.
+      - name: Make the airflow reference with real OpenFOAM (every cell size; the finest whose study converges is used)
+        working-directory: forge
+        env:
+          MESH_MM: ${{ inputs.airflow_mesh_mm }}
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/reference" "$RUNNER_TEMP/sizes"
+          best=""
+          for h in ${MESH_MM:-2}; do
+            echo "--- cell size $h mm at the enclosure (study: $h and $h / 1.5 mm)"
+            if node tools/make-reference.mjs --case airflow/enclosure-forced-vs-openfoam --runner http://127.0.0.1:8787 --token "$ALLOY_RUNNER_TOKEN" --mesh-mm "$h" --openfoam-pin "$OPENFOAM_PIN" --openfoam-sha256 "$OPENFOAM_DEB_SHA256" --libopenfoam-sha256 "$LIBOPENFOAM_DEB_SHA256" --out "$RUNNER_TEMP/sizes/airflow-enclosure-openfoam-$h.json"; then best="$h"; fi
+          done
+          if [ -z "$best" ]; then echo "No cell size gave a converged study of steady solves, so no reference was made (make-reference's rule)."; exit 1; fi
+          echo "finest converged size: $best mm"
+          cp "$RUNNER_TEMP/sizes/airflow-enclosure-openfoam-$best.json" "$RUNNER_TEMP/reference/airflow-enclosure-openfoam.json"
+      - name: A5 airflow cases, enclosure-forced-vs-openfoam compared with that reference (SKIPPED when none was made)
+        if: always()
+        working-directory: forge
+        run: node analysis-validation/harness.mjs --only airflow.json --reference-dir "$RUNNER_TEMP/reference" --md "$RUNNER_TEMP/reference/airflow-table.md"
+      - name: Print the airflow reference (the file as made, for the record)
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/sizes/*.json; do echo "=== $f"; node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify({values:r.values,mesh:r.source.mesh,study:r.source.study,study_second:r.source.study_second,info:r.source.info,inputs_hash:r.source.inputs_hash}))' "$f"; done || true
+          echo "=== the reference used"; cat "$RUNNER_TEMP/reference/airflow-enclosure-openfoam.json" || true
+      - name: Runner log
+        if: always()
+        run: tail -n 80 "$RUNNER_TEMP/runner.log" || true
+      - name: Keep the reference and the table (evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airflow-openfoam-reference
           path: |
             ${{ runner.temp }}/reference/
             ${{ runner.temp }}/sizes/

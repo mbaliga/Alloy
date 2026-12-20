@@ -4,7 +4,7 @@
 runs every case in `cases/*.json` through the real runner and a real package Worker (or, for `function` and `core` cases, the
 package's own functions) and prints a table. A case that misses its tolerance fails the run (exit 1). Tolerances are written in the
 case file before the run and are never adjusted by the harness. An analysis that returns `validity: "validated"` must pass **every**
-one of its cases, or the run fails.
+one of its cases, or the run fails, except cases scoped to another mode (`validates`, below).
 
 ## Case file
 
@@ -24,6 +24,23 @@ Kinds:
 | `reference` | the analysis on a design, against numbers in a data file | `expect: [{ metric, refKey, tol }]`, the value comes from `values[refKey]` of `referenceFile` |
 
 A tolerance is exactly one of `{ "rel": x }` (fraction of the expected value) or `{ "abs": x }` (in the unit of the value).
+
+`expectValidity` (optional, kinds `(none)` and `reference`): the validity the run must return, or the case fails.
+
+### Scope of a case: `validates`
+
+A case of any kind may carry `"validates": "<mode>"`, one lower-case word naming the mode of the analysis it gates (for example `"forced"` or
+`"natural"`). The rule "an analysis that returns `validated` must pass every one of its cases" then reads: every case must pass **except a case
+scoped to a mode other than the one validated**. The validated mode is the scope of the case(s) whose run returned `validated`; if any of them is
+unscoped, the claim is for the whole analysis and every case gates it, scoped or not. Otherwise the rule is as strict as before: a skipped,
+failing or diverging case that is unscoped, or scoped to the validated mode, fails the `(rule)` row. A scoped case is still run and reported
+as it is (a SKIPPED case is still not a pass and is still counted in the summary); when it is what the scope lets through, an INFO row under
+`(rule)` says so. A case with a `validates` scope that is not one lower-case word is refused by the lint.
+
+Currently (owner's decision, 20 Dec 2026): `airflow.json` / `enclosure-forced-vs-openfoam` is `validates: "forced"` (with `expectValidity:
+"validated"`) and `enclosure-natural-vs-chtmultiregionfoam` is `validates: "natural"`, so Airflow returns `validated` for exactly the inputs of the
+forced OpenFOAM case while the natural case is skipped for want of a reference; natural convection stays `experimental`. Every other airflow case
+is unscoped and gates the claim.
 
 ## Cases that need the Alloy Runner
 
@@ -45,7 +62,7 @@ design and settings the reference solver used. If the file does not exist the ca
     SKIPPED (not a pass): skipped: needs runner (reference file ... not found)
 
 A skipped case is **not** counted as a pass, does not fail the run, and, because the analysis then has a case that has not passed,
-blocks the analysis from returning `validated`. The count appears in the summary line (`N case(s) SKIPPED`).
+blocks the analysis from returning `validated` (unless the case is scoped to another mode, `validates` above). The count appears in the summary line (`N case(s) SKIPPED`).
 
 **Producing a reference file.** `node tools/make-reference.mjs --case <structural/bracket-vs-elmer|thermal-3d/enclosure-vs-elmer-fine> --runner <url> --token <token> [--mesh-mm n] [--elmer-pin p]` (`npm run reference:make -- ...`)
 builds the case's design, sends it to **your** Alloy Runner with a two-mesh study, and writes the file only when the solve was done by a real Elmer (adapter `elmer`, never the
@@ -75,7 +92,7 @@ peaks sit at the upper end of the fillet. The tolerance is unchanged, so that jo
 owner decides otherwise (`docs/status/CX-8.md`).
 
 Currently pending: `structural.json` / `bracket-vs-elmer` (A3, below), `thermal-3d.json` / `enclosure-vs-elmer-fine` (A2: 3D enclosure against Elmer within 5 % max-temperature error at
-`fine`), and, for A5, `airflow.json` / `enclosure-forced-vs-openfoam` (total flow through the vents within 10 %, file `reference/airflow-enclosure-openfoam.json`, key `through_flow_L_s`) and `enclosure-natural-vs-chtmultiregionfoam` (peak temperature rise within 10 %, file `reference/airflow-natural-chtmultiregionfoam.json`, key `max_temperature_rise_K`). The runner's OpenFOAM adapter (`runner/`) is written and stub-tested but has never run OpenFOAM, and Forge does not submit flow jobs, so neither airflow reference can be produced yet.
+`fine`), and, for A5, `airflow.json` / `enclosure-forced-vs-openfoam` (total flow through the vents within 10 %, file `reference/airflow-enclosure-openfoam.json`, key `through_flow_L_s`) and `enclosure-natural-vs-chtmultiregionfoam` (peak temperature rise within 10 %, file `reference/airflow-natural-chtmultiregionfoam.json`, key `max_temperature_rise_K`). The forced-flow reference is produced (CX-10): `node tools/make-reference.mjs --case airflow/enclosure-forced-vs-openfoam --runner <url> --token <token> --mesh-mm 2` sends the runner a flow job built by `reference-inputs.mjs` (`flowRequest`: the case's geometry in the package's own box and free stream, the vent planes from the case's `runnerFlow`), and writes the file only for a real OpenFOAM, a converged two-mesh study and steady solves on both meshes; the through flow is the smaller of the total air in and out over the vents, as the package counts it. The CI job "A5 airflow enclosure against a fresh OpenFOAM reference" makes it. The natural-convection reference cannot be produced: the runner has no `chtMultiRegionFoam` case.
 
 ### Documented expected divergence
 
@@ -96,7 +113,7 @@ Currently: `thermal-3d.json` / `enclosure-2-handheld-pc` (A1 against A2, 20.8 % 
 
 ### A5 airflow cases
 
-`cases/airflow.json` mixes `function` cases (the package's own reference problems, called through `__core`: `refCavity` Ghia lid-driven cavity, `refCylinder` Schaefer-Turek 2D-2 Strouhal number, `refPoiseuille`, `refDeVahl` the heated cavity), `run` cases through the real runner and a Worker (a closed box: no through flow; a duct: mass balance) and the two OpenFOAM `reference` cases (SKIPPED). The reference problems memoise their run, so a case with two calls on one problem runs it once. `slow/airflow-slow.json` has the Re 1000 cavity at 128 x 128 and the cylinder at 66 cells across (minutes on the CPU; `npm run test:analysis:slow`). The tolerances were written down before the runs; for the Ghia and Strouhal cases they are this repository's (the spec gives none), for the Nusselt number the spec's 2 %.
+`cases/airflow.json` mixes `function` cases (the package's own reference problems, called through `__core`: `refCavity` Ghia lid-driven cavity, `refCylinder` Schaefer-Turek 2D-2 Strouhal number, `refPoiseuille`, `refDeVahl` the heated cavity), `run` cases through the real runner and a Worker (a closed box: no through flow; a duct: mass balance) and the two OpenFOAM `reference` cases: the forced-flow enclosure (compared with a committed reference since CX-10; since A5-fix it passes, 2.6 % low against 10 %, `docs/status/A5-fix.md`) and the natural-convection enclosure (SKIPPED: no reference can be made). The reference problems memoise their run, so a case with two calls on one problem runs it once. `slow/airflow-slow.json` has the Re 1000 cavity at 128 x 128 and the cylinder at 66 cells across (minutes on the CPU; `npm run test:analysis:slow`). The tolerances were written down before the runs; for the Ghia and Strouhal cases they are this repository's (the spec gives none), for the Nusselt number the spec's 2 %.
 
 ### A6a durability cases
 

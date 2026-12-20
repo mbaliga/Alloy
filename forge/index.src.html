@@ -245,7 +245,8 @@ body.kbusy #kstate{color:var(--acc)}
 .pop button.mi{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink);min-height:36px;font-size:13px;width:100%}
 .pop button.mi:hover{background:var(--glass2);color:var(--acc)}
 .pop button.mi[hidden]{display:none}
-@media(pointer:coarse){.pop button.mi,#offpop button.mi,#offpop .chip{min-height:44px}} /* touch: every drop-down item (Templates, Export, Offline and the rest) is a 44 px target */
+@media(pointer:coarse){.pop button.mi,#offpop button.mi,#offpop .chip{min-height:44px}}
+#s-lic-msg[data-tone=bad]{color:var(--bad)}#s-lic-msg:empty{display:none}#exp-lic{padding:8px 10px 4px}@media(pointer:coarse){#s-licence .chip{min-height:44px;min-width:44px}} /* Settings > Licence (src/licence-ui.js): a file that did not check says so in the error colour, with its words */ /* touch: every drop-down item (Templates, Export, Offline and the rest) is a 44 px target */
 .pop .mh{font-family:var(--mono);text-transform:uppercase;letter-spacing:.12em;font-size:10px;color:var(--faint);padding:6px 10px 2px}
 .menu{position:relative;display:inline-flex}
 #expm{position:absolute;right:0;top:calc(100% + 8px);bottom:auto;left:auto}
@@ -884,6 +885,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="Your printer bed size: three numbers, e.g. 220,220,250." type="button">i</button></span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
     <div class="orow" id="s-offline"></div>
+    <div class="orow" id="s-licence"></div>
     <button class="chip" id="s-models" type="button">Models…</button>
     <button class="chip" id="s-ext" type="button">Extensions…</button>
     <button class="chip" id="s-keys" type="button">Keyboard shortcuts…</button>

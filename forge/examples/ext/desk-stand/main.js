@@ -4,20 +4,46 @@
 // Frame: x = length (front at -x), y = up, z = width. The feet stand down from the base's bottom face (y = frame.bottom.y) near the
 // corners of its flat part, each moved inward along x until it is clear of every opening. Tilt: the rear feet are taller, so the case
 // leans toward the person in front of it.
+// Size: a diameter left blank is auto (see plan()); a diameter the person set is used as given.
 const INTO = 0.3; // how far a foot reaches into the floor, so it fuses
 const r2 = (v) => Math.round(v * 100) / 100;
 const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const AIR = 3; // mm of air a bottom opening needs under it (rule of thumb)
+const MIN_D = 4; // the thinnest foot the stability row accepts (mm)
+// Foot size auto (diameter left blank, the default since CC-9b): try AUTO_D first, then 0.5 mm smaller each time down to AUTO_MIN, and use
+// the largest that has a clear place for all four feet. AUTO_MIN is MIN_D, the thinnest foot the stability row accepts, so auto and that row
+// use one limit (CC-9b: S09's vents leave room for 4.5 mm feet only); auto never goes below it. A diameter
+// the person set (a number or a parameter, and every project saved before auto, which wrote 8) is kept as given.
+const AUTO_D = 8, AUTO_MIN = MIN_D;
+const CORNER = { fl: 'front left', fr: 'front right', rl: 'rear left', rr: 'rear right' };
 
 function plan(v, F) {
   if (!F) return { ok: false, reason: 'there is no enclosure to stand on feet' };
-  const d = num(v.diameter, 8), hF = num(v.height, 4), tiltDeg = v.stand === 'tilt' ? num(v.tilt, 15) : 0;
+  if (typeof v.diameter === 'number' && Number.isFinite(v.diameter)) return planAt(v.diameter, v, F);
+  const first = planAt(AUTO_D, v, F);
+  if (!first.missing.length) return { ...first, auto: `feet auto: ${AUTO_D} mm (fits)` };
+  // why the default size does not fit: the opening in front of the first foot that has no place, at its corner
+  const why = first.blocked ? `an ${AUTO_D} mm foot would sit over ${first.blocked.open} (${CORNER[first.blocked.corner]} foot)` : `${AUTO_D} mm feet: ${first.missing[0]}`;
+  for (let t = AUTO_D * 2 - 1; t >= AUTO_MIN * 2; t--) {
+    const p = planAt(t / 2, v, F);
+    if (!p.missing.length) return { ...p, auto: `feet auto: ${t / 2} mm, ${why}` };
+  }
+  // nothing from AUTO_D down to AUTO_MIN fits: fail with what auto tried, and name the largest size down to MIN_D that would fit
+  let fits = null;
+  for (let t = AUTO_MIN * 2 - 1; t >= MIN_D * 2 && fits == null; t--) if (!planAt(t / 2, v, F).missing.length) fits = t / 2;
+  const hint = `feet auto tried ${AUTO_D} down to ${AUTO_MIN} mm: the bottom openings leave no room for a ${AUTO_MIN} mm foot there; ${fits != null ? `a ${fits} mm foot fits: set diameter ${fits}` : `no foot of at least ${MIN_D} mm fits: use another mount`}`;
+  return planAt(AUTO_MIN, v, F, hint);
+}
+
+function planAt(d, v, F, autoHint = null) {
+  const hF = num(v.height, 4), tiltDeg = v.stand === 'tilt' ? num(v.tilt, 15) : 0;
   const yB = F.bottom.y, m = d / 2 + 0.5;
   const za = F.bottom.z[0] + m, zb = F.bottom.z[1] - m;
   const xa = F.bottom.x[0] + m, xb = F.bottom.x[1] - m, mid = (xa + xb) / 2;
   const footBox = (x, z, h) => ({ lo: [x - d / 2, yB - h, z - d / 2], hi: [x + d / 2, yB + INTO, z + d / 2] });
   const meets = (a, b) => [0, 1, 2].every((k) => Math.min(a.hi[k], b[2 * k + 1]) - Math.max(a.lo[k], b[2 * k]) > 0.01);
-  const clear = (x, z, h) => !(F.open || []).some((o) => meets(footBox(x, z, h), o.box));
+  const blocker = (x, z, h) => (F.open || []).find((o) => meets(footBox(x, z, h), o.box));
+  const clear = (x, z, h) => !blocker(x, z, h);
   // each foot starts at its corner and moves inward (along x first, then across) until it is clear of every opening, never past a third
   // of the way to the middle across, nor past the middle along
   const zMid = (za + zb) / 2;
@@ -31,7 +57,10 @@ function plan(v, F) {
   };
   const corners = { fl: place(-1, -1, hF), fr: place(-1, 1, hF), rl: place(1, -1, hF), rr: place(1, 1, hF) };
   const missing = [];
-  const hint = `the bottom openings leave no room for a ${d} mm foot there; try a smaller diameter`;
+  const hint = autoHint || `the bottom openings leave no room for a ${d} mm foot there; try a smaller diameter`;
+  const lost = ['fl', 'fr', 'rl', 'rr'].find((k) => !corners[k]); // the first foot with no place, and the opening at its corner (auto's why)
+  const at = lost && blocker(lost[0] === 'f' ? xa : xb, lost[1] === 'l' ? za : zb, hF);
+  const blocked = at ? { corner: lost, open: at.name || at.kind } : null;
   if (!corners.fl || !corners.fr) missing.push(`no clear place for the front feet (${hint})`);
   if (!corners.rl || !corners.rr) missing.push(`no clear place for the rear feet (${hint})`);
   const front = !missing.length ? Math.max(corners.fl.x, corners.fr.x) : null, rear = !missing.length ? Math.min(corners.rl.x, corners.rr.x) : null;
@@ -52,7 +81,7 @@ function plan(v, F) {
     marginZ = r2(Math.min(cz - zl, zr - cz) / (zr - zl));
   }
   const bottomOpen = (F.open || []).filter((o) => o.kind !== 'screw' && o.box[2] < yB - 0.05).map((o) => o.name);
-  return { ok: true, d, hF: r2(hF), hR, tilt: tiltDeg, feet, missing, margin, marginZ, bottomOpen: [...new Set(bottomOpen)], yTip: r2(yB - Math.max(hF, hR)) };
+  return { ok: true, d, hF: r2(hF), hR, tilt: tiltDeg, feet, missing, margin, marginZ, bottomOpen: [...new Set(bottomOpen)], yTip: r2(yB - Math.max(hF, hR)), blocked, auto: null };
 }
 
 forge.featureType.register('desk-feet', {
@@ -111,5 +140,6 @@ forge.checks.register('desk-fused', (input) => {
     if (p.feet.length && !(body.bbox && body.bbox.min[1] <= p.yTip + 0.05)) bad.push(`${f.name}: the feet are not in the built ${F.body}`);
   }
   const p0 = list[0].p;
-  return { pass: !bad.length, validity: 'estimate', items: bad, detail: bad.length ? bad.join('; ') : `${p0.feet.length} feet, one solid with the ${F.body}, none in front of an opening` };
+  const note = p0.ok && p0.auto && p0.feet.length ? `${p0.auto}; ` : ''; // auto's choice and why, on every build where it placed the feet
+  return { pass: !bad.length, validity: 'estimate', items: bad, detail: bad.length ? bad.join('; ') : `${note}${p0.feet.length} feet, one solid with the ${F.body}, none in front of an opening` };
 });
