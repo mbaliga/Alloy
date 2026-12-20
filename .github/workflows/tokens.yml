@@ -1,0 +1,48 @@
+name: Shared tokens
+
+# packages/tokens (MIT) is read by Forge and the Slicer. Forge's own check (forge/test_tokens.mjs) runs in the Forge workflow;
+# this one fails when a Slicer profile disagrees with machines.json or colors.xml is not what theme.json generates.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/tokens/**'
+      - 'android/app/src/main/assets/profiles/**'
+      - 'android/app/src/main/res/**'
+      - 'android/ci/validate_machine_tokens.py'
+      - 'android/ci/test_validate_machine_tokens.py'
+      - 'android/ci/generate_android_colors.py'
+      - 'android/ci/test_generate_android_colors.py'
+      - '.github/workflows/tokens.yml'
+  pull_request:
+    paths:
+      - 'packages/tokens/**'
+      - 'android/app/src/main/assets/profiles/**'
+      - 'android/app/src/main/res/**'
+      - 'android/ci/validate_machine_tokens.py'
+      - 'android/ci/test_validate_machine_tokens.py'
+      - 'android/ci/generate_android_colors.py'
+      - 'android/ci/test_generate_android_colors.py'
+      - '.github/workflows/tokens.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  slicer-tokens:
+    name: Slicer profiles and colours match the tokens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Profiles agree with machines.json
+        run: python3 ci/validate_machine_tokens.py
+      - name: colors.xml is generated from theme.json
+        run: python3 ci/generate_android_colors.py --check
+      - name: Tests for both scripts
+        run: python3 -B -m unittest -v ci.test_validate_machine_tokens ci.test_generate_android_colors
