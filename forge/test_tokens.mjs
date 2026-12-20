@@ -118,7 +118,9 @@ export function literalsIn(text) {
   const add = (kind, m) => found.push({ kind, text: m[0], line: line(m.index) });
   for (const m of text.matchAll(/(?<![\w.&$])#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![\w(-])/g)) if (!NEUTRAL.has(tripOf(m[1]))) add('colour', m); // #rgb / #rrggbb (not this.#field or &#123;)
   for (const m of text.matchAll(/\b0x([0-9a-fA-F]{6})\b/g)) if (!NEUTRAL.has(tripOf(m[1]))) add('colour', m); // three.js 0xrrggbb
-  for (const m of text.matchAll(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/g)) if (!NEUTRAL.has(`${+m[1]},${+m[2]},${+m[3]}`)) add('colour', m);
+  for (const m of text.matchAll(/rgba?\(\s*(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})/g)) if (!NEUTRAL.has(`${+m[1]},${+m[2]},${+m[3]}`)) add('colour', m); // rgb(r,g,b) and rgb(r g b)
+  for (const m of text.matchAll(/\bhsla?\(/g)) add('colour', m);
+  for (const m of text.matchAll(/(?:\bfill\(|\b(?:bed|plate|printVol\w*|build_?z\w*)\s*[:=]\s*)(\d{2,3})\b/gi)) if (BEDS.flat().includes(+m[1])) add('bed', m); // bed = 180, fill(180)
   for (const m of text.matchAll(/(?:--[\w-]+:\s*|var\(--[\w-]+,\s*)(\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\s*[;})]/g)) if (!NEUTRAL.has(`${+m[1]},${+m[2]},${+m[3]}`)) add('colour', m); // --x:r,g,b for rgba(var(--x),a)
   for (const b of BEDS) for (const m of text.matchAll(new RegExp(`\\[\\s*${b.map((v) => String(+v).replace('.', '\\.') + '(?:\\.0+)?').join('\\s*,\\s*')}\\s*\\]`, 'g'))) add('bed', m);
   for (const m of text.matchAll(/\b(?:density|dens)\b\)*\s*(?:[:=]|\|\||\?\?)\s*(?:[^\n;,]{0,60}?(?:\|\||\?\?)\s*)?(\d+\.\d+)\b/g)) add('density', m); // density: 1.24, dens = x || 1.24, ...density) || 1.24
@@ -131,10 +133,10 @@ export function literalsIn(text) {
 
 test('the literal finder catches every kind of copy (it is what the next test relies on)', () => {
   const bad = ["printVolume: [180, 180, 180]", "plate = [180, 180]", "[256,256,250]", "density: 1.24", "dens = p.density || 1.26", "settings.density) || 1.24",
-    "export const MATERIALS = { pla: 1.24, petg: 1.27 }", "color:#8ff0c4;", "background:#10161a}", "color:#111;", "rgba(143,240,196,.2)", "rgb(13, 18, 21)", "new THREE.Color(0x8ff0c4)",
+    "export const MATERIALS = { pla: 1.24, petg: 1.27 }", "color:#8ff0c4;", "background:#10161a}", "color:#111;", "rgba(143,240,196,.2)", "rgb(13, 18, 21)", "rgb(143 240 196 / .2)", "rgba(143, 240,196,.1)", "hsl(150 70% 75%)", "const bed = 180", "Array(3).fill(180)", "new THREE.Color(0x8ff0c4)",
     "'#e5484d'", "--ls-glow:143,240,196;", "var(--ls-glow,143,240,196)", "bedName || 'A1 mini'", ":root{--acc:#123456}", "body.light{--ink:red}", "--pal-mint:#8ff0c4;"];
   for (const s of bad) assert.ok(literalsIn(s).length, `should be caught: ${s}`);
-  const fine = ['color:#fff', 'background:#000', 'rgba(0,0,0,.3)', 'rgba(255,255,255,.05)', 'this.#add(pkg)', '&#123;', '#selbar{display:flex}', 'var(--pal-mint)', 'rgba(var(--pal-mint-rgb),.2)',
+  const fine = ['color:#fff', 'background:#000', 'rgba(0,0,0,.3)', 'rgba(255,255,255,.05)', 'rgb(0 0 0 / .4)', 'sizes="180x180"', 'this.#add(pkg)', '&#123;', '#selbar{display:flex}', 'var(--pal-mint)', 'rgba(var(--pal-mint-rgb),.2)',
     'const DIR = [180, 0, 0]', 'rotate(180deg)', '0xffffff', 'color: var(--acc)', '--hit:32px', 'opacity: 1.25', 'x.lineWidth = 1.24', 'o.textureDensity = 1.6'];
   for (const s of fine) assert.deepEqual(literalsIn(s), [], `should not be caught: ${s}`);
 });
