@@ -77,7 +77,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || req.headers.has('range')) return;
   if (url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return; // cross-origin and out-of-scope: never ours
-  const rel = url.href.slice(self.registration.scope.length).split('?')[0].split('#')[0];
+  let rel = url.href.slice(self.registration.scope.length).split('?')[0].split('#')[0];
+  // a page of the build reached by its clean URL (the host drops ".html": /timing.html -> /timing) is that page, not the app's shell
+  if (req.mode === 'navigate' && rel && !known.has(rel) && known.has(rel + '.html') && rel + '.html' !== SHELL) rel += '.html';
   if (req.mode === 'navigate' && (rel === '' || rel === SHELL || rel === 'index' || !known.has(rel))) { e.respondWith(shell(req)); return; }
   if (!known.has(rel)) return;
   e.respondWith(caches.open(CACHE).then((c) => c.match(urlOf(rel), MO)).then((hit) => hit || fetch(req)));

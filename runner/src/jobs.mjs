@@ -72,7 +72,7 @@ export class JobStore {
       else { rec.state = 'failed'; rec.stage = 'failed'; rec.error = { code: (e && e.code) || 'E_SOLVER', message: String((e && e.message) || e).slice(0, 2000) }; this.event(rec, 'failed: ' + rec.error.message.slice(0, 200)); }
     } finally {
       clearTimeout(timeout); rec.finished = this.now(); rec.job = { ...rec.job, bodies: rec.job.bodies.map((b) => ({ ...b, bytes: null })) }; // the geometry is dropped
-      for (const d of fs.existsSync(rec.dir) ? fs.readdirSync(rec.dir) : []) if (/^(mesh-|solve-)/.test(d) || d === 'body.stl') fs.rmSync(path.join(rec.dir, d), { recursive: true, force: true }); // keep nothing but the result files
+      for (const d of fs.existsSync(rec.dir) ? fs.readdirSync(rec.dir) : []) if (/^(mesh-|solve-|case$|case-)/.test(d) || d === 'body.stl') fs.rmSync(path.join(rec.dir, d), { recursive: true, force: true }); // keep nothing but the result files
     }
   }
 
