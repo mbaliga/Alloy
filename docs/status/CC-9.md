@@ -6,6 +6,19 @@ Branch `claude/cc-9-close-out`, from `main` at `0933f1a8` (PR #82 merged; CI on 
 
 **No model key in this environment.** Only the rules reader ran. Every real-model number in this file is CR-1's earlier run, quoted from `forge/tools/benchmark/RESULTS.md`; no spend is invented.
 
+## Update before merge (20 Dec 2026, main at `b83f0be7`)
+
+This file was written on 19 Dec at `0933f1a8`. Before the close-out merged, the owner approved and the lead session merged five PRs, and this branch took `main` in. What changed since the sections below were written:
+
+- **Rail mount and benchmark (owner questions 1 and 2): done in PR #84** ([CC-9a](CC-9a.md)). The DIN clip picks its latch by itself (`latch: auto`), S09's split base is fixed in the geometry, desk feet pick their own size down to the package's 4 mm minimum, and the benchmark has `--mount din-rail|wall-mount|desk-stand`. Re-run on this branch after the merge, rules reader: **every architecture (sleeve, clamshell, snap-fit, slide lid) with no mount, DIN rail clip, wall mount ears and desk feet passes 9/9: 144 of 144.** Items 3 and 4 of the list at the end are closed.
+- **A5 Airflow: validated for its reference case** (PRs #83 and #87, [CX-10](CX-10.md), [A5-fix](A5-fix.md)). 0.940 L/s against OpenFOAM's 0.966 L/s, 2.6 % low against a 10 % tolerance. Owner decision: forced flow returns `validated` for exactly the reference inputs; every other input stays `estimate` and natural convection stays `experimental`.
+- **Licence keys (L-2): built** (PR #85, [CC-L2](CC-L2.md)). Forge cannot issue a real licence until the owner runs the keygen and commits the public key.
+- **Timing page on desktop: fixed** (PR #86). The installed offline copy served the app instead of `/timing`.
+- **Device timings (E9):** the owner's phone row is in; the laptop row is still to come and will be added to `docs/FORGE_ROADMAP.md` when he sends it.
+- **Owner decision (20 Dec 2026):** merge the close-out now with the laptop row to follow, so the shared core (CC-10) can start.
+
+Still open from the owner questions below: 3 (a real-model run with a spend cap), 4 (branch protection), 5 (browser tests in CI) and 6 (the board diff in the app).
+
 ## Prerequisites
 
 | Needs first | On main |
@@ -187,4 +200,4 @@ The plan: "on every benchmark board, a one-line brief returns at least one enclo
 16. F1: the classic-feature volume agreement is tested at 3 %, not the ±0.5 % target.
 17. Six items from CR-1's acceptance round are not re-accepted by the owner. Two of them (the ASSUMED tag for a guessed heat-use preset, the cut-off desktop reply sentence) are not fixed.
 
-Beyond Phase 1's definition, for the record: A3 stays `estimate` (no per-metric validity); the airflow package reads 66.7 % low against a real OpenFOAM reference in open PR #83 (CX-10, not merged); the runner's own `validated` needs an operator qualification file; licence keys (L-2) are not built, so Forge cannot be sold yet.
+Beyond Phase 1's definition, for the record: A3 stays `estimate` (no per-metric validity); the runner's own `validated` needs an operator qualification file. (Written on 19 Dec: the airflow divergence and the missing licence keys listed here then are closed; see the update at the top.)
