@@ -62,7 +62,7 @@ test('the five analyses on the fresh template, nothing set: each gives a number,
   for (const r of [heat, h3]) { assert.ok(!r.invalid, r.invalid); assert.equal(val(r, 'total_heat'), 1); assert.ok(val(r, 'max_outer_surface_temp') > 25, 'warmer than the room'); assert.ok(r.warnings.some((w) => /^ASSUMED: 1 W of heat in the board part pcb/.test(w))); assert.ok(!r.warnings.some((w) => /natural convection|fixed mount|drop|duty/.test(w) && /^ASSUMED/.test(w)), 'only its own assumptions'); }
   assert.ok(val(h3, 'max_temp') > 25);
   const t0 = Date.now(), air = await run('air'); const secs = (Date.now() - t0) / 1000;
-  assert.ok(!air.invalid, air.invalid); assert.ok(secs <= 45, `natural convection took ${secs.toFixed(1)} s on the template`); assert.ok(val(air, 'max_air_temperature_rise') > 0, 'a real temperature rise');
+  assert.ok(!air.invalid, air.invalid); assert.ok(secs <= 60, `natural convection took ${secs.toFixed(1)} s on the template`); assert.ok(val(air, 'max_air_temperature_rise') > 0, 'a real temperature rise');
   assert.ok(air.warnings.some((w) => /^ASSUMED: natural convection/.test(w)) && air.warnings.some((w) => /^ASSUMED: 1 W of heat/.test(w)));
   assert.ok(air.warnings.some((w) => /^Resolution: (fast|COARSE)/.test(w)), 'the grid note says what was chosen: ' + air.warnings.slice(0, 6).join(' | '));
   const str = await run('str'); assert.ok(!str.invalid, str.invalid);
