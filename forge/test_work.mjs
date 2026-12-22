@@ -33,3 +33,11 @@ test('a small save made while a large one is being written is not undone by it',
 test('an empty project is empty next time, a first visit has nothing, and a damaged save is not a project', async () => {
   const m = mk(); assert.equal(await m.work.load(), null); m.work.save(project('a')); m.work.save(project('Untitled'), true); assert.equal(await m.make().load(), null); m.ls.set('project', '{"broken'); assert.equal(await m.make().load(), null);
 });
+test('hiding an unchanged page does not write its project over newer work from another tab; an unsaved change is still kept', async () => {
+  const m = mk(), old = project('old tab'), other = m.make();
+  m.work.save(old); other.save(project('newer tab')); m.work.saveChanged(old); assert.equal((await m.make().load()).name, 'newer tab');
+  m.work.saveChanged(project('edited')); assert.equal((await m.make().load()).name, 'edited', 'a project not saved yet is written');
+});
+test('a save that did not fit is tried again when the page is hidden', async () => {
+  const m = mk({ disk: false }), p = project('big', 6e6); await m.work.save(p); const n = m.idb.log.length; await m.work.saveChanged(p); assert.equal(m.idb.log.length, n + 1);
+});

@@ -191,7 +191,8 @@ function renderKState() {
     const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps exact curves and writes true STEP. The 22 MB engine loads once.' : 'Mesh is fast and the default. B-rep gives exact surfaces, fillets and true STEP.';
   }
 }
-const saveWork = () => work.save(S.project, isEmptyProject(S.project) && S.project.name === 'Untitled');
+const untouched = () => isEmptyProject(S.project) && S.project.name === 'Untitled';
+const saveWork = () => work.save(S.project, untouched()), saveChanged = () => work.saveChanged(S.project, untouched());
 function applyResult(res) {
   predicted = null; // the build has landed: gizmos read the real geometry again
   view.clearBodyPreview(); // the shifted look of a just-moved body gives way to the real geometry
@@ -1730,9 +1731,9 @@ async function boot() {
   });
   openFilePickers(); // phones grey out .step and .stl in a filtered picker
   appUi = mountApp({ $, h, tip: tipToggle, blip, keep, whole: () => work.whole, native: nativePlatform(), saveProject: saveProjectFile, hasProject: () => !isEmptyProject(S.project), hasLicence: () => licence().state.mode === 'licensed' });
-  offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform(), install: appUi, beforeReload: () => { saveWork(); return work.flush(); } });
+  offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform(), install: appUi, beforeReload: () => { saveChanged(); return work.flush(); } });
   // a phone may close a page it put in the background, a build still running included: keep the project as it is now
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && document.body.classList.contains('ready')) saveWork(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && document.body.classList.contains('ready')) saveChanged(); });
   mountBack();
   licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
