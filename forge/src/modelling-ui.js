@@ -1,6 +1,6 @@
 // Inspector and Add-menu helpers for the F8 modelling tools (kept out of main.js): defaults for a new feature, body / sketch pickers
 // and the point table of a sketch.
-import { GROUPS } from './modelling-types.js';
+import { GROUPS } from '../../packages/core/src/modelling-types.js';
 
 const FALLBACK_GROUP = { transform: 'Modify', split: 'Modify' };
 /** Group of a feature type in the Add menu. */

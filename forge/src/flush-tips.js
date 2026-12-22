@@ -2,8 +2,8 @@
 // are brought to the surface by setting the Inside parts that hold that face out to Sticks out and designing again (round 19 Q9: four pogo pin
 // tips 1.6 mm behind their holes because two magnets reach as far). Pure (Node-testable): the plan is tried on a copy first, and the parts that
 // still hold a face out after a try are added, so one tap is enough. Locked parts are never changed; a face the board holds cannot be fixed this way.
-import { applyOps } from './model.js';
-import { live } from './part-ops.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { live } from '../../packages/core/src/part-ops.js';
 
 const FLUSH = 0.5; // mm: a tip this far below the surface or less counts as flush (the scorecard row "Sticks-out tips flush or proud")
 

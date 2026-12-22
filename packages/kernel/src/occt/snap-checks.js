@@ -7,7 +7,7 @@
 //   snap strain at assembly (estimate)    1.5 * t * y / L^2 for a constant-section rectangular cantilever, with t and y measured, against the
 //                                         base material's allowable snap strain (analysis/materials.json); labelled an estimate
 //   lip clearance, board held, two halves the clamshell's own rows, measured the same way (the halves are the clamshell's)
-import { SNAP } from '../../templates/pcb-enclosure/snapfit.js';
+import { SNAP } from '../../../core/templates/pcb-enclosure/snapfit.js';
 import { clamshellChecks, CLAMSHELL_CHECKS } from './clamshell-checks.js';
 import { OVERLAP_TOL } from './checks.js'; // the scorecard's own tolerance (a cycle, but only read when a check runs)
 

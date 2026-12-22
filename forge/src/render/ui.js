@@ -7,7 +7,7 @@ import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
 import { IMAGE_PROVIDERS, imageSet, providerName, generateImage, explainImageError } from './providers.js';
 import { openGallery } from './gallery.js';
-import { VIEWPORT, pal } from '../tokens.js';
+import { VIEWPORT, pal } from '../../../packages/core/src/tokens.js';
 
 export const CAPTION = 'AI visualization, not to scale or spec';
 const VIEWS = [['iso', 'Iso'], ['front', 'Front'], ['right', 'Right'], ['top', 'Top'], ['back', 'Back'], ['left', 'Left']];

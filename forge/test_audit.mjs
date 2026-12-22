@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { nextView, classifyView, dirAngles, VIEWS, VIEW_DIRS, CYCLE } from './src/viewnav.js';
 import { buildLayerTree, checkMove, planDrop, violations } from './src/layers-tree.js';
-import { applyOps, wizardProject } from './src/model.js';
+import { applyOps, wizardProject } from '../packages/core/src/model.js';
 import { describeChange } from './src/describe.js';
 import { SHORTCUTS, tipText, fmtKeys } from './src/shortcuts.js';
-import { parseOBJ } from './src/io.js';
+import { parseOBJ } from '../packages/core/src/io.js';
 import { ICONS } from './src/icons.js';
-import { withTokens } from './src/tokens.js';
+import { withTokens } from '../packages/core/src/tokens.js';
 
 test('quick-cycle walks Iso, Top, Front, Right, Iso; Custom restarts at Iso', () => {
   let v = 'iso'; const seen = [v]; for (let i = 0; i < 4; i++) seen.push((v = nextView(v)));
@@ -137,7 +137,8 @@ test('toggles: raised and pressed keys on the rail, the Hyle disc beside a label
 });
 test('no window.confirm, alert or prompt anywhere in the app source', () => {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]));
-  for (const f of walk('src').filter((x) => x.endsWith('.js'))) assert.ok(!/(^|[^.\w])(confirm|alert|prompt)\(/.test(fs.readFileSync(f, 'utf8').replace(/\/\/.*$/gm, '')), f);
+  // forge/src and the shared core and kernel packages it imports (CC-11)
+  for (const f of ['src', '../packages/core/src', '../packages/kernel/src'].flatMap(walk).filter((x) => x.endsWith('.js'))) assert.ok(!/(^|[^.\w])(confirm|alert|prompt)\(/.test(fs.readFileSync(f, 'utf8').replace(/\/\/.*$/gm, '')), f);
 });
 
 // ---------------------------------------------------------------- Raspberry Pi Zero 2 W sample

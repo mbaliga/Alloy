@@ -2,11 +2,11 @@
 // in the viewport. Everything goes through typed ops (set_duty, set_joint, remove_joint) so it is validated, lock-checked and undoable;
 // "Apply fix" commits a flag's proposal as one op list, i.e. one undo step. Same style as the rest of the editor (docs/STYLE.md): glass,
 // mono uppercase labels, explanations behind `i` tips, phone-first, state paired with a word and a shape and never colour alone.
-import { allMaterials, materialOf } from './materials.js';
-import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from './durability.js';
+import { allMaterials, materialOf } from '../../../packages/core/src/analysis/materials.js';
+import { DUTY_PRESETS, DUTY_NOTE, makeDuty, HUMIDITY, INSERTS, INSERT_LABEL, BOLTS, GRADES, newJoint, sizeKey, PULSE_SHAPES, PULSE_LABEL, DROP_SURFACES, dropPulse } from '../../../packages/core/src/analysis/durability.js';
 import { SEVERITIES, sortFlags, flagLabels, flagsToCsv, flagsToMarkdown, marginText } from './risk.js';
 import { buildRegister, registerLabels, registerContext, registerToCsv, registerToMarkdown } from './register.js';
-import { statusText, docHash } from './risk-history.js';
+import { statusText, docHash } from '../../../packages/core/src/analysis/risk-history.js';
 import { buildTestPlan } from './testplan.js';
 
 export const SEV_GLYPH = { high: '▲', medium: '◆', low: '●', info: '○' };

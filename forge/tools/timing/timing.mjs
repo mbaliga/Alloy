@@ -4,8 +4,8 @@
 // the headless test passes a local OCCT session or fakes. Nothing is sent anywhere: the numbers are shown for the owner to copy.
 import { starterProject, STARTER } from '../../src/starter.js';
 import { localPlan } from '../../src/local-prompt.js';
-import { applyOps } from '../../src/model.js';
-import { prepareInput } from '../../src/analysis/setup.js';
+import { applyOps } from '../../../packages/core/src/model.js';
+import { prepareInput } from '../../../packages/core/src/analysis/setup.js';
 import { etaSeconds } from '../../src/analysis/eta.js';
 
 export const SCHEMA = 'alloy-timing/1';

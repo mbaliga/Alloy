@@ -1,7 +1,7 @@
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { wizardProject, applyOps, defaultFeature, clone } from './src/model.js';
-import { makeScope } from './src/expr.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { wizardProject, applyOps, defaultFeature, clone } from '../packages/core/src/model.js';
+import { makeScope } from '../packages/core/src/expr.js';
 const wasm = await Module(); wasm.setup();
 
 const sc = makeScope([{ name: 'a', expr: '2*3' }, { name: 'b', expr: 'a + sin(90) + 2^3' }]);

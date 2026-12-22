@@ -1,7 +1,7 @@
 // Compare saved IDF measurements in Forge coordinates, independent of export record order.
 import { buildIdfProject } from './idf.js';
-import { clone } from '../model.js';
-import { pcbFromTags } from '../pcb-tags.js';
+import { clone } from '../../../packages/core/src/model.js';
+import { pcbFromTags } from '../../../packages/core/src/pcb-tags.js';
 
 const encode = JSON.stringify;
 const same = (a, b) => encode(a) === encode(b);

@@ -2,12 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { emptyProject, applyOps, migrate, TYPES, fieldsFor, projectForAI } from './src/model.js';
-import { RECIPES, RECIPE_IDS, KINDS, organicPrompt, ORGANIC_PHRASES } from './src/organic-ai.js';
+import { emptyProject, applyOps, migrate, TYPES, fieldsFor, projectForAI } from '../packages/core/src/model.js';
+import { RECIPES, RECIPE_IDS, KINDS, organicPrompt, ORGANIC_PHRASES } from '../packages/core/src/organic-ai.js';
 import { localPlan } from './src/local-prompt.js';
-import { systemPrompt } from './src/ai.js';
+import { systemPrompt } from '../packages/core/src/ai.js';
 import { renderApiDoc } from './tools/gen-extension-api.mjs';
-import { LIMITS } from './src/organic.js';
+import { LIMITS } from '../packages/core/src/organic.js';
 
 const ops = (P, o, opts) => applyOps(P, Array.isArray(o) ? o : [o], opts);
 const tower = () => ops(emptyProject(), { op: 'design_organic', recipe: 'twisting_tower' }).project;

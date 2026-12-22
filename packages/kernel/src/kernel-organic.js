@@ -1,8 +1,8 @@
 // Manifold hook for the organic feature types: turns a skin / ribbon / blend feature into a solid, and applies a warp to a body.
 // The pure geometry lives in src/organic.js; this file evaluates the feature's expressions, builds the mesh, checks it and wraps it.
-import { makeScope } from './expr.js';
-import { isOrganic } from './organic-types.js';
-import { LIMITS, skinResolution, skinGrid, ribbonGrid, gridToMesh, offsetGrid, isWatertight, blendSdf, blendBounds, warpFn, signedVolume } from './organic.js';
+import { makeScope } from '../../core/src/expr.js';
+import { isOrganic } from '../../core/src/organic-types.js';
+import { LIMITS, skinResolution, skinGrid, ribbonGrid, gridToMesh, offsetGrid, isWatertight, blendSdf, blendBounds, warpFn, signedVolume } from '../../core/src/organic.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export { isOrganic };

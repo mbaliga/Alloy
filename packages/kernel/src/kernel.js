@@ -1,12 +1,12 @@
 // Geometry kernel: evaluates the feature tree into Manifold solids. Environment-agnostic (pass the manifold wasm handle).
-import { makeScope } from './expr.js';
-import { TYPES, fieldsFor } from './model.js';
+import { makeScope } from '../../core/src/expr.js';
+import { TYPES, fieldsFor } from '../../core/src/model.js';
 import { profileSolid, modellingStep } from './kernel-profile.js'; // F8 modelling tools
-import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
-import { holeManifold } from './hole-types.js'; // HOLES
+import { PROFILE_SOLIDS, isModelling } from '../../core/src/modelling-types.js';
+import { holeManifold } from '../../core/src/hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
-import { VIEWPORT } from './tokens.js';
-import { b64ToBytes, bytesToB64 } from './b64.js';
+import { VIEWPORT } from '../../core/src/tokens.js';
+import { b64ToBytes, bytesToB64 } from '../../core/src/b64.js';
 export { bytesToB64 }; // the document's base64 helper (b64.js), kept here for callers that import it from the kernel
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };

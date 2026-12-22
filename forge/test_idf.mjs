@@ -5,11 +5,11 @@ import Module from 'manifold-3d';
 import OcctImport from 'occt-import-js';
 import * as replicad from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { readAssembly } from './src/assembly.js';
-import { designEnclosure } from './src/assembly-design.js';
+import { readAssembly } from '../packages/core/src/assembly.js';
+import { designEnclosure } from '../packages/core/src/assembly-design.js';
 import { buildIdfProject, mountBoardImport, readIdf, readIdfFiles } from './src/ecad/idf.js';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
 
 const fixture = (ext) => readFileSync(new URL(`./fixtures/idf/demo.${ext}`, import.meta.url), 'utf8');
 const emn = fixture('emn'), emp = fixture('emp');

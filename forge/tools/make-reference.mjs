@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import Module from 'manifold-3d';
-import { build } from '../src/kernel.js';
+import { build } from '../../packages/kernel/src/kernel.js';
 import { projectFor, loadCaseFiles } from '../analysis-validation/harness.mjs';
 import { referenceRequest, inputsHash } from '../analysis-validation/reference-inputs.mjs';
 

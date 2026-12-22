@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { starterProject, starterAssembly, boardMesh, STARTER } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
-import { applyOps, emptyProject } from './src/model.js';
+import { applyOps, emptyProject } from '../packages/core/src/model.js';
 import { bundled, ollamaCommand, sizeText, fits, fetchCatalogue } from './src/models-catalogue.js';
-import { deviceModel } from './src/device-model.js';
-import { needsKey, noModel, callModel, PROVIDERS } from './src/ai.js';
+import { deviceModel } from '../packages/core/src/device-model.js';
+import { needsKey, noModel, callModel, PROVIDERS } from '../packages/core/src/ai.js';
 
 const design = (text) => { const P = starterProject('a1'); const lp = localPlan(text, P); return { P, lp, r: lp.ops.length ? applyOps(P, lp.ops, { actor: 'user' }) : null }; };
 

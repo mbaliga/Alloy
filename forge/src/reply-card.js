@@ -10,7 +10,7 @@
 // The caller (main.js say()) still passes the same (text, extra) pair; the DOM it builds is re-arranged here, so existing hooks keep working
 // (#reply .nextstrip [data-an=thermal], [data-act=refine], .lnk Undo).
 import { createActionQueue } from './build-gate.js';
-import { promptLabel, expandNames } from './labels.js';
+import { promptLabel, expandNames } from '../../packages/core/src/labels.js';
 
 const NOTE_RE = /\s*\(\s*Read by rules: no AI model was used\.?\s*\)\s*$/i;
 const PROBLEM_RE = /^\s*[✕⚠]|\b(fails?|failed|could not|cannot|can't|couldn't|error|refused|nothing to do|found nothing)\b/i;

@@ -16,13 +16,13 @@ import {
 } from './src/licence.js';
 import { createLicence } from './src/licence-ui.js';
 import { main as issueMain, keygen, issue, insideRepo, REPO } from './tools/licence/issue.mjs';
-import { toSTEP } from './src/io.js';
+import { toSTEP } from '../packages/core/src/io.js';
 import { buildReportHtml } from './src/report-html.js';
 import { mountExports } from './src/export-ui.js';
 import { starterProject } from './src/starter.js';
-import { emptyProject, wizardProject, applyOps } from './src/model.js';
+import { emptyProject, wizardProject, applyOps } from '../packages/core/src/model.js';
 import { piZeroProject } from './templates/pi-zero-2w/index.js';
-import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
 
 const TODAY = '2026-12-19';
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { m, get: (k) => (m.has(k) ? m.get(k) : null), set: (k, v) => m.set(k, String(v)) }; };
@@ -282,7 +282,7 @@ test('a file signed with another key fails with a plain message; with no key bui
 });
 
 test('a real B-rep STEP from the OCCT kernel, marked Student, still opens as the same valid solids', async () => {
-  const [{ default: initOC }, R, { makeOps }, { createSession }] = await Promise.all([import('replicad-opencascadejs'), import('replicad'), import('./src/occt/ops.js'), import('./src/occt/session.js')]);
+  const [{ default: initOC }, R, { makeOps }, { createSession }] = await Promise.all([import('replicad-opencascadejs'), import('replicad'), import('../packages/kernel/src/occt/ops.js'), import('../packages/kernel/src/occt/session.js')]);
   const oc = await initOC(); R.setOC(oc); const k = makeOps(R, oc), S = createSession(k);
   const P = wizardProject({ name: 'Box' }); P.settings.kernel = 'occt';
   const r = await S.build(P), bytes = await S.stepBytes(r.id);

@@ -7,7 +7,7 @@
 //
 // createLocalClient(session) gives the same interface in-process (Node tests, headless runs).
 
-import { NEEDS_FILE, isFetchFailure } from '../offline-msg.js';
+import { NEEDS_FILE, isFetchFailure } from '../../../core/src/offline-msg.js';
 
 const TRAP = /memory access|unreachable|out of memory|abort|table index/i;
 

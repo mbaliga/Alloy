@@ -6,12 +6,12 @@
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from '../src/occt/ops.js';
-import { createSession } from '../src/occt/session.js';
-import { createLocalClient } from '../src/occt/client.js';
-import { applyOps, emptyProject } from '../src/model.js';
-import { readAssembly, previewCache } from '../src/assembly.js';
-import { outlineOfVerts, partVerts } from '../src/part-shapes.js';
+import { makeOps } from '../../packages/kernel/src/occt/ops.js';
+import { createSession } from '../../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../../packages/kernel/src/occt/client.js';
+import { applyOps, emptyProject } from '../../packages/core/src/model.js';
+import { readAssembly, previewCache } from '../../packages/core/src/assembly.js';
+import { outlineOfVerts, partVerts } from '../../packages/core/src/part-shapes.js';
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i < 0 ? d : process.argv[i + 1]; };
 const N = +arg('--parts', 200), BUILD = process.argv.includes('--build');

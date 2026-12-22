@@ -96,9 +96,11 @@ function kindOf(L) {
 }
 // every UI source file; not the op schema and loop prompts written for the model (model.js, design-loop.js), the style sheet, the icon set, the service worker, the extension API reference (docs for package authors), the model catalogue or the test plan (a document exported for a lab, not screen copy)
 const SKIP = new Set(['model.js', 'design-loop.js', 'icons.js', 'sw.js', 'ux-style.js', 'ext/api-spec.js', 'models-catalogue.js', 'analysis/testplan.js']);
-const JS_FILES = fs.readdirSync(path.join(root, 'src'), { recursive: true }).map(String).filter((f) => /\.js$/.test(f) && !/^(loop|occt)\//.test(f) && !SKIP.has(f));
-function scanJs(rel) {
-  const file = 'src/' + rel; if (!fs.existsSync(path.join(root, file))) return;
+// forge/src, and the shared core and kernel packages that Forge's sources moved into (CC-11): the same files as before the move
+const SRC_DIRS = ['src', '../packages/core/src', '../packages/kernel/src'];
+const JS_FILES = SRC_DIRS.flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map(String).filter((f) => /\.js$/.test(f) && !/^(loop|occt)\//.test(f) && !SKIP.has(f)).map((f) => d + '/' + f));
+function scanJs(file) {
+  if (!fs.existsSync(path.join(root, file))) return;
   const src = fs.readFileSync(path.join(root, file), 'utf8');
   for (const L of literals(src)) {
     if (/copy-audit:keep/.test(L.before)) continue; // model prompts and other text that is not UI copy

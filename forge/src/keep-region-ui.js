@@ -1,9 +1,9 @@
 // "Keep a region of the original case": the section of the Objects pane that adds, shows and edits keep_from features (src/keep-region.js).
 // Mounted by one line in pcb-ui.js (renderKeepRegions). Select a solid of the old case in the assembly list, press "Keep a region...", set
 // the box (numbers, or drag it with the move gizmo), see it in the viewport, press "Keep it". Everything goes through applyOps, so it is undoable.
-import { applyOps, clone } from './model.js';
-import { orientOf, orientBox, apply3, previewCache } from './assembly.js';
-import { resolveParts } from './keep-region.js';
+import { applyOps, clone } from '../../packages/core/src/model.js';
+import { orientOf, orientBox, apply3, previewCache } from '../../packages/core/src/assembly.js';
+import { resolveParts } from '../../packages/core/src/keep-region.js';
 
 const AXES = ['x0', 'x1', 'y0', 'y1', 'z0', 'z1'];
 const r1 = (v) => Math.round(v * 10) / 10;

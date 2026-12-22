@@ -12,10 +12,10 @@
 // env.readStep(bytes, name) -> assembly asset  (Node: occt-import-js; the app reads STEP in io.js)
 //
 // The AI never edits geometry directly: apply_ops goes through applyOps (typed, validated, locks enforced), and every export is of a build.
-import { applyOps, projectForAI } from '../model.js';
+import { applyOps, projectForAI } from '../../../packages/core/src/model.js';
 import { export3MF } from '../export-3mf.js';
 import { buildReportHtml } from '../report-html.js';
-import { toSTL } from '../io.js';
+import { toSTL } from '../../../packages/core/src/io.js';
 import { renderSvg, svgDataUrl, VIEW_LABELS } from './render-svg.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;

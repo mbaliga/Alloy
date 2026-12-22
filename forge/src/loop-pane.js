@@ -3,7 +3,7 @@
 // monospace uppercase labels, explanatory copy behind `i` tips, sounds via the host's blip(), phone-first.
 
 import { LOOP_DEFINITION, runDesignLoop, runVariants, lockedIntact, DEFAULT_THRESHOLD } from './design-loop.js';
-import { featureLocked } from './model.js';
+import { featureLocked } from '../../packages/core/src/model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
 import { nameOf, defaultsOf, openDraft, exportLoops, FORGE_KINDS, fitsForge, OUTCOME_LABEL, withoutUnavailable } from './loop-library.js';
 

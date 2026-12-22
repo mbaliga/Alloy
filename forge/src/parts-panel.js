@@ -3,14 +3,14 @@ import { fmtLens, getUnits } from './units.js';
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
 // Split and Lock. Everything is a typed op through applyOps (src/part-ops.js): validated, locks enforced, undoable.
 // The same actions are offered in the selection bar (partActions), by the Delete key, by dragging the gizmo (attachPartGizmo) and by words.
-import { applyOps } from './model.js';
-import { TAGS, setTag, setTagMany } from './pcb-tags.js';
-import { ASM_WORDS, roleLabel } from './labels.js';
-import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from './assembly.js';
-import { live, offOf, rotOf, partBox, splitCheck } from './part-ops.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { TAGS, setTag, setTagMany } from '../../packages/core/src/pcb-tags.js';
+import { ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
+import { baseName, groupsOf, assemblyFromMeshes, previewCache, orientOf, orientBox } from '../../packages/core/src/assembly.js';
+import { live, offOf, rotOf, partBox, splitCheck } from '../../packages/core/src/part-ops.js';
 import { partSelection } from './part-words.js';
 import { icon } from './icons.js';
-import { tagLabel } from './labels.js';
+import { tagLabel } from '../../packages/core/src/labels.js';
 import { renderFamilies, FAMILIES_FROM, LIST_COLLAPSE } from './families-panel.js';
 
 const TAG_LABEL = Object.fromEntries(TAGS);

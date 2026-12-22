@@ -2,7 +2,7 @@
 // shows the state in three places that read from one source: an icon in the header menu (tap for the words), a row in Settings, and a
 // small non-blocking notice when an update is ready. Same-origin only; nothing is sent anywhere. Not registered inside the native
 // shells (the app is bundled there) nor on a page that is neither https nor localhost.
-import { describeOffline, describePersist, describeCheck } from './offline-msg.js';
+import { describeOffline, describePersist, describeCheck } from '../../packages/core/src/offline-msg.js';
 
 const SW_URL = 'sw.js';
 const ask = (worker, msg, ms = 4000) => new Promise((res) => {

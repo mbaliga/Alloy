@@ -2,7 +2,7 @@
 //   { id, version, inputsHash, summary[{metric,value,unit,where?,capped?}], fields[{name,unit,kind,data,body?,grid?,range?}], warnings[], validity }
 // `validity` is always shown with a result and never hidden. 'experimental' results cannot drive a pass/fail check.
 // A package returns { summary, fields, warnings, validity }; the runner adds id, version and inputsHash and validates the whole.
-import { sha256Hex } from '../ext/loader.js';
+import { sha256Hex } from '../../../packages/core/src/ext/loader.js';
 import { validateFlag } from './risk.js';
 
 export const VALIDITY = ['estimate', 'validated', 'experimental'];

@@ -9,13 +9,13 @@ import fs from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate, wizardProject } from './src/model.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { tierOf, validateManifest, describeInstall } from './src/ext/manifest.js';
-import { createResolver } from './src/ext/resolve.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate, wizardProject } from '../packages/core/src/model.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { tierOf, validateManifest, describeInstall } from '../packages/core/src/ext/manifest.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { createRunnerClient } from './src/analysis/runner-client.js';
@@ -96,7 +96,7 @@ test('base64 and the request: every field is accounted for, no project name, no 
   const P = bar({ heat: [{ id: 'chip', target: { body: 'Bar' }, power_W: 3 }] }); const b = build(P, wasm);
   try {
     const input = (0, eval)('(' + 'null' + ')') || null; void input;
-    return import('./src/analysis/setup.js').then(({ prepareInput }) => {
+    return import('../packages/core/src/analysis/setup.js').then(({ prepareInput }) => {
       const inp = prepareInput(P, b); inp.setup.pcb = { components: [{ name: 'U1' }] }; inp.setup.conditions.heat.push({ id: 'cpu', target: { pcb: 'U1' }, power_W: 2 });
       const { req, warnings } = core.buildRequest('thermal', inp, core.parseSettings({ mesh_size_mm: 3, h_conv_W_m2K: 7 }).settings);
       assert.deepEqual(Object.keys(req).sort(), ['adapter', 'bodies', 'conditions', 'kind', 'label', 'options', 'protocol']); assert.equal(req.label, 'Forge thermal');
@@ -117,7 +117,7 @@ test('the request carries PCB parts (CX-9): boxes with the properties A2 assumes
   assert.ok(core.AIR_TABLE.length >= 2 && core.AIR_TABLE.every((r, i) => i === 0 || r[0] > core.AIR_TABLE[i - 1][0]));
   const P = bar(); const b = build(P, wasm);
   try {
-    const { prepareInput } = await import('./src/analysis/setup.js'), inp = prepareInput(P, b);
+    const { prepareInput } = await import('../packages/core/src/analysis/setup.js'), inp = prepareInput(P, b);
     inp.setup.pcb = { components: [{ name: 'board', kind: 'box', role: 'board', box: [25, -25, -16, 16, 6, 7.6] }, { name: 'mcu', kind: 'box', role: 'component', box: [-4, 4, -4, 4, 7.6, 9.6] }, { name: 'C1', kind: 'cyl', cyl: { r: 2 } }, { name: 'Bar', kind: 'box', box: [0, 1, 0, 1, 0, 1] }] };
     inp.setup.conditions.heat.push({ id: 'h1', target: { pcb: 'mcu' }, power_W: 1 }, { id: 'h2', target: { pcb: 'C1' }, power_W: 0.5 });
     const { req, warnings } = core.buildRequest('thermal', inp, core.parseSettings({ board_k_inplane: 30 }).settings);

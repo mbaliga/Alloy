@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 const root = pathToFileURL(resolve(process.argv[2] || '.')).href;
 const { BOARDS, boardProject } = await import(root + '/tools/synth-boards.mjs');
-const { applyOps } = await import(root + '/src/model.js');
+const { applyOps } = await import(root + '/../packages/core/src/model.js');
 const { starterProject } = await import(root + '/src/starter.js');
 export const out = {};
 const cases = [...Object.keys(BOARDS).map((n) => [n, () => boardProject(n)]), ['starter', () => starterProject('a1')]];

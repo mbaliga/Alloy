@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { parseCodes, matchCode } from './api/claude.js';
-import { callModel } from './src/ai.js';
+import { callModel } from '../packages/core/src/ai.js';
 
 const ENV = { ANTHROPIC_API_KEY: 'sk-test', ALLOY_ACCESS_CODES: 'client:abcd-1234-efgh, me:zzzz-9999-yyyy' };
 function run(body, headers = {}, env = ENV, upstream = { status: 200, json: { content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 3, output_tokens: 1 } } }) {

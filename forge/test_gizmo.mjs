@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { emptyProject, applyOps, clone } from './src/model.js';
-import { readAssembly, eulerZYX, rotInFile, apply3, orientBox } from './src/assembly.js';
-import { effAsset, previewState, partBox, rotOf } from './src/part-ops.js';
+import { emptyProject, applyOps, clone } from '../packages/core/src/model.js';
+import { readAssembly, eulerZYX, rotInFile, apply3, orientBox } from '../packages/core/src/assembly.js';
+import { effAsset, previewState, partBox, rotOf } from '../packages/core/src/part-ops.js';
 
 let occt;
 const mute = async (f) => { const w = process.stdout.write; process.stdout.write = () => true; try { return await f(); } finally { process.stdout.write = w; } };

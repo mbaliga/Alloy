@@ -6,16 +6,16 @@
 //   enclosureScorecard(k, gen, pcb, enc, opts) -> { variant, checks: [{check, pass, detail}], metrics, pass }
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
-import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../templates/pcb-enclosure/generate.js';
-import { inwardDistance } from '../../templates/pcb-enclosure/compact.js';
-import { estimateMinWall } from '../checks.js';
-import { partExtra, portOverride } from '../part-overrides.js';
-import { edgeConnectors } from '../port-edges.js';
-import { plainMsg } from './plain.js';
+import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../../core/templates/pcb-enclosure/generate.js';
+import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
+import { estimateMinWall } from '../../../core/src/checks.js';
+import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
+import { edgeConnectors } from '../../../core/src/port-edges.js';
+import { plainMsg } from '../../../core/src/plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
 import { snapChecks } from './snap-checks.js'; // E4
 import { slideChecks } from './slide-checks.js'; // E4
-import { bedSize, BED_NAME, DENSITY } from '../tokens.js';
+import { bedSize, BED_NAME, DENSITY } from '../../../core/src/tokens.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;

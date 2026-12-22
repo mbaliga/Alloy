@@ -4,11 +4,11 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import { wizardProject, applyOps, migrate, emptyProject } from './src/model.js';
+import { wizardProject, applyOps, migrate, emptyProject } from '../packages/core/src/model.js';
 import { validateFlag, flagRows, gates } from './src/analysis/risk.js';
-import { makeDuty } from './src/analysis/durability.js';
+import { makeDuty } from '../packages/core/src/analysis/durability.js';
 import { buildRegister, registerLabels, registerToCsv, registerToMarkdown, registerTable, registerContext, registerDigest, riskFindingLines, parseCsv, csvCell, REGISTER_COLUMNS, FLAG_SHAPE_COLUMNS } from './src/analysis/register.js';
-import { docHash, flagKey, slimFlags, recordRevision, validateRiskLog, historyOf, emptyRiskLog, MAX_REVISIONS, MAX_FLAGS_PER_REVISION, MAX_BYTES, statusText } from './src/analysis/risk-history.js';
+import { docHash, flagKey, slimFlags, recordRevision, validateRiskLog, historyOf, emptyRiskLog, MAX_REVISIONS, MAX_FLAGS_PER_REVISION, MAX_BYTES, statusText } from '../packages/core/src/analysis/risk-history.js';
 import { buildTestPlan, jointCriterion, selectMethods, auditSchedule, METHODS, THRESHOLDS } from './src/analysis/testplan.js';
 import { runDesignLoop } from './src/design-loop.js';
 

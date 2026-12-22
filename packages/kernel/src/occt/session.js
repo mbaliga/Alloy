@@ -6,28 +6,28 @@
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
 //   S.stepBytes(r.id, names?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
-import { makeScope } from '../expr.js';
-import { TYPES } from '../model.js';
-import { holeOcct } from '../hole-types.js'; // HOLES
+import { makeScope } from '../../../core/src/expr.js';
+import { TYPES } from '../../../core/src/model.js';
+import { holeOcct } from '../../../core/src/hole-types.js'; // HOLES
 import { makeModify } from './modify.js'; // F8 modelling tools
-import { PROFILE_SOLIDS, isModelling } from '../modelling-types.js';
-import { generateEnclosure, throughBox } from '../../templates/pcb-enclosure/generate.js';
-import { withTypeRoom } from '../part-types.js'; // E7
-import { generateClamshell } from '../../templates/pcb-enclosure/clamshell.js'; // E3: the two-part case
-import { generateSnap } from '../../templates/pcb-enclosure/snapfit.js'; // E4: snap-fit halves
-import { generateSlide } from '../../templates/pcb-enclosure/slide.js'; // E4: sliding lid
-import { snapStrainOf } from '../analysis/materials.js';
+import { PROFILE_SOLIDS, isModelling } from '../../../core/src/modelling-types.js';
+import { generateEnclosure, throughBox } from '../../../core/templates/pcb-enclosure/generate.js';
+import { withTypeRoom } from '../../../core/src/part-types.js'; // E7
+import { generateClamshell } from '../../../core/templates/pcb-enclosure/clamshell.js'; // E3: the two-part case
+import { generateSnap } from '../../../core/templates/pcb-enclosure/snapfit.js'; // E4: snap-fit halves
+import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; // E4: sliding lid
+import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
-import { bedDetail, bedState } from '../bed.js';
-import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../assembly.js';
+import { bedDetail, bedState } from '../../../core/src/bed.js';
+import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
-import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../keep-region.js';
-import { effAsset, offOf, rotOf } from '../part-ops.js';
-import { assetSig, bindParts, shapesMode, MAX_FACES } from '../part-shapes.js'; // E5: one binding of parts to B-rep solids per file; real part shapes in the checks
-import { outlineOf } from '../../templates/pcb-enclosure/generate.js';
-import { RAW, plainMsg } from './plain.js';
+import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
+import { effAsset, offOf, rotOf } from '../../../core/src/part-ops.js';
+import { assetSig, bindParts, shapesMode, MAX_FACES } from '../../../core/src/part-shapes.js'; // E5: one binding of parts to B-rep solids per file; real part shapes in the checks
+import { outlineOf } from '../../../core/templates/pcb-enclosure/generate.js';
+import { RAW, plainMsg } from '../../../core/src/plain.js';
 import { meaningStep, meaningRows } from './meaning-build.js'; // E7: button cap, light pipe, label; and what tagged parts need
-import { VIEWPORT, bedSize } from '../tokens.js';
+import { VIEWPORT, bedSize } from '../../../core/src/tokens.js';
 
 const PALETTE = VIEWPORT.body_palette; // packages/tokens/theme.json
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };

@@ -1,10 +1,10 @@
 // The one lever the compact reply can pull on its own: the tallest part, when its size is an assumption (the starter's GPIO header footprint,
 // 8.5 mm of the 10.1 mm part height). Pure functions, no DOM: the reply says so plainly, measures what dropping it would save (from the parts, no
 // build) and offers the typed ops (delete_part, then the same design again) behind a one-tap chip. Undo takes both back in one step.
-import { applyOps } from './model.js';
-import { compactState } from './compact.js';
-import { limitingParts } from '../templates/pcb-enclosure/compact.js';
-import { partLabel } from './labels.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { compactState } from '../../packages/core/src/compact.js';
+import { limitingParts } from '../../packages/core/templates/pcb-enclosure/compact.js';
+import { partLabel } from '../../packages/core/src/labels.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const ASSUMED = /assumed|footprint/i;

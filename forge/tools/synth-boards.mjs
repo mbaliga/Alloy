@@ -1,8 +1,8 @@
 // Synthetic boards for the compaction tests, built in code (never a real or owner-supplied model). Each board is a list of named boxes in the
 // z-up frame most ECAD exports use: [name, [x0, x1, y0, y1, z0, z1]] with the board's top at z = 1.6. They differ in size, in the height of
 // their parts, in where the connectors sit, and in parts that hang over an edge, so the compaction rules are tried on more than the starter.
-import { assemblyFromMeshes, previewCache } from '../src/assembly.js';
-import { emptyProject } from '../src/model.js';
+import { assemblyFromMeshes, previewCache } from '../../packages/core/src/assembly.js';
+import { emptyProject } from '../../packages/core/src/model.js';
 
 const FACES = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
 export function boxMesh([x0, x1, y0, y1, z0, z1], name) {

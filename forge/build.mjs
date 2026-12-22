@@ -1,8 +1,12 @@
 import { build } from 'esbuild';
 import fs from 'fs';
+import path from 'path';
+// Third-party imports of the shared packages (packages/core, packages/kernel: three, d3-delaunay, replicad) resolve from Forge's own install,
+// so Forge builds from forge/ alone (Vercel's Root Directory, CI) without an install at the repository root. See tools/link-packages.mjs.
+const nodePaths = [path.resolve('node_modules')];
 fs.rmSync('dist', { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); fs.mkdirSync('dist', { recursive: true }); // recursive: no error if dist came back between the two (a watcher, an editor or a parallel build)
 const stub={name:'node-stub',setup(b){b.onResolve({filter:/^node:/},a=>({path:a.path,namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const createRequire=()=>()=>{};export default {};',loader:'js'}));}};
-await build({plugins:[stub],
+await build({plugins:[stub], nodePaths,
   entryPoints: ['src/main.js'], bundle: true, format: 'iife', outfile: 'dist/app.js', minify: true,
   loader: { '.wasm': 'binary' }, target: 'es2020', platform: 'browser',
   define: { 'import.meta.url': '__iu', 'process.env.NODE_ENV': '"production"' }, logLevel: 'info',
@@ -10,16 +14,16 @@ await build({plugins:[stub],
 });
 // OCCT B-rep kernel worker. replicad (MIT) is bundled into the worker; the Open CASCADE build (LGPL-2.1) stays a separate,
 // replaceable glue .js + .wasm pair under dist/occt/, loaded by the worker at runtime and only when a document uses the kernel.
-await build({ entryPoints: ['src/occt/worker.js'], bundle: true, format: 'iife', outfile: 'dist/occt-worker.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info',
+await build({ entryPoints: ['../packages/kernel/src/occt/worker.js'], nodePaths, bundle: true, format: 'iife', outfile: 'dist/occt-worker.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info',
   banner: { js: '/* Alloy Forge OCCT worker — Alloy Paid Commercial Licence. replicad (MIT), d3-delaunay (ISC). Open CASCADE loads from occt/ at runtime (LGPL-2.1). */' } });
 fs.mkdirSync('dist/occt', { recursive: true });
 for (const f of ['replicad_single.js', 'replicad_single.wasm']) fs.copyFileSync('node_modules/replicad-opencascadejs/dist/' + f, 'dist/occt/' + f);
 fs.copyFileSync('node_modules/replicad-opencascadejs/LICENSE', 'dist/occt/LICENSE.replicad-opencascadejs.txt');
 // the shared tokens (packages/tokens, MIT): theme CSS and the theme-color meta go into the page, the ground colour into the manifest
-const { withTokens, manifestWithTokens } = await import('./src/tokens.js');
+const { withTokens, manifestWithTokens } = await import('../packages/core/src/tokens.js');
 fs.writeFileSync('dist/index.html', withTokens(fs.readFileSync('index.src.html', 'utf8')));
 // E9 one-tap timing page (tools/timing): dist/timing.html + timing.js, the same kernel worker and thermal-3d package the app runs; sends nothing
-await build({ entryPoints: ['tools/timing/page.js'], bundle: true, format: 'iife', outfile: 'dist/timing.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info' });
+await build({ entryPoints: ['tools/timing/page.js'], nodePaths, bundle: true, format: 'iife', outfile: 'dist/timing.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info' });
 fs.writeFileSync('dist/timing.html', withTokens(fs.readFileSync('tools/timing/index.html', 'utf8')));
 // brand files (the Alloy wordmark, 32 px favicon, 192 and 512 px icons, 180 px apple-touch icon on the Forge ground) and the web app manifest
 for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png']) fs.copyFileSync('brand/' + f, 'dist/' + f);

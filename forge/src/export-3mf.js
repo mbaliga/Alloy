@@ -2,7 +2,7 @@
 // Pure functions (no DOM, no three.js), shared by the Export menu and the tests. 3MF core spec: a zip with [Content_Types].xml,
 // _rels/.rels and 3D/3dmodel.model; unit millimetre; triangles wound counter-clockwise seen from outside (positive signed volume).
 import { zipStore } from './zip-store.js';
-import { bedSize, plateSize } from './tokens.js';
+import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 
 /** Named print orientations: the direction (in the body's own frame) of the face that goes down on the bed. */
 export const ORIENT_DOWN = {

@@ -2,16 +2,16 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
 import { occtSession } from './tools/analysis-fixture.mjs';
-import { applyOps, emptyProject } from './src/model.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
+import { applyOps, emptyProject } from '../packages/core/src/model.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
-import { seedOps, withDefaults, assumedOf, assumedFor, boardPart, holdingBody } from './src/analysis/defaults.js';
+import { seedOps, withDefaults, assumedOf, assumedFor, boardPart, holdingBody } from '../packages/core/src/analysis/defaults.js';
 import { verdictFor } from './src/analysis/verdict.js';
 import { fillNotRun } from './src/analysis/scorecard.js';
 import { flagLabels, flagKind } from './src/analysis/risk.js';
@@ -33,8 +33,8 @@ async function rig(P) {
 }
 const template = () => (rigP ||= rig(pcbEnclosureProject()));
 
-import { ventsFromFeatures } from './src/vents.js';
-import { rowLabel, fmtValue } from './src/labels.js';
+import { ventsFromFeatures } from '../packages/core/src/vents.js';
+import { rowLabel, fmtValue } from '../packages/core/src/labels.js';
 import fs from 'node:fs';
 import { starterEnclosure } from './tools/analysis-fixture.mjs';
 

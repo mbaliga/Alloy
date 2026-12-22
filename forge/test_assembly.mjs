@@ -9,13 +9,13 @@ import fs from 'node:fs';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from './src/occt/ops.js';
-import { orientShape } from './src/occt/session.js';
-import { emptyProject } from './src/model.js';
-import { readAssembly, previewCache, ensurePreview, storable, tintFor, TAG_TINT, turn, mul3, apply3, orientBox, axisAngle, IDENTITY, baseName, groupsOf, boxOf } from './src/assembly.js';
-import { setTag, setTagMany, setOrient, pcbFromTags, TAGS } from './src/pcb-tags.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { orientShape } from '../packages/kernel/src/occt/session.js';
+import { emptyProject } from '../packages/core/src/model.js';
+import { readAssembly, previewCache, ensurePreview, storable, tintFor, TAG_TINT, turn, mul3, apply3, orientBox, axisAngle, IDENTITY, baseName, groupsOf, boxOf } from '../packages/core/src/assembly.js';
+import { setTag, setTagMany, setOrient, pcbFromTags, TAGS } from '../packages/core/src/pcb-tags.js';
 import { syntheticAssemblyStep, syntheticWithCaseStep } from './tools/synth-assembly.mjs';
-import { withTokens } from './src/tokens.js';
+import { withTokens } from '../packages/core/src/tokens.js';
 
 let k, occt, bytes, read;
 before(async () => {
@@ -173,9 +173,9 @@ test('tag all like this: instance suffixes group, distinct names do not', () => 
 });
 
 // ---------------------------------------------------------------- design an enclosure around the assembly
-import { createSession } from './src/occt/session.js';
-import { applyOps, projectForAI, usesOcct } from './src/model.js';
-import { designEnclosure, guessOrient, guessTags, findBoard } from './src/assembly-design.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { applyOps, projectForAI, usesOcct } from '../packages/core/src/model.js';
+import { designEnclosure, guessOrient, guessTags, findBoard } from '../packages/core/src/assembly-design.js';
 
 test('design: the board is found, the file is turned y-up, parts over the board become components, tiny parts are left out', () => {
   const a = read.asset;
@@ -229,7 +229,7 @@ test('design: one op turns an imported board into a fitted enclosure that builds
 });
 
 // ---------------------------------------------------------------- a board that came in a case
-import { originalCase } from './src/assembly-design.js';
+import { originalCase } from '../packages/core/src/assembly-design.js';
 test('case: a board inside a two-part case is recognised, not mistaken for the board or a component, and its plastic is measured', async () => {
   const cb = await syntheticWithCaseStep(R), a = readAssembly(occt, cb, 'in-case').asset;
   assert.equal(a.parts.length, 6);

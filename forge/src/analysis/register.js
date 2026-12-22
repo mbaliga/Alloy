@@ -7,9 +7,9 @@
 // separate group after them, severity then id, marked as a data gap in every export: a gap is a missing input, not a measured margin.
 // RESOLVED. Flags the history says an analysis no longer raises (see risk-history.js) come last as their own group, from the slim history record.
 import { SEVERITIES, FLAG_COLUMNS, gates, flagKind } from './risk.js';
-import { flagKey, slimFlags, historyOf, statusText } from './risk-history.js';
-import { materialOf, LOW_QUALITIES } from './materials.js';
-import { dropPulse, DUTY_NOTE, DROP_SURFACES } from './durability.js';
+import { flagKey, slimFlags, historyOf, statusText } from '../../../packages/core/src/analysis/risk-history.js';
+import { materialOf, LOW_QUALITIES } from '../../../packages/core/src/analysis/materials.js';
+import { dropPulse, DUTY_NOTE, DROP_SURFACES } from '../../../packages/core/src/analysis/durability.js';
 
 const sevRank = (s) => SEVERITIES.indexOf(s);
 export const REGISTER_COLUMNS = ['row_type', 'rank', 'group', 'status', 'source', 'id', 'mechanism', 'severity', 'confidence', 'body', 'where', 'metric', 'value', 'limit', 'margin', 'why', 'fix', 'fix_proposals', 'history'];

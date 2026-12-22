@@ -3,8 +3,8 @@
 // cancels it, and a newer reply is never overwritten. Every suggestion is a typed op: roles are accepted by the person (never applied silently),
 // each quick-link tap is one undoable commit through runLocalPlan, and the links were checked with applyOps before they are shown.
 import { reviewSummary, reviewRequest, parseReview, rulesReview, sortProposals, validateLinksAsync, validateRoles, assemblyId, modelImports, ROLE_LABEL } from './import-review.js';
-import { ROLES } from './device.js';
-import { acceptsImages, withImages } from './model-images.js';
+import { ROLES } from '../../packages/core/src/device.js';
+import { acceptsImages, withImages } from '../../packages/core/src/model-images.js';
 
 const STYLE = `
 .rvroles{margin:6px 0;font-size:12.5px}

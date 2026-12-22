@@ -1,7 +1,7 @@
 // F8 modelling tools on the Manifold mesh kernel: sketch ghosts, extrude (with taper), revolve, sweep, loft and the shared body ops.
 // Called from kernel.js through two one-line hooks. Fillet, chamfer, hollow and offset need the B-rep kernel and are refused here.
 import { ShapeUtils, Vector2 } from 'three';
-import { PROFILE_SOLIDS, BODY_OPS } from './modelling-types.js';
+import { PROFILE_SOLIDS, BODY_OPS } from '../../core/src/modelling-types.js';
 import { runBodyOp } from './body-ops.js';
 import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, resampleRing, alignRing, cross3, dot3, unit3 } from './profile.js';
 

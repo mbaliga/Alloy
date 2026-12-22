@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, defaultFeature } from './src/model.js';
-import { stackWeights, skinGrid, gridToMesh, isWatertight, signedVolume, LIMITS, ringRadius, skinResolution, noise3, overhangEstimate } from './src/organic.js';
-import { expandRecipe, RECIPE_IDS, RECIPES } from './src/organic-ai.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, defaultFeature } from '../packages/core/src/model.js';
+import { stackWeights, skinGrid, gridToMesh, isWatertight, signedVolume, LIMITS, ringRadius, skinResolution, noise3, overhangEstimate } from '../packages/core/src/organic.js';
+import { expandRecipe, RECIPE_IDS, RECIPES } from '../packages/core/src/organic-ai.js';
 const wasm = await Module(); wasm.setup();
 const TIMES = {};
 const design = (op, P = emptyProject()) => applyOps(P, [{ op: 'design_organic', ...op }]).project;

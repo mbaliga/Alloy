@@ -4,7 +4,7 @@ Plain JSON that every Alloy app reads. Nothing here is code. Licensed [MIT](LICE
 
 | File | What it holds | Who reads it |
 | --- | --- | --- |
-| `machines.json` | Printers: id, bed X and Y, build Z, nozzle, the slicer's support threshold. Materials: filament density for the materials both apps use, each with the Slicer profile and field it was taken from. `default_machine` and `default_material` are what Forge uses when a project names none. | Forge (`forge/src/tokens.js`, at build time). The Slicer is checked against it by `android/ci/validate_machine_tokens.py`. |
+| `machines.json` | Printers: id, bed X and Y, build Z, nozzle, the slicer's support threshold. Materials: filament density for the materials both apps use, each with the Slicer profile and field it was taken from. `default_machine` and `default_material` are what Forge uses when a project names none. | Forge (`packages/core/src/tokens.js`, at build time). The Slicer is checked against it by `android/ci/validate_machine_tokens.py`. |
 | `theme.json` | `ui`: the dark and light role colours (`--ink`, `--acc`, `--glass`, ...). `palette`: fixed colours that read the same in both themes. `viewport`: the 3D view's two themes, its fixed colours, axis colours and the body palette. `slicer`: the Slicer's own window colours. | Forge (build puts the CSS custom properties into the page). The Slicer's `res/values/colors.xml` is generated from it by `android/ci/generate_android_colors.py`. |
 | `alloy.config.schema.json` | JSON Schema for a white-label `alloy.config.json`: product name and wordmark, theme overrides, default machine and material, model providers (never keys), bundled extensions, feature flags. | Nothing yet. The loader is step S5 (Forge milestone F7). |
 

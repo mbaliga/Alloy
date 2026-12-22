@@ -4,7 +4,7 @@
 //   renderSvg(bodies, { view: 'iso'|'top'|'front'|'right', width, height }) -> string (an SVG document)
 //   svgDataUrl(svg) -> 'data:image/svg+xml;base64,...'
 
-import { VIEWPORT } from '../tokens.js';
+import { VIEWPORT } from '../../../packages/core/src/tokens.js';
 
 const VIEWS = {
   // [right, up, toward the viewer] unit vectors: a point p is drawn at (p.right, p.up) and its depth is p.toward

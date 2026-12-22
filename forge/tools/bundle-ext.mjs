@@ -14,7 +14,7 @@ const strip = (s) => s.replace(/^export (async function|function\*|function|cons
 
 // Files outside voxel-core that a package bundles: shared by the Runner server and the Forge client (one parser for both sides).
 const VENT_SHARED = ['analysis/shared/vent-account.js'];
-const USE_SHARED = ['analysis/shared/use-profile.js']; // the heat use profile: validation words and the lumped transient, shared by Heat and Heat 3D
+const USE_SHARED = ['../packages/core/analysis/shared/use-profile.js']; // the heat use profile: validation words and the lumped transient, shared by Heat and Heat 3D
 const RUNNER_SHARED = ['../runner/src/lib/stl.js', '../runner/src/lib/vtu.js'];
 
 export const TARGETS = {

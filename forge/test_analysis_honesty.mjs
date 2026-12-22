@@ -5,9 +5,9 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { prepareInput } from './src/analysis/setup.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
 import { partTempRows } from './src/analysis/part-temps.js';
 
 let wasm; before(async () => { wasm = await Module(); wasm.setup(); });

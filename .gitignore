@@ -7,3 +7,5 @@ __pycache__/
 build/
 local.properties
 .DS_Store
+# packages/node_modules is a link to forge/node_modules made by forge/tools/link-packages.mjs (a link is not matched by node_modules/)
+packages/node_modules
