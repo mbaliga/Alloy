@@ -90,7 +90,7 @@ jobs:
   devices:
     name: Forge on phones and tablets (WebKit, Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -113,6 +113,13 @@ jobs:
           DEVICES_NO_BUILD: '1'
           SHOTS: ${{ runner.temp }}/device-shots
         run: node test_ui_devices.mjs
+      # Load once, network off, reload, design and analyse; then an update that waits until it is asked for.
+      - name: Offline copy and updates
+        if: ${{ !cancelled() }}
+        env:
+          OFFLINE_NO_BUILD: '1'
+          SHOTS: ${{ runner.temp }}/device-shots
+        run: node test_ui_offline.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

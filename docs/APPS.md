@@ -52,6 +52,7 @@ Neither is needed to install the apps. Each is the owner's choice.
 ## Tested, and not
 
 - Tested in CI: Forge with the screens, touch and names of three iPhones, three iPads, an Android phone and an Android tablet, in WebKit and Chromium built for Linux (`forge/test_ui_devices.mjs`). The share sheet, the install dialog and "opened from the Home Screen" are stand-ins there.
+- Tested in CI, in Chromium: load once, network off, reload, design, analyse and export; and an update that waits until it is asked for (`forge/test_ui_offline.mjs`).
 - **Not tested on any real iPhone, iPad or Android device.** One phone, a Redmagic 11 Pro, was timed on 19 December ([FORGE_ROADMAP.md](FORGE_ROADMAP.md)): the starter board built in about 2.4 s in Chrome.
 
 ## Try it on real devices

@@ -13,6 +13,7 @@ Branch `claude/alloy-pwa-ng2i25`, stacked on `claude/cc-11-core-kernel` (#90). A
 | Android back button closes a sheet first | Done where Chrome has `CloseWatcher` | `packages/pwa/src/back.js` |
 | Setup for Draft, Build and Plan | Done | `packages/pwa/README.md` |
 | Limits, Figma, store options, device checklist | Done | `docs/APPS.md` |
+| Runs in the engines those devices use | Done in CI: WebKit as iPhone 17, iPhone SE, iPad Pro 11 and iPad Mini, Chromium as Pixel 9 and Galaxy Tab S9; offline and updates in Chromium | `forge/test_ui_devices.mjs`, `forge/test_ui_offline.mjs` |
 | Run on a real iPhone, iPad and Android device | **Not done**: needs the owner's devices | `docs/APPS.md`, "Try it on real devices" |
 
 ## Left open
