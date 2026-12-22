@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 let chromium;
 try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_offline: Playwright is not available (set PLAYWRIGHT=/path/to/playwright/index.mjs).'); process.exit(0); }
 if (!process.env.OFFLINE_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
-const { writeServiceWorker } = await import('./tools/offline-manifest.mjs');
+const { writeServiceWorker } = await import('../packages/pwa/tools/service-worker.mjs');
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticAssemblyStep } = await import('./tools/synth-assembly.mjs');
@@ -146,7 +146,7 @@ await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
 const v1 = await page.evaluate(async () => (await caches.keys())[0]);
 const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-v2-')); fs.cpSync(dist, copy, { recursive: true });
-fs.appendFileSync(path.join(copy, 'index.html'), '\n<!-- version 2 -->\n'); const m2 = writeServiceWorker(copy, 'src/sw.js');
+fs.appendFileSync(path.join(copy, 'index.html'), '\n<!-- version 2 -->\n'); const m2 = writeServiceWorker(copy, { app: 'alloy-forge' });
 root = copy;
 await page.evaluate(() => { window.__marker = 'still here'; return navigator.serviceWorker.getRegistration().then((r) => r.update()); });
 await page.waitForFunction(() => window.__af.offline.state.update === true, null, { timeout: 120000 });

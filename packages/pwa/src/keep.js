@@ -1,0 +1,78 @@
+// The person's work, kept on this device. localStorage holds about 5 MB in all and a write that does not fit is lost without a word, so a
+// project with an imported board did not survive a reload whole. This keeps the project in IndexedDB, which has room, and tells the app
+// when a write failed. Text in, text out: the caller owns the format. Nothing leaves the device.
+//
+//   const keep = createKeep({ name: 'alloy-forge' });
+//   const got = await keep.load();          { text, at } or null
+//   keep.save(text)                         queued; the newest text wins; resolves true when it is on disk
+//   await keep.flush()                      before a reload
+//   keep.state                              { at, bytes, error, fileAt, changed }   error: null | 'quota' | 'blocked'
+
+const STORE = 'work', KEY = 'project', ASIDE = 'aside';
+
+export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.now() } = {}) {
+  const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false }, subs = new Set();
+  let dbp = null, next = null, running = null, last = null; // last: the newest text given or loaded
+  const emit = () => { for (const f of subs) { try { f(st); } catch (_) { /* a view must not break the state */ } } };
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    if (!idb) return rej(new Error('no IndexedDB'));
+    const r = idb.open(name + '-work', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => { const db = r.result; db.onversionchange = () => { db.close(); dbp = null; }; db.onclose = () => { dbp = null; }; res(db); };
+    r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
+  }).catch((e) => { dbp = null; throw e; }));
+  async function tx(mode, run) {
+    const attempt = async () => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction(STORE, mode), q = run(t.objectStore(STORE)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('aborted')); }); };
+    try { return await attempt(); } catch (e) { if (e && e.name === 'QuotaExceededError') throw e; dbp = null; return attempt(); } // iOS drops the connection while the app sleeps: open it again once
+  }
+  async function drain() {
+    while (next) {
+      const job = next; next = null; let ok = false;
+      try { await tx('readwrite', (s) => s.put(job.rec, KEY)); st.at = job.rec.at; st.bytes = job.rec.text.length; st.error = null; ok = true; }
+      catch (e) { st.error = e && e.name === 'QuotaExceededError' ? 'quota' : 'blocked'; }
+      for (const f of job.done) f(ok);
+      emit();
+    }
+    running = null;
+  }
+  return {
+    state: st,
+    subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
+    /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. */
+    async load() {
+      try { const r = await tx('readonly', (s) => s.get(KEY)); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
+      catch (_) { /* nothing saved, or storage is blocked: save() says so */ }
+      return null;
+    },
+    save(text) {
+      if (text === last && !st.error) return this.flush(); // the same work built again is not a change
+      st.changed = true; last = text;
+      return new Promise((res) => {
+        next = { rec: { text, at: now(), fileAt: st.fileAt, changed: true }, done: [...(next ? next.done : []), res] };
+        if (!running) running = drain();
+      });
+    },
+    /** The person saved this text to a file of their own: remember when, so the app can say whether there are newer changes. */
+    async exported(text) {
+      st.fileAt = now(); st.changed = false; last = text;
+      next = { rec: { text, at: now(), fileAt: st.fileAt, changed: false }, done: next ? next.done : [] };
+      if (!running) running = drain();
+      await running;
+    },
+    /** Put text aside (a project that kept the app from starting) so that later saves cannot replace it; aside() reads it, dropAside() lets it go. */
+    async setAside(text) { try { await tx('readwrite', (s) => s.put({ text, at: now() }, ASIDE)); return true; } catch (_) { return false; } },
+    async aside() { try { const r = await tx('readonly', (s) => s.get(ASIDE)); return r && typeof r.text === 'string' ? r.text : null; } catch (_) { return null; } },
+    async dropAside() { try { await tx('readwrite', (s) => s.delete(ASIDE)); } catch (_) { /* it stays until the next time */ } },
+    async flush() { while (running) await running; return !st.error; },
+  };
+}
+
+/**
+ * A phone closes a page that runs out of memory. If the saved project is what does it, every start would end the same way and, in an
+ * installed app, there would be no way to reach the file. The guard counts starts that never finished: after two in a row, start without the
+ * project and offer it as a file. store: { get(k), set(k, v) } (localStorage, so the count is written before the page can die).
+ */
+export function createStartGuard(store, key = 'starts', limit = 2) {
+  const n = () => { const v = parseInt(store.get(key), 10); return Number.isFinite(v) ? v : 0; };
+  return { begin() { const tries = n(); store.set(key, String(tries + 1)); return tries >= limit; }, done() { store.set(key, '0'); } };
+}
