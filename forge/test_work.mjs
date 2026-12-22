@@ -24,8 +24,8 @@ test('localStorage full of other things: the project goes to IndexedDB instead o
   const m = mk({ room: 1000 }); m.store.set('other', 'y'.repeat(900)); await m.work.save(project('n', 500)); assert.equal((await m.make().load()).assets.a.stepB64.length, 500);
 });
 test('IndexedDB blocked: a reduced project is kept, and flush says it is not whole (an update then does not reload)', async () => {
-  const m = mk({ disk: false }); assert.equal(await m.work.save(project('big', 6e6)), false); assert.equal(await m.work.flush(), false); assert.deepEqual((await m.make().load()).assets, {});
-  m.work.save(project('a')); assert.equal(await m.work.flush(), true);
+  const m = mk({ disk: false }); assert.equal(await m.work.save(project('big', 6e6)), false); assert.equal(await m.work.flush(), false); assert.deepEqual((await m.make().load()).assets, {}); assert.equal(m.work.whole, false);
+  m.work.save(project('a')); assert.equal(await m.work.flush(), true); assert.equal(m.work.whole, true, 'a small one is safe in localStorage');
 });
 test('a small save made while a large one is being written is not undone by it', async () => {
   const m = mk(), first = m.work.save(project('big', 6e6)); m.work.save(project('newer')); await first; assert.equal((await m.make().load()).name, 'newer');

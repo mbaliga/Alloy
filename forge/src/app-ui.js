@@ -17,8 +17,8 @@ export function sheet({ h, title, body = [], acts }) {
 /** For saveFile (packages/pwa/src/save-file.js): the share sheet only opens from a tap, so ask for one. */
 export const askTapWith = (h) => (name, go) => sheet({ h, title: 'File ready', body: [h('p', { class: 'note' }, name)], acts: [{ label: 'Cancel', ghost: true }, { label: 'Save', act: 'save-file', run: go }] });
 
-/** env: { $, h, tip, blip, keep, native, saveProject(), hasProject(), hasLicence() }. Returns { install, installed(), offer(), refresh(), showSteps() }. */
-export function mountApp({ $, h, tip, blip, keep, native, saveProject, hasProject, hasLicence }) {
+/** env: { $, h, tip, blip, keep, whole(), native, saveProject(), hasProject(), hasLicence() }. Returns { install, installed(), offer(), refresh(), showSteps() }. */
+export function mountApp({ $, h, tip, blip, keep, whole = () => true, native, saveProject, hasProject, hasLicence }) {
   const install = createInstall({ app: 'Forge', native }), { platform } = install.state;
   const workRow = $('#s-work'), appRow = $('#s-app');
   const fileBtn = (cls) => h('button', { type: 'button', class: cls, 'data-act': 'save-project', onclick: (e) => { e.preventDefault(); blip(740); saveProject(); } }, 'Save file');
@@ -32,7 +32,7 @@ export function mountApp({ $, h, tip, blip, keep, native, saveProject, hasProjec
   }
   function render() {
     if (workRow && !native) {
-      const d = describeWork(keep.state, { platform, installed: install.state.installed }), [ib, it] = tip('Kept only on this device; nothing is uploaded. A file copy is the one nothing can delete.');
+      const d = describeWork(whole() ? { ...keep.state, error: null } : keep.state, { platform, installed: install.state.installed }), [ib, it] = tip('Kept only on this device; nothing is uploaded. A file copy is the one nothing can delete.');
       workRow.replaceChildren(h('span', { class: 'l' }, 'Your project', ib), it, h('div', { class: 'offline-line', 'data-tone': d.tone, id: 's-work-line' }, d.line), h('div', { class: 'offline-detail' }, h('div', {}, d.detail), h('div', { id: 's-work-file' }, d.file)), h('div', { class: 'offline-acts' }, fileBtn('chip')));
     }
     if (appRow) {

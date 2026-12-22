@@ -91,6 +91,7 @@ test('keep: a full or blocked store is said, not swallowed; a lost connection (i
   k = createKeep({ name: 't', idb: null }); assert.equal(await k.load(), null); assert.equal(await k.save('a'), false); assert.equal(k.state.error, 'blocked');
   idb = fakeIdb(); k = createKeep({ name: 't', idb }); await k.save('a'); idb.fail = 'gone'; assert.equal(await k.save('b'), true); assert.equal(idb.opens, 2);
 });
+test('keep: a store that never answers does not hold the start', async () => { const k = createKeep({ name: 't', idb: { open: () => ({}) } }); assert.equal(await k.load({ wait: 20 }), null); });
 test('keep: a project put aside is not replaced by later saves', async () => {
   const k = createKeep({ name: 't', idb: fakeIdb() }); await k.save('heavy'); await k.setAside('heavy'); await k.save('new'); assert.equal(await k.aside(), 'heavy'); assert.equal((await k.load()).text, 'new'); await k.dropAside(); assert.equal(await k.aside(), null);
 });

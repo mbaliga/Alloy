@@ -38,9 +38,9 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
   return {
     state: st,
     subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. */
-    async load() {
-      try { const r = await tx('readonly', (s) => s.get(KEY)); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
+    /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. wait: give up after this many ms (iOS has had versions where the store never answers). */
+    async load({ wait = 10000 } = {}) {
+      try { const r = await Promise.race([tx('readonly', (s) => s.get(KEY)), new Promise((_, rej) => setTimeout(() => rej(new Error('no answer')), wait))]); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
       catch (_) { /* nothing saved, or storage is blocked: save() says so */ }
       return null;
     },

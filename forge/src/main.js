@@ -1729,7 +1729,7 @@ async function boot() {
     uploadFile(e.dataTransfer.files[0]);
   });
   openFilePickers(); // phones grey out .step and .stl in a filtered picker
-  appUi = mountApp({ $, h, tip: tipToggle, blip, keep, native: nativePlatform(), saveProject: saveProjectFile, hasProject: () => !isEmptyProject(S.project), hasLicence: () => licence().state.mode === 'licensed' });
+  appUi = mountApp({ $, h, tip: tipToggle, blip, keep, whole: () => work.whole, native: nativePlatform(), saveProject: saveProjectFile, hasProject: () => !isEmptyProject(S.project), hasLicence: () => licence().state.mode === 'licensed' });
   offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform(), install: appUi, beforeReload: () => { saveWork(); return work.flush(); } });
   // a phone may close a page it put in the background, a build still running included: keep the project as it is now
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && document.body.classList.contains('ready')) saveWork(); });
