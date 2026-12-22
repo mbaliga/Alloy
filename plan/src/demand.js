@@ -18,6 +18,26 @@ export function gateFlows(net, traffic = {}) {
   return out;
 }
 
+/**
+ * The same traffic for every option. Closing or narrowing a street does not make its drivers disappear, and a wider one does not make new
+ * ones: what comes to a way in that an option takes away goes to the ways in that are left, most to the nearest and busiest. A way in that
+ * is new draws its share from the others. `ref` is gateFlows() of today.
+ */
+export function carryOver(ref, gates) {
+  const R = new Map(ref.map((g) => [g.key, g]));
+  for (const [k, link] of [['in', 'inLink'], ['out', 'outLink']]) {
+    const guess = new Map(gates.map((g) => [g, g[k]])), able = gates.filter((g) => g[link] >= 0), total = ref.reduce((a, g) => a + g[k], 0), had = (g) => { const r = R.get(g.key); return r && r[link] >= 0; };
+    let fresh = 0; for (const g of able) if (had(g)) g[k] = R.get(g.key)[k]; else fresh += g[k];
+    if (fresh > 0) { const open = able.filter((g) => had(g) && !g.counted), sum = open.reduce((a, g) => a + g[k], 0), f = sum > 0 ? Math.max(0.2, 1 - fresh / sum) : 1; for (const g of open) g[k] *= f; }
+    for (const r of ref) {
+      if (!(r[k] > 0) || r[link] < 0 || able.some((g) => g.key === r.key)) continue;
+      const w = able.map((g) => (guess.get(g) + 1) * Math.exp(-Math.hypot(g.x - r.x, g.y - r.y) / 400)), sw = w.reduce((a, b) => a + b, 0); if (!sw) continue;
+      const move = r[k] * (fresh > 0 ? Math.max(0, Math.min(1, (total - able.reduce((a, g) => a + g[k], 0)) / Math.max(1, r[k]))) : 1); able.forEach((g, i) => { const m = (move * w[i]) / sw; g[k] += m; g.moved = (g.moved || 0) + m; });
+    }
+  }
+  return gates;
+}
+
 /** Links near a point that a trip can start or end on, nearest first. */
 export function nearestLink(net, x, y, want = 'canStart', max = 250) {
   let best = null;
@@ -27,10 +47,11 @@ export function nearestLink(net, x, y, want = 'canStart', max = 250) {
 
 /**
  * gen: [{ x, y, out, in, name }] vehicles per hour made and drawn by places inside the area.
- * Returns { origins, total, through, local } for the simulation.
+ * today: today's network, when net is an option's, so that both get the same traffic.
+ * Returns { origins, total, through, gates } for the simulation.
  */
-export function buildDemand(net, traffic = {}, gen = []) {
-  const gates = gateFlows(net, traffic), ends = [];
+export function buildDemand(net, traffic = {}, gen = [], today = null) {
+  const gates = gateFlows(net, traffic), ends = []; for (const g of gates) { g.ownIn = g.in; g.ownOut = g.out; } if (today) carryOver(gateFlows(today, traffic), gates);
   for (const g of gates) ends.push({ kind: 'gate', g, x: g.x, y: g.y, out: g.in, in: g.out, from: g.inLink, to: g.outLink, s0: 0, s1: Infinity, name: g.name });
   const local = new Map();
   for (const p of gen) {

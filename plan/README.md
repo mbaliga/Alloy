@@ -1,0 +1,39 @@
+# Alloy Plan
+
+Urban planning in the browser. Open a real place, change its streets, junctions and plots, and watch simulated drivers use both versions. The product plan is in [`docs/ALLOY_PLAN.md`](../docs/ALLOY_PLAN.md).
+
+**The licence of this folder is not yet decided.** Until it is, no licence is granted for it. The recommendation in the plan is the [Alloy Paid Commercial Licence](../LICENSE), as for Forge.
+
+## Run it
+
+```
+cd plan
+npm ci
+npm test             # map reader, plan document, plots, walking, drivers
+npm run build        # writes dist/index.html, the whole app in one file
+npm run serve        # http://localhost:8766
+npm run validate     # drivers against published figures, about 20 seconds
+```
+
+`npm run test:ui` runs the built page in a browser. It needs Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `src/osm.js` | Reads OpenStreetMap streets, buildings, land and places, and fills in what the map does not say |
+| `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
+| `src/network.js` | Lanes, turns, junction paths, signals |
+| `src/sim.js`, `src/demand.js` | The drivers, and who drives where |
+| `src/study.js` | Runs options with the same drivers and says whether the difference is real |
+| `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |
+| `src/ask.js` | The prompt: read by rules, or by a model on the user's own key |
+| `src/output.js` | GeoJSON and CSV |
+| `src/ui/` | Map, 3D view, panels |
+| `validation/` | What the drivers were checked against: [`RESULTS.md`](validation/RESULTS.md) |
+
+## What leaves the browser
+
+Nothing, until you ask. Opening a place asks the map server in Settings for its streets. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+
+The default map server, [overpass.private.coffee](https://overpass.private.coffee), is free and run by volunteers. It is fine for trying Plan and not for selling it: see "Map data" in the plan.

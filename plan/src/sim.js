@@ -50,7 +50,7 @@ export class Sim {
     this.trees = new Map(); this.noise = [0, 1, 2].map((k) => { const f = rng(99 + k * 31 + (opt.seed ?? 1) * 1000); return Float64Array.from(net.links, () => Math.exp(0.18 * f.normal())); });
     this.origins = (demand?.origins || []).map((o) => { let c = 0; const to = o.to.filter((q) => q.w > 0).map((q) => ({ ...q, c: (c += q.w) })); return { ...o, to, sum: c, queue: [], next: 0, made: 0, r: rng((opt.seed ?? 1) * 7919 + hash(o.key ?? o.link)) }; }).filter((o) => o.rate > 0 && o.to.length);
     for (const o of this.origins) o.next = -Math.log(1 - o.r()) * (3600 / o.rate);
-    this.T = { made: 0, done: 0, gaveUp: 0, time: 0, dist: 0, delay: 0, vehSec: 0, waitIn: 0, stops: 0, ttDone: 0, freeDone: 0, distDone: 0, seconds: 0, pcu: 0, byType: {} };
+    this.T = { made: 0, done: 0, arrived: 0, ttAll: 0, gaveUp: 0, time: 0, dist: 0, delay: 0, vehSec: 0, waitIn: 0, stops: 0, ttDone: 0, freeDone: 0, distDone: 0, seconds: 0, pcu: 0, byType: {} };
     this.series = [];
   }
   *vehicles() { for (const p of this.P) for (const v of p.veh) yield v; }
@@ -283,7 +283,7 @@ export class Sim {
     if (this.tick % 120 === 0) this.minute();
   }
   drop(v) { this.n--; if (v.commit) { const q = v.commit.pend, k = q.indexOf(v); if (k >= 0) q.splice(k, 1); } }
-  finish(v, rec) { const T = this.T; if (rec) { v.path.st.out++; v.path.st.time += this.t - v.tin; } if (rec && v.warm) { T.done++; T.ttDone += this.t - v.born; T.freeDone += v.freeT; T.distDone += v.dist; const b = (T.byType[v.type] = T.byType[v.type] || { n: 0, tt: 0, free: 0 }); b.n++; b.tt += this.t - v.born; b.free += v.freeT; } }
+  finish(v, rec) { const T = this.T; if (rec) { T.arrived++; T.ttAll += this.t - v.born; v.path.st.out++; v.path.st.time += this.t - v.tin; } if (rec && v.warm) { T.done++; T.ttDone += this.t - v.born; T.freeDone += v.freeT; T.distDone += v.dist; const b = (T.byType[v.type] = T.byType[v.type] || { n: 0, tt: 0, free: 0 }); b.n++; b.tt += this.t - v.born; b.free += v.freeT; } }
   pass(v, rec) {
     v.moving = false; const p = v.path, over = v.s - p.len;
     if (p.conns !== undefined) {
@@ -308,8 +308,8 @@ export class Sim {
   result() {
     const T = this.T, h = T.seconds / 3600 || 1, km = T.dist / 1000, delay = T.delay + T.waitIn;
     return {
-      hours: h, trips: T.done / h, asked: T.made / h, onRoad: this.n, waiting: this.origins.reduce((s, o) => s + o.queue.length, 0), gaveUp: T.gaveUp,
-      time: T.done ? T.ttDone / T.done : 0, speed: T.vehSec ? (T.dist / T.vehSec) * 3.6 : 0, km: km / h, delayKm: km ? delay / km : 0, delayTrip: T.made ? delay / T.made : 0, stopsKm: km ? T.stops / km : 0, length: T.done ? T.distDone / T.done : 0,
+      hours: h, trips: T.done / h, asked: T.made / h, arrived: T.arrived / h, onRoad: this.n, waiting: this.origins.reduce((s, o) => s + o.queue.length, 0), gaveUp: T.gaveUp,
+      time: T.done ? T.ttDone / T.done : 0, door: T.arrived ? T.ttAll / T.arrived : 0, speed: T.vehSec ? (T.dist / T.vehSec) * 3.6 : 0, km: km / h, delayKm: km ? delay / km : 0, delayTrip: T.made ? delay / T.made : 0, stopsKm: km ? T.stops / km : 0, length: T.done ? T.distDone / T.done : 0,
       links: this.net.links.map((l) => ({ flow: l.st.in / h, speed: l.st.present ? (l.st.dist / l.st.present) * 3.6 : 0, delay: l.st.out ? Math.max(0, l.st.time / l.st.out - l.len / l.speed) : 0, maxq: l.st.maxq })),
       junctions: this.net.junctions.map((j) => ({ delay: j.through ? j.delay / j.through : 0, flow: j.through / h })), byType: T.byType, series: this.series,
     };

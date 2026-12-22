@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/ui.mjs",
     "validate": "node validation/harness.mjs",
     "serve": "cd dist && python3 -m http.server 8766"
   },
