@@ -1,0 +1,21 @@
+{
+  "name": "@alloy/kernel",
+  "version": "0.1.0",
+  "description": "Alloy's geometry kernels: the Manifold mesh kernel and the OCCT (replicad) B-rep backend with its worker and client",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/kernel.test.mjs"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0",
+    "replicad": "^1.2.1"
+  },
+  "devDependencies": {
+    "manifold-3d": "^3.5.5",
+    "replicad-opencascadejs": "^1.2.1"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}
