@@ -66,7 +66,7 @@ for (const [engine, name, preset] of DEVICES) {
     assert.ok(await page.evaluate(() => { const c = document.querySelector('#vp canvas'); return c && c.width > 100 && !!window.__af.view.asmBox(); }), T + 'the example board is in the view');
     // a tap picks a part; a second finger makes it no tap
     const box = await page.evaluate(() => { const r = document.querySelector('#vp canvas').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.42 }; });
-    const spread = await page.evaluate(({ x, y }) => { const c = document.querySelector('#vp canvas'), ev = (t, id, dx, primary) => c.dispatchEvent(new PointerEvent(t, { pointerId: id, pointerType: 'touch', isPrimary: primary, clientX: x + dx, clientY: y, bubbles: true, cancelable: true })); try { ev('pointerdown', 71, 0, true); ev('pointerdown', 72, 60, false); ev('pointerup', 72, 60, false); ev('pointerup', 71, 0, true); } catch (e) { return String(e); } return window.__af.S.asmSel ? 'picked' : 'nothing'; }, box);
+    const spread = await page.evaluate(({ x, y }) => { const c = document.querySelector('#vp canvas'), ev = (t, id, dx, primary) => c.dispatchEvent(new PointerEvent(t, { pointerId: id, pointerType: 'touch', isPrimary: primary, clientX: x + dx, clientY: y, bubbles: true, cancelable: true })); c.setPointerCapture = c.releasePointerCapture = () => {}; /* made-up fingers cannot be captured */ try { ev('pointerdown', 71, 0, true); ev('pointerdown', 72, 60, false); ev('pointerup', 72, 60, false); ev('pointerup', 71, 0, true); } catch (e) { return String(e); } delete c.setPointerCapture; delete c.releasePointerCapture; return window.__af.S.asmSel ? 'picked' : 'nothing'; }, box);
     assert.equal(spread, 'nothing', T + 'two fingers never pick');
     // Settings says where the project is and how to install
     await settings(page); await page.waitForSelector('#s-work-line'); const work = await page.textContent('#s-work');
@@ -93,7 +93,9 @@ for (const [engine, name, preset] of DEVICES) {
     await page.waitForSelector('dialog[open]:has([data-act=aside-open])', { timeout: 20000 }); assert.match(await page.textContent('dialog[open]:has([data-act=aside-open])'), /Forge closed twice while opening "Big board"/); assert.notEqual(await page.evaluate(() => window.__af.S.project.name), 'Big board');
     await page.evaluate(() => document.querySelector('[data-act=aside-open]').click()); await page.waitForFunction(() => window.__af.S.project.name === 'Big board', null, { timeout: 30000 });
     if (!apple && phone) { // Android Back: the open sheet closes first
-      const has = await page.evaluate(() => typeof window.CloseWatcher === 'function'); if (has) { await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForSelector('#left.show'); await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#left').classList.contains('show')); }
+      const has = await page.evaluate(() => typeof window.CloseWatcher === 'function'); if (has) { await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForSelector('#left.show');
+        // Esc stands in for Back: both ask the page to close what is open. Back sends no key, so Forge's Esc shortcuts (Deselect) must not see one.
+        await page.evaluate(() => window.addEventListener('keydown', (e) => e.stopImmediatePropagation(), true)); await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#left').classList.contains('show')); }
     }
   });
   if (apple) await part(name + ' from the Home Screen', open(engine, preset, { app: true }), async (page) => { // files go through the share sheet

@@ -681,9 +681,9 @@ button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:mani
 #vp canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px + var(--sar))}
 #kstate{position:fixed;bottom:auto;right:calc(74px + var(--sar));top:50%;z-index:6}
+@media(max-width:899px),(pointer:coarse){input,select,textarea{font-size:16px!important}} /* below 16 px iOS Safari zooms the page when a field takes focus, on an iPad held sideways too */
 @media(max-width:899px){
  header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
- input,select,textarea{font-size:16px!important} /* below 16 px iOS Safari zooms the page when a field takes focus */
  #bottom{bottom:calc(var(--tabs-h) + 6px);width:calc(100vw - 16px - var(--sal) - var(--sar))}
  .sec.show{bottom:var(--tabs-h);max-height:calc(var(--vh) * .54)}
  body.hasbar .sec.show{max-height:calc(var(--vh) * .5)}
