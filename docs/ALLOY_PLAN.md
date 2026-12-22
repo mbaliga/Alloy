@@ -1,0 +1,145 @@
+# Alloy Plan: product plan
+
+Urban planning in the Alloy family. Open a real place, change its streets and plots, and watch simulated drivers use both versions. Code: [`plan/`](../plan).
+
+## The bet
+
+Planners draw in one tool, model traffic in another that only specialists can run, and explain both in a third. So the traffic answer arrives weeks after the drawing, when it is expensive to change anything. **Plan puts the drawing and the drivers in one document.** Move a kerb and the cars respond while you are still holding it.
+
+Three promises, in order:
+
+1. **A real place in a minute.** Paste a map link and get its streets, buildings and stops, with nothing to install and no account.
+2. **An answer you can defend.** Every option gets the same drivers, several times over, and Plan says "no clear change" when that is the truth.
+3. **Nothing hidden.** Every guess is marked as a guess and can be replaced with a count.
+
+## Who else is there
+
+| Tool | What it does | The gap Plan goes for |
+| --- | --- | --- |
+| PTV Vissim | The professional standard for simulated traffic. [Price by quote, in tiers by size](https://www.ptvgroup.com/en/products/ptv-vissim) | Specialist desktop software. Not where a street is designed |
+| SUMO | Free, open, trusted in research ([EPL-2.0](https://eclipse.dev/sumo/)) | Set up through files and scripts. No planning, no plots |
+| Autodesk Forma | Browser tool for early site design: sun, wind, noise, area. [Subscription, from about $59 a month](https://www.autodesk.com/products/forma/overview) | No simulated traffic on its feature list. Rented, not owned |
+| A/B Street | Free game-like street simulator on OpenStreetMap, the closest in spirit | [Its own author's look back](https://a-b-street.github.io/docs/project/history/retrospective/index.html) calls the scope too broad and says nobody was using it |
+
+**The open position:** design and drivers together, in a browser, light enough for an architect, owned outright. A/B Street's lesson is taken seriously: stay on one job, comparing options for a neighbourhood, and do not try to be a whole-city model.
+
+## First version
+
+**In:**
+
+- Any place from OpenStreetMap by link or coordinates, or a map file. An invented sample district opens first
+- Streets: lanes, widths, footpaths, cycle tracks, parking, speed, one-way, closed. The street is drawn in section, to scale, against the real gap between its buildings
+- New streets that join what they touch, bridges, and four kinds of junction: signals with green times, give way, all give way, roundabout
+- Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make
+- Options side by side over an untouched map, with undo and locks
+- Drivers: each follows, changes lane, takes gaps, obeys signals and may re-route. Cars, two-wheelers, auto-rickshaws, buses and trucks, calm to pushy. A lane-free setting for Indian streets, where two-wheelers filter
+- Comparison with the same drivers in each option, 95 % ranges and a plain verdict
+- A scorecard: cut-off streets, streets too wide for their gap, buildings in the way, plots that cannot hold what is asked, park space, and ten-minute walks to transit, food, schools and parks
+- 3D with the real sun and shadows by date and hour
+- A prompt bar. It reads common requests by itself, and anything else on the user's own model key. Every change is a typed step that is checked and can be undone
+- Plan file, GeoJSON, CSV and picture out. Files stay on the user's device
+- Touch from the start: layouts for phone, tablet and desktop, one finger to draw
+
+**Out, on purpose:** whole-city demand models, transit timetables, people walking across the street, noise, air, drainage, live multi-user editing, and any claim of approval or code compliance.
+
+## How far the drivers can be trusted
+
+Details and numbers: [`plan/validation/RESULTS.md`](../plan/validation/RESULTS.md).
+
+| Checked | Result |
+| --- | --- |
+| Published engineering figures, 13 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
+| SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 94 to 100 % of links agree. **They part once streets are full** (67 to 83 %) |
+| Busy give-way crossings | Plan is hopeful: 15 to 35 % less delay than SUMO |
+| Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about 30 % too generous |
+| **A real street with real counts** | **Not done** |
+
+So today Plan can say which option is likely better. It cannot say how long a queue on a given road will be.
+
+## Map data, and what it means for a paid product
+
+This is a reading of the published rules, not legal advice.
+
+**OpenStreetMap data can be used in a product that is sold.** The [ODbL licence](https://osmfoundation.org/wiki/Licence/Licence_and_Legal_FAQ) asks for two things:
+
+- **Credit.** "© OpenStreetMap contributors" stays visible on the map, on pictures and in exports. Plan does this.
+- **Share alike, for data only.** If someone publishes an improved copy of the street data, that copy stays under ODbL. [Pictures and reports can carry any licence](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Produced_Work_-_Guideline). Work kept in-house has no duty to share.
+
+Plan keeps the planner's own work as steps on a separate layer over an untouched map. [Layers of a different kind are generally not caught](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Horizontal_Map_Layers_-_Guideline), so plots and proposals stay the client's. Changed streets are the grey area: the street export says it carries OpenStreetMap data.
+
+**The free servers are the real limit, not the data.**
+
+| Service | Rule | What Plan does |
+| --- | --- | --- |
+| OpenStreetMap picture tiles | [No guarantee, commercial use can be cut off, no bulk or offline copies](https://operations.osmfoundation.org/policies/tiles/) | Uses none. Plan draws its own map |
+| Main Overpass server (street data) | [For the OpenStreetMap community, commercial use discouraged](https://wiki.openstreetmap.org/wiki/Overpass_API) | Not used |
+| Private.coffee Overpass | [Free, no set limit, asks larger projects to get in touch](https://wiki.openstreetmap.org/wiki/Overpass_API) | Default for now. The address can be changed in Settings |
+
+Before Plan is sold, street data needs its own source: a small server of ours, or a paid provider. Picture tiles, if ever wanted, can come from [OpenFreeMap](https://openfreemap.org/) (free, commercial use allowed, no guarantee) or be [self-hosted](https://docs.protomaps.com/). No provider has been signed up for or paid.
+
+**Offline.** A plan holds its own copy of the streets, so an opened plan can work without a connection. Picture tiles must not be stored that way.
+
+**India.** OpenStreetMap streets are often good there and buildings often missing: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). Stage P1 adds a second source for buildings.
+
+## How it is built
+
+| Layer | What it does | Where |
+| --- | --- | --- |
+| Map reader | Streets, buildings and places, with a note of what the map did not say | `plan/src/osm.js` |
+| Plan document | Options as typed steps, undo, locks | `plan/src/doc.js` |
+| Network and drivers | Lanes, turns, signals, then each driver every half second | `plan/src/network.js`, `sim.js`, `demand.js` |
+| Study | Repeated runs, the same traffic for each option, ranges | `plan/src/study.js` |
+| Plots, checks, walking | Plain code, no AI | `plan/src/zoning.js`, `checks.js`, `access.js` |
+
+**Shared with the family:** colours and theme (`packages/tokens`), and the connection to AI models (`packages/core`).
+
+**Not shared, and why:** `packages/kernel`. It makes exact solids for manufacture. A district is thousands of simple blocks, and drawing those directly is lighter. A single plot can go to Alloy Build later, which does use it.
+
+**Asked of the shared packages** (not changed here, another line of work owns them):
+
+1. Split the model connection in `packages/core/src/ai.js` from Forge's own instructions. Plan has to load about 100 KB of enclosure code to reach it.
+2. A document base (typed steps, undo, locks, file versions) that knows nothing of enclosures. Plan and Build each wrote their own.
+3. One site format for Plan and Build: plot outline, setbacks, height limit, neighbours, north.
+
+## Stages after that
+
+| Stage | What it adds | Done when |
+| --- | --- | --- |
+| P1. Trust it | One real junction with counts, tuning from a user's own counts, a better give-way model, a second source for buildings | Simulated flows are within GEH 5 on 85 % of a counted junction's turns, and the result is published either way |
+| P2. Design with it | Kerbs, turning lanes, medians, bus lanes and stops, crossings, people walking, trace over a drawing | A real street redesign can be drawn to concept level |
+| P3. Plan with it | Local rule sets by city, land use across a whole area, phasing, areas and cost tables | A neighbourhood plan can be tested against one city's published rules |
+| P4. Send it | A review link, printed boards, a plot opened in Alloy Build with its limits, DXF and Shapefile | A client can compare two options without an account |
+| P5. Widen it | Transit, noise, shade and heat, drainage | Each result is checked against a published reference, as Forge does |
+
+**On phones and tablets.** Plan will install from the browser on iPhone, iPad and Android like the rest of the family. That setup is shared and starts with Forge, so this folder has none of its own yet.
+
+## Defaults chosen
+
+| Choice | Default | Why |
+| --- | --- | --- |
+| Name | Alloy Plan | Plainest word for it. "Plot" is one thing inside it |
+| Look | Light map, quiet buildings, one green for what changes | Traffic and changes should be the loudest thing on the page |
+| Traffic at the edges | A guess by kind of road, marked as a guess | There is no free source of counts. The user can type theirs in |
+| Traffic when a street closes | Moves to the nearest ways in that are left | Otherwise closing a road would look like a cure |
+| Drivers | Lane-keeping where traffic keeps right, mixed where it keeps left. One switch | A rough guess at the place. It suits India and not Britain or Japan |
+| Homes and jobs | 90 m² a home, 4 people, 14 m² of office a job, 0.45 car trips a home in the peak | Placeholders to be replaced per city |
+| Park space | 10 m² a person | [Reported from India's URDPFI guidelines](https://www.indianbureaucracy.com/?p=370699) |
+| Area size | A neighbourhood, one or two kilometres across | Drivers are simulated one by one |
+| AI | Bring your own key. Alloy supplies no model and no key | Decided for the family |
+| Privacy | No account, no telemetry. Only the map server and the user's own model provider are called | House rule |
+
+## Decisions for Madhav
+
+1. **Name: Plan or Plot.** Recommended: Plan.
+2. **Licence of `plan/`.** Recommended: the Alloy Paid Commercial Licence, as for Forge and Draft. Until this is decided the folder grants nobody any rights.
+3. **Street data for the paid version.** Recommended: a small server of our own, city extracts first. The alternative is a paid provider, quicker to start and a running cost.
+4. **A real junction to test against.** One junction in Hyderabad, one peak hour, vehicles counted by turn, and the signal times. This is worth more than any feature on the list.
+5. **Web address.** Recommended: `plan.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.
+
+## Risks
+
+- **Being believed too much.** Moving cars look true. The guard is plain labels, ranges and the P1 check. If P1 goes badly, Plan should say so and sell the design side first.
+- **Map gaps.** Lane counts are often missing. Plan says how much it filled in, and a wrong guess changes the answer.
+- **Scope.** This category has swallowed good projects. Each stage has to be useful alone.
+- **Devices.** Touch was tried in a simulated browser only. A real phone, iPad and pen come next.
+- **Live map requests.** Opening an area was tested with a stand-in for the map server. The real one has not been called from Plan yet.
