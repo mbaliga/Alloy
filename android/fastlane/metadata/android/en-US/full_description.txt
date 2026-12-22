@@ -1,0 +1,33 @@
+Early preview. Alloy Slicer prepares and slices 3D models on your phone, but its G-code has not been qualified against a desktop slicer and this release does not send jobs to a printer. Open every exported file in a tool you trust and check it before you print.
+
+Alloy has no account of ours, no analytics and no ads. Slicing runs on the phone. The app is aimed first at the Bambu Lab A1 Mini and follows one flow: Import, Prepare, Slice, Inspect, Export.
+
+IMPORT
+• STL, OBJ and 3MF files, from the file picker or the Android share sheet, including ZIP bundles that hold several models
+• Named parts in 3MF and OBJ files, and separate solids in STL files, can be selected one at a time
+• A few small example models are built in, so you can try the app before you bring your own
+
+PREPARE
+• Scale, tilt, rotate and move a whole model or one part, and arrange several parts on the bed
+• Check a mesh for open edges and degenerate facets, and run a conservative repair
+• Fix an STL or OBJ of unknown units by entering one measurement you know
+• Undo and redo for edits, kept with the project
+• Planning profiles for the Bambu Lab A1 Mini, A1 and P1S, with a few filament recipes you can edit. They are marked unverified in the app.
+
+SLICE AND INSPECT
+• Slice offline into G-code with perimeters and infill. This release uses a simple built-in engine, and its supports are a basic grid that is marked unverified.
+• Step through the toolpath one layer at a time
+• Slice several plates in a row and export them together as one ZIP
+
+EXPORT AND KEEP
+• Export a .gcode.3mf package through the Android file picker, or share it to another app you choose
+• Save a project as one .alloy.zip file that carries its models, plates and settings
+• A local workshop inventory and a few offline learning pages
+
+PRINTERS AND PRIVACY
+The app sends nothing to us. If you pair a Bambu Lab printer, the app talks to it over your own network, and sending a job is locked in this release. If you use the optional Visualize action, one small rendered picture of your model and your prompt go to the HTTPS address and key you enter, and only when you tap it.
+
+OPEN SOURCE AND CREDITS
+Alloy Slicer's source code is published under the GNU AGPL-3.0 at github.com/mbaliga/Alloy (folder android). Its engine code descends from SliceBeam, OrcaSlicer-Mobile, OrcaSlicer and PrusaSlicer, all AGPL-3.0, and its printer and filament profiles are derived from Bambu Studio's published profile data. Full notices are in the repository.
+
+Alloy is made by A System of Cells. It is independent and is not affiliated with, endorsed by or sponsored by Bambu Lab. Bambu Lab, A1 Mini, A1 and P1S are trademarks of their owners and are used only to say which printers the profiles describe.

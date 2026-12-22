@@ -1,0 +1,1 @@
+First preview on Android: the Alloy Forge web app in an Android shell. Parametric features, enclosure wizard, design checks, and an AI copilot that uses your own key and service address. Not yet tested across phones.

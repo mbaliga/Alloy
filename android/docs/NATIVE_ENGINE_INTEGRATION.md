@@ -106,7 +106,7 @@ the native debug and instrumentation APKs:
 ```bash
 adb shell am instrument -w -e class \
   com.mbaliga.alloy.NativeEngineSmokeTest \
-com.mbaliga.alloy.test/androidx.test.runner.AndroidJUnitRunner
+com.asoc.alloy.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 Before any expensive Android native build, CI also checks the Java-to-JNI
@@ -193,8 +193,8 @@ adb install -r app/build/outputs/apk/androidTest/release/app-release-androidTest
 adb shell am instrument -w \
   -e class com.mbaliga.alloy.NativeEngineSmokeTest#exportsNativeG3EvidenceWhenRequested \
   -e export-g3 true -e g3-gcode-flavor marlin \
-  com.mbaliga.alloy.test/androidx.test.runner.AndroidJUnitRunner
-adb pull /sdcard/Android/data/com.mbaliga.alloy/files/alloy-g3-evidence /tmp/alloy-g3-evidence
+  com.asoc.alloy.test/androidx.test.runner.AndroidJUnitRunner
+adb pull /sdcard/Android/data/com.asoc.alloy/files/alloy-g3-evidence /tmp/alloy-g3-evidence
 ```
 
 The direct invocation is an evidence-harness convenience. It does not change

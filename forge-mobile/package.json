@@ -1,0 +1,18 @@
+{
+  "name": "alloy-forge-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Alloy Forge as Android and iOS apps: a Capacitor shell around the built forge/dist web app",
+  "scripts": {
+    "build:web": "cd ../forge && npm ci --no-audit --no-fund && npm run build",
+    "sync": "npm run build:web && cap sync",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/ios": "^8.6.3"
+  }
+}

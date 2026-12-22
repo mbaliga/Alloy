@@ -29,7 +29,7 @@ fixture in this pilot, and do not mark this evidence as support evidence.
    no app or native-engine source. If the run fails, do not fall back to an
    older APK; resolve the failure and produce a successful artifact for the
    current native source first. CI asserts the app/test package IDs are
-   `com.mbaliga.alloy.pilot` and `com.mbaliga.alloy.pilot.test`. The artifact
+   `com.asoc.alloy.pilot` and `com.asoc.alloy.pilot.test`. The artifact
    must also include `evidence/run-*/software-pilot-manifest.json`; verify it
    says `software_only: true` and leaves `physical_qualification: PENDING` and
    `direct_send_qualification: PENDING`. This is a CI-debug-signed pilot build,
@@ -66,9 +66,9 @@ fixture in this pilot, and do not mark this evidence as support evidence.
    adb shell am instrument -w -r \
      -e class com.mbaliga.alloy.NoSupportPlaPilotTest \
      -e export-no-support-pilot true \
-     com.mbaliga.alloy.pilot.test/androidx.test.runner.AndroidJUnitRunner
+     com.asoc.alloy.pilot.test/androidx.test.runner.AndroidJUnitRunner
 
-   adb pull /sdcard/Android/data/com.mbaliga.alloy.pilot/files/alloy-no-support-pilot \
+   adb pull /sdcard/Android/data/com.asoc.alloy.pilot/files/alloy-no-support-pilot \
      ./alloy-no-support-pilot-evidence
    ```
 

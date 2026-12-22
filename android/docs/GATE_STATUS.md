@@ -380,7 +380,7 @@ and desktop reference slices
 passed. Android acceptance ([39088667774](https://github.com/mbaliga/Alloy/actions/runs/39088667774))
 passed with 203 tests, 0 failures, 0 errors, and 12 skipped. The skipped tests
 include native-engine and template-probe cases, so this result does not show
-native G-code rendering. The CI APK is `com.mbaliga.alloy` v1.0, target SDK
+native G-code rendering. The CI APK is `com.asoc.alloy` v1.0, target SDK
 35, SHA-256
 `5fb8b00d91e19f9743d1836867df597792074179a164bd3d3e6e934e113ac439`.
 This is software acceptance evidence only.

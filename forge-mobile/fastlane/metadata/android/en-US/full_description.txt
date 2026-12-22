@@ -1,0 +1,34 @@
+Early beta. Alloy Forge is a parametric 3D CAD tool for electronics enclosures and small products. This is the web app packaged for Android, and it has not yet been tested across a range of phones. Expect rough edges.
+
+There is no account of ours, no analytics and no ads. Your design stays on the phone. The only thing the app sends anywhere is a request to an AI service whose address and key you enter, and only when you ask the copilot for something.
+
+DESIGN WITH PARAMETERS
+• Name your dimensions and write them as expressions, for example outer length = inner length + 2 * wall. Change one number and the model follows.
+• Build a part from an ordered list of features, with patterns and mirrors, and split a design into a base and a lid.
+• Enclosure wizard: enter a board size, standoffs and port cutouts and get a base, a lid with a lip, and a reference board.
+• Bodies work like layers: show, solo, lock, colour and rename them.
+• Move and rotate with snapping. A drag writes back into the expression, so the model stays parametric.
+• Lock a feature, a parameter or a body so neither you nor the AI can change it.
+• Light and dark themes.
+
+CHECK YOUR DESIGN
+• Does it fit your print volume (the default is an A1 Mini sized 180 mm cube)?
+• Is any body touching a reference part or another body?
+• Minimum wall thickness, which is an estimate, with a threshold you set.
+• Pick points, measure, take a section view, and read the volume and mass.
+
+AI COPILOT, BRING YOUR OWN KEY
+• Describe a change in words. The model returns structured edits to your design, the app checks and builds them, and you can undo with one tap.
+• Type words into a field, such as "twice the wall plus clearance", and the model turns them into an expression.
+• Works with Anthropic or any OpenAI-compatible service that you reach over HTTPS. You enter the address, the model name and your key in Settings.
+• The AI never edits geometry directly. It can only propose edits to the design document, and locked items stay locked.
+• Your key and your design go only to the address you entered, and the design goes only when you send a request. You can choose not to remember the key between sessions.
+• Optional: you can point the app at an Alloy Runner that you host yourself. A design is sent to it only after you press Run and confirm in a dialog that shows where it goes.
+
+IMPORT
+• Open STEP and STL files.
+
+LICENCE AND CREDITS
+Alloy Forge is source-available under the PolyForm Noncommercial License 1.0.0, not an open-source licence. It is free for noncommercial use; commercial use needs a licence from the copyright holder. Source: github.com/mbaliga/Alloy (folder forge). It includes three.js (MIT), Manifold (Apache-2.0), replicad (MIT), d3-delaunay (ISC) and Open CASCADE through occt-import-js and replicad-opencascadejs (LGPL-2.1 with exception). Notices are in the repository.
+
+Alloy Forge is made by A System of Cells.
