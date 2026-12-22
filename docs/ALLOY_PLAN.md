@@ -16,9 +16,9 @@ Three promises, in order:
 
 | Tool | What it does | The gap Plan goes for |
 | --- | --- | --- |
-| PTV Vissim | The professional standard for simulated traffic. [Price by quote, in tiers by size](https://www.ptvgroup.com/en/products/ptv-vissim) | Specialist desktop software. Not where a street is designed |
+| PTV Vissim | The professional standard for simulated traffic. [Price by quote, in tiers by number of signals](https://www.ptvgroup.com/en/products/ptv-vissim/pricing) | Specialist desktop software. Not where a street is designed |
 | SUMO | Free, open, trusted in research ([EPL-2.0](https://eclipse.dev/sumo/)) | Set up through files and scripts. No planning, no plots |
-| Autodesk Forma | Browser tool for early site design: sun, wind, noise, area. [Subscription, from about $59 a month](https://www.autodesk.com/products/forma/overview) | No simulated traffic on its feature list. Rented, not owned |
+| Autodesk Forma | Browser tool for early site design: sun, wind, noise, area. [Subscription, $59 to $85 a month on Autodesk's page](https://www.autodesk.com/products/forma-site-design/overview) | No simulated traffic on its feature list. Rented, not owned |
 | A/B Street | Free game-like street simulator on OpenStreetMap, the closest in spirit | [Its own author's look back](https://a-b-street.github.io/docs/project/history/retrospective/index.html) calls the scope too broad and says nobody was using it |
 
 **The open position:** design and drivers together, in a browser, light enough for an architect, owned outright. A/B Street's lesson is taken seriously: stay on one job, comparing options for a neighbourhood, and do not try to be a whole-city model.
@@ -60,12 +60,12 @@ So today Plan can say which option is likely better. It cannot say how long a qu
 
 This is a reading of the published rules, not legal advice.
 
-**OpenStreetMap data can be used in a product that is sold.** The [ODbL licence](https://osmfoundation.org/wiki/Licence/Licence_and_Legal_FAQ) asks for two things:
+**OpenStreetMap data can be used in a product that is sold.** The [ODbL licence](https://osmfoundation.org/wiki/Licence_and_Legal_FAQ) asks for two things:
 
 - **Credit.** "© OpenStreetMap contributors" stays visible on the map, on pictures and in exports. Plan does this.
-- **Share alike, for data only.** If someone publishes an improved copy of the street data, that copy stays under ODbL. [Pictures and reports can carry any licence](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Produced_Work_-_Guideline). Work kept in-house has no duty to share.
+- **Share alike, for data only.** If someone publishes an improved copy of the street data, that copy stays under ODbL. [Pictures and reports can carry any licence](https://osmfoundation.org/wiki/Community_Guidelines/Produced_Work_-_Guideline). Work kept in-house has no duty to share.
 
-Plan keeps the planner's own work as steps on a separate layer over an untouched map. [Layers of a different kind are generally not caught](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Horizontal_Map_Layers_-_Guideline), so plots and proposals stay the client's. Changed streets are the grey area: the street export says it carries OpenStreetMap data.
+Plan keeps the planner's own work as steps on a separate layer over an untouched map. [Layers of a different kind are generally not caught](https://osmfoundation.org/wiki/Community_Guidelines/Horizontal_Map_Layers_-_Guideline), so plots and analysis stay the client's. Streets are the exception: new or changed streets mixed with OpenStreetMap's are the same kind of thing, so if that street file is published as data it goes out under ODbL. The export says so.
 
 **The free servers are the real limit, not the data.**
 
@@ -75,11 +75,11 @@ Plan keeps the planner's own work as steps on a separate layer over an untouched
 | Main Overpass server (street data) | [For the OpenStreetMap community, commercial use discouraged](https://wiki.openstreetmap.org/wiki/Overpass_API) | Not used |
 | Private.coffee Overpass | [Free, no set limit, asks larger projects to get in touch](https://wiki.openstreetmap.org/wiki/Overpass_API) | Default for now. The address can be changed in Settings |
 
-Before Plan is sold, street data needs its own source: a small server of ours, or a paid provider. Picture tiles, if ever wanted, can come from [OpenFreeMap](https://openfreemap.org/) (free, commercial use allowed, no guarantee) or be [self-hosted](https://docs.protomaps.com/). No provider has been signed up for or paid.
+Before Plan is sold, street data needs its own source: a small server of ours, or a paid provider. Picture tiles, if ever wanted, can come from [OpenFreeMap](https://openfreemap.org/) (free, commercial use allowed, no guarantee) or be [self-hosted](https://protomaps.com/faq). No provider has been signed up for or paid.
 
 **Offline.** A plan holds its own copy of the streets, so an opened plan can work without a connection. Picture tiles must not be stored that way.
 
-**India.** OpenStreetMap streets are often good there and buildings often missing: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). Stage P1 adds a second source for buildings.
+**India.** Buildings are often missing from OpenStreetMap: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). Stage P1 adds a second source for buildings.
 
 ## How it is built
 
