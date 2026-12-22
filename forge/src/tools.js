@@ -10,6 +10,7 @@ import { closePops, placePop } from './chrome.js';
 import { TYPES, extTypes } from './model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
 import { enabledIn } from './ext/registry.js';
+import { num as hexNum, pal } from './tokens.js';
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const AXI = { x: 0, y: 1, z: 2 };
@@ -93,7 +94,7 @@ export const MODIFY_ITEMS = [
   { id: 'org:warp', label: 'Warp', icon: 'tornado', tip: 'Twist, bend or taper a body.', need: needBody },
 ];
 
-const CURSOR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M14 4V24M4 14H24" stroke="#0b1a14" stroke-width="6" stroke-linecap="round"/><path d="M14 4V24M4 14H24" stroke="#8ff0c4" stroke-width="2.6" stroke-linecap="round"/></svg>';
+const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M14 4V24M4 14H24" stroke="${pal('mint-ink')}" stroke-width="6" stroke-linecap="round"/><path d="M14 4V24M4 14H24" stroke="${pal('mint')}" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 export const PLUS_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}") 14 14, crosshair`;
 
 /** Preview parts of a feature draft, in the frame the kernel builds it in. Returns { at, euler, spin, parts }. Never used for geometry, only for the ghost. */
@@ -241,7 +242,7 @@ export function mountTools(env) {
     const draft = armed.it.make(t.hit), g = ghostOf(draft);
     ghost = { draft, g, at: g.at, hit: t.hit };
     view.setGhost({ ...g, tone: armed.kind === 'feature' && draft.op === 'cut' ? 'cut' : 'add' });
-    if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: 0x8ff0c4, opacity: 0.22 } : null); } else view.setHighlight(null);
+    if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: hexNum(pal('mint')), opacity: 0.22 } : null); } else view.setHighlight(null);
     const pl = $('#tool-place'); if (pl) pl.disabled = false;
     if (touch()) paintBar();
   }

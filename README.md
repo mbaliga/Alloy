@@ -42,7 +42,8 @@ npm run serve    # http://localhost:8765
 
 | Path | Licence |
 |---|---|
-| Alloy-owned work at the repository root and in `forge/`, `draft/`, `packages/`, `runner/`, and `docs/` | [Alloy Paid Commercial Licence](LICENSE), from Madhav Baliga. The accepted order identifies the covered version and paths. |
+| Alloy-owned work at the repository root and in `forge/`, `draft/`, `packages/` (except `packages/tokens/`), `runner/`, and `docs/` | [Alloy Paid Commercial Licence](LICENSE), from Madhav Baliga. The accepted order identifies the covered version and paths. |
+| `packages/tokens/` | [MIT](packages/tokens/LICENSE), so the Slicer can read the shared machines and theme. |
 | `android/` | [GNU AGPL-3.0](android/LICENSE). The slicing engine and its dependencies retain their applicable notices. |
 | `slicer-ports/` | [GNU AGPL-3.0](slicer-ports/LICENSE) for the iOS and Ubuntu Touch ports. |
 

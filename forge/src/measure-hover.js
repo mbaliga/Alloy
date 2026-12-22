@@ -9,6 +9,7 @@
 // Every number carries its unit in the text; nothing is invented: wall thickness and round sizes are measured on the mesh, or left out.
 import { openingsOf } from './focus-open.js';
 import { plainPartName } from './local-focus.js';
+import { DEFAULT_DENSITY } from './tokens.js';
 
 export const AXES = ['x', 'y', 'z'];
 // The model frame (labels.js ASM_WORDS.axes): x is the length, y the height, z the width. Face words follow the view buttons (viewnav.js).
@@ -241,7 +242,7 @@ const sizeRow = (box) => [['Size', `${mm(box.max[0] - box.min[0])} long x ${mm(b
  * The readout for one hit. Rows are [plain label, text with unit]; `hl` says what to highlight in the view
  * ({ tris: positions of the face triangles } and/or { box: {min,max} }).
  */
-export function describeHit({ project, result, hit, density = 1.24, camera = null, asm = null }) {
+export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, camera = null, asm = null }) {
   if (!hit) return null;
   const rows = [], point = hit.point;
   const where = () => { if (point) rows.push(['Point', `X ${r1(point[0])}, Y ${r1(point[1])}, Z ${r1(point[2])} mm`]); };

@@ -9,6 +9,7 @@ import { spaceHtml, spaceAssumptions } from './report-html.js';
 import { analysisSections } from './export-ui.js';
 import { etaSeconds, etaText, loadHistory, remainingText } from './analysis/eta.js';
 import { ensurePreview } from './assembly.js';
+import { bedSize, DEFAULT_DENSITY } from './tokens.js';
 
 export const REPORT_ANALYSES = [
   { kind: 'thermal', name: 'Heat', id: 'thermal-estimate', on: true },
@@ -103,7 +104,7 @@ export function mountReports(env) {
       let pv = null;
       if (s.asset) { setProg(0.03, 'Loading the imported model…'); const r = await abortable(ensurePreview(s.asset, P.assets[s.asset], env.loadImporter), signal); if (r.state === 'ready') pv = r.preview; }
       const sub = gatherSubject(P, res, kind === 'case' && !s.case ? 'shell' : kind, pv);
-      const sp = await spaceReport({ enclosure: sub.enclosure, parts: sub.parts, density: (P.settings && P.settings.density) || 1.24, printVolume: (P.settings && P.settings.printVolume) || [180, 180, 180] },
+      const sp = await spaceReport({ enclosure: sub.enclosure, parts: sub.parts, density: (P.settings && P.settings.density) || DEFAULT_DENSITY, printVolume: (P.settings && P.settings.printVolume) || bedSize() },
         { signal, onProgress: (f, t) => setProg(0.05 + 0.3 * f, `Space: ${t}`) });
       let rep = sp;
       setProg(0.37, 'Exact B-rep pass…');

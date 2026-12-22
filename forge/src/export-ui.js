@@ -13,6 +13,7 @@ import { fillNotRun } from './analysis/scorecard.js';
 import { assumedFor } from './analysis/defaults.js';
 import { useWords, useOfHeat, normUse } from './analysis/conditions.js';
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from './labels.js';
+import { bedSize, DEFAULT_DENSITY } from './tokens.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {
@@ -47,7 +48,7 @@ export function renderViews(view, S, { width = 640, height = 480, type = 'image/
 
 /** The material and plate facts of a build, against the original case when the board came in one. */
 export function sizeFacts(S, card) {
-  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || 1.24;
+  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || DEFAULT_DENSITY;
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
   let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
   if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
@@ -120,7 +121,7 @@ export function mountExports(env) {
     const { plan, bytes } = export3MF(bodies, S.project);
     await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`);
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
-    const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || [180, 180, 180];
+    const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || bedSize();
     const moved = bodies.filter((b) => !b.noPlate && ['below', 'off'].includes(bedState(b.bbox, pv))).map((b) => b.name); // under the bed or beside the plate in the model: the plate places them; only a size over the plate is a warning
     say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
   }

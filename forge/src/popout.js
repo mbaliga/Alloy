@@ -47,7 +47,7 @@ export function parseState(text, legacy) {
 
 export const POPOUT_CSS = `
 /* POP-OUT WINDOWS (docs/STYLE.md "Pages and pop-out"): a glass frame; the title bar drags it, the corner grip resizes it, Pop in docks it back into the page bar. */
-.pw{--pw-bg:rgba(13,18,21,.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
+.pw{--pw-bg:rgba(var(--pal-glass-base-rgb),.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
 .pw[hidden]{display:none}
 .pw-bar{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;min-height:40px;box-sizing:border-box;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw-bar:active{cursor:grabbing}
@@ -75,7 +75,7 @@ body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) .
 /* a window dragged over the page bar: its tab is the drop target */
 .pgtabs button[data-drop=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 22%,transparent);box-shadow:inset 0 0 0 2px var(--acc)}
 body.pw-docking #ptabs{outline:1px dashed color-mix(in srgb,var(--acc) 50%,transparent);outline-offset:3px;border-radius:var(--bar-r,20px)}
-body.light .pw{--pw-bg:rgba(250,252,253,.96)}
+body.light .pw{--pw-bg:rgba(var(--pal-pop-light-rgb),.96)}
 /* the page bar: a popped tab keeps its place, with a ring and a dot (the window is the tab, popped out) */
 .pgtabs button[data-popped=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 55%,transparent)}
 .pgtabs button[data-popped=true]::before{content:"";position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc)}

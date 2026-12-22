@@ -7,6 +7,7 @@ import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
 import { IMAGE_PROVIDERS, imageSet, providerName, generateImage, explainImageError } from './providers.js';
 import { openGallery } from './gallery.js';
+import { VIEWPORT, pal } from '../tokens.js';
 
 export const CAPTION = 'AI visualization, not to scale or spec';
 const VIEWS = [['iso', 'Iso'], ['front', 'Front'], ['right', 'Right'], ['top', 'Top'], ['back', 'Back'], ['left', 'Left']];
@@ -195,8 +196,8 @@ export function mountRender(deps) {
   // ---- looks per body (and one for imported parts)
   const bodies = () => ((S.result && S.result.bodies) || []).filter((b) => !b.ghost && !(S.project.bodies && S.project.bodies[b.name] && S.project.bodies[b.name].hidden));
   const asmIds = () => Object.entries(S.project.assets || {}).filter(([, a]) => a && a.kind === 'assembly').map(([id]) => id);
-  const lookOf = (name) => { const b = bodies().find((x) => x.name === name); const l = st.looks[name] || {}; return { color: l.color || (b && b.color) || '#9aa4aa', finish: FINISHES.includes(l.finish) ? l.finish : 'satin' }; };
-  const asmLook = () => ({ color: (st.asm && st.asm.color) || '#a7b0b5', finish: (st.asm && FINISHES.includes(st.asm.finish)) ? st.asm.finish : 'satin' });
+  const lookOf = (name) => { const b = bodies().find((x) => x.name === name); const l = st.looks[name] || {}; return { color: l.color || (b && b.color) || VIEWPORT.fixed.default_body, finish: FINISHES.includes(l.finish) ? l.finish : 'satin' }; };
+  const asmLook = () => ({ color: (st.asm && st.asm.color) || VIEWPORT.fixed.default_assembly, finish: (st.asm && FINISHES.includes(st.asm.finish)) ? st.asm.finish : 'satin' });
   function lookRow(name, lk, set) {
     return h('div', { class: 'look', role: 'group', 'aria-label': 'Look of ' + name },
       h('span', { class: 'nm', title: name }, name),
@@ -306,7 +307,7 @@ export function mountRender(deps) {
     if (!cur) return;
     const bm = await createImageBitmap(cur.image), ai = cur.kind !== 'plain', band = ai ? Math.max(28, Math.round(bm.height * 0.045)) : 0;
     const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height + band; const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
-    if (ai) { x.fillStyle = '#0e1215'; x.fillRect(0, bm.height, c.width, band); x.fillStyle = '#ffb86b'; x.font = `${Math.round(band * 0.42)}px ui-monospace,monospace`; x.textBaseline = 'middle'; x.fillText(CAPTION.toUpperCase(), Math.round(band * 0.5), bm.height + band / 2); } // the caption travels with the file
+    if (ai) { x.fillStyle = pal('night'); x.fillRect(0, bm.height, c.width, band); x.fillStyle = pal('amber'); x.font = `${Math.round(band * 0.42)}px ui-monospace,monospace`; x.textBaseline = 'middle'; x.fillText(CAPTION.toUpperCase(), Math.round(band * 0.5), bm.height + band / 2); } // the caption travels with the file
     c.toBlob((b) => { if (b) download(b, `${(S.project.name || 'forge').replace(/[^\w.-]+/g, '_')}-${ai ? 'visualization' : 'render'}.png`); }, 'image/png');
   }
 
