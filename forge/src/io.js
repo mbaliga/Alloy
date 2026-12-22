@@ -1,5 +1,5 @@
 // File I/O: STL/OBJ/STEP export, STEP/STL import.
-import { bytesToB64 } from './kernel.js';
+import { bytesToB64 } from './b64.js';
 import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
 

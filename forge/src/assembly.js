@@ -7,7 +7,7 @@
 //   preview = { pos: Float32Array, idx: Uint32Array, parts: [{ t0, tn, v0, vn, box:{min,max} }], tris, verts }
 //     one merged buffer; part i owns triangles [t0, t0+tn) of idx and vertices [v0, v0+vn) of pos, in the STEP's own frame
 //   asset.orient = 9 integers, a row-major rotation matrix made of 90° turns (absent = identity), applied about the origin
-import { bytesToB64 } from './kernel.js';
+import { bytesToB64 } from './b64.js';
 import { ui } from './tokens.js';
 import { applySplits } from './part-ops.js';
 import { partKeys, sigOfString, assetSig } from './part-shapes.js'; // E5: stable part keys and the signature of the whole file

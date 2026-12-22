@@ -6,21 +6,14 @@ import { PROFILE_SOLIDS, isModelling } from './modelling-types.js';
 import { holeManifold } from './hole-types.js'; // HOLES
 import { isOrganic, organicSolid, organicWarp } from './kernel-organic.js'; // ORGANIC
 import { VIEWPORT } from './tokens.js';
+import { b64ToBytes, bytesToB64 } from './b64.js';
+export { bytesToB64 }; // the document's base64 helper (b64.js), kept here for callers that import it from the kernel
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const EPS = 0.02;
 const PALETTE = VIEWPORT.body_palette; // packages/tokens/theme.json
 
 const assetCache = new Map(); // asset id -> {sig, manifold}
-
-function b64ToBytes(b64) {
-  if (typeof atob === 'function') { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
-  return new Uint8Array(Buffer.from(b64, 'base64'));
-}
-export function bytesToB64(u8) {
-  if (typeof btoa === 'function') { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
-  return Buffer.from(u8).toString('base64');
-}
 
 export function assetManifold(wasm, id, asset) {
   const sig = asset.pos.length + ':' + asset.idx.length;
