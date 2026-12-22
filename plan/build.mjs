@@ -1,0 +1,15 @@
+// Builds dist/: index.html (the app in one file, with its worker and the sample district) and nothing else to host. No network at run time
+// beyond the map server and the AI provider the user picks. `node build.mjs --area file.json "Name" "About"` adds a private area to the start list.
+import { build } from 'esbuild';
+import fs from 'node:fs';
+import { withTokens } from '../packages/core/src/tokens.js';
+const out = process.env.OUT || 'dist', A = process.argv.slice(2); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+const nodeStub = { name: 'stub', setup(b) { b.onResolve({ filter: /^(node:|d3-delaunay$)/ }, (a) => ({ path: a.path, namespace: 'stub' })); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const createRequire=()=>()=>{};export const Delaunay=null;export default {};', loader: 'js' })); } }; // the Forge enclosure template in packages/core names d3-delaunay; Plan never reaches it
+const js = async (entry) => (await build({ entryPoints: [entry], bundle: true, format: 'iife', minify: true, write: false, target: 'es2022', platform: 'browser', plugins: [nodeStub], nodePaths: ['node_modules'], loader: { '.png': 'dataurl' }, legalComments: 'none', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'warning' })).outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+const [app, worker] = await Promise.all([js('src/ui/main.js'), js('src/worker.js')]);
+const b64 = (f, t) => `data:${t};base64,${fs.readFileSync(f).toString('base64')}`, safe = (s) => s.replace(/</g, '\\u003c');
+const samples = [{ name: 'Sample district', about: 'An invented neighbourhood with a lake, a market and a metro stop', invented: true, data: JSON.parse(fs.readFileSync('samples/sample-district.json', 'utf8')) }];
+for (let i; (i = A.indexOf('--area')) >= 0; A.splice(i, 4)) samples[process.env.FIRST ? 'unshift' : 'push']({ name: A[i + 2], about: A[i + 3], data: JSON.parse(fs.readFileSync(A[i + 1], 'utf8')) });
+const fill = { '/*@leaflet*/': fs.readFileSync('node_modules/leaflet/dist/leaflet.css', 'utf8').replace(/url\([^)]*\)/g, 'none'), '<!--@logo-->': b64('../forge/brand/alloy-logo.png', 'image/png'), '<!--@head-->': `<link rel="icon" href="${b64('../forge/brand/favicon-32.png', 'image/png')}">`, '<!--@app-->': `<script type="application/json" id="samples">${safe(JSON.stringify(samples))}</script>\n<script type="text/plain" id="worker-src">${worker}</script>\n<script>/* Alloy Plan, Copyright 2026 Madhav Baliga. Leaflet (BSD-2-Clause), three.js (MIT): see THIRD_PARTY.md */\n${app}</script>` };
+let html = withTokens(fs.readFileSync('index.src.html', 'utf8')); for (const [k, v] of Object.entries(fill)) { if (!html.includes(k)) throw new Error('marker missing: ' + k); html = html.replace(k, () => v); }
+fs.writeFileSync(`${out}/index.html`, html); console.log(`${out}/index.html ${(html.length / 1048576).toFixed(2)} MB (app ${(app.length / 1024).toFixed(0)} KB, worker ${(worker.length / 1024).toFixed(0)} KB)`);

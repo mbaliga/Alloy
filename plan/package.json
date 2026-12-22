@@ -1,0 +1,20 @@
+{
+  "name": "alloy-plan",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Alloy Plan: urban planning on a real map, with streets, land use and simulated drivers in one document",
+  "type": "module",
+  "author": "Madhav Baliga",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "validate": "node validation/harness.mjs",
+    "serve": "cd dist && python3 -m http.server 8766"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "leaflet": "^1.9.4",
+    "three": "^0.187.0"
+  }
+}

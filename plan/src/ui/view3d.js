@@ -1,0 +1,52 @@
+// The 3D view: the same plan as solids, with the sun where it is at that place, day and hour. three.js is loaded with the page but the
+// scene is only built when the view is opened.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { offsetLine, centroid } from '../geo.js';
+import { place, bez } from '../network.js';
+import { TYPES } from '../sim.js';
+
+/** Sun height and bearing (radians, bearing clockwise from north) at local solar time. Good to about a degree. */
+export function sunAt(lat, day, hour) {
+  const d = Math.PI / 180, dec = -23.44 * d * Math.cos(((2 * Math.PI) / 365) * (day + 10)), H = (hour - 12) * 15 * d, f = lat * d;
+  const h = Math.asin(Math.sin(f) * Math.sin(dec) + Math.cos(f) * Math.cos(dec) * Math.cos(H)), az = Math.atan2(-Math.sin(H) * Math.cos(dec), Math.cos(f) * Math.sin(dec) - Math.sin(f) * Math.cos(dec) * Math.cos(H));
+  return { height: h, bearing: (az + 2 * Math.PI) % (2 * Math.PI) };
+}
+export class View3D {
+  constructor(el) {
+    this.el = el; const r = (this.r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })); r.setPixelRatio(Math.min(2, devicePixelRatio || 1)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; el.appendChild(r.domElement); r.domElement.style.touchAction = 'none';
+    this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(38, 1, 2, 9000); this.cam.up.set(0, 0, 1); this.cam.position.set(-420, -720, 520); this.ctl = new OrbitControls(this.cam, r.domElement); this.ctl.enableDamping = true; this.ctl.dampingFactor = 0.12; this.ctl.maxPolarAngle = 1.5; this.ctl.minDistance = 25; this.ctl.maxDistance = 4000; this.ctl.zoomToCursor = true;
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.6); this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6; this.sky = new THREE.HemisphereLight(0xffffff, 0x999999, 1.1); this.scene.add(this.sun, this.sun.target, this.sky); this.group = new THREE.Group(); this.scene.add(this.group);
+    new ResizeObserver(() => this.size()).observe(el); this.size(); this.day = 355; this.hour = 15.5;
+  }
+  size() { const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return; this.r.setSize(w, h, false); this.r.domElement.style.width = w + 'px'; this.r.domElement.style.height = h + 'px'; this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  setSun(day, hour) { this.day = day; this.hour = hour; const s = sunAt(this.data?.view.origin[0] || 0, day, hour), R = this.reach || 1000, up = s.height > 0.02; this.sun.visible = up; this.sun.position.set(Math.sin(s.bearing) * Math.cos(s.height) * R * 2, Math.cos(s.bearing) * Math.cos(s.height) * R * 2, Math.max(0.05, Math.sin(s.height)) * R * 2); const D = this.dark; this.sun.intensity = up ? (D ? 1.2 : 1.6) + 0.8 * Math.min(1, Math.sin(s.height) * 2) : 0; this.sky.intensity = up ? (D ? 1.1 : 2.1) : 0.7; this.r.shadowMap.needsUpdate = true; return s; }
+  set(data, c, keep) {
+    this.data = data; this.dark = !!c.dark; const v = data.view, G = this.group; for (const o of [...G.children]) { o.geometry?.dispose(); o.material?.dispose?.(); G.remove(o); } const col = (h) => new THREE.Color(h); const ground = col(c.ground); this.scene.background = ground; const B = v.box, R = (this.reach = Math.hypot(B[2], B[3])); this.scene.fog = new THREE.Fog(ground, R * 1.7, R * 4.6);
+    const mat = (h, o = {}) => new THREE.MeshLambertMaterial({ color: col(h), ...o }), paint = (h, o = {}) => new THREE.MeshBasicMaterial({ color: col(h), ...o }), flat = (geo, m, z) => { const o = new THREE.Mesh(geo, m); o.position.z = z; G.add(o); return o; };
+    // the ground keeps the map's own colours; only the shadows are laid over it
+    flat(new THREE.CircleGeometry(R * 4, 64), paint(c.ground), 0); { const o = flat(new THREE.PlaneGeometry(R * 4, R * 4), new THREE.ShadowMaterial({ opacity: c.dark ? 0.5 : 0.24, color: 0x0a1a22, depthWrite: false }), 0.36); o.receiveShadow = true; }
+    const shapes = (rings) => rings.map((r) => new THREE.Shape(r.map((p) => new THREE.Vector2(p[0], p[1])))); const g = v.areas.filter((a) => a.kind === 'green'), w = v.areas.filter((a) => a.kind === 'water');
+    if (g.length) flat(new THREE.ShapeGeometry(shapes(g.map((a) => a.ring))), paint(c.green), 0.06); if (w.length) flat(new THREE.ShapeGeometry(shapes(w.map((a) => a.ring))), paint(c.water), 0.12);
+    const ribbon = (list, z) => { const P = [], I = []; for (const [pts, wd] of list) { const a = offsetLine(pts, wd / 2), b = offsetLine(pts, -wd / 2), n = P.length / 3; a.forEach((p, i) => { P.push(p[0], p[1], z, b[i][0], b[i][1], z); if (i) { const k = n + 2 * i; I.push(k - 2, k - 1, k, k - 1, k + 1, k); } }); } const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); q.setIndex(I); q.computeVertexNormals(); return q; };
+    flat(ribbon(v.roads.filter((r) => !r.closed).map((r) => [r.pts, (r.f + r.b) * r.laneW + 3]), 0.18), paint(c.edge, { side: THREE.DoubleSide }), 0); for (const q of v.rounds || []) { const o = flat(new THREE.CircleGeometry(q.r - 2.6, 32), paint(c.green), 0.3); o.position.x = q.x; o.position.y = q.y; } flat(ribbon(v.roads.filter((r) => !r.closed).map((r) => [r.pts, (r.f + r.b) * r.laneW]), 0.26), paint(c.road, { side: THREE.DoubleSide }), 0); const closed = v.roads.filter((r) => r.closed); if (closed.length) flat(ribbon(closed.map((r) => [r.pts, (r.f + r.b) * r.laneW + 3]), 0.27), paint(c.green, { side: THREE.DoubleSide }), 0);
+    G.add(this.solids(v.buildings.map((b) => [b.ring, 0, b.h]), mat(c.build3)));
+    const plots = data.facts.filter(([, f]) => f.ring); if (plots.length) { const fl = []; for (const [p, f] of plots) for (let i = 0; i < f.floors; i++) fl.push([f.ring, i * p.floorH + 0.15, (i + 1) * p.floorH - 0.25]); G.add(this.solids(fl, new THREE.MeshLambertMaterial({ color: col(c.acc).lerp(new THREE.Color(0xffffff), c.dark ? 0 : 0.42) }))); }
+    for (const [p] of data.facts) flat(new THREE.ShapeGeometry(shapes([p.ring])), paint(p.use === 'park' ? c.green : c.edge), 0.3);
+    const cars = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(c.ink), 6000); cars.castShadow = true; cars.count = 0; cars.frustumCulled = false; this.cars = cars; G.add(cars);
+    const s = this.sun.shadow.camera; s.left = -R; s.right = R; s.top = R; s.bottom = -R; s.near = 1; s.far = R * 5; s.updateProjectionMatrix(); this.setSun(this.day, this.hour); if (!keep) { this.cam.position.set(-R * 0.45, -R * 0.95, R * 0.62); this.ctl.target.set(0, 0, 0); }
+  }
+  /** Many prisms in one mesh. */
+  solids(list, m) {
+    const P = [], N = []; for (const [ring, z0, z1] of list) { const n = ring.length; for (let i = 0; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = dy / l, ny = -dx / l; P.push(a[0], a[1], z0, b[0], b[1], z0, b[0], b[1], z1, a[0], a[1], z0, b[0], b[1], z1, a[0], a[1], z1); for (let k = 0; k < 6; k++) N.push(nx, ny, 0); }
+      const v = ring.map((p) => new THREE.Vector2(p[0], p[1])); for (const t of THREE.ShapeUtils.triangulateShape(v, [])) { const [a, b, c] = t.map((i) => ring[i]), up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0; for (const q of up ? [a, b, c] : [a, c, b]) { P.push(q[0], q[1], z1); N.push(0, 0, 1); } } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o;
+  }
+  look(ring) { const c = centroid(ring); this.ctl.target.set(c[0], c[1], 0); }
+  frame(sim, ahead = 0) {
+    if (!this.data) return; const side = this.data.net.side, M = new THREE.Matrix4(); let i = 0;
+    if (sim) for (const p of sim.P) for (const v of p.veh) { if (i >= 6000) break; const s = Math.min(p.len, v.s + v.v * ahead) - v.len / 2; let q; if (p.conns !== undefined) q = place(p, s, v.y, side); else { const a = place(p.from, p.from.len, v.y, side), b = place(p.to, 0, v.yb, side), u = Math.max(0, Math.min(1, s / p.len)), c = bez(a, b, u), e = bez(a, b, Math.min(1, u + 0.05)), f = bez(a, b, Math.max(0, u - 0.05)), h = Math.hypot(e[0] - f[0], e[1] - f[1]) || 1; q = { x: c[0], y: c[1], ux: (e[0] - f[0]) / h, uy: (e[1] - f[1]) / h }; } const h = v.type === 'bus' || v.type === 'truck' ? 3.1 : v.type === 'two' ? 1.5 : 1.5; M.set(q.ux * v.len, -q.uy * v.w, 0, q.x, q.uy * v.len, q.ux * v.w, 0, q.y, 0, 0, h, h / 2 + 0.3, 0, 0, 0, 1); this.cars.setMatrixAt(i++, M); }
+    this.cars.count = i; this.cars.instanceMatrix.needsUpdate = true; this.ctl.update(); this.r.render(this.scene, this.cam);
+  }
+}
+export { TYPES };
