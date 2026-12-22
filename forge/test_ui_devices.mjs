@@ -17,8 +17,8 @@ if (!process.env.DEVICES_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' 
 const dist = path.resolve('dist'), only = process.env.DEVICES || '';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const srv = http.createServer((q, s) => {
-  const f = path.join(dist, q.url === '/' ? 'index.html' : q.url.split('?')[0]);
-  if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); }
+  const f = path.join(dist, q.url.split('?')[0].replace(/^\/$/, '/index.html'));
+  if (!f.startsWith(dist) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { s.writeHead(404); return s.end(); }
   s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s);
 }).listen(0);
 const url = `http://localhost:${srv.address().port}/`;
@@ -29,13 +29,20 @@ const DEVICES = [
   ['chromium', 'Pixel 9', 'Pixel 9'], ['chromium', 'Galaxy Tab S9', 'Galaxy Tab S9'],
 ].filter(([e]) => !only || e === only);
 const args = { chromium: { executablePath: process.env.CHROME || undefined, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }, webkit: {} };
-const browsers = {}, errors = [];
+const browsers = {}, errors = [], failed = [];
 let ran = 0;
 const ready = (page) => page.waitForFunction(() => document.body.classList.contains('ready') && window.__af.S.result, null, { timeout: 90000 });
 const settings = async (page) => { await page.evaluate(() => { const d = document.querySelector('#settings'); if (!d.open) document.querySelector('#gear').click(); }); await page.waitForSelector('#settings[open]'); };
 
+/** One part of a device's run. A failure is noted with a picture and the run goes on, so one run shows everything that is wrong; it still fails at the end. */
+async function part(name, opened, run) {
+  const { ctx, page } = await opened; page.setDefaultTimeout(30000);
+  try { await run(page); }
+  catch (e) { failed.push(name); console.log(`  FAIL ${name}: ${e.stack || e.message}`); if (shots) await page.screenshot({ path: path.join(shots, 'FAIL-' + name.replace(/\W+/g, '-') + '.png') }).catch(() => {}); }
+  await ctx.close();
+}
 /** One device: a fresh profile. app: as if opened from its own icon. */
-async function open(engine, preset, { app = false, extra = () => {} } = {}) {
+async function open(engine, preset, { app = false } = {}) {
   browsers[engine] = browsers[engine] || await pw[engine].launch(args[engine]);
   const known = pw.devices[preset]; assert.ok(known, 'Playwright knows ' + preset);
   const { defaultBrowserType, ...device } = known, ctx = await browsers[engine].newContext(device);
@@ -44,15 +51,13 @@ async function open(engine, preset, { app = false, extra = () => {} } = {}) {
     window.__shared = []; window.__denyShare = 0;
     navigator.canShare = (d) => !!(d && d.files); navigator.share = async (d) => { if (window.__denyShare-- > 0) throw new DOMException('no tap', 'NotAllowedError'); window.__shared.push([d.files[0].name, d.files[0].size]); };
   });
-  await ctx.addInitScript(extra);
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(`${preset}: ${e.message}`));
   return { ctx, page };
 }
 
 for (const [engine, name, preset] of DEVICES) {
   const apple = engine === 'webkit', T = name + ': ', phone = /iPhone|Pixel/.test(name);
-  { // in the browser
-    const { ctx, page } = await open(engine, preset, { extra: () => { window.addEventListener('beforeinstallprompt', () => {}); } });
+  await part(name + ' in the browser', open(engine, preset), async (page) => {
     await page.goto(url + '?start=pizero'); await ready(page);
     const layout = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth, small: [...document.querySelectorAll('input:not([type=checkbox]):not([type=file]):not([type=range]):not([type=color]),select,textarea')].filter((e) => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.className || e.outerHTML.slice(0, 60)) }));
     assert.ok(layout.over <= 0, T + 'nothing scrolls sideways: ' + layout.over); if (apple) assert.deepEqual(layout.small, [], T + 'fields are 16 px or more, or iOS zooms in');
@@ -90,18 +95,19 @@ for (const [engine, name, preset] of DEVICES) {
     if (!apple && phone) { // Android Back: the open sheet closes first
       const has = await page.evaluate(() => typeof window.CloseWatcher === 'function'); if (has) { await page.evaluate(() => document.querySelector('#pt-design').click()); await page.waitForSelector('#left.show'); await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#left').classList.contains('show')); }
     }
-    await ctx.close();
-  }
-  if (apple) { // opened from the Home Screen: files go through the share sheet
-    const { ctx, page } = await open(engine, preset, { app: true }); await page.goto(url + '?start=box'); await ready(page);
+  });
+  if (apple) await part(name + ' from the Home Screen', open(engine, preset, { app: true }), async (page) => { // files go through the share sheet
+    await page.goto(url + '?start=box'); await ready(page);
     await settings(page); assert.match(await page.textContent('#s-work'), /Saved in this app.*Deleting the app from the Home Screen deletes it too.*No file copy yet/, T + 'installed'); assert.ok(await page.evaluate(() => document.querySelector('#s-app').hidden));
     await page.evaluate(() => document.querySelector('#s-work [data-act=save-project]').click()); await page.waitForFunction(() => window.__shared.length === 1); assert.match((await page.evaluate(() => window.__shared[0]))[0], /\.alloy\.json$/); await page.waitForFunction(() => /File copy saved/.test(document.querySelector('#s-work').textContent));
     await page.evaluate(() => { document.querySelector('#settings').close(); window.__denyShare = 1; window.__af.doExport('stl'); }); await page.waitForSelector('dialog[open] [data-act=save-file]', { timeout: 60000 }); // the export outlived its tap: a button brings the sheet
     await page.evaluate(() => document.querySelector('[data-act=save-file]').click()); await page.waitForFunction(() => window.__shared.length === 2); assert.match((await page.evaluate(() => window.__shared[1]))[0], /\.stl$/);
-    assert.equal(page.url().split('?')[0], url, T + 'the app never navigated away'); await ctx.close();
-  }
-  console.log('  ok ' + name + ' (' + engine + ')'); ran++;
+    assert.equal(page.url().split('?')[0], url, T + 'the app never navigated away');
+  });
+  if (!failed.some((f) => f.startsWith(name + ' in') || f.startsWith(name + ' from'))) console.log('  ok ' + name + ' (' + engine + ')'); ran++;
 }
-assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 for (const b of Object.values(browsers)) await b.close(); srv.close();
+for (const e of new Set(errors)) console.log('  page error ' + e);
+assert.deepEqual(failed, [], 'failed: ' + failed.join(', '));
+assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
 console.log(`ok test_ui_devices: ${ran} devices`);
