@@ -45,12 +45,15 @@ export function pickList(fd, f, P, result) {
   return null;
 }
 
-/** The point table of a sketch: one row per point (u, v, bulge) with remove, and an add row. `write(points)` stores the new list. */
-export function pointTable(h, f, locked, write) {
+/** The point table of a sketch: one row per point (u, v, bulge) with remove, and an add row. `write(points)` stores the new list.
+ *  `current()` gives the points as the document holds them now. The table is redrawn when the build of a change lands, so until then
+ *  its rows are the points as last drawn; every edit starts from current(), so a quick edit then Add or Remove keeps the edit. */
+export function pointTable(h, f, locked, write, current = () => f.pts) {
   const pts = Array.isArray(f.pts) ? f.pts : [];
-  const cell = (i, c, ph) => h('input', { value: pts[i][c] ?? '', placeholder: ph, spellcheck: 'false', disabled: locked, 'data-pt': `${i}.${c}`, onchange: (e) => { const n = pts.map((p) => [...p]); n[i][c] = e.target.value; if (c === 2 && (e.target.value === '' || e.target.value === '0')) n[i] = n[i].slice(0, 2); write(n); } });
+  const now = () => { const c = current(); return Array.isArray(c) ? c : pts; };
+  const cell = (i, c, ph) => h('input', { value: pts[i][c] ?? '', placeholder: ph, spellcheck: 'false', disabled: locked, 'data-pt': `${i}.${c}`, onchange: (e) => { const n = now().map((p) => [...p]); if (!n[i]) return; n[i][c] = e.target.value; if (c === 2 && (e.target.value === '' || e.target.value === '0')) n[i] = n[i].slice(0, 2); write(n); } });
   const rows = pts.map((p, i) => h('div', { class: 'ptrow' }, h('span', { class: 'pn' }, String(i + 1)), cell(i, 0, 'u'), cell(i, 1, 'v'), cell(i, 2, 'bulge'),
-    h('button', { class: 'i', type: 'button', title: 'Remove point', 'aria-label': 'Remove point', disabled: locked || pts.length <= 2, 'data-pt-del': String(i), onclick: () => write(pts.filter((_, j) => j !== i)) }, '×')));
-  const add = h('button', { class: 'chip', type: 'button', disabled: locked || pts.length >= 500, 'data-pt-add': '1', onclick: () => { const l = pts[pts.length - 1] || ['0', '0']; write([...pts, [String((parseFloat(l[0]) || 0) + 10), String(parseFloat(l[1]) || 0)]]); } }, 'Add point');
+    h('button', { class: 'i', type: 'button', title: 'Remove point', 'aria-label': 'Remove point', disabled: locked || pts.length <= 2, 'data-pt-del': String(i), onclick: () => { const n = now(); if (n.length > 2 && i < n.length) write(n.filter((_, j) => j !== i)); } }, '×')));
+  const add = h('button', { class: 'chip', type: 'button', disabled: locked || pts.length >= 500, 'data-pt-add': '1', onclick: () => { const n = now(); if (n.length >= 500) return; const l = n[n.length - 1] || ['0', '0']; write([...n, [String((parseFloat(l[0]) || 0) + 10), String(parseFloat(l[1]) || 0)]]); } }, 'Add point');
   return h('div', { class: 'pttable' }, ...rows, add);
 }
