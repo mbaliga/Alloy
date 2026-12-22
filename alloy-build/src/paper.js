@@ -1,0 +1,84 @@
+// Display lists to files: SVG, PDF and DXF (R12), and the A-size sheets. Every mark is a vector.
+import { fmtLen, pickScale, drawingList, draw } from './drawings.js';
+import { MATERIALS } from './doc.js';
+
+const INK = '#1b2328', esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), F = (v) => String(Math.round(v * 1000) / 1000);
+const tint = (m) => { const h = (MATERIALS[m] || MATERIALS.plaster).color, k = 0.45, c = [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * k + 255 * (1 - k))); return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join(''); };
+export const SIZES = { A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
+
+/** A drawing placed on paper: its items in paper millimetres, y up. */
+const place = (d, x, y) => { const p = (v) => [(v[0] - d.box.min[0]) / d.scale + x, (v[1] - d.box.min[1]) / d.scale + y]; return d.items.map((i) => (i.k === 'fill' ? { ...i, loops: i.loops.map((l) => l.map(p)) } : i.k === 'text' ? { ...i, at: p(i.at) } : { ...i, pts: i.pts.map(p) })); };
+
+export function svgMarks(items, H) {
+  const Y = (y) => F(H - y);
+  return items.map((i) => {
+    if (i.k === 'fill') return `<path d="${i.loops.map((l) => 'M' + l.map((p) => F(p[0]) + ' ' + Y(p[1])).join('L') + 'Z').join('')}" fill="${i.color || tint(i.mat)}" fill-rule="evenodd"/>`;
+    if (i.k === 'text') return `<text x="${F(i.at[0])}" y="${Y(i.at[1])}" font-size="${F(i.size)}" text-anchor="${i.align || 'start'}"${i.bold ? ' font-weight="600"' : ''}${i.rot ? ` transform="rotate(${F(-i.rot)} ${F(i.at[0])} ${Y(i.at[1])})"` : ''}>${esc(i.s)}</text>`;
+    return `<path d="M${i.pts.map((p) => F(p[0]) + ' ' + Y(p[1])).join('L')}${i.closed ? 'Z' : ''}" fill="none" stroke="${INK}" stroke-width="${i.w}"${i.dash ? ` stroke-dasharray="${i.dash.join(' ')}"` : ''}${i.tone === 'hatch' ? ' stroke-opacity=".55"' : ''}/>`;
+  }).join('\n');
+}
+const svgDoc = (W, H, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${F(W)}mm" height="${F(H)}mm" viewBox="0 0 ${F(W)} ${F(H)}" font-family="Helvetica, Arial, sans-serif" fill="${INK}" stroke-linecap="round" stroke-linejoin="round"><rect width="100%" height="100%" fill="#ffffff"/>\n${body}\n</svg>`;
+/** One drawing on its own paper, to its scale. */
+export function drawingPage(d, m = 10) { const w = (d.box.max[0] - d.box.min[0]) / d.scale + 2 * m, h = (d.box.max[1] - d.box.min[1]) / d.scale + 2 * m + 8; return { size: [w, h], items: [...place(d, m, m + 8), { k: 'text', at: [m, m], s: `${d.title}   1:${d.scale}`, size: 3, align: 'start', bold: true }] }; }
+export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1]));
+
+/** The sheet set: plans, then elevations, then sections with the room schedule. All drawings on a sheet share one scale. */
+export function sheets(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
+  const [W, H] = SIZES[size], m = 12, foot = 16, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length), pages = [];
+  for (const [title, all] of set) for (let at = 0; at < all.length; at += 4) {
+    const l = all.slice(at, at + 4), n = l.length + (title === 'Sections' && rows ? 1 : 0), cols = n === 1 ? 1 : n <= 2 ? 2 : title === 'Sections' ? 3 : 2, rws = Math.ceil(n / cols), cw = (W - 2 * m) / cols, ch = (H - 2 * m - foot) / rws, items = [];
+    let first = l.map((x) => draw(model, bodies, wasm, x.id, { scale: 100 })); // notes take room on paper, so the scale is settled in a second pass
+    const fit = (ds) => Math.max(...ds.map((d) => pickScale(d.box.max[0] - d.box.min[0], d.box.max[1] - d.box.min[1], cw - 10, ch - 16)));
+    let s = fit(first), ds = first; for (let k = 0; k < 4; k++) { ds = s === ds[0].scale ? ds : l.map((x) => draw(model, bodies, wasm, x.id, { scale: s })); const t = fit(ds); if (t <= s) break; s = t; }
+    ds.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch, w = (d.box.max[0] - d.box.min[0]) / d.scale, h = (d.box.max[1] - d.box.min[1]) / d.scale; items.push(...place(d, x0 + (cw - w) / 2, y0 + 10 + (ch - 10 - h) / 2), { k: 'text', at: [x0 + 4, y0 + 3], s: d.title, size: 3.4, bold: true }, { k: 'text', at: [x0 + cw - 4, y0 + 3], s: `1:${d.scale}`, size: 2.6, align: 'end' }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + ch - 12], d.north)); });
+    if (title === 'Sections' && rows) { const x = m + (l.length % cols) * cw + 6; let y = H - m - 10; items.push({ k: 'text', at: [x, y], s: 'Rooms', size: 3.4, bold: true }); y -= 7; for (const r of rows.slice(0, 40)) { r.forEach((c, i) => items.push({ k: 'text', at: [x + [0, 48, 78][i], y], s: c, size: 2.4 })); y -= 4.6; } }
+    items.push({ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${pages.length + 1}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' });
+    pages.push({ title, size: [W, H], scale: ds[0].scale, items });
+  }
+  return pages;
+}
+function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)]; return [{ k: 'line', pts: [q(0, -5), q(0, 5)], w: 0.18 }, { k: 'fill', loops: [[q(-2, -2), q(0, 5), q(0, -0.8)]], color: INK }, { k: 'line', pts: [q(-2, -2), q(0, 5), q(2, -2), q(0, -0.8)], closed: true, w: 0.18 }, { k: 'text', at: q(0, 6.4), s: 'N', size: 2.6, align: 'middle', bold: true }]; }
+
+/** A PDF of pages (each { size, items }), vectors and Helvetica only. Characters outside Latin-1 are shown as "?". */
+export function pdf(pages, title = '') {
+  const K = 72 / 25.4, n = (v) => (Math.round(v * K * 1000) / 1000).toString(), obj = [], put = (s) => { obj.push(s); return obj.length; };
+  const lat = (s) => [...String(s)].map((c) => { const x = c.codePointAt(0); return c === '(' || c === ')' || c === '\\' ? '\\' + c : x < 127 && x > 31 ? c : x >= 160 && x < 256 ? '\\' + x.toString(8).padStart(3, '0') : '?'; }).join('');
+  const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ');
+  const wide = 'WMmw@%', slim = "iljtfI.,:;'|! ()/", width = (s, z) => [...s].reduce((a, c) => a + (wide.includes(c) ? 0.85 : slim.includes(c) ? 0.28 : /[A-Z]/.test(c) ? 0.68 : 0.556), 0) * z;
+  put('<< /Type /Catalog /Pages 2 0 R >>'); put(''); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const kids = [];
+  for (const pg of pages) {
+    const s = [`1 J 1 j ${rgb(INK)} RG`]; let pen = null, dash = '';
+    for (const i of pg.items) {
+      if (i.k === 'fill') { s.push(`${rgb(i.color || tint(i.mat))} rg`); for (const l of i.loops) s.push(l.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + ' h'); s.push('f*'); } else if (i.k === 'text') {
+        const w = width(i.s, i.size), dx = i.align === 'middle' ? -w / 2 : i.align === 'end' ? -w : 0, a = (i.rot || 0) * Math.PI / 180, c = Math.cos(a), t = Math.sin(a);
+        s.push(`BT ${rgb(INK)} rg /${i.bold ? 'B' : 'F'} ${n(i.size)} Tf ${c.toFixed(5)} ${t.toFixed(5)} ${(-t).toFixed(5)} ${c.toFixed(5)} ${n(i.at[0] + dx * c)} ${n(i.at[1] + dx * t)} Tm (${lat(i.s)}) Tj ET`);
+      } else { if (i.w !== pen) { pen = i.w; s.push(`${n(pen)} w`); } const D = i.dash ? `[${i.dash.map(n).join(' ')}] 0 d` : '[] 0 d'; if (D !== dash) { dash = D; s.push(D); } s.push(i.pts.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + (i.closed ? ' s' : ' S')); }
+    }
+    const body = s.join('\n'), c = put(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); kids.push(put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(pg.size[0])} ${n(pg.size[1])}] /Contents ${c} 0 R /Resources << /Font << /F 3 0 R /B 4 0 R >> >> >>`));
+  }
+  obj[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((k) => k + ' 0 R').join(' ')}] >>`; const info = put(`<< /Title (${lat(title)}) /Producer (Alloy Build) >>`);
+  let out = '%PDF-1.4\n'; const off = obj.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; }), x = out.length;
+  out += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${off.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${x}\n%%EOF\n`; return out;
+}
+
+const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7 };
+/** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. */
+export function dxf(drawings) {
+  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(all.map((i) => i.layer || 'TEXT'))], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[^\x20-\x7e]/g, (c) => ({ '²': '%%178', '×': 'x', '°': '%%d' })[c] ?? '?');
+  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC');
+  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed'); g(72, 65); g(73, 2); g(40, '350.0'); g(49, '200.0'); g(49, '-150.0'); g(0, 'ENDTAB');
+  g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1); for (const l of ['0', ...layers]) { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, ACI[l] || 7); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
+  let x = 0;
+  for (const d of drawings) {
+    const dx = x - d.box.min[0], P = (p) => [p[0] + dx, p[1]], text = (at, s, h, a, r, layer) => { g(0, 'TEXT'); g(8, layer); g(10, N(at[0])); g(20, N(at[1])); g(30, '0.0'); g(40, N(h)); g(1, txt(s)); if (r) g(50, N(r)); if (a) { g(72, a); g(11, N(at[0])); g(21, N(at[1])); g(31, '0.0'); } };
+    for (const i of d.items) {
+      if (i.k === 'fill') continue; const layer = i.layer || 'TEXT';
+      if (i.k === 'text') { text(P(i.at), i.s, i.size * d.scale, { middle: 1, end: 2 }[i.align] || 0, i.rot, layer); continue; }
+      if (i.pts.length === 2) { const [a, b] = i.pts.map(P); g(0, 'LINE'); g(8, layer); if (i.dash) g(6, 'DASHED'); g(10, N(a[0])); g(20, N(a[1])); g(30, '0.0'); g(11, N(b[0])); g(21, N(b[1])); g(31, '0.0'); continue; }
+      g(0, 'POLYLINE'); g(8, layer); if (i.dash) g(6, 'DASHED'); g(66, 1); g(10, '0.0'); g(20, '0.0'); g(30, '0.0'); g(70, i.closed ? 1 : 0); for (const q of i.pts.map(P)) { g(0, 'VERTEX'); g(8, layer); g(10, N(q[0])); g(20, N(q[1])); g(30, '0.0'); } g(0, 'SEQEND'); g(8, layer);
+    }
+    text([x, d.box.min[1] - 8 * d.scale], d.title, 3.4 * d.scale, 0, 0, 'TEXT'); x += d.box.max[0] - d.box.min[0] + 30 * d.scale;
+  }
+  g(0, 'ENDSEC'); g(0, 'EOF'); return o.map(String).join('\r\n') + '\r\n';
+}
