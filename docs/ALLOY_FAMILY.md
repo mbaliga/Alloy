@@ -34,6 +34,7 @@ Proposed layout once Draft starts (milestone F0 in the Forge roadmap):
 packages/core/     expr, design document + ops, tool registry, AI adapters, io, extension host
 packages/kernel/   kernel interface, manifold + occt backends
 packages/mcp/      MCP server + CLI loop runner
+packages/pwa/      install, offline copy, updates and project storage of the web apps
 forge/             Forge web app
 draft/             Draft web app
 android/           Alloy Slicer (native Android app, in the repository since the consolidation)
