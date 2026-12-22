@@ -28,9 +28,9 @@ function underRoof(r, body, lift, zBase, pad = 0, tag = '') {
     out.push(...prism(body, pad ? offset(P, pad) : P, zBase, top(span) + pad * k)); out.push(above(body, mul(u, low), zEave, angle(u) + 90, r.pitch)); return out;
   }
   if (M) {
-    const c = M.rects.map(([x0, y0, x1, y1], i) => {
-      const b = i ? `${tag}${i}` : body, o = r.overhang, X0 = x0 - o, Y0 = y0 - o, X1 = x1 + o, Y1 = y1 + o, w = X1 - X0, d = Y1 - Y0, at = (x, y) => rot([x, y], M.ang), f = [];
-      let alongX = w >= d; if (r.kind === 'gable' && r.dir != null) { const t = (((r.dir - M.ang) % 180) + 180) % 180; alongX = t < 45 || t > 135; }
+    const wings = r.kind === 'gable' ? gableWings(M, r) : M.rects.map((q) => ({ q, clip: [0, 0, 0, 0] })), c = wings.map(({ q: [x0, y0, x1, y1], clip, alongX: ax }, i) => {
+      const b = i ? `${tag}${i}` : body, o = r.overhang, X0 = x0 - (clip[0] ? 0 : o), Y0 = y0 - (clip[1] ? 0 : o), X1 = x1 + (clip[2] ? 0 : o), Y1 = y1 + (clip[3] ? 0 : o), w = X1 - X0, d = Y1 - Y0, at = (x, y) => rot([x, y], M.ang), f = [];
+      const alongX = ax ?? w >= d;
       const px = r.kind === 'gable' && alongX ? pad : 0, py = r.kind === 'gable' && !alongX ? pad : 0, cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2, h = top(Math.min(r.kind === 'hip' ? Math.min(w, d) : alongX ? d : w) / 2);
       f.push(block(b, [w + 2 * px, d + 2 * py, h - zBase], [...at(cx, cy), zBase], M.ang));
       if (r.kind === 'hip' || alongX) { f.push(above(b, at(cx, Y0), zEave, M.ang, r.pitch), above(b, at(cx, Y1), zEave, M.ang + 180, r.pitch)); }
@@ -46,6 +46,16 @@ function underRoof(r, body, lift, zBase, pad = 0, tag = '') {
   }
   throw new Error(r.kind === 'hip' ? 'A hip roof needs an outline that is square-cornered or has no inward corners. Use a flat or shed roof here' : 'A gable roof needs a square-cornered outline. Use a hip, shed or flat roof here');
 }
+/**
+ * The wings of a gable roof on a right-angled outline: the widest wing has the highest ridge and runs right through; a wing that crosses it
+ * and stops at its far side ends at that ridge, so an L gets one valley and not two gables on a corner.
+ */
+function gableWings(M, r) {
+  const W = M.rects.map((q) => { const w = q[2] - q[0], d = q[3] - q[1]; let alongX = w >= d; if (r.dir != null) { const t = (((r.dir - M.ang) % 180) + 180) % 180; alongX = t < 45 || t > 135; } return { q: [...q], clip: [0, 0, 0, 0], alongX, span: alongX ? d : w, size: w * d }; }).sort((a, b) => b.span - a.span || b.size - a.size);
+  W.forEach((s, i) => { for (const m of W.slice(0, i)) { if (m.alongX === s.alongX) continue; const k = s.alongX ? 0 : 1, j = 1 - k, c = (m.q[k] + m.q[k + 2]) / 2; if (m.q[j] > s.q[j] + 1 || m.q[j + 2] < s.q[j + 2] - 1) continue; // only a wing whose whole width runs into the other
+    if (Math.abs(s.q[k] - m.q[k]) < 2 && s.q[k + 2] > m.q[k + 2] + 2) { s.q[k] = c; s.clip[k] = 1; } else if (Math.abs(s.q[k + 2] - m.q[k + 2]) < 2 && s.q[k] < m.q[k] - 2) { s.q[k + 2] = c; s.clip[k + 2] = 1; } } });
+  return W;
+}
 const roofRise = (r) => { const P = offset(r.pts, r.overhang), b = bounds(P); return Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) * tan(r.pitch); };
 export function shedDir(r) { // the fall of a shed roof with no direction of its own: across the shorter side
   const M = maxRects(r.pts), b = M && M.rects.length ? M.rects[0] : null; if (!b) return 270; return M.ang + (b[2] - b[0] >= b[3] - b[1] ? 270 : 0);
@@ -54,7 +64,7 @@ export function shedDir(r) { // the fall of a shed roof with no direction of its
 /** Cut volumes that touch a box, as steps on a body. */
 function carve(model, body, bb, self) {
   const out = [];
-  for (const v of model.items) if (v.type === 'volume' && v.op === 'cut' && v.id !== self) { const b = bounds(v.pts); if (b.min[0] < bb.max[0] && b.max[0] > bb.min[0] && b.min[1] < bb.max[1] && b.max[1] > bb.min[1] && v.z0 < bb.max[2] && v.z1 > bb.min[2]) out.push(...prism(body, v.pts, v.z0, v.z1, 'cut')); }
+  for (const v of model.items) if (v.type === 'volume' && v.mode === 'cut' && v.id !== self) { const b = bounds(v.pts); if (b.min[0] < bb.max[0] && b.max[0] > bb.min[0] && b.min[1] < bb.max[1] && b.max[1] > bb.min[1] && v.z0 < bb.max[2] && v.z1 > bb.min[2]) out.push(...prism(body, v.pts, v.z0, v.z1, 'cut')); }
   return out;
 }
 const box3 = (pts, z0, z1) => { const b = bounds(pts); return { min: [...b.min, z0], max: [...b.max, z1] }; };
@@ -120,7 +130,7 @@ export function partsOf(model, o) {
       return [P('stair', f)];
     }
     case 'column': return [P('column', [o.shape === 'round' ? { id: fid(), type: 'cylinder', name: 'c', body: 'C', op: 'add', d: S(o.w), d2: '', h: S(o.h), anchor: 'bottom', pos: V([...o.at, o.z0]), rot: V([0, 0, 0]) } : block('C', [o.w, o.d, o.h], [...o.at, o.z0], o.dir)])];
-    case 'volume': return o.op === 'cut' ? [] : [P('volume', [...prism('M', o.pts, o.z0, o.z1), ...carve(model, 'M', box3(o.pts, o.z0, o.z1), o.id)])];
+    case 'volume': return o.mode === 'cut' ? [] : [P('volume', [...prism('M', o.pts, o.z0, o.z1), ...carve(model, 'M', box3(o.pts, o.z0, o.z1), o.id)])];
   }
   return [];
 }

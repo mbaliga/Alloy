@@ -1,0 +1,63 @@
+// The prompt bar's model turn: the user's own model and key (packages/core/src/ai.js), our instructions, typed ops back. The model never
+// touches geometry. A refused op goes back to it once or twice with the reason; nothing changes until every op is accepted.
+import { callModel, extractJSON } from '../../packages/core/src/ai.js';
+import { TYPES, FACES, USES, MATERIALS } from './doc.js';
+import { compass } from './resolve.js';
+import { mul, mid } from './geom.js';
+import { rooms as roomRows } from './schedule.js';
+
+export function systemPrompt() {
+  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' ? ' [[x,y],...]' : d.kind === 'level' || d.kind === 'wall' ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
+  return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. You are working for an architect: use correct terms and be brief.
+
+UNITS AND AXES: every length is in MILLIMETRES. Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
+A wall runs along its CENTRE LINE from a to b. Its left side is on the left when you walk from a to b. Go round a building counter-clockwise, so that "left" is inside and "right" is outside.
+Walls whose ends share a point join by themselves. A wall that ends on another wall makes a tee: end it on the other wall's centre line. Draw each wall once: rooms next to each other share a wall.
+Rooms are found from closed walls. Never add a room; name it with name_room at a point inside.
+A slab or roof without pts follows the walls of its level, also when they move. Prefer that.
+Any numeric field may be a formula in quotes using the document's parameters.
+
+ELEMENTS
+${types}
+
+OPERATIONS
+{"op":"add","type":"window","wall":"w1","at":2400,"w":1800,"h":1300,"sill":900,"id":"optional","name":"optional"}
+{"op":"add_walls","level":"L0","pts":[[0,0],[8000,0],[8000,6000],[0,6000]],"closed":true,"t":230}   a chain of walls. Stretches where a wall already runs are skipped. Ids follow on: the first new wall gets the next free w number
+{"op":"set","id":"w1","set":{"t":300}}
+{"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
+{"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
+{"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}
+{"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
+{"op":"clear"}   empties the building, to design a new one
+{"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0}  {"op":"set_project","name":"House"}
+
+Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the lowest free number at that moment (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
+A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
+A size the user gives for a room is the clear size inside the walls, unless they say otherwise. Do not build against a window without moving it or saying so.
+
+BEFORE YOU ANSWER, CHECK: every opening fits: at - w/2 >= 0 and at + w/2 <= the wall's length, and openings in one wall do not overlap. Every room has a door. Living rooms, bedrooms and kitchens have a window in an outside wall. New outer walls are closed. Coordinates are in mm, so a 4 m room is 4000.
+Sizes when none are given: outer walls 230, inner walls 115, storey 3000, doors 900 x 2100 (bath 750), habitable rooms 9.5 m² or more, stairs 900 wide or more.
+Elements with "locked": true must not change. If the request needs that, return no ops and say which one to unlock.
+If the request is a question, return "ops": [] and answer it from CURRENT STATE. Never state that anything meets a code or is structurally safe.
+
+REPLY with ONE JSON object and nothing else:
+{"explanation":"one or two plain sentences on what you did and what you assumed","ops":[...]}
+Material ids: ${Object.keys(MATERIALS).join(', ')}.`;
+}
+export function context(model, selection) {
+  const d = model.doc, r = Math.round;
+  return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels,
+    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
+    rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
+    warnings: model.notes, selection: selection || null };
+}
+/** One turn. tryApply(ops) validates and builds (throws with a plain reason). Returns { explanation, ops, result, turn }. */
+export async function ask({ cfg, model, selection, prompt, history = [], tryApply, signal, retries = 2, call = callModel }) {
+  const user = `CURRENT STATE (JSON):\n${JSON.stringify(context(model, selection))}\n\nREQUEST: ${prompt}`, msgs = [...history, { role: 'user', content: user }], sys = systemPrompt(), meta = { maxTokens: 8192 }; let last;
+  for (let i = 0; i <= retries; i++) {
+    const text = await call(cfg, msgs, signal, sys, meta);
+    try { const plan = extractJSON(text), ops = Array.isArray(plan.ops) ? plan.ops : [], result = ops.length ? await tryApply(ops) : null; return { explanation: String(plan.explanation || '').slice(0, 1200), ops, result, turn: [{ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: JSON.stringify({ explanation: plan.explanation, ops }) }] }; }
+    catch (e) { last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
+  }
+  throw new Error(`The model's changes were refused: ${last.message}`);
+}

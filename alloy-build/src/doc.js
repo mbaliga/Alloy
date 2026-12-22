@@ -45,7 +45,7 @@ export const TYPES = {
   column: { label: 'Column', pre: 'c', desc: 'A column', fields: {
     level: { kind: 'level' }, at: { kind: 'pt' }, w: N(300, 'Width'), d: N(300, 'Depth'), shape: E(['rect', 'round'], 'rect'), dir: N(0, 'Turned by, in degrees', { any: true, unit: '°' }), h: N('', 'Height. Blank = up to the next floor', { opt: true }), mat: MAT('concrete') } },
   volume: { label: 'Volume', pre: 'v', desc: 'A free shape with an outline and a height, or one that cuts everything it touches', fields: {
-    level: { kind: 'level' }, pts: { kind: 'pts' }, z: N(0, 'Bottom above the level', { any: true }), h: N(3000, 'Height'), op: E(['add', 'cut'], 'add', 'cut = carves it out of everything it touches'), mat: MAT('plaster') } },
+    level: { kind: 'level' }, pts: { kind: 'pts' }, z: N(0, 'Bottom above the level', { any: true }), h: N(3000, 'Height'), mode: E(['add', 'cut'], 'add', 'cut = carves it out of everything it touches'), mat: MAT('plaster') } },
 };
 
 export function emptyDoc(name = 'Untitled') {
@@ -177,7 +177,12 @@ export const FACES = {
   wall: 'left, right (moves the wall), top (height), bottom, start, end (length)', door: 'start, end (width), top (height)', window: 'start, end (width), top (height), bottom (sill)',
   slab: 'top, bottom, edge:N', roof: 'eave, top (thickness)', stair: 'left, right (width)', column: 'top, x, y', volume: 'top, bottom, edge:N',
 };
-function push(d, e, face, by, touch) {
+/** Walls on other levels that stand in line with this one. */
+function stacked(d, w) {
+  const u = unit(sub(w.b, w.a)), n = left(u), L = dist(w.a, w.b), run = new Set();
+  return d.elements.filter((x) => { if (x.type !== 'wall' || x.level === w.level || run.has(x)) return false; const a = sub(x.a, w.a), b = sub(x.b, w.a), p = [dot(a, u), dot(b, u)].sort((m, q) => m - q); const ok = Math.abs(dot(a, n)) < 2 && Math.abs(dot(b, n)) < 2 && Math.min(L, p[1]) - Math.max(0, p[0]) > Math.min(L, p[1] - p[0]) / 2; if (ok) wallRun(d, x).forEach((y) => run.add(y)); return ok; });
+}
+function push(d, e, face, by, touch, stack) {
   const sc = scopeOf(d), v = (k) => val(d, e, k, sc), R = (x) => Math.round(x * 100) / 100, bad = () => fail(`${TYPES[e.type].label} has no face "${face}". It has ${FACES[e.type]}`);
   if (!Number.isFinite(by)) fail('push needs a distance in mm');
   const edge = /^edge:(\d+)$/.exec(face || '');
@@ -193,7 +198,10 @@ function push(d, e, face, by, touch) {
   const size = (k, x, min = 10) => { if (x < min) fail(`${k} would be ${Math.round(x)} mm. The least is ${min}`); return R(x); };
   switch (e.type) {
     case 'wall': {
-      if (face === 'left' || face === 'right') return pushWall(d, e, face === 'left' ? by : -by, touch);
+      if (face === 'left' || face === 'right') {
+        const s = face === 'left' ? by : -by, u = unit(sub(e.b, e.a)), more = stack ? stacked(d, e).map((x) => [x, dot(unit(sub(x.b, x.a)), u) > 0 ? s : -s]) : [];
+        pushWall(d, e, s, touch); for (const [x, k] of more) pushWall(d, x, k, touch); return;
+      }
       if (face === 'top') { e.h = size('Height', (v('h') ?? wallHeight(d, e, sc)) + by, 50); return; }
       if (face === 'bottom') { const h = v('h') ?? wallHeight(d, e, sc); e.base = R(v('base') - by); e.h = size('Height', h + by, 50); return; }
       if (face === 'start' || face === 'end') {
@@ -265,6 +273,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
         say(`Changed ${e.name || e.id}: ${Object.keys(set).join(', ')}`); break;
       }
       case 'remove': { const list = (op.ids || [op.id]).map(need); for (const e of list) if (d.elements.includes(e)) drop(e); say(`Removed ${list.map((e) => e.name || e.id).join(', ')}`); break; }
+      case 'clear': { for (const e of d.elements) touch(e); d.elements = []; d.rooms = []; d.levels = sortedLevels(d).slice(0, 1); say('Cleared the building'); break; }
       case 'move': { // shift whole elements; walls not in the list keep their corners
         const by = P(op.by, 'by'), list = (op.ids || [op.id]).map(need), sc = scopeOf(d);
         for (const e of list) {
@@ -281,7 +290,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
         if (!done.size) fail('No wall ends at that point'); for (const w of done.keys()) if (dist(w.a, w.b) < 50) fail(`That would close ${w.id} up`);
         settleOpenings(d, done); say('Moved a corner'); break;
       }
-      case 'push': { const e = need(op.id); touch(e); push(d, e, String(op.face), mm(op.by, 'by'), touch); if (TYPES[e.type].host) checkHosted(d, e); say(`Pushed ${e.name || e.id} ${op.face} by ${Math.round(op.by)} mm`); break; }
+      case 'push': { const e = need(op.id); touch(e); push(d, e, String(op.face), mm(op.by, 'by'), touch, op.stack === true); if (TYPES[e.type].host) checkHosted(d, e); say(`Pushed ${e.name || e.id} ${op.face} by ${Math.round(op.by)} mm`); break; }
       case 'lock': { if (actor !== 'user') fail('Only the person can lock or unlock'); const e = need(op.id); if (op.locked) e.locked = true; else delete e.locked; say(`${op.locked ? 'Locked' : 'Unlocked'} ${e.name || e.id}`); break; }
       case 'add_level': {
         const top = sortedLevels(d).at(-1), elev = op.elev == null ? top.elev + top.height : mm(op.elev, 'elev'), height = op.height == null ? top.height : mm(op.height, 'height');

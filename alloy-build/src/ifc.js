@@ -35,7 +35,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   for (const o of model.items) {
     if (o.empty || o.host) continue; const s = S.get(o.level), z = s.l.elev; let e, q;
     if (o.type === 'wall') {
-      const plain = !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.op === 'cut'); let r;
+      const plain = !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
       if (plain) { const it = prism(o.poly, o.z0 - z, o.h); paint(it, o.mat); r = rep([it], 'SweptSolid'); } else { const its = of(o.id).map((b) => { const it = mesh(b, z); paint(it, b.mat); return it; }); if (!its.length) continue; r = rep(its, 'Tessellation'); } // under a pitched roof the shape already has its openings cut
       const ax = put(`IFCSHAPEREPRESENTATION(${foot},'Axis','Curve2D',(${put(`IFCPOLYLINE((${[o.a, o.b].map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`)}))`), pl = place(s.p);
       e = put(`IFCWALL(${G(o.id)},${H},${name(o, 'Wall')},$,$,${pl},${shape([ax, r])},${str(o.id)},.${plain ? 'STANDARD' : 'NOTDEFINED'}.)`);

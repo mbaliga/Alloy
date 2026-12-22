@@ -2,7 +2,7 @@
 import { emptyDoc, applyOps } from './doc.js';
 
 export const SAMPLES = {
-  house: { label: 'Two-storey house', name: 'Courtyard house', ops: [
+  house: { label: 'Two-storey house', name: 'Two-storey house', ops: [
     { op: 'add_walls', closed: true, pts: [[0, 0], [11000, 0], [11000, 5200], [6200, 5200], [6200, 9400], [0, 9400]] }, // w1..w6
     { op: 'add', type: 'wall', a: [4400, 0], b: [4400, 5200], t: 115 }, { op: 'add', type: 'wall', a: [0, 5200], b: [6200, 5200], t: 115 }, // w7 w8
     { op: 'add', type: 'wall', a: [4400, 2400], b: [0, 2400], t: 115 }, // w9
@@ -16,7 +16,7 @@ export const SAMPLES = {
     { op: 'copy_level', from: 'L0', name: 'First' }, { op: 'remove', ids: ['d6', 'd7'] }, { op: 'add', type: 'window', wall: 'w10', at: 8800, w: 1500, h: 1500, sill: 600 }, { op: 'add', type: 'window', wall: 'w12', at: 2400, w: 1800, h: 1300 },
     { op: 'add', type: 'stair', level: 'L0', at: [5000, 4100], dir: 0, w: 900, kind: 'dogleg', turn: 'right', tread: 260 },
     { op: 'add', type: 'roof', level: 'L1', kind: 'gable', pitch: 28, overhang: 600 },
-    { op: 'set_project', name: 'Courtyard house' },
+    { op: 'set_project', name: 'Two-storey house' },
   ] },
   studio: { label: 'One-room studio', name: 'Studio', ops: [
     { op: 'add_walls', closed: true, pts: [[0, 0], [6000, 0], [6000, 4200], [0, 4200]] }, { op: 'add', type: 'wall', a: [4300, 0], b: [4300, 1900], t: 115 }, { op: 'add', type: 'wall', a: [4300, 1900], b: [6000, 1900], t: 115 },

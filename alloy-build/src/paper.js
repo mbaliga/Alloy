@@ -65,7 +65,7 @@ export function pdf(pages, title = '') {
 const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7 };
 /** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. */
 export function dxf(drawings) {
-  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(all.map((i) => i.layer || 'TEXT'))], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[^\x20-\x7e]/g, (c) => ({ '²': '%%178', '×': 'x', '°': '%%d' })[c] ?? '?');
+  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[^\x20-\x7e]/g, (c) => ({ '²': '%%178', '×': 'x', '°': '%%d' })[c] ?? '?');
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC');
   g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed'); g(72, 65); g(73, 2); g(40, '350.0'); g(49, '200.0'); g(49, '-150.0'); g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1); for (const l of ['0', ...layers]) { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, ACI[l] || 7); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');

@@ -58,13 +58,14 @@ Because parts are Alloy modelling steps, the exact kernel Forge uses can build t
 - Draw walls and rooms, place doors and windows, floors, roofs (flat, shed, gable, hip), stairs (straight, dog-leg), columns, free volumes, and volumes that cut
 - Push and pull any flat face, by dragging or typing. Snapping to ends, middles, walls, alignments and a grid
 - Several levels, copied up with one step
-- Plan, four elevations and two sections, to scale, with room names, areas and overall dimensions, on one A-size sheet
+- Plan, four elevations and two sections, to scale, with room names, areas and dimensions, one at a time or as a set of sheets from A3 to A0
 - Schedules of rooms, doors, windows and materials
 - Sun position and shadows for any place and time, direct sun hours per window, and window-to-floor ratio per room
 - A prompt bar that changes the building, on the user's own model key
+- Touch and pen from the start: one finger draws, two move the view, a pen draws while fingers move the view. The layout fits a phone, a tablet and a desktop
 - IFC4, DXF, PDF, SVG, OBJ and STL out. Files stay on the user's device
 
-**Out, on purpose:** curved walls, layered wall build-ups, IFC, DWG or SKP import, live multi-user editing, structural design, and any claim of code compliance.
+**Out, on purpose:** image rendering, curved walls, layered wall build-ups, IFC, DWG or SKP import, live multi-user editing, structural design, and any claim of code compliance.
 
 ## Stages after that
 
@@ -76,6 +77,8 @@ Because parts are Alloy modelling steps, the exact kernel Forge uses can build t
 | B4. Analyse it | Daylight, heat gain and loss, a structural sketch check, embodied carbon, room rules per city | Each result is checked against a published reference, as Forge does |
 | B5. Show it and share it | Image rendering on the user's own key, walkthrough, a review link, live editing | A client can review without an account |
 
+**On phones and tablets.** Build installs from the browser on iPhone, iPad and Android, as the rest of the family will. The install and offline setup is shared across the family and starts with Forge, so this folder has none of its own yet.
+
 Alloy Plan supplies the site: roads, plots and neighbours from OpenStreetMap. The two apps should share one site format from the start.
 
 ## Defaults chosen
@@ -84,6 +87,7 @@ Alloy Plan supplies the site: roads, plots and neighbours from OpenStreetMap. Th
 | --- | --- | --- |
 | Units | Metres shown, millimetres stored, feet and inches accepted | Site practice in India and most of the world |
 | Wall | 230 mm outside, 115 mm inside, 3 m floor to floor | One-brick and half-brick walls |
+| Pushing a wall | The walls in line above and below move too | Storeys stay stacked. A setting limits it to one level |
 | Look | Light ground, white model, the family's shared tokens | A paper model reads better than a dark one here |
 | Room targets | 9.5 m² habitable, 5 m² kitchen, window at least a tenth of the floor | Figures [reported for NBC 2016](https://infralens.in/knowledge/nbc-2016-part-3-development-control). Editable, shown as targets and never as approval. [NBC 2016 is reported as superseded by SP 7:2026](https://www.studiomatrx.org/students/housing/housing-standards), so check them before relying on them |
 | AI | Bring your own key. Alloy supplies no model and no key | Decided for the family |
@@ -101,4 +105,5 @@ Alloy Plan supplies the site: roads, plots and neighbours from OpenStreetMap. Th
 - **Modelling feel.** SketchUp's snapping has had twenty years of tuning. If drawing feels worse in the first ten minutes, nothing else counts. Test with real architects before B2.
 - **Roofs.** Hip and gable roofs work on right-angled and convex outlines. Others are refused with a message until B1.
 - **IFC.** Files that validate can still import badly. B3 needs tests in the real programs.
+- **Devices.** Touch and pen were built and tried in a simulated browser only. A real phone, a real iPad and Pencil come next.
 - **Size.** Large buildings have not been measured on a phone.

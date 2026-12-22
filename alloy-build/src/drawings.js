@@ -34,15 +34,13 @@ function dimension(o, u, ps, units, scale, flip = 1) {
   return out;
 }
 
-export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
-  const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
-  const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && b.bbox.min[2] < z);
-  const r = project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 }); items.push(...seen(r.lines), ...cutItems(r.cuts, scale));
-  const S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
+/** Doors with their swing, and windows, as lines on a plan cut at height z. */
+export function symbols(l, z) {
+  const items = [], S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
   for (const w of l.walls) for (const o of w.openings) {
     const h = o.w / 2, t = w.t / 2, at = (x, y) => add(o.c, add(mul(w.u, x), mul(w.n, y))), cutIt = o.z0 < z && o.z1 > z;
     if (o.type === 'window') {
-      const dash = cutIt ? null : [2, 1.5]; S([at(-h, t), at(h, t)], PEN.edge, 'WINDOW', { dash }); S([at(-h, -t), at(h, -t)], PEN.edge, 'WINDOW', { dash }); if (cutIt) { S([at(-h, 25), at(h, 25), at(h, -25), at(-h, -25)], PEN.sym, 'WINDOW', { closed: true }); S([at(-h, 0), at(h, 0)], PEN.fine, 'GLASS'); } continue;
+      const dash = cutIt ? null : [2, 1.5]; S([at(-h, t), at(h, t)], PEN.edge, 'WINDOW', { dash }); S([at(-h, -t), at(h, -t)], PEN.edge, 'WINDOW', { dash }); if (!cutIt) S([at(-h, 0), at(h, 0)], PEN.edge, 'WINDOW', { dash }); if (cutIt) { S([at(-h, 25), at(h, 25), at(h, -25), at(-h, -25)], PEN.sym, 'WINDOW', { closed: true }); S([at(-h, 0), at(h, 0)], PEN.fine, 'GLASS'); } continue;
     }
     if (o.kind === 'opening') { S([at(-h, t), at(-h, -t)], PEN.edge); S([at(h, t), at(h, -t)], PEN.edge); S([at(-h, t), at(h, t)], PEN.fine, 'DOOR', { dash: [2, 1.5] }); S([at(-h, -t), at(h, -t)], PEN.fine, 'DOOR', { dash: [2, 1.5] }); continue; }
     if (o.kind === 'sliding') { S([at(-h, 5), at(60, 5), at(60, 45), at(-h, 45)], PEN.sym, 'DOOR', { closed: true }); S([at(-60, -45), at(h, -45), at(h, -5), at(-60, -5)], PEN.sym, 'DOOR', { closed: true }); continue; }
@@ -51,6 +49,14 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, no
       S([p, at(x0, s * (t + W)), at(x0 + dir * 40, s * (t + W)), at(x0 + dir * 40, s * t)], PEN.sym, 'DOOR', { closed: true }); S(arc, PEN.fine); };
     if (o.kind === 'double') { leaf(-h, 1, h); leaf(h, -1, h); } else if (o.hinge === 'start') leaf(-h, 1, o.w); else leaf(h, -1, o.w);
   }
+  return items;
+}
+export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
+  const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
+  const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && b.bbox.min[2] < z);
+  const r = project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 }); items.push(...seen(r.lines), ...cutItems(r.cuts, scale));
+  const S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
+  items.push(...symbols(l, z));
   for (const s of model.items.filter((x) => x.type === 'stair' && x.level === l.id)) { // the part above the cut is dashed; the arrow climbs
     const q = (x, y) => add(s.at, add(mul(s.u, x), mul(s.v, y))), W = s.w / 2, D = { dash: [2, 1.5] }, cutN = Math.floor(cut / s.r);
     for (let i = Math.max(0, cutN); i < s.n1; i++) S([q(i * s.tread, -W), q(i * s.tread, W)], PEN.fine, 'STAIR', D);
