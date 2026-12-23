@@ -7,7 +7,7 @@
 //   lip clearance       the lip stands clear of the lid by at least CLAM.minClear everywhere, and the halves share no volume
 //   board held          the screws go through the board's mounting holes, or edge clamps touch it from below and above at its corners
 //   two halves          the base and the lid are one solid each (a loose piece would fall out)
-import { CLAM } from '../../templates/pcb-enclosure/clamshell.js';
+import { CLAM } from '../../../core/templates/pcb-enclosure/clamshell.js';
 import { OVERLAP_TOL } from './checks.js'; // the scorecard's own tolerance (a cycle, but only read when a check runs)
 
 const r2 = (v) => Math.round(v * 100) / 100;

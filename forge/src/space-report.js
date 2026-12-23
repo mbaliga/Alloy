@@ -14,10 +14,10 @@
 //   wall       along x, y and z rays: the length of each material run that has the cavity on one side and the outside on the other.
 //   openings   the cavity cells that touch the outside, grouped into connected patches.
 // These are samples: a feature thinner than a cell can be missed. src/occt/space-exact.js replaces what it can measure exactly.
-import { baseName, meshVolume, apply3, orientOf, eulerZYX, isIdentity } from './assembly.js';
+import { baseName, meshVolume, apply3, orientOf, eulerZYX, isIdentity } from '../../packages/core/src/assembly.js';
 import { samplePoints } from './sampled-checks.js';
-import { offOf, rotOf } from './part-ops.js';
-import { bedSize, DEFAULT_DENSITY } from './tokens.js';
+import { offOf, rotOf } from '../../packages/core/src/part-ops.js';
+import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 export const SIDES = [['-x', 'front'], ['+x', 'rear'], ['-y', 'floor'], ['+y', 'top'], ['-z', 'side -z'], ['+z', 'side +z']];
 export const sideLabel = (id) => { const s = SIDES.find((x) => x[0] === id); return s ? `${s[1]}${/side/.test(s[1]) ? '' : ' ' + id}` : id; };

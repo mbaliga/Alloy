@@ -7,7 +7,7 @@ import { etaSeconds, etaText, autoQuality, loadHistory, remember } from './src/a
 import { finalizeResult, validateResult } from './src/analysis/result.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore } from './src/analysis/cache.js';
-import { emptyProject, migrate } from './src/model.js';
+import { emptyProject, migrate } from '../packages/core/src/model.js';
 
 const rows = (o) => Object.entries(o).map(([metric, value]) => ({ metric, value, unit: '' }));
 const heat = (o, extra = {}) => ({ summary: rows({ total_heat: 1.5, ...o }), warnings: [], fields: [], validity: 'estimate', ...extra });

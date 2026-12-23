@@ -3,17 +3,17 @@
 // checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
 import { buildReportHtml } from './report-html.js';
 import { export3MF, ORIENT_LABEL } from './export-3mf.js';
-import { bedState } from './bed.js';
-import { originalCase, ASSUMED_POWER_W } from './assembly-design.js';
-import { previewCache, orientOf, apply3 } from './assembly.js';
+import { bedState } from '../../packages/core/src/bed.js';
+import { originalCase, ASSUMED_POWER_W } from '../../packages/core/src/assembly-design.js';
+import { previewCache, orientOf, apply3 } from '../../packages/core/src/assembly.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
-import { resolveSetup } from './analysis/setup.js';
+import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
-import { assumedFor } from './analysis/defaults.js';
-import { useWords, useOfHeat, normUse } from './analysis/conditions.js';
-import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from './labels.js';
-import { bedSize, DEFAULT_DENSITY } from './tokens.js';
+import { assumedFor } from '../../packages/core/src/analysis/defaults.js';
+import { useWords, useOfHeat, normUse } from '../../packages/core/src/analysis/conditions.js';
+import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
+import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {

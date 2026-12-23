@@ -13,7 +13,7 @@ if (!process.env.LAYERS_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' }
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticCaseWithHookStep, KEEP_BOX_STEP, HOOK } = await import('./tools/synth-case.mjs');
-const { orientBox, orientOf } = await import('./src/assembly.js');
+const { orientBox, orientOf } = await import('../packages/core/src/assembly.js');
 const step = Buffer.from(await syntheticCaseWithHookStep(R));
 const dist = path.resolve('dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.alloyext': 'application/zip' };

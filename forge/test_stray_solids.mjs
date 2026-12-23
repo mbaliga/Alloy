@@ -5,10 +5,10 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession, strayRow } from './src/occt/session.js';
-import { createLocalClient } from './src/occt/client.js';
-import { applyOps } from './src/model.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession, strayRow } from '../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../packages/kernel/src/occt/client.js';
+import { applyOps } from '../packages/core/src/model.js';
 import { syntheticBoards } from './tools/benchmark/boards.mjs';
 
 let k, client;

@@ -9,7 +9,7 @@
 // Every number carries its unit in the text; nothing is invented: wall thickness and round sizes are measured on the mesh, or left out.
 import { openingsOf } from './focus-open.js';
 import { plainPartName } from './local-focus.js';
-import { DEFAULT_DENSITY } from './tokens.js';
+import { DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 export const AXES = ['x', 'y', 'z'];
 // The model frame (labels.js ASM_WORDS.axes): x is the length, y the height, z the width. Face words follow the view buttons (viewnav.js).

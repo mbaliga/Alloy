@@ -9,11 +9,11 @@
 
 import { LoopRunDriver } from './loop/index.js';
 import designLoop from '../loops/enclosure-design.loop.json' with { type: 'json' };
-import { applyOps, projectForAI, clone, featureLocked, usesOcct } from './model.js';
-import { build as kernelBuild } from './kernel.js';
-import { withImages } from './model-images.js';
-import { callModel as defaultCallModel, systemPrompt, extractJSON } from './ai.js';
-import { runChecks } from './checks.js';
+import { applyOps, projectForAI, clone, featureLocked, usesOcct } from '../../packages/core/src/model.js';
+import { build as kernelBuild } from '../../packages/kernel/src/kernel.js';
+import { withImages } from '../../packages/core/src/model-images.js';
+import { callModel as defaultCallModel, systemPrompt, extractJSON } from '../../packages/core/src/ai.js';
+import { runChecks } from '../../packages/core/src/checks.js';
 import { registerDigest, riskFindingLines } from './analysis/register.js';
 
 export const LOOP_DEFINITION = designLoop;

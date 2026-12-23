@@ -2,7 +2,7 @@
 // hollow, offset and the shared body ops. Environment-agnostic like ops.js: `makeModify(k)` takes the ops from makeOps().
 //   const mod = makeModify(k);  mod.profileSolid(f, ctx)   mod.step(f, ctx) -> true when handled
 // ctx = { project, num, vec, bodies: Map(name -> shape), refs: [], warnings: [], bounds(name) }
-import { PROFILE_SOLIDS, BODY_OPS } from '../modelling-types.js';
+import { PROFILE_SOLIDS, BODY_OPS } from '../../../core/src/modelling-types.js';
 import { runBodyOp } from '../body-ops.js';
 import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, scaleSegs, resampleRing, alignRing, segsBBox } from '../profile.js';
 

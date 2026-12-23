@@ -12,14 +12,14 @@
 //   validateLinks(P, links)     applyOps on a clone of P for each link: { links, dropped }
 //   sortProposals(P)            the rules re-run on a copy: one row per family with the role it has and the role the rules give it
 // Every op goes through applyOps, so locks, validation and undo are the same as for any other edit; nothing here changes P.
-import { applyOps } from './model.js';
-import { familiesOf, findFamily, summaryOf, roleOf, kindOfPart, isGeneric, wrapInfo, ROLES, ROLE_LABEL } from './device.js';
-import { effAsset, live } from './part-ops.js';
-import { orientOf, orientBox } from './assembly.js';
-import { guessTags, boardInfo } from './assembly-design.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { familiesOf, findFamily, summaryOf, roleOf, kindOfPart, isGeneric, wrapInfo, ROLES, ROLE_LABEL } from '../../packages/core/src/device.js';
+import { effAsset, live } from '../../packages/core/src/part-ops.js';
+import { orientOf, orientBox } from '../../packages/core/src/assembly.js';
+import { guessTags, boardInfo } from '../../packages/core/src/assembly-design.js';
 import { presetKeepBox } from './keep-region-ui.js';
-import { extractJSON } from './ai.js';
-import { bedSize, DEFAULT_DENSITY } from './tokens.js';
+import { extractJSON } from '../../packages/core/src/ai.js';
+import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 export const SUMMARY_MAX = 7000;          // characters of JSON the summary may take
 export const REVIEW_MAX_TOKENS = 1200;    // the one call's answer

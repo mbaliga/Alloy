@@ -8,9 +8,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { execSync } from 'node:child_process';
 import { listFiles, buildManifest, swSource, writeServiceWorker, SW_NAME } from './tools/offline-manifest.mjs';
-import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from './src/offline-msg.js';
+import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from '../packages/core/src/offline-msg.js';
 import { createOffline } from './src/offline.js';
-import { createOcctClient } from './src/occt/client.js';
+import { createOcctClient } from '../packages/kernel/src/occt/client.js';
 
 const TEMPLATE = fs.readFileSync('src/sw.js', 'utf8');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'offline-'));

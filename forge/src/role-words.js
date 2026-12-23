@@ -1,7 +1,7 @@
 // "leave out the bolt", "the pins stick out", "keep the magnets inside", "the clamp is part of the old case": read by plain rules into set_part_role (src/part-ops.js),
 // and, when an enclosure exists, the same design again so the body follows. A family name ("pin", "small parts", "bolt") or a part name picks what it is about;
 // when a name fits more than one thing it says so and does nothing. Returns null when the words are not about roles (the other rules then get them).
-import { findFamily, ROLE_LABEL } from './device.js';
+import { findFamily, ROLE_LABEL } from '../../packages/core/src/device.js';
 import { findPartIn } from './part-words.js';
 
 const STOPW = /^(the|a|an|my|all|of|these|those|this|that|please)\s+/;

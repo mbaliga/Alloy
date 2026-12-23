@@ -4,7 +4,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { starterProject } from './src/starter.js';
-import { applyOps } from './src/model.js';
+import { applyOps } from '../packages/core/src/model.js';
 import { planFocus, partFocusOfComp, componentFor, focusActions } from './src/local-focus.js';
 import { focusFromHit, focusForAI } from './src/ask-focus.js';
 import { openingsOf, nearestOpening, openingPickBoxes, distToBox } from './src/focus-open.js';

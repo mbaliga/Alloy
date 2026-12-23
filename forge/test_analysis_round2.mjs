@@ -7,7 +7,7 @@ import { starterEnclosure, inputOf } from './tools/analysis-fixture.mjs';
 import { airflowPreflight, ventWidths, secondsAt } from './src/analysis/airflow-plan.js';
 import { remainingText, etaSeconds } from './src/analysis/eta.js';
 import { validateResult, finalizeResult } from './src/analysis/result.js';
-import { applyOps } from './src/model.js';
+import { applyOps } from '../packages/core/src/model.js';
 import { machineSpeed, speedAfterRun, scaledLimit, describeLimit } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
 
 const load = (f) => { const c = {}; new Function('__core', fs.readFileSync(f, 'utf8'))(c); return c; };

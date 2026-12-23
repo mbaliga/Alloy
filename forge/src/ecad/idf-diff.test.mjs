@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import Module from 'manifold-3d';
-import { designEnclosure } from '../assembly-design.js';
+import { designEnclosure } from '../../../packages/core/src/assembly-design.js';
 import { buildIdfProject, readIdf } from './idf.js';
 import { diffIdfBoards, reimportIdf } from './idf-diff.js';
 

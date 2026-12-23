@@ -9,15 +9,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { prepareInput } from './src/analysis/setup.js';
-import { validateConditions } from './src/analysis/conditions.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { tierOf, validateManifest } from './src/ext/manifest.js';
-import { createResolver } from './src/ext/resolve.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
+import { validateConditions } from '../packages/core/src/analysis/conditions.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { tierOf, validateManifest } from '../packages/core/src/ext/manifest.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { buildReport } from './src/analysis/report.js';
@@ -392,7 +392,7 @@ test('strength: a board with mass_g is applied once, as a lumped mass (not also 
   assert.ok(m2.lumpedParts.length > 0);
 });
 
-import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
 test('Q3 strength card: the parts line counts only the masses applied, names the ones that are not, matches the Lumped mass lines and the row, and nothing says the parts have no mass', async () => {
   let P = pcbEnclosureProject();
   P = applyOps(P, [{ op: 'set_condition', list: 'mounts', item: { id: 'base', kind: 'fixed', body: 'Shell', face: '-y' } },

@@ -2,7 +2,7 @@
 // of tests to ask a QUALIFIED LAB about. It is a list of suggestions, never a certification, a pass or a fail, and it carries no level, duration or
 // text from MIL-STD-810H: only the method names and numbers are cited, the levels come from the lab and the programme's requirement. Every number
 // that comes from a placeholder duty profile (or an invented drop table) is labelled as such in the text.
-import { dropPulse, DROP_SURFACES } from './durability.js';
+import { dropPulse, DROP_SURFACES } from '../../../packages/core/src/analysis/durability.js';
 import { buildRegister, registerContext, mdEsc } from './register.js';
 
 /** The environmental methods this plan can name (names and numbers only). */

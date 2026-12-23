@@ -2,8 +2,8 @@
 // one zip. Everything a reader needs to judge the number is in the report: what was analysed, with which materials and conditions,
 // the validity and what it means, every warning and every assumption. Fields are summarised (name, unit, range, size), not dumped.
 import { VALIDITY_TEXT } from './result.js';
-import { ACCEL_ASSUMPTION, units, useWords, useOfHeat, normUse } from './conditions.js';
-import { fieldRange } from '../ext/overlay.js';
+import { ACCEL_ASSUMPTION, units, useWords, useOfHeat, normUse } from '../../../packages/core/src/analysis/conditions.js';
+import { fieldRange } from '../../../packages/core/src/ext/overlay.js';
 import { verdictFor } from './verdict.js';
 
 const f = (v) => (typeof v === 'number' ? +v.toPrecision(5) : v);

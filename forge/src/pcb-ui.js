@@ -1,14 +1,14 @@
 // DOM for the OCCT kernel and the PCB workflow: kernel indicator text, the "PCB parts" and "Assembly" sections of the
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
-import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js';
+import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
-import { live } from './part-ops.js';
-import { originalCase } from './assembly-design.js';
-import { clone, applyOps, COMPONENT_STIFFNESS } from './model.js';
+import { live } from '../../packages/core/src/part-ops.js';
+import { originalCase } from '../../packages/core/src/assembly-design.js';
+import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
-import { hasLibrary, libraryEntries, partTypeOf, requirementText } from './part-types.js'; // E7
-import { shapesMode, realOffer } from './part-shapes.js'; // E5
-import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
+import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
+import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; // E5
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',

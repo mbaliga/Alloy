@@ -1,10 +1,10 @@
 // DOM for extensions: Settings > Extensions (install, consent prompt, per-project switch, remove, runner), the Ext pane that
 // hosts package panes, and the overlay legend and probe. Same style as the rest of the editor (docs/STYLE.md): glass, mono
 // labels, explanations behind `i` tips, bottom sheets on phones, state paired with a word and not colour alone.
-import { loadPackage } from './loader.js';
-import { describeInstall } from './manifest.js';
-import { enabledIn, projectEntry } from './registry.js';
-import { rangeOf, legendTicks, cssGradient, gridText, sliceCount, vectorScale } from './overlay.js';
+import { loadPackage } from '../../../packages/core/src/ext/loader.js';
+import { describeInstall } from '../../../packages/core/src/ext/manifest.js';
+import { enabledIn, projectEntry } from '../../../packages/core/src/ext/registry.js';
+import { rangeOf, legendTicks, cssGradient, gridText, sliceCount, vectorScale } from '../../../packages/core/src/ext/overlay.js';
 import { adapterLine } from '../analysis/runner-client.js';
 import { createLayerStore, groupLayers, layerReadout } from './layers.js';
 
@@ -12,7 +12,7 @@ const RUNNER_KEY = 'af.runner';
 const SAMPLES = [['Rib (plugin)', 'ext-samples/sample-rib.alloyext'], ['Height probe (extension)', 'ext-samples/sample-probe.alloyext'], ['Mass properties (analysis)', 'ext-samples/sample-mass.alloyext'], ['Thermal estimate (analysis)', 'ext-samples/thermal-estimate.alloyext'], ['Joint and creep (analysis, risk flags)', 'ext-samples/joint-creep.alloyext'], ['Fatigue and thermal cycling (analysis, risk flags)', 'ext-samples/fatigue.alloyext'], ['Modes and vibration (analysis, GPU, risk flags)', 'ext-samples/modal.alloyext'], ['Shock (analysis, GPU, risk flags)', 'ext-samples/shock.alloyext'], ['Thermal 3D (analysis, GPU)', 'ext-samples/thermal-3d.alloyext'], ['Structural (analysis, GPU)', 'ext-samples/structural.alloyext'], ['Airflow (analysis, GPU)', 'ext-samples/airflow.alloyext'], ['Alloy Runner (analysis, remote)', 'ext-samples/runner.alloyext'], ['Component library (parts with meaning)', 'ext-samples/component-library.alloyext'], ['DIN rail mount (template)', 'ext-samples/din-rail.alloyext'], ['Wall mount (template)', 'ext-samples/wall-mount.alloyext'], ['Desk stand (template)', 'ext-samples/desk-stand.alloyext'], ['Workshop (style pack)', 'ext-samples/style-workshop.alloyext']];
 
 import { confirmDialog } from '../confirm.js';
-import { fieldLabel } from '../labels.js';
+import { fieldLabel } from '../../../packages/core/src/labels.js';
 export function mountExtensions(env) {
   const { h, $, tip, S, registry, host, resolver, panes, view, say, blip, setExtension, rebuild, showSheet } = env;
   const overlays = new Map(), layers = env.layerStore || createLayerStore();

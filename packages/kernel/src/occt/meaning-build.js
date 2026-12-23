@@ -6,8 +6,8 @@
 //   meaningStep(f, ctx)   ctx = { k, project, num, bodies, extra }   builds one feature (throws a plain sentence when it cannot)
 //   meaningRows(k, rec)   -> [{ check, pass, detail }]                the scorecard rows, in a fixed order, none when nothing is tagged or added
 import { OVERLAP_TOL } from './checks.js';
-import { partTypeOf, plugBox, gripOf, swellOf, plugDir } from '../part-types.js';
-import { textSegments, strokeQuad, textExtent, textAxes } from '../stroke-font.js';
+import { partTypeOf, plugBox, gripOf, swellOf, plugDir } from '../../../core/src/part-types.js';
+import { textSegments, strokeQuad, textExtent, textAxes } from '../../../core/src/stroke-font.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 /** The least wall left over a button's flange pocket or a light pipe's collar pocket (mm). */

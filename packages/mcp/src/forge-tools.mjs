@@ -8,12 +8,12 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync, lstatSync, realpathSync, existsSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, sep, join } from 'node:path';
 import { createToolRegistry, TOOL_SPECS } from '../../../forge/src/tools/registry.js';
-import { emptyProject, migrate } from '../../../forge/src/model.js';
-import { readAssembly, previewCache, ensurePreview } from '../../../forge/src/assembly.js';
-import { makeOps } from '../../../forge/src/occt/ops.js';
-import { createSession } from '../../../forge/src/occt/session.js';
-import { createLocalClient } from '../../../forge/src/occt/client.js';
-import { systemPrompt } from '../../../forge/src/ai.js';
+import { emptyProject, migrate } from '../../core/src/model.js';
+import { readAssembly, previewCache, ensurePreview } from '../../core/src/assembly.js';
+import { makeOps } from '../../kernel/src/occt/ops.js';
+import { createSession } from '../../kernel/src/occt/session.js';
+import { createLocalClient } from '../../kernel/src/occt/client.js';
+import { systemPrompt } from '../../core/src/ai.js';
 import { importForgeDep } from './forge-deps.mjs';
 
 export const MAX_BOARD = 100 * 1024 * 1024;     // as the CLI

@@ -7,10 +7,10 @@
 // On touch the first tap shows the ghost, a second tap on it (or Place) commits. Modify opens a menu of what applies to the selection.
 import { iconSvg } from './icons.js';
 import { closePops, placePop } from './chrome.js';
-import { TYPES, extTypes } from './model.js';
+import { TYPES, extTypes } from '../../packages/core/src/model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
-import { enabledIn } from './ext/registry.js';
-import { num as hexNum, pal } from './tokens.js';
+import { enabledIn } from '../../packages/core/src/ext/registry.js';
+import { num as hexNum, pal } from '../../packages/core/src/tokens.js';
 
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
 const AXI = { x: 0, y: 1, z: 2 };

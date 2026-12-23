@@ -2,9 +2,9 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { wizardProject, applyOps } from './src/model.js';
-import { runChecks } from './src/checks.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { wizardProject, applyOps } from '../packages/core/src/model.js';
+import { runChecks } from '../packages/core/src/checks.js';
 import { runDesignLoop, runVariants, LOOP_DEFINITION, lockedIntact } from './src/design-loop.js';
 import { validateDefinition } from './src/loop/index.js';
 

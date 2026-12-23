@@ -2,10 +2,10 @@
 // Each row has visibility, lock and an overflow menu (the universal selection actions); double-click renames; shift / cmd-click selects
 // several; the grip reorders features in history through the typed `move_feature` op (see layers-tree.js for what is refused).
 import { buildLayerTree, planDrop, checkMove, ALL } from './layers-tree.js';
-import { featureLocked, bodyLocked } from './model.js';
+import { featureLocked, bodyLocked } from '../../packages/core/src/model.js';
 import { icon } from './icons.js';
 import { tipText } from './shortcuts.js';
-import { tagLabel } from './labels.js';
+import { tagLabel } from '../../packages/core/src/labels.js';
 
 export const TYPE_ICON = { box: 'box', cylinder: 'cylinder', sphere: 'circle', slot: 'rectangle-horizontal', hole: 'circle-dot', standoff: 'cone', shell_box: 'package', enclosure: 'container', import: 'file-box', transform: 'move', split: 'split' };
 const PRIMS = new Set(['box', 'cylinder', 'sphere', 'slot']);

@@ -4,9 +4,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
-import { orientBox, tintFor, rotInFile } from './assembly.js';
-import { num, VIEWPORT, bedSize } from './tokens.js';
-import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from './ext/overlay.js';
+import { orientBox, tintFor, rotInFile } from '../../packages/core/src/assembly.js';
+import { num, VIEWPORT, bedSize } from '../../packages/core/src/tokens.js';
+import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from '../../packages/core/src/ext/overlay.js';
 
 // viewport tokens (packages/tokens/theme.json): the two themes and the fixed viewport colours
 const vpTheme = (t) => ({ bg: num(t.bg), line: t.line_rgb, glow: t.glow_rgb, edge: num(t.edge), vol: num(t.vol), grey: t.grey });

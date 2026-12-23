@@ -1,10 +1,10 @@
 // The families block of an imported assembly (top of the Layers panel): one plain line that says what the file holds, then one row per family of
 // solids with ONE role set in a single tap: Inside, Sticks out, Old case, Leave out. A family opens one level down to its solids. Everything is
 // a typed op (set_part_role): validated, locks enforced, undoable; the viewport tints follow the role.
-import { applyOps } from './model.js';
-import { familiesOf, summaryOf, ROLES, ROLE_LABEL, ROLE_TIP, roleOf } from './device.js';
-import { live } from './part-ops.js';
-import { tintFor } from './assembly.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { familiesOf, summaryOf, ROLES, ROLE_LABEL, ROLE_TIP, roleOf } from '../../packages/core/src/device.js';
+import { live } from '../../packages/core/src/part-ops.js';
+import { tintFor } from '../../packages/core/src/assembly.js';
 import { fmtLens, getUnits } from './units.js';
 import { icon } from './icons.js';
 

@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate, TYPES, fieldsFor, defaultFeature } from './src/model.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate, TYPES, fieldsFor, defaultFeature } from '../packages/core/src/model.js';
 import { localPlan } from './src/local-prompt.js';
-import { systemPrompt } from './src/ai.js';
-import { sketchSegs, samplePoly, polyArea, taperScale } from './src/profile.js';
-import { makeScope } from './src/expr.js';
+import { systemPrompt } from '../packages/core/src/ai.js';
+import { sketchSegs, samplePoly, polyArea, taperScale } from '../packages/kernel/src/profile.js';
+import { makeScope } from '../packages/core/src/expr.js';
 
 let wasm, S;
 const timings = [];
@@ -218,14 +218,14 @@ test('T1: a failed feature rolls back every body it touched and later features s
 });
 
 test('T1: the design-loop checker and the enclosure scorecard read validity too', async () => {
-  const { runChecks } = await import('./src/checks.js');
+  const { runChecks } = await import('../packages/core/src/checks.js');
   const mesh = { pos: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), idx: new Uint32Array([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]) };
   const mkRes = (valid) => ({ bodies: [{ name: 'A', valid, mesh, bbox: { min: [0, 0, 0], max: [1, 1, 1] } }], refs: [], status: {} });
   const P = emptyProject();
   const row = (res) => runChecks(P, res, {}).checks.find((c) => c.id === 'bodies');
   assert.equal(row(mkRes(true)).pass, true); assert.equal(row(mkRes(undefined)).pass, true, 'the mesh kernel leaves validity unset and is not penalised');
   const b = row(mkRes(false)); assert.equal(b.pass, false); assert.match(b.detail, /invalid solid: A/);
-  const { enclosureScorecard } = await import('./src/occt/checks.js');
+  const { enclosureScorecard } = await import('../packages/kernel/src/occt/checks.js');
   const k = S.k, box = k.box(0, 10, 0, 10, 0, 4); let bad3 = null; try { bad3 = box.fillet(3, (e) => e.inList(box.edges)); } catch (_) { /* refused */ }
   const sc = (shell) => enclosureScorecard(k, { shell, cap: null, outer: box, keepouts: {}, xFront: 0, xRear: 10, stations: [] }, { components: [] }, { yBottom: 0, clearance: 0.5, style: 'x' }, {});
   const ok = sc(box).checks.find((c) => c.check === 'solid bodies are valid'); assert.equal(ok.pass, true);

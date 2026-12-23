@@ -96,7 +96,7 @@ test('report: rows that have not run are "not run" (neutral) and the header says
 });
 
 test('the report scorecard labels are the pane labels: one source (labels.js checkLabel), old wordings never reach the page, duplicates get their source', async () => {
-  const { checkLabel } = await import('./src/labels.js');
+  const { checkLabel } = await import('../packages/core/src/labels.js');
   // the labels an extension manifest or the exact checks carry, as stored, and what the Check pane shows (pcb-ui.js uses checkLabel on them)
   const rows = [
     { id: 'features', label: 'No failing features', pass: true, detail: '4 features built' },
@@ -118,7 +118,7 @@ test('the report scorecard labels are the pane labels: one source (labels.js che
 });
 
 test('the analysis section heading in the report uses the app\'s analysis names (Heat 3D, not Thermal 3D)', async () => {
-  const { canonAnalysis } = await import('./src/labels.js');
+  const { canonAnalysis } = await import('../packages/core/src/labels.js');
   assert.equal(canonAnalysis('Thermal 3D'), 'Heat 3D'); assert.equal(canonAnalysis('Thermal estimate'), 'Heat');
   const src = (await import('node:fs')).readFileSync(new URL('./src/export-ui.js', import.meta.url), 'utf8');
   assert.match(src, /label: canonAnalysis\(d\.item\.label \|\| d\.item\.id\)/);

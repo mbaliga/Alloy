@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { plainMsg, RAW } from './src/occt/plain.js';
-import { emptyProject, applyOps } from './src/model.js';
-import { readAssembly, orientOf, orientBox } from './src/assembly.js';
-import { throughBox } from './templates/pcb-enclosure/generate.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { plainMsg, RAW } from '../packages/core/src/plain.js';
+import { emptyProject, applyOps } from '../packages/core/src/model.js';
+import { readAssembly, orientOf, orientBox } from '../packages/core/src/assembly.js';
+import { throughBox } from '../packages/core/templates/pcb-enclosure/generate.js';
 import { syntheticCaseWithHookStep, KEEP_BOX_STEP } from './tools/synth-case.mjs';
 
 const RAWKERNEL = /not type|is null|Standard_|BRep|StdFail|OCC|wasm/i;
@@ -240,7 +240,7 @@ test('CR-1 plain text: a thrown WebAssembly exception is kernel text, so a degen
 });
 
 test('CR-1 scorecard: a kernel exception while measuring makes that row fail with a plain detail, never pass', async () => {
-  const { enclosureScorecard } = await import('./src/occt/checks.js');
+  const { enclosureScorecard } = await import('../packages/kernel/src/occt/checks.js');
   const boom = (s) => { const t = Object.assign(Object.create(Object.getPrototypeOf(s)), s); t.intersect = () => { throw new Error('[object WebAssembly.Exception]'); }; return t; };
   const solid = k.box(0, 40, 0, 20, 0, 20), probe = k.box(5, 10, 5, 10, 5, 10);
   const comps = [
@@ -265,7 +265,7 @@ test('CR-1 scorecard: a kernel exception while measuring makes that row fail wit
 
 test('CR-1 empty result: an enclosure whose shell comes out empty (clearance 20 mm) fails plainly through the AI registry instead of vanishing', async () => {
   const { createToolRegistry } = await import('./src/tools/registry.js');
-  const { createLocalClient } = await import('./src/occt/client.js');
+  const { createLocalClient } = await import('../packages/kernel/src/occt/client.js');
   const S = plainS(); let P = designed({ style: 'monolith' });
   const reg = createToolRegistry({ client: createLocalClient(S), getProject: () => P, setProject: (n) => { P = n; }, actor: 'ai' });
   const f = encOf(P);

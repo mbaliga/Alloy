@@ -8,8 +8,8 @@ import { subjectsOf, gatherSubject } from './report-subject.js';
 import { spaceHtml, spaceAssumptions } from './report-html.js';
 import { analysisSections } from './export-ui.js';
 import { etaSeconds, etaText, loadHistory, remainingText } from './analysis/eta.js';
-import { ensurePreview } from './assembly.js';
-import { bedSize, DEFAULT_DENSITY } from './tokens.js';
+import { ensurePreview } from '../../packages/core/src/assembly.js';
+import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 export const REPORT_ANALYSES = [
   { kind: 'thermal', name: 'Heat', id: 'thermal-estimate', on: true },

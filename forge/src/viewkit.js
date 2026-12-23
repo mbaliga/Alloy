@@ -1,7 +1,7 @@
 // View toolkit: stands where a CAD program keeps its UCS icon. A live axes triad (X red, Y green, Z blue) that turns with the camera and is also
 // a view cube: click an axis tip to look along it; the ISO corner is the default view. It has no backdrop (it reads as part of the viewport corner) and sits at the bottom of the right column, one gap above the page bar.
 // (Projection lives in the status bar, Centre in the navigation bar: one control each.)
-import { VIEWPORT } from './tokens.js'; // axis colours: packages/tokens/theme.json
+import { VIEWPORT } from '../../packages/core/src/tokens.js'; // axis colours: packages/tokens/theme.json
 const AX = [
   { id: 'x', c: VIEWPORT.axes.x, v: [1, 0, 0], name: 'right', neg: 'left' },
   { id: 'y', c: VIEWPORT.axes.y, v: [0, 1, 0], name: 'back', neg: 'front' },

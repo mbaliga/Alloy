@@ -9,7 +9,7 @@
 //                                             the detent bump
 //   board held in the slide box               corner pads under the board, and the lid keeps it from lifting more than SLIDE.maxLift
 //   two halves, one solid each                the base and the lid are one solid each
-import { SLIDE, slideRegions } from '../../templates/pcb-enclosure/slide.js';
+import { SLIDE, slideRegions } from '../../../core/templates/pcb-enclosure/slide.js';
 import { OVERLAP_TOL } from './checks.js'; // the scorecard's own tolerance (a cycle, but only read when a check runs)
 
 const r2 = (v) => Math.round(v * 100) / 100;

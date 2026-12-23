@@ -5,7 +5,7 @@
 //   space: a space report (src/space-report.js) adds Summary, Space and clearances, and Assumptions
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { fmtLen, LEN } from './units.js';
-import { checkLabel, detailLabel } from './labels.js';
+import { checkLabel, detailLabel } from '../../packages/core/src/labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
 const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');

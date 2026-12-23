@@ -10,21 +10,21 @@ import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { createLocalClient } from './src/occt/client.js';
-import { applyOps, projectForAI } from './src/model.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../packages/kernel/src/occt/client.js';
+import { applyOps, projectForAI } from '../packages/core/src/model.js';
 import { starterProject } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
 import { readCompact, COMPACT_ANY } from './src/compact-words.js';
-import { compactState, reportParts, floorText, settle, stepText, levelOf, maxLevel, fitForAI, limitsText } from './src/compact.js';
-import { autoSpec } from './templates/pcb-enclosure/index.js';
-import { surfaceDistance, inwardDistance, monolithTable, limitingParts } from './templates/pcb-enclosure/compact.js';
+import { compactState, reportParts, floorText, settle, stepText, levelOf, maxLevel, fitForAI, limitsText } from '../packages/core/src/compact.js';
+import { autoSpec } from '../packages/core/templates/pcb-enclosure/index.js';
+import { surfaceDistance, inwardDistance, monolithTable, limitingParts } from '../packages/core/templates/pcb-enclosure/compact.js';
 import { BOARDS, boardProject } from './tools/synth-boards.mjs';
 import { syntheticAssemblyStep, syntheticWithCaseStep } from './tools/synth-assembly.mjs';
-import { readAssembly } from './src/assembly.js';
-import { emptyProject } from './src/model.js';
-import { systemPrompt } from './src/ai.js';
+import { readAssembly } from '../packages/core/src/assembly.js';
+import { emptyProject } from '../packages/core/src/model.js';
+import { systemPrompt } from '../packages/core/src/ai.js';
 
 let client, occt, S;
 before(async () => {
@@ -345,7 +345,7 @@ test('model path: the system prompt names the levels, the step, the report numbe
 
 // ---------------------------------------------------------------- round 3, question 1: honest compact replies (a to f)
 import { withoutTallest, assumedTallText, chipLabel } from './src/compact-lever.js';
-import { partLabel, expandNames } from './src/labels.js';
+import { partLabel, expandNames } from '../packages/core/src/labels.js';
 const superP = () => design(starterProject('a1'), { compact: 2 }).project;
 
 test('(a) the tallest part is an ASSUMED header: the reply says so with a number, and the "Without the header" ops are delete_part + the same design, one undo', () => {

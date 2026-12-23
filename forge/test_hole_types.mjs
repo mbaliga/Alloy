@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { build } from './src/kernel.js';
-import { emptyProject, defaultFeature, applyOps, TYPES, fieldsFor } from './src/model.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, defaultFeature, applyOps, TYPES, fieldsFor } from '../packages/core/src/model.js';
 
 let wasm, S;
 before(async () => { const oc = await initOC(); R.setOC(oc); S = createSession(makeOps(R, oc)); wasm = await Module(); wasm.setup(); });

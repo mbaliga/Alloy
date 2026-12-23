@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { prepareInput } from '../src/analysis/setup.js';
+import { prepareInput } from '../../packages/core/src/analysis/setup.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const RUNNER_ID = 'xyz.mdhv.runner';

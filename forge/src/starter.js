@@ -5,9 +5,9 @@
 // mounting hole positions, the connector centres and the header line are the facts from Raspberry Pi's published mechanical drawing
 // (templates/pi-zero-2w/SOURCE.md); every part height, the chip, the microSD, camera connector and test pad places, the hole diameter, the corner
 // radius and the power are ASSUMPTIONS and their names or SOURCE.md say so. z is up, as in most ECAD exports.
-import { assemblyFromMeshes, previewCache } from './assembly.js';
-import { emptyProject } from './model.js';
-import { guessOrient, guessTags, applyGuess } from './assembly-design.js';
+import { assemblyFromMeshes, previewCache } from '../../packages/core/src/assembly.js';
+import { emptyProject } from '../../packages/core/src/model.js';
+import { guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
 
 export const STARTER = {
   id: 'starter',

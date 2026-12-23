@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { syntheticBoards, privateBoards, REQUIRED_CHECKS } from './boards.mjs';
 import { judge, makeKernel, runRules, runModel, summarise, formatTable, main, modelKey, readPrices, exitCode, redact, loadMount, MOUNTS } from './run.mjs';
 import { runDesignLoop } from '../../src/design-loop.js';
-import { defaultFeature } from '../../src/model.js';
+import { defaultFeature } from '../../../packages/core/src/model.js';
 import { BOARDS } from '../synth-boards.mjs';
 
 let client;

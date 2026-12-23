@@ -8,6 +8,8 @@ on:
       - 'forge/**'
       - 'runner/**'
       - 'packages/tokens/**'
+      - 'packages/core/**'
+      - 'packages/kernel/**'
       - '.github/workflows/forge.yml'
       - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:

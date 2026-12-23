@@ -14,7 +14,7 @@
 //   ctx  { sources: { id: Shape }, warn(msg) }
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
-import { plainMsg } from '../../src/occt/plain.js';
+import { plainMsg } from '../../src/plain.js';
 import { offsetPoly, clipRect } from '../../src/part-shapes.js'; // E5: keep-outs that follow the part's outline
 
 export const FASTENERS = {

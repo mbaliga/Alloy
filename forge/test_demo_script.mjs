@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const doc = fs.readFileSync(new URL('../docs/DEMO_SCRIPT.md', import.meta.url), 'utf8');
 const rd = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
-const html = rd('./index.src.html'), main = rd('./src/main.js'), checks = rd('./src/checks.js'), sampled = rd('./src/sampled-checks.js');
+const html = rd('./index.src.html'), main = rd('./src/main.js'), checks = rd('../packages/core/src/checks.js'), sampled = rd('./src/sampled-checks.js');
 
 test('Settings: every provider option and the Bloom toggle are quoted as the app labels them', () => {
   const sel = html.match(/<select id="s-provider"[\s\S]*?<\/select>/)[0];
@@ -30,7 +30,7 @@ test('Check step: no kept-region row is claimed unless checks.js has one; the he
 
 test('Step 3 waits for the "Wrapped …" sentence the card shows (not text behind DETAILS); step 2 names the Replace project confirmation; no quoted voxel template line', () => {
   assert.ok(main.includes("confirmLabel: 'Replace project'") && doc.includes('**Replace project**') && /no longer the untouched starter/.test(doc));
-  assert.ok(rd('./src/device.js').includes('return `Wrapped ${kept} part') && /wait for the reply to read "Wrapped …" before step 4 \(it shows on the card itself, no need to open DETAILS/.test(doc));
+  assert.ok(rd('../packages/core/src/device.js').includes('return `Wrapped ${kept} part') && /wait for the reply to read "Wrapped …" before step 4 \(it shows on the card itself, no need to open DETAILS/.test(doc));
   assert.doesNotMatch(doc, /wait for the "ports open" text|reads "ports open"/, 'the old cue sat behind DETAILS');
   assert.doesNotMatch(doc, /VOXEL <size> MM|= <n> CELLS/);
 });
@@ -57,7 +57,7 @@ test('claims re-checked against two driven passes (desktop and phone) on the gen
 });
 
 test('Check step: the wall row threshold follows Space around parts (clearance + part extra + 1.0), as occt/checks.js computes it, and the script says so', () => {
-  const occt = rd('./src/occt/checks.js');
+  const occt = rd('../packages/kernel/src/occt/checks.js');
   assert.match(occt, /const need = enc\.clearance \+ partExtra\(pcb, c\) \+ \(c\.wall\.extra \?\? 1\.0\)/);
   assert.doesNotMatch(doc, /the number follows the Wall field/);
   assert.match(doc, /follows Space around parts, not Wall/);
@@ -81,7 +81,7 @@ test('step 4 row buttons and the step 1 no-key line are described as the app bui
 });
 
 test('step 1 quotes the offline banner as offline.js words it; the phone sheet closes at the press; the phone Keep step says to tap Model', () => {
-  const off = rd('./src/offline.js'), msg = rd('./src/offline-msg.js');
+  const off = rd('./src/offline.js'), msg = rd('../packages/core/src/offline-msg.js');
   // the banner: "<line>. The first visit has to be online. N of M files saved." and "Ready offline: N files, X MB"
   assert.ok(/`\$\{d\.line\}\. The first visit has to be online\. \$\{s\.done\} of \$\{s\.total \|\| '…'\} files saved\.`/.test(off), 'offline.js builds the saving banner');
   assert.ok(msg.includes("line: 'Not ready yet: stay online until this finishes'") && /Ready offline: \$\{done \|\| total\} files, \$\{mb\(st\.bytes\)\} MB/.test(msg));

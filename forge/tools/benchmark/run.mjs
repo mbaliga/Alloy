@@ -17,11 +17,11 @@
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import { fileURLToPath } from 'node:url';
-import { makeOps } from '../../src/occt/ops.js';
-import { createSession } from '../../src/occt/session.js';
-import { createLocalClient } from '../../src/occt/client.js';
-import { applyOps } from '../../src/model.js';
-import { PROVIDERS } from '../../src/ai.js';
+import { makeOps } from '../../../packages/kernel/src/occt/ops.js';
+import { createSession } from '../../../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../../../packages/kernel/src/occt/client.js';
+import { applyOps } from '../../../packages/core/src/model.js';
+import { PROVIDERS } from '../../../packages/core/src/ai.js';
 import { syntheticBoards, privateBoards } from './boards.mjs';
 
 /** The mounts the benchmark can add (CC-9a): the sample template packages in examples/ext, each with its default options. */
@@ -67,8 +67,8 @@ const ARCH_REQUIRED = { clamshell: CLAMSHELL_REQUIRED, snap: SNAP_REQUIRED, slid
 export async function loadMount(name) {
   if (!MOUNTS.includes(name)) throw new Error(`--mount is ${MOUNTS.join(', ')}`);
   const [{ Worker }, { emptyProject }, { ExtRegistry, memoryStore }, { ExtHost }, { ExtApi }, { createResolver }, { findTemplate }, { packDir }] = await Promise.all([
-    import('node:worker_threads'), import('../../src/model.js'), import('../../src/ext/registry.js'), import('../../src/ext/host.js'), import('../../src/ext/api.js'),
-    import('../../src/ext/resolve.js'), import('../../src/ext/templates.js'), import('../pack-ext.mjs')]);
+    import('node:worker_threads'), import('../../../packages/core/src/model.js'), import('../../../packages/core/src/ext/registry.js'), import('../../../packages/core/src/ext/host.js'), import('../../../packages/core/src/ext/api.js'),
+    import('../../../packages/core/src/ext/resolve.js'), import('../../../packages/core/src/ext/templates.js'), import('../pack-ext.mjs')]);
   const nodeWorker = (script) => { const w = new Worker(script, { eval: true }); return { post: (m) => w.postMessage(m), onMessage: (f) => w.on('message', f), onError: (f) => w.on('error', f), terminate: () => w.terminate() }; };
   const reg = new ExtRegistry({ store: memoryStore() }), kv = new Map();
   const host = new ExtHost({ createWorker: nodeWorker, api: new ExtApi({ getProject: () => emptyProject(), userStore: { get: (k) => kv.get(k), set: (k, v) => kv.set(k, v) } }) });
@@ -134,7 +134,7 @@ export async function runModel(board, { client, key, env = process.env, callMode
   const cfg = { provider: 'anthropic', key, model: env.ALLOY_BENCH_MODEL || PROVIDERS.anthropic.model }; // the app's own default for the provider: the endpoint refuses a request with no model
   try {
     const P = board.build(); P.settings.kernel = 'occt';
-    const base = callModel || (await import('../../src/ai.js')).callModel; let estimated = false;
+    const base = callModel || (await import('../../../packages/core/src/ai.js')).callModel; let estimated = false;
     const counting = async (c, messages, signal, system, meta) => { const m = meta || {}; const out = await base(c, messages, signal, system, m); if (!m.usage) estimated = true; if (meta && m.usage) meta.usage = m.usage; return out; }; // the loop's own flag only describes its last step: note any call that came back without usage
     const r = await runDesignLoop({ project: P, occt: client, goal: board.brief, cfg, maxRounds: Number(env.ALLOY_BENCH_ROUNDS || 4), prices: pr.prices, callModel: counting }).promise;
     const why = r.ok ? judge(board, { passed: true, checks: r.checks || [] }) : [`${r.state}: ${r.reason}`]; // the loop says it succeeded; the same expectations still have to hold on its last check

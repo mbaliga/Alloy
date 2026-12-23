@@ -5,9 +5,9 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { throughWallPart, skinDistance } from './src/occt/checks.js';
-import { compactPlan, monolithTable, surfaceDistance } from './templates/pcb-enclosure/compact.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { throughWallPart, skinDistance } from '../packages/kernel/src/occt/checks.js';
+import { compactPlan, monolithTable, surfaceDistance } from '../packages/core/templates/pcb-enclosure/compact.js';
 
 let k;
 before(async () => { const oc = await initOC(); R.setOC(oc); k = makeOps(R, oc); });

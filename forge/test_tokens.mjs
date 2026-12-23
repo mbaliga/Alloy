@@ -1,6 +1,6 @@
 // CORE-1 (shared tokens, packages/tokens): Forge reads its machine, material and theme values from the tokens and keeps no copy.
 //   node --test test_tokens.mjs
-// Part 1 checks that the values Forge uses equal the JSON (read here with fs, independently of src/tokens.js). Part 2 is a grep:
+// Part 1 checks that the values Forge uses equal the JSON (read here with fs, independently of packages/core/src/tokens.js). Part 2 is a grep:
 // no literal bed size, material density or theme colour may come back into Forge's source. Pure black and white (and their alpha
 // shades, rgba(0,0,0,a) and rgba(255,255,255,a)) are neutrals, not theme colours, and are allowed.
 import { test } from 'node:test';
@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emptyProject, migrate } from './src/model.js';
-import { MATERIALS } from './src/occt/checks.js';
-import { TAG_TINT } from './src/assembly.js';
+import { emptyProject, migrate } from '../packages/core/src/model.js';
+import { MATERIALS } from '../packages/kernel/src/occt/checks.js';
+import { TAG_TINT } from '../packages/core/src/assembly.js';
 import { layoutPlate } from './src/export-3mf.js';
-import { withTokens, themeCss, manifestWithTokens, bedSize, plateSize, DEFAULT_DENSITY, DENSITY, BED_NAME, num, rgbOf } from './src/tokens.js';
+import { withTokens, themeCss, manifestWithTokens, bedSize, plateSize, DEFAULT_DENSITY, DENSITY, BED_NAME, num, rgbOf } from '../packages/core/src/tokens.js';
 
 const FORGE = path.dirname(fileURLToPath(import.meta.url)), REPO = path.resolve(FORGE, '..');
 const readJson = (p) => JSON.parse(fs.readFileSync(path.join(REPO, p), 'utf8'));
@@ -98,13 +98,14 @@ test('the token densities are the Slicer profile values they cite (the source of
 const EXEMPT = {
   'src/report-html.js': 'the downloadable report is its own printed document with a fixed light paper palette, not the app theme',
   'src/render/prompt.js': 'colour words sent to the image model as finish suggestions; content, not theme',
-  'src/ext/api-spec.js': 'an example value in the extension API reference',
+  '../packages/core/src/ext/api-spec.js': 'an example value in the extension API reference',
 };
 function sourceFiles() {
   const out = ['index.src.html', 'tools/timing/index.html', 'build.mjs', 'brand/manifest.webmanifest'];
   const walk = (d) => { for (const e of fs.readdirSync(path.join(FORGE, d), { withFileTypes: true })) { const p = d + '/' + e.name; if (e.isDirectory()) walk(p); else if (/\.(m?js|html|css|json)$/.test(e.name)) out.push(p); } };
   walk('src'); walk('templates'); walk('cli');
-  return out.filter((f) => !/^(templates|cli)\/.*\.json$/.test(f) && !/\.test\.mjs$/.test(f)); // template data (demo.json) is a saved design document, not code
+  walk('../packages/core/src'); walk('../packages/core/templates'); walk('../packages/kernel/src'); // the shared core and kernel that Forge's sources moved into (CC-11)
+  return out.filter((f) => !/^(templates|cli|\.\.\/packages\/core\/templates)\/.*\.json$/.test(f) && !/\.test\.mjs$/.test(f)); // template data (demo.json) is a saved design document, not code
 }
 const NEUTRAL = new Set(['0,0,0', '255,255,255']);
 const hex6 = (h) => { h = h.toLowerCase(); return h.length === 3 ? [...h].map((c) => c + c).join('') : h; };
@@ -147,7 +148,7 @@ test('Forge keeps no literal bed size, density or theme colour outside packages/
     if (EXEMPT[f]) continue;
     for (const h of literalsIn(fs.readFileSync(path.join(FORGE, f), 'utf8'))) hits.push(`${f}:${h.line} ${h.kind} ${h.text}`);
   }
-  assert.deepEqual(hits, [], 'read these from src/tokens.js (packages/tokens) instead:\n' + hits.join('\n'));
+  assert.deepEqual(hits, [], 'read these from packages/core/src/tokens.js (packages/tokens) instead:\n' + hits.join('\n'));
   for (const f of Object.keys(EXEMPT)) assert.ok(fs.existsSync(path.join(FORGE, f)), `exempt file ${f} still exists (drop it from EXEMPT if not)`);
 });
 

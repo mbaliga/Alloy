@@ -2,8 +2,8 @@
 // The browser side of the same behaviour is test_ui_ux.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { humanize, metricLabel, ruleLabel, checkLabel, fieldLabel, detailLabel, analysisTitle, resultTiming, tagLabel, pcbPartsTitle, insertLabel, flagLabel, kernelBlurb, promptLabel, fmtValue, TERMS } from './src/labels.js';
-import { ASM_WORDS, roleLabel } from './src/labels.js';
+import { humanize, metricLabel, ruleLabel, checkLabel, fieldLabel, detailLabel, analysisTitle, resultTiming, tagLabel, pcbPartsTitle, insertLabel, flagLabel, kernelBlurb, promptLabel, fmtValue, TERMS } from '../packages/core/src/labels.js';
+import { ASM_WORDS, roleLabel } from '../packages/core/src/labels.js';
 import { createBuildGate, createActionQueue } from './src/build-gate.js';
 import { splitReply } from './src/reply-card.js';
 import { fitText } from './src/ux.js';
@@ -165,14 +165,14 @@ test('assembly controls: plain words, no jargon on the surface, the long words b
 });
 
 test('checkLabel: the double negative reads as a positive row, red only when something failed', async () => {
-  const { checkLabel } = await import('./src/labels.js');
+  const { checkLabel } = await import('../packages/core/src/labels.js');
   assert.equal(checkLabel('No failing features', true), 'All features built');
   assert.equal(checkLabel('No failing features', false), 'Some features did not build');
 });
 
 // r17 Q3: a capped life row reads "over … (capped)", years and shots alike; an uncapped row is the plain number
 test('fmtRow: a capped row says over and capped, in grouped digits or a short power of ten', async () => {
-  const { fmtRow } = await import('./src/labels.js');
+  const { fmtRow } = await import('../packages/core/src/labels.js');
   assert.equal(fmtRow({ metric: 'life_years_min', value: 1e5, unit: 'years', capped: true }), 'over 100 000 years (capped)');
   assert.equal(fmtRow({ metric: 'life_shots_min', value: 3.65e9, unit: 'shots', capped: true }), 'over 3.65e9 shots (capped)');
   assert.equal(fmtRow({ metric: 'life_shots_min', value: 1e12, unit: 'shots', capped: true }), 'over 1e12 shots (capped)');
@@ -181,7 +181,7 @@ test('fmtRow: a capped row says over and capped, in grouped digits or a short po
 
 // r17: the New project and Import confirmations said 'Project "board-in-case": 0 steps, 0 bodies, 0 parameters' over a 6-solid assembly
 test('projectSummaryLine: an assembly counts its solids; zero counts are left out; an empty project says so', async () => {
-  const { projectSummaryLine } = await import('./src/labels.js');
+  const { projectSummaryLine } = await import('../packages/core/src/labels.js');
   const asm = { kind: 'assembly', parts: Array.from({ length: 6 }, (_, i) => ({ name: 'P' + i })) };
   assert.equal(projectSummaryLine({ name: 'board-in-case', features: [], params: [], assets: { a: asm } }, 0), 'Project "board-in-case": 6 solids in 1 assembly');
   assert.equal(projectSummaryLine({ name: 'p', features: [{}, {}, {}], params: [{}], assets: { a: asm, b: { kind: 'assembly', parts: [{}] }, c: { kind: 'image' } } }, 2), 'Project "p": 7 solids in 2 assemblies, 3 steps, 2 bodies, 1 parameter');

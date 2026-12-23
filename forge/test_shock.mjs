@@ -11,18 +11,18 @@ import { execFileSync } from 'node:child_process';
 import Module from 'manifold-3d';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { makeDuty, dropPulse, DROP_SURFACES } from './src/analysis/durability.js';
-import { prepareInput } from './src/analysis/setup.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { makeDuty, dropPulse, DROP_SURFACES } from '../packages/core/src/analysis/durability.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
 import { validateFlag, severityFromMargin as hostSev, confidenceOf as hostConf } from './src/analysis/risk.js';
 import { validateResult, finalizeResult } from './src/analysis/result.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
@@ -305,7 +305,7 @@ test('review fixes: an axis with no participating mass states no amplification, 
 }, { timeout: 300000 });
 
 test('review fixes: a body whose material has no yield or tensile strength gets a data_gap flag, not a silent missing margin', async () => {
-  const { PROPS } = await import('./src/analysis/materials.js');
+  const { PROPS } = await import('../packages/core/src/analysis/materials.js');
   const val = { E: 2e9, nu: 0.38, rho: 1200 }, mat = { id: 'nostrength', name: 'No strength', class: 'custom', notes: '', properties: Object.fromEntries(PROPS.map((p) => [p.k, val[p.k] ? { value: val[p.k], quality: 'datasheet', sources: ['case'] } : { value: null, quality: 'n/a', sources: [] }])) };
   const P = applyOps(bar({ duty: dutyOf({ peak_g: 50, pulse_ms: 4 }, null), settings: { h_mm: 3, modes: 3 } }), [{ op: 'set_material', material: mat }, { op: 'set_body_material', body: 'Beam', material: 'nostrength' }], { actor: 'user' }).project;
   const s = await rig(P, [SHK]), r = await s.runner.run(s.box.P, s.box.build, SHK, 'shock', { timeoutMs: 300000 }); r.flags.forEach(validateFlag);

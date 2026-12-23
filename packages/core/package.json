@@ -1,0 +1,16 @@
+{
+  "name": "@alloy/core",
+  "version": "0.1.0",
+  "description": "Alloy's shared web core, UI-free: the expression language, the design document and its typed ops, checks, file import, the extension host and the AI adapters",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/boundary.test.mjs test/core.test.mjs"
+  },
+  "peerDependencies": {
+    "d3-delaunay": "^6.0.6"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

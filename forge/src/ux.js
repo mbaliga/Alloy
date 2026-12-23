@@ -4,7 +4,7 @@
 // on each kernel card, a "no AI" badge in the prompt panel (once, instead of on every reply) and the touch-first hint for Pick.
 // main.js calls mountUx() once at boot and refresh() when the project or settings change.
 import { injectUxStyle } from './ux-style.js';
-import { kernelBlurb } from './labels.js';
+import { kernelBlurb } from '../../packages/core/src/labels.js';
 import { mountLongPressTip } from './longpress-tip.js';
 
 const PANE_NAMES = { layers: 'Layers', params: 'Params', check: 'Check', loop: 'Loop', analyze: 'Analyze', ext: 'Add-ons' };

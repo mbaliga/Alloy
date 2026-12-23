@@ -1,9 +1,9 @@
 // IDF 3 board and library input. IDF XY coordinates are millimetres after parsing,
 // with height on Z. Forge uses Y for height, so the solid conversion is (x, z, -y).
-import { assemblyFromMeshes, IDENTITY } from '../assembly.js';
-import { toSTEP } from '../io.js';
-import { emptyProject } from '../model.js';
-import { pcbFromTags } from '../pcb-tags.js';
+import { assemblyFromMeshes, IDENTITY } from '../../../packages/core/src/assembly.js';
+import { toSTEP } from '../../../packages/core/src/io.js';
+import { emptyProject } from '../../../packages/core/src/model.js';
+import { pcbFromTags } from '../../../packages/core/src/pcb-tags.js';
 
 const owners = ['ECAD', 'MCAD', 'UNOWNED'];
 const sides = ['TOP', 'BOTTOM', 'BOTH'];

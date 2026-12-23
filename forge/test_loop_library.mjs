@@ -3,7 +3,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import { wizardProject } from './src/model.js';
+import { wizardProject } from '../packages/core/src/model.js';
 import { runDesignLoop } from './src/design-loop.js';
 import { evaluateCompatibility } from './src/loop/index.js';
 import { BUILTIN_LOOPS, FORGE_KINDS, FORGE_PROFILE, forgeProfile, fitsForge, OUTCOME_LABEL, validateLoop, openDraft, toDefinition, addStep, connect, disconnect, setWire, exportLoops, createLibrary, defaultsOf, nameOf, withoutUnavailable } from './src/loop-library.js';

@@ -16,7 +16,7 @@ if (!process.env.KEEPP_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' })
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticCaseWithHookStep, synthLayout } = await import('./tools/synth-case.mjs');
-const { orientBox } = await import('./src/assembly.js');
+const { orientBox } = await import('../packages/core/src/assembly.js');
 const dist = path.resolve('dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const srv = http.createServer((q, s) => { const u = q.url.split('?')[0], f = path.join(dist, u === '/' ? 'index.html' : u); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);

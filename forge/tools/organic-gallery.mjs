@@ -1,8 +1,8 @@
 // Renders the organic recipes in the real app and saves one PNG each. Not part of the test chain.
 //   PLAYWRIGHT=/opt/node22/lib/node_modules/playwright/index.mjs node tools/organic-gallery.mjs <outdir> [recipe ...]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
-import { emptyProject, applyOps } from '../src/model.js';
-import { RECIPE_IDS } from '../src/organic-ai.js';
+import { emptyProject, applyOps } from '../../packages/core/src/model.js';
+import { RECIPE_IDS } from '../../packages/core/src/organic-ai.js';
 const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
 const out = path.resolve(process.argv[2] || '/tmp/claude-0/wt16/organic-shots'); fs.mkdirSync(out, { recursive: true });
 const ids = process.argv.slice(3).length ? process.argv.slice(3) : RECIPE_IDS;

@@ -8,7 +8,7 @@
 //   designed enclosure (outer given): the outer envelope minus the shell and the cap. Air in the openings through the walls counts.
 //   anything else: the box around the enclosure minus its solids; the pieces of air that do not reach the box's faces are the closed
 //   inside. When an opening joins the inside to the outside there is no closed piece, and the sampled value stays.
-import { plainMsg } from './plain.js';
+import { plainMsg } from '../../../core/src/plain.js';
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export function exactSpace(k, { enclosure, outer = null, parts = [], pairs = [] }, { budgetMs = 20000, now = () => Date.now() } = {}) {

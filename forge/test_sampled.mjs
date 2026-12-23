@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { emptyProject, applyOps } from './src/model.js';
-import { readAssembly, apply3 } from './src/assembly.js';
-import { guessOrient, guessTags } from './src/assembly-design.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { emptyProject, applyOps } from '../packages/core/src/model.js';
+import { readAssembly, apply3 } from '../packages/core/src/assembly.js';
+import { guessOrient, guessTags } from '../packages/core/src/assembly-design.js';
 import { sampleParts, sampledRows } from './src/sampled-checks.js';
 import { syntheticWithCaseStep } from './tools/synth-assembly.mjs';
 

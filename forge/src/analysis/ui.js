@@ -2,24 +2,24 @@
 // Cancel), read the summary with its validity, draw its fields in the viewport (legend and probe), edit the thresholds of its checks,
 // manage materials, export a report. Same style as the rest of the editor (docs/STYLE.md): glass, mono labels, explanations behind `i`
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
-import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from './materials.js';
-import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from './conditions.js';
+import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from '../../../packages/core/src/analysis/materials.js';
+import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from '../../../packages/core/src/analysis/conditions.js';
 import { VALIDITY_TEXT, compare } from './result.js';
-import { resolveSetup } from './setup.js';
+import { resolveSetup } from '../../../packages/core/src/analysis/setup.js';
 import { buildReport } from './report.js';
 import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
 import { buildTestPlan } from './testplan.js';
-import { docHash } from './risk-history.js';
-import { gridText, vectorFieldSamples, slicePlane } from '../ext/overlay.js';
+import { docHash } from '../../../packages/core/src/analysis/risk-history.js';
+import { gridText, vectorFieldSamples, slicePlane } from '../../../packages/core/src/ext/overlay.js';
 import { secLink, layerAt } from '../section-link.js';
-import { writeZip } from '../ext/zip.js';
+import { writeZip } from '../../../packages/core/src/ext/zip.js';
 import { mountDurability } from './durability-ui.js';
 import { verdictFor } from './verdict.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
-import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from './defaults.js';
-import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, TERMS } from '../labels.js';
+import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/core/src/analysis/defaults.js';
+import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, TERMS } from '../../../packages/core/src/labels.js';
 
 const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };

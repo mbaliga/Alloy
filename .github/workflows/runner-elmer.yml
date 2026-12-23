@@ -31,7 +31,7 @@ on:
       - 'forge/analysis/structural/**'
       - 'forge/analysis/voxel-core/**'
       - 'forge/analysis/thermal-3d/**'
-      - 'forge/analysis/shared/use-profile.js'
+      - 'packages/core/analysis/shared/use-profile.js'
       - 'forge/analysis/airflow/**'
       - 'forge/examples/ext/airflow/**'
       - 'forge/analysis/shared/vent-account.js'
@@ -47,7 +47,7 @@ on:
       - 'forge/analysis/structural/**'
       - 'forge/analysis/voxel-core/**'
       - 'forge/analysis/thermal-3d/**'
-      - 'forge/analysis/shared/use-profile.js'
+      - 'packages/core/analysis/shared/use-profile.js'
       - 'forge/analysis/airflow/**'
       - 'forge/examples/ext/airflow/**'
       - 'forge/analysis/shared/vent-account.js'
@@ -117,7 +117,7 @@ jobs:
           # the A2 enclosure (CX-9): A2's code (the package, its bundle, the voxel core and the shared use profile it is built from), the
           # enclosure case (the case file, its generator, the stored reference and the inputs hash with the runner package it uses), the tool
           # that makes the Elmer reference, and the runner itself
-          ENCLOSURE_PATHS: '^(runner/|forge/analysis/thermal-3d/|forge/analysis/voxel-core/(correlations|grid|cg|gpu)\.js$|forge/analysis/shared/use-profile\.js$|forge/examples/ext/thermal-3d/|forge/examples/ext/runner/|forge/analysis-validation/cases/thermal-3d\.json$|forge/analysis-validation/gen-thermal-3d-cases\.mjs$|forge/analysis-validation/reference/enclosure-elmer\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/tools/make-reference\.mjs$)'
+          ENCLOSURE_PATHS: '^(runner/|forge/analysis/thermal-3d/|forge/analysis/voxel-core/(correlations|grid|cg|gpu)\.js$|packages/core/analysis/shared/use-profile\.js$|forge/examples/ext/thermal-3d/|forge/examples/ext/runner/|forge/analysis-validation/cases/thermal-3d\.json$|forge/analysis-validation/gen-thermal-3d-cases\.mjs$|forge/analysis-validation/reference/enclosure-elmer\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/tools/make-reference\.mjs$)'
           # the A5 airflow enclosure (CX-10): Airflow's code (the package, its bundle, the voxel core and the shared vent code bundled into it),
           # the airflow case file and its stored OpenFOAM reference, the inputs hash and the tool that makes the reference, and the runner
           AIRFLOW_PATHS: '^(runner/|forge/analysis/airflow/|forge/analysis/voxel-core/(grid|lbm|gpu-lbm)\.js$|forge/analysis/shared/vent-account\.js$|forge/examples/ext/airflow/|forge/examples/ext/runner/|forge/analysis-validation/cases/airflow\.json$|forge/analysis-validation/reference/airflow-enclosure-openfoam\.json$|forge/analysis-validation/reference-inputs\.mjs$|forge/analysis-validation/harness\.mjs$|forge/tools/make-reference\.mjs$|\.github/workflows/runner-elmer\.yml$)'

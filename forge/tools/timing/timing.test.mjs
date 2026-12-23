@@ -14,7 +14,7 @@ import {
   runTimings, markdownRow, rowCells, resultJson, deviceInfo, browserOf, analysisFacts, buildProblem, starterDesign, secText, median,
 } from './timing.mjs';
 import { etaSeconds } from '../../src/analysis/eta.js';
-import { createLocalClient } from '../../src/occt/client.js';
+import { createLocalClient } from '../../../packages/kernel/src/occt/client.js';
 import { STARTER } from '../../src/starter.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

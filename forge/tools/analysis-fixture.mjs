@@ -2,15 +2,15 @@
 // real OCCT kernel, and the analysis input the packages receive. Geometry is made in code; nothing here is a client or owner model.
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from '../src/occt/ops.js';
-import { createSession } from '../src/occt/session.js';
+import { makeOps } from '../../packages/kernel/src/occt/ops.js';
+import { createSession } from '../../packages/kernel/src/occt/session.js';
 import { starterProject } from '../src/starter.js';
-import { applyOps } from '../src/model.js';
-import { prepareInput } from '../src/analysis/setup.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { prepareInput } from '../../packages/core/src/analysis/setup.js';
 import occtimportjs from 'occt-import-js';
-import { readAssembly } from '../src/assembly.js';
+import { readAssembly } from '../../packages/core/src/assembly.js';
 import { syntheticAssemblyStep } from './synth-assembly.mjs';
-import { emptyProject } from '../src/model.js';
+import { emptyProject } from '../../packages/core/src/model.js';
 
 let kernel = null;
 /** One OCCT session per process (loading the wasm takes seconds). */

@@ -2,8 +2,8 @@
 // Forge keeps no bed size, material density or theme colour of its own: everything below is read from the JSON at build time
 // (esbuild inlines the import) or at import time under Node. test_tokens.mjs fails if a literal copy reappears in forge/src or
 // index.src.html. Pure black and white (and their alpha shades) are neutrals, not tokens.
-import machines from '../../packages/tokens/machines.json' with { type: 'json' };
-import theme from '../../packages/tokens/theme.json' with { type: 'json' };
+import machines from '../../tokens/machines.json' with { type: 'json' };
+import theme from '../../tokens/theme.json' with { type: 'json' };
 
 export const MACHINES = machines;
 export const THEME = theme;

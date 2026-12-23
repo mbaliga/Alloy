@@ -13,7 +13,7 @@
 // A package builds its flags with the same rules in its own file (a Worker loads one file); test_durability.mjs checks that the two agree.
 // Gating (used by the scorecard rows below): a high flag fails the verdict unless its confidence is low (then it is advisory); an
 // experimental result never gates.
-import { LOW_QUALITIES } from './materials.js';
+import { LOW_QUALITIES } from '../../../packages/core/src/analysis/materials.js';
 
 export const MECHANISMS = ['preload_loss', 'self_loosening', 'creep', 'fatigue', 'resonance', 'shock', 'thermal_cycling', 'moisture', 'data_gap'];
 export const SEVERITIES = ['high', 'medium', 'low', 'info'];

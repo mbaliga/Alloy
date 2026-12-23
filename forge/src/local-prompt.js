@@ -2,18 +2,18 @@
 // and turned into the same typed ops the copilot would produce (design_enclosure, set_ambient) plus an analysis to run. It understands a
 // small, honest vocabulary and says what it understood; anything else it says it could not read. It never invents geometry.
 import { readCompact, COMPACT_ANY } from './compact-words.js';
-import { compactState, floorText } from './compact.js';
-import { pcbFromTags } from './pcb-tags.js';
-import { portCutouts, designEnclosure } from './assembly-design.js';
+import { compactState, floorText } from '../../packages/core/src/compact.js';
+import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
+import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
 import { planParts, findPartIn } from './part-words.js';
 import { planRoles } from './role-words.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
-import { organicPlan } from './organic-ai.js'; // ORGANIC
-import { ORGANIC_TYPES } from './organic-types.js'; // ORGANIC
+import { organicPlan } from '../../packages/core/src/organic-ai.js'; // ORGANIC
+import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js'; // ORGANIC
 import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 import { readUse } from './use-words.js'; // how the device is used over time (heat analyses)
 import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
-import { planTemplates, hasTemplates } from './ext/templates.js'; // E8: mounts and style packs from installed extensions
+import { planTemplates, hasTemplates } from '../../packages/core/src/ext/templates.js'; // E8: mounts and style packs from installed extensions
 const has = (t, re) => re.test(t);
 const num = (t, re) => { const m = t.match(re); return m ? parseFloat(m[1]) : null; };
 

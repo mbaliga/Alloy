@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { createLocalClient } from './src/occt/client.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../packages/kernel/src/occt/client.js';
 import { createToolRegistry, TOOL_SPECS, checkArgs } from './src/tools/registry.js';
 import { renderSvg, svgDataUrl } from './src/tools/render-svg.js';
-import { emptyProject, applyOps } from './src/model.js';
-import { assist } from './src/ai.js';
+import { emptyProject, applyOps } from '../packages/core/src/model.js';
+import { assist } from '../packages/core/src/ai.js';
 import { BOARDS, boardProject } from './tools/synth-boards.mjs';
 
 let client;

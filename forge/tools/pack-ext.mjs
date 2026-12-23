@@ -2,7 +2,7 @@
 // <dir> holds alloy-extension.json (without "integrity"; it is computed here) and the files it references.
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPackage } from '../src/ext/loader.js';
+import { buildPackage } from '../../packages/core/src/ext/loader.js';
 
 export async function packDir(dir) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'alloy-extension.json'), 'utf8'));

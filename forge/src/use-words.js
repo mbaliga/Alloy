@@ -1,7 +1,7 @@
 // Plain words for how the device is used over time ("runs 10 minutes on and 20 off", "on for 30 seconds every 5 minutes", "once in a while: 20 s every hour",
 // "a single 15 minute run", "continuous") read into the use profile of the heat analyses (analysis/shared/use-profile.js). Pure rules, no model: the same
 // vocabulary the no-key prompt (local-prompt.js) understands. Anything it cannot read as numbers is a labelled preset marked `assumed`.
-import { USE_PRESETS, validateUse, useWords } from '../analysis/shared/use-profile.js';
+import { USE_PRESETS, validateUse, useWords } from '../../packages/core/analysis/shared/use-profile.js';
 
 const UNIT = '(?:s|secs?|seconds?|min|mins|minutes?|h|hrs?|hours?|d|days?)';
 const NUM = '(\\d+(?:\\.\\d+)?)';
