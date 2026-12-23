@@ -23,7 +23,8 @@ export const PRESETS = {
   mixed: { label: 'Mixed, Indian city', mix: { car: 0.36, two: 0.46, auto: 0.12, bus: 0.03, truck: 0.03 }, moods: { calm: 0.15, usual: 0.5, pushy: 0.35 }, free: 0.7, informed: 0.35 },
 };
 export const DT = 0.5;
-const LOOK = 3.6; // m/s: a driver who has to give way slows to about 13 km/h to look, stop sign or not
+/** Giving way. look = m/s a driver slows to before the line; the rest = how many times their usual spare time they want to join the near lane, to cross, to join the far lane, to turn off across oncoming traffic, and the same at a signal; after `ease` seconds of waiting they settle for less, down to `floor`. Set against the HCM gap figures by validation/harness.mjs. */
+export const GIVE = { look: 3.6, near: 1.05, cross: 3.3, far: 2.8, turn: 1.8, light: 2.7, ease: 120, floor: 0.5 };
 
 /** Intelligent Driver Model (Treiber, Hennecke, Helbing 2000): the pull of the road and the push of what is ahead. */
 export const idmFree = (v, v0, a) => { const r = v / v0; return r <= 1 ? a * (1 - r * r * r * r) : Math.max(-2, a * (1 - r * r * r * r)); };
@@ -145,7 +146,7 @@ export class Sim {
     let due = 0; for (const q of o.from.conns) if (q.to === o) { for (const u of q.veh) if (Math.abs(u.yb - yb) < (u.w + v.w) / 2 + 0.2) due += u.len + u.s0; if (q !== c) for (const u of q.pend) if (u !== v) due += u.len + u.s0; }
     if (vb < 2.5 && back - due < Math.min(v.len + 1.5, o.len * 0.8) && v.wait < 60) { v.why = 'full'; return false; }
     // the paths that cross this one
-    const tl = c.v, patience = Math.max(0.5, 1 - v.wait / 120);
+    const tl = c.v, patience = Math.max(GIVE.floor, 1 - v.wait / GIVE.ease);
     for (const f of c.conf) {
       const d = f.c, din = dist + f.me - 1.5, tin = reach(din, v.v, tl, v.a), tout = reach(din + v.len + 3, v.v, tl, v.a);
       const clash = (u, p) => { // u is in the junction, or sure to go: p metres along its path
@@ -157,7 +158,7 @@ export class Sim {
       for (const u of d.pend) if (u !== v && clash(u, u.s - d.from.len)) { v.why = 'box'; return false; }
       if (v.sneak || d.rank < c.rank || !d.from.veh.length) continue;
       if (j.control === 'signal' && d.from.light !== 'g') continue;
-      const need = v.gap * patience * (f.merge ? 1 : 2.3); let seen = 0, walls = null;
+      const need = v.gap * patience * (j.control === 'signal' ? GIVE.light : Math.floor(d.from.rank) <= Math.floor(l.rank) ? GIVE.turn : !f.merge ? GIVE.cross : c.kind === 'far' ? GIVE.far : GIVE.near); let seen = 0, walls = null;
       for (const u of d.from.veh) {
         const du = d.from.len - u.s, sp = Math.max(u.v, 0.1), eta = (du + f.it - 1.5) / Math.max(sp, u.v < 2 ? 3 : 0); if (eta > 14 || ++seen > 6) break;
         if (walls && walls.some((q) => Math.abs(q.y - u.y) < (q.w + u.w) / 2 + 0.2)) continue; // stuck behind someone who is waiting
@@ -178,7 +179,7 @@ export class Sim {
     const link = p.conns !== undefined, V = p.veh, lim = Math.min((link ? p.speed : p.v) * v.vf, v.vmax);
     let v0 = lim, gapMin = 0; const dist = p.len - v.s; v.vfree = lim;
     const nc = v.nc;
-    if (link && nc) { const vt = nc.yields ? Math.min(nc.v, LOOK) : nc.v; if (vt < v0) v0 = Math.min(v0, Math.sqrt(vt * vt + 2 * 1.4 * Math.max(0, dist))); }
+    if (link && nc) { const vt = nc.yields ? Math.min(nc.v, GIVE.look) : nc.v; if (vt < v0) v0 = Math.min(v0, Math.sqrt(vt * vt + 2 * 1.4 * Math.max(0, dist))); }
     let acc = idmFree(v.v, v0, v.a), front = true; const T = v.T, s0 = v.s0;
     const block = (gap, vl) => { const x = idmFree(v.v, v0, v.a) + idmBlock(v.v, gap, vl, v.a, v.b, T, s0); if (x < acc) acc = x; };
     const lo = Math.min(v.y, v.yt) - v.w / 2 - 0.15, hi = Math.max(v.y, v.yt) + v.w / 2 + 0.15;

@@ -50,6 +50,12 @@ export function minorCapacity(vc, move = 'cross', { seed = 1, hours = 0.75 } = {
   const s = new Sim(net, od(net, [['W', vc / 2, { E: 1 }], ['E', vc / 2, { W: 1 }], ['S', 1500, move === 'cross' ? { N: 1 } : move === 'near' ? { E: 1 } : { W: 1 }]]), CARS, { seed, warm: 300 }); s.run(300 + hours * 3600);
   return inFrom(net, 'S').st.out / hours;
 }
+/** Most that can turn off a main road across `vo` oncoming vehicles an hour, from a lane of their own. */
+export function turnCapacity(vo, { seed = 1, hours = 0.75 } = {}) {
+  const net = crossroads({ arm: 500, main: { cls: 'primary', f: 2, b: 2 }, side: { cls: 'residential', speed: 50 }, ctl: { type: 'priority' } });
+  const s = new Sim(net, od(net, [['E', vo, { W: 1 }], ['W', 1800, { S: 0, N: 1 }]]), CARS, { seed, warm: 300 }); s.run(300 + hours * 3600);
+  return inFrom(net, 'W').st.out / hours;
+}
 /** HCM potential capacity of a stop-controlled movement from gap acceptance (critical gap tc, follow-up tf). */
 export const gapCapacity = (vc, tc, tf) => (vc * Math.exp((-vc * tc) / 3600)) / (1 - Math.exp((-vc * tf) / 3600));
 /** Flow and speed on one lane of open road for a given demand. */
