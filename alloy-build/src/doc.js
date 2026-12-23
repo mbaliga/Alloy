@@ -462,4 +462,4 @@ export function copiesOf(d, rep, sc = scopeOf(d)) {
   return out;
 }
 export const USES = ['habitable', 'kitchen', 'wet', 'other'];
-export const guessUse = (n) => (/kitchen|pantry/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge/i.test(n) ? 'habitable' : 'other');
+export const guessUse = (n) => (/stair|upstairs|landing|entrance|pantry|store|closet/i.test(n) ? 'other' : /kitchen/i.test(n) ? 'kitchen' : /bath|toilet|wc|wash|powder|utility|shower/i.test(n) ? 'wet' : /bed|living|dining|study|family|office|guest|hall\b|lounge/i.test(n) ? 'habitable' : 'other');

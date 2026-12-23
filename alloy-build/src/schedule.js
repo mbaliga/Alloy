@@ -7,7 +7,7 @@ export function rooms(model) {
   const T = model.doc.targets, out = [];
   for (const l of model.levels) for (const r of l.rooms) {
     const glass = r.openings.filter((o) => o.out && (o.type === 'window' || o.kind === 'sliding')).reduce((s, o) => s + o.w * o.h / 1e6, r.glass), min = r.use === 'habitable' ? T.habitable : r.use === 'kitchen' ? T.kitchen : 0, lit = r.use === 'habitable' || r.use === 'kitchen';
-    const flags = []; if (min && r.area < min - 0.005) flags.push(`Under the ${min} m² target`); if (lit && glass / r.area < T.glazing - 0.0005) flags.push(glass ? `Windows are ${(100 * glass / r.area).toFixed(0)}% of the floor. Target ${Math.round(T.glazing * 100)}%` : 'No window to the outside'); if (!r.openings.some((o) => o.type === 'door')) flags.push('No door');
+    const flags = []; if (min && r.area < min - 0.005) flags.push(`Under the ${model.doc.units === 'ft' ? `${Math.round(min * 10.7639)} sq ft` : `${min} m²`} target`); if (lit && glass / r.area < T.glazing - 0.0005) flags.push(glass ? `Windows are ${Math.floor(1000 * glass / r.area) / 10}% of the floor. Target ${Math.round(T.glazing * 100)}%` : 'No window to the outside'); if (!r.openings.some((o) => o.type === 'door')) flags.push('No door');
     out.push({ id: r.id, level: l.id, levelName: l.name, name: r.name, use: r.use, area: r.area, perimeter: r.perimeter, glazing: glass / r.area, glass, flags, room: r });
   }
   return out;
