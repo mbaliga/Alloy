@@ -40,6 +40,14 @@ export function onSegment(p, a, b) {
   return { p: q, t, d: dist(p, q) };
 }
 /** Drop repeated points and points in the middle of a straight run. */
+/** Steps smaller than tol taken out of an outline, outwards: where a thinner wall carries on from a thicker one, a roof should not see a corner. */
+export function unjog(pts, tol = 90) {
+  let p = pts; for (let guard = 0; guard < 40; guard++) {
+    const n = p.length; if (n < 6) return p; let hit = false;
+    for (let i = 0; i < n && !hit; i++) { const at = (k) => p[(k + n) % n], a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2), u = unit(sub(b, a)), v = unit(sub(d, c)); if (dist(b, c) > tol || dot(u, v) < 0.9999) continue; const inwards = dot(sub(c, b), left(u)) > 0, q = inwards ? meet(a, u, d, sub(at(i + 3), d)) : meet(d, v, a, sub(at(i - 2), a)); if (!q) continue; p = p.map((x) => (x === d && inwards ? q : x === a && !inwards ? q : x)).filter((x) => x !== b && x !== c); hit = true; }
+    if (!hit) return p;
+  } return p;
+}
 export function tidy(poly, eps = 0.5) {
   let p = poly.filter((q, i) => dist(q, poly[(i + 1) % poly.length]) > eps);
   p = p.filter((q, i) => { const a = p[(i + p.length - 1) % p.length], b = p[(i + 1) % p.length]; return Math.abs(cross(unit(sub(q, a)), unit(sub(b, q)))) > 1e-4; });

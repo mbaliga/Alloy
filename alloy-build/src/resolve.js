@@ -2,7 +2,7 @@
 // rooms found. No solids here. `wasm` is the Manifold module; only its 2D CrossSection is used, to merge wall footprints.
 import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copiesOf } from './doc.js';
 import { pathOf } from './path.js';
-import { sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
+import { unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const ENCLOSES = 1800; // a wall lower than this (a parapet, a counter) does not make a room
 
@@ -100,7 +100,7 @@ export function resolve(doc, wasm) {
     const l = o.lv = L.get(e.level);
     if (e.type === 'slab') { o.auto = !o.pts; o.pts = o.pts || outlineFor(l); o.z1 = l.elev - o.drop; o.z0 = o.z1 - o.t; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } }
     if (e.type === 'roof') {
-      o.auto = !o.pts; o.pts = o.pts || l.outline; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
+      o.auto = !o.pts; o.pts = o.pts || (l.outline && unjog(l.outline)); if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
       const ws = l.walls.filter((w) => w.h >= ENCLOSES), up = levels[l.index + 1]; o.z0 = ws.length ? Math.max(...ws.map((w) => w.z1)) : l.elev + l.height; if (up && up.walls.length) notes.push(`${o.id} is on ${l.name}, but ${up.name} stands above it`);
       l.roof = l.roof || o;
     }

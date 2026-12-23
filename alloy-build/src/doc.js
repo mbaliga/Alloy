@@ -185,6 +185,11 @@ function uncovered(d, lv, p, q) {
   iv.sort((x, y) => x[0] - y[0]); const out = []; let t = 0; for (const [s, e] of [...iv, [L, L]]) { if (s - t > 50) out.push([along(p, u, t), along(p, u, Math.min(s, L))]); t = Math.max(t, e); if (t >= L) break; }
   return out;
 }
+/** A stretch cut where it runs across walls that are there, so it meets them from both sides instead of going through. */
+function parted(d, lv, p, q) {
+  const u = unit(sub(q, p)), L = dist(p, q), at = []; for (const w of d.elements) if (w.type === 'wall' && w.level === lv && !w.bow) { const v = sub(w.b, w.a); if (Math.abs(cross(u, unit(v))) < 0.09) continue; const x = meet(p, u, w.a, v), T = wallT(d, w); if (!x) continue; const s = dot(sub(x, p), u), k = onSegment(x, w.a, w.b); if (k.d < 1 && s > T && s < L - T && dist(x, w.a) > T && dist(x, w.b) > T) at.push(s); }
+  const cuts = [0, ...at.sort((a, b) => a - b).filter((s, i, l) => !i || s - l[i - 1] > 20), L]; return cuts.slice(1).map((s, i) => [along(p, u, cuts[i]), along(p, u, s)]);
+}
 /** The wall itself and the walls that continue it in the same line: they move together. */
 function wallRun(d, w) {
   const run = new Set([w]), q = [w];
@@ -327,7 +332,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
         const pts = Array.isArray(op.pts) ? op.pts.map((p) => P(p, 'pts')) : fail('add_walls needs pts'); if (pts.length < 2) fail('add_walls needs two or more points');
         const list = op.closed ? [...pts, pts[0]] : pts, made = [];
         const { op: _, pts: _p, closed: _c, id: _i, ...rest } = op, lv = op.level == null ? sortedLevels(d)[0] : level(op.level);
-        for (let i = 0; i + 1 < list.length; i++) for (const [a, b] of uncovered(d, lv.id, list[i], list[i + 1])) made.push(put({ ...rest, level: lv.id, type: 'wall', a, b }).id);
+        for (let i = 0; i + 1 < list.length; i++) for (const [a, b] of uncovered(d, lv.id, list[i], list[i + 1]).flatMap((x) => parted(d, lv.id, ...x))) made.push(put({ ...rest, level: lv.id, type: 'wall', a, b }).id);
         say(made.length ? `Added walls ${made.join(', ')}` : 'There are walls there already'); break;
       }
       case 'set': {

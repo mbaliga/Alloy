@@ -16,10 +16,11 @@ export const TOOLS = [
  * app: { view, model(), level() (resolved), commit(ops, more) -> ids | null, preview(ops | null), say(msg, bad), select(ids), selection(), hud(state | null), units(), blip(), locked state }
  */
 export function createTools(app) {
-  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', stair: 'straight', hand: 'left', t: 0, rail: 'bars', dormer: 'gable', n: 3, multi: false }; // choices that stay with a tool
+  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', stair: 'straight', hand: 'left', t: 0, rail: 'bars', dormer: 'gable', n: 3, door: 'swing', size: { door: {}, window: {} }, multi: false }; // choices that stay with a tool
   const z = () => app.level().elev, L = (mm) => fmtLen(mm, app.units()), at3 = (p, h = z()) => [p[0], p[1], h + 5];
+  const G = () => (app.units() === 'ft' ? 25.4 : 50); // sizes step by 50 mm, or by an inch
   const kept = () => app.kept().level(app.level().id) || app.level(), begun = () => [st.first, ...(st.pts || []).slice(0, -1)].filter(Boolean); // snapping looks at the building as it is kept, not at the preview under the pointer
-  const ctx = (p, more = {}) => ({ walls: kept().walls, points: [...begun(), ...belowEnds()], trace: app.trace(), tol: Math.min(400, 11 * V.mmPerPx([...p, z()])), ...more });
+  const ctx = (p, more = {}) => ({ walls: kept().walls, points: begun(), ghosts: belowEnds(), trace: app.trace(), grid: G(), tol: Math.min(400, 11 * V.mmPerPx([...p, z()])), ...more });
   const belowEnds = () => { const m = app.kept(), l = kept(), b = m.levels[l.index - 1]; return b ? b.walls.flatMap((w) => [w.a, w.b]) : []; };
   const pt = (e, more) => { const q = V.onPlane(e.clientX, e.clientY, st.z ?? z()); return q && snap(q, ctx(q, { free: e.altKey, ...more })); };
   const marks = (s) => { const r = 5 * V.mmPerPx([...s.p, z()]), h = st.z ?? z(), sq = [[-r, -r], [r, -r], [r, r], [-r, r]].map((d) => at3(add(s.p, d), h)); return [{ k: 'line', pts: sq, closed: true }, ...(s.guides || []).map(([a, b]) => ({ k: 'line', pts: [at3(a, h), at3(b, h)], dash: true }))]; };
@@ -43,31 +44,40 @@ export function createTools(app) {
     const k = w.path.near(p), g = w.of && app.model().byId.get(w.of); return { w: g || w, s: k.s, side: k.side >= 0 ? 'left' : 'right' }; // on a repeated wall, its original gets the opening
   }
   function openingOp(e, type) {
-    const k = onWall(e); if (!k) return null; const W = st.w ?? TYPES[type].fields.w.def, { w } = k; let at = Math.round(k.s / 50) * 50; const tol = 10 * V.mmPerPx([...w.a, z()]); if (Math.abs(k.s - w.len / 2) < tol) at = Math.round(w.len / 2 * 10) / 10; at = Math.max(W / 2, Math.min(w.len - W / 2, at));
-    const op = { op: 'add', type, wall: w.id, at }; if (st.w) op.w = st.w; if (type === 'door') { op.side = w.outer.length === 1 ? (w.outer[0] > 0 ? 'right' : 'left') : k.side; op.hinge = at > w.len / 2 ? 'end' : 'start'; } return { op, w, at, W };
+    const k = onWall(e); if (!k) return null; const Z = M.size[type], W = Z.w ?? TYPES[type].fields.w.def, { w } = k; let at = Math.round(k.s / G()) * G(); const tol = 10 * V.mmPerPx([...w.a, z()]); if (Math.abs(k.s - w.len / 2) < tol) at = Math.round(w.len / 2 * 10) / 10; at = Math.max(W / 2, Math.min(w.len - W / 2, at));
+    const op = { op: 'add', type, wall: w.id, at, ...Z }; if (type === 'door') { op.kind = M.door; op.side = w.outer.length === 1 ? (w.outer[0] > 0 ? 'right' : 'left') : k.side; op.hinge = at > w.len / 2 ? 'end' : 'start'; } return { op, w, at, W };
   }
 
   // ── push and pull
   function target(e) { // the face under the pointer and the op it stands for
+    if (V.plan) { const t = sideInPlan(e); if (t) return t; }
     const h = V.pick(e.clientX, e.clientY, (b) => b.role !== 'glass'); if (!h) return null; let o = app.model().byId.get(h.id), n = h.normal, face = faceOf(o, n, h.point), s = 1; const src = (x) => (x.of && app.model().byId.get(x.of)) || x; if (o.type === 'stair' && h.role === 'railing') face = null;
     if (o.type === 'wall' && (face === 'start' || face === 'end' || face === 'top' || face === 'bottom')) { const w = o.openings.find((x) => Math.abs(dot(sub(h.point, x.c), x.u)) <= x.w / 2 + 3 && h.point[2] >= x.z0 - 3 && h.point[2] <= x.z1 + 3); if (w) { const d = dot(sub(h.point, w.c), w.u); o = w; s = -1; face = face === 'top' ? 'bottom' : face === 'bottom' ? 'top' : d < 0 ? 'start' : 'end'; } }
     if ((o.type === 'door' || o.type === 'window') && !face) { o = o.host; face = faceOf(o, n, h.point); }
     if (o.type === 'roof' && face === 'eave') { const l = Math.hypot(n[0], n[1]); if (l < 0.5) return { h, o, face: null }; n = [n[0] / l, n[1] / l, 0]; }
     if ((o.type === 'slab' || o.type === 'roof') && o.auto && face?.startsWith('edge')) { // the floor follows the walls: push the wall that made this edge
       const w = o.lv.walls.find((x) => x.outer.length && Math.abs(dot(sub(h.point, x.a), x.n)) < x.t / 2 + 20 && !x.path.arc && Math.abs(dot(x.n, n)) > 0.7 && onSegment(h.point, x.a, x.b).d < x.t); if (w) { face = dot(w.n, n) > 0 ? 'left' : 'right'; o = w; } }
-    return { h, o: src(o), clone: !!o.of, face, n: mul3(n, s), p: h.point };
+    return { h, o: src(o), clone: !!o.of, face, n: mul3(n, s), p: h.point, clear: o.type === 'wall' && !o.path.arc && /left|right/.test(face) ? clearance(o, h.point, n) : null };
   }
+  /** Looking straight down, a wall's side is an edge: the one the pointer is nearer to. */
+  function sideInPlan(e) {
+    const q = V.onPlane(e.clientX, e.clientY, z()); if (!q) return null; const tol = 8 * V.mmPerPx([...q, z()]), k = kept().walls.map((w) => ({ w, k: w.path.near(q) })).filter((x) => x.k.d < x.w.t / 2 + tol && x.k.s > 0 && x.k.s < x.w.len).sort((a, b) => a.k.d - a.w.t / 2 - b.k.d + b.w.t / 2)[0]; if (!k) return null;
+    const { w } = k, l = dot(sub(q, k.k.p), k.k.n) >= 0, n2 = mul(k.k.n, l ? 1 : -1), p = along(k.k.p, n2, w.t / 2), o = (w.of && app.model().byId.get(w.of)) || w; return { h: { id: w.id, key: app.bodyKey(w.id, [...p, z() + 600], n2), el: w, point: [...p, z() + 600], normal: [...n2, 0] }, o, clone: !!w.of, face: l ? 'left' : 'right', n: [...n2, 0], p: [...p, z() + 600], clear: w.path.arc ? null : clearance(w, p, n2) };
+  }
+  /** From a point on a wall's side straight across to the next wall: the clear size of the room there. Null outdoors. */
+  function clearance(o, p, n) { let best = null; for (const w of o.lv.walls) { if (w === o || w.path.arc || w.h < 1800) continue; const d = dot(n, w.n); if (Math.abs(d) < 0.999) continue; const q = along(p, n, dot(sub(w.a, p), w.n) / d), k = dot(sub(q, p), n) - w.t / 2, s = dot(sub(q, w.a), w.u); if (k > 50 && s > -1 && s < w.len + 1 && (best == null || k < best)) best = k; } return best; }
   const mul3 = (n, k) => n.map((v) => v * k);
-  const measureOf = (o, face, by) => { const q = { wall: { top: o.h, start: o.len, end: o.len }, door: { top: o.h, start: o.w, end: o.w }, window: { top: o.h, bottom: o.h, start: o.w, end: o.w }, column: { top: o.h, x: o.w, y: o.d }, volume: { top: o.h, bottom: o.h }, slab: { top: o.t, bottom: o.t }, roof: { top: o.t, eave: o.overhang }, stair: { left: o.w, right: o.w }, railing: { top: o.h } }[o.type]?.[face]; return q == null ? null : q + by * (o.type === 'column' && face !== 'top' || o.type === 'stair' ? 2 : 1); };
+  const measureOf = ({ o, face, clear }, by) => { if (o.type === 'wall' && /left|right/.test(face)) return clear == null ? null : clear - by; const q = { wall: { top: o.h, start: o.len, end: o.len }, door: { top: o.h, start: o.w, end: o.w }, window: { top: o.h, bottom: o.h, start: o.w, end: o.w }, column: { top: o.h, x: o.w, y: o.d }, volume: { top: o.h, bottom: o.h }, slab: { top: o.t, bottom: o.t }, roof: { top: o.t, eave: o.overhang }, stair: { left: o.w, right: o.w }, railing: { top: o.h } }[o.type]?.[face]; return q == null ? null : q + by * (o.type === 'column' && face !== 'top' || o.type === 'stair' ? 2 : 1); };
   function pushMove(e) {
-    const { t } = st, d = V.alongLine(e.clientX, e.clientY, t.p, t.n); if (d == null) return; const g = e.altKey ? 1 : 50, whole = measureOf(t.o, t.face, 0); let by = whole != null ? Math.round((whole + d) / g) * g - whole : Math.round(d / g) * g;
+    const { t } = st, d = V.alongLine(e.clientX, e.clientY, t.p, t.n); if (d == null) return; const g = e.altKey ? 1 : G(), whole = measureOf(t, 0), k = factor(t); let by = whole != null ? Math.round(((whole + d * k) / g)) * g / k - whole / k : Math.round(d / g) * g;
     if (t.o.type === 'wall' && !t.clone && !t.o.path.arc && /left|right/.test(t.face)) { const tol = 10 * V.mmPerPx(t.p); for (const w of [...kept().walls, ...belowWalls()]) if (w.id !== t.o.id && Math.abs(dot(w.u, t.o.n)) < 0.01) { const f = dot(sub(w.a, t.o.a), t.n); if (Math.abs(f - d) < tol) by = Math.round(f * 100) / 100; } } // line up with a parallel wall
     if (by === st.by) return; st.by = by; if (by) app.blip(520 + Math.max(-300, Math.min(500, by / 12)), 0.012);
     st.ok = by === 0 ? (app.preview(null), false) : app.preview([{ op: 'push', id: t.o.id, face: t.face, by, stack: app.stack() }]); showPush();
   }
   const belowWalls = () => { const b = app.kept().levels[kept().index - 1]; return b ? b.walls : []; };
-  function showPush() { const { t, by } = st, m = measureOf(t.o, t.face, by || 0); hud(m == null ? 'By' : 'Size', m == null ? L(by || 0) : `${L(m)}  (${by >= 0 ? '+' : ''}${L(by || 0)})`); }
-  function pushEnd() { const { t, by } = st; app.preview(null); V.showFace(null); if (by) { const op = { op: 'push', id: t.o.id, face: t.face, by, stack: app.stack() }; if (app.commit([op])) { lastPush = { op, o: t.o }; app.select([t.o.id]); hud('Size', 'Type to correct it'); } } st = {}; typed = ''; if (!by) app.hud(null); V.controls.enabled = true; }
+  const factor = ({ o, face, clear }) => (o.type === 'column' && face !== 'top' || o.type === 'stair' ? 2 : clear != null ? -1 : 1);
+  function showPush() { const { t, by } = st, m = measureOf(t, by || 0); hud(m == null ? 'By' : t.clear != null ? 'Room' : 'Size', m == null ? L(by || 0) : `${L(m)}  (${by >= 0 ? '+' : ''}${L(by || 0)})`); }
+  function pushEnd() { const { t, by } = st; app.preview(null); V.showFace(null); if (by) { const op = { op: 'push', id: t.o.id, face: t.face, by, stack: app.stack() }; if (app.commit([op])) { lastPush = { op, t }; app.select([t.o.id]); hud('Size', 'Type to correct it'); } } st = {}; typed = ''; if (!by) app.hud(null); V.controls.enabled = true; }
 
   // ── pointer
   function move(e) {
@@ -78,16 +88,16 @@ export function createTools(app) {
     switch (tool) {
       case 'push': { const t = target(e); if (t?.o && t.face && !t.o.locked) { V.showFace(t.h); hud(t.o.name || `${TYPES[t.o.type].label} ${t.o.id}`, faceWord(t.face)); } else { V.showFace(null); if (!lastPush) app.hud(null); } st.t = t?.face ? t : null; break; }
       case 'wall': {
-        if (st.to) { const q = V.onPlane(e.clientX, e.clientY, z()); if (!q) return; const b = Math.round(bowThrough(st.from, st.to, q) / 50) * 50; st.bow = b; V.overlay([{ k: 'line', pts: pathOf(st.from, st.to, b).pts().map((p) => at3(p)) }]); app.preview([curveOp()]); hud('Bows out', L(Math.abs(b)), null); break; }
+        if (st.to) { const q = V.onPlane(e.clientX, e.clientY, z()); if (!q) return; const b = Math.round(bowThrough(st.from, st.to, q) / G()) * G(); st.bow = b; V.overlay([{ k: 'line', pts: pathOf(st.from, st.to, b).pts().map((p) => at3(p)) }]); app.preview([curveOp()]); hud('Bows out', L(Math.abs(b)), null); break; }
         const s = pt(e, { from: st.from }); if (!s) return; st.s = s; V.overlay([...marks(s), ...(st.from ? [{ k: 'line', pts: [at3(st.from), at3(s.p)] }] : [])]); if (st.from) { const ok = dist(st.from, s.p) > 50; app.preview(ok ? wallOps(s.p) : null); hud('Length', L(dist(st.from, s.p)), s); } else hud('Start', KIND[s.kind], null); break; }
       case 'railing': {
         if (!st.pts) { const h = V.pick(e.clientX, e.clientY, (b) => b.el.type === 'stair'); st.stair = h ? h.el.of || h.el.id : null; if (st.stair) { V.overlay([]); hud('Railing', 'On this stair'); break; } }
         const s = pt(e, { from: st.pts?.at(-1) }); if (!s) return; st.s = s; V.overlay([...marks(s), ...(st.pts ? [{ k: 'line', pts: [...st.pts, s.p].map((p) => at3(p)) }] : [])]); if (st.pts && dist(st.pts.at(-1), s.p) > 50) { app.preview([railOp([...st.pts, s.p])]); hud('Length', L(dist(st.pts.at(-1), s.p)), s); } else hud('Start', KIND[s.kind], null); break; }
       case 'dormer': { const h = V.pick(e.clientX, e.clientY); if (h && st.op && !app.kept().byId.has(h.id)) break; const r = h && h.role === 'roof' && h.normal[2] > 0.1 && h.normal[2] < 0.995 ? h : null; if (!r) { app.preview(null); st.op = null; hud('Dormer', 'Point at a sloping roof'); return; } const at = r.point.slice(0, 2).map((v) => Math.round(v / 50) * 50), k = at.join(); if (k !== st.k) { st.k = k; st.op = { op: 'add', type: 'dormer', roof: r.id, at, kind: M.dormer }; st.fits = false; for (const h of [1500, 1200, 900, 700]) { st.op.h = h; if ((st.fits = app.preview([st.op], true))) break; } } hud('Dormer', st.fits ? 'Tap to place' : 'Does not fit here'); break; }
-      case 'copy': case 'repeat': case 'shift': case 'scale': { const s = pt(e, { from: st.a, ...(tool === 'scale' ? { free: e.altKey, grid: 1, walls: [], points: [] } : {}) }); if (!s) return; if (st.end) return; st.s = s; V.overlay([...marks(s), ...(st.a ? [{ k: 'line', pts: [at3(st.a), at3(s.p)] }] : [])]); if (!st.a) { hud('From', KIND[s.kind]); break; } const d = sub(s.p, st.a), on = Math.hypot(...d) > 20; if (tool !== 'scale') app.preview(on ? [stepOp(d)] : null); hud(tool === 'scale' ? 'Now' : 'By', on ? `${L(dist(st.a, s.p))}   ${L(d[0])}, ${L(d[1])}` : '', s); break; }
+      case 'copy': case 'repeat': case 'shift': case 'scale': { const s = pt(e, { from: st.a, ...(tool === 'scale' || (tool === 'shift' && !st.a) ? { free: e.altKey, grid: 1, walls: [], points: [], ghosts: [] } : tool === 'shift' ? { from: null, points: belowEnds() } : {}) }); if (!s) return; if (st.end) return; st.s = s; V.overlay([...marks(s), ...(st.a ? [{ k: 'line', pts: [at3(st.a), at3(s.p)] }] : [])]); if (!st.a) { hud('From', KIND[s.kind]); break; } const d = sub(s.p, st.a), on = Math.hypot(...d) > 20; if (tool !== 'scale') app.preview(on ? [stepOp(d)] : null); hud(tool === 'scale' ? 'Now' : 'By', on ? `${L(dist(st.a, s.p))}   ${L(d[0])}, ${L(d[1])}` : '', s); break; }
       case 'mirror': { const s = pt(e); if (!s) return; st.s = s; const c = app.middle(st.on), d = sub(s.p, c), x = Math.abs(d[0]) >= Math.abs(d[1]); st.op = { op: 'copy', ids: st.on, mirror: x ? 'x' : 'y', about: s.p }; const far = 1e5; V.overlay([{ k: 'line', dash: true, pts: x ? [at3([s.p[0], c[1] - far]), at3([s.p[0], c[1] + far])] : [at3([c[0] - far, s.p[1]]), at3([c[0] + far, s.p[1]])] }]); app.preview([st.op]); hud('Mirror', KIND[s.kind], null); break; }
       case 'room': case 'volume': {
-        if (st.high) { const d = V.alongLine(e.clientX, e.clientY, [...st.b, st.z ?? z()], [0, 0, 1]); if (d == null) break; st.h = Math.round(d / 50) * 50; if (Math.abs(st.h) >= 50) app.preview([volumeOp()]); hud('Height', L(st.h)); break; }
+        if (st.high) { const d = V.alongLine(e.clientX, e.clientY, [...st.b, st.z ?? z()], [0, 0, 1]); if (d == null) break; st.h = Math.round(d / G()) * G(); if (Math.abs(st.h) >= 50) app.preview([volumeOp()]); hud('Height', L(st.h)); break; }
         if (!st.a && tool === 'volume') { const h = V.pick(e.clientX, e.clientY); st.z = h && h.normal[2] > 0.95 ? h.point[2] : undefined; }
         const s = pt(e); if (!s) return; st.s = s; if (!st.a) { V.overlay(marks(s)); hud('Corner', KIND[s.kind], null); break; }
         const r = rect(st.a, s.p); V.overlay([...marks(s), { k: 'line', pts: r.map((p) => at3(p, st.z ?? z())), closed: true }, { k: 'area', pts: r.map((p) => at3(p, st.z ?? z())) }]); const w = Math.abs(s.p[0] - st.a[0]), h = Math.abs(s.p[1] - st.a[1]); hud('Size', `${L(w)} × ${L(h)}`, s); break; }
@@ -140,7 +150,7 @@ export function createTools(app) {
     switch (tool) {
       case 'wall': if (st.s) wallTo(st.s.p); break;
       case 'room': case 'volume': if (st.high) { finishVolume(); break; } if (st.s && st.a) corner(st.s.p); break;
-      case 'door': case 'window': if (st.op) { const ids = app.commit([st.op]); if (ids) { st = { w: st.w }; app.select(ids); } } break;
+      case 'door': case 'window': if (st.op) { const ids = app.commit([st.op]); if (ids) { st = {}; app.select(ids); } } break;
       case 'column': if (st.op) app.commit([st.op]); st = {}; break;
       case 'railing': if (st.stair) { const m = app.model(), t = m.byId.get(st.stair), have = m.items.some((o) => o.type === 'railing' && o.around === t.id); if (app.commit([{ op: 'set', id: t.id, set: { rail: 'both' } }, ...(t.to && !have ? [{ op: 'add', type: 'railing', around: t.id, kind: M.rail }] : [])])) { set('select'); app.select([t.id]); } break; } if (!st.s || !st.pts) break; if (dist(st.pts.at(-1), st.s.p) < 60) { if (st.pts.length > 1) finish(); break; } st.pts = [...st.pts, st.s.p]; app.blip(700); typed = ''; app.opts(); break;
       case 'dormer': if (st.op && st.fits) { const ids = app.commit([st.op]); if (ids) { set('select'); app.select(ids); } } else if (st.op) app.say('Move it down the slope, or away from the edge', true); break;
@@ -168,7 +178,7 @@ export function createTools(app) {
   // ── dragging a selected part
   function beginDrag(e) { const o = down.o, p = V.onPlane(down.x, down.y, down.h.point[2]); if (!p) return; st = { drag: o, p0: p, pz: down.h.point[2], sel: app.selection() }; drag(e); }
   function drag(e) {
-    const o = st.drag, q = V.onPlane(e.clientX, e.clientY, st.pz); if (!q) return; let d = sub(q, st.p0), ops; const g = (v) => Math.round(v / 50) * 50;
+    const o = st.drag, q = V.onPlane(e.clientX, e.clientY, st.pz); if (!q) return; let d = sub(q, st.p0), ops; const g = (v) => Math.round(v / G()) * G();
     const many = st.sel.filter((id) => { const x = app.model().byId.get(id); return x && !x.auto && !x.around && x.type !== 'repeat'; });
     if (many.length > 1) { d = [g(d[0]), g(d[1])]; ops = d[0] || d[1] ? [{ op: 'move', ids: many, by: d }] : []; hud('Moved', `${L(d[0])}, ${L(d[1])}`); }
     else if (o.type === 'wall' && o.path.arc) { const k = o.path.near(st.p0), by = g(dot(d, k.n)); ops = by ? [{ op: 'push', id: o.id, face: 'left', by, stack: app.stack() }] : []; hud('Bends by', L(by)); }
@@ -190,7 +200,7 @@ export function createTools(app) {
     if (!had) { if (tool === 'wall' || tool === 'railing') finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); return; }
     const bad = () => { app.say(`"${had}" is not a size here`, true); };
     const signed = /^\s*[+-]/.test(had);
-    if (st.pushing || lastPush) { if (!Number.isFinite(v)) return bad(); const o = st.pushing ? st.t.o : lastPush.o, face = st.pushing ? st.t.face : lastPush.op.face, m = measureOf(o, face, 0), k = o.type === 'column' && face !== 'top' || o.type === 'stair' ? 2 : 1, dir = Math.sign((st.pushing ? st.by : lastPush.op.by) || 1), by = m != null && !signed ? (v - m) / k : signed ? v : v * dir, op = { op: 'push', id: o.id, face, by, stack: app.stack() }; app.preview(null); if (lastPush && !st.pushing) app.undo(); st = {}; V.controls.enabled = true; if (by === 0 || app.commit([op])) lastPush = { op, o }; V.showFace(null); app.hud(null); return; }
+    if (st.pushing || lastPush) { if (!Number.isFinite(v)) return bad(); const t = st.pushing ? st.t : lastPush.t, { o, face } = t, m = measureOf(t, 0), k = factor(t), dir = Math.sign((st.pushing ? st.by : lastPush.op.by) || 1), by = m != null && !signed ? (v - m) / k : signed ? v : v * dir, op = { op: 'push', id: o.id, face, by, stack: app.stack() }; app.preview(null); if (lastPush && !st.pushing) app.undo(); st = {}; V.controls.enabled = true; if (by === 0 || app.commit([op])) lastPush = { op, t }; V.showFace(null); app.hud(null); return; }
     if (tool === 'scale' && st.a) { if (!(v > 0)) return bad(); return rescale(v); }
     if (tool === 'wall' && st.to) { if (!Number.isFinite(v)) return bad(); st.bow = signed ? v : v * (Math.sign(st.bow) || 1); wallTo(); return; }
     if (['copy', 'repeat', 'shift'].includes(tool) && st.a && st.s) { if (!(v > 0)) return bad(); const d = sub(st.s.p, st.a); step(along(st.a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
@@ -198,7 +208,7 @@ export function createTools(app) {
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }
     if ((tool === 'room' || tool === 'volume') && pair) { const a = st.a || [0, 0], s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner([a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]]); return; }
-    if ((tool === 'door' || tool === 'window') && v > 0) { st.w = v; st.k = null; if (hover) move(hover); return; }
+    if ((tool === 'door' || tool === 'window') && v > 0) { M.size[tool].w = v; st.k = null; app.opts(); if (hover) move(hover); return; }
     bad();
   }
   function key(e) {

@@ -3,16 +3,19 @@ import { cross, sub, add, dot, unit, left, along, dist, mid, onSegment, meet, le
 
 /**
  * Snap a plan point. ctx: { walls, points (extra corners), from (the last point, for angles), tol (mm, 10 px or so), grid (mm) }.
+ * ghosts: corners of the level below, which catch the pointer less and never pull a wall out of square.
  * trace: { points(p, r), segments(p, r) } of a drawing under the model. Returns { p, kind, wall, guides: [[a, b]] }.
  * Kinds, strongest first: end, middle, drawing, wall, lined up, square, grid.
  */
-export function snap(q, { walls = [], points = [], from = null, tol = 100, grid = 50, free = false, trace = null } = {}) {
+export function snap(q, { walls = [], points = [], ghosts = [], from = null, tol = 100, grid = 50, free = false, trace = null } = {}) {
   if (free) return { p: q.map(Math.round), kind: '', guides: [] };
   let best = null; const near = (p, kind, k = 1, more) => { const d = dist(p, q) / k; if (d < tol && (!best || d < best.d)) best = { p, kind, d, guides: [], ...more }; };
-  for (const w of walls) { near(w.a, 'end', 1.3); near(w.b, 'end', 1.3); near(w.path ? w.path.at(w.path.len / 2).p : mid(w.a, w.b), 'middle'); } for (const p of points) near(p, 'end', 1.3);
+  const askew = (m) => { if (!from) return false; const d = [Math.abs(m[0] - from[0]), Math.abs(m[1] - from[1])], off = Math.min(...d); return off > 1 && off < Math.max(tol, Math.max(...d) * 0.035); }; // a middle that would only just pull a straight wall out of square
+  for (const w of walls) { near(w.a, 'end', 1.3); near(w.b, 'end', 1.3); const m = w.path ? w.path.at(w.path.len / 2).p : mid(w.a, w.b); if (!askew(m)) near(m, 'middle'); } for (const p of points) near(p, 'end', 1.3);
   if (trace) for (const p of trace.points(q, tol)) near(p, 'drawing', 1.15);
+  if (!best) for (const p of ghosts) if (!askew(p)) near(p, 'end', 0.7);
   if (best) return best;
-  const ends = [...walls.flatMap((w) => [w.a, w.b]), ...points];
+  const ends = [...walls.flatMap((w) => [w.a, w.b]), ...points, ...ghosts];
   for (const w of walls) if (w.path?.arc) { const s = w.path.near(q); if (s.d <= tol && (!best || s.d < best.d)) best = { p: s.p, kind: 'wall', d: s.d, wall: w.id, guides: [] }; }
   for (const w of walls) { if (w.path?.arc) continue; // on a wall, and square to the last point or lined up with a corner when that is close too
     const s = onSegment(q, w.a, w.b); if (s.d > tol) continue; const u = unit(sub(w.b, w.a)); let p = s.p, g = [];
