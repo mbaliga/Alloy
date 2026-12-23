@@ -610,7 +610,7 @@ function renderInspector() {
       ctl = h('input', { value: fieldShow(fd, f[fd.k]), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
         oninput: (e) => { if (!isPlain(e.target.value) || isLenField(fd) && getUnits().len !== 'mm') return; const np = clone(S.project); np.features.find((x) => x.id === f.id)[fd.k] = e.target.value.trim(); preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
         onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, len: isLenField(fd), prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
-    } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n));
+    } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n), () => (S.project.features.find((x) => x.id === f.id) || f)[fd.k]);
     else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
     else ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) });
     const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k])) : null;

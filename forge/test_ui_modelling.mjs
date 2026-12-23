@@ -42,13 +42,13 @@ const drawSketch = async () => { await addVia('draw', 'sketch'); const [gx, gy] 
 // ── sketch -> point table -> extrude
 await drawSketch(); await settle();
 assert.equal(await page.locator('#insp .ihead b').textContent(), 'Sketch');
-await page.selectOption('#insp [data-f=shape]', 'points'); await settle();
+await page.selectOption('#insp [data-f=shape]', 'points'); await built(); await settle(); // the inspector redraws when the build of the change lands, not at once
 assert.equal(await page.locator('#insp .ptrow').count(), 4, 'the point table has the four default points');
-await page.fill('#insp [data-pt="1.0"]', '30'); await page.locator('#insp [data-pt="1.0"]').dispatchEvent('change'); await settle();
+await page.fill('#insp [data-pt="1.0"]', '30'); await page.locator('#insp [data-pt="1.0"]').dispatchEvent('change'); await built(); await settle();
 assert.equal((await page.evaluate(() => window.__af.S.project.features[0].pts[1][0])), '30');
-await page.click('#insp [data-pt-add]'); await settle();
+await page.click('#insp [data-pt-add]'); await built(); await settle();
 assert.equal(await page.locator('#insp .ptrow').count(), 5, 'Add point adds a row');
-await page.click('#insp [data-pt-del="4"]'); await settle();
+await page.click('#insp [data-pt-del="4"]'); await built(); await settle();
 assert.equal(await page.locator('#insp .ptrow').count(), 4);
 await shot('01-point-table');
 await addVia('modify', 'extrude'); await settle(); await built();
