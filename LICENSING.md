@@ -4,10 +4,10 @@ The [Alloy Paid Commercial Licence](LICENSE) from Madhav Baliga applies to Alloy
 
 | Projects | Who pays |
 | --- | --- |
-| Forge, Draft, the shared packages (except `packages/tokens`) and conformance corpus, the Alloy-owned extension API and sample extensions, Runner, and Alloy-owned documentation | Customers pay a one-time fee for the version and scope listed in the order. The licence covers internal use, including paid work for clients. |
+| Forge, Draft, Plan, the shared packages (except `packages/tokens`) and conformance corpus, the Alloy-owned extension API and sample extensions, Runner, and Alloy-owned documentation | Customers pay a one-time fee for the version and scope listed in the order. The licence covers internal use, including paid work for clients. |
 | The shared tokens in `packages/tokens` (machines, theme and the `alloy.config.json` schema) | No fee. The [MIT licence](packages/tokens/LICENSE) applies, by the owner's decision of 20 Dec 2026, so that the AGPL Slicer can read them. |
 | Alloy Slicer for Android and its iOS and Ubuntu Touch ports | No Alloy licence fee. GNU AGPL-3.0 applies. |
 
 Customers may share or sell their designs and manufacturing files, subject to the rights in any material those files include. Software redistribution, third-party hosted access, and white-label use require a separate agreement.
 
-Earlier grants and third-party terms continue to apply. See the [Forge notices](forge/THIRD_PARTY.md), [Runner notices](runner/THIRD_PARTY.md), [Slicer notices](android/THIRD_PARTY.md), and the licence notices supplied with individual components.
+Earlier grants and third-party terms continue to apply. See the [Forge notices](forge/THIRD_PARTY.md), [Plan notices](plan/THIRD_PARTY.md), [Runner notices](runner/THIRD_PARTY.md), [Slicer notices](android/THIRD_PARTY.md), and the licence notices supplied with individual components.

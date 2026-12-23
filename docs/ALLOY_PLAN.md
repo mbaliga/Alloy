@@ -131,7 +131,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 ## Decisions for Madhav
 
 1. **Name: Plan or Plot.** Recommended: Plan.
-2. **Licence of `plan/`.** Recommended: the Alloy Paid Commercial Licence, as for Forge and Draft. Until this is decided the folder grants nobody any rights.
+2. **Licence of `plan/`. Decided on 23 Dec 2026:** the [Alloy Paid Commercial Licence](../plan/LICENSE), as for Forge and Draft.
 3. **Street data for the paid version.** Recommended: a small server of our own, city extracts first. The alternative is a paid provider, quicker to start and a running cost.
 4. **A real junction to test against.** One junction in Hyderabad, one peak hour, vehicles counted by turn, and the signal times. This is worth more than any feature on the list.
 5. **Web address.** Recommended: `plan.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.

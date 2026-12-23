@@ -1,6 +1,6 @@
 # Third-party components and data
 
-The licence of Alloy Plan itself is not yet decided (see the [README](README.md)). It includes these components, which keep their own licences. The texts of the Leaflet and three.js licences are copied into every built page.
+Alloy Plan itself is under the [Alloy Paid Commercial Licence](LICENSE). It includes these components, which keep their own licences. The texts of the Leaflet and three.js licences are copied into every built page.
 
 | Component | Licence | How it is used |
 |---|---|---|

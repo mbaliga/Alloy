@@ -2,6 +2,7 @@
   "name": "alloy-plan",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Alloy Plan: urban planning on a real map, with streets, land use and simulated drivers in one document",
   "type": "module",
   "author": "Madhav Baliga",

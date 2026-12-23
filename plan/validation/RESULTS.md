@@ -17,10 +17,12 @@
 | Delay at a signal, 200 cars/h | 19 ± 3 | s each | 15 (HCM 2000 control delay formula) | 11 to 23 | in |
 | Delay at a signal, 400 cars/h | 22 ± 1 | s each | 19 (HCM 2000 control delay formula) | 13 to 28 | in |
 | Delay at a signal, 600 cars/h | 27 ± 5 | s each | 26 (HCM 2000 control delay formula) | 18 to 40 | in |
-| Side road joining the near lane, 400 cars/h on the main road | 859 ± 88 | cars/h | 846 from a stop line (HCM gap acceptance formula) | 592 to 1354 | in |
-| Side road crossing, 400 cars/h on the main road | 731 ± 253 | cars/h | 541 from a stop line (HCM gap acceptance formula) | 379 to 866 | in |
-| Side road joining the near lane, 800 cars/h on the main road | 716 ± 51 | cars/h | 654 from a stop line (HCM gap acceptance formula) | 458 to 1047 | in |
-| Side road crossing, 800 cars/h on the main road | 416 ± 96 | cars/h | 320 from a stop line (HCM gap acceptance formula) | 224 to 513 | in |
+| Side road joining the near lane, 400 cars/h on the main road | 857 ± 74 | cars/h | 846 from a stop line (HCM gap acceptance formula) | 592 to 1354 | in |
+| Side road crossing, 400 cars/h on the main road | 582 ± 216 | cars/h | 541 from a stop line (HCM gap acceptance formula) | 379 to 866 | in |
+| Side road joining the near lane, 800 cars/h on the main road | 712 ± 41 | cars/h | 654 from a stop line (HCM gap acceptance formula) | 458 to 1047 | in |
+| Side road crossing, 800 cars/h on the main road | 317 ± 141 | cars/h | 320 from a stop line (HCM gap acceptance formula) | 224 to 513 | in |
+| Turning off the main road across 400 cars/h | 975 ± 7 | cars/h | 1170 (HCM gap acceptance formula) | 760 to 1637 | in |
+| Turning off the main road across 800 cars/h | 803 ± 58 | cars/h | 832 (HCM gap acceptance formula) | 541 to 1165 | in |
 | Most one open lane carries, 50 km/h | 1692 ± 32 | cars/h | 1,700 (3,200 both ways) (HCM 2000, two-lane roads) | 1450 to 1950 | in |
 <!--end-->
 

@@ -2,7 +2,7 @@
 
 Urban planning in the browser. Open a real place, change its streets, junctions and plots, and watch simulated drivers use both versions. The product plan is in [`docs/ALLOY_PLAN.md`](../docs/ALLOY_PLAN.md).
 
-**The licence of this folder is not yet decided.** Until it is, no licence is granted for it. The recommendation in the plan is the [Alloy Paid Commercial Licence](../LICENSE), as for Forge.
+This folder is under the [Alloy Paid Commercial Licence](LICENSE), as Forge is, by the owner's decision of 23 Dec 2026. Other people's code and the map data keep their own terms: see [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 ## Run it
 
