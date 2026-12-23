@@ -2,7 +2,7 @@
 
 Architecture in the browser. Draw a room, push and pull it into a building, and read the plans, sections, areas and IFC from the same model. The product plan is in [`docs/ALLOY_BUILD.md`](../docs/ALLOY_BUILD.md).
 
-**Licence: not yet decided.** Until it is, this folder grants no rights to use, copy or change it.
+Licensed under the [Alloy Paid Commercial Licence](LICENSE), like Forge and Draft. Third-party notices are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Run it
 

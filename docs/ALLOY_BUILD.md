@@ -95,10 +95,11 @@ Alloy Plan supplies the site: roads, plots and neighbours from OpenStreetMap. Th
 
 ## Decisions for Madhav
 
-1. **Licence of `alloy-build/`.** Recommended: the Alloy Paid Commercial Licence, the same as Forge and Draft. Build would sell on the same terms, and code can move between them. Until this is decided the folder says "licence not yet decided", which grants nobody any rights.
-2. **Who comes first.** Recommended: practices of one to ten people doing houses and small buildings. The alternative is interior designers, who need finishes and furniture before IFC.
-3. **Price.** Recommended: one perpetual price for all of it, below one year of SketchUp Pro. No free tier that blocks exports.
-4. **Web address.** Recommended: `build.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.
+Decided on 23 Dec 2026: `alloy-build/` is under the [Alloy Paid Commercial Licence](../LICENSE), the same as Forge and Draft.
+
+1. **Who comes first.** Recommended: practices of one to ten people doing houses and small buildings. The alternative is interior designers, who need finishes and furniture before IFC.
+2. **Price.** Recommended: one perpetual price for all of it, below one year of SketchUp Pro. No free tier that blocks exports.
+3. **Web address.** Recommended: `build.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.
 
 ## Risks
 

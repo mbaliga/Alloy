@@ -1,6 +1,6 @@
 # Third-party components
 
-The licence of Alloy Build itself is not yet decided (see the [README](README.md)). It bundles these components, which keep their own licences:
+Alloy Build is covered by the [Alloy Paid Commercial Licence](LICENSE). It bundles these components, which keep their own licences:
 
 | Component | Licence | How it is used |
 |---|---|---|
