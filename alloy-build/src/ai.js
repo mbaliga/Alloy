@@ -1,13 +1,13 @@
 // The prompt bar's model turn: the user's own model and key (packages/core/src/ai.js), our instructions, typed ops back. The model never
 // touches geometry. A refused op goes back to it once or twice with the reason; nothing changes until every op is accepted.
 import { callModel, extractJSON } from '../../packages/core/src/ai.js';
-import { TYPES, FACES, USES, MATERIALS } from './doc.js';
+import { TYPES, FACES, USES, MATERIALS, BUILDS } from './doc.js';
 import { compass } from './resolve.js';
 import { mul, mid } from './geom.js';
 import { rooms as roomRows } from './schedule.js';
 
 export function systemPrompt() {
-  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' ? ' [[x,y],...]' : d.kind === 'level' || d.kind === 'wall' ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
+  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
   return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. You are working for an architect: use correct terms and be brief.
 
 UNITS AND AXES: every length is in MILLIMETRES. Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
@@ -15,6 +15,11 @@ A wall runs along its CENTRE LINE from a to b. Its left side is on the left when
 Walls whose ends share a point join by themselves. A wall that ends on another wall makes a tee: end it on the other wall's centre line. Draw each wall once: rooms next to each other share a wall.
 Rooms are found from closed walls. Never add a room; name it with name_room at a point inside.
 A slab or roof without pts follows the walls of its level, also when they move. Prefer that.
+A wall with a bow is an arc through its two ends: bow is how far its middle stands off the straight line, to the left when positive, half the distance between the ends at most. Openings on it are measured along the curve. Curved walls cannot lean or slope.
+Wall types: ${Object.entries(BUILDS).map(([k, b]) => `${k} (${b.name}, ${b.layers.reduce((s, l) => s + l[1], 0)} mm)`).join(', ')}, and those in "builds" of the state. A wall with a build has the thickness of its layers, the first layer outside; when that comes out inside, set flip.
+A kind "curtain" wall is glass in a frame: do not put windows in it, a door is fine.
+A dormer needs a pitched roof with room between its front and the ridge: try h 900 on a small roof.
+Prefer a repeat to many equal parts in a row (columns, windows, whole units), so one change reaches all. Elements it makes have ids like n1~x1.2 and cannot be changed by themselves.
 Any numeric field may be a formula in quotes using the document's parameters.
 
 ELEMENTS
@@ -28,10 +33,13 @@ OPERATIONS
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
 {"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}
 {"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
+{"op":"copy","ids":["w1","w2"],"by":[dx,dy],"times":1}   also "turn":degrees with "about":[x,y], "mirror":"x" (swaps left and right) or "y" through "about", or "level":"L1". The doors and windows of a copied wall come along
+{"op":"group","ids":[...],"name":"Unit A"}  {"op":"ungroup","ids":["Unit A"]}   the name of a group can be used in ids of move, copy, remove and repeat
+{"op":"set_build","id":"cavity","name":"Insulated cavity","layers":[["brick",110],["air",50],["insulation",80],["block",100],["render",12]]}   changes or adds a wall type, thicknesses in mm  {"op":"explode","id":"x1"}   turns a repeat into separate parts
 {"op":"clear"}   empties the building, to design a new one
 {"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0}  {"op":"set_project","name":"House"}
 
-Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the lowest free number at that moment (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
+Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the lowest free number at that moment (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v, railings g, dormers y, repeats x; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
 A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
 A size the user gives for a room is the clear size inside the walls, unless they say otherwise. Do not build against a window without moving it or saying so.
 
@@ -46,8 +54,8 @@ Material ids: ${Object.keys(MATERIALS).join(', ')}.`;
 }
 export function context(model, selection) {
   const d = model.doc, r = Math.round;
-  return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels,
-    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
+  return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
+    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
     rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
     warnings: model.notes, selection: selection || null };
 }

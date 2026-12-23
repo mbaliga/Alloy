@@ -7,7 +7,7 @@ import { pathOf, bowThrough } from './path.js';
 
 export const TOOLS = [
   ['select', 'Select', 'V', 'Tap a part. Drag it to move it'], ['push', 'Push / pull', 'P', 'Point at a face, drag it, or type a size'],
-  ['wall', 'Wall', 'W', 'Tap from corner to corner. Enter ends'], ['room', 'Room', 'R', 'Two opposite corners, or type 4 x 3'],
+  ['wall', 'Wall', 'W', 'Tap from corner to corner, then Finish'], ['room', 'Room', 'R', 'Two opposite corners, or type 4 x 3'],
   ['door', 'Door', 'D', 'Tap a wall'], ['window', 'Window', 'N', 'Tap a wall'], ['stair', 'Stair', 'T', 'Tap where it starts. Space turns it'], ['column', 'Column', 'C', 'Tap to place'], ['railing', 'Railing', 'G', 'Tap along its line, or tap a stair'],
   ['volume', 'Volume', 'B', 'Two corners, then its height'], ['slab', 'Floor', 'F', 'Follows the walls of this level'], ['roof', 'Roof', 'O', 'Sits on the walls of this level'], ['dormer', 'Dormer', 'Y', 'Tap a sloping roof'], ['tape', 'Measure', 'M', 'Two points'],
 ];
