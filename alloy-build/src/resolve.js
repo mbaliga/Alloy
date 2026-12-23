@@ -1,20 +1,25 @@
 // From the document to plain numbers: formulas evaluated, walls joined at corners and tees, floors and roofs fitted to the walls,
 // rooms found. No solids here. `wasm` is the Manifold module; only its 2D CrossSection is used, to merge wall footprints.
-import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight } from './doc.js';
+import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copiesOf } from './doc.js';
+import { pathOf } from './path.js';
 import { sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const ENCLOSES = 1800; // a wall lower than this (a parapet, a counter) does not make a room
 
-/** Footprints of the walls of one level, mitred at corners and trimmed at tees. Adds `poly` (counter-clockwise) to each. */
-export function joinWalls(walls) {
-  const ends = [];
-  for (const w of walls) for (const k of ['a', 'b']) ends.push({ w, k, p: w[k], u: k === 'a' ? w.u : mul(w.u, -1), L: null, R: null, node: null });
+/**
+ * Joins the walls of one level: mitred at corners, trimmed at tees. Adds `ends` ({ A, B }, each a list of [offset, point] across the wall
+ * from its right face to its left) and `poly` (counter-clockwise footprint). With dz, the same joints dz higher, for walls that lean.
+ */
+export function joinWalls(walls, dz = 0) {
+  const ends = [], T = (w) => w.t / 2, side = (e, k) => along(e.P, left(e.u), k * T(e.w));
+  for (const w of walls) { w.path = w.path || pathOf(w.a, w.b, w.bow || 0); for (const k of ['a', 'b']) { const q = w.path.at(k === 'a' ? 0 : w.path.len), sh = w.lean ? Math.tan(w.lean * Math.PI / 180) * dz : 0; ends.push({ w, k, p: w[k], P: along(w[k], q.n, sh), sh, u: k === 'a' ? q.u : mul(q.u, -1), L: null, R: null, node: null }); } }
+  const shift = (h) => (h.lean ? Math.tan(h.lean * Math.PI / 180) * dz : 0);
   for (const e of ends) { // a tee: this end lands inside another wall that runs on past it
-    const same = ends.filter((x) => x !== e && dist(x.p, e.p) < 2);
-    const host = walls.find((h) => h !== e.w && Math.abs(cross(h.u, e.u)) > 0.09 && dist(h.a, e.p) > 2 && dist(h.b, e.p) > 2 && (() => { const s = onSegment(e.p, h.a, h.b); return s.t > 0 && s.t < 1 && s.d < h.t / 2 + 1; })());
-    if (host && !same.some((x) => Math.abs(cross(x.u, e.u)) > 0.09 && Math.abs(cross(x.u, host.u)) > 0.09)) {
-      const hn = left(host.u), s = Math.sign(dot(e.u, hn)) || 1, fp = along(host.a, hn, s * host.t / 2), n = left(e.u);
-      e.L = meet(along(e.p, n, e.w.t / 2), e.u, fp, host.u); e.R = meet(along(e.p, n, -e.w.t / 2), e.u, fp, host.u); e.tee = host.id;
+    const same = ends.filter((x) => x !== e && dist(x.p, e.p) < 2); let hit = null;
+    for (const h of walls) { if (h === e.w || dist(h.a, e.p) < 2 || dist(h.b, e.p) < 2) continue; const q = h.path.near(e.p); if (q.s > 0.5 && q.s < h.path.len - 0.5 && q.d < T(h) + 1 && Math.abs(cross(q.u, e.u)) > 0.09) { hit = { h, q }; break; } }
+    if (hit && !same.some((x) => Math.abs(cross(x.u, e.u)) > 0.09 && Math.abs(cross(x.u, hit.q.u)) > 0.09)) {
+      const { h, q } = hit, s = Math.sign(dot(e.u, q.n)) || 1, off = s * T(h) + shift(h), M = (k) => h.path.meet(side(e, k), e.u, off) || along(side(e, k), e.u, 0);
+      e.L = M(1); e.R = M(-1); if (h.path.arc) e.node = h.path.meet(e.P, e.u, off); e.tee = h.id;
     }
   }
   const seen = new Set();
@@ -23,21 +28,29 @@ export function joinWalls(walls) {
     const g = ends.filter((x) => !x.tee && dist(x.p, e.p) < 2); g.forEach((x) => seen.add(x));
     if (g.length === 1) continue;
     g.sort((x, y) => Math.atan2(x.u[1], x.u[0]) - Math.atan2(y.u[1], y.u[0]));
+    let node = e.p; if (dz && g.some((x) => x.sh)) { const o = g.find((x) => Math.abs(cross(x.u, g[0].u)) > 0.09); node = (o && meet(g[0].P, g[0].u, o.P, o.u)) || g[0].P; }
     g.forEach((x, i) => { // the left side of each wall meets the right side of the next one round
-      const y = g[(i + 1) % g.length], a = along(x.p, left(x.u), x.w.t / 2), b = along(y.p, left(y.u), -y.w.t / 2);
-      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = 4 * Math.max(x.w.t, y.w.t);
-      if (q && dist(q, x.p) < far) { x.L = q; y.R = q; } else { x.L = a; y.R = b; }
-      if (g.length > 2) x.node = x.p;
+      const y = g[(i + 1) % g.length], a = side(x, 1), b = side(y, -1);
+      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = 4 * Math.max(x.w.t, y.w.t) + Math.abs(x.sh) + Math.abs(y.sh);
+      if (q && dist(q, x.P) < far) { x.L = q; y.R = q; } else { x.L = a; y.R = b; }
+      if (g.length > 2) x.node = node;
     });
   }
   for (const w of walls) {
-    const A = ends.find((x) => x.w === w && x.k === 'a'), B = ends.find((x) => x.w === w && x.k === 'b'), n = left(w.u), h = w.t / 2;
-    const aL = A.L || along(w.a, n, h), aR = A.R || along(w.a, n, -h), bR = B.L || along(w.b, n, -h), bL = B.R || along(w.b, n, h);
-    w.poly = tidy([aR, bR, ...(B.node ? [B.node] : []), bL, aL, ...(A.node ? [A.node] : [])], 0.2);
-    if (area(w.poly) <= 0) w.poly = [along(w.a, n, -h), along(w.b, n, -h), along(w.b, n, h), along(w.a, n, h)];
+    const A = ends.find((x) => x.w === w && x.k === 'a'), B = ends.find((x) => x.w === w && x.k === 'b'), h = T(w), mk = (r, n, l) => [[-h, r], ...(n ? [[0, n]] : []), [h, l]];
+    const E = { A: mk(A.R || side(A, -1), A.node, A.L || side(A, 1)), B: mk(B.L || side(B, 1), B.node, B.R || side(B, -1)) };
+    if (dz) { w.endsUp = E; continue; }
+    w.ends = E; w.poly = tidy(ringOf(w, -h, h), 0.2); if (area(w.poly) <= 0) { w.ends = { A: mk(side(A, -1), null, side(A, 1)), B: mk(side(B, 1), null, side(B, -1)) }; w.poly = ringOf(w, -h, h); }
     w.free = { start: ends.filter((x) => dist(x.p, w.a) < 2).length === 1 && !A.tee, end: ends.filter((x) => dist(x.p, w.b) < 2).length === 1 && !B.tee };
   }
   return walls;
+}
+/** The footprint of the part of a wall between two offsets from its line (a layer, or all of it), counter-clockwise. */
+export function ringOf(w, d0, d1, E = w.ends) {
+  const cap = (list) => { const at = (d) => { for (let i = 0; i + 1 < list.length; i++) { const [x, p] = list[i], [y, q] = list[i + 1]; if (d <= y + 1e-6) return along(p, sub(q, p), (d - x) / (y - x || 1)); } return list.at(-1)[1]; }; return [at(d0), ...list.filter(([x]) => x > d0 + 1 && x < d1 - 1).map((x) => x[1]), at(d1)]; };
+  const a = cap(E.A), b = cap(E.B); if (!w.path.arc) return [a[0], ...b, ...a.slice(1).reverse()];
+  const run = (d, p, q) => { const s0 = w.path.near(p).s, s1 = w.path.near(q).s, n = w.path.pts(d), L = w.path.len; return n.filter((_, i) => { const s = i / (n.length - 1) * L; return s > s0 + 8 && s < s1 - 8; }); };
+  return [a[0], ...run(d0, a[0], b[0]), ...b, ...run(d1, a.at(-1), b.at(-1)).reverse(), ...a.slice(1).reverse()];
 }
 
 /** Outside outlines and enclosed spaces of a set of footprints. */
@@ -57,27 +70,29 @@ export function resolve(doc, wasm) {
   const sc = scopeOf(doc), levels = sortedLevels(doc).map((l, i) => ({ ...l, index: i, walls: [], rooms: [], outline: null, outlines: [] })), L = new Map(levels.map((l) => [l.id, l]));
   const items = [], byId = new Map(), notes = [];
   const base = (e) => { const o = { id: e.id, type: e.type, name: e.name || '', locked: !!e.locked, mat: e.mat, src: e }; for (const [k, f] of Object.entries(TYPES[e.type].fields)) o[k] = f.kind === 'num' ? val(doc, e, k, sc) : e[k]; items.push(o); byId.set(e.id, o); return o; };
-  for (const e of doc.elements) if (e.type === 'wall') {
-    const w = base(e), l = L.get(e.level); w.len = dist(w.a, w.b); w.u = unit(sub(w.b, w.a)); w.n = left(w.u); w.lv = l;
-    w.h = w.h ?? wallHeight(doc, e, sc); w.z0 = l.elev + (w.base || 0); w.z1 = w.z0 + w.h; w.openings = []; l.walls.push(w);
+  const all = [...doc.elements]; for (const x of doc.elements) if (x.type === 'repeat') { const c = copiesOf(doc, x, sc); all.push(...c.map((y) => y.e)); if (!c.length) notes.push(`${x.id} makes no copies that fit`); }
+  for (const e of all) if (e.type === 'wall') { // u and n are those of the line from a to b; along a curve they turn, so ask w.path
+    const w = base(e), l = L.get(e.level), b = buildOf(doc, e); w.path = pathOf(w.a, w.b, w.bow); w.len = w.path.len; w.u = unit(sub(w.b, w.a)); w.n = left(w.u); w.lv = l; w.of = e.of;
+    if (b) { w.layers = b.layers; w.t = b.layers.reduce((s, x) => s + x.t, 0); w.mat = b.layers.filter((x) => x.mat !== 'air').sort((x, y) => y.t - x.t)[0].mat; w.build = b; } else w.build = null; if (w.kind === 'curtain' && w.mat === 'plaster') w.mat = 'metal';
+    w.h = w.h ?? wallHeight(doc, e, sc); w.hMax = Math.max(w.h, w.h2 ?? 0); w.z0 = l.elev + (w.base || 0); w.z1 = w.z0 + w.hMax; w.openings = []; l.walls.push(w);
   }
   for (const l of levels) {
-    joinWalls(l.walls);
-    for (let i = 0; i < l.walls.length; i++) for (let j = i + 1; j < l.walls.length; j++) { const a = l.walls[i], b = l.walls[j], q = meet(a.a, a.u, b.a, b.u); if (!q) continue; const s = onSegment(q, a.a, a.b), t = onSegment(q, b.a, b.b), in_ = (x, w) => x.d < 1 && x.t * w.len > w.t && (1 - x.t) * w.len > w.t; if (in_(s, a) && in_(t, b)) notes.push(`${a.id} and ${b.id} cross. Their volumes count twice until one of them stops at the other`); }
+    joinWalls(l.walls); if (l.walls.some((w) => w.lean)) joinWalls(l.walls, 1000);
+    for (let i = 0; i < l.walls.length; i++) for (let j = i + 1; j < l.walls.length; j++) { const a = l.walls[i], b = l.walls[j], q = a.path.arc || b.path.arc ? null : meet(a.a, a.u, b.a, b.u); if (!q) continue; const s = onSegment(q, a.a, a.b), t = onSegment(q, b.a, b.b), in_ = (x, w) => x.d < 1 && x.t * w.len > w.t && (1 - x.t) * w.len > w.t; if (in_(s, a) && in_(t, b)) notes.push(`${a.id} and ${b.id} cross. Their volumes count twice until one of them stops at the other`); }
     const r = regions(l.walls.filter((w) => w.h >= ENCLOSES).map((w) => w.poly), wasm);
     l.outlines = r.outer; l.outline = r.outer[0] || null; const tags = doc.rooms.filter((t) => t.level === l.id); const used = new Set();
     r.holes.sort((a, b) => area(b) - area(a)).forEach((poly, i) => {
       const isl = r.outer.filter((o) => o !== l.outline && inside(o[0], poly)), at = labelPoint(poly, isl), tag = tags.find((t) => !used.has(t) && inside(t.at, poly)); if (tag) used.add(tag);
-      l.rooms.push({ id: `${l.id}/${i + 1}`, level: l.id, poly, holes: isl, at, tag, name: tag?.name || `Room ${i + 1}`, use: tag?.use || 'other', area: (area(poly) - isl.reduce((s, h) => s + area(h), 0)) / 1e6, perimeter: perimeter(poly) / 1e3, openings: [] });
+      l.rooms.push({ id: `${l.id}/${i + 1}`, level: l.id, poly, holes: isl, at, tag, name: tag?.name || `Room ${i + 1}`, use: tag?.use || 'other', area: (area(poly) - isl.reduce((s, h) => s + area(h), 0)) / 1e6, perimeter: perimeter(poly) / 1e3, openings: [], glass: 0 });
     });
   }
   const below = (l) => levels[l.index - 1] || null, outlineFor = (l) => l.outline || (below(l) ? outlineFor(below(l)) : null);
-  for (const e of doc.elements) {
-    if (e.type === 'wall') continue; const o = base(e), T = TYPES[e.type];
+  for (const e of all) {
+    if (e.type === 'wall' || e.type === 'dormer') continue; const o = base(e), T = TYPES[e.type]; o.of = e.of; if (e.type === 'repeat') continue;
     if (T.host) {
-      const w = byId.get(e.wall); o.host = w; o.lv = w.lv; o.sill = o.sill || 0; o.c = along(w.a, w.u, o.at); o.z0 = w.lv.elev + o.sill; o.z1 = o.z0 + o.h; w.openings.push(o);
+      const w = byId.get(e.wall); o.host = w; o.lv = w.lv; o.sill = o.sill || 0; { const q = w.path.at(o.at); o.c = q.p; o.u = q.u; o.n = q.n; } o.z0 = w.lv.elev + o.sill; o.z1 = o.z0 + o.h; w.openings.push(o);
       if (o.z1 > w.z1 + 1) notes.push(`${o.id} is taller than its wall ${w.id}`);
-      const side = (s) => w.lv.rooms.find((r) => inside(along(o.c, w.n, s * (w.t / 2 + 60)), r.poly) && !r.holes.some((h) => inside(along(o.c, w.n, s * (w.t / 2 + 60)), h))) || null;
+      const side = (s) => w.lv.rooms.find((r) => inside(along(o.c, o.n, s * (w.t / 2 + 60)), r.poly) && !r.holes.some((h) => inside(along(o.c, o.n, s * (w.t / 2 + 60)), h))) || null;
       o.rooms = [side(1), side(-1)]; o.out = o.rooms[0] && !o.rooms[1] ? -1 : o.rooms[1] && !o.rooms[0] ? 1 : 0; // which way is outdoors: +1 = the wall's left
       for (const r of new Set(o.rooms.filter(Boolean))) r.openings.push(o);
       continue;
@@ -101,8 +116,16 @@ export function resolve(doc, wasm) {
       if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 to 700`);
     }
   }
+  for (const e of all) if (e.type === 'dormer') { const o = base(e); o.of = e.of; o.host = null; o.onRoof = byId.get(e.roof); o.lv = o.onRoof.lv; o.level = o.lv.id; (o.onRoof.dormers = o.onRoof.dormers || []).push(o); }
+  for (const o of items) if (o.type === 'railing') {
+    const l = L.get(o.level), t = o.around && byId.get(o.around); o.z0 = l.elev + (o.base || 0); if (!t) { o.lines = [o.pts]; continue; }
+    const p = offset(t.foot, 45), q = (x, y) => add(t.at, add(mul(t.u, x), mul(t.v, y))), W = t.w / 2 + 45, end = t.kind === 'dogleg' ? t.run + t.w + 45 : t.run, Y = t.kind === 'dogleg' ? 3 * W - 90 + t.gap : W, path = t.kind === 'dogleg' ? [q(-45, W - 90 + t.gap), q(-45, -W), q(end, -W), q(end, Y), q(-45, Y)] : [q(end, -W), q(-45, -W), q(-45, W), q(end, W)];
+    o.lines = []; let run = null; for (let i = 0; i + 1 < path.length; i++) { const near = [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => { const c = add(mul(path[i], 1 - k), mul(path[i + 1], k)); return l.walls.some((w) => { const s = w.path.near(c); return s.d < w.t / 2 + 200; }); }).length; if (near >= 4) { run = null; continue; } if (run) run.push(path[i + 1]); else o.lines.push(run = [path[i], path[i + 1]]); } // no railing where a wall closes the side
+    if (!t.to) { o.empty = true; notes.push(`${o.id}: its stair has no level above`); }
+  }
+  for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), net = w.len * w.h - w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), side = (s) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.find((r) => inside(p, r.poly) && !r.holes.some((h) => inside(p, h))) || null; }, A = side(1), B = side(-1); if (A && B || !A && !B) continue; const r = A || B; r.glass += net / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
-  for (const w of levels.flatMap((l) => l.walls)) w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(mid(w.a, w.b), w.n, s * (w.t / 2 + 30)), w.lv.outline)) : [];
+  for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(q.p, q.n, s * (w.t / 2 + 30)), w.lv.outline)) : []; }
   return { doc, levels, items, byId, notes, level: (id) => L.get(id) };
 }
 /** Compass name of a direction on plan, with the site's north turned `north` degrees clockwise from +Y. */

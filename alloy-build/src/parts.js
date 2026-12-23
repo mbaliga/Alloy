@@ -1,6 +1,8 @@
 // Each element as Alloy modelling steps (the feature types of packages/core), so the shared kernel builds it, today with Manifold and
 // later with the exact B-rep kernel. A part is { key, id, el, mat, role, features }: one body, rebuilt only when its features change.
-import { bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot } from './geom.js';
+import { bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside } from './geom.js';
+import { ringOf } from './resolve.js';
+import { bytesToB64 } from '../../packages/core/src/b64.js';
 
 const S = (v) => String(Math.round(v * 1000) / 1000), V = (a) => a.map(S);
 const FAR = 60000;
@@ -9,7 +11,7 @@ const prism = (body, pts, z0, z1, op = 'add') => { const id = fid(); return [
   { id, type: 'sketch', name: id, body: 'Sketches', plane: 'xy', offset: S(z0), shape: 'points', pts: pts.map((p) => V([p[0], p[1]])), closed: 'closed', show: 'off' },
   { id: fid(), type: 'extrude', name: id + 'x', profile: id, body, op, mode: 'blind', dist: S(z1 - z0), taper: '0' }]; };
 /** A box of size [x, y, z] turned by deg about Z, its base centre at p. */
-const block = (body, size, p, deg = 0, op = 'add') => ({ id: fid(), type: 'box', name: 'b', body, op, size: V(size), radius: '0', edges: 'vertical', anchor: 'bottom', pos: V(p), rot: V([0, 0, deg]) });
+const block = (body, size, p, deg = 0, op = 'add', tilt = 0) => ({ id: fid(), type: 'box', name: 'b', body, op, size: V(size), radius: '0', edges: 'vertical', anchor: 'bottom', pos: V(p), rot: V([tilt, 0, deg]) });
 const join = (body, tool, mode = 'union') => ({ id: fid(), type: 'combine', name: 'j', body, tool, mode, result: '', keepTool: 'no' });
 /** Cut away everything above the plane that rises at `pitch` from the line through p (at height z), going inward (azimuth of the line = deg, inward on its left). */
 const above = (body, p, z, deg, pitch) => ({ id: fid(), type: 'box', name: 'a', body, op: 'cut', size: V([FAR * 2, FAR * 2, FAR]), radius: '0', edges: 'vertical', anchor: 'bottom', pos: V([p[0], p[1], z]), rot: V([pitch, 0, deg]) });
@@ -56,6 +58,70 @@ function gableWings(M, r) {
     if (Math.abs(s.q[k] - m.q[k]) < 2 && s.q[k + 2] > m.q[k + 2] + 2) { s.q[k] = c; s.clip[k] = 1; } else if (Math.abs(s.q[k + 2] - m.q[k + 2]) < 2 && s.q[k] < m.q[k] - 2) { s.q[k + 2] = c; s.clip[k + 2] = 1; } } });
   return W;
 }
+const falls = (r) => (r.dir != null ? r : { ...r, dir: r.kind === 'shed' ? shedDir(r) : undefined });
+/** The sloping planes of a pitched roof, wing by wing: [{ has(p), planes: [{ p, in, z }] }], z = the height at p, rising along `in` by tan(pitch). */
+export function roofPlanes(r0, lift = 0) {
+  const r = falls(r0), k = tan(r.pitch), z = r.z0 - r.overhang * k + lift, M = maxRects(r.pts), o = r.overhang;
+  if (r.kind === 'shed') { const u = [Math.cos(r.dir * Math.PI / 180), Math.sin(r.dir * Math.PI / 180)], P = offset(r.pts, o), low = Math.max(...P.map((p) => dot(p, u))); return [{ has: (p) => inside(p, P), planes: [{ p: mul(u, low), in: mul(u, -1), z }] }]; }
+  if (M) return (r.kind === 'gable' ? gableWings(M, r) : M.rects.map((q) => ({ q, clip: [0, 0, 0, 0] }))).map(({ q: [x0, y0, x1, y1], clip, alongX }) => {
+    const X0 = x0 - (clip[0] ? 0 : o), Y0 = y0 - (clip[1] ? 0 : o), X1 = x1 + (clip[2] ? 0 : o), Y1 = y1 + (clip[3] ? 0 : o), at = (x, y) => rot([x, y], M.ang), cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2, planes = [], P = (p, i) => planes.push({ p: at(...p), in: at(...i), z });
+    if (r.kind === 'hip' || alongX) { P([cx, Y0], [0, 1]); P([cx, Y1], [0, -1]); } if (r.kind === 'hip' || !alongX) { P([X0, cy], [1, 0]); P([X1, cy], [-1, 0]); } return { has: (p) => { const [x, y] = rot(p, -M.ang); return x >= X0 && x <= X1 && y >= Y0 && y <= Y1; }, planes };
+  });
+  const P = offset(r.pts, o); return [{ has: (p) => inside(p, P), planes: P.map((p, i) => ({ p, in: left(unit(sub(P[(i + 1) % P.length], p))), z })) }];
+}
+/** Height of a pitched roof over a plan point and the plane it lies on: { z, in } or null outside the roof. */
+export function roofAt(planes, p, pitch) { const k = tan(pitch); let best = null; for (const w of planes) if (w.has(p)) { let lo = null; for (const q of w.planes) { const z = q.z + k * dot(sub(p, q.p), q.in); if (!lo || z < lo.z) lo = { z, in: q.in }; } if (lo && (!best || lo.z > best.z)) best = lo; } return best; }
+
+/** Solids of a wall that leans, or of the ring between two heights: exact, from its corners. */
+let hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+function lofted(body, low, high, z0, z1) {
+  const n = low.length, pos = new Float32Array([...low.flatMap((p) => [p[0], p[1], z0]), ...high.flatMap((p) => [p[0], p[1], z1])]), tri = clipEars(low), idx = []; for (const [a, b, c] of tri) idx.push(c, b, a, a + n, b + n, c + n); for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(i, j, j + n, i, j + n, i + n); }
+  const asset = { pos: bytesToB64(new Uint8Array(pos.buffer)), idx: bytesToB64(new Uint8Array(new Uint32Array(idx).buffer)) }, id = 'loft' + hash(asset.pos); return { f: [{ id: fid(), type: 'import', name: id, body, op: 'add', asset: id, scale: '1', pos: ['0', '0', '0'], rot: ['0', '0', '0'] }], assets: { [id]: asset } };
+}
+function clipEars(p) { // triangles of a small counter-clockwise outline
+  const ix = p.map((_, i) => i), out = []; let guard = 0;
+  while (ix.length > 3 && guard++ < 500) { let done = false; for (let i = 0; i < ix.length; i++) { const a = ix[(i + ix.length - 1) % ix.length], b = ix[i], c = ix[(i + 1) % ix.length], k = cross(sub(p[b], p[a]), sub(p[c], p[b])); if (k <= 1e-6) continue; if (ix.some((q) => q !== a && q !== b && q !== c && inTri(p[q], p[a], p[b], p[c]))) continue; out.push([a, b, c]); ix.splice(i, 1); done = true; break; } if (!done) { out.push([ix[0], ix[1], ix[2]]); ix.splice(1, 1); } }
+  out.push([...ix]); return out;
+}
+const inTri = (q, a, b, c) => cross(sub(b, a), sub(q, a)) > 1e-6 && cross(sub(c, b), sub(q, b)) > 1e-6 && cross(sub(a, c), sub(q, c)) > 1e-6;
+
+/** A box on a wall: size along the wall, through it and up; its middle x along, y across, and its foot at height z. Leans with the wall. */
+function onWall(body, w, q, [sx, sy, sz], x, y, z, op = 'add') {
+  const l = w.lean || 0, sh = l ? tan(l) * (z - w.z0) : 0; return block(body, [sx, sy, sz / cos(l)], [...along(along(q.c || q.p, q.u, x), q.n, y + sh), z], angle(q.u), op, -l);
+}
+/** An upright plate between two points, from lo to hi above the line that joins them. Its ends are vertical. */
+function plate(body, a, b, lo, hi, t) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), dz = b[2] - a[2], id = fid(), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0], ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, h = L / 2;
+  return [{ id, type: 'sketch', name: id, body: 'Sketches', plane: 'xz', offset: '0', shape: 'points', pts: [[-h, a[2] + lo], [h, a[2] + dz + lo], [h, a[2] + dz + hi], [-h, a[2] + hi]].map(V), closed: 'closed', show: 'off' }, { id: fid(), type: 'extrude', name: id, profile: id, body, op: 'add', mode: 'symmetric', dist: S(t), taper: '0' }, { id: fid(), type: 'transform', name: 'r', body, mode: 'rotate', angles: V([0, 0, ang]), center: ['0', '0', '0'] }, { id: fid(), type: 'transform', name: 'm', body, mode: 'move', offset: V(c) }];
+}
+/** Railings along 3D lines (the height each point stands at included): frame features and, for glass, the panes. */
+function railing(lines, h, kind) {
+  const f = [], g = []; let n2 = 0; const put = (list, main, a, b, lo, hi, t) => { const id = list.length ? main + (++n2) : main; list.push(...plate(id, a, b, lo, hi, t)); if (id !== main) list.push(join(main, id)); };
+  const total = lines.reduce((s, l) => s + l.reduce((t, p, i) => t + (i ? Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0), 0), step = Math.max(110, total / 500);
+  for (const l of lines) for (let i = 0; i + 1 < l.length; i++) {
+    const a = l[i], b = l[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 30) continue; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], dz = (b[2] - a[2]) / L, at = (s, z = 0) => [a[0] + u[0] * s, a[1] + u[1] * s, a[2] + dz * s + z], deg = angle(u), many = (size, s0, d, n, z) => ({ ...block('G', size, at(s0, z), deg), pat: 'linear', patN: String(n), patD: V([u[0] * d, u[1] * d, dz * d]) });
+    put(f, 'G', at(-20), at(L + 20), h - 40, h, 50); const N = Math.max(1, Math.round(L / 1200)); f.push(many([40, 40, h - 20], 0, L / N, N + 1, 0));
+    if (kind === 'bars') { put(f, 'G', at(0), at(L), 80, 110, 30); const m = Math.max(1, Math.round(L / step)); if (m > 1) f.push(many([14, 14, h - 120], L / m, L / m, m - 1, 90)); }
+    if (kind === 'cable') for (let z = 120; z < h - 60; z += 110) put(f, 'G', at(0), at(L), z, z + 10, 10);
+    if (kind === 'glass') for (let j = 0; j < N; j++) put(g, 'P', at(L / N * j + 35), at(L / N * (j + 1) - 35), 80, h - 60, 12);
+  }
+  return { f, g };
+}
+/** A long body with a house-shaped or flat-topped end, w wide, its middle at c, running len along direction `deg`. zs = height at the sides, rise = extra at the middle. */
+function gabled(body, c, deg, w, len, z0, zs, rise) {
+  const id = fid(), h = w / 2, p = [[-h, z0], [h, z0], [h, zs], ...(rise > 1 ? [[0, zs + rise]] : []), [-h, zs]];
+  return [{ id, type: 'sketch', name: id, body: 'Sketches', plane: 'xz', offset: '0', shape: 'points', pts: p.map(V), closed: 'closed', show: 'off' }, { id: fid(), type: 'extrude', name: id, profile: id, body, op: 'add', mode: 'symmetric', dist: S(len), taper: '0' }, { id: fid(), type: 'transform', name: 'r', body, mode: 'rotate', angles: V([0, 0, deg]), center: ['0', '0', '0'] }, { id: fid(), type: 'transform', name: 'm', body, mode: 'move', offset: V([c[0], c[1], 0]) }];
+}
+/** Where a dormer sits: worked out from the roof it is on. Throws in plain words when it does not fit. */
+export function dormerFit(o) {
+  const r = o.onRoof; if (!r || r.empty) throw new Error('A dormer needs a roof with walls under it'); if (r.kind === 'flat') throw new Error('A dormer needs a pitched roof'); const lift = r.t / cos(r.pitch), P = roofPlanes(r, lift), q = roofAt(P, o.at, r.pitch); if (!q) throw new Error('This dormer is off its roof');
+  const k = tan(r.pitch), rise = o.kind === 'gable' ? o.w / 2 * tan(o.pitch) : 0, inn = q.in, deep = (o.h + rise + 150) / k, back = roofAt(P, along(o.at, inn, deep), r.pitch); if (!back || Math.abs(back.z - (q.z + deep * k)) > 60) throw new Error('This dormer reaches past the ridge. Make it lower, or move it down the slope');
+  const v = left(mul(inn, -1)); for (const s of [-1, 1]) { const e = roofAt(P, along(o.at, v, s * o.w / 2), r.pitch); if (!e || Math.abs(e.z - q.z) > 60) throw new Error('This dormer runs off the side of its slope. Move it or make it narrower'); }
+  return { z: q.z, in: inn, out: mul(inn, -1), v, k, rise, deep, lift, zs: q.z + o.h, under: q.z - lift - 50 };
+}
+const TW = 100; // thickness of a dormer's walls and roof
+function dormerInside(o, d, body) { const len = d.deep + 200 - TW, c = along(o.at, d.in, TW + len / 2); return gabled(body, c, angle(d.in) - 90, o.w - 2 * TW, len, d.z - d.lift - 1500, d.zs - (d.rise ? 0 : TW / 2), d.rise ? Math.max(0, d.rise - TW * tan(o.pitch)) : 0); }
+
 const roofRise = (r) => { const P = offset(r.pts, r.overhang), b = bounds(P); return Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) * tan(r.pitch); };
 export function shedDir(r) { // the fall of a shed roof with no direction of its own: across the shorter side
   const M = maxRects(r.pts), b = M && M.rects.length ? M.rects[0] : null; if (!b) return 270; return M.ang + (b[2] - b[0] >= b[3] - b[1] ? 270 : 0);
@@ -74,26 +140,40 @@ export function partsOf(model, o) {
   const P = (role, features, mat = o.mat, key = o.id) => ({ key, id: o.id, el: o, mat, role, features });
   switch (o.type) {
     case 'wall': {
-      const f = [], r = o.lv.roof, b = 'W', pitched = r && !r.empty && r.kind !== 'flat' && !o.src.h && o.h >= 1800;
-      if (pitched) { // up to the underside of the roof: gable ends close by themselves
-        const rr = { ...r, dir: r.dir ?? (r.kind === 'shed' ? shedDir(r) : undefined) }; let u = null; try { u = underRoof(rr, 'U', 0, o.z0 - 1, 20, 'U'); } catch (_) { /* the roof says so itself */ }
-        if (u) { f.push(...prism(b, o.poly, o.z0, Math.max(o.z1, r.z0) + roofRise(rr)), ...u, join(b, 'U', 'intersect')); }
+      const r = o.lv.roof, pitched = r && !r.empty && r.kind !== 'flat' && !o.src.h && o.h2 == null && o.h >= 1800, h = o.t / 2, assets = {}, top = pitched ? Math.max(o.z1, r.z0) + roofRise(falls(r)) : o.z1; let under = null;
+      if (pitched) try { under = () => underRoof(falls(r), 'U', 0, o.z0 - 1, 20, 'U'); under(); } catch (_) { under = null; /* the roof says so itself */ }
+      const z1 = under ? top : o.z1, bb = box3(o.poly, o.z0, z1 + 1e4), tl = o.lean ? tan(Math.abs(o.lean)) * (z1 - o.z0) : 0; if (tl) for (const k of [0, 1]) { bb.min[k] -= tl; bb.max[k] += tl; }
+      const solid = (b, d0, d1) => { // between two offsets across the wall, joined, cut to its roof or sloping top, with its openings
+        const f = [], low = ringOf(o, d0, d1), up = o.endsUp && !o.path.arc ? ringOf(o, d0, d1, o.endsUp) : null;
+        if (up && up.length === low.length && up.some((p, i) => dist(p, low[i]) > 0.5)) { const L = lofted(b, low, low.map((p, i) => along(p, sub(up[i], p), (z1 - o.z0) / 1000)), o.z0, z1); f.push(...L.f); Object.assign(assets, L.assets); } else f.push(...prism(b, d0 === -h && d1 === h ? o.poly : ccw(low), o.z0, z1));
+        if (under) f.push(...under(), join(b, 'U', 'intersect'));
+        if (o.h2 != null && Math.abs(o.h2 - o.h) > 1) { const g = Math.atan2(o.h2 - o.h, o.len) * 180 / Math.PI; f.push(g > 0 ? above(b, o.a, o.z0 + o.h, angle(o.u) - 90, g) : above(b, o.b, o.z0 + o.h2, angle(o.u) + 90, -g)); }
+        for (const w of o.openings) f.push(onWall(b, o, w, [w.w, o.t * 3 + 200, w.h + (w.sill ? 0 : 1)], 0, 0, w.z0 - (w.sill ? 0 : 1), 'cut'));
+        f.push(...carve(model, b, bb, o.id)); return f;
+      }, PA = (...a) => ({ ...P(...a), assets });
+      if (o.kind === 'curtain') {
+        const F = 50, n = Math.max(1, Math.round(o.len / o.bay)), nr = o.row ? Math.max(1, Math.round(o.h / o.row)) : 1, rh = o.h / nr, frame = solid('W', -h, h), glass = solid('Y', -6, 6), cells = [];
+        for (let i = 0; i < n; i++) { const p = o.path.at(o.len * i / n).p, q = o.path.at(o.len * (i + 1) / n).p, u = unit(sub(q, p)), c = { c: mid(p, q), u, n: left(u) }, w = dist(p, q) - F; for (let k = 0; k < nr; k++) { const last = k === nr - 1, z = o.z0 + k * rh + (k ? F / 2 : F), tall = last && under ? z1 - z : rh - (k ? F / 2 : F) - (last ? F : F / 2); if (w > 30 && tall > 30) cells.push([c, w, tall, z]); } }
+        for (const [c, w, tall, z] of cells) frame.push(onWall('W', o, c, [w, o.t * 3, tall], 0, 0, z, 'cut'));
+        const wide = o.t * 3 + 400, panes = cells.map(([c, w, tall, z]) => onWall('Z', o, c, [w, o.path.arc ? 12 : wide, tall], 0, 0, z)); if (o.path.arc) { glass.length = 0; glass.push(...panes.map((x) => ({ ...x, body: 'Y' }))); for (const w of o.openings) glass.push(onWall('Y', o, w, [w.w, wide, w.h + 1], 0, 0, w.z0 - 1, 'cut')); if (under) glass.push(...under(), join('Y', 'U', 'intersect')); } else if (panes.length) glass.push(...panes, join('Y', 'Z', 'intersect'));
+        return [PA('wall', frame), ...(cells.length ? [PA('glass', glass, 'glass', o.id + '/glass')] : [])];
       }
-      if (!f.length) f.push(...prism(b, o.poly, o.z0, o.z1));
-      for (const w of o.openings) f.push(block(b, [w.w, o.t * 3 + 200, w.h + (w.sill ? 0 : 1)], [...w.c, w.z0 - (w.sill ? 0 : 1)], angle(o.u), 'cut'));
-      f.push(...carve(model, b, box3(o.poly, o.z0, o.z1 + 1e4), o.id));
-      return [P('wall', f)];
+      if (o.layers) { // one body for each layer, the first one outside
+        const outside = o.outer.length === 1 ? o.outer[0] : -1, s = outside * (o.flip === 'yes' ? -1 : 1), out = []; let d = h;
+        o.layers.forEach((l, i) => { const a = d, b = d - l.t; d = b; if (l.mat === 'air') return; const [x, y] = s > 0 ? [b, a] : [-a, -b]; out.push(PA('wall', solid('W', x, y), l.mat, out.length ? `${o.id}/l${i}` : o.id)); }); return out;
+      }
+      return [PA('wall', solid('W', -h, h))];
     }
     case 'window': {
-      const w = o.host, a = angle(w.u), F = 50, D = Math.min(70, w.t * 0.6), G = Math.max(1, Math.round(o.w / 900)), f = [block('F', [o.w, D, o.h], [...o.c, o.z0], a)], iw = (o.w - F * (G + 1)) / G, gl = [];
-      for (let i = 0; i < G; i++) { const c = along(o.c, w.u, -o.w / 2 + F + iw / 2 + i * (iw + F)); f.push(block('F', [iw, D * 2, o.h - 2 * F], [...c, o.z0 + F], a, 'cut')); gl.push(block('G', [iw, 12, o.h - 2 * F], [...c, o.z0 + F], a)); }
+      const w = o.host, F = 50, D = Math.min(70, w.t * 0.6), G = Math.max(1, Math.round(o.w / 900)), B = (b, size, x, z, op) => onWall(b, w, o, size, x, 0, z, op), f = [B('F', [o.w, D, o.h], 0, o.z0)], iw = (o.w - F * (G + 1)) / G, gl = [];
+      for (let i = 0; i < G; i++) { const x = -o.w / 2 + F + iw / 2 + i * (iw + F); f.push(B('F', [iw, D * 2, o.h - 2 * F], x, o.z0 + F, 'cut')); gl.push(B('G', [iw, 12, o.h - 2 * F], x, o.z0 + F)); }
       return iw > 20 && o.h > 2 * F + 20 ? [P('window', f), P('glass', gl, 'glass', o.id + '/glass')] : [P('window', f.slice(0, 1))];
     }
     case 'door': {
       if (o.kind === 'opening') return [];
-      const w = o.host, a = angle(w.u), F = 45, D = Math.min(100, w.t), f = [block('F', [o.w, D, o.h], [...o.c, o.z0], a), block('F', [o.w - 2 * F, D * 2, o.h - F + 1], [...o.c, o.z0 - 1], a, 'cut')];
+      const w = o.host, F = 45, D = Math.min(100, w.t), B = (b, size, x, y, z, op) => onWall(b, w, o, size, x, y, z, op), f = [B('F', [o.w, D, o.h], 0, 0, o.z0), B('F', [o.w - 2 * F, D * 2, o.h - F + 1], 0, 0, o.z0 - 1, 'cut')];
       const iw = o.w - 2 * F, two = o.kind !== 'swing', s = o.side === 'left' ? 1 : -1, lw = two ? iw / 2 : iw, leaf = [];
-      for (let i = 0; i < (two ? 2 : 1); i++) { const c = along(along(o.c, w.u, two ? (i - 0.5) * lw : 0), w.n, o.kind === 'sliding' ? (i - 0.5) * 45 : s * (D / 2 - 20)); leaf.push(block('L', [lw - 4 + (o.kind === 'sliding' ? 40 : 0), 38, o.h - F - 8], [...c, o.z0 + 5], a)); }
+      for (let i = 0; i < (two ? 2 : 1); i++) leaf.push(B('L', [lw - 4 + (o.kind === 'sliding' ? 40 : 0), 38, o.h - F - 8], two ? (i - 0.5) * lw : 0, o.kind === 'sliding' ? (i - 0.5) * 45 : s * (D / 2 - 20), o.z0 + 5));
       return [P('door', f), P('leaf', leaf, o.kind === 'sliding' ? 'glass' : o.mat, o.id + '/leaf')];
     }
     case 'slab': {
@@ -107,8 +187,8 @@ export function partsOf(model, o) {
         if (o.parapet > 0) { const pw = 115; out.push(P('parapet', [...prism('Q', pts, o.z0 + o.t, o.z0 + o.t + o.parapet), ...prism('Q', offset(pts, -pw), o.z0 + o.t - 1, o.z0 + o.t + o.parapet + 1, 'cut')], 'plaster', o.id + '/parapet')); }
         for (const p of out) p.features.push(...carve(model, p.role === 'roof' ? 'R' : 'Q', box3(pts, o.z0, o.z1 ?? o.z0 + 5e3), o.id)); return out;
       }
-      const r = { ...o, dir: o.dir ?? (o.kind === 'shed' ? shedDir(o) : undefined) }, t = o.t / cos(o.pitch), zb = o.z0 - o.overhang * tan(o.pitch);
-      return [P('roof', [...underRoof(r, 'R', t, zb, 0, 'R'), ...underRoof(r, 'V', 0, zb - 500, 20, 'V'), join('R', 'V', 'subtract'), ...carve(model, 'R', box3(offset(o.pts, o.overhang), zb, zb + 2e4), o.id)])];
+      const r = falls(o), t = o.t / cos(o.pitch), zb = o.z0 - o.overhang * tan(o.pitch), holes = (o.dormers || []).flatMap((d, i) => { try { return [...dormerInside(d, dormerFit(d), 'N' + i), join('R', 'N' + i, 'subtract')]; } catch (_) { return []; /* the dormer says so itself */ } });
+      return [P('roof', [...underRoof(r, 'R', t, zb, 0, 'R'), ...underRoof(r, 'V', 0, zb - 500, 20, 'V'), join('R', 'V', 'subtract'), ...holes, ...carve(model, 'R', box3(offset(o.pts, o.overhang), zb, zb + 2e4), o.id)])];
     }
     case 'stair': {
       const T = o.tread, r = o.r, wv = 150 / Math.cos(Math.atan2(r, T)), a = o.dir;
@@ -127,7 +207,21 @@ export function partsOf(model, o) {
         const W = o.w, z = o.n1 * r, c = add(o.at, add(mul(o.u, o.run + W / 2), mul(o.v, (W + o.gap) / 2)));
         f.push(block('T', [W, 2 * W + o.gap, 150], [...c, o.z0 + z - 150], a)); const cnt = o.n - o.n1; if (cnt > 1) f.push(...flight('T2', cnt, z, o.run, -1, W + o.gap), join('T', 'T2'));
       }
-      return [P('stair', f)];
+      const rails = [], W = o.w / 2 - 30, side = o.rail === 'both' ? ['left', 'right'] : o.rail === 'none' ? [] : [o.rail], pt = (x, y, z) => [...add(o.at, add(mul(o.u, x), mul(o.v, y))), o.z0 + z];
+      for (const s of side) { // up the nosings, round the landing on the outer side
+        if (o.kind !== 'dogleg') { const y = s === (dot(o.v, left(o.u)) > 0 ? 'left' : 'right') ? W : -W; rails.push([pt(0, y, r), pt((o.n - 1) * T, y, o.n * r)]); continue; }
+        const inner = s === o.turn, y = inner ? W : -W, y2 = o.w + o.gap - y, zl = o.n1 * r, x1 = o.run, cnt = o.n - o.n1, up2 = [pt(x1, y2, zl + r), pt(x1 - (cnt - 1) * T, y2, o.H)]; rails.push([pt(0, y, r), pt(x1, y, zl)]); if (inner) rails.push([pt(x1 + 30, y, zl), pt(x1 + 30, y2, zl)]); else rails.push([pt(x1, y, zl), pt(x1 + o.w - 30, y, zl), pt(x1 + o.w - 30, y2, zl), pt(x1, y2, zl)]); if (cnt > 1) rails.push(up2);
+      }
+      return [P('stair', f), ...(rails.length ? [P('railing', railing(rails, 900, 'bars').f, 'metal', o.id + '/rail')] : [])];
+    }
+    case 'railing': { const { f, g } = railing(o.lines.map((l) => l.map((p) => [...p, o.z0])), o.h, o.kind); return f.length ? [P('railing', f), ...(g.length ? [P('glass', g, 'glass', o.id + '/glass')] : [])] : []; }
+    case 'dormer': {
+      const d = dormerFit(o), r = falls(o.onRoof), deg = angle(d.in) - 90, len = d.deep + 200, c = along(o.at, d.in, len / 2), low = d.z - d.lift - 1400, zEave = r.z0 - r.overhang * tan(r.pitch), solid = (b) => underRoof(r, b, d.lift, Math.min(zEave, low) - 2000, 0, b), f = gabled('D', c, deg, o.w, len, low, d.zs, d.rise), out = [];
+      f.push(...dormerInside(o, d, 'I'), join('D', 'I', 'subtract')); const F = 45, ww = o.w - 2 * TW - 160, z = d.z + 180, wh = o.h - 330, q = { c: along(o.at, d.in, TW / 2), u: d.v, n: d.out }, flat = { z0: 0 }, box = (b, size, x, zz, op) => onWall(b, flat, q, size, x, 0, zz, op), win = o.win === 'yes' && ww > 200 && wh > 200; if (win) f.push(box('D', [ww, TW * 3, wh], 0, z, 'cut'));
+      f.push(...solid('A'), join('D', 'A', 'subtract')); out.push(P('dormer', f));
+      const ov = 200, k = d.rise ? tan(o.pitch) : 0, th = TW / (d.rise ? cos(o.pitch) : 1), rw = o.w + 2 * ov, rl = len + ov, rc = along(o.at, d.in, rl / 2 - ov), rise = rw / 2 * k, e = d.zs - ov * k; out.push(P('dormer-roof', [...gabled('E', rc, deg, rw, rl, e, e + th, rise), ...(d.rise ? [...gabled('H', rc, deg, rw * 2, rl + 100, e - 3000, e - rw / 2 * k, rw * k), join('E', 'H', 'subtract')] : []), ...solid('A'), join('E', 'A', 'subtract')], r.mat, o.id + '/roof'));
+      if (win) { const n = Math.max(1, Math.round(ww / 900)), iw = (ww - F * (n + 1)) / n, w = [box('F', [ww, 60, wh], 0, z)], g = []; for (let i = 0; i < n; i++) { const x = -ww / 2 + F + iw / 2 + i * (iw + F); w.push(box('F', [iw, 200, wh - 2 * F], x, z + F, 'cut')); g.push(box('G', [iw, 12, wh - 2 * F], x, z + F)); } out.push(P('window', w, 'metal', o.id + '/win'), P('glass', g, 'glass', o.id + '/glass')); }
+      return out;
     }
     case 'column': return [P('column', [o.shape === 'round' ? { id: fid(), type: 'cylinder', name: 'c', body: 'C', op: 'add', d: S(o.w), d2: '', h: S(o.h), anchor: 'bottom', pos: V([...o.at, o.z0]), rot: V([0, 0, 0]) } : block('C', [o.w, o.d, o.h], [...o.at, o.z0], o.dir)])];
     case 'volume': return o.mode === 'cut' ? [] : [P('volume', [...prism('M', o.pts, o.z0, o.z1), ...carve(model, 'M', box3(o.pts, o.z0, o.z1), o.id)])];

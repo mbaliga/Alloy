@@ -43,14 +43,17 @@ export function shadower(bodies) {
 /** Hours of direct sun on each outside window over one day: nine points on the glass, every `step` minutes. The building shades itself; neighbours are not in the model. */
 export function sunHours(model, bodies, date, step = 10) {
   const day = daylight(date, model.doc.site), hit = shadower(bodies), out = []; if (!day) return out;
-  for (const o of model.items) if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) {
-    const n = [o.host.n[0] * o.out, o.host.n[1] * o.out], u = o.host.u, skip = new Set([o.id]); let hours = 0;
+  const glass = model.items.flatMap((o) => { // windows, sliding doors, and each room's stretch of a glass wall
+    if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return [{ ...o, room: (o.rooms.find(Boolean) || {}).name }];
+    if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: o.h, z0: o.z0, room: r.name }; }); return []; });
+  for (const o of glass) {
+    const n = [o.n[0] * o.out, o.n[1] * o.out], u = o.u, skip = new Set([o.id]); let hours = 0;
     for (let h = day.rise + step / 120; h < day.set; h += step / 60) {
       const v = sunVector(sunAt(date, h, model.doc.site), model.doc.site.north); if (v[2] <= 0 || v[0] * n[0] + v[1] * n[1] <= 0) continue; let lit = 0;
       for (const i of [-0.35, 0, 0.35]) for (const j of [0.15, 0.5, 0.85]) if (!hit([o.c[0] + u[0] * o.w * i + n[0] * 8, o.c[1] + u[1] * o.w * i + n[1] * 8, o.z0 + o.h * j], v, skip)) lit++;
       hours += lit / 9 * step / 60;
     }
-    out.push({ id: o.id, room: (o.rooms.find(Boolean) || {}).name || '', level: o.lv.name, hours });
+    out.push({ id: o.id, room: o.room || '', level: o.lv.name, hours });
   }
   return out;
 }

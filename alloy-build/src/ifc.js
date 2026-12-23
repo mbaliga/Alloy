@@ -23,7 +23,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   const sp = place('$'), site = put(`IFCSITE(${G('site')},${H},${str(doc.site.place || 'Site')},$,$,${sp},$,$,.ELEMENT.,${deg(doc.site.lat)},${deg(doc.site.lon)},$,$,$)`), bp = place(sp), bld = put(`IFCBUILDING(${G('building')},${H},${str(doc.name)},$,$,${bp},$,$,.ELEMENT.,$,$,$)`);
   const st = model.levels.map((l) => { const p = place(bp, l.elev); return { l, p, id: put(`IFCBUILDINGSTOREY(${G('level' + l.id)},${H},${str(l.name)},$,$,${p},$,$,.ELEMENT.,${num(l.elev)})`), has: [], rooms: [] }; }), S = new Map(st.map((s) => [s.l.id, s]));
   put(`IFCRELAGGREGATES(${G('ra1')},${H},$,$,${proj},(${site}))`); put(`IFCRELAGGREGATES(${G('ra2')},${H},$,$,${site},(${bld}))`); put(`IFCRELAGGREGATES(${G('ra3')},${H},$,$,${bld},(${st.map((s) => s.id).join(',')}))`);
-  const styles = new Map(), mats = new Map();
+  const styles = new Map(), mats = new Map(), sets = new Map();
   const style = (m) => { if (!styles.has(m)) { const c = MATERIALS[m].color, v = [1, 3, 5].map((i) => num(parseInt(c.slice(i, i + 2), 16) / 255)); styles.set(m, put(`IFCSURFACESTYLE(${str(MATERIALS[m].label)},.BOTH.,(${put(`IFCSURFACESTYLESHADING(${put(`IFCCOLOURRGB($,${v.join(',')})`)},${m === 'glass' ? '0.6' : '0.'})`)}))`)); } return styles.get(m); };
   const paint = (it, m) => put(`IFCSTYLEDITEM(${it},(${style(m)}),$)`), rep = (items, type) => put(`IFCSHAPEREPRESENTATION(${body},'Body','${type}',(${items.join(',')}))`), shape = (r) => put(`IFCPRODUCTDEFINITIONSHAPE($,$,(${r.join(',')}))`);
   const prism = (pts, z, h) => { const pl = put(`IFCPOLYLINE((${[...pts, pts[0]].map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`); return put(`IFCEXTRUDEDAREASOLID(${put(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${pl})`)},${z ? axis(P3([0, 0, z])) : W0},${Z},${num(h)})`); };
@@ -33,16 +33,16 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   const of = (id) => bodies.filter((b) => b.id === id), vol = (id) => of(id).reduce((s, b) => s + b.volume, 0) / 1e9, mat = (m, el) => { if (!mats.has(m)) mats.set(m, []); mats.get(m).push(el); }, name = (o, t) => str(o.name || `${t} ${o.id}`);
   const meshes = (o, z) => { const bs = of(o.id), items = bs.map((b) => { const it = mesh(b, z); paint(it, b.mat); return it; }); return items.length ? shape([rep(items, 'Tessellation')]) : '$'; };
   for (const o of model.items) {
-    if (o.empty || o.host) continue; const s = S.get(o.level), z = s.l.elev; let e, q;
+    if (o.empty || o.host || o.type === 'repeat') continue; const s = S.get(o.level), z = s.l.elev; let e, q;
     if (o.type === 'wall') {
-      const plain = !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
+      const plain = o.kind !== 'curtain' && !o.lean && o.h2 == null && !(o.endsUp && o.lv.walls.some((x) => x.lean)) && !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
       if (plain) { const it = prism(o.poly, o.z0 - z, o.h); paint(it, o.mat); r = rep([it], 'SweptSolid'); } else { const its = of(o.id).map((b) => { const it = mesh(b, z); paint(it, b.mat); return it; }); if (!its.length) continue; r = rep(its, 'Tessellation'); } // under a pitched roof the shape already has its openings cut
-      const ax = put(`IFCSHAPEREPRESENTATION(${foot},'Axis','Curve2D',(${put(`IFCPOLYLINE((${[o.a, o.b].map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`)}))`), pl = place(s.p);
-      e = put(`IFCWALL(${G(o.id)},${H},${name(o, 'Wall')},$,$,${pl},${shape([ax, r])},${str(o.id)},.${plain ? 'STANDARD' : 'NOTDEFINED'}.)`);
-      q = qty(o.id, 'Qto_WallBaseQuantities', [['LENGTH', 'Length', o.len], ['LENGTH', 'Width', o.t], ['LENGTH', 'Height', o.h], ['AREA', 'GrossFootprintArea', area(o.poly) / 1e6], ['VOLUME', 'NetVolume', vol(o.id)]]);
-      rel('p' + o.id, e, pset(o.id, 'Pset_WallCommon', [['IsExternal', 'IFCBOOLEAN', o.outer.length ? '.T.' : '.F.']]));
+      const ax = put(`IFCSHAPEREPRESENTATION(${foot},'Axis','Curve2D',(${put(`IFCPOLYLINE((${o.path.pts().map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`)}))`), pl = place(s.p);
+      const glassy = o.kind === 'curtain'; e = put(`${glassy ? 'IFCCURTAINWALL' : 'IFCWALL'}(${G(o.id)},${H},${name(o, glassy ? 'Glass wall' : 'Wall')},$,$,${pl},${shape([ax, r])},${str(o.id)},.${plain ? 'STANDARD' : 'NOTDEFINED'}.)`);
+      q = glassy ? qty(o.id, 'Qto_CurtainWallQuantities', [['LENGTH', 'Length', o.len], ['LENGTH', 'Width', o.t], ['LENGTH', 'Height', o.h]]) : qty(o.id, 'Qto_WallBaseQuantities', [['LENGTH', 'Length', o.len], ['LENGTH', 'Width', o.t], ['LENGTH', 'Height', o.h], ['AREA', 'GrossFootprintArea', area(o.poly) / 1e6], ['VOLUME', 'NetVolume', vol(o.id)]]);
+      rel('p' + o.id, e, pset(o.id, glassy ? 'Pset_CurtainWallCommon' : 'Pset_WallCommon', [['IsExternal', 'IFCBOOLEAN', o.outer.length ? '.T.' : '.F.']]));
       for (const w of o.openings) {
-        const u = o.u, n = o.n, c = w.c, hw = w.w / 2, ht = o.t / 2 + 10, box = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([x, y]) => [c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y]);
+        const u = w.u, n = w.n, c = w.c, hw = w.w / 2, ht = o.t / 2 + 10, box = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([x, y]) => [c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y]);
         let host = null;
         if (plain) { host = put(`IFCOPENINGELEMENT(${G('o' + w.id)},${H},${str('Opening ' + w.id)},$,$,${place(pl)},${shape([rep([prism(box, w.z0 - z, w.h)], 'SweptSolid')])},$,.OPENING.)`); put(`IFCRELVOIDSELEMENT(${G('v' + w.id)},${H},$,$,${e},${host})`); }
         if (w.kind === 'opening') continue; const T = w.type === 'door', sh = meshes(w, z);
@@ -55,9 +55,11 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
       if (o.type === 'roof') { e = put(`IFCROOF(${head('Roof')},.${{ flat: 'FLAT_ROOF', gable: 'GABLE_ROOF', hip: 'HIP_ROOF', shed: 'SHED_ROOF' }[o.kind]}.)`); q = qty(o.id, 'Qto_RoofBaseQuantities', [['AREA', 'NetArea', vol(o.id) / (o.t / 1e3)]]); }
       if (o.type === 'stair') { e = put(`IFCSTAIR(${head('Stair')},.${o.kind === 'straight' ? 'STRAIGHT_RUN_STAIR' : 'HALF_TURN_STAIR'}.)`); q = pset(o.id, 'Pset_StairCommon', [['NumberOfRiser', 'IFCCOUNTMEASURE', num(o.n)], ['RiserHeight', 'IFCPOSITIVELENGTHMEASURE', num(o.r)], ['TreadLength', 'IFCPOSITIVELENGTHMEASURE', num(o.tread)]]); }
       if (o.type === 'column') { e = put(`IFCCOLUMN(${head('Column')},.COLUMN.)`); q = qty(o.id, 'Qto_ColumnBaseQuantities', [['LENGTH', 'Length', o.h], ['VOLUME', 'NetVolume', vol(o.id)]]); }
+      if (o.type === 'railing') { e = put(`IFCRAILING(${head('Railing')},.GUARDRAIL.)`); q = qty(o.id, 'Qto_RailingBaseQuantities', [['LENGTH', 'Length', o.lines.reduce((s, l) => s + l.reduce((t, p, i) => t + (i ? Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0), 0)]]); }
+      if (o.type === 'dormer') { e = put(`IFCBUILDINGELEMENTPROXY(${head('Dormer')},.NOTDEFINED.)`); q = qty(o.id, 'Qto_BuildingElementProxyQuantities', [['VOLUME', 'NetVolume', vol(o.id)]]); }
       if (o.type === 'volume') { e = put(`IFCBUILDINGELEMENTPROXY(${head('Volume')},.NOTDEFINED.)`); q = qty(o.id, 'Qto_BuildingElementProxyQuantities', [['VOLUME', 'NetVolume', vol(o.id)]]); }
     }
-    s.has.push(e); mat(o.mat, e); if (q) rel(o.id, e, q);
+    s.has.push(e); if (o.layers) { const k = o.build.id; if (!sets.has(k)) sets.set(k, { b: o.build, els: [] }); sets.get(k).els.push(e); } else mat(o.mat, e); if (q) rel(o.id, e, q);
   }
   for (const s of st) {
     for (const r of s.l.rooms) {
@@ -66,6 +68,8 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
     }
     if (s.has.length) put(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G('c' + s.l.id)},${H},$,$,(${s.has.join(',')}),${s.id})`); if (s.rooms.length) put(`IFCRELAGGREGATES(${G('rr' + s.l.id)},${H},$,$,${s.id},(${s.rooms.join(',')}))`);
   }
-  for (const [m, els] of mats) put(`IFCRELASSOCIATESMATERIAL(${G('m' + m)},${H},$,$,(${els.join(',')}),${put(`IFCMATERIAL(${str(MATERIALS[m].label)},$,$)`)})`);
+  const made = new Map(), stuff = (m) => { if (!made.has(m)) made.set(m, put(`IFCMATERIAL(${str(MATERIALS[m].label)},$,$)`)); return made.get(m); };
+  for (const [m, els] of mats) put(`IFCRELASSOCIATESMATERIAL(${G('m' + m)},${H},$,$,(${els.join(',')}),${stuff(m)})`);
+  for (const [k, { b, els }] of sets) put(`IFCRELASSOCIATESMATERIAL(${G('ms' + k)},${H},$,$,(${els.join(',')}),${put(`IFCMATERIALLAYERSET((${b.layers.map((l) => put(`IFCMATERIALLAYER(${l.mat === 'air' ? '$' : stuff(l.mat)},${num(l.t)},${l.mat === 'air' ? '.T.' : '.F.'},${str(MATERIALS[l.mat].label)},$,$,$)`)).join(',')}),${str(b.name)},$)`)})`);
   return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\nFILE_NAME(${str(doc.name + '.ifc')},'${stamp}',(''),('Alloy'),'Alloy Build','Alloy Build','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
 }

@@ -49,7 +49,7 @@ export function createView(el, { onFrame } = {}) {
   const drop = (m) => { G.model.remove(m.mesh, m.edges); m.mesh.geometry.dispose(); m.mesh.material.dispose(); m.edges.geometry.dispose(); m.edges.material.dispose(); };
   function style() {
     for (const { mesh, edges, body } of meshes.values()) {
-      const on = sel.has(body.id), roof = body.role === 'roof' || body.role === 'parapet'; mesh.visible = edges.visible = body.bbox.min[2] < top - 1 && !(hiddenRoof && roof);
+      const on = sel.has(body.id) || sel.has(body.el.of), roof = ['roof', 'parapet', 'dormer', 'dormer-roof'].includes(body.role) || body.el.type === 'dormer'; mesh.visible = edges.visible = body.bbox.min[2] < top - 1 && !(hiddenRoof && roof);
       mesh.material.clippingPlanes = edges.material.clippingPlanes = planes; mesh.material.side = planes.length ? THREE.DoubleSide : THREE.FrontSide;
       mesh.material.emissive.set(on ? num(FX.accent) : 0); mesh.material.emissiveIntensity = on ? 0.1 : 0; edges.material.color.set(on ? (theme === THEMES.dark ? num(FX.accent) : 0x0b7a58) : theme.edge); edges.material.opacity = on ? 1 : 0.55;
     }
@@ -87,8 +87,8 @@ export function createView(el, { onFrame } = {}) {
 
   /** Light up the flat face a pick landed on. */
   function showFace(h, color = FX.accent) {
-    clear(G.face); dirty = true; if (!h) return; const m = meshes.get(h.key); if (!m) return; const p = m.mesh.geometry.attributes.position.array, n = h.normal, w = h.point[0] * K * n[0] + h.point[1] * K * n[1] + h.point[2] * K * n[2], out = [];
-    for (let i = 0; i < p.length; i += 9) { let ok = true; for (let k = 0; k < 9 && ok; k += 3) if (Math.abs(p[i + k] * n[0] + p[i + k + 1] * n[1] + p[i + k + 2] * n[2] - w) > 1e-3) ok = false; if (ok) for (let k = 0; k < 9; k++) out.push(p[i + k] + n[k % 3] * 0.003); }
+    clear(G.face); dirty = true; if (!h) return; const m = meshes.get(h.key); if (!m) return; const arc = h.el.path?.arc && Math.abs(h.normal[2]) < 0.1 ? h.el.path.arc : null, away = (x, y, a, b) => Math.sign((x / K - arc.c[0]) * a + (y / K - arc.c[1]) * b), N = m.mesh.geometry.attributes.normal.array, w0 = arc && away(h.point[0] * K, h.point[1] * K, h.normal[0], h.normal[1]); const p = m.mesh.geometry.attributes.position.array, n = h.normal, w = h.point[0] * K * n[0] + h.point[1] * K * n[1] + h.point[2] * K * n[2], out = [];
+    for (let i = 0; i < p.length; i += 9) { let ok = true; if (arc) ok = Math.abs(N[i + 2]) < 0.1 && away(p[i], p[i + 1], N[i], N[i + 1]) === w0 && Math.abs(Math.hypot(p[i] / K - arc.c[0], p[i + 1] / K - arc.c[1]) - Math.hypot(h.point[0] - arc.c[0], h.point[1] - arc.c[1])) < 8; else for (let k = 0; k < 9 && ok; k += 3) if (Math.abs(p[i + k] * n[0] + p[i + k + 1] * n[1] + p[i + k + 2] * n[2] - w) > 1e-3) ok = false; if (ok) for (let k = 0; k < 9; k++) out.push(p[i + k] + (arc ? N[i + k] : n[k % 3]) * 0.003); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); G.face.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: hex(color), transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: planes })));
   }
   /** Preview marks: [{ k:'line'|'area', pts (mm, [x,y,z]), color, closed, dash }]. */

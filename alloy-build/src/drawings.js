@@ -3,11 +3,11 @@
 // Coordinates are millimetres in the building. A drawing: { id, title, items, box: { min, max }, scale (chosen), north }.
 import { MATERIALS } from './doc.js';
 import { frameOf, project, toView } from './project.js';
-import { add, sub, mul, along, dist, dot, unit, left, mid, bounds, hatch, rot } from './geom.js';
+import { add, sub, mul, along, dist, dot, cross, unit, left, mid, bounds, hatch, rot, tidy } from './geom.js';
 
 export const PEN = { cut: 0.5, edge: 0.18, fine: 0.13, sym: 0.25 };
 export const SCALES = [20, 25, 50, 75, 100, 150, 200, 250, 500, 1000];
-const LAYER = { wall: 'WALL', slab: 'FLOOR', roof: 'ROOF', parapet: 'ROOF', stair: 'STAIR', column: 'COLUMN', volume: 'VOLUME', window: 'WINDOW', glass: 'GLASS', door: 'DOOR', leaf: 'DOOR' };
+const LAYER = { wall: 'WALL', slab: 'FLOOR', roof: 'ROOF', parapet: 'ROOF', stair: 'STAIR', column: 'COLUMN', volume: 'VOLUME', window: 'WINDOW', glass: 'GLASS', door: 'DOOR', leaf: 'DOOR', railing: 'RAILING', dormer: 'DORMER', 'dormer-roof': 'ROOF' };
 export const fmtLen = (mm, units = 'm') => { if (units === 'mm') return String(Math.round(mm)); if (units === 'ft') { let i = Math.round(mm / 25.4 * 2) / 2, f = Math.floor(i / 12); i -= f * 12; return `${f}'${i ? ' ' + i + '"' : ''}`; } return (mm / 1000).toFixed(2); };
 export const fmtArea = (m2, units = 'm') => (units === 'ft' ? `${Math.round(m2 * 10.7639)} sq ft` : `${m2.toFixed(1)} m²`);
 
@@ -18,9 +18,14 @@ function chain(lines) {
   const out = []; for (const g of by.values()) { g.iv.sort((a, b) => a[0] - b[0]); let c = null; const put = () => out.push({ key: g.key, a: add(mul(g.v, c[0]), mul(g.n, g.o)), b: add(mul(g.v, c[1]), mul(g.n, g.o)) }); for (const t of g.iv) { if (c && t[0] <= c[1] + 1) c[1] = Math.max(c[1], t[1]); else { if (c) put(); c = [...t]; } } if (c) put(); } return out;
 }
 const boxOf = (items) => bounds(items.flatMap((i) => (i.k === 'fill' ? i.loops.flat() : i.k === 'text' ? [i.at] : i.pts)));
-const cutItems = (cuts, scale) => cuts.flatMap(({ key, loops }) => {
+/** Cut faces with their hatch. Layers inside one wall get a fine line between them and one heavy outline round the whole, air gaps included. */
+const cutItems = (cuts, scale, wasm) => {
+  const W = cuts.filter((c) => c.key.startsWith('WALL|')), layered = W.length > 1 && wasm, out = cutFaces(cuts, scale, layered); if (!layered) return out;
+  const one = wasm.CrossSection.union(W.map((c) => new wasm.CrossSection(c.loops, 'EvenOdd'))), grown = one.offset(41, 'Miter', 4), whole = grown.offset(-41, 'Miter', 4); for (const l of whole.toPolygons()) out.push({ k: 'line', pts: tidy(l.map((p) => [p[0], p[1]]), 1), closed: true, w: PEN.cut, layer: 'WALL' }); [one, grown, whole].forEach((c) => c.delete()); return out;
+};
+const cutFaces = (cuts, scale, layered) => cuts.flatMap(({ key, loops }) => {
   const [layer, m] = key.split('|'), M = MATERIALS[m] || MATERIALS.plaster;
-  return [{ k: 'fill', loops, tone: 'cut', mat: m, layer }, ...M.hatch.flatMap(([a, g]) => hatch(loops, a, g * scale).map((pts) => ({ k: 'line', pts, w: PEN.fine, tone: 'hatch', layer: 'HATCH' }))), ...loops.map((l) => ({ k: 'line', pts: l, closed: true, w: PEN.cut, layer }))];
+  return [{ k: 'fill', loops, tone: 'cut', mat: m, layer }, ...M.hatch.flatMap(([a, g]) => hatch(loops, a, g * scale).map((pts) => ({ k: 'line', pts, w: PEN.fine, tone: 'hatch', layer: 'HATCH' }))), ...loops.map((l) => ({ k: 'line', pts: l, closed: true, w: layered && layer === 'WALL' ? PEN.edge : PEN.cut, layer }))];
 });
 const seen = (lines) => chain(lines).map((l) => ({ k: 'line', pts: [l.a, l.b], w: PEN.edge, layer: l.key.split('|')[0] }));
 
@@ -37,8 +42,11 @@ function dimension(o, u, ps, units, scale, flip = 1) {
 /** Doors with their swing, and windows, as lines on a plan cut at height z. */
 export function symbols(l, z) {
   const items = [], S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
+  for (const w of l.walls) if (w.kind === 'curtain' && w.z0 < z && w.z1 > z) { // glass between the frames, broken at doors
+    const gaps = w.openings.map((o) => [o.at - o.w / 2, o.at + o.w / 2]).sort((a, b) => a[0] - b[0]); let s = 0; for (const [a, b] of [...gaps, [w.len, w.len]]) { if (a - s > 5) { const N = w.path.arc ? Math.max(2, Math.ceil((a - s) / 150)) : 1; for (const [d, pen, ly] of [[w.t / 2, PEN.edge, 'WINDOW'], [-w.t / 2, PEN.edge, 'WINDOW'], [6, PEN.fine, 'GLASS'], [-6, PEN.fine, 'GLASS']]) S(Array.from({ length: N + 1 }, (_, i) => { const q = w.path.at(s + (a - s) * i / N); return along(q.p, q.n, d); }), pen, ly); } s = Math.max(s, b); }
+  }
   for (const w of l.walls) for (const o of w.openings) {
-    const h = o.w / 2, t = w.t / 2, at = (x, y) => add(o.c, add(mul(w.u, x), mul(w.n, y))), cutIt = o.z0 < z && o.z1 > z;
+    const h = o.w / 2, t = w.t / 2, at = (x, y) => add(o.c, add(mul(o.u, x), mul(o.n, y))), cutIt = o.z0 < z && o.z1 > z;
     if (o.type === 'window') {
       const dash = cutIt ? null : [2, 1.5]; S([at(-h, t), at(h, t)], PEN.edge, 'WINDOW', { dash }); S([at(-h, -t), at(h, -t)], PEN.edge, 'WINDOW', { dash }); if (!cutIt) S([at(-h, 0), at(h, 0)], PEN.edge, 'WINDOW', { dash }); if (cutIt) { S([at(-h, 25), at(h, 25), at(h, -25), at(-h, -25)], PEN.sym, 'WINDOW', { closed: true }); S([at(-h, 0), at(h, 0)], PEN.fine, 'GLASS'); } continue;
     }
@@ -54,7 +62,7 @@ export function symbols(l, z) {
 export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
   const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
   const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && b.bbox.min[2] < z);
-  const r = project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 }); items.push(...seen(r.lines), ...cutItems(r.cuts, scale));
+  const r = project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 }); items.push(...seen(r.lines), ...cutItems(r.cuts, scale, wasm));
   const S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
   items.push(...symbols(l, z));
   for (const s of model.items.filter((x) => x.type === 'stair' && x.level === l.id)) { // the part above the cut is dashed; the arrow climbs
@@ -75,8 +83,8 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, no
   if (l.outline) { // two strings on each side: openings and corners, then the whole
     const B = bounds(l.outline);
     for (const [u, ax, lo, flip] of [[[1, 0], 0, true, 1], [[1, 0], 0, false, -1], [[0, 1], 1, true, -1], [[0, 1], 1, false, 1]]) {
-      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.outline.map((p) => p[ax]), near = [];
-      for (const w of l.walls) if (w.outer.length && Math.abs(w.u[k]) < 0.01) { const f0 = w.a[k], hid = l.walls.some((x) => x !== w && Math.abs(x.u[k]) < 0.01 && s * (x.a[k] - f0) > 1 && Math.min(x.a[ax], x.b[ax]) < Math.max(w.a[ax], w.b[ax]) - 300 && Math.max(x.a[ax], x.b[ax]) > Math.min(w.a[ax], w.b[ax]) + 300); if (!hid) for (const o of w.openings) near.push(o.c[ax] - o.w / 2, o.c[ax] + o.w / 2); }
+      const k = 1 - ax, edge = lo ? B.min[k] : B.max[k], s = lo ? -1 : 1, ps = l.outline.filter((p, i, a) => { const q = a[(i + a.length - 1) % a.length], r = a[(i + 1) % a.length]; return Math.abs(cross(unit(sub(p, q)), unit(sub(r, p)))) > 0.2 || p[ax] === B.min[ax] || p[ax] === B.max[ax]; }).map((p) => p[ax]), near = []; // corners, not the chords of a curve
+      for (const w of l.walls) if (w.outer.length && !w.path.arc && Math.abs(w.u[k]) < 0.01) { const f0 = w.a[k], hid = l.walls.some((x) => x !== w && Math.abs(x.u[k]) < 0.01 && s * (x.a[k] - f0) > 1 && Math.min(x.a[ax], x.b[ax]) < Math.max(w.a[ax], w.b[ax]) - 300 && Math.max(x.a[ax], x.b[ax]) > Math.min(w.a[ax], w.b[ax]) + 300); if (!hid) for (const o of w.openings) near.push(o.c[ax] - o.w / 2, o.c[ax] + o.w / 2); }
       const past = l.roof && !l.roof.empty ? l.roof.overhang / scale : 0, at = (d) => (d += past, ax === 0 ? [0, edge + s * d * scale] : [edge + s * d * scale, 0]); const inner = [...ps, ...near];
       if (new Set(inner.map(Math.round)).size > 2) items.push(...dimension(at(9), u, inner, units, scale, flip)); items.push(...dimension(at(16), u, [B.min[ax], B.max[ax]], units, scale, flip));
     }
@@ -87,7 +95,7 @@ export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, no
 const SIDE = { south: [0, -1, 0], east: [1, 0, 0], north: [0, 1, 0], west: [-1, 0, 0] };
 function upright(model, bodies, wasm, n, at, scale, meta) {
   const f = frameOf(n, [0, 0, 1]), items = [], floor = model.levels[0].elev - 1;
-  const r = project(byMat(bodies), f, wasm, { at }); items.push(...seen(meta.kind === 'elevation' ? r.lines.filter((x) => x.a[1] > floor && x.b[1] > floor) : r.lines), ...cutItems(r.cuts, scale));
+  const r = project(byMat(bodies), f, wasm, { at }); items.push(...seen(meta.kind === 'elevation' ? r.lines.filter((x) => x.a[1] > floor && x.b[1] > floor) : r.lines), ...cutItems(r.cuts, scale, wasm));
   if (!items.length) return { ...meta, items, box: { min: [0, 0], max: [1000, 1000] }, scale };
   const B = boxOf(items), ground = model.levels[0].elev; items.push({ k: 'line', pts: [[B.min[0] - 8 * scale, ground], [B.max[0] + 8 * scale, ground]], w: 0.7, layer: 'GROUND' });
   for (const l of model.levels) { const x = B.max[0] + 6 * scale, y = l.elev; items.push({ k: 'line', pts: [[x - 2 * scale, y], [x + 16 * scale, y]], w: PEN.fine, layer: 'LEVEL', dash: [3, 1.2] }, { k: 'text', at: [x + 1 * scale, y + 0.9 * scale], s: `${l.name}  ${l.elev >= 0 ? '+' : ''}${(l.elev / 1000).toFixed(2)}`, size: 1.8, align: 'start', rot: 0, layer: 'LEVEL' }); }
@@ -104,7 +112,7 @@ export function section(model, bodies, wasm, which, pos, { scale = 100 } = {}) {
 export function sectionAt(model, which) {
   const k = which === 'long' ? 1 : 0, st = model.items.find((x) => x.type === 'stair'), O = model.levels.find((l) => l.outline)?.outline; if (!O) return 0;
   const b = bounds(O); let p = st ? (bounds(st.foot).min[k] * 0.75 + bounds(st.foot).max[k] * 0.25) : (b.min[k] + b.max[k]) / 2;
-  for (let i = 0; i < 40; i++) { const w = model.levels.flatMap((l) => l.walls).find((w2) => Math.abs(w2.u[k]) < 0.01 && Math.abs(w2.a[k] - p) < w2.t / 2 + 30); if (!w) break; p = w.a[k] + (w.t / 2 + 60) * (p >= w.a[k] ? 1 : -1); }
+  for (let i = 0; i < 40; i++) { const w = model.levels.flatMap((l) => l.walls).find((w2) => !w2.path.arc && Math.abs(w2.u[k]) < 0.01 && Math.abs(w2.a[k] - p) < w2.t / 2 + 30); if (!w) break; p = w.a[k] + (w.t / 2 + 60) * (p >= w.a[k] ? 1 : -1); }
   return Math.round(p);
 }
 export const pickScale = (w, h, W, H) => SCALES.find((s) => w / s <= W && h / s <= H) || SCALES.at(-1);

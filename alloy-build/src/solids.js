@@ -13,7 +13,7 @@ export function createSolids(wasm) {
       for (const p of parts) {
         live.add(p.key); const sig = strip(p.features); let c = cache.get(p.key);
         if (!c || c.sig !== sig) {
-          c?.res.dispose(); const res = build({ params: [], features: p.features, assets: {}, bodies: {}, settings: { detail: 32 } }, wasm); built++;
+          c?.res.dispose(); const res = build({ params: [], features: p.features, assets: p.assets || {}, bodies: {}, settings: { detail: 32 } }, wasm); built++;
           const bad = Object.values(res.status).find((s) => !s.ok); c = { sig, res, error: bad?.error }; cache.set(p.key, c);
         } else kept++;
         if (c.error) errors.push({ id: o.id, message: c.error });
