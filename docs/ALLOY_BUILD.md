@@ -44,14 +44,14 @@ One typed document holds the building. Everything else is computed from it.
 
 | Layer | What it does | Where |
 | --- | --- | --- |
-| Building document | Levels, walls, openings, floors, roofs, stairs, columns, free volumes. Millimetres. Any size can be a formula. Every change is a typed step with undo and locks | `alloy-build/src/doc.js` |
+| Building document | Levels, walls and their types, openings, floors, roofs, dormers, stairs, railings, columns, free volumes, repeats, and where a traced drawing lies. Millimetres. Any size can be a formula. Every change is a typed step with undo and locks | `alloy-build/src/doc.js` |
 | Resolver | Joins walls at corners and tees, finds rooms, fits floors and roofs to the walls | `alloy-build/src/resolve.js` |
 | Solids | Each part becomes a short list of Alloy modelling steps, built by the shared kernel. Only parts that changed are rebuilt | `packages/kernel`, `packages/core` |
 | Outputs | 3D view, plan, section, elevation, schedules, sun, IFC, DXF, PDF, OBJ, STL | `alloy-build/src/` |
 
 Because parts are Alloy modelling steps, the exact kernel Forge uses can build the same building later. That is the route to STEP and to a facade bracket opened in Forge.
 
-## First version
+## First version (22 Dec 2026)
 
 **In:**
 
@@ -65,13 +65,26 @@ Because parts are Alloy modelling steps, the exact kernel Forge uses can build t
 - Touch and pen from the start: one finger draws, two move the view, a pen draws while fingers move the view. The layout fits a phone, a tablet and a desktop
 - IFC4, DXF, PDF, SVG, OBJ and STL out. Files stay on the user's device
 
-**Out, on purpose:** image rendering, curved walls, layered wall build-ups, IFC, DWG or SKP import, live multi-user editing, structural design, and any claim of code compliance.
+**Out, on purpose:** image rendering, IFC, DWG or SKP import, live multi-user editing, structural design, and any claim of code compliance.
+
+## Stage B1, built (23 Dec 2026)
+
+- Walls that curve, lean or have a sloping top. Glass walls in a frame. Wall types made of layers, six ready and any number of your own: one change to a type reaches every wall that uses it, and the layers show in the plan, the lists and IFC
+- Stairs that turn, L-shaped and U-shaped, beside straight and dog-leg. Railings along a line, on a stair and round its opening. Dormers, gable or shed, that open the roof
+- Copy, mirror, group, and live repeats: change the first window and the row follows
+- A DXF or a picture under the model to trace, set to scale from one known length. The pointer catches the corners and lines of a DXF
+- Point at a wall in plan and type how wide the room is to be
+- The prompt bar knows all of it
+
+**The proof.** The Honor, a house from a 1921 mail-order catalogue (public domain, 38 × 28 ft on two floors), was modelled from the two plans printed there, by pointer and keyboard only, in a simulated browser. It took about 270 actions and gave 19 doors and 3 plain openings, 31 windows, 22 rooms and closets, the turning stair, the roof, two chimneys and the porch. Built area came to 2,127 sq ft (197.6 m²) against 2,128 from the printed size. On the ground floor, five sizes were typed and the other printed sizes then came out within 3 inches. Upstairs, traced by eye alone, the rooms are within 7 inches. IFC and DXF of the house pass the same outside checkers with no issues. Left out: the curved eaves over its front windows, the basement and its stair, and the furniture.
+
+**Limits.** Curved walls cannot lean or slope. A gable or shed roof needs a right-angled or convex outline. DWG has to be saved as DXF first. Lines in a DXF are traced, not turned into walls by themselves.
 
 ## Stages after that
 
 | Stage | What it adds | Done when |
 | --- | --- | --- |
-| B1. Design it | Curved and sloped walls, wall types with layers, curtain walls, railings, dormers, groups and repeats, DXF and image underlay to trace | A real house of 200 m² can be modelled from its plan without leaving Build |
+| B1. Design it (built) | Curved and sloped walls, wall types with layers, curtain walls, railings, dormers, groups and repeats, DXF and image underlay to trace | A real house of 200 m² can be modelled from its plan without leaving Build. Met on 23 Dec 2026, in a simulated browser |
 | B2. Document it | Dimension and note tools that stay attached, details, several sheets, drawing register, revisions, tender schedules | One small project goes to a contractor from Build alone |
 | B3. Exchange it | IFC import, DWG through DXF, SKP import, STEP through the exact kernel, open a part in Forge | IFC opens without errors in Revit, Archicad and Solibri |
 | B4. Analyse it | Daylight, heat gain and loss, a structural sketch check, embodied carbon, room rules per city | Each result is checked against a published reference, as Forge does |
@@ -104,7 +117,7 @@ Decided on 23 Dec 2026: `alloy-build/` is under the [Alloy Paid Commercial Licen
 ## Risks
 
 - **Modelling feel.** SketchUp's snapping has had twenty years of tuning. If drawing feels worse in the first ten minutes, nothing else counts. Test with real architects before B2.
-- **Roofs.** Hip and gable roofs work on right-angled and convex outlines. Others are refused with a message until B1.
+- **Roofs.** Hip and gable roofs work on right-angled and convex outlines. Others are still refused with a message.
 - **IFC.** Files that validate can still import badly. B3 needs tests in the real programs.
 - **Devices.** Touch and pen were built and tried in a simulated browser only. A real phone, a real iPad and Pencil come next.
-- **Size.** Large buildings have not been measured on a phone.
+- **Size.** The 200 m² house rebuilds in 20 to 80 ms after a change on a server processor. Larger buildings, and any building on a real phone, have not been measured.
