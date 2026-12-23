@@ -9,22 +9,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { prepareInput } from './src/analysis/setup.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { tierOf, validateManifest } from './src/ext/manifest.js';
-import { createResolver } from './src/ext/resolve.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { tierOf, validateManifest } from '../packages/core/src/ext/manifest.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS, coreScript } from './tools/bundle-ext.mjs';
 import { kernelSource, rewrite } from './tools/gen-lbm-kernel.mjs';
-import { lintCaseFile, loadCaseFiles } from './analysis-validation/harness.mjs';
+import { lintCaseFile, loadCaseFiles, projectFor } from './analysis-validation/harness.mjs';
 import * as LBM from './analysis/voxel-core/lbm.js';
 import * as GLBM from './analysis/voxel-core/gpu-lbm.js';
+import { machineSpeed, speedAfterRun, scaledLimit, describeLimit, REF_RATE } from './tools/test-speed.mjs'; // TF-1: wall-clock limits scaled by a speed check of this machine
 
 let wasm; const HOSTS = [];
 before(async () => { wasm = await Module(); wasm.setup(); });
@@ -191,6 +192,49 @@ test('domain: the case becomes a lattice with walls, a margin, boundary cells on
   assert.throws(() => core.buildDomain(input, { ...s, h_mm: 0.05 }, { backendKind: 'cpu', device: 'laptop' }), /exceed the limit/);
 });
 
+// ───────── A5-fix: the openings keep their true area in the lattice, Normal resolves them, a free stream runs at lattice speed 0.08
+test('openings (A5-fix): the conservative voxelizer keeps only the voxels wholly inside an opening; every opening gets its true area back in the grid, at any voxel', async () => {
+  const c = loadCaseFiles('airflow.json')[0].data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam'), I = inputOf(projectFor(c)); // two 30 x 16 mm vents, 480 mm² each
+  const G = await import('./analysis/voxel-core/grid.js'), bb = { lo: [-40, -25, 0], hi: [40, 25, 30] }, meshes = I.bodies.map((b, i) => ({ positions: b.positions, indices: b.indices, id: i + 1 }));
+  // the root cause, as CX-10 measured it: at the Normal CPU voxel (3.436 mm, the case's grid before A5-fix) the conservative fill leaves 3 x 7 open voxels per vent, 248 of 480 mm²
+  { const s = { ...core.parseSettings({ quality: 'normal', backend: 'cpu' }).settings, freeSpeed: 2 }, D = core.buildDomain(I, s, { backendKind: 'cpu', device: 'laptop' }), h = D.h;
+    const vm = G.buildVoxelModel({ meshes, bbox: { lo: D.grid.origin, hi: D.grid.origin.map((o, k) => o + D.dims[k] * h) }, h, budget: 1, maxActive: Infinity, maxTotal: 1e7 }), [nx, ny] = D.dims, i0 = Math.floor((-40 - D.grid.origin[0]) / h + 1e-6);
+    let open = 0; for (let k = 0; k < D.dims[2]; k++) for (let j = 0; j < ny; j++) { const y = D.grid.origin[1] + (j + 0.5) * h, z = D.grid.origin[2] + (k + 0.5) * h; if (y < -25 || y > 25 || z < 0 || z > 30) continue; const m = vm.mat[i0 + nx * (j + ny * k)]; if (m === 0 || m === G.CAVITY) open++; }
+    assert.ok(Math.abs(h - 3.436) < 0.01, `the Normal CPU voxel ${h}`); assert.equal(open, 21, `the conservative fill alone: ${open} open voxels in the -x wall (CX-10's 248 mm²)`);
+    const v = core.findVents(D, { ux: new Float32Array(D.N), uy: new Float32Array(D.N), uz: new Float32Array(D.N) }, { velToSI: 1 });
+    assert.equal(v.length, 2); for (const x of v) assert.ok(Math.abs(x.area_m2 * 1e6 - 480) <= 0.5 * h * h + 0.03 * 480, `${x.face}: ${(x.area_m2 * 1e6).toFixed(0)} mm² against 480 (one column is ${(h * h).toFixed(1)} mm²)`);
+    assert.ok(D.opened.reopened >= 30 && D.opened.cells === D.opened.reopened, `columns reopened ${D.opened.reopened}`); }
+  // the probe: each opening's area to 3 % and its width, whatever the probe voxel; and the narrowest opening that matters
+  for (const hp of [0.43, 0.3, 0.25, 0.2]) { const r = core.probeOpenings({ bb, meshes, hProbe: hp, hGrid: 2 }); assert.equal(r.openings.length, 2, `probe ${hp}`); for (const o of r.openings) { assert.ok(Math.abs(o.area - 480) < 0.03 * 480, `probe ${hp}: ${o.area.toFixed(1)} mm²`); assert.ok(Math.abs(o.width - 16) < 0.5, `probe ${hp}: width ${o.width}`); } }
+  assert.ok(Math.abs(core.narrowestOpening(I, 3.436) - 16) < 0.5);
+  // the grid's opening area at four voxels: within half a column (and the probe's 3 %) of the true 960 mm²
+  for (const h of [3.436, 2.53, 2.04, 1.7]) {
+    const s = { ...core.parseSettings({ quality: 'normal', backend: 'cpu', h_mm: h }).settings, freeSpeed: 2 }, D = core.buildDomain(I, s, { backendKind: 'cpu', device: 'laptop' });
+    const v = core.findVents(D, { ux: new Float32Array(D.N), uy: new Float32Array(D.N), uz: new Float32Array(D.N) }, { velToSI: 1 }), a = v.reduce((t, x) => t + x.area_m2 * 1e6, 0);
+    assert.equal(v.length, 2); assert.ok(Math.abs(a - 960) <= h * h + 0.03 * 960, `${h} mm: the grid has ${a.toFixed(0)} mm² of opening, the model 960`);
+  }
+  // the centre-sampled voxelizer is left as it is (no area pass), and the small test enclosure's vents keep their area too
+  const P = enclosure({}), s0 = { ...core.parseSettings({ ...P.ext[EXT].settings, quality: 'normal' }).settings, freeSpeed: 2 };
+  assert.equal(core.buildDomain(inputOf(P), { ...s0, voxelizer: 'centre' }, { backendKind: 'cpu', device: 'laptop' }).opened, null);
+  const D2 = core.buildDomain(inputOf(P), s0, { backendKind: 'cpu', device: 'laptop' }), v2 = core.findVents(D2, { ux: new Float32Array(D2.N), uy: new Float32Array(D2.N), uz: new Float32Array(D2.N) }, { velToSI: 1 });
+  for (const x of v2) assert.ok(Math.abs(x.area_m2 * 1e6 - 280) <= 0.5 * D2.h * D2.h + 0.03 * 280, `20 x 14 mm vent: ${(x.area_m2 * 1e6).toFixed(0)} mm² at ${D2.h.toFixed(2)} mm`);
+});
+
+test('vent floor (A5-fix): an explicit Normal or Fine forced run puts 8 voxels across the narrowest opening, never coarser than the budget, within 60 % of the time limit; a short limit caps it and says so; a free stream runs at lattice speed 0.08', () => {
+  const c = loadCaseFiles('airflow.json')[0].data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam'), I = inputOf(projectFor(c));
+  assert.equal(core.VENT_VOXELS, 8); assert.equal(core.uLatFor(false, true), 0.08); assert.equal(core.uLatFor(true, false), 0.04, 'natural convection keeps 0.04'); assert.equal(core.uLatFor(false, false), 0.04, 'fans with no free stream keep 0.04');
+  const base = { ...core.parseSettings(c.setup.ext[EXT].settings).settings, freeSpeed: 2 }, o = { gpu: false, device: 'laptop' };
+  const pl = core.ventFloorPlan(I, base, o);
+  assert.ok(pl && !pl.capped && Math.abs(pl.h - pl.width / 8) < 0.002 && Math.abs(pl.width - 16) < 0.5 && Math.abs(pl.hBudget - 3.436) < 0.01, JSON.stringify(pl));
+  assert.ok(pl.secs <= 0.6 * 300, `predicted ${pl.secs} s within 60 % of the 300 s limit`); assert.match(pl.note, /^Resolution: Normal\. The narrowest opening in the walls is 16\.\d mm \(measured from the model\), so the voxel is 2\.0\d mm, 8\.0 across it, instead of the 3\.44 mm the cell budget gives; about \d+ s\.$/);
+  const fine = core.ventFloorPlan(I, { ...base, quality: 'fine' }, o); assert.ok(fine && !fine.capped && Math.abs(fine.h - fine.width / 8) < 0.002 && fine.hBudget < pl.hBudget, 'Fine: 8 across too (its budget voxel is finer but still coarser than that): ' + JSON.stringify(fine));
+  const short = core.ventFloorPlan(I, { ...base, max_seconds: 60 }, o);
+  assert.ok(short.capped && short.h > short.hNeed && short.h < short.hBudget && short.secs <= 0.6 * 60 * 1.01, JSON.stringify(short)); assert.match(short.note, /limited by the time limit/); assert.match(short.note, /the 60 s limit allows \d\.\d\d mm \(the cell budget alone gives 3\.44 mm\), \d\.\d across it/);
+  const tiny = core.ventFloorPlan(I, { ...base, max_seconds: 10 }, o); assert.ok(tiny.capped && Math.abs(tiny.h - tiny.hBudget) < 0.002, 'never coarser than the budget voxel'); assert.match(tiny.note, /allows no finer grid than the 3\.44 mm the cell budget gives, 4\.\d across it/);
+  assert.equal(core.ventFloorPlan(I, base, { gpu: true, device: 'laptop' }), null, 'a laptop GPU budget (1.17 mm here) already resolves the vents');
+  const closed = inputOf(enclosure({ vents: false })); assert.equal(core.ventFloorPlan(closed, { ...core.parseSettings({ quality: 'normal' }).settings, freeSpeed: 2 }, o), null, 'no opening, no floor');
+});
+
 test('streamlines: a uniform field gives straight lines that stop at walls and leave the box; a stalled field gives none', () => {
   const grid = { origin: [0, 0, 0], h: 1, dims: [20, 10, 10], total: 2000 }, N = 2000, flags = new Uint8Array(N), U = new Float32Array(3 * N);
   for (let c = 0; c < N; c++) U[3 * c] = 1; for (let c = 0; c < N; c++) if ((c % 20) === 12) flags[c] = LBM.LBM_SOLID;
@@ -224,7 +268,7 @@ test('package: a vented case in a stream runs in a Worker with progress, returns
     assert.ok(get(r, 'dead_zone_fraction') >= 0 && get(r, 'dead_zone_fraction') <= 1); assert.equal(get(r, 'reference_speed'), 2);
     assert.deepEqual(r.fields.map((f) => [f.name, f.kind]), [['speed', 'voxel'], ['velocity', 'vector'], ['pressure', 'voxel'], ['dead_zone', 'voxel']]);
     const f = r.fields[0]; assert.equal(f.data.length, f.grid.dims[0] * f.grid.dims[1] * f.grid.dims[2]); assert.equal(r.fields[1].data.length, 3 * f.data.length); assert.ok(f.data.some((v) => Number.isNaN(v)), 'walls are NaN');
-    const text = r.warnings.join('\n'); assert.match(text, /Lattice: \d+×\d+×\d+ = [\d,]+ cells of [\d.]+ mm \(budget [\d,]+ for draft on the CPU; hard limit 2,200,000\)/); assert.match(text, /Solver: CPU/); assert.match(text, /Scaling: lattice speed 0\.04 stands for/);
+    const text = r.warnings.join('\n'); assert.match(text, /Lattice: \d+×\d+×\d+ = [\d,]+ cells of [\d.]+ mm \(budget [\d,]+ for draft on the CPU; hard limit 2,200,000\)/); assert.match(text, /Solver: CPU/); assert.match(text, /Scaling: lattice speed 0\.08 stands for/);
     assert.match(text, /Validity "estimate"/); assert.match(text, /OpenFOAM/); assert.match(text, /Dead zone: interior air slower than/); assert.match(text, /Assumption: Lattice Boltzmann/);
     const sl = overlays.filter((o) => o.id === 'streamlines' && o.ov).pop(); assert.ok(sl, 'the streamlines overlay was drawn'); assert.equal(sl.ov.kind, 'vectors'); assert.ok(sl.ov.lines && sl.ov.lines.length > 5 && sl.ov.positions.length === sl.ov.vectors.length); assert.equal(sl.ov.unit, 'm/s');
     assert.match(text, /streamlines drawn \(layer xyz\.mdhv\.airflow:streamlines\)/);
@@ -260,6 +304,7 @@ test('package: natural convection is experimental, CPU only, reports a hotter so
   try {
     const r = await s.runner.run(s.box.P, s.box.build, EXT, 'airflow'); assert.equal(r.validity, 'experimental');
     assert.ok(get(r, 'max_temperature_rise') > 0.5 && get(r, 'max_temperature') > 25, `rise ${get(r, 'max_temperature_rise')}`); assert.equal(get(r, 'heat_in'), 3); assert.ok(r.fields.some((f) => f.name === 'temperature' && f.unit === 'C'));
+    assert.equal(r.summary.find((x) => x.metric === 'max_temperature').unit, '°C', 'the hottest-solid row reads in °C like every other temperature row');
     assert.match(r.warnings.join('\n'), /EXPERIMENTAL/); assert.match(r.warnings.join('\n'), /CPU only/); assert.match(r.warnings.join('\n'), /Radiation is not modelled/);
     const rows = await s.runner.rows(s.box.P, s.box.build, { run: false }); assert.deepEqual(rows, [], 'a passive case has no forced-flow criteria (dead zone, through flow), so there is no row that could fail'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
   } finally { s.box.build.dispose(); }
@@ -283,16 +328,94 @@ test('package: Cancel stops a long run quickly; checks join the scorecard as har
 });
 
 // ───────── the validation harness and the case files
-test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the OpenFOAM cases are pending (skipped), and the slow cases are on demand', () => {
+test('harness: the committed case files are well formed, cover every A5 case of the spec, tolerances are single and as written, the forced OpenFOAM case has its CI reference and passes it (no divergence note since A5-fix) and the natural one is pending, and the slow cases are on demand', () => {
   const file = JSON.parse(fs.readFileSync('analysis-validation/cases/airflow.json', 'utf8')); assert.deepEqual(lintCaseFile(file), []);
   const ids = file.cases.map((c) => c.id);
   for (const id of ['cavity-re100', 'cavity-re1000', 'cylinder-strouhal', 'devahl-ra1e3', 'devahl-ra1e4', 'devahl-ra1e5', 'devahl-ra1e6', 'enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.ok(ids.includes(id), `the spec case ${id}`);
   for (const id of ids.filter((x) => x.startsWith('devahl'))) assert.deepEqual(file.cases.find((c) => c.id === id).calls[0].tol, { rel: 0.02 }, 'de Vahl Davis: Nusselt within 2 %');
   assert.deepEqual(file.cases.find((c) => c.id === 'cylinder-strouhal').calls[0].tol, { rel: 0.05 });
-  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) { const c = file.cases.find((x) => x.id === id); assert.equal(c.kind, 'reference'); assert.ok(!fs.existsSync(c.referenceFile), `no OpenFOAM reference exists for ${id}, so it is skipped`); }
+  for (const id of ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam']) assert.equal(file.cases.find((x) => x.id === id).kind, 'reference');
+  // CX-10: the forced case's reference was made in CI by a real OpenFOAM with a converged study of steady solves; the package misses it (a documented divergence)
+  const forced = file.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam'), ref = JSON.parse(fs.readFileSync(forced.referenceFile, 'utf8'));
+  assert.deepEqual(forced.expect.map((e) => [e.metric, e.refKey, e.tol]), [['through_flow', 'through_flow_L_s', { rel: 0.1 }]], 'the 10 % written in A5, unchanged');
+  assert.equal(forced.expectedDivergence, undefined, 'A5-fix: the package passes this case (0.940 against 0.966 L/s), so it carries no divergence note and a regression fails the build');
+  assert.equal(ref.source.request_kind, 'flow'); assert.equal(ref.source.openfoam_pin, '1912.200626-2build3'); assert.match(ref.source.openfoam_deb_sha256, /^[0-9a-f]{64}$/); assert.match(ref.source.produced_by, /GitHub Actions run \d+/);
+  assert.ok(Object.values(ref.source.study.changes).every((v) => v <= ref.source.study.tolerance.default), 'the study converged'); assert.ok(ref.source.info.converged === 1 || ref.source.info.settled === 1, 'the delivered solve was steady');
+  assert.ok(ref.values.through_flow_L_s > 0.9 && ref.values.through_flow_L_s < 1.0); assert.ok(Math.abs(ref.values.total_in_L_s - ref.values.total_out_L_s) / ref.values.total_in_L_s < 1e-3, 'the air in and out through the vents balance');
+  assert.ok(!fs.existsSync(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').referenceFile), 'no chtMultiRegionFoam reference exists (the runner has no such case), so it is skipped');
+  // owner's decision (20 Dec 2026): the forced case validates forced flow (and expects its own run to read validated); the natural case gates natural convection only;
+  // every other case (the reference problems, the closed box, the duct) is unscoped and gates every claim
+  assert.equal(forced.validates, 'forced'); assert.equal(forced.expectValidity, 'validated');
+  assert.equal(file.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam').validates, 'natural');
+  assert.deepEqual(file.cases.filter((c) => c.validates !== undefined).map((c) => c.id), ['enclosure-forced-vs-openfoam', 'enclosure-natural-vs-chtmultiregionfoam'], 'only the two enclosure cases are scoped');
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/airflow-slow.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []);
   assert.deepEqual(loadCaseFiles('airflow', true).map((f) => f.name), ['airflow-slow.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'airflow-slow.json'), 'the slow cases are not in the default run');
+});
+
+// ───────── validity (X-7, CX-10, A5-fix): validated only for the inputs of the OpenFOAM reference case, and only while every case that gates forced flow passes
+test('validity (X-7): a forced-flow run is validated only for the inputs of the OpenFOAM enclosure case AND only while every case that gates forced flow passes; since the owner\'s decision (20 Dec 2026) the reference inputs are validated', () => {
+  const cf = loadCaseFiles('airflow.json').find((f) => f.name === 'airflow.json'), c = cf.data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam');
+  const I = inputOf(projectFor(c)), { settings } = core.settingsOf(I), V = core.VALIDATION;
+  // the stored signature is the one of the case (it cannot go stale: change the case and this fails with the new value)
+  assert.equal(core.inputsSignature(I, settings), V.signature, `VALIDATION.signature is stale; the case now gives ${core.inputsSignature(I, settings)}`);
+  assert.equal(V.case, 'airflow/enclosure-forced-vs-openfoam'); assert.equal(V.reference, c.referenceFile);
+  // A5-fix: the package passes the OpenFOAM reference (0.940 against 0.966 L/s) and every unscoped case passes; the natural case is skipped (no reference) and is scoped to natural convection,
+  // so the owner's "validated for its forced-flow reference case only" holds: the record's scope is the forced case's scope, and no forced-gating case carries a divergence note
+  assert.equal(V.suite_passes, true, 'owner\'s decision (20 Dec 2026, docs/status/A5-fix.md); set this back to false with a blocked_by if a case that gates forced flow stops passing');
+  assert.equal(V.scope, 'forced'); assert.equal(c.validates, V.scope);
+  assert.ok(!cf.data.cases.some((x) => x.validates !== 'natural' && x.expectedDivergence), 'with suite_passes true no case that gates forced flow may carry a documented divergence');
+  const nat = cf.data.cases.find((x) => x.id === 'enclosure-natural-vs-chtmultiregionfoam'); assert.ok(!fs.existsSync(nat.referenceFile), 'the natural case has no reference, so it is skipped'); assert.equal(nat.validates, 'natural', 'and it gates natural convection only');
+  const now = core.validityFor(I, settings); assert.equal(now.validity, 'validated'); assert.match(now.why, /gates forced flow/); assert.match(now.why, /natural convection has no reference yet and stays experimental/);
+  // a record whose suite does not pass keeps the same inputs an estimate, and says why
+  const blocked = core.validityFor(I, settings, { ...V, suite_passes: false, blocked_by: 'one case does not pass: x' });
+  assert.equal(blocked.validity, 'estimate'); assert.match(blocked.why, /one case does not pass: x/); assert.match(blocked.why, /every case/);
+  // the validated path, with an injected record whose suite passes: exactly these inputs are validated ...
+  const ok = { ...V, suite_passes: true }, yes = core.validityFor(I, settings, ok);
+  assert.equal(yes.validity, 'validated'); assert.match(yes.why, /airflow-enclosure-openfoam\.json/);
+  // ... and any change of input is not: the air speed, a setting, the resolution, the backend, the geometry
+  const P2 = projectFor(c); P2.analysis.conditions.ambient.airspeed_ms = 3;
+  const cases = [
+    ['air speed', inputOf(P2), settings],
+    ['viscosity floor', I, { ...settings, min_tau: 0.52 }],
+    ['resolution', I, { ...settings, quality: 'fine' }],
+    ['backend', I, { ...settings, backend: 'auto' }],
+    ['geometry', { ...I, bodies: I.bodies.map((b) => ({ ...b, positions: b.positions.map((x, i) => (i === 0 ? x + 0.01 : x)) })) }, settings],
+  ];
+  for (const [what, input, s] of cases) { const g = core.validityFor(input, s, ok); assert.equal(g.validity, 'estimate', what); assert.match(g.why, /inputs differ/, what); }
+  assert.equal(core.validityFor(I, settings, null).validity, 'estimate', 'without a record nothing is validated');
+});
+
+// ───────── the OpenFOAM reference (X-7, CX-10): the flow job is like for like with the package's domain, its inputs hash catches a changed case,
+// and make-reference accepts only a real, steady, converged OpenFOAM result with every vent measured
+test('reference (X-7): the flow request mirrors the package (free stream, direction, box, sides, air); its inputs hash changes with the case; make-reference refuses what is not a steady OpenFOAM study and computes the through flow as the package does', async () => {
+  const { flowRequest, referenceRequest, inputsHash, airNu } = await import('./analysis-validation/reference-inputs.mjs');
+  const { referenceFromResult, SUPPORTED } = await import('./tools/make-reference.mjs');
+  const c = loadCaseFiles('airflow.json')[0].data.cases.find((x) => x.id === 'enclosure-forced-vs-openfoam');
+  const P = projectFor(c), B = build(P, wasm);
+  let req, h0;
+  try { ({ req } = referenceRequest('flow', P, B, {}, c)); h0 = inputsHash(req); assert.throws(() => flowRequest(P, B, {}, { id: 'x' }), /runnerFlow\.planes/); } finally { B.dispose(); }
+  assert.equal(req.kind, 'flow'); assert.equal(req.adapter, 'openfoam'); assert.equal(req.bodies.length, 1); assert.ok(!('material' in req.bodies[0]));
+  const f = req.flow; assert.deepEqual([f.speed_ms, f.dir, f.sides, f.turbulence, f.margin_mm, f.downstream_mm], [2, '+x', 'velocity', 'kOmegaSST', 28, 70], 'the package: 2 m/s along +x, 0.35 x 80 mm upstream and on the sides, 2.5 margins downstream, the free stream held on the sides');
+  assert.ok(Math.abs(f.nu_m2s - core.airProps(298.15).nu) / f.nu_m2s < 1e-5, 'the same air as the package');
+  assert.deepEqual(f.planes.map((p) => p.id), ['vent_minus_x', 'vent_plus_x', 'interior_mid']); assert.ok(f.planes.every((p) => !('role' in p)), 'the role is the case\'s, not the runner\'s');
+  const P2 = projectFor(c); P2.analysis.conditions.ambient.airspeed_ms = 3; const B2 = build(P2, wasm);
+  try { assert.notEqual(inputsHash(referenceRequest('flow', P2, B2, {}, c).req), h0, 'a changed free stream is another case'); } finally { B2.dispose(); }
+  const B3 = build(P, wasm); try { assert.equal(inputsHash(referenceRequest('flow', P, B3, { mesh_size_mm: 1.33, mesh_study: 'on' }, c).req), h0, 'the mesh options are the reference\'s own'); } finally { B3.dispose(); }
+  // make-reference
+  const spec = SUPPORTED['airflow/enclosure-forced-vs-openfoam'];
+  const row = (metric, value) => ({ metric, value, unit: '' });
+  const sum = [row('plane_vent_minus_x_forward', 0.96), row('plane_vent_minus_x_backward', 0.01), row('plane_vent_minus_x_faces', 112), row('plane_vent_minus_x_flow', 0.95), row('plane_vent_plus_x_forward', 0), row('plane_vent_plus_x_backward', 0.95), row('plane_vent_plus_x_faces', 112), row('plane_vent_plus_x_flow', -0.95), row('plane_interior_mid_flow', 0.95), row('mesh_cells', 31514), row('mesh_size', 2), row('iterations', 2000), row('steady', 1), row('converged', 0), row('settled', 1)];
+  const study = { converged: true, converged_solvers: [true, true], sizes_mm: [2, 1.33], tolerance: { default: 0.02 }, metrics: [{ metric: 'plane_vent_minus_x_flow', change: 0.008 }], second: [] };
+  const real = { solver_real: true, simulated: false, adapter: 'openfoam', summary: sum, study, qualification: null, info: { background_mm: 8, box_mm: {}, sides: 'velocity', turbulence: 'kOmegaSST' } };
+  assert.throws(() => referenceFromResult({ ...real, adapter: 'elmer' }, spec, { caseDef: c }), /not from a real OpenFOAM solve/);
+  assert.throws(() => referenceFromResult({ ...real, study: { ...study, converged: false } }, spec, { caseDef: c }), /did not converge/);
+  assert.throws(() => referenceFromResult({ ...real, study: { ...study, converged_solvers: [true, false] } }, spec, { caseDef: c }), /did not converge or settle/);
+  assert.throws(() => referenceFromResult({ ...real, summary: sum.map((r) => (r.metric === 'steady' ? row('steady', 0) : r)) }, spec, { caseDef: c }), /did not converge or settle/);
+  assert.throws(() => referenceFromResult({ ...real, summary: sum.map((r) => (r.metric === 'plane_vent_plus_x_faces' ? row('plane_vent_plus_x_faces', 0) : r)) }, spec, { caseDef: c }), /no cell face of the mesh crosses the vent plane vent_plus_x/);
+  const ok = referenceFromResult(real, spec, { caseDef: c, caseId: 'airflow/enclosure-forced-vs-openfoam', produced: '2030-01-01' });
+  assert.ok(Math.abs(ok.values.through_flow_L_s - 0.96) < 1e-12, 'in 0.96 (0.96 + 0), out 0.96 (0.01 + 0.95): the smaller of the totals, as the package counts it');
+  assert.equal(ok.values.total_out_L_s, 0.96); assert.equal(ok.source.tool, 'OpenFOAM (simpleFoam, k-omega SST)'); assert.equal(ok.source.mesh_elements, 31514); assert.match(ok.source.mesh, /snappyHexMesh/);
 });
 
 // ───────── resolution from the geometry, and a result that cannot be read as an answer (the starter enclosure, real OCCT build)
@@ -300,14 +423,24 @@ import { starterEnclosure, inputOf as occtInput } from './tools/analysis-fixture
 const ctxOf = () => ({ progress() {}, signal: { aborted: false } });
 const withSettings = (input, s) => { const i = { ...input, project: JSON.parse(JSON.stringify(input.project)) }; i.project.ext['xyz.mdhv.airflow'] = { ...(i.project.ext['xyz.mdhv.airflow'] || {}), settings: s }; return i; };
 
+// ───────── TF-1: the speed check that scales this file's wall-clock limits
+test('speed check (TF-1): the machine factor is the reference rate over the measured lattice rate, and a scaled limit is never below the written one', () => {
+  const ref = 3.9e6, at = (rate) => ({ rate, ref, factor: ref / rate });
+  assert.equal(scaledLimit(40, at(ref)), 40); assert.equal(scaledLimit(40, at(2 * ref)), 40, 'a faster machine never tightens or loosens: the written limit'); assert.equal(scaledLimit(40, at(ref / 2)), 80, 'twice as slow: twice the limit');
+  assert.equal(REF_RATE, ref); assert.equal(+/const LBM_RATE = \{ cpuNatural: ([\d.e]+),/.exec(fs.readFileSync('analysis/airflow/package-main.js', 'utf8'))[1], REF_RATE, 'the reference is the rate the airflow work budget assumes (LBM_RATE.cpuNatural)');
+  const sp = machineSpeed(); assert.ok(sp.rate > 0 && Number.isFinite(sp.factor) && Math.abs(sp.factor - ref / sp.rate) < 1e-12, JSON.stringify(sp)); assert.equal(sp.samples.length, 5);
+  assert.equal(machineSpeed(), sp, 'measured once per file'); console.log(describeLimit('this file', 40, sp));
+});
+
 test('auto resolution: the narrowest vent sets the voxel (half of it); when the time limit cannot afford that the run is refused with a plain reason, in a moment, and shows no flow numbers', async () => {
   const P = starterEnclosure(), { input } = await occtInput(P);
   assert.deepEqual(core.ventInfo(input), { count: 12, minWidth: 2.4 });
   const set = { ...core.parseSettings({ mode: 'natural', max_seconds: 30, detail: 'more' }).settings, freeSpeed: 0 };
   const pl = core.autoPlan(input, set, { natural: true, gpu: false, device: 'laptop' });
   assert.equal(pl.refuse, true); assert.ok(Math.abs(pl.hNeed - 1.2) < 1e-9 && pl.hTime > 1.9 && pl.secsNeed > 100, JSON.stringify(pl));
+  machineSpeed(); // TF-1: the file's speed check (already made by the test above), before the first timed run; each timed run adds a reading after it
   const t0 = Date.now(), r = await core.runAirflow(withSettings(input, { mode: 'natural', quality: 'auto', detail: 'more', max_seconds: 30, backend: 'cpu' }), ctxOf());
-  assert.ok(Date.now() - t0 < 3000, 'it does not spend the time limit to show nothing');
+  { const ms = Date.now() - t0, sp = speedAfterRun(), lim = scaledLimit(3000, sp); console.log(describeLimit(`refused auto plan, took ${ms} ms`, 3000, sp, 'ms')); assert.ok(ms < lim, `it does not spend the time limit to show nothing: ${ms} ms, limit ${lim.toFixed(0)} ms`); }
   assert.match(r.invalid, /The grid is too coarse to see the vents/); assert.match(r.invalid, /Allow \d+ min to run it properly/); assert.equal(r.fix.settings.max_seconds, pl.capNeed); assert.ok(r.fix.settings.max_seconds > pl.secsNeed && r.fix.settings.max_seconds < 1.3 * pl.secsNeed, 'the one tap gives the grid the vents need, with a little to spare'); assert.match(r.warnings[0], /too coarse/);
   assert.deepEqual(r.fields, []); assert.ok(!r.summary.some((x) => ['max_speed', 'through_flow', 'dead_zone_fraction'].includes(x.metric)), 'no normal-looking zero rows');
   assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']); assert.equal(r.validity, 'experimental');
@@ -344,7 +477,9 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.equal(core.ventInfo(input).minWidth, 2.4);
     const i = withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), t0 = Date.now();
     const r = await core.runAirflow(i, ctxOf()), secs = (Date.now() - t0) / 1000;
-    assert.ok(secs < (r.invalid ? 120 : 40), `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s`);
+    // TF-1: the limits (40 s for a valid result, 120 s for an honest invalid) were written for a machine at the reference rate; on a slower one they are scaled by the measured factor, never lowered
+    const base = r.invalid ? 120 : 40, sp = speedAfterRun(), lim = scaledLimit(base, sp); console.log(describeLimit(`fast default, ${label}, ${r.invalid ? 'invalid' : 'valid'} result, took ${secs.toFixed(1)} s`, base, sp));
+    assert.ok(secs < lim, `about 30 s or less on this CPU (the machine may be loaded; an honest invalid on a very slow machine may take longer): ${secs.toFixed(1)} s, limit ${lim.toFixed(1)} s (${base} s x max(1, speed factor ${sp.factor.toFixed(2)}))`);
     if (r.invalid) { // a slower machine than the planner's calibration may still run out of time: then it must say so, correctly, with the one tap that gives more
       assert.match(r.invalid, /the 30 s time limit was used up \(counted in lattice updates, not by the clock\)/, 'the honest alternative is the time limit, not a mislabelled step limit: ' + r.invalid);
       assert.ok(r.fix && r.fix.settings.max_seconds > 30, 'with a More time fix'); assert.equal(rowOf(r, 'converged'), 0, 'never settled and valid at once'); return;
@@ -354,8 +489,19 @@ for (const [label, make] of [['the starter board enclosure', () => starterEnclos
     assert.ok(rowOf(r, 'vent_area_grid') > 0.5 * rowOf(r, 'vent_area_design') && rowOf(r, 'vent_area_grid') < 2 * rowOf(r, 'vent_area_design'), 'the opened area stays near the design area');
     assert.match(r.warnings[0], /^COARSE RESULT, lower confidence: \d\.\d\d mm voxels/);
     assert.ok(r.warnings.some((w) => /Resolution: COARSE/.test(w)));
+    // r17: the lattice line said "budget … for normal" on a COARSE fast run; the fast plan sets the voxel, not the budget
+    const lat = r.warnings.find((w) => /^Lattice: /.test(w)); assert.match(lat, /voxel set by the fast plan, a coarse grid, not by a cell budget/); assert.ok(!/for normal/.test(lat), lat);
   });
 }
+
+// r17: a 5 s time limit made the flow blow up on every retry and the card showed the solver's own words ("lattice speed 0.00 … smagorinsky constant")
+test('unstable on every retry: a plain invalid result, no solver jargon, and a one-tap fix to the default limit when the limit was short', () => {
+  const r = core.unstableResult(core.parseSettings({ max_seconds: 5 }).settings, true, ['earlier note']);
+  assert.match(r.invalid, /^Airflow did not finish: the air flow went unstable on the grid 5 s allows, so there are no numbers\. Allow 18 s and run again/);
+  assert.ok(!/lattice speed|smagorinsky|step \d/i.test(r.invalid), r.invalid);
+  assert.deepEqual(r.fix.settings, { max_seconds: 18 }); assert.equal(r.fix.label, 'Allow 18 s and run'); assert.deepEqual(r.na, ['dead-zone-fraction', 'through-flow']);
+  const l = core.unstableResult(core.parseSettings({ max_seconds: 90 }).settings, false, []); assert.equal(l.fix, undefined); assert.match(l.invalid, /finer resolution or a lower air speed/);
+});
 
 test('fast planner is deterministic given a rate: a slower measured rate gives a coarser voxel with the same predicted time, a faster one never a finer voxel than assumed', async () => {
   const { input } = await occtInput(starterEnclosure());
@@ -376,15 +522,15 @@ test('time limit vs step limit: a run that ends because the time ran out says "t
   assert.ok(rowOf(slow, 'voxel_size') > 2.5, 'an injected slow rate gives a coarse voxel: ' + rowOf(slow, 'voxel_size'));
 });
 
-test('wall-clock guard: a run on a machine slower than assumed stops at 1.6 x the limit (the whole run, repeats included), says NOT SETTLED with the reason, and the budget stays the primary stop', async () => {
+test('wall-clock guard: a run on a machine slower than assumed stops at 2.9 x the limit (the whole run, repeats included), says NOT SETTLED with the reason, and the budget stays the primary stop', async () => {
   const { input } = await occtInput(starterEnclosure());
   let fake = 0; const ctx = { progress() { fake += 2000; }, signal: { aborted: false }, now: () => fake }; // a fake clock: every progress call (one solver chunk) is 2 s of wall time, the work budget never trips (rate_override huge)
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0, rate_override: 1e10 }), ctx);
-  assert.equal(core.WALL_GUARD, 1.6, 'the emergency guard is 1.6 x the limit, no fixed extra');
+  assert.equal(core.WALL_GUARD, 2.9, 'the emergency guard is 2.9 x the limit, no fixed extra'); // raised on purpose from 1.6: the guard must sit well above the budget so a loaded machine still stops on the budget (round-13 Q3)
   const ns = r.warnings.find((w) => /^NOT SETTLED/.test(w)); assert.ok(ns, 'a NOT SETTLED line');
-  assert.match(ns, /^NOT SETTLED: the run was stopped by the wall-clock guard after .* \(1\.6x the 30 s limit\), before the flow settled: this machine is slower than the time limit assumes/);
-  { const at = +/after (\d+) s/.exec(ns)[1]; assert.ok(at >= 48 && at <= 48 + 6, `the run ended at the guard: ${at} s of (fake) wall time for a 30 s limit, 1.6 x = 48 s`); }
-  assert.equal(rowOf(r, 'converged'), 0, 'never presented as settled'); assert.ok(r.warnings.some((w) => /stopped by the wall-clock guard \(48 s\): NOT settled/.test(w)), 'the Solver line says the same');
+  assert.match(ns, /^NOT SETTLED: the run was stopped by the wall-clock guard after .* \(2\.9x the 30 s limit\), before the flow settled: this machine is slower than the time limit assumes/);
+  { const at = +/after (\d+) s/.exec(ns)[1]; assert.ok(at >= 87 && at <= 87 + 6, `the run ended at the guard: ${at} s of (fake) wall time for a 30 s limit, 2.9 x = 87 s`); }
+  assert.equal(rowOf(r, 'converged'), 0, 'never presented as settled'); assert.ok(r.warnings.some((w) => /stopped by the wall-clock guard \(87 s\): NOT settled/.test(w)), 'the Solver line says the same');
   if (r.invalid) assert.match(r.invalid, /the wall-clock guard stopped it/);
   // the budget is the primary stop: at the assumed rate the same run ends by the lattice-update budget long before the guard, with the old wording and no guard text
   let fake2 = 0; const ctx2 = { progress() { fake2 += 10; }, signal: { aborted: false }, now: () => fake2 };
@@ -399,23 +545,24 @@ test('airflow estimate: the note says the time limit (the one estimate the run b
   assert.match(note, /about 12 s: the time limit, counted in lattice updates/); assert.ok(!/predicted about/.test(note));
 });
 
-test('the opening account is said once: no two different areas share the word grid, the COARSE line points to the Openings line, the Vent area line carries no grid count', async () => {
+test('the opening account is said once: no two different areas share the word grid, the COARSE line says nothing about openings, the designed-vent clause is inside the Openings note', async () => {
   const { input } = await occtInput(starterEnclosure());
   const r = await core.runAirflow(withSettings(input, { mode: 'natural', max_seconds: 30, backend: 'cpu', streamlines: 0 }), ctxOf());
   const coarse = r.warnings.find((w) => /^COARSE RESULT/.test(w)), open = r.warnings.filter((w) => /^Openings: /.test(w)), vent = r.warnings.find((w) => /^Vent area: /.test(w));
   assert.equal(open.length, 1);
-  if (coarse) { assert.ok(!/mm² in the (grid|model)/.test(coarse), 'the COARSE line carries no areas: ' + coarse); assert.match(coarse, /the Openings line has the areas/); }
-  assert.match(open[0], /the grid resolves \d+ openings?, \d+ mm² \(small ones merge or fall under the/); assert.ok(!/the grid was opened to/.test(open[0]));
-  if (/opened in the coarse grid/.test(open[0])) assert.match(open[0], /area opened in the coarse grid to match the model: \d+ mm² \(\d+ voxel columns\)/);
-  assert.ok(vent && !/grid/.test(vent), 'the Vent area line says nothing about the grid: ' + vent);
-  const withGrid = open[0].match(/\d+ mm²/g); assert.ok(new Set(withGrid).size === withGrid.length || withGrid.length < 3, 'each area figure is named once');
+  if (coarse) assert.ok(!/mm²|opening/.test(coarse), 'the COARSE line says nothing about the openings (the Openings note does): ' + coarse);
+  assert.match(open[0], /the grid resolves (\d+ openings?, \d+ mm²|those cells as \d+ openings?)/); assert.ok(!/the grid was opened to|small ones merge/.test(open[0]), 'no claim that merging makes the grid area larger');
+  if (/were given to them/.test(open[0])) assert.match(open[0], /so \d+ cells? of wall, \d+ mm², were given to them/);
+  assert.equal(vent, undefined, 'the designed-vent clause is inside the one Openings note: ' + vent); assert.match(open[0], /^Openings: designed vents \d+ mm²/);
+  const withGrid = open[0].match(/\d+ mm²/g); assert.ok(new Set(withGrid).size === withGrid.length || withGrid.length < 3, "each area figure is named once");
 });
 
 test('sealed enclosure (a closed box, no vents, no ports): the result says in plain words that there are no openings and what to do, not a bare invalid', async () => {
   const P = enclosure({ vents: false, air: 0, heat: [{ id: 'h1', target: { body: 'Case' }, power_W: 3 }], ext: { mode: 'natural', quality: 'auto', max_seconds: 30, backend: 'cpu', streamlines: 0 } }), input = inputOf(P);
   assert.equal(core.ventInfo(input).count, 0, 'no vents in the design');
   const t0 = Date.now(), r = await core.runAirflow(input, ctxOf());
-  assert.match(r.invalid, /^This enclosure has no openings/); assert.match(r.invalid, /add vents/i); assert.match(r.warnings[0], /no openings/); assert.ok(Date.now() - t0 < 40000);
+  assert.match(r.invalid, /^This enclosure has no openings/); assert.match(r.invalid, /add vents/i); assert.match(r.warnings[0], /no openings/);
+  { const ms = Date.now() - t0, sp = speedAfterRun(), lim = scaledLimit(40000, sp); console.log(describeLimit(`sealed enclosure, took ${(ms / 1000).toFixed(1)} s`, 40000, sp, 'ms')); assert.ok(ms < lim, `sealed enclosure took ${ms} ms, limit ${lim.toFixed(0)} ms`); }
 });
 
 test('More detail (slower) is still there: the same enclosure with detail "more" and a short limit is refused with the time it needs and a one-tap fix', async () => {

@@ -1,12 +1,13 @@
-// Pop-out windows: the three pages (MODEL, LOOPS, ANALYSIS) are tabs in the page bar; any UNSELECTED tab can be dragged out of the bar and becomes a WINDOW over the
+// Pop-out windows: the five pages (MODEL, LOOPS, ANALYSIS, REPORTS, RENDER) are tabs in the page bar; any UNSELECTED tab can be dragged out of the bar and becomes a WINDOW over the
 // current page. The window IS the tab, popped out: Pop in docks it back into the bar. The selected page is always the main surface, so a popped page is never the
-// selected one (selecting a popped tab pops it in). At most two windows are open on a desktop (the two unselected pages); under 700 px a popped tab is a docked
+// selected one (selecting a popped tab pops it in). At most two windows are open on a desktop (two of the unselected pages); under 700 px a popped tab is a docked
 // half-height sheet above the bar instead of a free window. The geometry of each window is remembered per page (af.popout; the old af.loopwin is read once).
-// Content moves, it is never copied: MODEL re-seats the one viewport (#vp, one WebGL context) over the window body, ANALYSIS moves #p-analyze, LOOPS moves #loopsurf.
+// Content moves, it is never copied: MODEL re-seats the one viewport (#vp, one WebGL context) over the window body, ANALYSIS moves #p-analyze, REPORTS moves #p-reports, LOOPS moves #loopsurf.
 // Pure helpers are exported for headless tests; everything that needs the DOM is inside mountPopout().
 import { iconSvg } from './icons.js';
-export const PAGES = ['design', 'loops', 'analysis'];
-export const NAME = { design: 'Model', loops: 'Loops', analysis: 'Analysis' };
+import { renderEnabled } from './render/flag.js';
+export const PAGES = ['design', 'loops', 'analysis', ...(renderEnabled() ? ['render'] : []), 'reports']; // the page bar's order (final): Model, Loops, Analysis, Render, Reports (Render next to Analysis)
+export const NAME = { design: 'Model', loops: 'Loops', analysis: 'Analysis', reports: 'Reports', render: 'Render' };
 export const WIN_MIN = { w: 280, h: 220 };
 
 /** Keep a window rect inside the surface (W x H). The window never leaves the page and never gets smaller than WIN_MIN (unless the page is). */
@@ -22,6 +23,7 @@ export const defaultRect = (W, H, { reserveR = 0, pad = 8, padTop = pad } = {}) 
 export function firstRect(page, W, H, o = {}) {
   const base = defaultRect(W, H, o);
   if (page === 'analysis') return clampRect({ x: W, y: 0, w: Math.min(480, Math.round(W * 0.38)), h: Math.min(560, Math.round(H * 0.8)) }, W, H, o);
+  if (page === 'reports') return clampRect({ x: Math.round(W * 0.3), y: 0, w: Math.min(520, Math.round(W * 0.42)), h: Math.min(600, Math.round(H * 0.85)) }, W, H, o);
   if (page === 'loops') return clampRect({ x: Math.round(W * 0.12), y: H, w: Math.min(560, Math.round(W * 0.46)), h: Math.min(400, Math.round(H * 0.55)) }, W, H, o);
   return base;
 }
@@ -45,7 +47,7 @@ export function parseState(text, legacy) {
 
 export const POPOUT_CSS = `
 /* POP-OUT WINDOWS (docs/STYLE.md "Pages and pop-out"): a glass frame; the title bar drags it, the corner grip resizes it, Pop in docks it back into the page bar. */
-.pw{--pw-bg:rgba(13,18,21,.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
+.pw{--pw-bg:rgba(var(--pal-glass-base-rgb),.95);position:fixed;z-index:8;display:flex;flex-direction:column;box-sizing:border-box;border-radius:var(--bar-r,16px);border:1px solid color-mix(in srgb,var(--faint) 40%,transparent);box-shadow:0 10px 34px rgba(0,0,0,.36);overflow:hidden;color:var(--ink)}
 .pw[hidden]{display:none}
 .pw-bar{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;min-height:40px;box-sizing:border-box;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw-bar:active{cursor:grabbing}
@@ -60,20 +62,20 @@ export const POPOUT_CSS = `
 .pw-body{position:relative;flex:1;min-height:80px;overflow:auto;background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw[data-page=design] .pw-body{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;overflow:hidden}
 .pw[data-page=loops] .pw-body{overflow:hidden;padding:0}
-.pw[data-page=analysis] .pw-body{padding:12px var(--pad-x,12px)}
+.pw[data-page=analysis] .pw-body,.pw[data-page=reports] .pw-body,.pw[data-page=render] .pw-body{padding:12px var(--pad-x,12px)}
 .pw-foot{background:var(--pw-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .pw-foot:empty,.pw-foot[hidden],.pw-x[hidden]{display:none}
 .pw-grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:2;background:linear-gradient(135deg,transparent 55%,color-mix(in srgb,var(--faint) 80%,transparent) 55% 62%,transparent 62% 72%,color-mix(in srgb,var(--faint) 80%,transparent) 72% 79%,transparent 79%)}
 .pw.min .pw-body,.pw.min .pw-foot,.pw.min .pw-grip{display:none}
 /* on the Model page the sheet ends above the prompt and dock row, as the docked Model sheet does (--bot-top is that row's top edge), however it was opened */
-body:not([data-page=analysis]):not([data-page=loops]) .pw.sheet{bottom:calc(var(--vh,100vh) - var(--bot-top,100vh) + var(--gap,6px));max-height:calc(var(--bot-top,100vh) - var(--hdr-b,56px) - 2 * var(--gap,6px))}
+body:not([data-page=analysis]):not([data-page=loops]):not([data-page=reports]) .pw.sheet{bottom:calc(var(--vh,100vh) - var(--bot-top,100vh) + var(--gap,6px));max-height:calc(var(--bot-top,100vh) - var(--hdr-b,56px) - 2 * var(--gap,6px))}
 .pw.min{height:auto!important}
 .pw.sheet{left:var(--edge,10px)!important;right:var(--edge,10px)!important;top:auto!important;width:auto!important;bottom:calc(var(--tabs-h,0px) + var(--gap,6px));max-height:calc(var(--vh,100vh) - var(--hdr-b,56px) - var(--tabs-h,0px) - 2 * var(--gap,6px));z-index:10;border-radius:var(--bar-r,18px)}
 .pw.sheet .pw-bar{cursor:grab}.pw.sheet .pw-grip{display:none}
 /* a window dragged over the page bar: its tab is the drop target */
 .pgtabs button[data-drop=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 22%,transparent);box-shadow:inset 0 0 0 2px var(--acc)}
 body.pw-docking #ptabs{outline:1px dashed color-mix(in srgb,var(--acc) 50%,transparent);outline-offset:3px;border-radius:var(--bar-r,20px)}
-body.light .pw{--pw-bg:rgba(250,252,253,.96)}
+body.light .pw{--pw-bg:rgba(var(--pal-pop-light-rgb),.96)}
 /* the page bar: a popped tab keeps its place, with a ring and a dot (the window is the tab, popped out) */
 .pgtabs button[data-popped=true]{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 55%,transparent)}
 .pgtabs button[data-popped=true]::before{content:"";position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
@@ -151,7 +153,7 @@ export function mountPopout({ S, $, h, store, view, blip, adapters = {}, onChang
     el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.target.closest('select,input,textarea')) { e.stopPropagation(); setMin(page, true); const t = $('#' + tabId(page)); if (t) t.focus(); } });
     return w;
   }
-  const tabId = (p) => ({ design: 'pt-design', loops: 'pt-loops', analysis: 't-an' }[p]);
+  const tabId = (p) => ({ design: 'pt-design', loops: 'pt-loops', analysis: 't-an', reports: 'pt-reports', render: 'pt-render' }[p]);
   for (const p of PAGES) wins[p] = build(p);
   const isOut = (p) => st.out.includes(p);
   function titleOf(p) { return p === 'design' ? (S.project && S.project.name) || '' : ''; }

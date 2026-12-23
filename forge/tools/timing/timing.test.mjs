@@ -14,7 +14,7 @@ import {
   runTimings, markdownRow, rowCells, resultJson, deviceInfo, browserOf, analysisFacts, buildProblem, starterDesign, secText, median,
 } from './timing.mjs';
 import { etaSeconds } from '../../src/analysis/eta.js';
-import { createLocalClient } from '../../src/occt/client.js';
+import { createLocalClient } from '../../../packages/kernel/src/occt/client.js';
 import { STARTER } from '../../src/starter.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,7 +185,7 @@ test('the page is one tap: one run button, the steps, the row and copy buttons; 
   const ids = new Set([...html.matchAll(/id="([\w-]+)"/g)].map((m) => m[1])), used = [...fs.readFileSync(path.join(here, 'page.js'), 'utf8').matchAll(/\$\('#([\w-]+)'\)/g)].map((m) => m[1]);
   assert.ok(used.length > 5); for (const id of used) assert.ok(ids.has(id), `page.js uses #${id}, which index.html has`);
   const b = fs.readFileSync(path.join(FORGE, 'build.mjs'), 'utf8');
-  assert.match(b, /entryPoints: \['tools\/timing\/page\.js'\][^\n]*outfile: 'dist\/timing\.js'/); assert.match(b, /copyFileSync\('tools\/timing\/index\.html', 'dist\/timing\.html'\)/);
+  assert.match(b, /entryPoints: \['tools\/timing\/page\.js'\][^\n]*outfile: 'dist\/timing\.js'/); assert.match(b, /writeFileSync\('dist\/timing\.html', withTokens\(fs\.readFileSync\('tools\/timing\/index\.html', 'utf8'\)\)\)/, 'the page is copied with the shared theme tokens put in');
 });
 
 test('the page bundles with the app\'s own kernel client and thermal-3d package, and its code makes no network call', async () => {

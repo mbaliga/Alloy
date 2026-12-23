@@ -1,7 +1,7 @@
 // The native shell bridge (src/native.js), headless: a fake window.Capacitor stands in for the iOS / Android runtime.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nativePlatform, saveNative, blobToBase64, statusBarFor, readyNative } from './src/native.js';
+import { nativePlatform, saveNative, blobToBase64, statusBarFor, readyNative } from '../packages/core/src/native.js';
 
 const fake = (platform = 'ios', over = {}) => {
   const calls = [];

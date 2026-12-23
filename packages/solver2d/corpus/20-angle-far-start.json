@@ -1,0 +1,54 @@
+{
+  "name": "angle of 120 from a start near the reversed direction",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0
+      },
+      "b": {
+        "x": 10,
+        "y": 0
+      },
+      "c": {
+        "x": 4,
+        "y": -9
+      }
+    },
+    "entities": {
+      "l1": {
+        "type": "line",
+        "p1": "a",
+        "p2": "b"
+      },
+      "l2": {
+        "type": "line",
+        "p1": "a",
+        "p2": "c"
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "l1"
+        ]
+      },
+      {
+        "id": "k1",
+        "type": "angle",
+        "refs": [
+          "l1",
+          "l2"
+        ],
+        "value": 120
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1
+  }
+}

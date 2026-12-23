@@ -4,9 +4,9 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
 import handler from './api/claude.js';
-import { callModel } from './src/ai.js';
-import { acceptsImages, withImages, toProvider } from './src/model-images.js';
-import { wizardProject } from './src/model.js';
+import { callModel } from '../packages/core/src/ai.js';
+import { acceptsImages, withImages, toProvider } from '../packages/core/src/model-images.js';
+import { wizardProject } from '../packages/core/src/model.js';
 import { runDesignLoop } from './src/design-loop.js';
 
 const JPG = 'data:image/jpeg;base64,' + Buffer.from('not really a jpeg').toString('base64');

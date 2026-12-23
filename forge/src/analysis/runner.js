@@ -5,13 +5,13 @@
 //   validity 'experimental'  -> the row is advisory: shown, never gating            (spec 3.3)
 //   estimate / validated     -> the row is hard: it gates the verdict and the loop
 //   not run / over budget    -> advisory, and it says so: a missing result is never a silent pass
-import { enabledIn } from '../ext/registry.js';
-import { ExtError } from '../ext/host.js';
-import { prepareInput } from './setup.js';
+import { enabledIn } from '../../../packages/core/src/ext/registry.js';
+import { ExtError } from '../../../packages/core/src/ext/host.js';
+import { prepareInput } from '../../../packages/core/src/analysis/setup.js';
 import { inputsHash, finalizeResult, validateResult, summaryOf, compare, limitDetail } from './result.js';
 import { flagRows } from './risk.js';
-import { assumedFor } from './defaults.js';
-import { sampleVoxel } from '../ext/overlay.js';
+import { assumedFor } from '../../../packages/core/src/analysis/defaults.js';
+import { sampleVoxel } from '../../../packages/core/src/ext/overlay.js';
 
 /** Mean of the finite cells within one voxel of a point (a bolt hole is air in the grid, so the cell itself may hold no value). null when there is none. */
 function probeVoxel(field, [x, y, z]) {

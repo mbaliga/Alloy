@@ -6,10 +6,10 @@
 //   "engrave ACME on the top", "emboss "V2" on the left side"       -> add_text on a face
 // Each plan is tried on a copy of the design first (applyOps), so the reply says what happened or why nothing did. The same ops are what the
 // model emits from the op lines in ai.js.
-import { applyOps } from './model.js';
-import { libraryEntries, partTypeOf, roomBox, requirementText } from './part-types.js';
-import { edgeConnectors } from './port-edges.js';
-import { CHARSET } from './stroke-font.js';
+import { applyOps } from '../../packages/core/src/model.js';
+import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
+import { edgeConnectors } from '../../packages/core/src/port-edges.js';
+import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
 const norm = (s) => String(s || '').toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9.\-/]/g, '');

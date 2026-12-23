@@ -1,0 +1,60 @@
+{
+  "name": "tangent: a small circle touching inside a large one",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "c1": {
+        "x": 0,
+        "y": 0
+      },
+      "c2": {
+        "x": 5,
+        "y": 1
+      }
+    },
+    "entities": {
+      "a": {
+        "type": "circle",
+        "c": "c1",
+        "r": 10
+      },
+      "b": {
+        "type": "circle",
+        "c": "c2",
+        "r": 4
+      }
+    },
+    "constraints": [
+      {
+        "id": "f",
+        "type": "fixed",
+        "refs": [
+          "a"
+        ]
+      },
+      {
+        "id": "r",
+        "type": "radius",
+        "refs": [
+          "b"
+        ],
+        "value": 4
+      },
+      {
+        "id": "k1",
+        "type": "tangent",
+        "refs": [
+          "b",
+          "a"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 1,
+    "signs": {
+      "k1": -1
+    }
+  }
+}

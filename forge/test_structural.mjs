@@ -9,21 +9,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { prepareInput } from './src/analysis/setup.js';
-import { validateConditions } from './src/analysis/conditions.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { tierOf, validateManifest } from './src/ext/manifest.js';
-import { createResolver } from './src/ext/resolve.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
+import { validateConditions } from '../packages/core/src/analysis/conditions.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { tierOf, validateManifest } from '../packages/core/src/ext/manifest.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { buildReport } from './src/analysis/report.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { bundle, TARGETS, coreScript } from './tools/bundle-ext.mjs';
-import { lintCaseFile, renderTable, loadCaseFiles, runValidation } from './analysis-validation/harness.mjs';
+import { lintCaseFile, renderTable, loadCaseFiles, runValidation, projectFor } from './analysis-validation/harness.mjs';
 import * as EL from './analysis/voxel-core/elastic.js';
 import * as GEL from './analysis/voxel-core/gpu-elastic.js';
 
@@ -74,7 +74,7 @@ test('conditions: a slider is a mount kind (validated, reported); an unknown kin
 });
 
 test('settings: defaults, validation with a plain message, bolt preloads, and unknown values fall back', () => {
-  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.print_axis, 'z'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.deepEqual(d.warnings, []);
+  const d = core.parseSettings({}); assert.equal(d.settings.quality, 'auto'); assert.equal(d.settings.print_axis, 'z'); assert.equal(d.settings.self_weight, 'off'); assert.equal(d.settings.smooth_voxels, 2); assert.equal(d.settings.voxelizer, 'hybrid'); assert.equal(d.settings.stress_recovery, 'surface'); assert.deepEqual(d.warnings, []);
   const r = core.parseSettings({ quality: 'ultra', print_axis: 'w', drop_m: -1, preset: 'recoil', preloads: [{ axis: 'z', center: [1, 2, 3], radius_mm: 4, force_N: 100 }, { axis: 'q', center: [0, 0, 0], radius_mm: 1, force_N: 1 }] });
   assert.equal(r.settings.quality, 'auto'); assert.equal(r.settings.print_axis, 'z'); assert.equal(r.settings.drop_m, 1); assert.equal(r.settings.preset, 'recoil'); assert.equal(r.settings.preloads.length, 1);
   assert.ok(r.warnings.some((w) => /quality/.test(w)) && r.warnings.some((w) => /print_axis/.test(w)) && r.warnings.some((w) => /drop_m/.test(w)) && r.warnings.some((w) => /bolt preload was ignored/.test(w)));
@@ -192,6 +192,52 @@ test('physics: a cantilever deflects as Euler-Bernoulli says, twice the load is 
   assert.ok(a.sfMin > 0 && Math.abs(a.sfMin - 250 / a.ut.eff[a.nSf]) < 1e-3);
 });
 
+// ───────── A3-fix: the hybrid voxelizer and the stress recovered at the true surface
+function rod({ d = 8, L = 40, F = 5, ext = {} } = {}) { // a round cantilever along z, fixed at its base, pushed sideways at its tip
+  const steel = mat('steel', 2e11, 0.3, 2.5e8);
+  const P = applyOps(migrate(emptyProject()), [{ op: 'add_feature', feature: { type: 'cylinder', body: 'Rod', d, h: L, pos: [0, 0, 0] } }, { op: 'set_material', material: steel }, { op: 'set_body_material', body: 'Rod', material: steel.id },
+    cond('mounts', { id: 'w', kind: 'fixed', body: 'Rod', face: '-z' }), cond('loads', { id: 'f', kind: 'force', body: 'Rod', face: '+z', vector_N: [F, 0, 0] })]).project;
+  P.ext = { [EXT]: { settings: { backend: 'cpu', ...ext } } };
+  return P;
+}
+/** The largest von Mises on the surface nodes within half a voxel of the plane coord[axis] = at. */
+const surfacePeakAt = (a, axis, at) => { let best = 0; for (let q = 0; q < a.model.nn; q++) if (a.model.onSurface[q] && Math.abs(a.nodePos(q)[axis] - at) <= 0.51 * a.model.h) best = Math.max(best, a.ut.vm[q]); return best; };
+const modelOf = (P, s) => core.buildModel(inputOf(P), core.parseSettings({ backend: 'cpu', ...s }).settings, { backendKind: 'cpu', device: 'laptop' });
+
+test('voxelizer: hybrid (the default) is the volume-preserving centre fill on a thick part, flat or curved, keeps a wall thinner than a voxel that the centre fill loses, and the conservative fill is thicker', () => {
+  assert.equal(core.parseSettings({}).settings.voxelizer, 'hybrid');
+  const ne = (P, voxelizer, h_mm) => { try { return modelOf(P, { h_mm, voxelizer }).ne; } catch (_) { return 0; } };
+  const box = block({ size: [20, 10, 10], mounts: [fixedW] });
+  assert.equal(ne(box, 'hybrid', 1), ne(box, 'centre', 1), 'a box: no voxel added');
+  const r = rod({ L: 10 }), [hy, ce, co] = ['hybrid', 'centre', 'conservative'].map((v) => ne(r, v, 0.5));
+  assert.equal(hy, ce, 'a thick round bar: the staircase gets no voxel hanging on an edge or a corner'); assert.ok(co > 1.05 * ce, `conservative ${co} is thicker than centre ${ce}`);
+  // a 0.3 mm plate at 1 mm voxels: the centre fill keeps at most a few voxels, the hybrid fill one layer across its 20 x 10 mm
+  const thin = block({ size: [20, 10, 0.3], mounts: [fixedW] }), [ht, ct, cot] = ['hybrid', 'centre', 'conservative'].map((v) => ne(thin, v, 1));
+  assert.ok(ct < 50, `centre loses the thin plate (${ct} voxels)`); assert.ok(ht >= 200 && ht <= cot, `hybrid keeps it (${ht} voxels, conservative ${cot})`);
+});
+
+test('stress recovery at the true surface (A3-fix): a bar in bending reads M c / I at its surface, a round bar reads much closer than the conservative fill, and the recovery is off for nodal and for the conservative fill', () => {
+  // a square cantilever 40 x 8 x 8 mm at 1 mm voxels, sideways load: sigma = F (L - z) (d/2) / I at the extreme fibre, away from both ends
+  const d = 8, L = 40, F = 5;
+  const box = block({ size: [L, d, d], mounts: [fixedW], loads: [{ id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -F] }], ext: { h_mm: 1 } });
+  const a = solve(box), I = d ** 4 / 12; assert.ok(a.surface && a.surface.fitted > 0, 'the surface recovery ran');
+  for (const x of [12, 20, 28]) { const ref = F * (L - x) * (d / 2) / I, v = surfacePeakAt(a, 0, x); assert.ok(Math.abs(v / ref - 1) < 0.02, `x ${x}: ${v} against ${ref}`); }
+  assert.equal(solve(box, { stress_recovery: 'nodal' }).surface, null); assert.equal(solve(box, { voxelizer: 'conservative' }).surface, null);
+  // a round bar 8 mm across at 0.5 mm voxels (16 across): the stair-stepped section is the error, the recovery reads the true surface
+  const Ir = Math.PI * d ** 4 / 64, ref = F * (L - 20) * (d / 2) / Ir;
+  const hy = surfacePeakAt(solve(rod({ ext: { h_mm: 0.5 } })), 2, 20), co = surfacePeakAt(solve(rod({ ext: { h_mm: 0.5, voxelizer: 'conservative' } })), 2, 20);
+  assert.ok(Math.abs(hy / ref - 1) < 0.12, `round bar, default: ${hy} against ${ref}`); assert.ok(Math.abs(co / ref - 1) > Math.abs(hy / ref - 1) + 0.05, `conservative ${co} is further off than the default ${hy}`);
+});
+
+test('stress recovery at the true surface (A3-fix): the plate with a hole reads the Kirsch peak within the spec\'s 10 % with the package defaults, the conservative fill does not', () => {
+  const file = JSON.parse(fs.readFileSync('analysis-validation/cases/structural.json', 'utf8'));
+  const dflt = file.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer'), cons = file.cases.find((c) => c.id === 'plate-hole-kirsch-conservative-voxelizer');
+  assert.equal(dflt.expectedDivergence, undefined, 'the default passes, nothing is declared'); assert.ok(cons.expectedDivergence.length > 40);
+  const ref = dflt.calls[0].value, input = inputOf(projectFor(dflt)), a = core.solveSync(input, {});
+  assert.ok(Math.abs(a.vmMax / ref - 1) < 0.10, `Kt ${(a.vmMax / 100).toFixed(3)} (${a.vmMax.toFixed(1)} MPa) against ${(ref / 100).toFixed(3)}`);
+  const p = a.nodePos(a.nVm); assert.ok(Math.hypot(p[0], p[1]) < 3 + a.model.h && p[1] > 2, `the peak ${p} is at the hole, on the plane normal to the load`);
+});
+
 // ───────── the package through the real runner and a Worker
 async function rig(P) {
   const registry = new ExtRegistry({ store: memoryStore() }), box = { P, build: null, commits: 0 };
@@ -264,24 +310,36 @@ test('harness: the committed case file is well formed, covers every A3 case of t
   for (const id of ['cantilever-tip-deflection', 'plate-hole-kirsch', 'bracket-vs-elmer']) assert.ok(ids.includes(id), `the spec case ${id}`);
   const cant = file.cases.find((c) => c.id === 'cantilever-tip-deflection'); assert.deepEqual(cant.expect.find((e) => e.metric === 'max_displacement').tol, { rel: 0.03 });
   const kirsch = file.cases.find((c) => c.id === 'plate-hole-kirsch'); assert.deepEqual(kirsch.calls[0].tol, { rel: 0.10 });
-  const dflt = file.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer'); assert.deepEqual(dflt.calls[0].tol, { rel: 0.10 }, 'the tolerance of the declared divergence is the spec tolerance'); assert.ok(dflt.expectedDivergence.length > 40);
+  const dflt = file.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer'); assert.deepEqual(dflt.calls[0].tol, { rel: 0.10 }); assert.equal(dflt.expectedDivergence, undefined, 'the default fill passes since A3-fix');
+  const cons = file.cases.find((c) => c.id === 'plate-hole-kirsch-conservative-voxelizer'); assert.deepEqual(cons.calls[0].tol, { rel: 0.10 }, 'the tolerance of the declared divergence is the spec tolerance'); assert.ok(cons.expectedDivergence.length > 40);
   const br = file.cases.find((c) => c.id === 'bracket-vs-elmer'); assert.equal(br.kind, 'reference'); assert.ok(!fs.existsSync(br.referenceFile), 'no Elmer reference exists, so the case is skipped'); assert.deepEqual(br.expect.map((e) => e.tol), [{ rel: 0.05 }, { rel: 0.05 }, { rel: 0.25 }]);
   for (const c of file.cases) for (const e of [...(c.expect || []), ...(c.calls || [])]) assert.ok(e.tol && Object.keys(e.tol).length === 1, `${c.id} has exactly one tolerance`);
   const slow = JSON.parse(fs.readFileSync('analysis-validation/slow/structural-fine.json', 'utf8')); assert.deepEqual(lintCaseFile(slow), []); assert.equal(slow.cases[0].setup.ext[EXT].settings.quality, 'fine'); assert.deepEqual(slow.cases[0].calls[0].tol, { rel: 0.03 });
   assert.deepEqual(loadCaseFiles('structural', true).map((f) => f.name), ['structural-fine.json']); assert.ok(!loadCaseFiles().some((f) => f.name === 'structural-fine.json'), 'the slow case is not in the default run');
 });
 
+test('harness: the Elmer bracket has a 4 mm inside fillet (CX-8: the sharp corner was a stress singularity), one closed solid that Forge and the runner both build from the case', () => {
+  const br = JSON.parse(fs.readFileSync('analysis-validation/cases/structural.json', 'utf8')).cases.find((c) => c.id === 'bracket-vs-elmer');
+  const B = build(projectFor(br), wasm);
+  try {
+    assert.equal(B.bodies.length, 1); const m = B.bodies[0].manifold, bb = m.boundingBox();
+    assert.equal(m.status(), 'NoError'); assert.deepEqual([...bb.min], [0, 0, 0]); assert.deepEqual([...bb.max], [40, 30, 30]);
+    const r = 4, t = 4, filleted = 40 * (30 * t + (30 - t) * t + r * r - Math.PI * r * r / 4), sharp = 40 * (30 * t + (30 - t) * t);
+    assert.ok(Math.abs(m.volume() - filleted) / filleted < 2e-3, `volume ${m.volume()} mm3 is the filleted ${filleted.toFixed(1)} (sharp would be ${sharp})`);
+  } finally { B.dispose(); }
+});
+
 test('harness: a declared divergence on a non-compare case is DIVERGES, not a pass, does not fail the run, and keeps its tolerance; the bracket is SKIPPED and blocks "validated"', async () => {
   const data = JSON.parse(fs.readFileSync('analysis-validation/cases/structural.json', 'utf8'));
-  const small = { ...data, cases: data.cases.filter((c) => ['axial-bar-sliders', 'plate-hole-kirsch-default-voxelizer', 'bracket-vs-elmer'].includes(c.id)) };
+  const small = { ...data, cases: data.cases.filter((c) => ['axial-bar-sliders', 'plate-hole-kirsch-conservative-voxelizer', 'bracket-vs-elmer'].includes(c.id)) };
   // make the Kirsch plate small and coarse so this test is quick; its answer is still outside the tolerance, which is what the declared divergence is for
-  const k = small.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer'); k.setup.ext[EXT].settings.h_mm = 1; k.calls[0].value = 1000;
+  const k = small.cases.find((c) => c.id === 'plate-hole-kirsch-conservative-voxelizer'); k.setup.ext[EXT].settings.h_mm = 1; k.calls[0].value = 1000;
   const out = await runValidation({ caseFiles: [{ name: 'structural.json', data: small }], wasm });
   const t = renderTable(out); assert.match(t, /DIVERGES \(documented expected divergence, NOT a pass\)/); assert.match(t, /SKIPPED \(not a pass\): skipped: needs runner/); assert.match(t, /1 DIVERGE/); assert.match(t, /1 case\(s\) SKIPPED/);
   assert.equal(out.pass, true, 'the run does not exit 1 for a declared divergence or a skipped case'); assert.equal(out.summary[0].passed, 1, 'only the bar passes'); assert.equal(out.summary[0].cases, 3);
-  const undeclared = JSON.parse(JSON.stringify(small)); delete undeclared.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer').expectedDivergence;
+  const undeclared = JSON.parse(JSON.stringify(small)); delete undeclared.cases.find((c) => c.id === 'plate-hole-kirsch-conservative-voxelizer').expectedDivergence;
   assert.equal((await runValidation({ caseFiles: [{ name: 'structural.json', data: undeclared }], wasm })).pass, false, 'without the declaration the same miss fails the run');
-  const bad = JSON.parse(JSON.stringify(small)); bad.cases.find((c) => c.id === 'plate-hole-kirsch-default-voxelizer').expectedDivergence = 'x'; assert.ok(lintCaseFile(bad).some((p) => /expectedDivergence is a sentence/.test(p)));
+  const bad = JSON.parse(JSON.stringify(small)); bad.cases.find((c) => c.id === 'plate-hole-kirsch-conservative-voxelizer').expectedDivergence = 'x'; assert.ok(lintCaseFile(bad).some((p) => /expectedDivergence is a sentence/.test(p)));
 });
 
 // ───────── the board as a weight, and the resolution that fits a CPU (the starter enclosure, real OCCT build)
@@ -309,6 +367,15 @@ test('strength: the resolution is automatic: the small grid without WebGPU, said
   assert.ok(!(await core.runStructural(inputOf(P2), { progress() {}, signal: { aborted: false } })).warnings.some((w) => /Resolution is automatic/.test(w)));
 });
 
+test('strength: the automatic CPU screening sizes its grid on the design\'s envelope, so the volume-preserving default fill does not refine a thin-walled case past the 30 s promise', async () => {
+  const P = starterEnclosure(), { input } = await occtInput(P); // 1.2 mm walls
+  const at = (o) => { const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu', ...o }); return core.buildModel(input, { ...settings, ...(o.screenScale ? { screenScale: o.screenScale } : {}) }, { backendKind: 'cpu', device: 'laptop' }); };
+  const hyb = at({ screenScale: 0.65 }), con = at({ screenScale: 0.65, voxelizer: 'conservative' }), full = at({});
+  assert.equal(hyb.h, con.h, 'the screening grid is the one the envelope gives, whatever the fill');
+  assert.ok(hyb.solid < con.solid, 'the hybrid fill is built at that size (thinner walls than the conservative fill)');
+  assert.ok(full.h < hyb.h, 'an explicit draft is sized on the fill\'s own solid count, as before');
+});
+
 test('strength: a board with mass_g is applied once, as a lumped mass (not also as an estimated board weight); a board without it keeps its estimated weight', async () => {
   const P = starterEnclosure(), { input } = await occtInput(P);
   const { settings } = core.parseSettings({ ...P.ext[EXT].settings, quality: 'draft', backend: 'cpu' });
@@ -323,4 +390,23 @@ test('strength: a board with mass_g is applied once, as a lumped mass (not also 
   const all = comps.map((c) => ({ ...c, mass_g: 1 })); const m2 = run(all); // every part carries mass_g: nothing is estimated
   assert.equal(m2.boardLoad, null); assert.ok(!m2.loads.some((l) => /board weight/.test(l.label)));
   assert.ok(m2.lumpedParts.length > 0);
+});
+
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
+test('Q3 strength card: the parts line counts only the masses applied, names the ones that are not, matches the Lumped mass lines and the row, and nothing says the parts have no mass', async () => {
+  let P = pcbEnclosureProject();
+  P = applyOps(P, [{ op: 'set_condition', list: 'mounts', item: { id: 'base', kind: 'fixed', body: 'Shell', face: '-y' } },
+    { op: 'ext_set', id: EXT, key: 'settings', value: { quality: 'draft', backend: 'cpu', preset: 'drop', preset_dir: '-y' } }], { actor: 'user' }).project;
+  const { input } = await occtInput(P), r = await core.runStructural(input, { progress() {}, signal: { aborted: false } }), W = r.warnings;
+  assert.ok(!W.some((w) => /no mass here/.test(w)), 'no line says the parts have no mass when masses are applied');
+  const line = W.filter((w) => /^PCB parts and heat sources are not structural/.test(w)); assert.equal(line.length, 1, 'one parts line');
+  const m = /; (\d+) of (\d+) carry a mass \(mass_g\) applied/.exec(line[0]); assert.ok(m, line[0]);
+  const applied = [...new Set(W.map((w) => /^Lumped mass (.+?): ([\d.]+) g,/.exec(w)).filter(Boolean).map((x) => x[1] + '=' + x[2]))];
+  assert.equal(+m[1], applied.length, `the count (${m[1]}) is the parts whose mass is applied: ${applied.join(', ')}`);
+  const sum = applied.reduce((t, x) => t + +x.split('=')[1], 0), row = (r.summary.find((s) => s.metric === 'lumped_mass') || {}).value;
+  assert.ok(Math.abs(row - sum) < 1e-9, `Lumped mass row ${row} g = the applied parts ${sum} g`);
+  const massed = P.pcb.components.filter((c) => c.mass_g > 0).map((c) => c.name), skipped = massed.filter((n) => !applied.some((a) => a.startsWith(n + '=')));
+  for (const n of skipped) assert.match(line[0], new RegExp(`"${n}" \\([\\d.]+ g\\).*not applied`), `${n} is named as not applied in the parts line`);
+  assert.ok(!W.some((w) => /its mass is not applied/.test(w)), 'not said again in a line of its own');
+  if (skipped.length) assert.ok(+m[1] < massed.length, 'a part whose mass is not applied is not counted as applied');
 });

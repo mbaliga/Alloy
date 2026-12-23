@@ -89,6 +89,101 @@ function ventGeometry(vents, bb, gravity) {
   return { Alow, Ahigh, H: Alow > 0 && Ahigh > 0 ? Math.max(mean(hi) - mean(lo), 0) : 0 };
 }
 
+// ───────────────────────── thin boards: sub-layers through the thickness ─────────────────────────
+// A PCB board conducts far better in its plane (copper planes, board_k_inplane) than through it (FR-4, 0.29 W/(m K)). Heat that a part
+// puts into the board's face therefore spreads sideways in a skin much thinner than the board: in the board's own scaled coordinates
+// (thickness times sqrt(k_in/k_through), about 8 for the defaults) a voxel is eight times taller than it is wide. With one or two
+// voxels through a 1.6 mm board the heat has to cross half a voxel of FR-4 before it can spread, which made the part far too hot
+// (CX-9: 111.5 °C at 0.62 mm against about 105 °C converged; refining only the board's thickness removes most of the error). So every
+// board voxel column is split into BOARD_SUBLAYERS layers along the board's thin axis. The extra layers are extra unknowns of the same
+// 6-neighbour operator: each layer connects to the same layer of the neighbouring board columns, to the layers above and below, and the
+// outermost layers to the voxels on either face. At the board's edges only the layer that keeps the original voxel connects to the
+// voxel beside it (the edges carry little heat). Cells keep `ext`: their size along each axis in voxels (n_layers / S along the thin
+// axis), which the face conductances, the half-cell resistance of an exposed face and the heat capacity use.
+const BOARD_SUBLAYERS = 8;
+/** Split board columns (see above). Returns { struct, ext, nSub } (struct and ext extended) or null when nothing was split. */
+function subdivideBoards(grid, mat, struct, owners, partOwners, maxExtra) {
+  const [nx, ny] = grid.dims, nxy = nx * ny, n0 = struct.n;
+  const plans = [];
+  for (const id of partOwners) {
+    const o = owners[id]; if (o.kind !== 'board' || !o.box || !o.kAxis) continue;
+    const ta = o.kAxis.indexOf(Math.min(...o.kAxis)); if (!(Math.max(...o.kAxis) >= 4 * o.kAxis[ta])) continue; // only a strongly anisotropic board
+    const cols = new Map(); let ok = true;
+    for (let a = 0; a < n0; a++) {
+      const v = struct.cells[a]; if (mat[v] !== id) continue;
+      const i = v % nx, j = ((v - i) / nx) % ny, kk = (v - i - nx * j) / nxy, ix = [i, j, kk], key = ta === 0 ? j + ny * kk : ta === 1 ? i + nx * kk : i + nx * j;
+      let c = cols.get(key); if (!c) { c = { ix, lo: ix[ta], hi: ix[ta], cells: new Map() }; cols.set(key, c); }
+      c.lo = Math.min(c.lo, ix[ta]); c.hi = Math.max(c.hi, ix[ta]); c.cells.set(ix[ta], a);
+    }
+    let lo = null, hi = null;
+    for (const c of cols.values()) { if (c.cells.size !== c.hi - c.lo + 1 || (lo !== null && (c.lo !== lo || c.hi !== hi))) { ok = false; break; } lo = c.lo; hi = c.hi; }
+    if (!ok || lo === null) continue; // not one uniform slab of voxels (cut by a body): left as it is
+    const nl = hi - lo + 1, S = Math.max(nl, BOARD_SUBLAYERS);
+    if (S === nl) continue;
+    plans.push({ id, ta, cols, lo, hi, nl, S });
+  }
+  if (!plans.length) return null;
+  // the added cells are extra unknowns: keep them within maxExtra (a quarter of the voxels, and the hard limit) by using fewer layers
+  const extraOf = () => plans.reduce((t, p) => t + p.cols.size * (p.S - p.nl), 0);
+  while (extraOf() > maxExtra) { const p = plans.reduce((a, b) => (b.S - b.nl) * b.cols.size > (a.S - a.nl) * a.cols.size ? b : a); p.S = Math.max(p.nl, p.S - 1); if (plans.every((q) => q.S === q.nl)) break; }
+  for (let i = plans.length - 1; i >= 0; i--) if (plans[i].S === plans[i].nl) plans.splice(i, 1);
+  if (!plans.length) return null;
+  const extra = extraOf();
+  const n = n0 + extra, cells = new Int32Array(n), nbr = new Int32Array(6 * n).fill(-1), ext = new Float64Array(3 * n).fill(1);
+  cells.set(struct.cells); nbr.set(struct.nbr);
+  let next = n0;
+  for (const p of plans) {
+    const { ta, nl, S, lo } = p, up = 2 * ta, dn = 2 * ta + 1;
+    // sub-cell ids of every column: the original voxel of layer l keeps its cell id as layer floor((l + 0.5) S / nl)
+    for (const c of p.cols.values()) {
+      const sc = new Int32Array(S).fill(-1);
+      for (const [l, a] of c.cells) sc[Math.floor((l - lo + 0.5) * S / nl)] = a;
+      for (let s = 0; s < S; s++) if (sc[s] < 0) { sc[s] = next++; const l = lo + Math.floor(s * nl / S), ix = c.ix.slice(); ix[ta] = l; cells[sc[s]] = ix[0] + nx * (ix[1] + ny * ix[2]); }
+      c.sc = sc;
+    }
+    for (const c of p.cols.values()) {
+      const { sc } = c, bottom = c.cells.get(lo), top = c.cells.get(p.hi);
+      const below = struct.nbr[6 * bottom + dn], above = struct.nbr[6 * top + up];
+      for (let s = 0; s < S; s++) { const a = sc[s]; ext[3 * a + ta] = nl / S; nbr[6 * a + up] = s + 1 < S ? sc[s + 1] : above; nbr[6 * a + dn] = s > 0 ? sc[s - 1] : below; }
+      if (above >= 0) nbr[6 * above + dn] = sc[S - 1]; if (below >= 0) nbr[6 * below + up] = sc[0];
+      // in the plane: layer s to layer s of a neighbouring board column; at the edge only the original voxels keep their neighbours
+      for (let f = 0; f < 6; f++) {
+        if ((f >> 1) === ta) continue;
+        const ax = f >> 1, ix = c.ix.slice(); ix[ax] += (f & 1) ? -1 : 1;
+        const key = ta === 0 ? ix[1] + ny * ix[2] : ta === 1 ? ix[0] + nx * ix[2] : ix[0] + nx * ix[1], other = (ix[ax] >= 0 && ix[ax] < grid.dims[ax]) ? p.cols.get(key) : null;
+        for (let s = 0; s < S; s++) {
+          const a = sc[s], orig = a < n0;
+          if (other) nbr[6 * a + f] = other.sc[s];
+          else if (!orig) nbr[6 * a + f] = -2; // an added layer at the board's edge: adiabatic there (and never an exposed face)
+          else { const j = struct.nbr[6 * a + f], m = j >= 0 ? mat[struct.cells[j]] : 0; if (m > 0 && m !== CAVITY && m !== p.id) c.tie = true; }
+        }
+      }
+    }
+  }
+  // the operator must stay symmetric (every link has its way back); two boards stacked face to face could break that: then no split
+  for (let a = 0; a < n; a++) for (let f = 0; f < 6; f++) { const j = nbr[6 * a + f]; if (j >= 0 && nbr[6 * j + (f ^ 1)] !== a) return null; }
+  // an edge column that touches a solid beside it (a board clamped in a wall or a rail) takes heat through its edge over the whole
+  // thickness, but only its original layers have that neighbour: its layers are tied by the in-plane conductivity (tie = thin axis + 1),
+  // so the heat reaches every layer at once, as it does in the board
+  const tie = new Int8Array(n);
+  for (const p of plans) for (const c of p.cols.values()) if (c.tie) for (const a of c.sc) tie[a] = p.ta + 1;
+  const cellOf = struct.cellOf; // a voxel still maps to the cell that kept its id
+  return { struct: { n, cells, cellOf, nbr, n0 }, ext, tie, nSub: plans.map((p) => ({ name: owners[p.id].name, layers: p.S, voxels: p.nl, columns: p.cols.size })) };
+}
+/** Face conductances (W/K) of the operator with per-cell sizes `ext` (in voxels per axis): area = the larger of the two cells' cross-sections, distance = half of each cell's size, in series. */
+function faceConductancesExt(struct, k, hM, g, kAxis, ext, tie) {
+  if (!ext) return faceConductances(struct, k, hM, g, kAxis);
+  const { n, nbr } = struct;
+  for (let i = 0; i < n; i++) for (let f = 0; f < 6; f++) {
+    const j = nbr[6 * i + f]; if (j < 0) { g[6 * i + f] = 0; continue; }
+    const ax = f >> 1, b = (ax + 1) % 3, c = (ax + 2) % 3, tied = tie && tie[i] === ax + 1 && tie[j] === ax + 1;
+    const ki = kAxis ? kAxis[3 * i + (tied ? b : ax)] : k[i], kj = kAxis ? kAxis[3 * j + (tied ? b : ax)] : k[j];
+    const A = Math.max(ext[3 * i + b] * ext[3 * i + c], ext[3 * j + b] * ext[3 * j + c]);
+    g[6 * i + f] = hM * A / (ext[3 * i + ax] / (2 * ki) + ext[3 * j + ax] / (2 * kj));
+  }
+  return g;
+}
+
 /**
  * Voxelize the design and set up every per-cell and per-face array a solve needs.
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
@@ -130,7 +225,7 @@ function buildModel(input, settings, ctx) {
     const tw = wallThicknessMm(bodies), sealed = tw > 0 && tw < 0.25 * Math.min(...size) ? sealInside(vm.grid, vm.mat, bb, tw + 0.5 * vm.grid.h) : 0, vg = ventGeometry(ventList, bb, gravity0);
     if (sealed > 0) { vm.struct = buildStructure(vm.grid, vm.mat); ventModel = { ...vg, count: ventList.length, area_mm2: ventList.reduce((a, v) => a + v.area_mm2, 0), sealed }; }
   }
-  const { grid, mat, struct } = vm, n = struct.n, hM = grid.h * 1e-3;
+  const { grid, mat } = vm, struct0 = vm.struct, hM = grid.h * 1e-3;
   for (const id of partOwners) { const o = owners[id]; let cnt = 0; for (let v = 0; v < grid.total; v++) if (mat[v] === id) cnt++; o.cells = cnt; }
 
   // Staircase correction of the conduction path. When h does not divide a body dimension the conservative pass keeps the partly
@@ -142,11 +237,25 @@ function buildModel(input, settings, ctx) {
   const cF = new Float64Array(owners.length * 3).fill(1);
   {
     const cnt = new Float64Array(owners.length), imin = new Int32Array(owners.length * 3).fill(1 << 30), imax = new Int32Array(owners.length * 3).fill(-1), adj = new Uint8Array(owners.length), nx0 = grid.dims[0], ny0 = grid.dims[1];
-    for (let a = 0; a < n; a++) {
-      const m = mat[struct.cells[a]]; if (m === CAVITY) continue;
-      const v = struct.cells[a], ii = v % nx0, jj = ((v - ii) / nx0) % ny0, kk = (v - ii - nx0 * jj) / (nx0 * ny0), ix = [ii, jj, kk];
+    for (let a = 0; a < struct0.n; a++) {
+      const m = mat[struct0.cells[a]]; if (m === CAVITY) continue;
+      const v = struct0.cells[a], ii = v % nx0, jj = ((v - ii) / nx0) % ny0, kk = (v - ii - nx0 * jj) / (nx0 * ny0), ix = [ii, jj, kk];
       cnt[m]++; for (let q = 0; q < 3; q++) { if (ix[q] < imin[m * 3 + q]) imin[m * 3 + q] = ix[q]; if (ix[q] > imax[m * 3 + q]) imax[m * 3 + q] = ix[q]; }
-      for (let f = 0; f < 6; f++) { const j = struct.nbr[6 * a + f]; if (j >= 0 && mat[struct.cells[j]] === CAVITY) adj[m] = 1; }
+      for (let f = 0; f < 6; f++) { const j = struct0.nbr[6 * a + f]; if (j >= 0 && mat[struct0.cells[j]] === CAVITY) adj[m] = 1; }
+    }
+    // PCB box parts are painted by voxel centres, so a 1.6 mm board on a 0.62 mm grid is 2 voxels (1.24 mm) thick: the same correction
+    // as for a rectilinear body, from the box (clipped to the grid) against the part's voxels, keeps its conductance along every axis
+    // (for a board: the sheet conductance in its plane and the resistance through it). The heat capacity is scaled to the box volume.
+    for (const id of partOwners) {
+      const o = owners[id]; if (!o.box || o.cylKind || !cnt[id]) continue;
+      const Et = [0, 1, 2].map((q) => Math.max(0, Math.min(Math.max(o.box[2 * q], o.box[2 * q + 1]), grid.origin[q] + grid.dims[q] * grid.h) - Math.max(Math.min(o.box[2 * q], o.box[2 * q + 1]), grid.origin[q])));
+      if (!Et.every((e) => e > 0)) continue;
+      const Vt = Et[0] * Et[1] * Et[2], Vv = cnt[id] * grid.h ** 3;
+      o.volF = Math.min(4, Math.max(0.25, Vt / Vv));
+      for (let q = 0; q < 3; q++) {
+        const Ev = (imax[id * 3 + q] - imin[id * 3 + q] + 1) * grid.h, c = Math.min(4, Math.max(0.25, (Vt / Vv) * (Ev / Et[q]) ** 2));
+        if (Math.abs(c - 1) > 5e-3) cF[id * 3 + q] = c;
+      }
     }
     for (const b of bodies) {
       const id = bodyOwner.get(b.name); if (!cnt[id] || adj[id] || !(b.volume_mm3 > 0)) continue;
@@ -168,6 +277,8 @@ function buildModel(input, settings, ctx) {
       }
     }
   }
+  // thin boards: sub-layers through the thickness (see subdivideBoards)
+  const subd = subdivideBoards(grid, mat, struct0, owners, partOwners, Math.min(Math.floor(struct0.n / 4), GRID_HARD_LIMIT.active - struct0.n)), struct = subd ? subd.struct : struct0, n = struct.n, ext = subd ? subd.ext : null, tie = subd ? subd.tie : null;
   // per-cell properties
   const k = new Float64Array(n), cap = new Float64Array(n), eps = new Float32Array(n), own = new Uint8Array(n);
   const kAir = airProps(300).k, aniso = owners.some((o) => o && o.kAxis) || cF.some((c) => c !== 1), kAxis = aniso ? new Float64Array(3 * n) : null;
@@ -175,7 +286,7 @@ function buildModel(input, settings, ctx) {
   for (let a = 0; a < n; a++) {
     const m = mat[struct.cells[a]]; own[a] = m;
     if (m === CAVITY) { k[a] = kAir; cap[a] = AIR_CP_RHO * hM * hM * hM; eps[a] = 0.9; nCav++; if (kAxis) kAxis.fill(kAir, 3 * a, 3 * a + 3); }
-    else { const o = owners[m]; k[a] = o.k; cap[a] = o.rho * o.cp * hM * hM * hM; eps[a] = o.eps; if (kAxis) { const ka = o.kAxis || [o.k, o.k, o.k]; for (let q = 0; q < 3; q++) kAxis[3 * a + q] = ka[q] * cF[m * 3 + q]; } }
+    else { const o = owners[m]; k[a] = o.k; cap[a] = o.rho * o.cp * hM * hM * hM * (o.volF || 1) * (ext ? ext[3 * a] * ext[3 * a + 1] * ext[3 * a + 2] : 1); eps[a] = o.eps; if (kAxis) { const ka = o.kAxis || [o.k, o.k, o.k]; for (let q = 0; q < 3; q++) kAxis[3 * a + q] = ka[q] * cF[m * 3 + q]; } }
   }
   // heat sources: watts per cell
   const qCell = new Float64Array(n);
@@ -205,7 +316,7 @@ function buildModel(input, settings, ctx) {
     if (own[a] === CAVITY) continue;
     const v = struct.cells[a];
     for (let f = 0; f < 6; f++) {
-      if (struct.nbr[6 * a + f] >= 0) continue;
+      if (struct.nbr[6 * a + f] >= 0 || struct.nbr[6 * a + f] === -2) continue; // -2: an added board layer's edge (adiabatic)
       const i = v % nx, j = ((v - i) / nx) % ny, kk = (v - i - nx * j) / nxy, ax = f >> 1, plus = (f & 1) === 0, idx3 = [i, j, kk];
       const centre = [lo[0] + (i + 0.5) * hMm, lo[1] + (j + 0.5) * hMm, lo[2] + (kk + 0.5) * hMm];
       const facePos = lo[ax] + (idx3[ax] + (plus ? 1 : 0)) * hMm, fc = centre.slice(); fc[ax] = facePos;
@@ -268,7 +379,7 @@ function buildModel(input, settings, ctx) {
     if (ventModel.H > 0) warnings.push(`Vents: ${ventModel.count} opening${ventModel.count === 1 ? '' : 's'} (${ventModel.area_mm2.toFixed(0)} mm2 in all) let the air inside change by stack flow, as in Heat. The air inside the case is modelled as enclosed air (${ventModel.sealed.toLocaleString('en')} voxels) and the vents carry heat out of it; the voxels in the slots themselves stay open to the room.`);
     else warnings.push('Vents: the vents are all at one height, so there is no stack flow; the case is treated as closed air (the same as Heat).');
   }
-  return { owners, bodyOwner, partOwners, grid, mat, struct, n, hM, vent: ventModel, cavCells, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, stats: vm.stats, bodies };
+  return { owners, bodyOwner, partOwners, grid, mat, struct, n, ext, tie, boardLayers: subd ? subd.nSub : [], hM, vent: ventModel, cavCells, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, stats: vm.stats, bodies };
 }
 
 // ───────────────────────── physics assembly ─────────────────────────
@@ -295,7 +406,7 @@ function assembleBoundary(model, settings, T, Tref, tabs, bd) {
   bd.diag.fill(0); bd.rhs.fill(0);
   const A0 = hM * hM;
   for (let q = 0; q < m; q++) {
-    const a = exCell[q], Tc = T[a], Rs = 1 / (2 * (model.kAxis ? model.kAxis[3 * a + (exFace[q] >> 1)] : k[a]) * hM), f = areaF[own[a] * 3 + (exFace[q] >> 1)];
+    const a = exCell[q], Tc = T[a], Rs = (model.ext ? model.ext[3 * a + (exFace[q] >> 1)] : 1) / (2 * (model.kAxis ? model.kAxis[3 * a + (exFace[q] >> 1)] : k[a]) * hM), f = areaF[own[a] * 3 + (exFace[q] >> 1)];
     let G = 0, hc = 0, hr = 0, Tb = Tamb;
     if (exKind[q] === 2) { G = 1 / Rs; Tb = exParam[q]; }
     else if (exKind[q] === 1) { hc = exParam[q]; G = hc > 0 ? 1 / (Rs + 1 / (f * A0 * hc)) : 0; }
@@ -358,8 +469,8 @@ function* simulateGen(model, settings, op, tol) {
   for (let a = 0; a < n; a++) { th[a] = T0 - Tref; T[a] = T0; }
   let cav = null, iters = 0, solves = 0, kCavLast = 0;
   const setConductance = () => {
-    if (model.nCav) { cav = cavityState(model, settings, T); if (cav && Math.abs(cav.k - kCavLast) > 1e-9) { for (let a = 0; a < n; a++) if (own[a] === CAVITY) { k[a] = cav.k; if (model.kAxis) model.kAxis.fill(cav.k, 3 * a, 3 * a + 3); } kCavLast = cav.k; faceConductances(struct, k, hM, g, model.kAxis); op.setConductance(g); return; } }
-    if (!solves) { faceConductances(struct, k, hM, g, model.kAxis); op.setConductance(g); }
+    if (model.nCav) { cav = cavityState(model, settings, T); if (cav && Math.abs(cav.k - kCavLast) > 1e-9) { for (let a = 0; a < n; a++) if (own[a] === CAVITY) { k[a] = cav.k; if (model.kAxis) model.kAxis.fill(cav.k, 3 * a, 3 * a + 3); } kCavLast = cav.k; faceConductancesExt(struct, k, hM, g, model.kAxis, model.ext, model.tie); op.setConductance(g); return; } }
+    if (!solves) { faceConductancesExt(struct, k, hM, g, model.kAxis, model.ext, model.tie); op.setConductance(g); }
   };
   const gsum = () => { for (let a = 0; a < n; a++) { let s = 0; for (let f = 0; f < 6; f++) s += g[6 * a + f]; diag[a] = s; } };
   const toT = () => { for (let a = 0; a < n; a++) T[a] = th[a] + Tref; };
@@ -489,7 +600,7 @@ function summarise(model, sim, settings) {
     if (ok && T[a] > maxC) { maxC = T[a]; maxCa = a; }
   }
   for (let e = 0; e < m; e++) {
-    const a = exCell[e], Rs = 1 / (2 * (model.kAxis ? model.kAxis[3 * a + (model.exFace[e] >> 1)] : k[a]) * hM); let Ts;
+    const a = exCell[e], Rs = (model.ext ? model.ext[3 * a + (model.exFace[e] >> 1)] : 1) / (2 * (model.kAxis ? model.kAxis[3 * a + (model.exFace[e] >> 1)] : k[a]) * hM); let Ts;
     if (exKind[e] === 2) Ts = exParam[e]; else Ts = T[a] - sim.bd.G[e] * (T[a] - sim.bd.Tb[e]) * Rs;
     // the outside of the case is what a hand touches: faces of the case bodies. A connector or part seen through a port opening is reported on its own.
     if (owners[own[a]].kind === 'body') { if (Ts > maxS) { maxS = Ts; maxSa = a; } } else if (Ts > maxPart) { maxPart = Ts; maxPartA = a; }
@@ -556,7 +667,8 @@ const probeOf = (input, override, key) => { const v = simulateSync(input, overri
 
 const ASSUMPTIONS = [
   'Heat conduction on a voxel grid of cubic cells (finite volume, cell-centred, harmonic-mean face conductivity). Steady runs iterate the nonlinear boundary conditions; transient runs use implicit Euler, which is first order in time.',
-  'The voxelizer is conservative: every voxel a surface passes through is solid, so walls thinner than a voxel are kept but thicken by up to one voxel; the volume ratio to the mesh is reported.',
+  'The voxelizer is conservative: every voxel a surface passes through is solid, so walls thinner than a voxel are kept but thicken by up to one voxel; the volume ratio to the mesh is reported. For a rectilinear body and for every PCB box part, the face conductances along each axis and the heat capacity are scaled so the voxel block conducts and stores heat as the true box does.',
+  'A strongly anisotropic board (in-plane conductivity at least 4 times the through-thickness one) that is one uniform slab of voxels is solved in 8 layers through its thickness (or as many as it covers, within a quarter of the voxel count): heat spreads in the plane of a thin skin near the face a part sits on, which one or two voxels through the board cannot resolve. At the board\'s edges only one layer connects to the voxel beside it.',
   'Outside air is not modelled. Each exposed face has half a cell of conduction in series with a film: natural (and, with an air speed, mixed) convection from the plate correlations of A1 (Churchill and Chu; horizontal plates), using the model height or plan length as characteristic length, plus linearised grey-body radiation to ambient. Self-radiation between outer surfaces is ignored. The film area is scaled per axis so a curved body keeps its true surface area.',
   'Air enclosed by the walls is one conducting medium with an effective conductivity: conduction times a Nusselt number of 0.2 Ra^(1/4) (not below 1) plus a linearised radiation conductivity for the gap length 2V/A (the true gap of a slab-shaped cavity), with the Rayleigh temperature difference taken between the cavity-facing surfaces of the internal parts and of the walls. This is a coarse stand-in for internal convection and radiation, not a flow solution.',
   'PCB parts are painted into the grid: the board is anisotropic (FR-4, 0.29 W/(m K), through its thickness; in the plane the setting board_k_inplane, default 20 W/(m K), as for a multilayer board with copper planes; no individual traces or vias), components are a lumped block with k = 5 W/(m K). Use the heat-source power as the junction power; junction-to-case resistances are not modelled. The hottest component temperature depends strongly on the board model (an FR-4-only board runs far hotter).',
@@ -565,10 +677,86 @@ const ASSUMPTIONS = [
   'Part temperatures (mean and peak per PCB part) are read from the cells inside the part\'s keep-out box. A part is one lumped block, so its peak is a block temperature, not a junction temperature. Heat powers marked assumed are guesses, not data sheet values.',
 ];
 
+// ───────────────────────── validity: when may a run be called "validated" (RN-2, CX-9) ─────────────────────────
+// Spec 3.3 and 4 (A2): "validated once the cases pass; otherwise estimate", and an analysis returning validated must pass every one of
+// its cases (the harness fails the run otherwise). A result is validated only for inputs a reference answers: this run's inputs must be
+// exactly those of the case compared with the Elmer reference (same geometry, materials, PCB parts, heat, conditions and every A2
+// setting, resolution and solver included), AND the whole case file analysis-validation/cases/thermal-3d.json must pass. The signature
+// is a 2 x 53-bit hash of the canonical JSON of those inputs (an identity check, not a security measure); test_thermal3d.mjs recomputes
+// it from the case so it cannot go stale. suite_passes is the state of the case file as last run by the harness. It was false while
+// enclosure-vs-elmer-fine diverged from an under-resolved reference (A2-fix); since A2-ref (Elmer with second-order elements and 4
+// elements across each PCB part, 104.65 °C) every case passes, A2 106.09 °C is 1.38 % high, and the owner approved "validated" (19 Dec 2026).
+const VALIDATION = {
+  case: 'thermal-3d/enclosure-vs-elmer-fine', reference: 'analysis-validation/reference/enclosure-elmer.json',
+  signature: '147d481f3c8a5a162b511e2339cf',
+  suite_passes: true,
+};
+const canonicalJson = (v) => Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}` : JSON.stringify(v === undefined ? null : v);
+function hash53(str, seed) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+/** The identity of a run's inputs: geometry (vertices to 1 µm), materials, PCB parts, conditions, vents and the parsed settings. */
+function inputsSignature(input, settings) {
+  const setup = input.setup || {}, cond = setup.conditions || {};
+  const doc = {
+    bodies: input.bodies.map((b) => ({ name: b.name, positions: Array.from(b.positions, (x) => Math.round(x * 1000)), indices: Array.from(b.indices) })),
+    materials: (setup.bodies || []).map((b) => ({ name: b.name, props: b.material && b.material.props })),
+    conditions: { ambient: cond.ambient, heat: cond.heat, mounts: cond.mounts },
+    pcb: setup.pcb ? (setup.pcb.components || []).map((c) => ({ name: c.name, kind: c.kind, role: c.role, box: c.box, material: c.material })) : [],
+    vents: ventListOf(input), settings,
+  };
+  const t = canonicalJson(doc);
+  return hash53(t, 1) + hash53(t, 2);
+}
+/** { validity, why } of a run under the rule above; `record` is injectable for tests. */
+function validityFor(input, settings, record = VALIDATION) {
+  const sig = inputsSignature(input, settings);
+  if (!record || !record.signature || sig !== record.signature) return { validity: 'estimate', signature: sig, why: 'Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json), and only a run whose inputs are exactly those of the 3D enclosure compared with the Elmer reference could be validated; this run\'s inputs differ, so the result is not claimed as validated.' };
+  if (!record.suite_passes) return { validity: 'estimate', signature: sig, why: `Validity "estimate": this run's inputs are those of the case compared with the Elmer reference (${record.case}), but A2 is validated only once every case of analysis-validation/cases/thermal-3d.json passes, and ${record.blocked_by}.` };
+  return { validity: 'validated', signature: sig, why: `Validity "validated": this run's inputs are exactly those of ${record.case}, which agrees with the Elmer reference ${record.reference}, and every case of analysis-validation/cases/thermal-3d.json passes.` };
+}
+
 /** The analysis run (in the Worker). */
+/**
+ * A use profile for the steady run: the power each heat source is solved at. A cycle runs at its time average (power x on / (on + off)), a single burst and a
+ * continuous source at the power while on (the field of a burst is then the bound; the peak of the burst comes from the lumped model). null for all-continuous.
+ */
+function useSolveInput(input) {
+  const cond = (input.setup && input.setup.conditions) || {}, heat = cond.heat || [];
+  const srcs = heat.map((h) => ({ id: h.id, p_W: h.power_W, use: useOfHeat(cond, h) }));
+  if (!srcs.some((x) => normUse(x.use) !== null) || !(srcs.reduce((a, x) => a + x.p_W, 0) > 0)) return null;
+  const scaled = heat.map((h, i) => ({ ...h, power_W: h.power_W * dutyOf(srcs[i].use) }));
+  return { srcs, input: { ...input, setup: { ...input.setup, conditions: { ...cond, heat: scaled } } } };
+}
+
+/**
+ * Calibrate the lumped chain from a finished steady solve and run the profile. Hottest first: the cells that carry the heat (a part's watts or a body's), the rest of the
+ * board and parts, the rest of the bodies (the shell). A node's temperature is the capacity-weighted mean of its cells, its capacity the sum of rho cp V of them.
+ */
+function useFromSim(model, sim, srcs) {
+  const { n, own, owners, cap, qCell } = model, acc = [0, 1, 2].map(() => ({ C: 0, CT: 0, q: 0 }));
+  for (let a = 0; a < n; a++) {
+    if (own[a] === CAVITY) continue;
+    const k = qCell[a] > 0 ? 0 : owners[own[a]].kind !== 'body' ? 1 : 2;
+    acc[k].C += cap[a]; acc[k].CT += cap[a] * sim.T[a]; acc[k].q += qCell[a];
+  }
+  const names = ['hot', 'mid', 'shell'], list = acc.map((x, k) => (x.C > 0 ? { name: names[k], T: x.CT / x.C, C: x.C, q: x.q } : null)).filter(Boolean);
+  if (!list.length || list[0].name !== 'hot') return null; // no heated cell: nothing to run the profile on
+  const iMid = list.findIndex((x) => x.name === 'mid'), iShell = list.findIndex((x) => x.name === 'shell');
+  const par = calibrateChain(list, model.Tamb), sources = srcs.map((s) => ({ ...s, node: 0 })), resp = useResponse(par, sources), f = useFactors(par, resp, sources);
+  return { resp, f, Ta: model.Tamb, nodes: list.length, idx: { hot: 0, mid: iMid >= 0 ? iMid : 0, shell: iShell >= 0 ? iShell : list.length - 1 } };
+}
+
 async function runThermal3D(input, ctx) {
   const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input);
   const warnings = [...sw];
+  const useRun = settings.mode === 'steady' ? useSolveInput(input) : null; // a transient run is the power while on, started cold: the profile applies to the steady field only
+  if (settings.mode !== 'steady' && useSolveInput(input)) warnings.push('A use profile is set; a transient run applies the power while on from the start and ignores it.');
+  const solveInput = useRun ? useRun.input : input;
   ctx.progress(0.02);
   // backend: WebGPU first (when allowed and the grid is big enough to be worth it), otherwise the CPU
   let backend = cpuBackend, gpuNote = null;
@@ -577,8 +765,8 @@ async function runThermal3D(input, ctx) {
   if (wantGpu) { gpu = await gpuBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuBackend.lastError ? ` (${gpuBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
   const device = typeof navigator !== 'undefined' ? deviceClass(navigator) : 'laptop';
   if (settings.quality === 'auto') { settings.quality = gpu ? 'normal' : 'draft'; warnings.push(`Resolution is automatic: ${settings.quality} (${gpu ? 'this browser has WebGPU' : 'no WebGPU here, so the grid is kept small to answer in about half a minute'}). Set Resolution to Fine for a closer look; it takes longer.`); }
-  let model = buildModel(input, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
-  if (gpu && settings.backend === 'auto' && model.n < 20000) { gpu = null; model = buildModel(input, settings, { backendKind: 'cpu', device }); }
+  let model = buildModel(solveInput, settings, { backendKind: gpu ? 'gpu' : 'cpu', device });
+  if (gpu && settings.backend === 'auto' && model.n < 20000) { gpu = null; model = buildModel(solveInput, settings, { backendKind: 'cpu', device }); }
   if (gpu) backend = gpu;
   if (gpuNote) warnings.push(gpuNote);
   if (ctx.signal.aborted) throw new Error('cancelled');
@@ -590,7 +778,7 @@ async function runThermal3D(input, ctx) {
     if (!gpu) throw e;
     // the device refused the buffers (too large for this GPU): fall back to the CPU with the smaller CPU grid and say so
     warnings.push(`WebGPU could not allocate this grid (${String((e && e.message) || e).slice(0, 120)}); the CPU solver is used with a smaller grid.`);
-    gpu = null; backend = cpuBackend; model = buildModel(input, settings, { backendKind: 'cpu', device }); op = await mkOp();
+    gpu = null; backend = cpuBackend; model = buildModel(solveInput, settings, { backendKind: 'cpu', device }); op = await mkOp();
   }
   const t1 = Date.now();
   let sim;
@@ -598,7 +786,7 @@ async function runThermal3D(input, ctx) {
   const tSolve = (Date.now() - t1) / 1000;
   const sm = summarise(model, sim, settings), { grid, owners } = model, C = (x) => x - KELVIN;
   const q = sim.q, Qout = q.conv + q.rad + q.contact + q.fixed + q.vent;
-  const rows = [
+  let rows = [
     { metric: 'max_temp', value: C(settings.mode === 'transient' ? sim.hist.peakK : sm.maxT), unit: '°C', where: sm.where(sm.maxA) },
     { metric: 'max_component_temp', value: C(sm.maxC), unit: '°C', where: sm.where(sm.maxCa) },
     { metric: 'max_outer_surface_temp', value: C(sm.maxS), unit: '°C', where: sm.maxSa >= 0 ? sm.where(sm.maxSa) : undefined },
@@ -616,23 +804,58 @@ async function runThermal3D(input, ctx) {
     { metric: 'heat_out_contact', value: q.contact, unit: 'W' }, { metric: 'heat_out_fixed_temp', value: q.fixed, unit: 'W' },
     ...(model.vent && model.vent.H > 0 ? [{ metric: 'heat_through_vents', value: q.vent, unit: 'W' }] : []),
     { metric: 'energy_balance_error', value: sim.balance, unit: 'W' },
-    { metric: 'voxel_size', value: grid.h, unit: 'mm' }, { metric: 'active_voxels', value: model.n, unit: '' }, { metric: 'voxel_budget', value: model.budget, unit: '' },
+    { metric: 'voxel_size', value: grid.h, unit: 'mm' }, { metric: 'active_voxels', value: model.struct.n0 || model.n, unit: '' }, { metric: 'voxel_budget', value: model.budget, unit: '' },
+    ...(model.ext ? [{ metric: 'board_layer_cells', value: model.n - model.struct.n0, unit: '' }] : []),
     { metric: 'solver_iterations', value: sim.iters, unit: '' }, { metric: 'solve_seconds', value: +(tSolve).toFixed(3), unit: 's' });
   void Qout;
   rows.push(...partTemperatureRows(model, sim, input));
+  // a use profile: the field above is the steady state at the time-averaged power; the peak during use is that field scaled by the lumped peak-to-mean ratio of the same design
+  let useInfo = null, fieldNote = null, fieldBrief = null; const uu = useRun ? useFromSim(model, sim, useRun.srcs) : null;
+  if (uu) {
+    const { resp, f, Ta, idx } = uu, TaC = Ta - KELVIN, at = (v, k, a) => TaC + a[k] * (v - TaC), node = { max_temp: idx.hot, max_component_temp: idx.hot, max_outer_surface_temp: idx.shell, max_exposed_part_temp: idx.shell }, extra = [];
+    const partNode = (m) => { const part = (rows.find((r) => r.metric === 'part_mean.' + m) || {}).part; return part && part.power_W > 0 ? idx.hot : idx.mid; }; // a part that carries heat follows the hot node, the others the board
+    rows = rows.map((row) => {
+      const m = row.metric;
+      if (m in node) {
+        if (m !== 'max_exposed_part_temp') extra.push({ metric: `continuous_${m}`, value: at(row.value, node[m], f.cont), unit: '°C' }, { metric: `avg_${m}`, value: at(row.value, node[m], f.mean), unit: '°C' });
+        return { ...row, value: at(row.value, node[m], f.peak) };
+      }
+      let mm = /^part_peak\.(.+)$/.exec(m); if (mm) return { ...row, value: at(row.value, partNode(mm[1]), f.peak) };
+      mm = /^part_mean\.(.+)$/.exec(m); if (mm) return { ...row, value: at(row.value, partNode(mm[1]), f.mean) };
+      if (m === 'total_heat') return { ...row, value: resp.Q };
+      return row;
+    });
+    if (resp.kind === 'periodic') extra.push({ metric: 'average_heat', value: useRun.srcs.reduce((a, x) => a + x.p_W * (normUse(x.use) && normUse(x.use).mode === 'once' ? 0 : dutyOf(x.use)), 0), unit: 'W' });
+    if (resp.kind === 'periodic' && !resp.mixed) extra.push({ metric: 'use_period', value: resp.window_s, unit: 's' });
+    if (resp.settled && resp.kind === 'periodic') extra.push({ metric: 'use_settle_time', value: resp.settle_s, unit: 's' });
+    if (resp.kind === 'once' && resp.cool_s !== null) extra.push({ metric: 'use_cool_time', value: resp.cool_s, unit: 's' });
+    extra.push({ metric: 'use_settled', value: resp.settled ? 1 : 0, unit: '' });
+    rows.push(...extra);
+    const text = useSummaryText(useRun.srcs), assumed = useRun.srcs.some((x) => x.use && x.use.assumed) || !!(input.setup.conditions.use && input.setup.conditions.use.assumed);
+    useInfo = { text, kind: resp.kind, assumed, settled: resp.settled, mixed: !!resp.mixed, ...(resp.kind === 'once' && resp.cool_s !== null ? { cool_s: resp.cool_s } : {}), ...(resp.settle_s ? { settle_s: resp.settle_s } : {}), peakFactor: { hot: f.peak[idx.hot], shell: f.peak[idx.shell] }, nodes: uu.nodes };
+    const pk = rows.find((r) => r.metric === 'max_temp').value, cn = rows.find((r) => r.metric === 'continuous_max_temp').value;
+    fieldNote = resp.kind === 'periodic'
+      ? `Steady state at the average power (${+model.Qin.toPrecision(3)} W of ${+resp.Q.toPrecision(3)} W while on): the middle of the swing. Peak during use about ${pk.toFixed(0)} °C (estimate); left running ${cn.toFixed(0)} °C.`
+      : `Steady state at the power while on: the bound for ${text}. The burst itself peaks lower, about ${pk.toFixed(0)} °C (estimate).`;
+    fieldBrief = resp.kind === 'periodic' ? `Average power field · peak ~${pk.toFixed(0)} °C (estimate)` : `Power-on field · burst peak ~${pk.toFixed(0)} °C (estimate)`; // the phone legend has room for one line
+    warnings.push(`Use profile: ${text}. The field is the steady state at ${resp.kind === 'periodic' ? 'the time-averaged power' : 'the power while on'}; the peak rows are that field scaled by the peak-to-mean ratio of a lumped chain of nodes calibrated on this run (the parts that carry heat; the board and parts; the enclosure), with heat capacity from the voxel materials. The left-running rows scale the same field linearly (a little high: convection improves with temperature). Heat flow rows are at ${resp.kind === 'periodic' ? 'the average' : 'the on'} power. Estimate.`);
+    if (resp.kind === 'periodic' && !resp.settled) warnings.push(`The profile had not settled after ${fmtDur(resp.simulated_s)} of simulated use; the peak shown may still rise.`);
+    if (resp.mixed) warnings.push('Heat sources with different profiles: the peak is the highest in the last window of the longest period (the worst overlap may not be in it).');
+  } else if (useRun) warnings.push('A use profile is set but the model has no board or part to heat; it was ignored.');
   // fields: voxel temperature (outside air has no value) and a per-vertex surface temperature on each body
   const total = grid.total, vox = new Float32Array(total).fill(NaN);
-  for (let a = 0; a < model.n; a++) vox[model.struct.cells[a]] = C(sim.T[a]);
-  const gridInfo = { origin: grid.origin, h: grid.h, dims: grid.dims, active: model.n, budget: model.budget };
-  const fields = [{ name: 'temperature', unit: '°C', kind: 'voxel', data: vox, grid: gridInfo }];
+  for (let a = 0; a < (model.struct.n0 || model.n); a++) vox[model.struct.cells[a]] = C(sim.T[a]); // added board layers share their voxel with the cell that kept its id
+  const gridInfo = { origin: grid.origin, h: grid.h, dims: grid.dims, active: model.struct.n0 || model.n, budget: model.budget };
+  const fields = [{ name: 'temperature', unit: '°C', kind: 'voxel', data: vox, grid: gridInfo, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) }];
   for (const b of input.bodies) {
     const pos = b.positions, nv = pos.length / 3, d = new Float32Array(nv);
     for (let i = 0; i < nv; i++) d[i] = C(sampleCells(model, sim.T, pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], model.Tamb));
-    fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d });
+    fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) });
   }
   // honest statements
-  const gridLine = `Grid: ${grid.dims.join('×')} voxels of ${grid.h.toFixed(3)} mm, ${model.n.toLocaleString('en')} active (budget ${model.budget.toLocaleString('en')} for ${settings.quality} on ${gpu ? (device === 'phone' ? 'a phone GPU' : 'a laptop GPU') : settings.backend === 'cpu' ? 'the CPU' : 'the CPU fallback'}; hard limit ${GRID_HARD_LIMIT.active.toLocaleString('en')} active, ${GRID_HARD_LIMIT.total.toLocaleString('en')} cells).`;
+  const gridLine = `Grid: ${grid.dims.join('×')} voxels of ${grid.h.toFixed(3)} mm, ${(model.struct.n0 || model.n).toLocaleString('en')} active (budget ${model.budget.toLocaleString('en')} for ${settings.quality} on ${gpu ? (device === 'phone' ? 'a phone GPU' : 'a laptop GPU') : settings.backend === 'cpu' ? 'the CPU' : 'the CPU fallback'}; hard limit ${GRID_HARD_LIMIT.active.toLocaleString('en')} active, ${GRID_HARD_LIMIT.total.toLocaleString('en')} cells).`;
   warnings.push(gridLine);
+  for (const b of model.boardLayers) warnings.push(`Board "${b.name}" is solved in ${b.layers} layers through its thickness (it covers ${b.voxels} voxel${b.voxels === 1 ? '' : 's'}): ${(model.n - model.struct.n0).toLocaleString('en')} extra cells in all, so heat a part puts into the board can spread in the board's plane before it crosses the FR-4.`);
   warnings.push(`Solver: ${backend.label}, ${sim.iters.toLocaleString('en')} CG iterations in ${sim.solves} solve(s); voxelising ${tVox.toFixed(1)} s, solving ${tSolve.toFixed(1)} s.`);
   const ratio = model.volVox / Math.max(model.volMesh, 1e-9);
   warnings.push(`Voxelised solid volume is ${(100 * ratio).toFixed(0)} % of the mesh volume${ratio > 1.15 ? ' (thin walls are thickened by the conservative voxelizer; heat paths and thermal mass are overstated, use fine or a smaller voxel size)' : ratio < 0.85 ? ' (the mesh is not closed or parts are thinner than a voxel)' : ''}.`);
@@ -647,9 +870,10 @@ async function runThermal3D(input, ctx) {
     warnings.push('Transient boundary coefficients are lagged one step; the max temperature rows report the peak over the run, end_max_temp the final state.');
   }
   for (const o of owners.slice(1)) if (o.kind !== 'body') warnings.push(`Part "${o.name}" (${o.kind}): ${o.material}.`);
-  warnings.push('Validity "estimate": the analytic cases pass (analysis-validation/cases/thermal-3d.json) but the 3D enclosure reference from the Alloy Runner (Elmer) does not exist yet, so the result is not claimed as validated.');
+  const grade = validityFor(input, settings);
+  warnings.push(grade.why);
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate' };
+  return { summary: rows, fields, warnings, validity: grade.validity, ...(useInfo ? { use: useInfo } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
@@ -664,4 +888,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { probeT, probeOf, parseSettings, buildModel, simulateGen, simulateSync, summarise, cellAt, sampleCells, cavityState, hTables, lookupH, settingsOf, runThermal3D, driveSync, driveAsync, cpuOperatorSync, airProps, hFace, hRadiation, orientOf, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, gridBudget, buildVoxelModel, pcgSteps, runSync, stencilApply, wgslSource, KERNELS, GRID_BUDGETS });
+if (typeof __core !== 'undefined') Object.assign(__core, { faceConductancesExt, probeT, probeOf, parseSettings, buildModel, simulateGen, simulateSync, summarise, cellAt, sampleCells, cavityState, hTables, lookupH, settingsOf, runThermal3D, driveSync, driveAsync, cpuOperatorSync, airProps, hFace, hRadiation, orientOf, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, gridBudget, buildVoxelModel, pcgSteps, runSync, stencilApply, wgslSource, KERNELS, GRID_BUDGETS , BOARD_PROPS, PART_PROPS, VALIDATION, inputsSignature, validityFor });

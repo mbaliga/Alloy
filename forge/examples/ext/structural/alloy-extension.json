@@ -166,7 +166,7 @@
       {
         "id": "set-structural",
         "label": "Structural settings",
-        "description": "Set the Structural settings in the project: quality, backend, print_axis (x|y|z), self_weight, knockdown, preset (none|drop|recoil) with preset_g, drop_m, drop_stop_mm, preset_dir, voxelizer, h_mm, smooth_voxels, preloads [{ axis, center [x,y,z] mm, radius_mm, force_N, body? }]. Only keys given change. Mounts (fixed or slider) and loads use set_condition ops. Does not run it.",
+        "description": "Set the Structural settings in the project: quality, backend, print_axis (x|y|z), self_weight, knockdown, preset (none|drop|recoil) with preset_g, drop_m, drop_stop_mm, preset_dir, voxelizer, stress_recovery, h_mm, smooth_voxels, preloads [{ axis, center [x,y,z] mm, radius_mm, force_N, body? }]. Only keys given change. Mounts (fixed or slider) and loads use set_condition ops. Does not run it.",
         "schema": {
           "type": "object",
           "properties": {
@@ -240,8 +240,16 @@
             "voxelizer": {
               "type": "string",
               "enum": [
+                "hybrid",
                 "conservative",
                 "centre"
+              ]
+            },
+            "stress_recovery": {
+              "type": "string",
+              "enum": [
+                "surface",
+                "nodal"
               ]
             },
             "h_mm": {

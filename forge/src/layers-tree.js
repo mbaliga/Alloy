@@ -1,6 +1,6 @@
 // Layers panel model (pure): bodies as groups with their features in history order, all-bodies ("*") steps in their own group,
 // and the checks that decide whether a drag-reorder is allowed. Reordering is committed as a typed `move_feature` op.
-import { featureLocked } from './model.js';
+import { featureLocked } from '../../packages/core/src/model.js';
 
 export const ALL = '*';
 // groups: [{ key, name, kind: 'body'|'ref'|'all', features: [feature], result: bodyResult|null }]

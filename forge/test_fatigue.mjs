@@ -10,19 +10,19 @@ import { execFileSync } from 'node:child_process';
 import Module from 'manifold-3d';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { pcbEnclosureProject } from './templates/pcb-enclosure/index.js';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate } from './src/model.js';
-import { builtinMaterials, validateMaterial, allMaterials, QUALITIES } from './src/analysis/materials.js';
-import { makeDuty, newJoint } from './src/analysis/durability.js';
-import { packMaterial } from './src/analysis/setup.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate } from '../packages/core/src/model.js';
+import { builtinMaterials, validateMaterial, allMaterials, QUALITIES } from '../packages/core/src/analysis/materials.js';
+import { makeDuty, newJoint } from '../packages/core/src/analysis/durability.js';
+import { packMaterial } from '../packages/core/src/analysis/setup.js';
 import { validateFlag, flagRows, gates } from './src/analysis/risk.js';
-import { validateManifest } from './src/ext/manifest.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
+import { validateManifest } from '../packages/core/src/ext/manifest.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { packDir } from './tools/pack-ext.mjs';
@@ -68,7 +68,7 @@ test('materials: every fatigue item has quality and sources, is typical (never m
     for (let i = 1; i < f.points.length; i++) assert.ok(f.points[i][1] < f.points[i - 1][1]);
   }
   for (const id of ['al6061', 'steel-carbon', 'stainless-304', 'al7075', 'brass-cuzn', 'copper', 'fr4']) assert.equal(ms.find((m) => m.id === id).durability && ms.find((m) => m.id === id).durability.fatigue, undefined, `${id}: no fatigue data is a gap, not a guess`);
-  const src = (JSON.parse(fs.readFileSync('analysis/materials.json', 'utf8'))).sources;
+  const src = (JSON.parse(fs.readFileSync('../packages/core/analysis/materials.json', 'utf8'))).sources;
   for (const k of ['basquin-1910', 'goodman-1899', 'miner-1945', 'typical-fatigue']) assert.ok(src[k] && src[k].citation.length > 40, k);
   assert.match(src['typical-fatigue'].citation, /NOT taken from a specific datasheet/);
   const bad = clone(pl[0]); bad.id = 'bad'; bad.durability.fatigue.points = [[1e3, 20], [1e5, 30]]; assert.throws(() => validateMaterial(bad), /fall in stress/);
@@ -85,7 +85,7 @@ test('component masses: mass_g and an optional stiffness class are typed ops, va
   assert.doesNotThrow(() => applyOps(P, [{ op: 'set_pcb_component', component: { name: 'x', kind: 'box', box: [0, 1, 0, 1, 0, 1] } }]), 'mass is optional');
   P.pcb.components[0].locked = true;
   assert.throws(() => applyOps(P, [{ op: 'set_pcb_component', component: { ...P.pcb.components[0], mass_g: 3 } }]), /locked/);
-  assert.match(fs.readFileSync('src/ai.js', 'utf8'), /mass_g/, 'the AI is told about the field');
+  assert.match(fs.readFileSync('../packages/core/src/ai.js', 'utf8'), /mass_g/, 'the AI is told about the field');
 });
 test('package: the manifest is a plugin (doc.read only), the bundle is fresh, the A6a joint model it reuses is unchanged in the tables, and the settings are declared', () => {
   const man = JSON.parse(fs.readFileSync('examples/ext/fatigue/alloy-extension.json', 'utf8'));
@@ -95,6 +95,20 @@ test('package: the manifest is a plugin (doc.read only), the bundle is fresh, th
   assert.doesNotThrow(() => execFileSync('node', ['tools/bundle-ext.mjs', '--check'], { stdio: 'pipe' }), 'examples/ext/fatigue/main.js is stale: run npm run build:ext');
   const a6a = {}; new Function('__core', fs.readFileSync('examples/ext/joint-creep/main.js', 'utf8'))(a6a);
   assert.deepEqual(Object.keys(a6a.BOLTS), Object.keys(core.BOLTS)); assert.equal(core.MIN_KEEP_FRACTION, 0.25);
+});
+
+// r17 Q3: a run-out life showed "100000 years" beside "1000000000000 shots" (1e12 shots at 100 a day is 2.7e7 years) and neither said it was a cap;
+// the life field's legend read 49.5..50.5 years beside a row of 100 000 years.
+test('caps: a capped life says so on every row, years and shots agree, the field carries its draw cap as a labelled range', () => {
+  const r = core.evaluateFatigue(synth({ sigPeak: 0.5 })), sm = Object.fromEntries(r.summary.map((s) => [s.metric, s]));
+  assert.equal(sm.life_years_min.value, 1e5); assert.equal(sm.life_years_min.capped, true, 'the years row is marked capped'); assert.equal(sm['life_years.Part'].capped, true);
+  assert.equal(sm.life_shots_min.capped, true, 'the shots row is marked capped'); assert.equal(sm['life_shots.Part'].capped, true);
+  const perYear = 1e5 / 5; assert.ok(Math.abs(sm.life_shots_min.value - sm.life_years_min.value * perYear) / sm.life_shots_min.value < 1e-6, `years and shots are the same capped life: ${sm.life_years_min.value} years, ${sm.life_shots_min.value} shots`);
+  const f = flagOf(r, 'fatigue:Part'); assert.match(f.why, /over 100 000 years \(capped\)/); assert.match(f.why, /over 2e9 shots, capped/);
+  const fld = r.fields.find((x) => x.name === 'fatigue_life_years:Part'); assert.deepEqual(fld.range, [0, 50], 'the colour scale runs to the draw cap, 10 x the target'); assert.match(fld.brief, /drawn up to 50 years \(capped\)/); assert.match(fld.note, /10 x the target/);
+  // a life under the cap carries no mark
+  const u = core.evaluateFatigue(synth({ sigPeak: 40 })), us = Object.fromEntries(u.summary.map((s) => [s.metric, s]));
+  assert.ok(us.life_years_min.value < 1e5 && !us.life_years_min.capped && !us.life_shots_min.capped);
 });
 
 // ───────── maths

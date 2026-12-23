@@ -1,0 +1,54 @@
+{
+  "name": "distance along x keeps the stored side (b left of a)",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "a": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "b": {
+        "x": -3,
+        "y": 2
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "k1",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 8,
+        "axis": "x"
+      },
+      {
+        "id": "k2",
+        "type": "distance",
+        "refs": [
+          "a",
+          "b"
+        ],
+        "value": 5,
+        "axis": "y"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "b": [
+        -8,
+        5
+      ]
+    },
+    "signs": {
+      "k1": -1,
+      "k2": 1
+    }
+  }
+}

@@ -7,6 +7,9 @@ on:
     paths:
       - 'forge/**'
       - 'runner/**'
+      - 'packages/tokens/**'
+      - 'packages/core/**'
+      - 'packages/kernel/**'
       - '.github/workflows/forge.yml'
       - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:
@@ -82,7 +85,7 @@ jobs:
         run: node ../.github/workflows/forge-browser-smoke.mjs
 
   # The Alloy Runner (runner/): its tests use the real gmsh from Ubuntu's archive for meshing and a simulated solver for the protocol.
-  # No Elmer is installed here, so nothing in this job validates a solver result.
+  # No Elmer is installed here, so the real-Elmer cases skip; they run in runner-elmer.yml ("Runner with real Elmer").
   runner:
     name: Alloy Runner tests (gmsh, simulated solver)
     runs-on: ubuntu-24.04

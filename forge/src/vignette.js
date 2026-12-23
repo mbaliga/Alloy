@@ -2,8 +2,8 @@
 // the offline note) sit straight on that fade, without boxes. Content cards (left panel, Inspector, reply, prompt, legend, dialogs) keep their glass.
 // On by default; Settings > "Vignette edges" switches back to the boxes. Stored on the device as af.edge = vignette | boxes.
 export const VIGNETTE_CSS = `
-body{--vg:4,8,10;--vg-sh:0,0,0}
-body.light{--vg:238,243,246;--vg-sh:255,255,255}
+body{--vg:var(--vignette-rgb);--vg-sh:0,0,0}
+body.light{--vg:var(--vignette-rgb);--vg-sh:255,255,255}
 body.vignette #vig{background:
  linear-gradient(to bottom,rgba(var(--vg),.88) 0,rgba(var(--vg),.62) 64px,rgba(var(--vg),.24) 140px,transparent 220px),
  linear-gradient(to top,rgba(var(--vg),.92) 0,rgba(var(--vg),.7) 90px,rgba(var(--vg),.3) 190px,transparent 290px),

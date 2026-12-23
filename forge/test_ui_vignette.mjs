@@ -23,7 +23,7 @@ const ready = (page) => page.waitForFunction(() => document.body.classList.conta
 async function open(vp, init) {
   const ctx = await browser.newContext({ viewport: vp, hasTouch: !!vp.touch, isMobile: !!vp.touch, serviceWorkers: 'block' });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); if (init) await page.addInitScript(init);
-  await page.goto(url); await ready(page); return { ctx, page };
+  await page.goto(url + '?start=pizero'); await ready(page); return { ctx, page };
 }
 const look = (page) => page.evaluate(() => { const bar = getComputedStyle(document.querySelector('#botstrip')), rail = getComputedStyle(document.querySelector('#rcol #rail')); const r = document.querySelector('#rail').getBoundingClientRect(); return { vig: document.body.classList.contains('vignette'), barBg: bar.backgroundColor, barBf: bar.backdropFilter, railBf: rail.backdropFilter, scrim: getComputedStyle(document.querySelector('#vig')).backgroundImage.split('linear-gradient').length - 1, mid: (r.top + r.bottom) / 2, H: innerHeight, tri: getComputedStyle(document.querySelector('#viewkit')).display }; });
 {

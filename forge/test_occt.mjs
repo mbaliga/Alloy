@@ -7,14 +7,14 @@ import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { createLocalClient } from './src/occt/client.js';
-import { build as manifoldBuild } from './src/kernel.js';
-import { migrate, emptyProject, applyOps, wizardProject, defaultFeature, DOC_VERSION, usesOcct } from './src/model.js';
-import { pcbEnclosureProject, demo } from './templates/pcb-enclosure/index.js';
-import { MT19937, cellLayout } from './templates/pcb-enclosure/voronoi.js';
-import { pcbFromTags, setTag } from './src/pcb-tags.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { createLocalClient } from '../packages/kernel/src/occt/client.js';
+import { build as manifoldBuild } from '../packages/kernel/src/kernel.js';
+import { migrate, emptyProject, applyOps, wizardProject, defaultFeature, DOC_VERSION, usesOcct } from '../packages/core/src/model.js';
+import { pcbEnclosureProject, demo } from '../packages/core/templates/pcb-enclosure/index.js';
+import { MT19937, cellLayout } from '../packages/core/templates/pcb-enclosure/voronoi.js';
+import { pcbFromTags, setTag } from '../packages/core/src/pcb-tags.js';
 import { runDesignLoop } from './src/design-loop.js';
 
 let k, S, wasm, client;
@@ -52,7 +52,7 @@ for (const style of ['monolith', 'bullet', 'cell']) {
       assert.ok(env[0] > 45 && env[0] < 55 && env[1] > 18 && env[1] < 24 && env[2] > 24 && env[2] < 32, 'envelope ' + env.map((v) => v.toFixed(1)));
       const c = S.check(r.id);
       assert.equal(c.passed, true, JSON.stringify(c.checks.filter((x) => !x.pass)));
-      assert.equal(c.scorecard.checks.length, 15, '14 geometry rows plus the T1 validity row');
+      assert.equal(c.scorecard.checks.length, 16, '14 geometry rows, the stray-solid row (CR-1 11a) and the T1 validity row');
       assert.equal(c.scorecard.pass, true);
       assert.ok(c.scorecard.metrics.plastic_cm3 > 10 && c.scorecard.metrics.plastic_cm3 < 16);
     } finally { S.dispose(r.id); }
@@ -253,11 +253,11 @@ test('pi zero 2 w sample builds valid solids and passes the scorecard', async ()
 // ---------------------------------------------------------------- the starter board: every style passes the exact scorecard
 import { starterProject } from './src/starter.js';
 for (const style of ['monolith', 'bullet', 'cell']) for (const [wall, clearance] of [[1.6, 0.3], [1.2, 0.2], [3, 1]]) {
-  test(`starter board, ${style}, wall ${wall} clearance ${clearance}: passes the exact scorecard (no interference, wall around every part), with three port openings`, async () => {
+  test(`starter board, ${style}, wall ${wall} clearance ${clearance}: passes the exact scorecard (no interference, wall around every part), with five port openings (mini HDMI, both micro USB, microSD, camera)`, async () => {
     const r = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', style, wall, clearance }], { actor: 'user' });
     const b = await client.build(r.project), sc = await b.check({});
     assert.equal(sc.passed, true, (sc.checks || []).filter((c) => !c.pass).map((c) => c.label + ': ' + c.detail).join(' | '));
-    assert.equal(r.project.pcb.cutouts.length, 3);
+    assert.equal(r.project.pcb.cutouts.length, 5);
   });
 }
 test('starter board: the tapered nose is in front of the parts, so the body is as wide as the straight one where the board is', async () => {

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "default_machine": "bambu.a1-mini",
+  "default_material": "pla",
+  "machines": [
+    {
+      "id": "bambu.a1-mini",
+      "name": "Bambu Lab A1 mini",
+      "short_name": "A1 mini",
+      "bed_x_mm": 180.0,
+      "bed_y_mm": 180.0,
+      "build_z_mm": 180.0,
+      "nozzle_mm": 0.4,
+      "support_threshold_degrees": 30.0
+    },
+    {
+      "id": "bambu.a1",
+      "name": "Bambu Lab A1",
+      "short_name": "A1",
+      "bed_x_mm": 256.0,
+      "bed_y_mm": 256.0,
+      "build_z_mm": 256.0,
+      "nozzle_mm": 0.4,
+      "support_threshold_degrees": 30.0
+    },
+    {
+      "id": "bambu.p1s",
+      "name": "Bambu Lab P1S",
+      "short_name": "P1S",
+      "bed_x_mm": 256.0,
+      "bed_y_mm": 256.0,
+      "build_z_mm": 250.0,
+      "nozzle_mm": 0.4,
+      "support_threshold_degrees": 30.0
+    }
+  ],
+  "materials": [
+    {
+      "id": "pla",
+      "name": "PLA",
+      "density_g_cm3": 1.26,
+      "source": {
+        "profile": "android/app/src/main/assets/profiles/a1-mini-0.4-pla-basic.json",
+        "field": "native_settings.filament_density"
+      }
+    },
+    {
+      "id": "petg",
+      "name": "PETG",
+      "density_g_cm3": 1.25,
+      "source": {
+        "profile": "android/app/src/main/assets/profiles/a1-mini-0.4-petg-basic.json",
+        "field": "native_settings.filament_density"
+      }
+    }
+  ]
+}

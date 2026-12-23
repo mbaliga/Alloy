@@ -2,6 +2,7 @@
 // Pure functions (no DOM, no three.js), shared by the Export menu and the tests. 3MF core spec: a zip with [Content_Types].xml,
 // _rels/.rels and 3D/3dmodel.model; unit millimetre; triangles wound counter-clockwise seen from outside (positive signed volume).
 import { zipStore } from './zip-store.js';
+import { bedSize, plateSize } from '../../packages/core/src/tokens.js';
 
 /** Named print orientations: the direction (in the body's own frame) of the face that goes down on the bed. */
 export const ORIENT_DOWN = {
@@ -95,7 +96,7 @@ export function orientMesh(mesh, down, spin = false) {
  * Shelf packing of footprints on a plate [W, D] with a gap. items: [{ name, size:[x,y,z] }]. Returns { at: {name:[x,y]}, over: [names that do not fit] }.
  * Footprints are the bounding boxes, so two placed objects can never overlap.
  */
-export function layoutPlate(items, plate = [180, 180], { gap = 4, margin = 3 } = {}) {
+export function layoutPlate(items, plate = plateSize(), { gap = 4, margin = 3 } = {}) {
   const order = [...items].sort((a, b) => Math.max(b.size[0], b.size[1]) - Math.max(a.size[0], a.size[1]));
   const at = {}, over = [], W = plate[0] - 2 * margin, D = plate[1] - 2 * margin;
   let x = 0, y = 0, rowH = 0;
@@ -116,7 +117,7 @@ const num = (v) => { const s = (+v).toFixed(5); return s.includes('.') ? s.repla
  * Plan the plate: orient every printable body and place it. bodies: [{ name, mesh:{pos,idx}, ghost?, volume? }].
  * Returns { objects: [{ name, pos, idx, size, at, volume, orient, label, source, fits }], plate, warnings }.
  */
-export function planPlate(bodies, project, { plate = [180, 180, 180] } = {}) {
+export function planPlate(bodies, project, { plate = bedSize() } = {}) {
   const warnings = [], list = [];
   for (const b of bodies) {
     if (b.ghost || !b.mesh || !b.mesh.idx.length) continue;
@@ -153,7 +154,7 @@ export function build3MF(plan, { title = 'Alloy Forge plate' } = {}) {
 
 /** Convenience for the app: plan and build in one go. */
 export function export3MF(bodies, project, opts = {}) {
-  const plate = (project && project.settings && project.settings.printVolume) || [180, 180, 180];
+  const plate = (project && project.settings && project.settings.printVolume) || bedSize();
   const plan = planPlate(bodies, project, { plate });
   return { plan, bytes: build3MF(plan, { title: (project && project.name) || 'Alloy Forge plate', ...opts }) };
 }

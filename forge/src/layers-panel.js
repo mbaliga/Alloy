@@ -2,10 +2,10 @@
 // Each row has visibility, lock and an overflow menu (the universal selection actions); double-click renames; shift / cmd-click selects
 // several; the grip reorders features in history through the typed `move_feature` op (see layers-tree.js for what is refused).
 import { buildLayerTree, planDrop, checkMove, ALL } from './layers-tree.js';
-import { featureLocked, bodyLocked } from './model.js';
+import { featureLocked, bodyLocked } from '../../packages/core/src/model.js';
 import { icon } from './icons.js';
 import { tipText } from './shortcuts.js';
-import { tagLabel } from './labels.js';
+import { tagLabel } from '../../packages/core/src/labels.js';
 
 export const TYPE_ICON = { box: 'box', cylinder: 'cylinder', sphere: 'circle', slot: 'rectangle-horizontal', hole: 'circle-dot', standoff: 'cone', shell_box: 'package', enclosure: 'container', import: 'file-box', transform: 'move', split: 'split' };
 const PRIMS = new Set(['box', 'cylinder', 'sphere', 'slot']);
@@ -44,6 +44,7 @@ export function createLayersPanel(env) {
   }
   function menuAt(el, key) {
     const r = el.getBoundingClientRect(), x = r.right, y = r.bottom;
+    S.gzQuiet = key; // opening the tray selects the row, it does not ask to move it: no lock pill until Move or Rotate is pressed (src/main.js updateGizmo)
     if (!(S.multi.has(key))) { S.multi = new Set(); const [k, id] = [key[0], key.slice(2)]; if (k === 'f') { const f = S.project.features.find((q) => q.id === id); S.sel = id; S.selBody = f && f.body !== ALL ? f.body : null; } else { S.sel = null; S.selBody = id; } env.refreshSel(); }
     env.openMenu(x - 190, y + 2);
   }
@@ -116,7 +117,7 @@ export function createLayersPanel(env) {
     const closed = S.collapsed.has(g.key), m = (S.project.bodies || {})[g.name] || {}, sel = key && S.selBody === g.name && !S.sel, multi = key && S.multi.has(key);
     const ghost = g.kind === 'ref', lk = key && bodyLocked(S.project, g.name);
     const chev = h('span', { class: 'chev', role: 'button', 'aria-label': closed ? 'Expand' : 'Collapse', title: closed ? 'Expand' : 'Collapse', onclick: (e) => { e.stopPropagation(); closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } }); chev.append(icon('chevron-down', 14));
-    const lead = g.kind === 'all' ? (() => { const s = h('span', { class: 'ti', title: 'Steps that apply to every body' }); s.append(icon('layers', 16)); return s; })() : h('i', { class: 'dot', style: `background:${g.result?.color || '#6ff0d0'};margin:0 5px`, title: ghost ? 'Reference body' : 'Body' });
+    const lead = g.kind === 'all' ? (() => { const s = h('span', { class: 'ti', title: 'Steps that apply to every body' }); s.append(icon('layers', 16)); return s; })() : h('i', { class: 'dot', style: `background:${g.result?.color || 'var(--pal-aqua)'};margin:0 5px`, title: ghost ? 'Reference body' : 'Body' });
     const nm = h('span', { class: 'nm', title: g.kind === 'all' ? 'Steps for every earlier body' : g.name }, g.kind === 'all' ? 'All bodies' : g.name);
     const row = h('div', { class: 'row grp' + (closed ? ' closed' : '') + (sel ? ' sel' : '') + (multi ? ' multi' : '') + (m.hidden ? ' off' : '') + (S.solo && S.solo !== g.name && key ? ' dimmed' : '') + (lk ? ' locked' : ''), 'data-body': g.key, 'data-key': key || '', tabindex: '0',
       onclick: (e) => { if (key) select(key, e, row); else { closed ? S.collapsed.delete(g.key) : S.collapsed.add(g.key); render(); } },

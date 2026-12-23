@@ -3,14 +3,17 @@
 // checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
 import { buildReportHtml } from './report-html.js';
 import { export3MF, ORIENT_LABEL } from './export-3mf.js';
-import { originalCase, ASSUMED_POWER_W } from './assembly-design.js';
-import { previewCache, orientOf, apply3 } from './assembly.js';
+import { bedState } from '../../packages/core/src/bed.js';
+import { originalCase, ASSUMED_POWER_W } from '../../packages/core/src/assembly-design.js';
+import { previewCache, orientOf, apply3 } from '../../packages/core/src/assembly.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
-import { resolveSetup } from './analysis/setup.js';
-import { verdictFor } from './analysis/verdict.js';
+import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
+import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
-import { assumedFor } from './analysis/defaults.js';
-import { metricLabel, rowLabel, fmtValue, canonAnalysis } from './labels.js';
+import { assumedFor } from '../../packages/core/src/analysis/defaults.js';
+import { useWords, useOfHeat, normUse } from '../../packages/core/src/analysis/conditions.js';
+import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
+import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {
@@ -45,7 +48,7 @@ export function renderViews(view, S, { width = 640, height = 480, type = 'image/
 
 /** The material and plate facts of a build, against the original case when the board came in one. */
 export function sizeFacts(S, card) {
-  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || 1.24;
+  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || DEFAULT_DENSITY;
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
   let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
   if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
@@ -66,24 +69,25 @@ export async function analysisSections(S, runner) {
     const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
     let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits }); } catch (_) { /* a result with no sentence */ }
     const c = setup.conditions, assumptions = [];
-    for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (the imported file has no power information, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
-    if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}` });
+    for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (${powerWhy(h.basis)}, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
+    if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}${c.ambient.temperature_set ? '' : ' (nothing was set: room temperature)'}`, assumed: !c.ambient.temperature_set });
     for (const m of c.mounts || []) assumptions.push({ text: `${m.kind === 'contact' ? 'Contact' : m.kind === 'slider' ? 'Slider' : 'Fixed'} mount: ${m.body} ${m.face}${m.box ? ' within ' + m.box.join(', ') + ' mm' : ''}` });
-    for (const a of assumedFor(d.item.id, setup.assumed || [])) if (!(a.kind === 'heat')) assumptions.push({ text: a.text, assumed: true });
+    if (r.use) assumptions.push({ text: `Use: ${r.use.text}. The temperature rows are the peak during use; the average and the left-running figure are listed with them (estimate)`, assumed: !!r.use.assumed });
+    for (const a of assumedFor(d.item.id, setup.assumed || [])) if (!(a.kind === 'heat' || a.kind === 'ambient')) assumptions.push({ text: a.text, assumed: true });
     for (const b of setup.bodies) if (b.assumed) assumptions.push({ text: `${b.name}: no material chosen, ${b.material.name} assumed`, assumed: true });
     out.push({ id: `${d.ext}/${d.item.id}`, label: canonAnalysis(d.item.label || d.item.id), validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
-      summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: rowLabel(d.item.id, s.metric), value: fmtValue(s.metric, s.value, s.unit || '') })), assumptions, warnings: r.warnings || [] });
+      summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: rowLabel(d.item.id, s.metric, !!r.use), value: fmtRow(s) })), assumptions, warnings: r.warnings || [] });
   }
   return out;
 }
 
+/** env: { S, view, h, say, download, slug, setBodyMeta, runCard, runner, edition() -> 'Alloy Forge Student edition' | null }. Every file goes out
+ *  through env.download, which applies the licence gate (src/licence.js prepareExport). */
 export function mountExports(env) {
   const { S, view, h, say, download, slug, setBodyMeta, runCard } = env;
 
-  async function report() {
-    if (!S.result || !S.result.bodies.length) return say('Nothing to report yet.');
-    say('Preparing the report…');
-    try {
+  /** The report page as an HTML string. extra: { space, subject, analyses: filter (ids) } adds the space sections (the Reports page). */
+  async function reportHtml(extra = {}) {
       if (!(S.card && S.card.res)) await runCard(true); // no scorecard yet: run the checks first, the report is empty of them otherwise
       let card = S.card && S.card.res ? S.card.res : null;
       if (card && env.runner) { // a stored analysis result is never reported as NOT RUN (a Heat 3D result fills the heat rows, named)
@@ -97,8 +101,15 @@ export function mountExports(env) {
       const bodies = (S.result.bodies || []).filter((b) => !b.ghost);
       for (const b of bodies) if (b.valid === false) warnings.push(`${b.name} is not a valid solid`);
       const sz = sizeFacts(S, S.card);
-      const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed }));
-      const html = buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses: await analysisSections(S, env.runner), warnings });
+      const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed, ...(normUse(useOfHeat(S.project.analysis.conditions, x)) ? { use: useWords(useOfHeat(S.project.analysis.conditions, x)), useAssumed: !!(useOfHeat(S.project.analysis.conditions, x) || {}).assumed } : {}) }));
+      let analyses = await analysisSections(S, env.runner); if (extra.analyses) analyses = analyses.filter((a) => extra.analyses.includes(a.id));
+      return { html: buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses, warnings, space: extra.space, subject: extra.subject, edition: env.edition ? env.edition() : null }), card }; // edition: Student and Personal reports say so (src/licence.js)
+  }
+  async function report() {
+    if (!S.result || !S.result.bodies.length) return say('Nothing to report yet.');
+    say('Preparing the report…');
+    try {
+      const { html, card } = await reportHtml();
       await download(new Blob([html], { type: 'text/html' }), `${slug()}_report.html`);
       say(`Report saved as ${slug()}_report.html: one page, printable (Print > Save as PDF).${card ? '' : ' The checks could not be run, so the scorecard section says so.'}`);
     } catch (e) { say('✕ Report: ' + String(e.message || e)); }
@@ -110,8 +121,9 @@ export function mountExports(env) {
     const { plan, bytes } = export3MF(bodies, S.project);
     await download(new Blob([bytes], { type: 'model/3mf' }), `${slug()}.3mf`);
     const lines = plan.objects.map((o) => `${o.name}: ${o.label}`).join('; ');
-    const n = plan.objects.length;
-    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
+    const n = plan.objects.length, pv = (S.project.settings && S.project.settings.printVolume) || bedSize();
+    const moved = bodies.filter((b) => !b.noPlate && ['below', 'off'].includes(bedState(b.bbox, pv))).map((b) => b.name); // under the bed or beside the plate in the model: the plate places them; only a size over the plate is a warning
+    say(`3MF print plate saved: ${n} object${n === 1 ? '' : 's'}, orientation under DETAILS. Plate ${plan.plate[0]} × ${plan.plate[1]} mm. Orientation of each body: ${lines}.${moved.length ? ` ${moved.join(', ')}: placed on the plate.` : ''}${plan.warnings.length ? ' ✕ ' + plan.warnings.join('; ') : ''} Also written to each object's metadata. It is a plain 3MF (no slicer settings); orientation as listed. Supports and filament are chosen in your slicer.`);
   }
 
   /** A row for the body inspector: how this body is turned for printing (used by the 3MF export). */
@@ -122,5 +134,5 @@ export function mountExports(env) {
       h('option', { value: '', selected: !val }, `default (${dflt.label})`), ...['auto', 'asbuilt', 'rear', 'front', 'top', 'bottom', 'left', 'right'].map((k) => h('option', { value: k, selected: val === k }, ORIENT_LABEL[k])));
     return h('div', { class: 'fld' }, h('label', {}, h('span', { class: 'lb' }, 'print')), sel);
   }
-  return { report, threeMF, printField };
+  return { report, reportHtml, threeMF, printField };
 }

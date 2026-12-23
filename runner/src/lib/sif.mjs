@@ -1,6 +1,6 @@
 // Elmer solver input files (.sif), SI units throughout (the mesh is written in metres, see tetmesh.writeElmerMesh).
-// NOTE: these files are generated from the Elmer documentation and are checked here only as text. No ElmerSolver was available when this
-// was written, so they have NOT been accepted by a real ElmerSolver; docs/EXTENSIONS_SPEC.md (A4 done) says so.
+// Generated from the Elmer documentation. The unit tests check them as text; RN-1 (docs/status/CX-8.md) ran them through the real Elmer 9.0
+// in CI on simple cases with hand answers (test/elmer-real.test.mjs). Nothing more complex has been compared.
 import { FACE_N } from './tetmesh.mjs';
 
 const num = (v) => { if (!Number.isFinite(v)) throw new Error(`sif: ${v} is not a finite number`); return Number(v.toPrecision(12)).toString(); };
@@ -54,6 +54,7 @@ Solver 1
   Variable = -dofs 3 Displacement
   Calculate Stresses = Logical True
   Calculate Principal = Logical False
+  Displace Mesh = Logical False
   Exec Solver = Always
 ${LINSYS}
 End
@@ -99,32 +100,56 @@ Boundary Condition ${bc.id}
   return s;
 }
 
-/** Thermal case. bodies[i]: { k, rho, cp, source_W_per_kg }. bcs: [{ id, h, T_ext }] Robin conditions (convection, contact conductance to a sink). */
-export function thermalSif({ bodies, bcs, resultsDir = '.' }) {
+/** The conductivity lines of a thermal material: a scalar `k`, a diagonal tensor `k_xyz` [kx, ky, kz], or a table `k_table` [[T_K, k], ...] against temperature. */
+export function conductivityLines(b) {
+  if (b.k_table) return `  Heat Conductivity = Variable Temperature\n    Real\n${b.k_table.map(([T, k]) => `      ${num(T)} ${num(k)}`).join('\n')}\n    End`;
+  if (b.k_xyz) { const [x, y, z] = b.k_xyz; return `  Heat Conductivity(3,3) = ${num(x)} 0 0  0 ${num(y)} 0  0 0 ${num(z)}`; }
+  return `  Heat Conductivity = ${num(b.k)}`;
+}
+
+/**
+ * Thermal case. bodies[i]: { k, k_xyz?, k_table?, rho, cp, source_W_per_kg }. bcs: [{ id, h, T_ext }] Robin conditions (convection, contact
+ * conductance to a sink). A conductivity that depends on temperature makes the problem nonlinear: then Elmer iterates (Picard) until the
+ * relative change of the temperature is below 1e-8, at most 50 times. `T0` (K, the ambient) is the initial temperature of every body: Elmer
+ * starts from 0 K otherwise, where a k(T) table extrapolated linearly can give a negative conductivity on the first iteration (CX-9: the
+ * conjugate gradients then fail with "Too many iterations"). Body forces are numbered 1, 2, ... in the order of the bodies that have one.
+ * `order` 2 (A2-ref, options.element_order) adds `Element = "p:2"`: Elmer's hierarchic second-order elements on the same linear tetrahedra
+ * (edge functions added; the vertex values are still the temperatures at the mesh nodes, which is what the VTU carries). Order 1 writes
+ * the file exactly as before.
+ */
+export function thermalSif({ bodies, bcs, resultsDir = '.', T0 = null, order = 1 }) {
+  const nonlinear = bodies.some((b) => b.k_table);
   let s = HEADER(resultsDir) + `
 Solver 1
   Equation = "Heat Equation"
   Procedure = "HeatSolve" "HeatSolver"
   Variable = Temperature
-  Exec Solver = Always
+  Exec Solver = Always${order === 2 ? '\n  Element = "p:2"' : ''}
 ${LINSYS}
-  Nonlinear System Max Iterations = 1
+${nonlinear ? '  Nonlinear System Max Iterations = 50\n  Nonlinear System Convergence Tolerance = 1.0e-8\n  Nonlinear System Relaxation Factor = 1.0' : '  Nonlinear System Max Iterations = 1'}
 End
 ` + OUTPUT_SOLVER(2) + `
 Equation 1
   Active Solvers(2) = 1 2
 End
 `;
+  if (Number.isFinite(T0)) s += `
+Initial Condition 1
+  Temperature = ${num(T0)}
+End
+`;
+  let nf = 0;
   bodies.forEach((b, i) => {
+    const f = b.source_W_per_kg > 0 ? ++nf : 0;
     s += `
 Material ${i + 1}
   Density = ${num(b.rho)}
-  Heat Conductivity = ${num(b.k)}
+${conductivityLines(b)}
   Heat Capacity = ${num(b.cp)}
 End
 `;
-    if (b.source_W_per_kg > 0) s += `
-Body Force ${i + 1}
+    if (f) s += `
+Body Force ${f}
   Heat Source = ${num(b.source_W_per_kg)}
 End
 `;
@@ -133,7 +158,7 @@ Body ${i + 1}
   Target Bodies(1) = ${i + 1}
   Name = "${b.name || 'body' + (i + 1)}"
   Equation = 1
-  Material = ${i + 1}${b.source_W_per_kg > 0 ? `\n  Body Force = ${i + 1}` : ''}
+  Material = ${i + 1}${f ? `\n  Body Force = ${f}` : ''}${Number.isFinite(T0) ? '\n  Initial Condition = 1' : ''}
 End
 `;
   });

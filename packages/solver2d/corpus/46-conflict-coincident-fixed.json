@@ -1,0 +1,58 @@
+{
+  "name": "coincident between two points fixed in different places",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "p": {
+        "x": 0,
+        "y": 0
+      },
+      "q": {
+        "x": 5,
+        "y": 0
+      }
+    },
+    "entities": {},
+    "constraints": [
+      {
+        "id": "fp",
+        "type": "fixed",
+        "refs": [
+          "p"
+        ]
+      },
+      {
+        "id": "fq",
+        "type": "fixed",
+        "refs": [
+          "q"
+        ]
+      },
+      {
+        "id": "k",
+        "type": "coincident",
+        "refs": [
+          "p",
+          "q"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "dof": 0,
+    "conflicts": [
+      {
+        "constraint": "k",
+        "against": [
+          "fp",
+          "fq"
+        ],
+        "entities": [
+          "p",
+          "q"
+        ]
+      }
+    ]
+  }
+}

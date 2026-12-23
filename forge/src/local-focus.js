@@ -11,9 +11,9 @@
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
 import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
-import { portCutouts } from './assembly-design.js';
+import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
-import { PORT_PAD, PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride } from './part-overrides.js';
+import { PORT_PAD, PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride } from '../../packages/core/src/part-overrides.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
 const r2 = (v) => Math.round(v * 100) / 100;

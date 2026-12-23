@@ -11,14 +11,14 @@ on:
       - 'forge/android/**'
       - 'forge/ios/**'
       - 'forge/capacitor.config.json'
-      - 'forge/src/native.js'
+      - 'packages/core/src/native.js'
       - '.github/workflows/forge-native.yml'
   pull_request:
     paths:
       - 'forge/android/**'
       - 'forge/ios/**'
       - 'forge/capacitor.config.json'
-      - 'forge/src/native.js'
+      - 'packages/core/src/native.js'
       - '.github/workflows/forge-native.yml'
   workflow_dispatch:
 

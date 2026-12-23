@@ -1,6 +1,6 @@
 // Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
-import { applyOps } from './model.js';
+import { applyOps } from '../../packages/core/src/model.js';
 import { planFocus, plainLabel } from './local-focus.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */

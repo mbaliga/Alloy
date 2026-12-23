@@ -1,6 +1,6 @@
 // Universal selection actions: the same list drives the selection bar, the right-click / long-press
 // menu and the keyboard, in every mode (Select, Pick, Measure). Every action is an undoable commit.
-import { clone, defaultFeature, featureLocked, bodyLocked } from './model.js';
+import { clone, defaultFeature, featureLocked, bodyLocked } from '../../packages/core/src/model.js';
 
 const OFFSET = 5; // mm: duplicates and pastes land beside the original, not inside it
 

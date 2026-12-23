@@ -9,8 +9,8 @@ import { runReference, referenceProject, makeRig, compareRegister, snapshotOf, T
 import { loadDeps } from './analysis-validation/register-benchmark-deps.mjs';
 import { buildRegister, registerContext, registerToMarkdown } from './src/analysis/register.js';
 import { buildTestPlan } from './src/analysis/testplan.js';
-import { docHash, recordRevision, emptyRiskLog, historyOf, statusText } from './src/analysis/risk-history.js';
-import { applyOps } from './src/model.js';
+import { docHash, recordRevision, emptyRiskLog, historyOf, statusText } from '../packages/core/src/analysis/risk-history.js';
+import { applyOps } from '../packages/core/src/model.js';
 
 const stored = JSON.parse(fs.readFileSync('analysis-validation/benchmark/register-benchmark.json', 'utf8'));
 const clone = (v) => JSON.parse(JSON.stringify(v));

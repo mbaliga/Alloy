@@ -4,8 +4,8 @@
 //   organicAdd             handles a chosen entry
 //   openRecipes            the recipe chooser (a sheet)
 //   organicInspector       ring table, path table, primitive table and the twist / taper / bulge sliders
-import { RECIPES, RECIPE_IDS } from './organic-ai.js';
-import { ORGANIC_TYPES } from './organic-types.js';
+import { RECIPES, RECIPE_IDS } from '../../packages/core/src/organic-ai.js';
+import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js';
 
 export const ORGANIC_ADD = [
   ...['skin', 'ribbon', 'blend', 'warp'].map((t) => ({ id: 'org:' + t, group: 'Organic', label: `${ORGANIC_TYPES[t].icon} ${ORGANIC_TYPES[t].label}`, type: t })),

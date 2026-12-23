@@ -8,16 +8,16 @@ import assert from 'node:assert/strict';
 import { makeKernel, runRules, SNAP_REQUIRED, SLIDE_REQUIRED, CLAMSHELL_REQUIRED } from './tools/benchmark/run.mjs';
 import { syntheticBoards } from './tools/benchmark/boards.mjs';
 import { boardProject } from './tools/synth-boards.mjs';
-import { applyOps, defaultFeature } from './src/model.js';
+import { applyOps, defaultFeature } from '../packages/core/src/model.js';
 import { localPlan } from './src/local-prompt.js';
-import { designEnclosure } from './src/assembly-design.js';
-import { ARCHITECTURES } from './src/clamshell-design.js';
-import { SNAP, snapStrain, snapLength } from './templates/pcb-enclosure/snapfit.js';
-import { SLIDE } from './templates/pcb-enclosure/slide.js';
-import { SNAP_CHECKS } from './src/occt/snap-checks.js';
-import { SLIDE_CHECKS } from './src/occt/slide-checks.js';
-import { CLAMSHELL_CHECKS } from './src/occt/clamshell-checks.js';
-import { builtinMaterials, validateMaterial, validateSnapFit, snapStrainOf } from './src/analysis/materials.js';
+import { designEnclosure } from '../packages/core/src/assembly-design.js';
+import { ARCHITECTURES } from '../packages/core/src/clamshell-design.js';
+import { SNAP, snapStrain, snapLength } from '../packages/core/templates/pcb-enclosure/snapfit.js';
+import { SLIDE } from '../packages/core/templates/pcb-enclosure/slide.js';
+import { SNAP_CHECKS } from '../packages/kernel/src/occt/snap-checks.js';
+import { SLIDE_CHECKS } from '../packages/kernel/src/occt/slide-checks.js';
+import { CLAMSHELL_CHECKS } from '../packages/kernel/src/occt/clamshell-checks.js';
+import { builtinMaterials, validateMaterial, validateSnapFit, snapStrainOf } from '../packages/core/src/analysis/materials.js';
 
 let client;
 before(async () => { ({ client } = await makeKernel()); });
@@ -225,9 +225,10 @@ test('break: snap engagement fails with too small an undercut, and with no snaps
   assert.match(low.warnings.join('|'), /too low for the snap hooks/);
   assert.equal(row(low.sc, 'snap hooks engage the lid').pass, false);
   assert.equal(low.sc.passed, false);
-  // the lid emptied by a later cut: every snap row fails and says why
+  // the lid emptied by a later cut
   const gone = (await check(applyOps(good, [{ op: 'add_feature', feature: defaultFeature('box', { name: 'cut all', body: 'Cap', op: 'cut', size: ['500', '500', '500'] }) }], { actor: 'user' }).project)).sc;
-  for (const label of SNAP_CHECKS.slice(0, 2)) { assert.equal(row(gone, label).pass, false, label); assert.match(row(gone, label).detail, /lid body is empty/); }
+  // CR-1 (T1, a body never vanishes): the cut that would empty the lid fails its own feature, the lid is kept as it was, and the build does not pass
+  assert.equal(gone.passed, false); assert.match(gone.checks.find((c) => c.id === 'features').detail, /"cut all" left nothing of Cap/);
 });
 
 // ── the slide checks: fail on broken clearance and on a missing stop

@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLayerStore, groupLayers, layerReadout, LAYERS_KEY, MIN_OPACITY, MAX_LAYERS_KEPT } from './src/ext/layers.js';
-import { ExtApi } from './src/ext/api.js';
-import { vectorMagnitudes, vectorSegments, vectorScale, vectorFieldSamples, rangeOf, nearestPoint } from './src/ext/overlay.js';
-import { API } from './src/ext/api-spec.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { vectorMagnitudes, vectorSegments, vectorScale, vectorFieldSamples, rangeOf, nearestPoint } from '../packages/core/src/ext/overlay.js';
+import { API } from '../packages/core/src/ext/api-spec.js';
 
 const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const throwing = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('quota'); } };

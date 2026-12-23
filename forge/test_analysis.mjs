@@ -5,20 +5,20 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { wizardProject, applyOps, migrate, emptyProject, defaultFeature } from './src/model.js';
-import { builtinMaterials, validateMaterial, allMaterials, materialOf, SOURCES, PROPS, DEFAULT_MATERIAL } from './src/analysis/materials.js';
-import { defaultConditions, validateConditions, units, G0 } from './src/analysis/conditions.js';
-import { resolveSetup, prepareInput } from './src/analysis/setup.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { wizardProject, applyOps, migrate, emptyProject, defaultFeature } from '../packages/core/src/model.js';
+import { builtinMaterials, validateMaterial, allMaterials, materialOf, SOURCES, PROPS, DEFAULT_MATERIAL } from '../packages/core/src/analysis/materials.js';
+import { defaultConditions, validateConditions, units, G0 } from '../packages/core/src/analysis/conditions.js';
+import { resolveSetup, prepareInput } from '../packages/core/src/analysis/setup.js';
 import { inputsHash, validateResult, finalizeResult, compare } from './src/analysis/result.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { buildReport } from './src/analysis/report.js';
-import { fieldRange, interpolateSurface, sampleVoxel, sliceImage } from './src/ext/overlay.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { createResolver } from './src/ext/resolve.js';
+import { fieldRange, interpolateSurface, sampleVoxel, sliceImage } from '../packages/core/src/ext/overlay.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { packDir } from './tools/pack-ext.mjs';
 import { runDesignLoop } from './src/design-loop.js';
 import { compareValue, lintCaseFile, runValidation, loadCaseFiles } from './analysis-validation/harness.mjs';
@@ -223,4 +223,37 @@ test('harness: tolerance rules, lint, a good run passes and a wrong expectation 
   const exp = loadCaseFiles('section-density'); const bad2 = JSON.parse(JSON.stringify(files)); bad2[0].data.cases[0].expect[0].value *= 2;
   assert.equal((await runValidation({ caseFiles: bad2, wasm })).summary.length, 1);
   assert.ok(exp.length === 1);
+});
+
+// A5 (owner's decision, 20 Dec 2026): a case scoped `validates: "<mode>"` gates only that mode; the rule is otherwise as strict as before
+test('harness: the "validated" rule and case scopes: a skipped case scoped to another mode does not block a scoped claim; an unscoped, same-mode or failing case still does', async () => {
+  // the sample-mass package returns "validated" for every run: its first case stands for the claim, a skipped reference case for the one with no reference
+  const base = loadCaseFiles('mass-properties')[0], claim = base.data.cases[0];
+  const skipped = (validates) => ({ id: 'no-reference-yet', kind: 'reference', title: 'a case whose reference does not exist', reference: 'none yet', referenceFile: 'analysis-validation/reference/does-not-exist.json', setup: claim.setup, expect: [{ metric: 'total_mass', refKey: 'total_mass_g', tol: { rel: 0.1 } }], ...(validates ? { validates } : {}) });
+  const fileOf = (cases) => [{ name: base.name, data: { ...base.data, cases } }];
+  const ruleRows = (out) => out.rows.filter((r) => r.case === '(rule)');
+  assert.ok(lintCaseFile({ analysis: 'a/b', package: 'p', cases: [{ ...claim, validates: 'Forced flow' }] }).some((p) => /validates/.test(p)), 'a scope is one lower-case word');
+  assert.ok(lintCaseFile({ analysis: 'a/b', package: 'p', cases: [{ ...claim, validates: 3 }] }).some((p) => /validates/.test(p)));
+  assert.deepEqual(lintCaseFile({ analysis: 'a/b', package: 'p', cases: [{ ...claim, validates: 'forced' }] }), []);
+  // scoped claim (forced) + a skipped case scoped to natural: the claim stands, the skip is reported and an info row says why it does not gate it
+  const ok = await runValidation({ caseFiles: fileOf([{ ...claim, validates: 'forced' }, skipped('natural')]), wasm });
+  assert.equal(ok.pass, true, JSON.stringify(ruleRows(ok))); assert.ok(ok.rows.some((r) => r.skipped && r.case === 'no-reference-yet'), 'still SKIPPED, not a pass');
+  assert.equal(ok.summary[0].passed, 1); assert.equal(ok.summary[0].cases, 2, 'the skipped case is still counted as not passing');
+  const info = ruleRows(ok); assert.equal(info.length, 1); assert.equal(info[0].info, true); assert.match(info[0].note, /for forced only/); assert.match(info[0].note, /no-reference-yet \(scoped to natural\)/);
+  // an unscoped skipped case blocks it, as before
+  const unscoped = await runValidation({ caseFiles: fileOf([{ ...claim, validates: 'forced' }, skipped(null)]), wasm });
+  assert.equal(unscoped.pass, false); assert.equal(ruleRows(unscoped)[0].pass, false); assert.match(ruleRows(unscoped)[0].note, /1 of the 2 cases that gate it do not pass \(no-reference-yet\)/);
+  // a skipped case scoped to the same mode blocks it
+  const same = await runValidation({ caseFiles: fileOf([{ ...claim, validates: 'forced' }, skipped('forced')]), wasm });
+  assert.equal(same.pass, false); assert.equal(ruleRows(same)[0].pass, false);
+  // a claim made by an unscoped case is a claim for the whole analysis: every case gates it, the scoped one too (the old rule and wording)
+  const whole = await runValidation({ caseFiles: fileOf([claim, skipped('natural')]), wasm });
+  assert.equal(whole.pass, false); assert.match(ruleRows(whole)[0].note, /returns "validated" but 1 of 2 cases do not pass/);
+  // a failing case gates the claim whether or not the claim is scoped
+  const wrong = { ...claim, id: 'wrong', expect: claim.expect.map((e, i) => (i === 0 ? { ...e, value: e.value * 1.5 } : e)) };
+  const failing = await runValidation({ caseFiles: fileOf([{ ...claim, validates: 'forced' }, wrong]), wasm });
+  assert.equal(failing.pass, false); assert.equal(ruleRows(failing).filter((r) => !r.pass).length, 1, 'the unscoped failing case blocks the scoped claim');
+  // and the claiming case itself failing (scoped to its own mode) blocks it
+  const selfFail = await runValidation({ caseFiles: fileOf([{ ...wrong, validates: 'forced' }, skipped('natural')]), wasm });
+  assert.equal(selfFail.pass, false); assert.match(ruleRows(selfFail).find((r) => !r.pass).note, /wrong/);
 });

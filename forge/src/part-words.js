@@ -1,7 +1,7 @@
 // "delete the capacitor", "move this part 2 mm up", "hide the header", "rename the header to J1", "show all parts": read by plain rules into the
 // part ops of src/part-ops.js. Returns null when the words are not about parts (the other rules then get them). It never guesses between
 // several parts: when a name fits more than one it says so and does nothing.
-import { live } from './part-ops.js';
+import { live } from '../../packages/core/src/part-ops.js';
 
 /** The part chosen in the list or the view, kept here by the parts panel so the rules can read "this part". */
 const NONE = { __none: true };

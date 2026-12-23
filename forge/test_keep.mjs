@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import * as R from 'replicad';
 import initOC from 'replicad-opencascadejs';
 import occtimportjs from 'occt-import-js';
-import { makeOps } from './src/occt/ops.js';
-import { createSession } from './src/occt/session.js';
-import { emptyProject, applyOps } from './src/model.js';
-import { readAssembly, orientOf, orientBox } from './src/assembly.js';
+import { makeOps } from '../packages/kernel/src/occt/ops.js';
+import { createSession } from '../packages/kernel/src/occt/session.js';
+import { emptyProject, applyOps } from '../packages/core/src/model.js';
+import { readAssembly, orientOf, orientBox } from '../packages/core/src/assembly.js';
 import { syntheticCaseWithHookStep, KEEP_BOX_STEP, HOOK } from './tools/synth-case.mjs';
 
 let k, S, asset;
@@ -101,7 +101,7 @@ test('undo removes it (the document before the op has no keep_from and builds as
 });
 
 test('the system prompt teaches keep_from (clamp, bosses, rail interface) and the station op', async () => {
-  const { systemPrompt } = await import('./src/ai.js'), s = systemPrompt();
+  const { systemPrompt } = await import('../packages/core/src/ai.js'), s = systemPrompt();
   assert.match(s, /"op":"keep_from"/); assert.match(s, /mounting clamp, bosses/); assert.match(s, /rail/); assert.match(s, /set_enclosure_stations/);
   assert.match(s, /keep_from: Keeps a region/, 'the feature type is listed with its fields');
 });
@@ -127,7 +127,7 @@ test('keep region: default box is the whole part when small, the wall band of th
 
 test('"Keep just the clamp end" picks the end of the part that holds the clamp, not the end nearer the shell wall', async () => {
   const { presetKeepBox, clampEnd } = await import('./src/keep-region-ui.js');
-  const { assemblyFromMeshes } = await import('./src/assembly.js');
+  const { assemblyFromMeshes } = await import('../packages/core/src/assembly.js');
   const occt = await occtimportjs();
   const box = (b) => R.makeBaseBox(b[1] - b[0], b[3] - b[2], b[5] - b[4]).translate((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[4]);
   const stepOf = async (shapes) => { const w = process.stdout.write; process.stdout.write = () => true; try { return new Uint8Array(await R.exportSTEP(shapes).arrayBuffer()); } finally { process.stdout.write = w; } };

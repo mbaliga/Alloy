@@ -1,9 +1,9 @@
 // IDF 3 board and library input. IDF XY coordinates are millimetres after parsing,
 // with height on Z. Forge uses Y for height, so the solid conversion is (x, z, -y).
-import { assemblyFromMeshes, IDENTITY } from '../assembly.js';
-import { toSTEP } from '../io.js';
-import { emptyProject } from '../model.js';
-import { pcbFromTags } from '../pcb-tags.js';
+import { assemblyFromMeshes, IDENTITY } from '../../../packages/core/src/assembly.js';
+import { toSTEP } from '../../../packages/core/src/io.js';
+import { emptyProject } from '../../../packages/core/src/model.js';
+import { pcbFromTags } from '../../../packages/core/src/pcb-tags.js';
 
 const owners = ['ECAD', 'MCAD', 'UNOWNED'];
 const sides = ['TOP', 'BOTTOM', 'BOTH'];
@@ -341,14 +341,14 @@ export async function buildIdfProject(data, { CrossSection }, id) {
     thickness: data.thickness,
     holes: data.holes.map((hole) => ({ ...hole, center: boardPlane(hole.center) })),
     keepouts: data.keepouts.map((item) => ({ ...item, profile: item.profile.map((loop) => loop.map(boardPlane)) })),
-    placements: data.placements.map(({ profile, ...part }) => ({ ...part, center: boardPlane(part.center) })),
+    placements: data.placements.map((part) => ({ ...part, center: boardPlane(part.center) })),
     omitted: data.omitted,
   };
   const tagged = pcbFromTags(project, id, { addFeature: false }).project;
   return { project: tagged, asset: tagged.assets[id], preview };
 }
 
-export function mountBoardImport(input, { onFile, onIdf, onError, hint }) {
+export function mountBoardImport(input, { onFile, onIdf, onError, hint, accepts = {} }) {
   let kind;
   if (hint) hint.textContent = 'STEP assembly or an IDF .emn and .emp pair';
   input.addEventListener('change', async () => {
@@ -369,7 +369,7 @@ export function mountBoardImport(input, { onFile, onIdf, onError, hint }) {
   return (selection) => {
     kind = selection;
     input.multiple = kind === 'assembly';
-    input.accept = kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json';
+    input.accept = accepts[kind] || (kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json');
     input.click();
   };
 }

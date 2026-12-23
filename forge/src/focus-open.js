@@ -6,9 +6,9 @@
 //   openingPickBoxes(project)           -> [{ name, box }]                                               what a click in the 3D view is tested against
 //   sizeNote(project, ops, name)        -> 'Opening size: 8.4 x 5.2 -> 8.9 x 5.7 mm.' | ''              before and after a set_port op
 //   openingFacts(project, name)         -> numbers for the model
-import { portCutouts } from './assembly-design.js';
-import { PORT_PAD, portOverride } from './part-overrides.js';
-import { applyOps } from './model.js';
+import { portCutouts } from '../../packages/core/src/assembly-design.js';
+import { PORT_PAD, portOverride } from '../../packages/core/src/part-overrides.js';
+import { applyOps } from '../../packages/core/src/model.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
 const r2 = (v) => Math.round(v * 100) / 100;

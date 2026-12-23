@@ -1,0 +1,453 @@
+// From an imported assembly to an enclosure in one step: guess the orientation, the board and the parts that matter, then
+// generate the keep-outs and the enclosure feature. Pure functions over the document (Node-testable). Every guess is a normal
+// edit of the document (orientation on the asset, tags on the parts, a pcb block, an enclosure feature), so it can be undone and
+// corrected by hand; nothing here is hidden state. It is a heuristic and says what it decided.
+import { clone, emptyAnalysis, defaultFeature } from './model.js';
+import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
+import { pcbFromTags } from './pcb-tags.js';
+import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
+import { levelOf, compactState, maxLevel, compactMeta, levelLabel, LEVEL_DEFAULTS, limitsText } from './compact.js';
+import { portOverride, withPartClearance, PORT_PAD } from './part-overrides.js';
+import { effAsset, live } from './part-ops.js';
+import { partLabel } from './labels.js';
+import { ASSUMED_POWER_W, seedOps, applySeed, boardPart } from './analysis/defaults.js';
+import { kindOfPart, autoRoleOf, looksLikeCase, looksLikeBoard, openingCutouts, openingDirs, bodyPcb, organicStations, envelopeBox, familyKey, familiesOf, the } from './device.js';
+import { staysInside } from './port-edges.js';
+import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
+import { syncVents, TE_ID } from './vents.js';
+import { ARCHITECTURES, sizeClamshell, fitClamshellVents, CLAM } from './clamshell-design.js'; // E3: the two-part case
+import { sizeSnap } from './snap-design.js'; // E4: snap-fit halves
+import { sizeSlide } from './slide-design.js'; // E4: sliding lid
+import { SLIDE } from '../templates/pcb-enclosure/slide.js';
+import { reapplyStyle } from './ext/templates.js'; // E8: a style pack keeps its corners when the enclosure is redesigned
+
+/** E4: the two other two-part cases; each is built at the normal size with walls of at least minWall (the clamshell's rule is below, as it was). */
+const ARCH_E4 = { snap: { minWall: CLAM.minWall, label: 'snap-fit', why: 'its lip and snap hooks need', wallWhy: "the snap-fit's lip and groove each take half of it" },
+  slide: { minWall: SLIDE.minWall, label: 'slide lid', why: 'its rails and grooves need', wallWhy: 'the slide lid\'s groove takes 1 mm of the side wall and the rail over it keeps 1 mm' } };
+
+const size = (b) => [0, 1, 2].map((k) => b.max[k] - b.min[k]);
+const vol = (b) => size(b).reduce((a, v) => a * Math.max(v, 0.01), 1);
+
+/** All 24 right-handed 90° orientations. */
+function allOrients() {
+  const seen = new Map(), q = [IDENTITY];
+  while (q.length) { const m = q.pop(), k = m.join(); if (seen.has(k)) continue; seen.set(k, m); for (const a of ['x', 'y', 'z']) q.push(turn(m, a)); }
+  return [...seen.values()];
+}
+
+const encloses = (a, b, tol = 0.5) => [0, 1, 2].every((k) => a.min[k] <= b.min[k] + tol && a.max[k] >= b.max[k] - tol);
+const hollow = (p) => typeof p.vol === 'number' && p.vol > 0 && p.vol < 0.4 * vol(p.bbox);
+const overlapShare = (a, b) => { let v = 1; for (let k = 0; k < 3; k++) { const o = Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]); if (o <= 0) return 0; v *= o; } return v / Math.max(Math.min(vol(a), vol(b)), 1e-9); };
+const union = (list) => ({ min: [0, 1, 2].map((k) => Math.min(...list.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...list.map((b) => b.max[k]))) });
+
+/**
+ * Parts that are the case the board came in. With a board: bigger than the board, covering its footprint, and either wrapping it or hollow
+ * (mesh volume under 40 % of the box, so a half case or a lid counts, a solid block does not). Without one (a device): a big hollow part.
+ * Either way a part whose name says case, casing, housing, shell, cover or lid counts when it is more than a speck.
+ */
+export function findCase(parts, boardIdx) {
+  const out = new Set(), all = parts.length ? union(parts.map((p) => p.bbox)) : null, tv = all ? vol(all) : 0;
+  let block = () => false; // a solid slab over the board's footprint is a part to wrap whatever it is called: the geometry wins over the name
+  if (boardIdx >= 0) {
+    const bb = parts[boardIdx].bbox, bs = size(bb), thin = bs.indexOf(Math.min(...bs)), bv = vol(bb), tol = 1;
+    const covers = (p) => [0, 1, 2].filter((k) => k !== thin).every((k) => p.min[k] <= bb.min[k] + tol && p.max[k] >= bb.max[k] - tol);
+    parts.forEach((p, i) => { if (i === boardIdx || vol(p.bbox) <= bv * 2 || !covers(p.bbox)) return; if (hollow(p) || encloses(p.bbox, bb)) out.add(i); });
+    block = (p) => covers(p.bbox) && !hollow(p) && !encloses(p.bbox, bb);
+  }
+  parts.forEach((p, i) => {
+    if (i === boardIdx) return;
+    if (looksLikeCase(p.name) && vol(p.bbox) >= 50 && !block(p)) out.add(i);
+    else if (hollow(p) && vol(p.bbox) >= 0.15 * tv) out.add(i);
+  });
+  return [...out].sort((x, y) => x - y);
+}
+
+/**
+ * Which solid is the board, and how sure that is: { index, device, why }. A board is a thin plate (under 1:10), solid (not a hollow lid), that
+ * wraps no part that is a real share of it (a plate wraps a tiny part sitting in its thickness without being a case), long enough to matter next to
+ * the whole assembly, and clearly the biggest plate (several plates of about the same size, side by side, are a device with no single board).
+ * Names that say PCB, BOARD, FLEX, FPC or PWB win over area. `device` true means there is no convincing plate: the assembly is wrapped as a device.
+ */
+export function boardInfo(parts) {
+  const all = parts.length ? union(parts.map((p) => p.bbox)) : null, ext = all ? Math.max(...size(all)) : 0;
+  let cands = [];
+  parts.forEach((p, i) => {
+    const s = size(p.bbox).sort((a, b) => a - b);
+    if (s[0] / Math.max(s[2], 1e-6) >= 0.1 || hollow(p) && vol(p.bbox) > 50 || looksLikeCase(p.name)) return; // a plate, solid, not named as a case
+    const wraps = parts.some((q, j) => j !== i && vol(q.bbox) < vol(p.bbox) && vol(q.bbox) >= 0.25 * vol(p.bbox) && encloses(p.bbox, q.bbox));
+    if (wraps) return;
+    cands.push({ i, area: s[1] * s[2], long: s[2], named: looksLikeBoard(p.name) });
+  });
+  if (cands.some((c) => c.long >= 5)) cands = cands.filter((c) => c.long >= 5); // never a speck when a real plate exists
+  if (!cands.length) return { index: -1, device: true, why: 'no thin plate that could be a board' };
+  const named = cands.filter((c) => c.named), pool = named.length ? named : cands;
+  pool.sort((x, y) => y.area - x.area);
+  const best = pool[0];
+  if (!named.length) {
+    if (best.long < 0.25 * ext) return { index: -1, device: true, why: 'the biggest plate is small next to the whole assembly' };
+    const rival = pool.slice(1).find((c) => c.area >= 0.7 * best.area && overlapShare(parts[c.i].bbox, parts[best.i].bbox) < 0.2);
+    if (rival) return { index: -1, device: true, why: 'several plates of about the same size, none clearly the board' };
+  }
+  return { index: best.i, device: false, why: named.length ? 'named as a board' : 'the biggest thin plate' };
+}
+/** The index of the board, or -1 when the assembly is a device with no convincing plate. */
+export const findBoard = (parts) => boardInfo(parts).index;
+
+/**
+ * The orientation that puts the board flat (thin axis = y, up), its long side along x, and the taller parts above it. With no board (a device),
+ * the principal extents of everything that is not the old case: longest along x, thinnest along y, the heavier parts above.
+ * Returns the 9-integer matrix, or IDENTITY when there is nothing to go by.
+ */
+export function guessOrient(asset0) {
+  const asset = { ...effAsset(asset0), parts: effAsset(asset0).parts.filter(live) }, parts = asset.parts, bi = findBoard(parts); // deleted solids do not count, moved ones are where they were moved to
+  const caseIdx = new Set(findCase(parts, bi));
+  const others = parts.filter((_, i) => i !== bi && !caseIdx.has(i));
+  if (!others.length && bi < 0) return IDENTITY;
+  const ref = bi >= 0 ? parts[bi].bbox : union((others.length ? others : parts).map((p) => p.bbox));
+  const cands = [];
+  for (const m of allOrients()) {
+    const ob = orientBox(ref, m), s = size(ob);
+    if (s[1] > s[0] + 1e-6 && s[1] > s[2] + 1e-6) continue; // thin axis must not be the longest
+    if (!(s[1] <= s[0] + 1e-6 && s[1] <= s[2] + 1e-6)) continue; // y is the thin axis
+    if (s[0] + 1e-6 < s[2]) continue; // x is the long side
+    // components should stand above the board: volume-weighted centre of the other parts vs the board's middle
+    let w = 0, cy = 0;
+    for (const p of others) { const o = orientBox(p.bbox, m), v = vol(o); w += v; cy += v * ((o.min[1] + o.max[1]) / 2); }
+    const above = w ? cy / w - (ob.min[1] + ob.max[1]) / 2 : 0;
+    cands.push({ m, above });
+  }
+  if (!cands.length) return IDENTITY;
+  cands.sort((a, b) => b.above - a.above);
+  return cands[0].m;
+}
+
+/**
+ * Tags and roles, wrap-everything: the board (when there is a convincing one), the old case, and EVERY other solid as a component to wrap
+ * (named pins, switches, connectors, buttons and LEDs get the role "sticks out", the rest "inside"). Nothing is dropped for being small:
+ * the enclosure keeps up to 40 keep-outs one by one and merges the rest into cluster boxes (pcb-tags.js). Works on the oriented boxes.
+ * Returns { tags, roles, board, components, cases, ignored, device, why }; `device` is true when no solid is convincingly the board.
+ */
+export function guessTags(asset) {
+  const M = orientOf(asset), all = effAsset(asset).parts, map = all.map((_, k) => k).filter((k) => live(all[k])); // deleted solids are not looked at; indexes are mapped back at the end
+  const parts = map.map((k) => ({ ...all[k], bbox: orientBox(all[k].bbox, M) }));
+  const bi0 = boardInfo(parts), bi = bi0.index, tags = parts.map(() => ''), roles = parts.map(() => '');
+  const back = (r) => ({ ...r, tags: all.map((_, k) => (map.indexOf(k) >= 0 ? r.tags[map.indexOf(k)] : '')), roles: all.map((_, k) => (map.indexOf(k) >= 0 ? r.roles[map.indexOf(k)] : '')), board: r.board >= 0 ? map[r.board] : -1 });
+  if (!parts.length) return back({ tags, roles, board: -1, components: 0, cases: 0, ignored: 0, device: true, why: 'no parts' });
+  if (bi >= 0) { tags[bi] = 'board'; roles[bi] = 'board'; }
+  const caseIdx = findCase(parts, bi); for (const i of caseIdx) { tags[i] = 'case'; roles[i] = 'case'; }
+  let n = 0;
+  parts.forEach((p, i) => { if (tags[i]) return; tags[i] = 'component'; roles[i] = autoRoleOf(p); n++; });
+  return back({ tags, roles, board: bi, components: n, cases: caseIdx.length, ignored: 0, device: bi < 0, why: bi0.why });
+}
+/** Write a guess onto the assembly's parts (tags, roles) and say what it decided in `asset.guess`. */
+export function applyGuess(asset, g) {
+  asset.parts.forEach((p, i) => { p.tag = g.tags[i] || ''; if (g.roles[i] === 'sticks' || g.roles[i] === 'inside') p.role = g.roles[i]; else delete p.role; delete p.roleSet; });
+  asset.guess = { board: g.board >= 0, device: !!g.device, components: g.components, cases: g.cases, why: g.why };
+  return asset;
+}
+
+const STYLES = ['monolith', 'bullet', 'cell', 'organic'];
+const FLUSH_KINDS = new Set(['pin']), SEEN_KINDS = new Set(['usb', 'connector', 'led']); // contacts must reach the surface; receptacles and LEDs are reached or seen through their opening
+/** Board heat assumed when an imported assembly says nothing about power (shown as "assumed" in the log, the Conditions and every result verdict). */
+export { ASSUMED_POWER_W };
+
+/** What the board came in: the envelope (in the enclosure frame) and the plastic of the parts tagged "original case". null when there is none. */
+export function originalCase(asset) {
+  const M = orientOf(asset), cs = effAsset(asset).parts.filter((p) => p.tag === 'case');
+  if (!cs.length) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const p of cs) { const b = orientBox(p.bbox, M); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); } }
+  return { parts: cs.length, envelope_mm: [0, 1, 2].map((k) => Math.round((mx[k] - mn[k]) * 10) / 10), min: mn, max: mx, plastic_mm3: cs.reduce((a, p) => a + (p.vol || 0), 0) };
+}
+
+/**
+ * Hole cut-outs for the parts that must be reachable from outside (src/device.js openingCutouts): a part that sticks out, or any other part that is not small and reaches an
+ * envelope face, gets a box through the wall on that side (its own cross-section plus the pad, from `deep` mm inside its end to `out` mm beyond the outside of the wall; through
+ * the cap on the rear). The per-part overrides (set_port) apply. Returns { cutouts, names, removed, dirs } (dirs: the side each opening faces, '+z' ...).
+ */
+export function portCutouts(pcb, wall, clearance, opts = {}) {
+  // E7: a connector that stays inside gets no opening; a tagged connector's opening passes its plug with clearance
+  const grow = (p, comp, dir, box) => { const pt = partTypeOf(p, comp.name); return pt ? growOpening(p, comp, pt, dir, box) : box; };
+  return openingCutouts(pcb, wall, clearance, { over: portOverride, pad: PORT_PAD, skip: staysInside, grow, ...opts });
+}
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/**
+ * How far each Sticks-out part's tip sits inside the outer face the station table gives on the side its opening faces (mm; negative = proud of it).
+ * The face is the flat extent of the sections over the part's span along x (yb / yt, zc -+ the half width, the front station); a rounded corner only
+ * moves it further in. Returns { dir: largest recess on that side }, with `per`: { part name: its own recess } (not enumerable).
+ */
+function tipRecess(spec, style, bp, sides, c, w) {
+  const ref = frameOf(bp, { clearance: c, wall: w, xRear: spec.xRear, xFront: spec.xFront });
+  const st = stationsFor({ stations: spec.stations }, ref, style === 'organic' ? 'organic' : style === 'bullet' ? 'bullet' : 'monolith').slice().sort((p, q) => p.x - q.x);
+  const at = (x, f) => { if (x <= st[0].x) return f(st[0]); for (let i = 1; i < st.length; i++) if (x <= st[i].x) { const t = (x - st[i - 1].x) / Math.max(st[i].x - st[i - 1].x, 1e-9); return f(st[i - 1]) + t * (f(st[i]) - f(st[i - 1])); } return f(st[st.length - 1]); };
+  const out = {}, per = {}; Object.defineProperty(out, 'per', { value: per, enumerable: false });
+  for (const [d, list] of Object.entries(sides)) {
+    const a = 'xyz'.indexOf(d[1]), hi = d[0] === '+';
+    for (const comp of list) {
+      const b = comp.box, tip = b[2 * a + (hi ? 1 : 0)], xs = [0, 0.25, 0.5, 0.75, 1].map((f) => b[0] + f * (b[1] - b[0]));
+      let face;
+      if (a === 0) face = hi ? ref.xRear : style === 'bullet' ? spec.xFront : st[0].x;
+      else if (a === 1) face = hi ? Math.max(...xs.map((x) => at(x, (s) => s.yt))) : Math.min(...xs.map((x) => at(x, (s) => s.yb)));
+      else face = hi ? Math.max(...xs.map((x) => at(x, (s) => s.zc + Math.max(s.hb, s.ht)))) : Math.min(...xs.map((x) => at(x, (s) => s.zc - Math.max(s.hb, s.ht))));
+      const r = hi ? face - tip : tip - face;
+      out[d] = out[d] == null ? r : Math.max(out[d], r); per[comp.name] = r;
+    }
+  }
+  return out;
+}
+
+/**
+ * Design an enclosure around an assembly.
+ * opts: { style, wall, clearance (the space around every part, mm), textureDensity, orient: 'auto'|'keep', retag: bool,
+ *         fastener, cap, power_W (heat of the board, for the analyses),
+ *         compact: 0 | 1 | 2 | 'normal' | 'compact' | 'tightest' (how tight the shell hugs the parts, src/compact.js; omitted = what the enclosure has),
+ *         step: +1 | -1 (one level tighter or looser than the enclosure now), screws: bool (keep the cap screws at the compact levels),
+ *         limit: { level, why } (set by the exact-check guard when a level failed: the board cannot go that tight) }.
+ * Returns { project, log: [string], summary }.
+ */
+export function designEnclosure(project, assetId, opts = {}) {
+  let P = clone(project);
+  const ids = Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly');
+  const id = assetId || ids[ids.length - 1];
+  const a = id && P.assets[id];
+  if (!a || a.kind !== 'assembly') throw new Error('there is no imported PCB assembly to design around (Import > PCB assembly first)');
+  if (opts.style && !STYLES.includes(opts.style)) throw new Error(`style must be one of ${STYLES.join(', ')}`);
+  if (opts.fit != null && !['tight', 'normal'].includes(opts.fit)) throw new Error('fit must be "tight" or "normal"');
+  if (opts.fit && opts.compact == null && opts.step == null) opts = { ...opts, compact: opts.fit === 'tight' ? 1 : 0 }; // tight = the compact level (1.2 mm walls, 0.2 mm clearance, margins from the parts); normal = the stock one
+  const num = (v, d, lo, hi, name) => { if (v == null) return d; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name} must be between ${lo} and ${hi}`); return n; };
+  let wall = num(opts.wall, undefined, 0.8, 6, 'wall'); const clearance = num(opts.clearance, undefined, 0, 10, 'clearance');
+  const log = [];
+  // 1. orientation
+  if (opts.orient !== 'keep' && (opts.orient === 'auto' || !Array.isArray(a.orient))) {
+    const m = guessOrient(a);
+    a.orient = m; log.push(m.join() === IDENTITY.join() ? 'orientation: kept as in the file' : 'orientation: board flat, long side along x, parts above it');
+  }
+  // 2. tags (only when none are set, or when asked): the board, the old case and every other solid as something to wrap
+  let g = null;
+  if (opts.retag || !a.parts.some((p) => p.tag)) {
+    g = guessTags(a); applyGuess(a, g);
+    log.push(g.device ? `no single board found (${g.why}): wrapping the assembly as a device` : `board found (${g.why})`);
+    log.push(`tagged ${g.board >= 0 ? 'the board, ' : ''}${g.components} part${g.components === 1 ? '' : 's'} to wrap${g.cases ? `, ${g.cases} part${g.cases === 1 ? '' : 's'} as the original case` : ''}`);
+  }
+  // 3. keep-outs and the enclosure feature
+  const r = pcbFromTags(P, id, { addFeature: false });
+  P = r.project; delete P.pcb.stale; // a fresh fit from the parts as they are now: nothing is out of date any more
+  if (!r.components) throw new Error('nothing is wrapped: every solid is the old case or left out');
+  // E7 with the device roles (CR-1 merge): a part under a button cap or a light pipe is reached through that feature, so it stays inside under a
+  // closed wall whatever its automatic role (an LED sticks out by default), and the cap or pipe has a wall to go through
+  const covered = new Set(P.features.filter((x) => (x.type === 'button_cap' || x.type === 'light_pipe') && x.part).map((x) => x.part));
+  for (const cp of P.pcb.components) if (covered.has(cp.name) && (cp.stick || !cp.noOpen)) { delete cp.stick; delete cp.openDir; delete cp.stickAuto; cp.noOpen = true; }
+  // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
+  // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
+  const f0 = P.features.find((x) => x.type === 'enclosure');
+  const st0 = compactState(P);
+  let level = opts.compact != null ? levelOf(opts.compact) : null;
+  if (opts.compact != null && level == null) throw new Error('compact must be 0 (normal), 1 (compact) or 2 (tightest)');
+  let atFloor = false;
+  if (opts.step != null) {
+    const s = Number(opts.step); if (!Number.isFinite(s) || s === 0) throw new Error('step must be +1 (tighter) or -1 (looser)');
+    const cur = level ?? (st0 ? st0.level : 0), top = maxLevel(st0), want = cur + (s > 0 ? 1 : -1);
+    level = Math.max(0, Math.min(top, want)); atFloor = s > 0 && want > top;
+  }
+  // architecture: asked, else what the enclosure has, else the sleeve (the default). A clamshell is built at the normal level: its lip and
+  // screw bosses need 1.6 mm walls, which the compact levels do not have.
+  const arch = opts.architecture != null ? String(opts.architecture) : (f0 && f0.architecture) || 'sleeve';
+  if (!ARCHITECTURES.includes(arch)) throw new Error(`architecture must be one of ${ARCHITECTURES.join(', ')}`);
+  if (arch === 'clamshell' && level != null && level > 0) { log.push(`clamshell: built at the normal size, not ${levelLabel(level)}: its lip and screw bosses need ${CLAM.minWall} mm walls`); level = 0; atFloor = false; }
+  if (arch === 'clamshell' && level == null && st0 && st0.level > 0) level = 0;
+  const e4 = Object.hasOwn(ARCH_E4, arch) ? ARCH_E4[arch] : null;
+  if (e4 && level != null && level > 0) { log.push(`${e4.label}: built at the normal size, not ${levelLabel(level)}: ${e4.why} ${e4.minWall} mm walls`); level = 0; atFloor = false; }
+  if (e4 && level == null && st0 && st0.level > 0) level = 0;
+  const explicitLevel = level != null;
+  if (level == null) level = st0 ? st0.level : 0;
+  const D = LEVEL_DEFAULTS[level];
+  // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
+  // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
+  if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
+  let w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  if (arch === 'clamshell' && w < CLAM.minWall) { log.push(`wall raised to ${CLAM.minWall} mm: the clamshell's lip and groove each take half of it`); w = CLAM.minWall; }
+  if (e4 && w < e4.minWall) { log.push(`wall raised to ${e4.minWall} mm: ${e4.wallWhy}`); w = e4.minWall; }
+  const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
+  const style = opts.style || (f0 && f0.style) || 'monolith';
+  if (arch !== 'sleeve' && style === 'organic') throw new Error(`${arch}: an organic body is one shell with a push-fit cap; use style monolith, bullet or cell for a two-part case`);
+  const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
+  // (E7: room for an internal connector's plug and a pouch's swelling, withTypeRoom.)
+  // Sticks-out parts protrude through their openings: the body is sized from the Inside parts, and on the side a Sticks-out part faces the outer face
+  // is put at its tip (flush), never past it because of the part's own length (round 15 Q9: pogo pins sat 10 mm inside a body a switch had stretched).
+  // The table is made, the tips measured against it, and the Sticks-out boxes clipped further or less until the tips are flush; a side an Inside part
+  // holds out beyond the tips stays where that part needs it, and the reply says so (the channel is kept).
+  // A sliding lid is the top (+y) and slides out along x: a part through it would jam it (S04 on the slide benchmark: the jack went out the top
+  // and stood 55 mm³ in the lid's way). A part that chose the top by itself opens on its next nearest face; with none it stays inside, and the
+  // log says which. A side that was said (set_part_role face) is kept, and the slide check then says what is in the way.
+  if (arch === 'slide') {
+    const auto0 = openingDirs(P.pcb), alt = openingDirs(P.pcb, { avoid: ['+y'] });
+    for (const cp of P.pcb.components) {
+      if (!cp.stick || cp.openDir || auto0[cp.name] !== '+y') continue;
+      if (alt[cp.name]) { cp.openDir = alt[cp.name]; log.push(`slide lid: ${cp.name} opens on ${alt[cp.name]}, not through the top: the lid slides over it`); }
+      else { delete cp.stick; delete cp.stickAuto; cp.noOpen = true; log.push(`slide lid: ${cp.name} stays inside: the lid slides over the top and no other face is near it`); }
+    }
+  }
+  const dirs0 = openingDirs(P.pcb);
+  const orgOf = (pcb) => organicStations(pcb, { wall: w, clearance: c, kappa: level > 0 ? 0.65 : 0.85, eMax: level > 0 ? 0.9 : 1.5 });
+  const tableFor = (inset) => {
+    const bp = bodyPcb(P.pcb, dirs0, inset), sp = autoSpec(withTypeRoom(withPartClearance(bp.pcb)), { wall: w, clearance: c, level, screws, fastener });
+    let o = null;
+    if (style === 'organic') { o = orgOf(bp.pcb); sp.stations = { ...sp.stations, organic: o.rows }; sp.xFront = o.xFront; sp.xRear = o.xRear; sp.yBottom = o.yBottom; }
+    else if (bp.tips['+x'] != null) sp.xRear = r2(frameOf(withPartClearance(bp.pcb), { clearance: c, wall: w }).xRear); // the rear face (and the cap in it) at the tips of what sticks out of the rear
+    return { bp, spec: sp, org: o, rec: Object.keys(bp.tips).length ? tipRecess(sp, style, bp.pcb, bp.parts, c, w) : {} };
+  };
+  const inset = {}; for (const d of Object.keys(bodyPcb(P.pcb, dirs0).tips)) inset[d] = c + w;
+  let T = tableFor(inset);
+  for (let it = 0, live = new Set(Object.keys(inset)); it < 4 && live.size; it++) {
+    const was = { ...inset }, prev = T;
+    for (const d of live) if (Math.abs(T.rec[d]) > 0.05) inset[d] = Math.max(0, inset[d] + T.rec[d]); else live.delete(d);
+    if (!live.size) break;
+    const N = tableFor(inset);
+    let back = false;
+    for (const d of [...live]) if (!(Math.abs(N.rec[d]) < Math.abs(prev.rec[d]) - 0.02)) { inset[d] = was[d]; live.delete(d); back = true; } // the face did not follow: an Inside part holds it
+    T = back ? tableFor(inset) : N;
+  }
+  const bp = T.bp, spec = T.spec;
+  const meta = compactMeta(bp.pcb, { level, wall: w, clearance: c, style, screws, fastener });
+  if (opts.limit && Number.isFinite(+opts.limit.level)) meta.limit = { level: +opts.limit.level, why: String(opts.limit.why || '').slice(0, 300) };
+  spec.compact = meta;
+  // tips an Inside part keeps inside the outer face: said, with the part that sets the face on that side
+  for (const cp of P.pcb.components) { delete cp.tipRecess; delete cp.recessBy; delete cp.recessGap; delete cp.recessN; delete cp.recessParts; delete cp.recessBoard; delete cp.flushTip; }
+  // a contact (a pogo or spring pin) works only at the surface, and so does any part the person set to Sticks out by hand that is not a receptacle or
+  // an LED: its tip must be flush or proud (the scorecard row "Sticks-out tips flush or proud", the chip Make them flush). A receptacle (USB, jack,
+  // connector) or an LED is reached or seen through its opening, and a switch or button found by its name may sit behind its hole (pressed through it):
+  // the card says how deep for those, the row does not fail them.
+  for (const cp of P.pcb.components) { const p = cp.stick && typeof cp.part === 'number' && cp.source === id ? a.parts[cp.part] : null; if (!p) continue; const kd = kindOfPart(p); if (FLUSH_KINDS.has(kd) || (p.roleSet && !SEEN_KINDS.has(kd))) cp.flushTip = true; }
+  const fams = familiesOf(a), famOf = (i) => (a.parts[i] ? fams.find((f) => f.key === familyKey(a.parts[i])) : null);
+  for (const [d, all] of Object.entries(bp.parts)) {
+    const list = all.filter((x) => T.rec.per[x.name] > 0.5); if (!list.length) continue; // a tip proud of the face (a long part) is what sticking out means
+    const r = Math.max(...list.map((x) => T.rec.per[x.name]));
+    const ax = 'xyz'.indexOf(d[1]), hi = d[0] === '+', stickNames = new Set(all.map((x) => x.name));
+    const holders = bp.pcb.components.filter((x) => Array.isArray(x.box) && !stickNames.has(x.name));
+    const edgeOf = (x) => x.box[2 * ax + (hi ? 1 : 0)];
+    const by = holders.sort((p, q) => (hi ? edgeOf(q) - edgeOf(p) : edgeOf(p) - edgeOf(q)))[0];
+    // every part that reaches as far as the one that sets the face (two magnets side by side): named together, "the magnets reach as far"
+    const group = by ? holders.filter((x) => Math.abs(edgeOf(x) - edgeOf(by)) <= 0.05) : [];
+    const partsOf = (x) => (Array.isArray(x.members) ? x.members : typeof x.part === 'number' ? [x.part] : []);
+    const named = new Map(); for (const x of group) { const f = typeof x.part === 'number' ? famOf(x.part) : null, key = f ? f.key : x.name, g = named.get(key) || { label: f ? f.label : partLabel(String(x.name).replace(/\s*\(.*$/, '')).text, n: 0 }; g.n += Array.isArray(x.members) ? x.members.length : 1; named.set(key, g); }
+    const words = [...named.values()].map((g) => (g.n > 1 ? `the ${/s$/.test(g.label) ? g.label : g.label + 's'}` : the(g.label)));
+    const nm = words.length ? (words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0]) : 'a part inside';
+    const many = group.reduce((t, x) => t + (Array.isArray(x.members) ? x.members.length : 1), 0) > 1, isBoard = group.some((x) => x.role === 'board');
+    // does the holder itself reach the tips' plane, or only its space and the wall past its edge (a connector that overhangs the board edge: the board
+    // ends short of the tip, but its edge needs the space and the wall behind the face; round 16 dry run 0)
+    const tipAt = (x) => x.box[2 * ax + (hi ? 1 : 0)], tip0 = hi ? Math.min(...list.map(tipAt)) : Math.max(...list.map(tipAt));
+    const face = hi ? tip0 + r : tip0 - r, edge = by ? by.box[2 * ax + (hi ? 1 : 0)] : null;
+    const gap = edge == null ? null : r2(hi ? face - edge : edge - face), reaches = edge == null || (hi ? edge >= tip0 - 0.05 : edge <= tip0 + 0.05);
+    const holdParts = [...new Set(group.filter((x) => x.role !== 'board').flatMap(partsOf))];
+    for (const x of list) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { cp.tipRecess = r2(T.rec.per[x.name]); cp.recessBy = nm; cp.recessN = many ? 2 : 1; cp.recessParts = holdParts; if (isBoard) cp.recessBoard = true; if (!reaches) cp.recessGap = gap; } }
+    const why = reaches ? `${nm} (inside) ${many ? 'reach' : 'reaches'} that far` : `${nm} (inside) ${many ? 'end' : 'ends'} ${gap} mm short of the outer face: ${many ? 'their' : 'its'} space and the wall`;
+    log.push(`${list.length === 1 ? partLabel(list[0].name).text : list.length + ' parts that stick out'} on ${d}: the tip${list.length === 1 ? ' sits' : 's sit'} ${r2(r)} mm inside the outer face, because ${why}; the opening${list.length === 1 ? ' stays' : 's stay'} open`);
+  }
+  // a part that reaches into the wall on its side cannot slide in from the rear: its slot would run through the wall to the rear face (a long open
+  // slot, not the part's own channel). It loses the rear insertion and its cradle sleeve, and the cap has no plug for it.
+  for (const [d, all] of Object.entries(bp.parts)) if (d !== '+x') for (const x of all) if (!(T.rec.per[x.name] >= w + c)) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { delete cp.insert; delete cp.cradle; } }
+  if (spec.cap && spec.cap.plugComponents) spec.cap.plugComponents = spec.cap.plugComponents.filter((n) => (P.pcb.components.find((q) => q.name === n) || {}).insert === 'rear');
+  const org = T.org;
+  if (style === 'organic') {
+    // a smooth body that follows the parts: its own station table (made above), no cradles and no insert-from-the-rear (the shell narrows around the parts), a push-fit cap
+    spec.cap = { ...spec.cap, screwPositions: [], plugComponents: [] };
+    for (const cp of P.pcb.components) { delete cp.insert; delete cp.cradle; }
+    meta.screws = false; meta.predicted_mm = org.envelope_mm; meta.predicted_cm3 = Math.round(org.envelope_mm[0] * org.envelope_mm[1] * org.envelope_mm[2] / 100) / 10; meta.organic = { stations: org.stations };
+    log.push(`organic body: smooth outside, ${org.stations} stations that follow the parts, ${w} mm walls, ${c} mm around the parts; ${org.envelope_mm.join(' x ')} mm; the cap is a push fit`);
+  }
+  if (level > 0 && style !== 'organic') {
+    log.push(`${levelLabel(level)}: ${w} mm walls${level >= 2 ? ` (${meta.minWall} mm where a wall hugs a part)` : ''}, ${c} mm around the parts; expected ${meta.predicted_mm.join(' x ')} mm (${meta.predicted_cm3} cm3), the smallest under Forge's rules is about ${meta.floor_cm3} cm3`);
+    if (!meta.screws) log.push('cap: push fit, no screw bosses at this size (a wall this thin cannot hold a screw); add glue or tape, or ask for "with screws"');
+    if (style === 'bullet') log.push(`tapered body: the snout adds ${meta.nose_mm} mm of length in front of the board (shortened from 12 mm at this level); a straight body is the compact one`);
+  }
+  if (atFloor) log.push(`already at the smallest under Forge's rules (${levelLabel(level)}): ${limitsText(meta, P.pcb)}`);
+  // openings for the connectors: a part that reaches the board's edge gets a hole through the wall on that side, a little larger than the part
+  const ports = portCutouts(P.pcb, w, c); for (const cp of P.pcb.components) { if (ports.dirs[cp.name]) cp.opening = ports.dirs[cp.name]; else delete cp.opening; } P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
+  if (ports.removed.length) log.push(`ports closed on request: ${ports.removed.join(', ')}`);
+  if (ports.cutouts.length) log.push(`ports: ${ports.cutouts.length} opening${ports.cutouts.length === 1 ? '' : 's'} (${ports.names.map((n) => { const l = partLabel(n.replace(/\s*\(.*$/, '')).text; return ports.dirs[n] === '+x' ? l + ' on the rear, through the cap' : l; }).join(', ')})`);
+  let clam = null;
+  if (arch === 'clamshell') { clam = sizeClamshell(P, id, spec, P.pcb, { wall: w, clearance: c, fastener, style }); log.push(...clam.log); }
+  if (arch === 'snap') { clam = sizeSnap(P, spec, P.pcb, { wall: w, clearance: c, style, body: (f0 && f0.body) || 'Shell' }); log.push(...clam.log); }
+  if (arch === 'slide') { clam = sizeSlide(P, spec, P.pcb, { wall: w, clearance: c, style }); log.push(...clam.log); }
+  const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
+  let f = P.features.find((x) => x.type === 'enclosure');
+  const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
+    ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : (!f || f.cap !== 'none') ? { cap: (level > 0 || style === 'organic') && !meta.screws ? 'push-fit' : 'plug-screws' } : {}), ...(opts.fit ? { fit: opts.fit } : {}) }; // the feature says what is built: no screw bosses, no screws
+  // the cell pattern is a recess in the wall: at the compact levels it is made shallower so 0.6 mm of wall is left under it
+  const prevDepth = f && f.spec && f.spec.compact && f.spec.compact.textureDepth;
+  if (level > 0) { const d = Math.max(0.2, Math.min(0.7, Math.floor((meta.minWall - 0.6) * 20) / 20)); meta.textureDepth = d; if (d < 0.7 || prevDepth) set.textureDepth = String(d); if (style === 'cell' && d < 0.7) log.push(`cell pattern ${d} mm deep, so 0.6 mm of wall is left under it`); }
+  else if (prevDepth) set.textureDepth = '0.7';
+  if (opts.architecture != null || (f && f.architecture)) set.architecture = arch; // written only when asked or already there: a sleeve made before E3 stays as it was
+  if (f) { Object.assign(f, set, { spec }); log.push(`updated the enclosure "${f.name}"`); const sp = reapplyStyle(f); if (sp) log.push(sp); }
+  else { f = { id: 'f' + Date.now().toString(36), type: 'enclosure', name: 'PCB enclosure', body: 'Shell', capBody: 'Cap', op: 'add', style: 'monolith', wall: '1.6', clearance: '0.3', cap: 'plug-screws', fastener: 'M2', textureDensity: '1', textureDepth: '0.7', textureGap: '1.1', textureSeed: '11', ...set, spec }; P.features.push(f); log.push('added a PCB enclosure'); }
+  // the feature says what is built: a push-fit cap has no screws, so it carries no fastener size (it comes back when screws do)
+  if (f.cap === 'push-fit') delete f.fastener; else if (f.cap !== 'none' && !f.fastener) f.fastener = fastener;
+  P.settings.kernel = 'occt';
+  // 4. heat for the analyses
+  const board = (P.pcb.components || []).find((c) => c.role === 'board' && c.source === id) || boardPart(P); // a device with no board puts its heat on the biggest part
+  if (opts.power_W != null && board) {
+    const w = num(opts.power_W, 0, 0, 500, 'power_W');
+    P.analysis = P.analysis || emptyAnalysis();
+    const c = P.analysis.conditions; c.heat = (c.heat || []).filter((x) => x.id !== 'board'); if (w > 0) c.heat.push({ id: 'board', target: { pcb: board.name }, power_W: w });
+    log.push(w > 0 ? `heat: ${w} W on the board` : 'heat: none');
+  }
+  // 5. analysis defaults, so the heat, airflow and strength analyses work the moment the enclosure exists (a person can change all of it under Analyze).
+  P.analysis = P.analysis || emptyAnalysis(); P.ext = P.ext || {};
+  const cond = P.analysis.conditions;
+  if (opts.power_W == null && board && a.power_W > 0 && !(cond.heat || []).some((x) => x.id === 'board')) { cond.heat = [...(cond.heat || []), { id: 'board', target: { pcb: board.name }, power_W: a.power_W }]; log.push(`heat: ${a.power_W} W on the board (assumed)`); }
+  // no power information at all (a STEP carries none): do not leave 0 W, which would show a clean 25 °C pass. Assume 1 W on the board, flagged "assumed" everywhere it shows.
+  if (board && opts.power_W == null && !(cond.heat || []).some((x) => x.power_W > 0)) { cond.heat = [...(cond.heat || []).filter((x) => x.id !== 'board'), { id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true, basis: 'file' }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
+  // gravity, airflow mode, the fixed base, the drop preset and the duty preset: the shared labelled defaults (analysis/defaults.js), only where nothing is set
+  const seed = seedOps(P, null); if (seed.ops.some((o) => o.op === 'set_ambient')) log.push('gravity: the board lies flat (down is -y in the enclosure frame)');
+  const keep = seed.ops.filter((o) => !(o.op === 'set_condition' && o.list === 'heat')); applySeed(P, keep); for (const n of seed.notes) if (n.kind !== 'heat') log.push(`${n.kind === 'airflow' ? 'airflow' : n.kind === 'duty' ? 'fatigue' : 'strength'}: ${n.text}, ASSUMED`);
+  // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
+  P.features = P.features.filter((x) => !(x.type === 'slot' && /^Vents/.test(x.name || '') && x.auto));
+  const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
+  const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
+  if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
+  if (wantVents) {
+    // the rows sit on the body that wraps the parts (not on the old case that may be in the same file): the envelope of the wrapped parts, or for the organic body the
+    // outer surface of its stations where the rows are
+    const eb = envelopeBox(bp.pcb), ob = eb ? { min: [eb[0], eb[2], eb[4]], max: [eb[1], eb[3], eb[5]] } : orientBox(effAsset(a).bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
+    let topY = ob.max[1] + clr2 + shellWall, botY = ob.min[1] - clr2 - shellWall, cz = (ob.min[2] + ob.max[2]) / 2;
+    const cx = (ob.min[0] + ob.max[0]) / 2, pitch = 4.6;
+    if (org) {
+      const num = org.rows.filter((r) => typeof r[0] === 'number'), lo = cx - pitch * (wantVents - 1) / 2 - 1, hi = cx + pitch * (wantVents - 1) / 2 + 1, near = num.filter((r) => r[0] >= lo && r[0] <= hi), use = near.length ? near : num;
+      topY = Math.min(...use.map((r) => r[4])); botY = Math.max(...use.map((r) => r[3])); cz = use.reduce((t, r) => t + r[7], 0) / use.length;
+    }
+    const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
+    const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',
+      pos: [String(+(cx - pitch * (wantVents - 1) / 2).toFixed(2)), String(+(topY - shellWall / 2).toFixed(2)), String(+cz.toFixed(2))], rot: ['-90', '90', '0'], pat: 'linear', patN: String(wantVents), patD: [String(pitch), '0', '0'] });
+    v.auto = true;
+    if (clam) { // the clamshell: the top row cuts the lid, and no slot may touch a screw or a clamp (E4: nor a snap beam and its catch)
+      const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', pos: [v.pos[0], String(+(botY + shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true;
+      const yT = Math.max(...spec.stations.monolith.map((r) => r[4]), ...(spec.stations.bullet || []).map((r) => r[4]));
+      const vp = arch === 'clamshell' ? clam.plan : { bolts: clam.plan.bolts || [], clamps: [...(clam.plan.clamps || []), ...(clam.plan.snaps || []).map((x) => ({ fx: x.fx, fz: x.fz }))] };
+      const fit = fitClamshellVents(v, vl, vp, { capBody: f.capBody || 'Cap', yTop: yT, yBottom: spec.yBottom, wall: shellWall });
+      if (fit === null) log.push(arch === 'clamshell' ? 'vents: none, the screws leave no room for a row of slots' : 'vents: none, the clamps and snaps leave no room for a row of slots');
+      else {
+        P.features.push(v, vl); if (fit) log.push(fit);
+        const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
+        log.push(`vents: ${+v.patN} slots through the top and ${+v.patN} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
+      }
+    } else {
+      P.features.push(v);
+      // the low row never opens under a part that sits on the bottom wall (round 15 Q9: magnets were open from below): the row moves along x by half
+      // pitches, or gets fewer slots, until no slot lies under one; with no room at all there is no low row
+      const brd = (P.pcb.components || []).find((q) => q.role === 'board' && Array.isArray(q.box)); // a part standing on the board is shielded by it
+      const onFloor = (P.pcb.components || []).filter((q) => Array.isArray(q.box) && q.role !== 'board' && !(q.stick && q.opening) && q.box[2] <= ob.min[1] + 2.0 && !(brd && q.box[2] >= brd.box[3] - 0.01));
+      const clearRow = (n, off) => Array.from({ length: n }, (_, i) => cx + off + pitch * (i - (n - 1) / 2)).every((x) => x - 1.2 >= ob.min[0] - 1 && x + 1.2 <= ob.max[0] + 1
+        && !onFloor.some((q) => q.box[0] < x + 1.7 && q.box[1] > x - 1.7 && q.box[4] < cz + len / 2 + 0.5 && q.box[5] > cz - len / 2 - 0.5));
+      let low = null;
+      for (let n = wantVents; n >= 3 && !low; n--) for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3]) if (clearRow(n, off * pitch)) { low = { n, off: off * pitch }; break; }
+      if (low) { const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', patN: String(low.n), pos: [String(+(cx + low.off - pitch * (low.n - 1) / 2).toFixed(2)), String(+(botY + shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; P.features.push(vl); }
+      const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 * wantVents / (wantVents + (low ? low.n : 0)));
+      log.push(low ? `vents: ${wantVents} slots through the top and ${low.n} through the bottom, ${pitch} mm apart (${rowMm2} mm² ${low.n === wantVents ? 'each' : 'top'} row); the heat analysis uses them` : `vents: ${wantVents} slots through the top, ${pitch} mm apart (${rowMm2} mm²), none through the bottom: parts sit on the bottom wall there; the heat analysis uses them`);
+    }
+  }
+  syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
+  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor, device: !(P.pcb.components || []).some((c) => c.role === 'board'), openings: ports.names, closed: ports.removed, envelope_mm: meta.predicted_mm };
+  return { project: P, log, summary };
+}

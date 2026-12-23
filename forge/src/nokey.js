@@ -13,9 +13,9 @@ export function mountNoKeyLine({ S, $, h, noModel, openSettings }) {
   function expand(on) { const t = el.querySelector('.nk-t'), o = on == null ? !el.classList.contains('xp') : !!on; if (o) document.dispatchEvent(new CustomEvent('nokey-expand')); el.classList.toggle('xp', o); t.setAttribute('aria-expanded', String(o)); }
   const reply = $('#reply'); if (reply) reply.after(el); else bottom.append(el); // below the reply in the DOM: a visible reply hides it (one row at a time), src/hint-row.js
   const st = document.createElement('style'); st.textContent = `
-#nokey{background:var(--pop-bg,rgba(13,18,21,.94))!important;display:flex;align-items:center;gap:var(--gap,8px);padding:var(--bar-pad,4px);box-sizing:border-box;min-height:var(--bar-h,48px);border-radius:var(--bar-r,20px);font-size:12px;line-height:1.35;color:var(--dim)}
+#nokey{background:var(--pop-bg,rgba(var(--pal-glass-base-rgb),.94))!important;display:flex;align-items:center;gap:var(--gap,8px);padding:var(--bar-pad,4px);box-sizing:border-box;min-height:var(--bar-h,48px);border-radius:var(--bar-r,20px);font-size:12px;line-height:1.35;color:var(--dim)}
 #nokey .nk-i{flex:none;display:grid;place-items:center;width:var(--ctl,40px);height:var(--ctl,40px);font:600 13px/1 var(--mono);color:var(--acc)}
-body.light #nokey{--pop-bg:rgba(250,252,253,.97)}
+body.light #nokey{--pop-bg:rgba(var(--pal-pop-light-rgb),.97)}
 #nokey[hidden]{display:none}
 #reply:not([hidden])~#nokey,body.focuspick #nokey,body.hasfocus #nokey,body.pbopen #nokey,body.focuspick #selbar,#bottom:has(#selbar:not([hidden])) #nokey{display:none}
 /* one slim row above the bar: a single line, the words end in an ellipsis */

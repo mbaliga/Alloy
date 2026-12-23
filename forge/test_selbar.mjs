@@ -2,9 +2,9 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { wizardProject, clone, defaultFeature } from './src/model.js';
-import { makeScope } from './src/expr.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { wizardProject, clone, defaultFeature } from '../packages/core/src/model.js';
+import { makeScope } from '../packages/core/src/expr.js';
 import { selectionActions, placeBeside } from './src/selbar.js';
 
 let wasm;

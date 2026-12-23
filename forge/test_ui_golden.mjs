@@ -14,7 +14,7 @@ if (!process.env.LAYERS_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' }
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticCaseWithHookStep, KEEP_BOX_STEP } = await import('./tools/synth-case.mjs');
-const { orientBox } = await import('./src/assembly.js');
+const { orientBox } = await import('../packages/core/src/assembly.js');
 const step = Buffer.from(await syntheticCaseWithHookStep(R));
 const dist = path.resolve('dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.alloyext': 'application/zip' };
@@ -40,7 +40,11 @@ async function golden(label, vp, phone) {
   await page.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, features: [], bodies: {} }); A.S.asmPending = true; });
   await page.setInputFiles('#file', { name: 'board-in-case.step', mimeType: 'application/step', buffer: step });
   // 1. the assembly is in, each solid its own row, the old case tagged
-  await page.waitForSelector('#design-enc', { timeout: 60000 });
+  await page.waitForSelector('#design-enc', { state: 'attached', timeout: 60000 });
+  if (phone) { // the import leaves the sheet closed on a phone (round 15 Q7/Q10): the reply card's Parts chip opens it
+    assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), false, `${label}: the import leaves the sheet closed`);
+    await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 }); await page.tap('#reply [data-act="parts"]'); await page.waitForSelector('#design-enc', { timeout: 5000 });
+  }
   const parts = await page.evaluate(() => Object.values(window.__af.S.project.assets)[0].parts.map((p) => p.name));
   assert.ok(parts.includes('CASE_TOP') && parts.length >= 5, 'the solids are listed separately: ' + parts.join(','));
   await noSideways('after import'); await shot('1-import');

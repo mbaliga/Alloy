@@ -15,14 +15,14 @@ export const PANEL_CSS = `
 }
 @media(min-width:900px) and (pointer:coarse){:root{--lp-w:372px}}
 html body${NOT_WIDE} #left.sec>.ptabs{flex:none;margin:0 0 10px}
-html body[data-page=analysis] #left.sec>.ptabs{display:none} /* the Analysis page is one pane; the Layers / Params / Check strip belongs to Design */
+html body[data-page=analysis] #left.sec>.ptabs,html body[data-page=reports] #left.sec>.ptabs{display:none} /* the Analysis page is one pane; the Layers / Params / Check strip belongs to Design */
 html body #left.sec::before,html body #inspsec.sec::before{flex:none}
 html body #left.sec>.pane{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;margin:0 calc(var(--lp-pad) * -1);padding:0 var(--lp-pad);scrollbar-gutter:stable;overscroll-behavior:contain}
 html body #left.sec>.pane[hidden]{display:none}
 @media(max-width:899px) and (min-height:521px){
  html body${NOT_WIDE} #left.sec.show,html body #inspsec.sec.show{display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;overflow:clip;height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--tabs-h,0px) - 72px));max-height:none;padding:var(--lp-pad) var(--lp-pad) 8px}
  html body.kbd #left.sec.show,html body.kbd #inspsec.sec.show{height:min(calc(var(--vh,100vh) * .5),calc(var(--vh,100vh) - var(--kb,0px) - 80px))}
- html body[data-page=analysis] #left.sec.show{height:auto} /* Analysis is a full-height sheet (top bar to page bar, scrolling inside): its results are not cut at half the view; the prompt and dock are hidden behind it */
+ html body[data-page=analysis] #left.sec.show,html body[data-page=reports] #left.sec.show{height:auto} /* Analysis is a full-height sheet (top bar to page bar, scrolling inside): its results are not cut at half the view; the prompt and dock are hidden behind it */
 }
 html body #inspsec.sec.show>.sbody{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 html body #inspsec.sec.show>.ptabs{flex:none}
@@ -61,8 +61,8 @@ html body #inspsec.sec.show>.ptabs{flex:none}
 #left #p-layers .row.asmrow .many{flex:none;min-width:var(--lp-hit);height:var(--lp-hit);min-height:var(--lp-hit);width:auto;box-sizing:border-box;padding:0 6px;border-radius:9px;display:inline-grid;place-items:center;font-size:11px;max-height:none}
 #left #p-layers .row.asmrow .rcl{margin-left:auto;display:flex;gap:2px;flex:none}
 #left #p-layers .row.asmrow .pbtn{width:var(--lp-hit);height:var(--lp-hit)}
-#left #p-layers .row.asmrow.sel{background:rgba(143,240,196,.12)}
-body.light #left #p-layers .row.asmrow.sel{background:rgba(11,122,88,.12)}
+#left #p-layers .row.asmrow.sel{background:rgba(var(--pal-mint-rgb),.12)}
+body.light #left #p-layers .row.asmrow.sel{background:rgba(var(--pal-pine-rgb),.12)}
 #left #p-layers .ptray{margin:2px 0 4px}
 
 /* ── Layers: body and step rows on the same 8 px rhythm ── */
@@ -99,8 +99,8 @@ body.light #left #p-layers .row.asmrow.sel{background:rgba(11,122,88,.12)}
 #settings .chk{min-height:var(--lp-hit);display:flex;align-items:center}
 
 /* ── units popover: opaque, as wide as its controls (min 280), equal segments, one label column ── */
-html body #unitpop.pop{--pop-bg:#0d1215;background:#0d1215!important;backdrop-filter:none;-webkit-backdrop-filter:none;width:max-content;min-width:280px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:12px;gap:0;align-items:stretch;border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.45)}
-html body.light #unitpop.pop{--pop-bg:#fafcfd;background:#fafcfd!important}
+html body #unitpop.pop{--pop-bg:var(--pal-glass-base);background:var(--pal-glass-base)!important;backdrop-filter:none;-webkit-backdrop-filter:none;width:max-content;min-width:280px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:12px;gap:0;align-items:stretch;border:1px solid var(--pt-line,rgba(255,255,255,.16));box-shadow:0 10px 30px rgba(0,0,0,.45)}
+html body.light #unitpop.pop{--pop-bg:var(--pal-pop-light);background:var(--pal-pop-light)!important}
 #unitpop .mh{padding:0 0 4px}
 #unitpop .ufld{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;column-gap:12px;margin:8px 0}
 #unitpop .ul{white-space:nowrap}
@@ -114,13 +114,13 @@ html body.light #unitpop.pop{--pop-bg:#fafcfd;background:#fafcfd!important}
 /* loop library cards: one card per loop (rounded, padded, spaced), label left and value right on aligned rows, the actions as one wrapping row of equal pills */
 html body .ltable tr{background:var(--glass2);border:0;border-radius:var(--bar-r);padding:12px var(--pad-x);margin:0 0 var(--gap)}
 html body .ltable td{box-sizing:border-box}
-html body .ltable tr.cur{background:rgba(143,240,196,.09)}html body .ltable tr.cur td{background:none}
+html body .ltable tr.cur{background:rgba(var(--pal-mint-rgb),.09)}html body .ltable tr.cur td{background:none}
 html body .ltable td.acts{margin:0;width:100%;display:flex;flex-wrap:wrap;gap:max(var(--gap),8px);justify-content:flex-start;padding:10px 0 0}
 html body .ltable td.acts .chip,html body .ltable td.acts button{width:auto;height:var(--ctl);min-height:var(--ctl);min-width:var(--ctl);max-height:none;padding:0 14px;margin:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;line-height:1}
 html body .ltable td.acts .chip:disabled{opacity:.45}
 /* loop graph: edge labels on a pill so no wire runs through the letters */
-.lgraph .llbg{fill:var(--ls-bg,#0e1215);stroke:var(--faint);stroke-width:.4}
-body.light .lgraph .llbg{fill:var(--ls-bg,#eef1f3)}
+.lgraph .llbg{fill:var(--ls-bg,var(--pal-night));stroke:var(--faint);stroke-width:.4}
+body.light .lgraph .llbg{fill:var(--ls-bg,var(--pal-paper))}
 .lgraph .ll{fill:var(--dim);font-size:7.5px}
 `;
 export function mountPanelStyle() {

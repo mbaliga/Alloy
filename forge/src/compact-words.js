@@ -6,7 +6,7 @@
 //                        smallest, tightest, tiniest, slimmest, thinnest, most compact, minimal, minimum, minimise
 //   relative:            "even smaller", "tighter", "more compact", "smaller still", "shrink it": one level tighter than the enclosure now
 //   looser:              "less compact", "roomier", "looser", "bigger", "a bit larger": one level back
-import { compactState, maxLevel, levelLabel } from './compact.js';
+import { compactState, maxLevel, levelLabel } from '../../packages/core/src/compact.js';
 
 const ADJ = '(?:compact|small|tiny|tight|slim|thin|mini|miniature|minimal|low[- ]profile)';
 const BASE = '(?:compact|small(?:er|est)?|tiny|tinier|tiniest|mini|miniature|tight(?:er|est|ly)?|slim(?:mer|mest)?|thin(?:ner|nest)?|minimal|minimum|minimi[sz]\\w*|low[- ]profile|shrunk|shrink\\w*|squeez\\w+|most compact|more compact|more tightly)';

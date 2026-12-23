@@ -12,7 +12,7 @@ if (!process.env.LAYERS_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' }
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticCaseWithHookStep } = await import('./tools/synth-case.mjs');
-const { orientBox, orientOf } = await import('./src/assembly.js');
+const { orientBox, orientOf } = await import('../packages/core/src/assembly.js');
 const { synthLayout } = await import('./tools/synth-case.mjs');
 const VARIANTS = [['as generated', {}], ['hook at the other end, turned 90 degrees about z', { hookX: -18, rotZ: 90 }]];
 const dist = path.resolve('dist');

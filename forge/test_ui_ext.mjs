@@ -6,7 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { readZip, writeZip } from './src/ext/zip.js';
+import { readZip, writeZip } from '../packages/core/src/ext/zip.js';
 const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright');
 
 const dist = path.resolve('dist');

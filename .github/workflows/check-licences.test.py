@@ -12,7 +12,7 @@ CHECK = ROOT / ".github/workflows/check-licences.py"
 FILES = (
     "LICENSE", "android/LICENSE", "slicer-ports/LICENSE", "forge/LICENSE",
     "draft/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE",
-    "packages/kernel/LICENSE", "packages/tokens/LICENSE",
+    "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/tokens/LICENSE",
     "packages/conformance/step/LICENSE", "forge/src/ext/LICENSE",
     "forge/examples/ext/LICENSE", "docs/licences/alloy-paid-commercial.md",
 )
@@ -75,6 +75,21 @@ class LicenceCheck(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("forge/LICENSE", result.stderr)
 
+    def test_shared_tokens_carry_mit_and_the_commercial_text_there_fails(self):
+        text = (ROOT / "packages/tokens/LICENSE").read_text()
+        self.assertTrue(text.startswith("MIT License\n"))
+        self.assertIn("Copyright (c) 2026 Madhav Baliga", text)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.copy_licences(root)
+            shutil.copyfile(ROOT / "LICENSE", root / "packages/tokens/LICENSE")
+            result = self.invoke(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("packages/tokens/LICENSE", result.stderr)
+            shutil.copyfile(ROOT / "packages/tokens/LICENSE", root / "packages/core/LICENSE")
+            result = self.invoke(root)
+            self.assertIn("packages/core/LICENSE", result.stderr)
+
     def test_current_documentation_describes_the_switch(self):
         for name in ("README.md", "docs/ALLOY_FAMILY.md", "forge/README.md"):
             with self.subTest(path=name):
@@ -82,8 +97,10 @@ class LicenceCheck(unittest.TestCase):
                 self.assertIn("Alloy Paid Commercial Licence", document)
                 self.assertNotIn("PolyForm Noncommercial", document)
         guide = (ROOT / "LICENSING.md").read_text()
-        for term in ("one-time", "Madhav Baliga", "AGPL-3.0", "white-label"):
+        for term in ("one-time", "Madhav Baliga", "AGPL-3.0", "white-label", "packages/tokens", "MIT"):
             self.assertIn(term, guide)
+        family = (ROOT / "docs/ALLOY_FAMILY.md").read_text()
+        self.assertIn("MIT by the owner's decision of 20 Dec 2026", family)
         readme = (ROOT / "README.md").read_text()
         self.assertIn("[LICENSING.md](LICENSING.md)", readme)
         self.assertIn("[Alloy Paid Commercial Licence](LICENSE)", readme)

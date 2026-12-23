@@ -1,0 +1,172 @@
+{
+  "name": "chain of five equal lines turning +60 and -60 degrees",
+  "sketch": {
+    "v": 1,
+    "points": {
+      "q0": {
+        "x": 0,
+        "y": 0,
+        "fixed": true
+      },
+      "q1": {
+        "x": 9,
+        "y": 1
+      },
+      "q2": {
+        "x": 14,
+        "y": 9
+      },
+      "q3": {
+        "x": 24,
+        "y": 8
+      },
+      "q4": {
+        "x": 29,
+        "y": 17
+      },
+      "q5": {
+        "x": 38,
+        "y": 16
+      }
+    },
+    "entities": {
+      "m1": {
+        "type": "line",
+        "p1": "q0",
+        "p2": "q1"
+      },
+      "m2": {
+        "type": "line",
+        "p1": "q1",
+        "p2": "q2"
+      },
+      "m3": {
+        "type": "line",
+        "p1": "q2",
+        "p2": "q3"
+      },
+      "m4": {
+        "type": "line",
+        "p1": "q3",
+        "p2": "q4"
+      },
+      "m5": {
+        "type": "line",
+        "p1": "q4",
+        "p2": "q5"
+      }
+    },
+    "constraints": [
+      {
+        "id": "h",
+        "type": "horizontal",
+        "refs": [
+          "m1"
+        ]
+      },
+      {
+        "id": "d1",
+        "type": "distance",
+        "refs": [
+          "q0",
+          "q1"
+        ],
+        "value": 10
+      },
+      {
+        "id": "d2",
+        "type": "distance",
+        "refs": [
+          "q1",
+          "q2"
+        ],
+        "value": 10
+      },
+      {
+        "id": "d3",
+        "type": "distance",
+        "refs": [
+          "q2",
+          "q3"
+        ],
+        "value": 10
+      },
+      {
+        "id": "d4",
+        "type": "distance",
+        "refs": [
+          "q3",
+          "q4"
+        ],
+        "value": 10
+      },
+      {
+        "id": "d5",
+        "type": "distance",
+        "refs": [
+          "q4",
+          "q5"
+        ],
+        "value": 10
+      },
+      {
+        "id": "a1",
+        "type": "angle",
+        "refs": [
+          "m1",
+          "m2"
+        ],
+        "value": 60
+      },
+      {
+        "id": "a2",
+        "type": "angle",
+        "refs": [
+          "m2",
+          "m3"
+        ],
+        "value": -60
+      },
+      {
+        "id": "a3",
+        "type": "angle",
+        "refs": [
+          "m3",
+          "m4"
+        ],
+        "value": 60
+      },
+      {
+        "id": "a4",
+        "type": "angle",
+        "refs": [
+          "m4",
+          "m5"
+        ],
+        "value": -60
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "dof": 0,
+    "positions": {
+      "q1": [
+        10,
+        0
+      ],
+      "q2": [
+        15,
+        8.660254037844386
+      ],
+      "q3": [
+        25,
+        8.660254037844386
+      ],
+      "q5": [
+        40,
+        17.32050807568877
+      ]
+    }
+  }
+}

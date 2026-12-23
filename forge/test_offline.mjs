@@ -8,9 +8,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { execSync } from 'node:child_process';
 import { listFiles, buildManifest, swSource, writeServiceWorker, SW_NAME } from './tools/offline-manifest.mjs';
-import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from './src/offline-msg.js';
+import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from '../packages/core/src/offline-msg.js';
 import { createOffline } from './src/offline.js';
-import { createOcctClient } from './src/occt/client.js';
+import { createOcctClient } from '../packages/kernel/src/occt/client.js';
 
 const TEMPLATE = fs.readFileSync('src/sw.js', 'utf8');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'offline-'));
@@ -93,6 +93,15 @@ test('worker: cache first, navigations get the saved shell, nothing cross-origin
   assert.equal((await sb.get(sb.scope + 'app.js', { method: 'POST' })).intercepted, false);
   assert.equal((await sb.get(sb.scope + 'occt/replicad_single.wasm', { headers: { range: 'bytes=0-9' } })).intercepted, false);
   assert.equal((await sb.get(sb.scope + 'not-in-the-build.js')).intercepted, false, 'an unlisted file goes to the network untouched');
+});
+test('worker: another page of the build (the timing page) opens as itself, by its file name and by its clean URL, never as the app shell', async () => {
+  const sb = sandbox({ files: { 'index.html': 'SHELL', 'app.js': 'APP', 'timing.html': 'TIMING', 'timing.js': 'TJS' } }); await sb.wait('install'); const n = sb.fetched.length;
+  let r = await sb.get(sb.scope + 'timing.html', { mode: 'navigate' }); assert.equal(await r.res.text(), 'TIMING');
+  r = await sb.get(sb.scope + 'timing', { mode: 'navigate' }); assert.equal(await r.res.text(), 'TIMING', 'the host serves /timing.html at /timing (cleanUrls)');
+  r = await sb.get(sb.scope + 'timing?x=1', { mode: 'navigate' }); assert.equal(await r.res.text(), 'TIMING');
+  r = await sb.get(sb.scope + 'index', { mode: 'navigate' }); assert.equal(await r.res.text(), 'SHELL');
+  r = await sb.get(sb.scope + 'timingx', { mode: 'navigate' }); assert.equal(await r.res.text(), 'SHELL', 'an unknown path is still the app');
+  assert.equal(sb.fetched.length, n, 'served with no network request');
 });
 test('worker: a failed save stays installing, says why (quota or network), and Save again mends only what is missing', async () => {
   const q = sandbox({ quotaOn: 'occt/replicad_single.wasm' });

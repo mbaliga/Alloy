@@ -2,7 +2,7 @@
 // load, the starter design build, warm rebuilds, the scorecard and the 3D heat analysis, with the same code the app runs (the OCCT
 // worker and the thermal-3d package in a Worker). It shows one table row and the full record to copy into docs/FORGE_ROADMAP.md.
 // No telemetry, no network calls besides the app's own files from this origin: nothing measured here leaves the page.
-import { createOcctClient } from '../../src/occt/client.js';
+import { createOcctClient } from '../../../packages/kernel/src/occt/client.js';
 import { STEPS, SCHEMA, PASTE_FILE, PASTE_HEADING, runTimings, deviceInfo, markdownRow, resultJson, secText, WORKER_HARNESS } from './timing.mjs';
 import T3D from '../../examples/ext/thermal-3d/main.js' with { type: 'text' };
 

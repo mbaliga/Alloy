@@ -1709,7 +1709,7 @@
    "calls": [
     {
      "fn": "solveSync.vmMax",
-     "metric": "peak von Mises stress at the hole, recovered over 2 voxels",
+     "metric": "peak von Mises stress at the hole, recovered at the true surface",
      "args": [
       "$input",
       {}
@@ -1742,9 +1742,8 @@
   {
    "id": "plate-hole-kirsch-default-voxelizer",
    "kind": "core",
-   "title": "The same plate with the default conservative voxelizer (the hole shrinks by up to one voxel and its edge is a rougher staircase)",
-   "reference": "Kirsch (1898) for an infinite plate: the hoop stress at the edge of a circular hole in uniaxial tension is 3 sigma (Timoshenko and Goodier, Theory of Elasticity, section 58). For a finite width plate the peak is Kt_net sigma_net with Kt_net = 3.00 - 3.13 (d/W) + 3.66 (d/W)^2 - 1.53 (d/W)^3 (Peterson's Stress Concentration Factors / Roark's Formulas for Stress and Strain, plate with a central hole in tension; recalled, not re-checked against the book) and sigma_net = sigma W/(W - d). Here d 6 mm, W 24 mm (d/W 0.25): Kt_net 2.4223, peak = 3.2298 x 100 MPa = 322.98 MPa at the hole edge on the symmetry plane normal to the load. A quarter of the plate (30 x 12 x 1 mm, hole radius 3 mm, voxel 0.25 mm = a/12) with sliders on the three symmetry planes and 100 MPa tension at the far end. The spec asks for the recovered stress within 10 % (after smoothing over 2 voxels). This is the package default (voxelizer conservative: every voxel a surface touches is kept so a thin wall is never lost).",
-   "expectedDivergence": "With the default conservative voxelizer the hole is smaller by up to a voxel and its staircase is rougher, and the recovered peak reads about 13 % under the reference at this resolution (a/h = 12), outside the 10 % of the spec. The tolerance is not changed; the volume-preserving fill passes (plate-hole-kirsch). A finer voxel size closes the gap slowly.",
+   "title": "The same plate with the package defaults (voxelizer hybrid, stress_recovery surface)",
+   "reference": "Kirsch (1898) for an infinite plate: the hoop stress at the edge of a circular hole in uniaxial tension is 3 sigma (Timoshenko and Goodier, Theory of Elasticity, section 58). For a finite width plate the peak is Kt_net sigma_net with Kt_net = 3.00 - 3.13 (d/W) + 3.66 (d/W)^2 - 1.53 (d/W)^3 (Peterson's Stress Concentration Factors / Roark's Formulas for Stress and Strain, plate with a central hole in tension; recalled, not re-checked against the book) and sigma_net = sigma W/(W - d). Here d 6 mm, W 24 mm (d/W 0.25): Kt_net 2.4223, peak = 3.2298 x 100 MPa = 322.98 MPa at the hole edge on the symmetry plane normal to the load. A quarter of the plate (30 x 12 x 1 mm, hole radius 3 mm, voxel 0.25 mm = a/12) with sliders on the three symmetry planes and 100 MPa tension at the far end. The spec asks for the recovered stress within 10 % (after smoothing over 2 voxels). This is the package default since A3-fix (2026-12-18): the hybrid voxelizer (the volume-preserving centre fill plus the voxels a wall thinner than a voxel touches) and the stress recovered at the true surface from the elements wholly inside the mesh. Before A3-fix the default was the conservative voxelizer with the nodal recovery, which read about 13 % low here (plate-hole-kirsch-conservative-voxelizer).",
    "setup": {
     "features": [
      {
@@ -1895,7 +1894,177 @@
    "calls": [
     {
      "fn": "solveSync.vmMax",
-     "metric": "peak von Mises stress at the hole, recovered over 2 voxels",
+     "metric": "peak von Mises stress at the hole, recovered at the true surface",
+     "args": [
+      "$input",
+      {}
+     ],
+     "value": 322.9791666666667,
+     "unit": "MPa",
+     "tol": {
+      "rel": 0.1
+     }
+    }
+   ]
+  },
+  {
+   "id": "plate-hole-kirsch-conservative-voxelizer",
+   "kind": "core",
+   "title": "The same plate with the conservative voxelizer (the hole shrinks by up to one voxel and its edge is a rougher staircase; nodal recovery)",
+   "reference": "Kirsch (1898) for an infinite plate: the hoop stress at the edge of a circular hole in uniaxial tension is 3 sigma (Timoshenko and Goodier, Theory of Elasticity, section 58). For a finite width plate the peak is Kt_net sigma_net with Kt_net = 3.00 - 3.13 (d/W) + 3.66 (d/W)^2 - 1.53 (d/W)^3 (Peterson's Stress Concentration Factors / Roark's Formulas for Stress and Strain, plate with a central hole in tension; recalled, not re-checked against the book) and sigma_net = sigma W/(W - d). Here d 6 mm, W 24 mm (d/W 0.25): Kt_net 2.4223, peak = 3.2298 x 100 MPa = 322.98 MPa at the hole edge on the symmetry plane normal to the load. A quarter of the plate (30 x 12 x 1 mm, hole radius 3 mm, voxel 0.25 mm = a/12) with sliders on the three symmetry planes and 100 MPa tension at the far end. The spec asks for the recovered stress within 10 % (after smoothing over 2 voxels). Voxelizer conservative: every voxel a surface touches is kept, so the solid is thicker than the mesh and the surface recovery is not used (the stress is the nodal fit over 2 voxels, read at the node). This was the package default before A3-fix.",
+   "expectedDivergence": "With the conservative voxelizer the hole is smaller by up to a voxel and its staircase is rougher, and the recovered peak reads about 13 % under the reference at this resolution (a/h = 12), outside the 10 % of the spec. The tolerance is not changed; the volume-preserving fills with the surface recovery pass (plate-hole-kirsch, plate-hole-kirsch-default-voxelizer). A finer voxel size closes the gap slowly.",
+   "setup": {
+    "features": [
+     {
+      "type": "box",
+      "body": "Plate",
+      "size": [
+       30,
+       12,
+       1
+      ],
+      "anchor": "min",
+      "pos": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "cylinder",
+      "body": "Plate",
+      "op": "cut",
+      "d": 6,
+      "h": 3,
+      "anchor": "center",
+      "pos": [
+       0,
+       0,
+       0.5
+      ]
+     }
+    ],
+    "customMaterials": [
+     {
+      "id": "t-steel",
+      "name": "Test steel",
+      "class": "custom",
+      "notes": "Validation test material.",
+      "properties": {
+       "k": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "rho": {
+        "value": 7800,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "cp": {
+        "value": 500,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "emissivity": {
+        "value": 0.9,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "E": {
+        "value": 200000000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "nu": {
+        "value": 0.3,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "yield_strength": {
+        "value": 250000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "tensile_strength": {
+        "value": 400000000,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       },
+       "interlayer_factor": {
+        "value": 1,
+        "quality": "measured",
+        "sources": [
+         "user"
+        ]
+       }
+      }
+     }
+    ],
+    "customAssign": {
+     "Plate": "t-steel"
+    },
+    "conditions": {
+     "mounts": [
+      {
+       "id": "sx",
+       "kind": "slider",
+       "body": "Plate",
+       "face": "-x"
+      },
+      {
+       "id": "sy",
+       "kind": "slider",
+       "body": "Plate",
+       "face": "-y"
+      },
+      {
+       "id": "sz",
+       "kind": "slider",
+       "body": "Plate",
+       "face": "-z"
+      }
+     ],
+     "loads": [
+      {
+       "id": "p",
+       "kind": "pressure",
+       "body": "Plate",
+       "face": "+x",
+       "pressure_Pa": -100000000
+      }
+     ]
+    },
+    "ext": {
+     "xyz.mdhv.structural": {
+      "settings": {
+       "backend": "cpu",
+       "h_mm": 0.25,
+       "voxelizer": "conservative"
+      }
+     }
+    }
+   },
+   "calls": [
+    {
+     "fn": "solveSync.vmMax",
+     "metric": "peak von Mises stress at the hole, recovered over 2 voxels at the node",
      "args": [
       "$input",
       {}
@@ -1911,40 +2080,55 @@
   {
    "id": "bracket-vs-elmer",
    "kind": "reference",
-   "title": "L bracket against an Elmer reference (displacement within 5 %)",
-   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A3 validation): \"a bracket compared with an Elmer reference\". The reference numbers are produced once by the Alloy Runner (step A4, Elmer FEM, tetrahedral mesh) and stored in analysis-validation/reference/bracket-elmer.json. The spec gives no tolerance for this case: 5 % on displacement and stiffness (as for the A2 reference case) and 25 % on the stress peak (which the spec calls an estimate) are this repository's choice, written down before any reference exists.",
+   "title": "L bracket with a 4 mm inside fillet against an Elmer reference (displacement within 5 %)",
+   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A3 validation): \"a bracket compared with an Elmer reference\". The reference numbers are produced once by the Alloy Runner (step A4, Elmer FEM, tetrahedral mesh) and stored in analysis-validation/reference/bracket-elmer.json. The spec gives no tolerance for this case: 5 % on displacement and stiffness (as for the A2 reference case) and 25 % on the stress peak (which the spec calls an estimate) are this repository's choice, written down before any reference exists. The bracket (base 30 x 4 mm, upright 4 x 30 mm, 40 mm wide) has a 4 mm fillet in its inside corner, equal to the wall thickness: a sharp inside corner is a stress singularity, so its peak grows without bound as the mesh is refined and no mesh study converges on it (CX-8; the tolerances did not change when the fillet was added).",
    "referenceFile": "analysis-validation/reference/bracket-elmer.json",
    "setup": {
     "features": [
      {
-      "type": "box",
-      "body": "Bracket",
-      "size": [
-       40,
-       30,
-       4
-      ],
-      "anchor": "min",
-      "pos": [
-       0,
-       0,
-       0
+      "type": "sketch",
+      "name": "BracketProfile",
+      "plane": "yz",
+      "shape": "points",
+      "pts": [
+       [
+        "0",
+        "0"
+       ],
+       [
+        "30",
+        "0"
+       ],
+       [
+        "30",
+        "4"
+       ],
+       [
+        "8",
+        "4",
+        "-0.41421356237309503"
+       ],
+       [
+        "4",
+        "8"
+       ],
+       [
+        "4",
+        "30"
+       ],
+       [
+        "0",
+        "30"
+       ]
       ]
      },
      {
-      "type": "box",
+      "type": "extrude",
+      "name": "Bracket",
       "body": "Bracket",
-      "size": [
-       40,
-       4,
-       30
-      ],
-      "anchor": "min",
-      "pos": [
-       0,
-       0,
-       0
-      ]
+      "profile": "BracketProfile",
+      "mode": "blind",
+      "dist": "40"
      }
     ],
     "customMaterials": [

@@ -62,6 +62,7 @@ function thermalStressBlock({ E_Tmin, E_Tmax, dAlpha, T0, Tmin, Tmax, restraint 
 
 // ───────────────────────── the analysis ─────────────────────────
 const fmtS = (x) => (finite(x) ? (Math.abs(x) >= 100 ? x.toFixed(0) : Math.abs(x) >= 10 ? x.toFixed(1) : x.toPrecision(3)) : 'n/a');
+const fmtBig = (v) => { if (v >= 1e6) { const [m, e] = v.toExponential(2).split('e'); return `${+m}e${+e}`; } return Math.round(v).toLocaleString('en').replace(/,/g, ' '); }; // 100 000, 3.65e9, 1e12
 const fmtY = (y) => (y >= 100 ? y.toFixed(0) : y >= 10 ? y.toFixed(1) : y.toPrecision(3));
 const safeName = (s) => String(s).replace(/[^\w.-]/g, '_').slice(0, 24);
 
@@ -214,19 +215,22 @@ function evaluateFatigue(input) {
 
     // worst vertex
     let iw = 0; for (let i = 1; i < nv; i++) if (Dtot[i] > Dtot[iw]) iw = i;
-    const Dw = Dtot[iw], lifeY = Dw > 0 ? Math.min(useCap, years / Dw) : useCap, lifeShots = Dw > 0 ? shotsTotal / Dw : Infinity, wh = [b.positions[3 * iw], b.positions[3 * iw + 1], b.positions[3 * iw + 2]];
+    const Dw = Dtot[iw], lifeY = Dw > 0 ? Math.min(useCap, years / Dw) : useCap, wh = [b.positions[3 * iw], b.positions[3 * iw + 1], b.positions[3 * iw + 2]];
+    // shots: capped where the years are, so the two never disagree (100 000 years at 36 500 shots a year is 3.65e9 shots, not the 1e12 run-out of the curve)
+    const capY = lifeY >= useCap, shotCap = Math.min(N_CAP, years > 0 ? (shotsTotal / years) * useCap : Infinity), rawShots = Dw > 0 ? shotsTotal / Dw : Infinity;
+    const lifeShots = shotsTotal > 0 ? (capY || rawShots >= shotCap ? shotCap : rawShots) : Infinity, capS = shotsTotal > 0 && (capY || rawShots >= shotCap);
     const margin = capMargin(lifeY / target), sev = severityFromMargin(margin, sf);
     // the life field: years, capped so one colour scale shows the structure of the damage rather than run-out
     const capDraw = Math.max(10 * target, 1), life = new Float32Array(nv);
     for (let i = 0; i < nv; i++) life[i] = Dtot[i] > 0 ? Math.min(capDraw, years / Dtot[i]) : capDraw;
-    fields.push({ name: `fatigue_life_years:${b.name}`, unit: 'years', kind: 'surface', body: b.name, data: life });
+    fields.push({ name: `fatigue_life_years:${b.name}`, unit: 'years', kind: 'surface', body: b.name, data: life, range: [0, capDraw], note: `colours drawn up to ${fmtBig(capDraw)} years (10 x the target life); a longer life shows as the top colour`, brief: `drawn up to ${fmtBig(capDraw)} years (capped)` });
     const shares = [['recoil', Drec[iw]], ['thermal cycling', Dth[iw]], ['vibration', Dvib[iw]]].filter((x) => x[1] > 0).sort((a, c) => c[1] - a[1]);
     const dom = shares.length ? `${shares[0][0]} ${(100 * shares[0][1] / Dw).toFixed(0)} %` : 'no block';
     // edge artefact: the worst vertex is within EDGE_FRACTION of the Structural peak, and Structural put that peak on a boundary voxel
     const edge = useRecoil && Drec[iw] > 0 && peakBoundary && a3Max > 0 && vmP[iw] >= EDGE_FRACTION * a3Max;
     let conf = confidenceOf(validity, quals); if (extraLoads.length && Drec[iw] > 0) conf = 'low'; if (edge) conf = conf === 'high' ? 'medium' : 'low';
     const humNote = hum !== 'dry' && plastic && wetF !== 1 ? `; humidity ${hum} x${wetF}` : '';
-    const why = `${mat.name}: at the worst point the damage over ${years} years is ${Dw >= 100 ? '>100' : Dw.toPrecision(3)} (${dom}), a life of ${fmtY(lifeY)} years (${Number.isFinite(lifeShots) ? Math.round(lifeShots).toLocaleString('en') : 'no'} shots) against the ${target} years targeted; equivalent amplitude ${fmtS(worstSar[iw])} MPa after the ${cfg.mean_stress} correction${humNote}, at ${Tf ? Tf[iw].toFixed(0) + ' °C (' + tempSource + ')' : tempSource}.${edge ? ' The peak is an edge artefact likely: confirm with the Alloy Runner (A4).' : ''}`.slice(0, 400);
+    const why = `${mat.name}: at the worst point the damage over ${years} years is ${Dw >= 100 ? '>100' : Dw.toPrecision(3)} (${dom}), a life of ${capY ? `over ${fmtBig(lifeY)} years (capped)` : `${fmtY(lifeY)} years`} (${Number.isFinite(lifeShots) ? `${capS ? 'over ' : ''}${fmtBig(lifeShots)} shots${capS ? ', capped' : ''}` : 'no shots'}) against the ${target} years targeted; equivalent amplitude ${fmtS(worstSar[iw])} MPa after the ${cfg.mean_stress} correction${humNote}, at ${Tf ? Tf[iw].toFixed(0) + ' °C (' + tempSource + ')' : tempSource}.${edge ? ' The peak is an edge artefact likely: confirm with the Alloy Runner (A4).' : ''}`.slice(0, 400);
     // fixes: typed ops
     const proposalsF = [], enc = (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === b.name || (f.capBody || 'Cap') === b.name : f.body === b.name) && finite(parseFloat(f.wall)));
     if (enc) { const w = parseFloat(enc.wall), nw = +(w + 0.8).toFixed(2); proposalsF.push({ id: 'wall', label: `Thicker wall: ${w} to ${nw} mm on "${enc.name || enc.type}" (more section, lower stress everywhere; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: String(nw) } }] }); }
@@ -250,17 +254,17 @@ function evaluateFatigue(input) {
         fix: { text: 'Keep the part dry (seal it, a coating), or choose a material that absorbs less water.', proposals: [{ id: 'pc', label: 'Use PC (absorbs little water; check its fatigue data in your material table)', ops: [{ op: 'set_body_material', body: b.name, material: 'pc' }] }] } }, quals);
     }
     // rows
-    const R = (metric, value, unit, where) => rows.push({ metric, value: +Number(value).toPrecision(6), unit, ...(where ? { where } : {}) });
+    const R = (metric, value, unit, where, capped) => rows.push({ metric, value: +Number(value).toPrecision(6), unit, ...(where ? { where } : {}), ...(capped ? { capped: true } : {}) }); // capped: the true value is above this one (the UI says "over … (capped)")
     const key = safeName(b.name);
-    R(`life_years.${key}`, lifeY, 'years', wh); R(`damage.${key}`, Math.min(Dw, D_CAP), '', wh);
-    if (Number.isFinite(lifeShots)) R(`life_shots.${key}`, Math.min(lifeShots, 1e15), 'shots', wh);
+    R(`life_years.${key}`, lifeY, 'years', wh, capY); R(`damage.${key}`, Math.min(Dw, D_CAP), '', wh);
+    if (Number.isFinite(lifeShots)) R(`life_shots.${key}`, lifeShots, 'shots', wh, capS);
     R(`damage_recoil.${key}`, Drec[iw], ''); R(`damage_thermal.${key}`, Dth[iw], ''); R(`damage_vibration.${key}`, Dvib[iw], '');
     R(`amplitude_equivalent.${key}`, Math.min(worstSar[iw], 1e6), 'MPa'); R(`mean_stress.${key}`, worstM[iw], 'MPa');
-    if (lifeY < worstOf.life) { worstOf.life = lifeY; worstOf.shots = lifeShots; worstOf.D = Dw; worstOf.where = wh; worstOf.body = b.name; }
+    if (lifeY < worstOf.life || (lifeY === worstOf.life && !worstOf.where)) { worstOf.life = lifeY; worstOf.shots = lifeShots; worstOf.D = Dw; worstOf.where = wh; worstOf.body = b.name; worstOf.capY = capY; worstOf.capS = capS; }
     if (Tf) warnings.push(`Body "${b.name}": the local temperature of each surface vertex comes from ${tempSource}.`); else warnings.push(`Body "${b.name}": no Thermal 3D result on this design, so the duty profile maximum (${Tuse0} °C) is used everywhere; run Heat 3D to use the local temperature.`);
     if (edge) warnings.push(`Body "${b.name}": the worst point is the Structural stress peak, which Structural reports on a boundary voxel (edge artefact likely); confidence lowered one step. Confirm with the Alloy Runner (A4).`);
   }
-  if (worstOf.where) { rows.unshift({ metric: 'life_years_min', value: +worstOf.life.toPrecision(6), unit: 'years', where: worstOf.where }); if (Number.isFinite(worstOf.shots)) rows.push({ metric: 'life_shots_min', value: Math.min(worstOf.shots, 1e15), unit: 'shots' }); rows.push({ metric: 'damage_peak', value: Math.min(worstOf.D, D_CAP), unit: '' }); }
+  if (worstOf.where) { rows.unshift({ metric: 'life_years_min', value: +worstOf.life.toPrecision(6), unit: 'years', where: worstOf.where, ...(worstOf.capY ? { capped: true } : {}) }); if (Number.isFinite(worstOf.shots)) rows.push({ metric: 'life_shots_min', value: +worstOf.shots.toPrecision(6), unit: 'shots', ...(worstOf.capS ? { capped: true } : {}) }); rows.push({ metric: 'damage_peak', value: Math.min(worstOf.D, D_CAP), unit: '' }); }
   if (recoilOk) rows.push({ metric: 'structural_acceleration_g', value: gA3, unit: 'g' });
   rows.push({ metric: 'target_life', value: target, unit: 'years' }, { metric: 'service_life', value: years, unit: 'years' }, { metric: 'shots_per_day', value: perDay, unit: '' });
 

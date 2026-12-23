@@ -125,3 +125,9 @@ test('with a key the provider rejects, the failure says why instead of "the buil
   const out = join(work, 'outkey'); const r = await run(['run', '--board', boardPath, '--out', out], { env: { ANTHROPIC_API_KEY: 'sk-test-0123456789' }, runVariants });
   assert.equal(r.code, 1); const sum = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')); assert.match(JSON.stringify(sum.variants[0].notes), /model loop: the model endpoint answered 401/);
 });
+
+test('with a key and no model named, the loop gets the app\'s default model for the provider (the endpoint refuses a request with none)', async () => {
+  let seen = null; const runVariants = async (o) => { seen = o; return []; };
+  await run(['run', '--board', boardPath, '--out', join(work, 'outdef')], { env: { ANTHROPIC_API_KEY: 'sk-test-0123456789' }, runVariants });
+  assert.equal(seen.cfg.model, 'claude-sonnet-5-5');
+});

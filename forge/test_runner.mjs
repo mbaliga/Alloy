@@ -9,13 +9,13 @@ import fs from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import Module from 'manifold-3d';
-import { build } from './src/kernel.js';
-import { emptyProject, applyOps, migrate, wizardProject } from './src/model.js';
-import { ExtRegistry, memoryStore } from './src/ext/registry.js';
-import { ExtHost } from './src/ext/host.js';
-import { ExtApi } from './src/ext/api.js';
-import { tierOf, validateManifest, describeInstall } from './src/ext/manifest.js';
-import { createResolver } from './src/ext/resolve.js';
+import { build } from '../packages/kernel/src/kernel.js';
+import { emptyProject, applyOps, migrate, wizardProject } from '../packages/core/src/model.js';
+import { ExtRegistry, memoryStore } from '../packages/core/src/ext/registry.js';
+import { ExtHost } from '../packages/core/src/ext/host.js';
+import { ExtApi } from '../packages/core/src/ext/api.js';
+import { tierOf, validateManifest, describeInstall } from '../packages/core/src/ext/manifest.js';
+import { createResolver } from '../packages/core/src/ext/resolve.js';
 import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { createRunnerClient } from './src/analysis/runner-client.js';
@@ -96,7 +96,7 @@ test('base64 and the request: every field is accounted for, no project name, no 
   const P = bar({ heat: [{ id: 'chip', target: { body: 'Bar' }, power_W: 3 }] }); const b = build(P, wasm);
   try {
     const input = (0, eval)('(' + 'null' + ')') || null; void input;
-    return import('./src/analysis/setup.js').then(({ prepareInput }) => {
+    return import('../packages/core/src/analysis/setup.js').then(({ prepareInput }) => {
       const inp = prepareInput(P, b); inp.setup.pcb = { components: [{ name: 'U1' }] }; inp.setup.conditions.heat.push({ id: 'cpu', target: { pcb: 'U1' }, power_W: 2 });
       const { req, warnings } = core.buildRequest('thermal', inp, core.parseSettings({ mesh_size_mm: 3, h_conv_W_m2K: 7 }).settings);
       assert.deepEqual(Object.keys(req).sort(), ['adapter', 'bodies', 'conditions', 'kind', 'label', 'options', 'protocol']); assert.equal(req.label, 'Forge thermal');
@@ -107,6 +107,56 @@ test('base64 and the request: every field is accounted for, no project name, no 
       const text = JSON.stringify(req); assert.ok(!/Authorization|Bearer|token|forge-test/i.test(text)); assert.ok(!text.includes(P.name || '\u0000'));
     }).finally(() => b.dispose());
   } catch (e) { b.dispose(); throw e; }
+});
+
+test('the request carries PCB parts (CX-9): boxes with the properties A2 assumes, an anisotropic board, heat on a part, the enclosed air as still air with k(T); none of it for structural', async () => {
+  const t3 = {}; new Function('__core', fs.readFileSync('examples/ext/thermal-3d/main.js', 'utf8'))(t3);
+  // the same assumed properties as A2, so a reference from the runner is like for like
+  for (const k of ['k', 'rho', 'cp']) { assert.equal(core.PCB_BOARD[k], t3.BOARD_PROPS[k], `board ${k}`); assert.equal(core.PCB_PART[k], t3.PART_PROPS[k], `part ${k}`); }
+  for (const [T, k] of core.AIR_TABLE) assert.ok(Math.abs(k / t3.airProps(T).k - 1) < 1e-9, `air k at ${T} K`);
+  assert.ok(core.AIR_TABLE.length >= 2 && core.AIR_TABLE.every((r, i) => i === 0 || r[0] > core.AIR_TABLE[i - 1][0]));
+  const P = bar(); const b = build(P, wasm);
+  try {
+    const { prepareInput } = await import('../packages/core/src/analysis/setup.js'), inp = prepareInput(P, b);
+    inp.setup.pcb = { components: [{ name: 'board', kind: 'box', role: 'board', box: [25, -25, -16, 16, 6, 7.6] }, { name: 'mcu', kind: 'box', role: 'component', box: [-4, 4, -4, 4, 7.6, 9.6] }, { name: 'C1', kind: 'cyl', cyl: { r: 2 } }, { name: 'Bar', kind: 'box', box: [0, 1, 0, 1, 0, 1] }] };
+    inp.setup.conditions.heat.push({ id: 'h1', target: { pcb: 'mcu' }, power_W: 1 }, { id: 'h2', target: { pcb: 'C1' }, power_W: 0.5 });
+    const { req, warnings } = core.buildRequest('thermal', inp, core.parseSettings({ board_k_inplane: 30 }).settings);
+    assert.deepEqual(req.pcb.map((p) => p.name), ['board', 'mcu']);
+    const [bd, mcu] = req.pcb;
+    assert.deepEqual(bd.box, [-25, 25, -16, 16, 6, 7.6], 'box ends ordered'); assert.equal(bd.role, 'board'); assert.deepEqual(bd.material.k_xyz, [30, 30, 0.29], 'FR-4 through the thickness, the setting in the plane');
+    assert.deepEqual(mcu.material, { k: 5, rho: 2300, cp: 800 }); assert.equal(mcu.role, 'component');
+    assert.deepEqual(req.conditions.heat.filter((h) => h.pcb), [{ id: 'h1', pcb: 'mcu', power_W: 1 }]);
+    assert.ok(warnings.some((w) => /"C1" is a cylinder.*NOT sent/.test(w)) && warnings.some((w) => /"Bar".*name.*NOT sent/.test(w)) && warnings.some((w) => /"h2".*"C1".*NOT sent.*0\.5 W/.test(w)), warnings.join('|'));
+    assert.deepEqual(req.conditions.enclosed_air.material.k_table, core.AIR_TABLE); assert.equal(req.conditions.enclosed_air.material.rho, 1.16);
+    assert.equal(core.buildRequest('thermal', inp, core.parseSettings({ enclosed_air: 'none' }).settings).req.conditions.enclosed_air, undefined, 'enclosed air off: the cavity is left empty');
+    const s = core.buildRequest('structural', inp, core.parseSettings({}).settings); assert.equal(s.req.pcb, undefined); assert.equal(s.req.conditions.enclosed_air, undefined); assert.ok(s.warnings.some((w) => /Parts on a PCB are not sent/.test(w)));
+  } finally { b.dispose(); }
+});
+
+test('reference inputs (RN-2): the inputs hash ignores the adapter, label and mesh options, and changes with any physics input', async () => {
+  const { referenceRequest, inputsHash, canonical } = await import('./analysis-validation/reference-inputs.mjs');
+  assert.equal(canonical({ b: [2, { d: 1, c: 0 }], a: 1 }), '{"a":1,"b":[2,{"c":0,"d":1}]}');
+  const P = bar({ heat: [{ id: 'chip', target: { body: 'Bar' }, power_W: 3 }] }); const b = build(P, wasm);
+  try {
+    const h = (over) => inputsHash(referenceRequest('thermal', P, b, over).req), base = h({});
+    assert.match(base, /^[0-9a-f]{64}$/);
+    assert.equal(h({ adapter: 'elmer', mesh_study: 'on', mesh_size_mm: 1.5, keep: 'on' }), base, 'the mesh is the reference\'s own business');
+    { const r = referenceRequest('thermal', P, b, {}).req; r.options.element_order = 2; r.options.part_layers = 4; assert.equal(inputsHash(r), base, 'element order and part layers are mesh options too (A2-ref)'); }
+    assert.notEqual(h({ h_conv_W_m2K: 11 }), base);
+    const P2 = bar({ heat: [{ id: 'chip', target: { body: 'Bar' }, power_W: 3.5 }] }), b2 = build(P2, wasm);
+    try { assert.notEqual(inputsHash(referenceRequest('thermal', P2, b2).req), base); } finally { b2.dispose(); }
+  } finally { b.dispose(); }
+  const { referenceFromResult } = await import('./tools/make-reference.mjs'), spec = { map: { max_temp_C: ['max_temp', 1] }, info: ['part_peak.mcu'] };
+  const sum = [['max_temp', 40], ['part_peak.mcu', 40], ['mesh_elements', 5000], ['mesh_size', 1]].map(([metric, value]) => ({ metric, value, unit: '' }));
+  const real = { solver_real: true, simulated: false, adapter: 'elmer', summary: sum, study: { converged: true, sizes_mm: [1.5, 1], tolerance: { default: 0.02 }, metrics: [{ metric: 'max_temp', change: 0.004 }] }, qualification: null, info: { assembly: { regions: [{ name: 'Case', kind: 'body' }] } } };
+  assert.throws(() => referenceFromResult(real, spec, { provenance: { elmer_pin: 'x' } }), /no inputs hash/);
+  const ok = referenceFromResult(real, spec, { caseId: 'thermal-3d/enclosure-vs-elmer-fine', produced: '2030-01-01', provenance: { request_kind: 'thermal', elmer_pin: 'pin', commit: 'abc', inputs_hash: 'a'.repeat(64) } });
+  assert.deepEqual(ok.values, { max_temp_C: 40 }); assert.equal(ok.source.inputs_hash, 'a'.repeat(64)); assert.equal(ok.source.elmer_pin, 'pin'); assert.equal(ok.source.mesh_size_mm, 1); assert.deepEqual(ok.source.info, { 'part_peak.mcu': 40 }); assert.equal(ok.source.regions.length, 1);
+  // A2-ref: a linear solve's file says nothing new; second-order elements and finer PCB parts are recorded in the source and the mesh text
+  assert.equal(ok.source.element_order, undefined); assert.equal(ok.source.part_sizes_mm, undefined); assert.equal(ok.source.mesh, 'tetrahedral, 5000 elements, element size 1 mm');
+  const p2 = referenceFromResult({ ...real, info: { ...real.info, element_order: 2, part_sizes_mm: { board: 0.4, mcu: 0.5 } } }, spec, { provenance: { inputs_hash: 'a'.repeat(64) } });
+  assert.equal(p2.source.element_order, 2); assert.deepEqual(p2.source.part_sizes_mm, { board: 0.4, mcu: 0.5 });
+  assert.equal(p2.source.mesh, 'tetrahedral, 5000 elements, element size 1 mm, second-order (p:2) elements, inside the PCB parts board 0.4 mm, mcu 0.5 mm');
 });
 
 // ───────── surface mapping
@@ -220,7 +270,7 @@ test('AI tools: set-runner validates and stores settings; runner-status reads he
     assert.deepEqual(s.resolver.agentTools(s.box.P).map((t) => t.id).sort(), ['runner-status', 'set-runner']);
     await assert.rejects(s.resolver.callAgentTool(s.box.P, EXT, 'set-runner', { mesh_study: 'maybe' }), /mesh_study/);
     const out = await s.resolver.callAgentTool(s.box.P, EXT, 'set-runner', { mesh_study: 'on', mesh_size_mm: 3 }); assert.equal(out.effective.mesh_study, 'on'); assert.equal(s.box.P.ext[EXT].settings.mesh_size_mm, 3); assert.equal(s.box.P.ext[EXT].settings.adapter, 'fake', 'only the keys given change'); assert.match(out.note, /needs the user to confirm/);
-    const st = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st.reachable, true); assert.equal(st.authenticated, true); assert.equal(st.adapters.fake.real, false); assert.equal(st.adapters.openfoam.ok, false);
+    const st = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st.reachable, true); assert.equal(st.authenticated, true); assert.equal(st.adapters.fake.real, false); assert.equal(typeof st.adapters.openfoam.ok, 'boolean'); // CX-10: OpenFOAM may be installed where this runs
     assert.equal(s.post().length, 0); assert.equal(s.box.consents.length, 0);
     s.box.token = 'nope-nope-nope-nope-nope'; const st2 = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st2.authenticated, false);
     s.box.url = 'http://127.0.0.1:9'; const st3 = await s.resolver.callAgentTool(s.box.P, EXT, 'runner-status', {}); assert.equal(st3.reachable, false); assert.match(st3.message, /Cannot reach/);
@@ -231,7 +281,7 @@ test('runner client (host side): connection test, list, cancel and delete go to 
   const s = await rig(bar({ ext: { keep: 'on' } })); const calls = [];
   try {
     const client = createRunnerClient({ getRunner: () => ({ url: s.box.url, token: s.box.token }), fetchFn: (u, i) => { calls.push([i.method, new URL(u).pathname, i.body]); return fetch(u, i); } });
-    const t = await client.test(); assert.equal(t.authenticated, true); assert.equal(t.name, 'alloy-runner'); assert.equal(t.adapters.fake.ok, true); assert.equal(t.adapters.openfoam.ok, false);
+    const t = await client.test(); assert.equal(t.authenticated, true); assert.equal(t.name, 'alloy-runner'); assert.equal(t.adapters.fake.ok, true); assert.equal(typeof t.adapters.openfoam.ok, 'boolean'); // CX-10: OpenFOAM may be installed where this runs
     await s.runner.run(s.box.P, s.box.build, EXT, 'runner-structural'); await new Promise((x) => setTimeout(x, 80));
     const jobs = await client.list(); assert.equal(jobs.length, 1); assert.equal(jobs[0].state, 'done'); assert.equal(jobs[0].keep, true);
     await client.remove(jobs[0].id); assert.deepEqual(await client.list(), []);
@@ -263,7 +313,7 @@ test('reference files: tools/make-reference.mjs refuses a simulated, unconverged
     const r = await new Promise((res) => { const p = spawn('node', ['tools/make-reference.mjs', '--case', 'structural/bracket-vs-elmer', '--runner', s.box.url, '--token', TOKEN, '--out', out]); let o = '', e = ''; p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; }); p.on('close', (code) => res({ status: code, stdout: o, stderr: e })); }); // async: the runner under test lives in this process
     assert.equal(r.status, 1); assert.match(r.stderr, /refused: this runner has no working Elmer/); assert.ok(!fs.existsSync(out)); assert.equal(s.runnerSrv.store.list().length, 0, 'nothing was sent');
   } finally { dispose(s); }
-  assert.ok(!fs.existsSync('analysis-validation/reference/bracket-elmer.json') && !fs.existsSync('analysis-validation/reference/enclosure-elmer.json'), 'no reference file exists in this repository');
+  assert.ok(!fs.existsSync('analysis-validation/reference/bracket-elmer.json'), 'no bracket reference is committed (its stress row fails; see docs/status/CX-8.md)');
 });
 
 test('the starter enclosure (two shells with cutouts, needle triangles from the boolean kernel) runs end to end: gmsh falls back to the STL surface for the body it cannot re-mesh, says so, and every surface vertex gets a finite value', g, async () => {

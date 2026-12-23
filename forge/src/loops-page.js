@@ -15,8 +15,8 @@ export const listModel = (act, hist, dir, nm) => sortRows(buildRows(act, hist, n
 
 export const LOOPS_PAGE_CSS = `
 /* LOOPS PAGE: the surface fills the area between the header and the bottom bar; the dot grid is the stage's own background (it pans with the graph) */
-#loopsurf{display:none;position:fixed;left:0;right:0;top:var(--hdr-b,56px);bottom:var(--tabs-h,0px);z-index:3;overflow:hidden;--ls-bg:#0e1215;--ls-dot:rgba(190,215,225,.2);--ls-dot2:rgba(143,240,196,.7);--ls-gap:24px;--ls-glow:143,240,196;background:var(--ls-bg);color:var(--ink)}
-body.light #loopsurf{--ls-bg:#eef1f3;--ls-dot:rgba(22,32,38,.2);--ls-dot2:rgba(9,105,75,.55);--ls-glow:9,105,75}
+#loopsurf{display:none;position:fixed;left:0;right:0;top:var(--hdr-b,56px);bottom:var(--tabs-h,0px);z-index:3;overflow:hidden;--ls-bg:var(--pal-night);--ls-dot:rgba(var(--pal-haze-rgb),.2);--ls-dot2:rgba(var(--pal-mint-rgb),.7);--ls-gap:24px;--ls-glow:var(--pal-mint-rgb);background:var(--ls-bg);color:var(--ink)}
+body.light #loopsurf{--ls-bg:var(--pal-paper);--ls-dot:rgba(var(--pal-ink-light-rgb),.2);--ls-dot2:rgba(var(--pal-acc-light-rgb),.55);--ls-glow:var(--pal-acc-light-rgb)}
 body[data-page=loops] #loopsurf{display:block}
 body[data-page=loops] #left{display:none!important}
 body[data-page=loops] #bottom,body[data-page=loops] #bottom *{opacity:0;pointer-events:none!important;visibility:hidden}
@@ -107,7 +107,7 @@ body.bloom #loopsurf .ls-run[aria-selected=true],body.bloom #loopsurf .ls-run[da
 body.bloom #loopsurf .ls-haze.on{opacity:.85;transition:opacity .4s}
 body.bloom #loopsurf .ls-stage::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle 200px at var(--hx,50%) var(--hy,50%),rgba(var(--ls-glow),.1),transparent 70%);transition:opacity .4s}
 body.bloom #loopsurf .ls-stage.hot::after{opacity:1}
-body.bloom[data-page=loops] .pw[data-page=design]{box-shadow:0 10px 34px rgba(0,0,0,.36),0 0 22px rgba(var(--ls-glow,143,240,196),.18)}
+body.bloom[data-page=loops] .pw[data-page=design]{box-shadow:0 10px 34px rgba(0,0,0,.36),0 0 22px rgba(var(--ls-glow,var(--pal-mint-rgb)),.18)}
 body.bloom #loopsurf .ls-g .ln.active rect{animation:lsPulse 1.8s ease-in-out infinite}
 @keyframes lsPulse{50%{filter:drop-shadow(0 0 2px rgba(var(--ls-glow),.5)) drop-shadow(0 0 8px rgba(var(--ls-glow),.25))}}
 @media(prefers-reduced-motion:reduce){body.bloom #loopsurf .ls-g .ln.active rect{animation:none}body.bloom #loopsurf .ls-haze.on,body.bloom #loopsurf .ls-stage::after{transition:none}}

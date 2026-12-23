@@ -2245,8 +2245,7 @@
    "info": [
     "max_outer_surface_temp",
     "internal_air_temp"
-   ],
-   "expectedDivergence": "Documented expected divergence, tolerance NOT loosened: A2 gives a rise 20.8 % above A1 (A2 129.2 C vs A1 112.1 C at the time of writing). The cause is not isolated: A1 is a resistance network without board spreading and with its own cavity model, A2 treats the enclosed air as an effective conductor (called coarse in its warnings), and neither is a measurement. The case stays red as a check and does not count as a pass; the Elmer reference of step A4 is the arbiter."
+   ]
   },
   {
    "id": "enclosure-3-aluminium-rail",
@@ -2373,7 +2372,7 @@
    "id": "enclosure-vs-elmer-fine",
    "kind": "reference",
    "title": "3D enclosure against an Elmer reference, max-temperature error within 5 % at fine",
-   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): \"a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine\". The reference numbers are produced once by the Alloy Runner (step A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md). That file does not exist yet, so this case is SKIPPED: it is not a pass, and A2 therefore returns validity \"estimate\".",
+   "reference": "Spec docs/EXTENSIONS_SPEC.md section 4 (A2 validation): \"a 3D enclosure compared with an Elmer reference within 5 % max-temperature error at fine\". The enclosure is enclosure 1 (60 x 40 x 25 mm ABS case, 2 mm wall, a 50 x 32 x 1.6 mm board with an 8 x 8 x 2 mm part making 1 W, still air at 25 C). The reference is produced by the Alloy Runner (A4) with Elmer and stored in analysis-validation/reference/enclosure-elmer.json (format in analysis-validation/README.md): the case, the board, the part and the enclosed air are meshed together (one bonded tetrahedral mesh) with the same assumed board, part and still-air properties as A2, and a mesh study must have converged. Physics shared by both (CX-9): conduction everywhere, the enclosed air as still air (A2 cavity \"conduction\"), one film coefficient of 10 W/(m2 K) outside, no radiation; this checks the 3D conduction solve with PCB parts, not the correlations or the effective-cavity model. The file carries the hash of the inputs it was made for; the harness refuses it if the case has changed since.",
    "referenceFile": "analysis-validation/reference/enclosure-elmer.json",
    "setup": {
     "features": [
@@ -2462,7 +2461,11 @@
      "xyz.mdhv.thermal-3d": {
       "settings": {
        "quality": "fine",
-       "backend": "cpu"
+       "backend": "cpu",
+       "convection": "fixed",
+       "h_W_m2K": 10,
+       "radiation": false,
+       "cavity": "conduction"
       }
      }
     }

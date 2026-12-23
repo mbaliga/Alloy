@@ -16,7 +16,7 @@ if (!process.env.KEEPP_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' })
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticCaseWithHookStep, synthLayout } = await import('./tools/synth-case.mjs');
-const { orientBox } = await import('./src/assembly.js');
+const { orientBox } = await import('../packages/core/src/assembly.js');
 const dist = path.resolve('dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const srv = http.createServer((q, s) => { const u = q.url.split('?')[0], f = path.join(dist, u === '/' ? 'index.html' : u); if (!f.startsWith(dist) || !fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s); }).listen(0);
@@ -29,8 +29,11 @@ page.on('pageerror', (e) => { if (!/(set|release)PointerCapture/.test(e.message)
 await page.goto(url + '?start=box'); await page.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
 await page.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, features: [], bodies: {} }); A.S.asmPending = true; });
 await page.setInputFiles('#file', { name: 'board-in-case.step', mimeType: 'application/step', buffer: Buffer.from(await syntheticCaseWithHookStep(R)) });
-await page.waitForSelector('#design-enc', { timeout: 60000 });
-assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), true, 'the Layers sheet opened by itself after the import');
+await page.waitForSelector('#design-enc', { state: 'attached', timeout: 60000 }); // the sheet is closed: the button is drawn, not shown
+// round 15 Q7/Q10: the import leaves the sheet closed on a phone; the reply card's Parts chip opens it
+assert.equal(await page.evaluate(() => document.querySelector('#left').classList.contains('show')), false, 'the import leaves the Layers sheet closed');
+await page.waitForSelector('#reply [data-act="parts"]', { timeout: 30000 }); await page.tap('#reply [data-act="parts"]');
+await page.waitForFunction(() => document.querySelector('#left').classList.contains('show'), null, { timeout: 5000 });
 // design: the sheet closes at the press
 await page.evaluate(() => {
   window.__T = {}; const left = document.querySelector('#left'), b = document.querySelector('#design-enc');

@@ -2,8 +2,8 @@
 // GGUF models. On the web a model is used through a local server (Ollama, LM Studio, llama.cpp); in the iOS and Android app it can
 // also be downloaded and run on the device (src/device-model.js). Opens from Settings.
 import { bundled, fetchCatalogue, sizeText, ollamaCommand, fits } from './models-catalogue.js';
-import { deviceModel } from './device-model.js';
-import { PROVIDERS } from './ai.js';
+import { deviceModel } from '../../packages/core/src/device-model.js';
+import { PROVIDERS } from '../../packages/core/src/ai.js';
 
 export function mountModels({ h, $, S, say, applyCfg, blip }) {
   const dlg = $('#modelsdlg'); if (!dlg) return { open() {} };

@@ -1,13 +1,14 @@
 // DOM for the OCCT kernel and the PCB workflow: kernel indicator text, the "PCB parts" and "Assembly" sections of the
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
-import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from './pcb-tags.js';
+import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
-import { live } from './part-ops.js';
-import { originalCase } from './assembly-design.js';
-import { clone, applyOps, COMPONENT_STIFFNESS } from './model.js';
+import { live } from '../../packages/core/src/part-ops.js';
+import { originalCase } from '../../packages/core/src/assembly-design.js';
+import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/model.js';
 import { renderKeepRegions } from './keep-region-ui.js';
-import { hasLibrary, libraryEntries, partTypeOf, requirementText } from './part-types.js'; // E7
-import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from './labels.js';
+import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
+import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; // E5
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
@@ -98,6 +99,7 @@ function renderAssembly(box, host, id, a) {
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
     h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
   if (turnTip[1]) box.append(turnTip[1]);
+  box.append(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
   const st = S.asmPrev[id];
   if (st === 'missing') box.append(h('div', { class: 'asmmiss' }, h('span', {}, 'No preview: the STEP data was dropped to fit browser storage.'),
     h('button', { class: 'chip', type: 'button', id: 'asm-reimport', onclick: () => host.reimport && host.reimport(id) }, 're-import to preview')));
@@ -116,6 +118,24 @@ function renderAssembly(box, host, id, a) {
   box.append(det);
 }
 
+// E5: PART SHAPES  BOX | REAL. The same op the prompt uses (set_part_shapes): validated, one undoable step; the enclosure is fitted again with the
+// same settings. A file over 8 MB or 400 solids is not offered real shapes until asked: the reason is shown, and a tap on REAL is the asking.
+function shapesRow(host, id, a) {
+  const { h, S, commit, blip } = host;
+  const mode = shapesMode(S.project.pcb), off = realOffer(a);
+  const [ib, it] = host.tip ? host.tip(`Box: every part is kept out by its box (fast, the default). Real: each part is kept out by its outline seen along the length, grown by the space around it, and the interference and wall checks measure the part's own solid. Real can make a smaller case around round, tilted or turned parts; the Check rows say what each one measured (shape, outline or box).`) : [null, null];
+  const set = (m) => {
+    if (m === mode) return;
+    try { commit(applyOps(S.project, [{ op: 'set_part_shapes', mode: m }], { actor: 'user' }).project); blip(m === 'real' ? 820 : 520); host.say && host.say(m === 'real' ? 'Part shapes: real. Keep-outs follow each part\'s outline; the checks measure the parts\' own solids.' : 'Part shapes: boxes.'); }
+    catch (e) { host.say && host.say('✕ ' + e.message); blip(200, 0.08); }
+  };
+  const chip = (m, label) => h('button', { class: 'chip tg' + (mode === m ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === m), 'data-part-shapes': m, title: m === 'real' ? 'Keep-outs and checks from the parts\' real shapes' : 'Keep-outs from the parts\' boxes', onclick: () => set(m) }, label);
+  const out = [h('div', { class: 'chips asmctl', id: 'part-shapes', 'data-mode': mode }, h('span', { class: 'tag' }, 'part shapes'), chip('box', 'box'), chip('real', 'real'), ib)];
+  if (it) out.push(it);
+  if (!off.ok && mode === 'box' && a.stepB64) out.push(h('div', { class: 'hint', id: 'part-shapes-why' }, `Real shapes are not offered for this file: ${off.why}. Tap real to use them anyway.`));
+  return out;
+}
+
 // "Design enclosure": orient, tag, fit and generate in one press, with the space around the parts, the style/pattern and the board heat.
 // The same op the prompt uses ("design an enclosure around my board"), so the two always agree.
 function designPanel(host, id, a) {
@@ -123,7 +143,7 @@ function designPanel(host, id, a) {
   const d = S.asmDesign || (S.asmDesign = { style: 'monolith', clearance: '1', wall: '1.6', power: '' });
   const field = (label, el) => h('label', {}, label, el);
   const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
-  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
+  const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
   const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
   const oc = originalCase(a), shell = S.result && S.result.bodies.find((b) => b.name === 'Shell');
@@ -161,7 +181,7 @@ export function renderCheckPane(box, host) {
   for (const k of res.checks) {
     const nr = isNotRun(k);
     box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? '#8ff0c4' : nr ? 'var(--faint)' : 'var(--bad, #ff7b7b)'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
       nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }

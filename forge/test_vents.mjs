@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { applyOps, defaultFeature } from './src/model.js';
-import { ventsFromFeatures, syncVents, ventsAreManual, TE_ID } from './src/vents.js';
+import { applyOps, defaultFeature } from '../packages/core/src/model.js';
+import { ventsFromFeatures, syncVents, ventsAreManual, TE_ID } from '../packages/core/src/vents.js';
 import { starterEnclosure, inputOf } from './tools/analysis-fixture.mjs';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));

@@ -286,8 +286,20 @@ function thermalModel(input, opts = {}) {
   faces.forEach((f, i) => { const hr = hRadiation(wallEps, T[iS + i], Tamb); Qout += ((hOutArr[i] + hr) * Math.max(f.Ao - f.mount, 0) + (f.mountG || 0)) * (T[iS + i] - Tamb); });
   if (filmMin < 250 || filmMax > 450) warnings.push(`A film temperature (${(filmMin - KEL).toFixed(0)} to ${(filmMax - KEL).toFixed(0)} °C) is outside the 250 to 450 K range of the air-property fits; treat the result as unreliable.`);
   if (Math.max(...T) - KEL > 150) warnings.push(`The hottest node is ${(Math.max(...T) - KEL).toFixed(0)} °C, above what the plastics and parts in a hand-held device tolerate; the design needs a different heat path, not only this estimate.`);
+  // the lumped chain of a use profile (analysis/shared/use-profile.js), hottest first: the parts that carry heat, the board with the air and the parts that carry none, the shell.
+  // Capacity = mass x specific heat: the board as FR-4 (1850 kg/m3, 1100 J/kg/K: analysis/materials.json fr4), a part from its mass_g or its keep-out box as mould compound (2300, 800: an upper bound),
+  // the shell from the bodies' materials, the air inside. A node's temperature is the steady one: the hottest heated part; the board (or the air when there is none); the shell's area-weighted mean.
+  const pcbAll = (S.pcb && S.pcb.components) || [], compCap = (c) => { const src = pcbAll.find((x) => x.name === c.name), kg = src && src.mass_g > 0 ? src.mass_g / 1000 : c.d[0] * c.d[1] * c.d[2] * 2300; return kg * 800; };
+  const heated = new Set(cs.map((c, i) => (c.Q > 0 ? i : -1)).filter((i) => i >= 0)), airCap = inner[0] * inner[1] * inner[2] * 1.16 * 1007;
+  const useNodes = {
+    heated: cs.filter((c, i) => heated.has(i)).map((c) => c.name), hotIdx: [...heated],
+    parts: heated.size ? { T: Math.max(...[...heated].map((i) => T[i])), C: [...heated].reduce((a, i) => a + compCap(cs[i]), 0), q: [...heated].reduce((a, i) => a + cs[i].Q, 0) } : null,
+    mid: { T: board ? T[iB] : T[iA], C: (board ? board.A * board.t * 1850 * 1100 : 0) + cs.reduce((a, c, i) => a + (heated.has(i) ? 0 : compCap(c)), 0) + airCap, q: ((board && board.Q) || 0) + Qair },
+    shell: { T: faces.reduce((a, f, i) => a + f.Ao * (T[iW + i] + T[iS + i]) / 2, 0) / faces.reduce((a, f) => a + f.Ao, 0), C: bodies.reduce((a, b) => { const m = S.bodies.find((x) => x.name === b.name).material.props; return a + b.volume_mm3 * 1e-9 * m.rho * m.cp; }, 0), q: 0 },
+  };
   const C = (x) => x - KEL;
   const res = {
+    useNodes,
     warnings, converged, iterations: iter, outside, Tamb, Qtotal, Qout, ventQ, Vdot, faces, wall: { t, k: wallK, eps: wallEps },
     air: T[iA], board: board ? T[iB] : null, comps: cs.map((c, i) => ({ name: c.name, T: T[i], Q: c.Q })),
     wallOuter: T.slice(iS, iS + 6), wallInner: T.slice(iW, iW + 6), hOut: hOutArr.slice(), hIn: hInArr.slice(),
@@ -373,6 +385,52 @@ function surfaceField(b, res) {
   return out;
 }
 
+/**
+ * A use profile on the steady result (the steady solution is the one at the power WHILE ON, the bound for "left running"). Calibrates the two-node model from it,
+ * runs the profile and returns the rows rewritten to the PEAK during use (so the checks judge the peak), plus the average, the left-running bound and the profile's own numbers.
+ * null when everything runs continuously. `rows` are summary rows in °C.
+ */
+function applyUse(r, rows, cond) {
+  const n = r.useNodes, names = new Set(n.heated);
+  const srcs = (cond.heat || []).map((h) => ({ id: h.id, p_W: h.power_W, use: useOfHeat(cond, h), node: h.target && h.target.pcb != null && names.has(h.target.pcb) ? 0 : n.parts ? 1 : 0 }));
+  if (!(r.Qtotal > 0) || !srcs.some((x) => normUse(x.use) !== null)) return null;
+  const list = [n.parts, n.mid, n.shell].filter(Boolean), iMid = n.parts ? 1 : 0, iShell = list.length - 1;
+  const par = calibrateChain(list, r.Tamb), resp = useResponse(par, srcs), f = useFactors(par, resp, srcs.map((x) => ({ ...x, use: null }))); // the steady result is at the power while on
+  const Ta = r.Tamb - KEL, at = (v, k, a) => Ta + a[k] * (v - Ta);
+  const inside = []; let ci = 0;
+  for (const row of rows) {
+    if (row.metric === 'internal_air_temp' || row.metric === 'board_temp') inside.push({ row, node: iMid });
+    else if (/^component_temp_/.test(row.metric)) inside.push({ row, node: n.hotIdx.includes(ci++) ? 0 : iMid });
+  }
+  const hot = (arr) => Math.max(...inside.map((x) => at(x.row.value, x.node, arr)));
+  const peakHot = hot(f.peak), avgHot = hot(f.mean), contHot = rows.find((x) => x.metric === 'max_component_temp').value, outRow = rows.find((x) => x.metric === 'max_outer_surface_temp');
+  const out = rows.map((row) => {
+    const w = inside.find((x) => x.row === row);
+    if (w) return { ...row, value: at(row.value, w.node, f.peak) };
+    if (row.metric === 'max_component_temp') return { ...row, value: peakHot };
+    if (row.metric === 'max_outer_surface_temp') return { ...row, value: at(row.value, iShell, f.peak) };
+    return row;
+  });
+  const extra = [
+    { metric: 'continuous_max_component_temp', value: contHot, unit: '°C' }, { metric: 'avg_max_component_temp', value: avgHot, unit: '°C' },
+    { metric: 'continuous_max_outer_surface_temp', value: outRow.value, unit: '°C' }, { metric: 'avg_max_outer_surface_temp', value: at(outRow.value, iShell, f.mean), unit: '°C' },
+  ];
+  if (resp.kind === 'periodic') extra.push({ metric: 'average_heat', value: srcs.reduce((a, x) => a + x.p_W * (normUse(x.use) && normUse(x.use).mode === 'once' ? 0 : dutyOf(x.use)), 0), unit: 'W' });
+  if (resp.kind === 'periodic' && !resp.mixed) extra.push({ metric: 'use_period', value: resp.window_s, unit: 's' });
+  if (resp.settled && resp.kind === 'periodic') extra.push({ metric: 'use_settle_time', value: resp.settle_s, unit: 's' });
+  if (resp.kind === 'once' && resp.cool_s !== null) extra.push({ metric: 'use_cool_time', value: resp.cool_s, unit: 's' });
+  extra.push({ metric: 'use_settled', value: resp.settled ? 1 : 0, unit: '' });
+  const text = useSummaryText(srcs), assumed = srcs.some((x) => x.use && x.use.assumed) || !!(cond.use && cond.use.assumed);
+  const info = { text, kind: resp.kind, assumed, settled: resp.settled, mixed: !!resp.mixed, ...(resp.cool_s !== null && resp.kind === 'once' ? { cool_s: resp.cool_s } : {}), ...(resp.settle_s ? { settle_s: resp.settle_s } : {}), nodes: list.length, peakFactor: { hot: f.peak[0], shell: f.peak[iShell] } };
+  const warn = [
+    `Use profile: ${text}. Peak and average come from a lumped chain of ${list.length} nodes (${n.parts ? 'the parts that carry heat; ' : ''}the board and air; the enclosure) calibrated on the steady result at the power while on: heat capacity is mass times specific heat (board FR-4; parts from their mass or keep-out box, an upper bound; enclosure from its materials). Estimate.`,
+    'The temperature rows are the PEAK during use; the continuous rows are the same design left running at the power while on. Vent area needed and its target are for continuous running.',
+  ];
+  if (resp.kind === 'periodic' && !resp.settled) warn.push(`The profile had not settled after ${fmtDur(resp.simulated_s)} of simulated use; the peak shown may still rise.`);
+  if (resp.mixed) warn.push('Heat sources with different profiles: the peak is the highest in the last window of the longest period (the worst overlap may not be in it).');
+  return { rows: [...out, ...extra], info, factors: { peak: { hot: f.peak[0], mid: f.peak[iMid], shell: f.peak[iShell] }, shell: f.peak[iShell], air: f.peak[iMid] }, warnings: warn, resp };
+}
+
 const safe = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 40);
 const ASSUMPTIONS = [
   'Steady state; one enclosure treated as a hollow box, wall thickness from its volume and surface.',
@@ -394,7 +452,8 @@ if (typeof forge !== 'undefined') {
       if (ctx.signal.aborted) throw new Error('cancelled');
       ctx.progress(0.5);
       const warnings = [...input.setup.warnings, ...r.warnings];
-      const rows = r.summary.slice();
+      let rows = r.summary.slice();
+      const useRes = applyUse(r, rows, input.setup.conditions);
       let need = null;
       if (r.Qtotal > 0) {
         need = ventAreaFor(input, tC);
@@ -407,13 +466,20 @@ if (typeof forge !== 'undefined') {
       rows.push({ metric: 'vent_area_installed', value: va.designed_mm2, unit: 'mm²' });
       if (r.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-      const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, r) }));
+      let rField = r, fieldNote;
+      if (useRes) {
+        rows = useRes.rows; warnings.push(...useRes.warnings);
+        const Tk = r.Tamb, sc = (v, k) => Tk + k * (v - Tk), kp = useRes.factors.air, ks = useRes.factors.shell; // the field is the peak during use: the air with the board node, the walls with the shell node
+        rField = { ...r, air: sc(r.air, kp), wallOuter: r.wallOuter.map((v) => sc(v, ks)), wallInner: r.wallInner.map((v) => sc(v, ks)) };
+        fieldNote = `Peak during use (${useRes.info.text}), estimated. Left running it would reach ${(Math.max(...r.wallOuter) - KEL).toFixed(0)} °C outside.`;
+      }
+      const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, rField), ...(fieldNote ? { note: fieldNote } : {}) }));
       // no heat at all: every temperature is the ambient, and a green "within the limit" would say nothing. Say so first, mark the result invalid.
       let invalid;
       if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless. Set the board power under Conditions.'; warnings.unshift(invalid); }
-      else if ((input.setup.conditions.heat || []).some((h) => h.assumed)) warnings.unshift('The board power is ASSUMED, not known (the imported file has no power information): the temperatures scale with it. Set the real watts under Analyze > Conditions > Heat sources.');
+      else { const ah = (input.setup.conditions.heat || []).find((h) => h.assumed); if (ah) warnings.unshift(`The board power is ASSUMED, not known (${ah.basis === 'file' ? 'the imported file has no power information' : ah.basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power'}): the temperatures scale with it. Set the real watts under Analyze > Conditions > Heat sources.`); }
       ctx.progress(1);
-      return { summary: rows, fields, warnings, validity: 'estimate', ...(invalid ? { invalid } : {}) };
+      return { summary: rows, fields, warnings, validity: 'estimate', ...(useRes ? { use: useRes.info } : {}), ...(invalid ? { invalid } : {}) };
     },
   });
 
@@ -434,4 +500,4 @@ if (typeof forge !== 'undefined') {
     return { vents: clean.length, total_area_mm2: clean.reduce((a, x) => a + x.area_mm2, 0) };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { ventAccount, airProps, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, hRadiation, stackFlow, hFace, outerRejection, solveLinear, solveNetwork, thermalModel, ventAreaFor, orientOf });
+if (typeof __core !== 'undefined') Object.assign(__core, { applyUse, ventAccount, airProps, rayleigh, nuVertical, nuHorizontalEnhanced, nuHorizontalRestricted, nuForcedPlate, hRadiation, stackFlow, hFace, outerRejection, solveLinear, solveNetwork, thermalModel, ventAreaFor, orientOf });
