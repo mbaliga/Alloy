@@ -26,6 +26,12 @@ test('railings: along a line, and round the opening of a stair on the side that 
   let d = build(box(), { op: 'copy_level', from: 'L0' }, { op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'stair', level: 'L0', at: [2000, 3000], rail: 'both' }, { op: 'add', type: 'railing', around: 't1' }, { op: 'add', type: 'railing', pts: [[0, -2000], [3000, -2000]], kind: 'glass' }); let m = make(d); assert.deepEqual(m.errors, []); const g = m.model.byId.get('g1'); assert.equal(g.level, 'L1'); assert.equal(g.lines[0].length, 4, 'three sides, open at the top of the stair');
   d = add(d, { op: 'remove', id: 't1' }); assert.deepEqual(d.elements.filter((e) => e.type === 'railing').map((e) => e.id), ['g2'], 'its railing goes with the stair');
 });
+test('stairs turn left and right: one body, the right risers, landing at the next floor, a railing with one gap', () => {
+  for (const kind of ['straight', 'corner', 'dogleg', 'well']) for (const turn of ['left', 'right']) {
+    const d = build({ ...box(), pts: [[0, 0], [12000, 0], [12000, 9000], [0, 9000]] }, { op: 'copy_level', from: 'L0' }, { op: 'add', type: 'slab', level: 'L1' }, { op: 'add', type: 'stair', level: 'L0', at: [5000, 4500], kind, turn, rail: 'both', dir: 30 }, { op: 'add', type: 'railing', around: 't1' }), m = make(d), t = m.model.byId.get('t1'), b = m.body('t1'); assert.deepEqual(m.errors, []); assert.equal(t.runs.reduce((s, r) => s + r.n, 0), t.n); assert.ok(near(b.bbox.max[2], 3000)); assert.equal(b.manifold.decompose().length, 1, kind + ' ' + turn); assert.equal(m.model.byId.get('g1').lines.length, 1);
+  }
+  const t = make(build(box(), { op: 'copy_level', from: 'L0' }, { op: 'add', type: 'stair', at: [3000, 1500], kind: 'well', first: 6, middle: 4 })).model.byId.get('t1'); assert.deepEqual(t.runs.map((r) => r.n), [6, 4, 8]);
+});
 test('a dormer opens the roof, and says why when it does not fit', () => {
   const d = build(box(), { op: 'add', type: 'roof', kind: 'gable', pitch: 40 }), plain = make(d), o = { op: 'add', type: 'dormer', roof: 'r1', at: [4000, 500], h: 1200 }, m = make(add(d, o)); assert.deepEqual(m.errors, []); assert.ok(vol(m, (b) => b.role === 'roof') < vol(plain, (b) => b.role === 'roof') - 0.1); assert.ok(m.bodies.some((b) => b.id === 'y1' && b.role === 'glass'));
   assert.match(make(add(d, { ...o, at: [4000, 2600] })).errors[0].message, /past the ridge/); refuse(() => add(d, { ...o, roof: 'w1' }), /needs a roof/);

@@ -16,7 +16,7 @@ export const TOOLS = [
  * app: { view, model(), level() (resolved), commit(ops, more) -> ids | null, preview(ops | null), say(msg, bad), select(ids), selection(), hud(state | null), units(), blip(), locked state }
  */
 export function createTools(app) {
-  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', stair: 'straight', rail: 'bars', dormer: 'gable', n: 3, multi: false }; // choices that stay with a tool
+  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', stair: 'straight', hand: 'left', t: 0, rail: 'bars', dormer: 'gable', n: 3, multi: false }; // choices that stay with a tool
   const z = () => app.level().elev, L = (mm) => fmtLen(mm, app.units()), at3 = (p, h = z()) => [p[0], p[1], h + 5];
   const kept = () => app.kept().level(app.level().id) || app.level(), begun = () => [st.first, ...(st.pts || []).slice(0, -1)].filter(Boolean); // snapping looks at the building as it is kept, not at the preview under the pointer
   const ctx = (p, more = {}) => ({ walls: kept().walls, points: [...begun(), ...belowEnds()], trace: app.trace(), tol: Math.min(400, 11 * V.mmPerPx([...p, z()])), ...more });
@@ -34,7 +34,7 @@ export function createTools(app) {
     if (t === 'slab' || t === 'roof') { reset(); tool = 'select'; V.nav(false); const l = app.level(), have = app.model().items.find((o) => o.type === t && o.level === l.id); if (have) { app.select([have.id]); app.say(`This level has a ${t === 'slab' ? 'floor' : 'roof'} already. It is selected`); } else { const ids = app.commit([{ op: 'add', type: t, level: l.id }]); if (ids) app.select(ids); } return app.toolChanged(tool); }
     reset(); tool = t; lastPush = null; if (t !== 'select' && t !== 'push') app.select([]); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
   }
-  const wallLook = () => ({ t: st.t ?? wallT(), ...(M.build === 'curtain' ? { kind: 'curtain', t: 100 } : M.build ? { build: M.build, t: undefined } : {}) }), thick = () => { const b = M.build && app.model().doc.builds.find((x) => x.id === M.build); return M.build === 'curtain' ? 100 : M.build ? (b ? b.layers : app.builds[M.build].layers.map(([mat, t]) => ({ t }))).reduce((s, l) => s + l.t, 0) : st.t ?? wallT(); };
+  const wallLook = () => ({ t: M.t || (st.t ?? wallT()), ...(M.build === 'curtain' ? { kind: 'curtain', t: 100 } : M.build ? { build: M.build, t: undefined } : {}) }), thick = () => { const b = M.build && app.model().doc.builds.find((x) => x.id === M.build); return M.build === 'curtain' ? 100 : M.build ? (b ? b.layers : app.builds[M.build].layers.map(([mat, t]) => ({ t }))).reduce((s, l) => s + l.t, 0) : M.t || (st.t ?? wallT()); };
 
   // ── openings slide along the wall under the pointer
   function onWall(e) {
@@ -93,12 +93,12 @@ export function createTools(app) {
         const r = rect(st.a, s.p); V.overlay([...marks(s), { k: 'line', pts: r.map((p) => at3(p, st.z ?? z())), closed: true }, { k: 'area', pts: r.map((p) => at3(p, st.z ?? z())) }]); const w = Math.abs(s.p[0] - st.a[0]), h = Math.abs(s.p[1] - st.a[1]); hud('Size', `${L(w)} × ${L(h)}`, s); break; }
       case 'door': case 'window': { const o = openingOp(e, tool); if (!o) { app.preview(null); app.hud({ label: TYPES[tool].label, text: 'Point at a wall', kind: '', typed }); st.op = null; return; } const k = o.w.id + o.at; if (st.k !== k) { st.k = k; st.op = app.preview([o.op]) ? o.op : null; } hud('From the corner', `${L(o.at - o.W / 2)}  /  ${L(o.w.len - o.at - o.W / 2)}`); break; }
       case 'column': { const s = pt(e); if (!s) return; st.op = { op: 'add', type: 'column', level: app.level().id, at: s.p }; V.overlay(marks(s)); app.preview([st.op]); hud('Column', KIND[s.kind], null); break; }
-      case 'stair': { const s = pt(e); if (!s) return; st.op = { op: 'add', type: 'stair', level: app.level().id, at: s.p, dir: st.dir || 0, kind: M.stair }; V.overlay(marks(s)); app.preview([st.op]); hud('Stair', 'Space turns it', s); break; }
+      case 'stair': { const s = pt(e); if (!s) return; st.op = { op: 'add', type: 'stair', level: app.level().id, at: s.p, dir: st.dir || 0, kind: M.stair, turn: M.hand }; V.overlay(marks(s)); app.preview([st.op]); hud('Stair', 'Space turns it', s); break; }
       case 'tape': { const s = pt(e); if (!s) return; st.s = s; V.overlay([...marks(s), ...(st.a ? [{ k: 'line', pts: [at3(st.a), at3(s.p)] }] : [])]); hud('Distance', st.a ? `${L(dist(st.a, s.p))}   ${L(Math.abs(s.p[0] - st.a[0]))} × ${L(Math.abs(s.p[1] - st.a[1]))}` : KIND[s.kind], null); break; }
     }
   }
   const faceWord = (f) => ({ left: 'side: moves the wall', right: 'side: moves the wall', top: 'top', bottom: 'bottom', start: 'end', end: 'end', eave: 'overhang', x: 'side', y: 'side' }[f] || 'edge');
-  const wallT = () => (app.level().outline ? 115 : 230), rect = (a, b) => [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
+  const wallT = () => M.t || (app.level().outline ? 115 : 230), rect = (a, b) => [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
   /** The centre line of a wall drawn along a-b, when the drawn line is one of its faces. */
   const centre = (a, b) => { if (M.face === 'centre') return [a, b]; const n = left(unit(sub(b, a))), k = (M.face === 'left' ? -1 : 1) * thick() / 2; return [along(a, n, k), along(b, n, k)]; };
   function wallOps(p) { // one more stretch: when a face is drawn, the corner before it moves to where the centre lines meet
@@ -211,5 +211,5 @@ export function createTools(app) {
   const el = V.el; el.addEventListener('pointerdown', press); el.addEventListener('pointermove', (e) => { if (fingers.size > 1 || (e.pointerType === 'touch' && !down)) return; move(e); }); el.addEventListener('contextmenu', (e) => e.preventDefault()); el.addEventListener('pointerup', release); el.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); down = null; V.controls.enabled = true; reset(); }); el.addEventListener('pointerleave', () => { if (!down && !st.from && !st.a && !st.pts && !st.pushing) { V.showFace(null); app.preview(null); } });
   el.addEventListener('dblclick', () => { if (tool === 'wall') reset(); else if (tool === 'railing' && st.pts?.length > 1) finish(); });
   const again = () => { if (st.last && M.shape === 'curved') { delete st.last; delete st.firstC; } st.k = null; if (hover && tool !== 'select') move(hover); };
-  return { set, begin, finish, again, key, type, enter, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
+  return { set, begin, finish, again, thick, key, type, enter, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
 }

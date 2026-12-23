@@ -1,6 +1,6 @@
 // Each element as Alloy modelling steps (the feature types of packages/core), so the shared kernel builds it, today with Manifold and
 // later with the exact B-rep kernel. A part is { key, id, el, mat, role, features }: one body, rebuilt only when its features change.
-import { bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside } from './geom.js';
+import { meet, bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside } from './geom.js';
 import { ringOf } from './resolve.js';
 import { bytesToB64 } from '../../packages/core/src/b64.js';
 
@@ -191,26 +191,24 @@ export function partsOf(model, o) {
       return [P('roof', [...underRoof(r, 'R', t, zb, 0, 'R'), ...underRoof(r, 'V', 0, zb - 500, 20, 'V'), join('R', 'V', 'subtract'), ...holes, ...carve(model, 'R', box3(offset(o.pts, o.overhang), zb, zb + 2e4), o.id)])];
     }
     case 'stair': {
-      const T = o.tread, r = o.r, wv = 150 / Math.cos(Math.atan2(r, T)), a = o.dir;
-      const flight = (body, cnt, rise0, x0, dirSign, y, last) => { // saw-tooth profile on the XZ plane, pushed across the width, then turned into place
-        const p = [[0, 0]]; for (let i = 0; i < cnt; i++) { p.push([i * T, (i + 1) * r]); if (i < cnt - 1) p.push([(i + 1) * T, (i + 1) * r]); }
-        const xe = (cnt - 1) * T, foot = rise0 > 0 ? -wv : 0; p.push([xe + 0.01, cnt * r], [xe + 0.01, Math.max(xe * r / T - wv, foot)]);
-        if (rise0 > 0) p.push([0, -wv]); else p.push([Math.min(wv * T / r, xe), 0]);
+      const T = o.tread, r = o.r, wv = 150 / Math.cos(Math.atan2(r, T)), W = o.w / 2 - 30, f = [], rails = [];
+      const flight = (body, k, more) => { // saw-tooth profile on the XZ plane, pushed across the width, then turned into place
+        const cnt = k.n, lap = k.from ? -1 : 0, p = [[lap, 0]]; /* laps the landings by 1 mm */ for (let i = 0; i < cnt; i++) { p.push([i * T, (i + 1) * r]); if (i < cnt - 1) p.push([(i + 1) * T, (i + 1) * r]); }
+        const xe = (cnt - 1) * T, foot = k.from > 0 ? -wv : 0; const e1 = xe + (more ? 1 : 0.01); p.push([e1, cnt * r], [e1, Math.max(xe * r / T - wv, foot)]);
+        if (k.from > 0) p.push([lap, -wv]); else p.push([Math.min(wv * T / r, xe), 0]);
         const id = fid(), q = p.filter((v, i) => !i || dist(v, p[i - 1]) > 0.5);
         return [{ id, type: 'sketch', name: id, body: 'Sketches', plane: 'xz', offset: '0', shape: 'points', pts: q.map((v) => V(v)), closed: 'closed', show: 'off' },
           { id: fid(), type: 'extrude', name: id, profile: id, body, op: 'add', mode: 'symmetric', dist: S(o.w), taper: '0' },
-          { id: fid(), type: 'transform', name: 'r', body, mode: 'rotate', angles: V([0, 0, dirSign > 0 ? a : a + 180]), center: ['0', '0', '0'] },
-          { id: fid(), type: 'transform', name: 'm', body, mode: 'move', offset: V([...add(o.at, add(mul(o.u, x0), mul(o.v, y))), o.z0 + rise0]) }];
+          { id: fid(), type: 'transform', name: 'r', body, mode: 'rotate', angles: V([0, 0, k.deg]), center: ['0', '0', '0'] },
+          { id: fid(), type: 'transform', name: 'm', body, mode: 'move', offset: V([...k.p, o.z0 + k.from * r]) }];
       };
-      const f = flight('T', o.n1, 0, 0, 1, 0);
-      if (o.kind === 'dogleg') {
-        const W = o.w, z = o.n1 * r, c = add(o.at, add(mul(o.u, o.run + W / 2), mul(o.v, (W + o.gap) / 2)));
-        f.push(block('T', [W, 2 * W + o.gap, 150], [...c, o.z0 + z - 150], a)); const cnt = o.n - o.n1; if (cnt > 1) f.push(...flight('T2', cnt, z, o.run, -1, W + o.gap), join('T', 'T2'));
-      }
-      const rails = [], W = o.w / 2 - 30, side = o.rail === 'both' ? ['left', 'right'] : o.rail === 'none' ? [] : [o.rail], pt = (x, y, z) => [...add(o.at, add(mul(o.u, x), mul(o.v, y))), o.z0 + z];
-      for (const s of side) { // up the nosings, round the landing on the outer side
-        if (o.kind !== 'dogleg') { const y = s === (dot(o.v, left(o.u)) > 0 ? 'left' : 'right') ? W : -W; rails.push([pt(0, y, r), pt((o.n - 1) * T, y, o.n * r)]); continue; }
-        const inner = s === o.turn, y = inner ? W : -W, y2 = o.w + o.gap - y, zl = o.n1 * r, x1 = o.run, cnt = o.n - o.n1, up2 = [pt(x1, y2, zl + r), pt(x1 - (cnt - 1) * T, y2, o.H)]; rails.push([pt(0, y, r), pt(x1, y, zl)]); if (inner) rails.push([pt(x1 + 30, y, zl), pt(x1 + 30, y2, zl)]); else rails.push([pt(x1, y, zl), pt(x1 + o.w - 30, y, zl), pt(x1 + o.w - 30, y2, zl), pt(x1, y2, zl)]); if (cnt > 1) rails.push(up2);
+      o.runs.forEach((k, i) => { if (!i) f.push(...flight('T', k, o.runs.length > 1)); else if (k.n > 1) f.push(...flight('T' + i, k, i < o.runs.length - 1), join('T', 'T' + i)); }); for (const l of o.lands) f.push(...prism('T', l.pts, o.z0 + l.z * r - 150, o.z0 + l.z * r));
+      for (const s of o.rail === 'both' ? ['left', 'right'] : o.rail === 'none' ? [] : [o.rail]) { // up the nosings, and round the landings from one flight to the next
+        const off = (p, u) => along(p, left(u), s === 'left' ? W : -W), at = (p, z) => [...p, o.z0 + z * r];
+        o.runs.forEach((k, i) => {
+          if (k.n > 1) rails.push([at(off(k.p, k.u), k.from + 1), at(off(k.end, k.u), k.from + k.n)]); const x = o.runs[i + 1]; if (!x) return; const a = off(k.end, k.u), b = off(x.p, x.u), z = x.from, c = meet(a, k.u, b, x.u), out = o.kind === 'dogleg' && s !== o.turn ? o.w - 30 : 30;
+          rails.push((c ? [a, c, b] : [a, along(a, k.u, out), along(b, k.u, out), b]).filter((p, j, l) => !j || dist(p, l[j - 1]) > 1).map((p) => at(p, z)));
+        });
       }
       return [P('stair', f), ...(rails.length ? [P('railing', railing(rails, 900, 'bars').f, 'metal', o.id + '/rail')] : [])];
     }

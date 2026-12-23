@@ -40,7 +40,7 @@ OPERATIONS
 {"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0}  {"op":"set_project","name":"House"}
 
 Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the lowest free number at that moment (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v, railings g, dormers y, repeats x; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
-A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
+A "corner" stair turns 90° at a quarter landing as deep as a flight is wide; a "well" stair does so twice, round an open well as long as its middle flight. A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
 A size the user gives for a room is the clear size inside the walls, unless they say otherwise. Do not build against a window without moving it or saying so.
 
 BEFORE YOU ANSWER, CHECK: every opening fits: at - w/2 >= 0 and at + w/2 <= the wall's length, and openings in one wall do not overlap. Every room has a door. Living rooms, bedrooms and kitchens have a window in an outside wall. New outer walls are closed. Coordinates are in mm, so a 4 m room is 4000.

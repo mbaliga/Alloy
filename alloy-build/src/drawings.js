@@ -59,20 +59,25 @@ export function symbols(l, z) {
   }
   return items;
 }
+/** Stairs on a plan: the part above the cut dashed, and the arrow that climbs. */
+export function stairMarks(model, l, cut = 1200, scale = 100) {
+  const items = [], S = (pts, w = PEN.sym, layer = 'STAIR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
+  for (const s of model.items.filter((x) => x.type === 'stair' && x.level === l.id)) { // the part above the cut is dashed; the arrow climbs
+    const W = s.w / 2, D = { dash: [2, 1.5] }, cutN = Math.floor(cut / s.r);
+    for (const k of s.runs) for (let i = Math.max(0, cutN - k.from); i < k.n; i++) { const c = along(k.p, k.u, i * s.tread), n = left(k.u); S([along(c, n, -W), along(c, n, W)], PEN.fine, 'STAIR', D); }
+    S(s.foot, PEN.fine, 'STAIR', { closed: true, ...D });
+    const e = s.way, tip = e.at(-1), b = unit(sub(e.at(-2), tip));
+    S(e, PEN.sym, 'STAIR'); S([along(along(tip, b, 180), left(b), 70), tip, along(along(tip, b, 180), left(b), -70)], PEN.sym, 'STAIR'); items.push({ k: 'text', at: along(s.at, s.u, -2.2 * scale), s: 'UP', size: 1.8, align: 'middle', rot: 0, layer: 'TEXT' });
+  }
+  return items;
+}
 export function plan(model, bodies, wasm, levelId, { scale = 100, cut = 1200, notes = true } = {}) {
   const l = model.level(levelId), z = l.elev + cut, units = model.doc.units, items = [], f = frameOf([0, 0, 1], [0, 1, 0]);
   const vis = bodies.filter((b) => !['window', 'glass', 'door', 'leaf'].includes(b.role) && !(b.role === 'roof' && b.bbox.min[2] > z) && b.bbox.min[2] < z);
   const r = project(byMat(vis), f, wasm, { at: z, far: l.elev - 400 }); items.push(...seen(r.lines), ...cutItems(r.cuts, scale, wasm));
   const S = (pts, w = PEN.sym, layer = 'DOOR', more = {}) => items.push({ k: 'line', pts, w, layer, ...more });
   items.push(...symbols(l, z));
-  for (const s of model.items.filter((x) => x.type === 'stair' && x.level === l.id)) { // the part above the cut is dashed; the arrow climbs
-    const q = (x, y) => add(s.at, add(mul(s.u, x), mul(s.v, y))), W = s.w / 2, D = { dash: [2, 1.5] }, cutN = Math.floor(cut / s.r);
-    for (let i = Math.max(0, cutN); i < s.n1; i++) S([q(i * s.tread, -W), q(i * s.tread, W)], PEN.fine, 'STAIR', D);
-    if (s.kind === 'dogleg') for (let i = 0; i < s.n - s.n1; i++) S([q(s.run - i * s.tread, W + s.gap), q(s.run - i * s.tread, 3 * W + s.gap)], PEN.fine, 'STAIR', D);
-    S(s.foot, PEN.fine, 'STAIR', { closed: true, ...D });
-    const e = s.kind === 'dogleg' ? [q(0, 0), q(s.run + W, 0), q(s.run + W, 2 * W + s.gap), q(s.run - (s.n - s.n1 - 1) * s.tread, 2 * W + s.gap)] : [q(0, 0), q(s.run, 0)], tip = e.at(-1), b = unit(sub(e.at(-2), tip));
-    S(e, PEN.sym, 'STAIR'); S([along(along(tip, b, 180), left(b), 70), tip, along(along(tip, b, 180), left(b), -70)], PEN.sym, 'STAIR'); items.push({ k: 'text', at: along(q(0, 0), s.u, -2.2 * scale), s: 'UP', size: 1.8, align: 'middle', rot: 0, layer: 'TEXT' });
-  }
+  items.push(...stairMarks(model, l, cut, scale));
   for (const s of model.items.filter((x) => x.type === 'stair' && x.to === l.id)) { const c = bounds(s.foot); items.push({ k: 'text', at: [(c.min[0] + c.max[0]) / 2, c.max[1] - 3 * scale], s: 'DN', size: 1.8, align: 'middle', rot: 0, layer: 'TEXT' }); }
   if (l.roof && !l.roof.empty && l.roof.overhang) { const b = bodies.find((x) => x.id === l.roof.id && x.role === 'roof'); if (b) { const p = b.manifold.project(), loops = p.toPolygons(); p.delete(); for (const q of loops) S(q.map((v) => [v[0], v[1]]), PEN.fine, 'ROOF', { closed: true, dash: [4, 2] }); } }
   if (notes) for (const o of l.rooms) {

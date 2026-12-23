@@ -108,10 +108,7 @@ export function resolve(doc, wasm) {
     if (e.type === 'volume') { o.z0 = l.elev + o.z; o.z1 = o.z0 + o.h; }
     if (e.type === 'stair') {
       const up = nextLevel(doc, l.id), H = up ? up.elev - l.elev : l.height, n = Math.max(2, Math.ceil(H / o.riser - 1e-9)); Object.assign(o, { H, n, r: H / n, z0: l.elev, z1: l.elev + H, to: up?.id || null });
-      const u = [Math.cos(o.dir * Math.PI / 180), Math.sin(o.dir * Math.PI / 180)], v = mul(left(u), o.turn === 'left' ? 1 : -1); o.u = u; o.v = v;
-      o.n1 = o.kind === 'dogleg' ? Math.ceil(n / 2) : n; o.run = (o.n1 - 1) * o.tread; // the flight's length on plan
-      const q = (x, y) => add(o.at, add(mul(u, x), mul(v, y))), W = o.w, gap = 100;
-      o.gap = gap; o.foot = ccw(o.kind === 'dogleg' ? [q(0, -W / 2), q(o.run + W, -W / 2), q(o.run + W, W * 1.5 + gap), q(0, W * 1.5 + gap)] : [q(0, -W / 2), q(o.run, -W / 2), q(o.run, W / 2), q(0, W / 2)]);
+      Object.assign(o, stairWay(o, n));
       if (!up) notes.push(`${o.id} has no level above to climb to`);
       if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 to 700`);
     }
@@ -119,7 +116,7 @@ export function resolve(doc, wasm) {
   for (const e of all) if (e.type === 'dormer') { const o = base(e); o.of = e.of; o.host = null; o.onRoof = byId.get(e.roof); o.lv = o.onRoof.lv; o.level = o.lv.id; (o.onRoof.dormers = o.onRoof.dormers || []).push(o); }
   for (const o of items) if (o.type === 'railing') {
     const l = L.get(o.level), t = o.around && byId.get(o.around); o.z0 = l.elev + (o.base || 0); if (!t) { o.lines = [o.pts]; continue; }
-    const p = offset(t.foot, 45), q = (x, y) => add(t.at, add(mul(t.u, x), mul(t.v, y))), W = t.w / 2 + 45, end = t.kind === 'dogleg' ? t.run + t.w + 45 : t.run, Y = t.kind === 'dogleg' ? 3 * W - 90 + t.gap : W, path = t.kind === 'dogleg' ? [q(-45, W - 90 + t.gap), q(-45, -W), q(end, -W), q(end, Y), q(-45, Y)] : [q(end, -W), q(-45, -W), q(-45, W), q(end, W)];
+    const path = beside(t.rim, 45);
     o.lines = []; let run = null; for (let i = 0; i + 1 < path.length; i++) { const near = [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => { const c = add(mul(path[i], 1 - k), mul(path[i + 1], k)); return l.walls.some((w) => { const s = w.path.near(c); return s.d < w.t / 2 + 200; }); }).length; if (near >= 4) { run = null; continue; } if (run) run.push(path[i + 1]); else o.lines.push(run = [path[i], path[i + 1]]); } // no railing where a wall closes the side
     if (!t.to) { o.empty = true; notes.push(`${o.id}: its stair has no level above`); }
   }
@@ -127,6 +124,26 @@ export function resolve(doc, wasm) {
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
   for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(q.p, q.n, s * (w.t / 2 + 30)), w.lv.outline)) : []; }
   return { doc, levels, items, byId, notes, level: (id) => L.get(id) };
+}
+/**
+ * How a stair with n risers lies on plan: `runs` (each { p: middle of its first riser, u, deg, n: risers, from: risers below it, end }), `lands`
+ * (landings: { pts, z in risers }), `foot` (what it covers, also the opening it cuts), `rim` (the foot's edge without the side one steps off) and `way`, the line one walks.
+ */
+export function stairWay(o, n) {
+  const u = [Math.cos(o.dir * Math.PI / 180), Math.sin(o.dir * Math.PI / 180)], v = mul(left(u), o.turn === 'left' ? 1 : -1), W = o.w, T = o.tread, h = W / 2, gap = o.kind === 'dogleg' ? 100 : 0, q = (x, y) => add(o.at, add(mul(u, x), mul(v, y))), whole = (x, lo, hi) => Math.max(lo, Math.min(hi, Math.round(x)));
+  const m = o.kind === 'well' ? whole(o.middle ?? n * 0.2, 2, Math.max(2, n - 4)) : 0, a = o.kind === 'straight' ? n : whole(o.first ?? Math.ceil((n - m) / 2), 1, n - m - 1), c = n - a - m, R1 = (a - 1) * T, runs = [], lands = [], ang = (d) => Math.atan2(d[1], d[0]) * 180 / Math.PI;
+  const run = (x, y, d, k, from) => { const p = q(x, y), end = along(p, d, (k - 1) * T); runs.push({ p, u: d, deg: ang(d), n: k, from, end }); }, land = (x0, x1, y0, y1, z) => lands.push({ pts: ccw([q(x0, y0), q(x1, y0), q(x1, y1), q(x0, y1)]), z }), back = mul(u, -1); let rim, way;
+  run(0, 0, u, a, 0);
+  if (o.kind === 'straight') { rim = [q(R1, h), q(0, h), q(0, -h), q(R1, -h)]; way = [q(0, 0), q(R1, 0)]; }
+  if (o.kind === 'dogleg') { const Y = W + gap, R2 = (c - 1) * T; land(R1, R1 + W, -h, Y + h, a); run(R1, Y, back, c, a); rim = [q(0, Y - h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y + h), q(0, Y + h)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y), q(R1 - R2, Y)]; }
+  if (o.kind === 'corner') { const R2 = (c - 1) * T, Y = h + R2; land(R1, R1 + W, -h, h, a); run(R1 + h, h, v, c, a); rim = [q(R1, Y), q(R1, h), q(0, h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y)]; }
+  if (o.kind === 'well') { const R2 = (m - 1) * T, R3 = (c - 1) * T, Y = R2 + W, X = R1 - R3; land(R1, R1 + W, -h, h, a); run(R1 + h, h, v, m, a); land(R1, R1 + W, Y - h, Y + h, a + m); run(R1, Y, back, c, a + m); rim = [q(X, Y - h), q(0, Y - h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y + h), q(X, Y + h)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y), q(X, Y)]; }
+  return { u, v, gap, runs, lands, way, rim: rim.filter((p, i) => !i || dist(p, rim[i - 1]) > 1), foot: tidy(ccw(rim.filter((p, i) => !i || dist(p, rim[i - 1]) > 1))) };
+}
+/** An open line moved d outwards from the shape it goes round. */
+function beside(path, d) {
+  const s = path.reduce((t, p, i) => t + cross(p, path[(i + 1) % path.length]), 0) > 0 ? -d : d, line = path.slice(1).map((q, i) => { const u = unit(sub(q, path[i])), n = left(u); return { p: along(path[i], n, s), q: along(q, n, s), u }; });
+  return [line[0].p, ...line.slice(1).map((l, i) => meet(line[i].p, line[i].u, l.p, l.u) || l.p), line.at(-1).q];
 }
 /** Compass name of a direction on plan, with the site's north turned `north` degrees clockwise from +Y. */
 export function compass(v, north = 0) {

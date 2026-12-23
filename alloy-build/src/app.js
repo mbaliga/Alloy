@@ -8,7 +8,7 @@ import { createSolids } from './solids.js';
 import { createView } from './view.js';
 import { createTools, TOOLS } from './tools.js';
 import { SAMPLES, sample } from './samples.js';
-import { draw, drawingList, symbols, fmtLen, fmtArea, SCALES } from './drawings.js';
+import { draw, drawingList, symbols, stairMarks, fmtLen, fmtArea, SCALES } from './drawings.js';
 import { drawingPage, pageSvg, sheets, pdf, dxf, SIZES } from './paper.js';
 import { rooms as roomRows, openings, materials, totals, csv } from './schedule.js';
 import { sunAt, sunVector, daylight, sunHours } from './sun.js';
@@ -64,7 +64,7 @@ function cutPlan() {
   if (!S.plan) return view.setPlan(false); const l = level(), z = l.elev + 1200, caps = [];
   for (const b of S.bodies) if (['wall', 'column', 'volume', 'stair'].includes(b.role) && b.bbox.min[2] < z && b.bbox.max[2] > z) { const c = b.manifold.slice(z - 0.05); caps.push(c); }
   const one = caps.length ? wasm.CrossSection.union(caps) : null, loops = one ? one.toPolygons().map((q) => q.map((p) => [p[0], p[1]])) : []; caps.forEach((c) => c.delete()); one?.delete();
-  view.setPlan(true, l.elev, z, loops.length ? [{ loops, color: cfg.theme === 'dark' ? '#8296a1' : '#5b666d' }] : [], symbols(l, z));
+  view.setPlan(true, l.elev, z, loops.length ? [{ loops, color: cfg.theme === 'dark' ? '#8296a1' : '#5b666d' }] : [], [...symbols(l, z), ...stairMarks(S.model, l).filter((x) => x.k === 'line')]);
 }
 function labels() { const box = $('#labs'); if (!S.plan || S.page !== 'model') { box.replaceChildren(); return; } box.replaceChildren(...level().rooms.map((r) => { const e = h('div', { className: 'lab' }, h('b', { text: r.name }), h('span', { text: fmtArea(r.area, S.doc.units) })); e._p = [...r.at, level().elev]; return e; })); placeLabels(); }
 function placeLabels() { for (const e of $('#labs').children) { const p = view.toScreen(e._p); e.style.left = p[0] + 'px'; e.style.top = p[1] + 'px'; } }
@@ -96,15 +96,15 @@ function sizeInput(v, set, { placeholder = '', unit } = {}) {
 }
 const opts = (list, v, set, name = (x) => x) => h('select', { on: { change: (e) => { set(e.target.value); } } }, ...list.map((o) => h('option', { value: o, selected: o === v, text: name(o) })));
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const LABEL = { t: 'Thickness', h: 'Height', base: 'Raised by', mat: 'Material', w: 'Width', kind: 'Kind', hinge: 'Hinge near', side: 'Opens to the', sill: 'Sill', drop: 'Lowered by', pitch: 'Pitch', overhang: 'Overhang', parapet: 'Parapet', dir: 'Direction', turn: 'Turns', tread: 'Going', riser: 'Riser, at most', d: 'Depth', shape: 'Shape', z: 'Bottom', mode: 'Acts as', at: 'Centre at', build: 'Type', h2: 'Height at the end', bow: 'Bows out', lean: 'Leans', bay: 'Frame every', row: 'Cross bars every', flip: 'Turned round', rail: 'Railing', win: 'Window', n: 'How many', dx: 'Step right', dy: 'Step up', n2: 'Rows', dx2: 'Row step right', dy2: 'Row step up', 'repeat.turn': 'Each turned by' };
+const LABEL = { t: 'Thickness', h: 'Height', base: 'Raised by', mat: 'Material', w: 'Width', kind: 'Kind', hinge: 'Hinge near', side: 'Opens to the', sill: 'Sill', drop: 'Lowered by', pitch: 'Pitch', overhang: 'Overhang', parapet: 'Parapet', dir: 'Direction', turn: 'Turns', tread: 'Going', riser: 'Riser, at most', d: 'Depth', shape: 'Shape', z: 'Bottom', mode: 'Acts as', at: 'Centre at', build: 'Type', h2: 'Height at the end', bow: 'Bows out', lean: 'Leans', bay: 'Frame every', row: 'Cross bars every', flip: 'Turned round', rail: 'Railing', win: 'Window', first: 'Risers to the landing', middle: 'Risers in the middle', n: 'How many', dx: 'Step right', dy: 'Step up', n2: 'Rows', dx2: 'Row step right', dy2: 'Row step up', 'stair.w': 'Flight width', 'repeat.turn': 'Each turned by' };
 const HIDE = ['level', 'wall', 'pt', 'pts', 'stair', 'roof', 'path', 'ids', 'ptopt'];
-const WORD = { dogleg: 'Dog-leg', rect: 'Rectangular', add: 'Solid', cut: 'Cut-out', start: 'Start', opening: 'Opening only', curtain: 'Glass wall', solid: 'Solid', cable: 'Wires' };
+const WORD = { dogleg: 'Dog-leg', corner: 'L-shaped', well: 'U-shaped', rect: 'Rectangular', add: 'Solid', cut: 'Cut-out', start: 'Start', opening: 'Opening only', curtain: 'Glass wall', solid: 'Solid', cable: 'Wires' };
 function inspector() {
   const p = $('#side'), o = S.model.byId.get(S.sel[0]); if (S.page === 'sun') { sunPanel(p); return; } p.hidden = S.page !== 'model' || !(o || S.room || S.und) || (innerWidth < 900 && (tools.tool !== 'select' || tools.mode.multi)); document.body.classList.toggle('sheet', !p.hidden); if (p.hidden) return;
   if (!o && S.und) { const u = S.doc.underlays.find((x) => x.id === S.und); if (u) return panels.under(p, u, S.assets.get(u.asset), tools, () => select([])); S.und = null; p.hidden = true; return; }
   if (!o) { const r = S.room, row = roomRows(S.model).find((x) => x.id === r.id), name = (n, use) => commit([{ op: 'name_room', level: r.level, at: r.at.map(Math.round), name: n, use, instead: r.tag?.at }]); p.replaceChildren(h('h2', {}, r.name, ib('close', 'Close', () => select([]))), field('Name', h('input', { value: r.name, on: { change: (e) => name(e.target.value) } })), field('Use', opts(USES, r.use, (u) => name(r.name, u), cap), 'Decides which targets apply: habitable and kitchen rooms are checked for area and window size'), h('p', { className: 'dim', text: `${fmtArea(r.area, S.doc.units)}. Windows are ${Math.round(row.glazing * 100)}% of the floor` }), ...row.flags.map((f) => h('p', { className: 'warn', text: f }))); return; }
   const e = o.src, T = TYPES[o.type], many = S.sel.length > 1, list = S.sel.map((id) => S.model.byId.get(id)), same = list.every((x) => x.type === o.type), set = (k) => (v) => commit(S.sel.map((id) => ({ op: 'set', id, set: { [k]: v } })));
-  const hide = (k, f) => HIDE.includes(f.kind) || (f.show && !f.show(e)) || (many && ['at', 'dir', 'bow', 'name'].includes(k)) || (k === 'turn' && o.type === 'stair' && e.kind !== 'dogleg') || (o.type === 'door' && e.kind !== 'swing' && ['hinge', 'side'].includes(k) && !(e.kind === 'double' && k === 'side')) || (o.type === 'wall' && ((k === 'flip' && !e.build) || (k === 'mat' && e.build))) || (o.type === 'repeat' && /2$/.test(k) && k !== 'n2' && !(e.n2 > 1)) || (o.around && k === 'base');
+  const hide = (k, f) => HIDE.includes(f.kind) || (f.show && !f.show(e)) || (many && ['at', 'dir', 'bow', 'name'].includes(k)) || (o.type === 'door' && e.kind !== 'swing' && ['hinge', 'side'].includes(k) && !(e.kind === 'double' && k === 'side')) || (o.type === 'wall' && ((k === 'flip' && !e.build) || (k === 'mat' && e.build))) || (o.type === 'repeat' && /2$/.test(k) && k !== 'n2' && !(e.n2 > 1)) || (o.around && k === 'base');
   const row = ([k, f]) => (f.kind === 'build' ? panels.buildField(e, set(k)) : field(LABEL[o.type + '.' + k] || LABEL[k] || cap(k), f.kind === 'enum' ? opts(f.opts, e[k], set(k), (x) => (f.opts === TYPES.wall.fields.mat.opts ? MATERIALS[x].label : WORD[x] || cap(x))) : sizeInput(e[k], set(k), { placeholder: k === 'h' && o.h ? len(o.h) : f.opt ? 'auto' : '', unit: f.unit }), k === 'mat' || k === 'kind' ? null : f.tip));
   const rows = same && !list.some((x) => x.locked) ? Object.entries(T.fields).filter(([k, f]) => !hide(k, f)).map(row) : [], facts = [], B = (t, f) => h('button', { className: 'btn', text: t, on: { click: f } }), more = [];
   if (!many) {
