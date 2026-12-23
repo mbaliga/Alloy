@@ -25,12 +25,15 @@ npm run validate     # drivers against published figures, about 20 seconds
 | `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
 | `src/network.js` | Lanes, turns, junction paths, signals |
 | `src/sim.js`, `src/demand.js` | The drivers, and who drives where |
+| `src/count.js`, `src/tune.js` | A count made at a junction, and tuning the drivers and trips to it |
+| `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/study.js` | Runs options with the same drivers and says whether the difference is real |
 | `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |
 | `src/ask.js` | The prompt: read by rules, or by a model on the user's own key |
 | `src/output.js` | GeoJSON and CSV |
 | `src/ui/` | Map, 3D view, panels |
 | `validation/` | What the drivers were checked against: [`RESULTS.md`](validation/RESULTS.md) |
+| `docs/counting-sheet.html` | One page to print for counting at a real junction |
 
 ## What leaves the browser
 

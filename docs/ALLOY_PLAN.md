@@ -48,9 +48,10 @@ Details and numbers: [`plan/validation/RESULTS.md`](../plan/validation/RESULTS.m
 
 | Checked | Result |
 | --- | --- |
-| Published engineering figures, 13 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
-| SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 94 to 100 % of links agree. **They part once streets are full** (67 to 83 %) |
-| Busy give-way crossings | Plan is hopeful: 15 to 35 % less delay than SUMO |
+| Published engineering figures, 15 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
+| SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 93 to 100 % of links agree. **They part once streets are full** (62 to 81 %) |
+| Busy give-way crossings | A little hopeful: trips take 4 to 22 % less time than in SUMO |
+| Tuning to a count | Finds a made-up truth again at seven junctions, queues within about 4 m |
 | Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about 30 % too generous |
 | **A real street with real counts** | **Not done** |
 
@@ -79,7 +80,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 
 **Offline.** A plan holds its own copy of the streets, so an opened plan can work without a connection. Picture tiles must not be stored that way.
 
-**India.** Buildings are often missing from OpenStreetMap: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). Stage P1 adds a second source for buildings.
+**India.** Buildings are often missing from OpenStreetMap: one study found [about 9 % of buildings mapped in South Asia](https://pmc.ncbi.nlm.nih.gov/articles/PMC10326063/). So Plan can now add the missing ones from a second source: a [Google Open Buildings](https://sites.research.google/open-buildings/), [Overture](https://docs.overturemaps.org/attribution) or Microsoft file the user opens. All three can be used under ODbL, the same terms as OpenStreetMap, so the mix can be sold as below, with each maker credited. The outlines are traced by software, so Plan drops the unsure ones and never replaces a building already mapped. Fetching them without a file needs our own server, as street data does.
 
 ## How it is built
 
@@ -105,7 +106,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 
 | Stage | What it adds | Done when |
 | --- | --- | --- |
-| P1. Trust it | One real junction with counts, tuning from a user's own counts, a better give-way model, a second source for buildings | Simulated flows are within GEH 5 on 85 % of a counted junction's turns, and the result is published either way |
+| P1. Trust it | One real junction with counts, tuning from a user's own counts, a better give-way model, a second source for buildings | Simulated flows are within GEH 5 on 85 % of a counted junction's turns, and the result is published either way. **Built on 23 Dec 2026 except the junction itself**, which needs a count from the street: [counting sheet](../plan/docs/counting-sheet.html) |
 | P2. Design with it | Kerbs, turning lanes, medians, bus lanes and stops, crossings, people walking, trace over a drawing | A real street redesign can be drawn to concept level |
 | P3. Plan with it | Local rule sets by city, land use across a whole area, phasing, areas and cost tables | A neighbourhood plan can be tested against one city's published rules |
 | P4. Send it | A review link, printed boards, a plot opened in Alloy Build with its limits, DXF and Shapefile | A client can compare two options without an account |
@@ -133,7 +134,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 1. **Name: Plan or Plot.** Recommended: Plan.
 2. **Licence of `plan/`. Decided on 23 Dec 2026:** the [Alloy Paid Commercial Licence](../plan/LICENSE), as for Forge and Draft.
 3. **Street data for the paid version.** Recommended: a small server of our own, city extracts first. The alternative is a paid provider, quicker to start and a running cost.
-4. **A real junction to test against.** One junction in Hyderabad, one peak hour, vehicles counted by turn, and the signal times. This is worth more than any feature on the list.
+4. **A real junction to test against.** One junction in Hyderabad, one peak hour, vehicles counted by turn, and the signal times. The [counting sheet](../plan/docs/counting-sheet.html) fits on one page. This is worth more than any feature on the list.
 5. **Web address.** Recommended: `plan.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.
 
 ## Risks
