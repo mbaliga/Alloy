@@ -45,6 +45,7 @@ export function nearestLink(net, x, y, want = 'canStart', max = 250) {
   return best;
 }
 
+const keyOf = (e) => (e.kind === 'gate' ? e.g.key : `${Math.round(e.x)},${Math.round(e.y)}`);
 /**
  * gen: [{ x, y, out, in, name }] vehicles per hour made and drawn by places inside the area.
  * today: today's network, when net is an option's, so that both get the same traffic.
@@ -68,11 +69,32 @@ export function buildDemand(net, traffic = {}, gen = [], today = null) {
       if (e.kind === 'gate' && f.kind === 'gate' && e.g.road === f.g.road && Math.hypot(e.x - f.x, e.y - f.y) < 120) continue;
       const d = Math.hypot(e.x - f.x, e.y - f.y); let w = f.in;
       if (e.kind === 'gate' && f.kind === 'gate') { w *= Math.min(1, d / 400); if (e.g.cls === f.g.cls) w *= 1.6; if (e.g.name && e.g.name === f.g.name) w *= 2.5; } else w *= Math.exp(-d / 2500) * (e.kind === 'local' && f.kind === 'local' ? 0.5 : 1);
-      if (w > 0) to.push({ link: f.to, s: f.s1, w, gate: f.kind === 'gate' });
+      if (w > 0) to.push({ key: keyOf(f), link: f.to, s: f.s1, w, gate: f.kind === 'gate' });
     }
     if (!to.length) continue;
     const sw = to.reduce((s, t) => s + t.w, 0); total += e.out; if (e.kind === 'gate') through += (e.out * to.filter((t) => t.gate).reduce((s, t) => s + t.w, 0)) / sw;
-    origins.push({ key: e.kind === 'gate' ? e.g.key : `${Math.round(e.x)},${Math.round(e.y)}`, link: e.from, s: e.s0, rate: e.out, name: e.name, to });
+    origins.push({ key: keyOf(e), gate: e.kind === 'gate', counted: !!e.g?.counted, link: e.from, s: e.s0, rate: e.out, name: e.name, to });
   }
+  if (traffic.fit) { const more = fitted(net, traffic.fit, traffic.level ?? 1, origins, gates, today); total += more; through += more; }
   return { origins, total, through, gates };
+}
+
+/**
+ * Tuned to a count (tune.js): the guessed trips through that junction come out and the counted ones go in, each told to pass the two
+ * streets of its turn on its way. Where an option has closed one of them the trip still runs, by the best way that is left.
+ */
+function fitted(net, fit, level, origins, gates, today) {
+  let more = 0; const by = new Map(origins.map((o) => [o.key, o]));
+  for (const o of origins) { const c = fit.cut[o.key]; if (!c) continue; const sw = o.to.reduce((s, t) => s + t.w, 0), was = o.rate; for (const t of o.to) t.w *= c[t.key] ?? 1; o.rate *= o.to.reduce((s, t) => s + t.w, 0) / sw; more -= was - o.rate; }
+  const old = today ? new Map(today.gates.map((j) => [j.key, j])) : null, gate = (key, link) => { const g = gates.find((q) => q.key === key && q[link] >= 0); if (g) return g; const p = old?.get(key); if (!p) return null; let best = null; for (const q of gates) if (q[link] >= 0) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (!best || d < best.d) best = { d, q }; } return best?.q; };
+  const on = (l, road) => l.road === road || l.alias?.includes(road), node = (l, first) => { const m = /@(.+)([<>])(.+)$/.exec(l.id); return (m[2] === '>') === first ? m[1] : m[3]; }, find = (w, first, t) => { let best = net.links.find((l) => l.id === w.id); if (best) return best; let bd = 60; for (const l of net.links) if (on(l, w.road) && node(l, first) === w.node) { const p = l.pts[first ? l.pts.length - 1 : 0], d = Math.hypot(p[0] - t.x, p[1] - t.y); if (d < bd) { bd = d; best = l; } } return best; }; // the piece of that street that reaches the junction
+  for (const t of fit.turns) {
+    const a = find(t.from, true, t), b = find(t.to, false, t), stops = a && b ? [a.i, b.i] : null;
+    for (const [ok, dk, share] of t.ways) {
+      const o = gate(ok, 'inLink'), d = gate(dk, 'outLink'), rate = t.rate * share * level; if (!o || !d || !(rate > 0) || o === d) continue;
+      let q = by.get(o.key); if (!q) { q = { key: o.key, gate: true, counted: o.counted, link: o.inLink, s: 0, rate: 0, name: o.name, to: [] }; by.set(o.key, q); origins.push(q); }
+      const sw = q.to.reduce((s, x) => s + x.w, 0); if (q.rate > 0 && sw > 0) for (const x of q.to) x.w *= q.rate / sw; q.to.push({ key: d.key, link: d.outLink, s: Infinity, w: rate, gate: true, stops }); q.rate += rate; more += rate;
+    }
+  }
+  for (const g of gates) { const q = by.get(g.key); if (q) g.now = q.rate; } return more;
 }

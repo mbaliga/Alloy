@@ -37,8 +37,9 @@ const pick = (o, r) => { let s = 0; for (const k in o) s += o[k]; r *= s || 1; l
 
 export class Sim {
   /**
-   * net: buildNetwork(...); demand: { origins: [{ link, s, rate, name, to: [{ link, s, w }] }] } (rate in vehicles per hour)
-   * drivers: { mix, moods, free, informed }; opt: { seed, warm, patience }
+   * net: buildNetwork(...); demand: { origins: [{ link, s, rate, name, to: [{ link, s, w, stops }] }] } (rate in vehicles per hour; stops = links to pass on the way)
+   * drivers: { mix, moods, free, informed, pace }; pace stretches the time gap everyone keeps (1 = as MOODS says).
+   * opt: { seed, warm, patience }
    */
   constructor(net, demand, drivers = PRESETS.lanes, opt = {}) {
     this.net = net; this.d = { ...PRESETS.lanes, ...drivers }; this.dt = opt.dt || DT; this.t = 0; this.warm = opt.warm ?? 0; this.patience = opt.patience || 240; this.live = 0.35;
@@ -46,6 +47,7 @@ export class Sim {
     this.P = [...net.links, ...net.conns]; // every stretch a vehicle can be on
     for (const p of this.P) { p.veh = []; p.pend = []; }
     for (const l of net.links) { l.light = 'g'; l.tt = l.len / l.speed; l.st = { in: 0, out: 0, time: 0, present: 0, stopped: 0, maxq: 0, dist: 0, delay: 0 }; }
+    for (const c of net.conns) c.n = 0;
     for (const j of net.junctions) { j.delay = 0; j.through = 0; j.sneak = new Map(); }
     this.sig = net.junctions.filter((j) => j.control === 'signal');
     this.trees = new Map(); this.noise = [0, 1, 2].map((k) => { const f = rng(99 + k * 31 + (opt.seed ?? 1) * 1000); return Float64Array.from(net.links, () => Math.exp(0.18 * f.normal())); });
@@ -91,8 +93,8 @@ export class Sim {
     const type = pick(this.d.mix, o.r()), Y = TYPES[type], M = MOODS[pick(this.d.moods, o.r())], z = 1 + 0.08 * Math.max(-2, Math.min(2, o.r.normal()));
     const informed = o.r() < this.d.informed;
     return {
-      id: ++this.id, type, len: Y.len, w: Y.w, a: Y.a * M.a * z, b: Y.b, T: M.T * z * (type === 'two' ? 0.75 : 1), s0: type === 'two' ? M.s0 * 0.5 : M.s0, vf: M.v * (2 - z), vmax: Y.vmax, gap: M.gap, polite: M.polite,
-      free: type === 'two' || o.r() < this.d.free, k: informed ? 3 : Math.floor(o.r() * 3), dest: to.link, ds: to.s ?? Infinity,
+      id: ++this.id, type, len: Y.len, w: Y.w, a: Y.a * M.a * z, b: Y.b, T: M.T * z * (type === 'two' ? 0.75 : 1) * (this.d.pace || 1), s0: type === 'two' ? M.s0 * 0.5 : M.s0, vf: M.v * (2 - z), vmax: Y.vmax, gap: M.gap, polite: M.polite,
+      free: type === 'two' || o.r() < this.d.free, k: informed ? 3 : Math.floor(o.r() * 3), dest: to.stops ? to.stops[0] : to.link, stops: to.stops ? [...to.stops.slice(1), to.link] : null, ds: to.s ?? Infinity,
       path: null, s: 0, v: 0, acc: 0, y: 0, yt: 0, yb: 0, nc: null, commit: null, since: -1, wait: 0, need: 0, ny: 0, born: this.t, freeT: 0, dist: 0, lc: this.t + o.r() * 2, ph: Math.floor(o.r() * 4), tin: 0, denied: false, still: 0, warm: this.t >= this.warm,
     };
   }
@@ -114,7 +116,7 @@ export class Sim {
     return true;
   }
   /** The turn a driver means to take at the end of this link (null = the trip ends here, undefined = no way). */
-  turn(v, l) { if (l.i === v.dest) return null; const c = this.tree(v.dest, v.k)[l.i]; return c < 0 ? undefined : this.net.conns[c]; }
+  turn(v, l) { while (l.i === v.dest && v.stops?.length) v.dest = v.stops.shift(); if (l.i === v.dest) return null; const c = this.tree(v.dest, v.k)[l.i]; return c < 0 ? undefined : this.net.conns[c]; }
 
   lights() {
     for (const j of this.sig) {
@@ -291,7 +293,7 @@ export class Sim {
       const c = v.nc; if (!c) { this.n--; this.finish(v, rec); return; }
       const time = this.t - v.tin; p.tt += (Math.max(time, 0.5) - p.tt) * 0.15; if (rec) { p.st.out++; p.st.time += time; }
       if (v.commit) { const q = v.commit.pend, k = q.indexOf(v); if (k >= 0) q.splice(k, 1); v.commit = null; }
-      v.yb = this.landing(v, c); v.path = c; v.s = over; v.yt = v.y; v.since = -1; v.need = 0; insert(c.veh, v); if (rec) c.j.through++;
+      v.yb = this.landing(v, c); v.path = c; v.s = over; v.yt = v.y; v.since = -1; v.need = 0; insert(c.veh, v); if (rec) { c.j.through++; c.n++; }
     } else {
       const l = p.to; v.path = l; v.s = over; v.y = v.yt = v.yb; v.tin = this.t; v.wait = 0; v.nc = this.turn(v, l); if (v.nc === undefined) { this.n--; this.T.gaveUp++; return; }
       if (rec) l.st.in++; insert(l.veh, v);

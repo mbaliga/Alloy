@@ -9,7 +9,7 @@ import { plotFacts } from './zoning.js';
 const TODAY = new WeakMap(); // today's network, kept while the same map is open: every option gets today's traffic
 export function setUp(project, id, view = resolve(project, id)) {
   const make = (v) => buildNetwork(v.roads, { left: v.left, signals: v.signals, control: v.control, phasing: v.phasing, box: v.box }), net = make(view);
-  let today = null; if (id !== 'today') { const k = JSON.stringify([view.left, view.phasing]), was = TODAY.get(project.base); today = was?.k === k ? was.net : make(resolve(project, 'today')); TODAY.set(project.base, { k, net: today }); }
+  let today = null; if (id !== 'today') { const k = JSON.stringify([view.left, view.phasing, project.counts]), was = TODAY.get(project.base); today = was?.k === k ? was.net : make(resolve(project, 'today')); TODAY.set(project.base, { k, net: today }); }
   const facts = view.plots.map((p) => [p, plotFacts(p, project.traffic.peak)]);
   const demand = buildDemand(net, project.traffic, facts.map(([p, f]) => ({ x: f.x, y: f.y, out: f.out, in: f.in, name: p.name })), today);
   return { view, net, facts, demand };
