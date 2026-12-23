@@ -29,7 +29,7 @@ export function createView(el, { onFrame } = {}) {
   scene.fog = new THREE.Fog(theme.bg, 60, 220);
   const hemi = new THREE.HemisphereLight(num(FX.sky_light), 0x7d8689, 2.1), sun = new THREE.DirectionalLight(0xffffff, 2), fill = new THREE.DirectionalLight(num(FX.fill_light), 0.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; fill.position.set(8, 10, 6); scene.add(hemi, sun, sun.target, fill);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.17 })); ground.receiveShadow = true; ground.position.z = -0.002; const grid = makeGrid(); scene.add(ground, grid);
-  const G = { model: new THREE.Group(), cap: new THREE.Group(), over: new THREE.Group(), face: new THREE.Group() }; Object.values(G).forEach((g) => scene.add(g));
+  const G = { model: new THREE.Group(), cap: new THREE.Group(), over: new THREE.Group(), face: new THREE.Group(), under: new THREE.Group() }; Object.values(G).forEach((g) => scene.add(g));
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0), meshes = new Map(); // key -> { sig, mesh, edges, body }
   let planes = [], sel = new Set(), box = new THREE.Box3(), top = Infinity, hiddenRoof = false, sunDir = [-0.8, -0.42, 0.85];
 
@@ -66,6 +66,18 @@ export function createView(el, { onFrame } = {}) {
     if (on !== was) { cam = on ? ortho : persp; ctl.object = cam; ctl.enableRotate = !on; ctl.screenSpacePanning = true; nav(); if (on) { ortho.up.set(0, 1, 0); } resize(); frame(); }
     sun.castShadow = !on; ground.visible = !on; style(); dirty = true;
   }
+  /** Drawings to trace: [{ key, kind:'image', url, corners, z, fade } | { key, kind:'dxf', lines, z, fade }], in mm. In plan they lie just under the cut, so floors do not hide them. */
+  const under = new Map(); let underAt = [];
+  function setUnder(list) {
+    const live = new Set(list.map((u) => u.key)); for (const [k, m] of under) if (!live.has(k)) { G.under.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); under.delete(k); }
+    for (const u of list) {
+      let m = under.get(u.key);
+      if (!m && u.kind === 'image') { const g = new THREE.BufferGeometry(), c = u.corners.map((p) => [p[0] * K, p[1] * K, 0]); g.setAttribute('position', new THREE.Float32BufferAttribute([c[0], c[1], c[2], c[0], c[2], c[3]].flat(), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2)); const t = new THREE.TextureLoader().load(u.url, () => { dirty = true; }); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false })); }
+      if (!m) { let n = 0; for (const l of u.lines) n += (l.length - 1) * 6; const a = new Float32Array(n); let i = 0; for (const l of u.lines) for (let j = 1; j < l.length; j++) { a[i++] = l[j - 1][0] * K; a[i++] = l[j - 1][1] * K; i++; a[i++] = l[j][0] * K; a[i++] = l[j][1] * K; i++; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3)); m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x3f6f8f, transparent: true, depthWrite: false })); }
+      m.material.opacity = u.fade; m.position.z = (isPlan ? top - 2 : u.z + 6) * K; m.renderOrder = 1; if (!under.has(u.key)) { under.set(u.key, m); G.under.add(m); }
+    }
+    underAt = list.flatMap((u) => u.corners); dirty = true;
+  }
   /** While a drawing tool is held, the left button, one finger and the pen draw; the right or middle button and two fingers move the view. `finger` = a pen is in use, so a finger moves the view. */
   let drawing = false, fingerNav = false;
   function nav(d = drawing, finger = fingerNav) { drawing = d; fingerNav = finger; const M = THREE.MOUSE, T = THREE.TOUCH, one = isPlan ? 'PAN' : 'ROTATE'; ctl.mouseButtons = { LEFT: d ? null : M[one], MIDDLE: isPlan ? M.PAN : M.ROTATE, RIGHT: d ? M[one] : M.PAN }; ctl.touches = { ONE: d && !finger ? null : T[one], TWO: isPlan ? T.DOLLY_PAN : T.DOLLY_PAN }; }
@@ -101,7 +113,7 @@ export function createView(el, { onFrame } = {}) {
     }
   }
   function frame(only) {
-    const b = new THREE.Box3(); if (only) for (const m of meshes.values()) if (only.has(m.body.id)) { b.expandByPoint(new THREE.Vector3(...m.body.bbox.min).multiplyScalar(K)); b.expandByPoint(new THREE.Vector3(...m.body.bbox.max).multiplyScalar(K)); } if (b.isEmpty()) b.copy(box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-1, -1, 0), new THREE.Vector3(9, 7, 3)) : box);
+    const b = new THREE.Box3(); if (only) for (const m of meshes.values()) if (only.has(m.body.id)) { b.expandByPoint(new THREE.Vector3(...m.body.bbox.min).multiplyScalar(K)); b.expandByPoint(new THREE.Vector3(...m.body.bbox.max).multiplyScalar(K)); } if (!only && (isPlan || box.isEmpty())) { if (!box.isEmpty()) b.copy(box); for (const p of underAt) b.expandByPoint(new THREE.Vector3(p[0] * K, p[1] * K, 0)); } if (b.isEmpty()) b.copy(box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-1, -1, 0), new THREE.Vector3(9, 7, 3)) : box);
     const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()), w = el.clientWidth || 1, h = el.clientHeight || 1, asp = w / h;
     if (isPlan) { const H = Math.max(s.y, s.x / asp) * 1.5 + 1; ortho.zoom = 1; ortho.top = H / 2; ortho.bottom = -H / 2; ortho.right = H * asp / 2; ortho.left = -H * asp / 2; ortho.position.set(c.x, c.y, 100); ctl.target.set(c.x, c.y, 0); ortho.updateProjectionMatrix(); } else { const r = s.length() / 2 + 0.5, d = r / Math.sin(persp.fov * Math.PI / 360) / Math.min(1, asp) * 1.02, dir = persp.position.clone().sub(ctl.target).normalize(); if (!(dir.length() > 0.5) || dir.z > 0.98) dir.set(-0.5, -0.8, 0.5).normalize(); ctl.target.copy(c); persp.position.copy(c).addScaledVector(dir, d); }
     ctl.update(); dirty = true;
@@ -111,5 +123,5 @@ export function createView(el, { onFrame } = {}) {
   function setTheme(t) { theme = THEMES[t]; scene.background = new THREE.Color(theme.bg); scene.fog.color.set(theme.bg); const u = grid.material.uniforms; u.uL.value.set(...theme.line); u.uG.value.set(...theme.glow); ground.material.opacity = t === 'dark' ? 0.42 : 0.17; style(); dirty = true; }
   new ResizeObserver(resize).observe(el); resize(); setTheme('light');
   (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; R.render(scene, cam); onFrame?.(); } })();
-  return { el: R.domElement, controls: ctl, setBodies, setPlan, setSun, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
+  return { el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
 }

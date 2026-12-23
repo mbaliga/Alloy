@@ -31,7 +31,7 @@ export function joinWalls(walls, dz = 0) {
     let node = e.p; if (dz && g.some((x) => x.sh)) { const o = g.find((x) => Math.abs(cross(x.u, g[0].u)) > 0.09); node = (o && meet(g[0].P, g[0].u, o.P, o.u)) || g[0].P; }
     g.forEach((x, i) => { // the left side of each wall meets the right side of the next one round
       const y = g[(i + 1) % g.length], a = side(x, 1), b = side(y, -1);
-      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = 4 * Math.max(x.w.t, y.w.t) + Math.abs(x.sh) + Math.abs(y.sh);
+      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = (dot(x.u, y.u) < -0.9 ? 1 : 4) * Math.max(x.w.t, y.w.t) + Math.abs(x.sh) + Math.abs(y.sh); // walls that nearly run on into each other step, without a long taper
       if (q && dist(q, x.P) < far) { x.L = q; y.R = q; } else { x.L = a; y.R = b; }
       if (g.length > 2) x.node = node;
     });
