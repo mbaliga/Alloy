@@ -8,6 +8,7 @@ COMMERCIAL = (
     (
         "docs/licences/alloy-paid-commercial.md",
         "LICENSE",
+        "alloy-build/LICENSE",
         "docs/LICENSE",
         "draft/LICENSE",
         "forge/LICENSE",

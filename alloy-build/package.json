@@ -1,0 +1,23 @@
+{
+  "name": "alloy-build",
+  "version": "0.1.0",
+  "description": "Alloy Build: architecture in the browser. Walls, openings, floors, roofs and stairs you push and pull, with plans, sections, schedules and IFC from the same model",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "postinstall": "node tools/link-packages.mjs",
+    "pretest": "node tools/link-packages.mjs",
+    "prebuild": "node tools/link-packages.mjs",
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/ui.mjs",
+    "serve": "cd dist && python3 -m http.server 8766"
+  },
+  "dependencies": {
+    "d3-delaunay": "^6.0.6",
+    "esbuild": "^0.28.2",
+    "manifold-3d": "^3.5.5",
+    "three": "^0.187.0"
+  },
+  "engines": { "node": ">=20" }
+}

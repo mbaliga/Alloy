@@ -1,0 +1,43 @@
+name: Alloy Build (architecture)
+
+# alloy-build/ bundles packages/core and packages/kernel, so a change there is tested here too.
+on:
+  push:
+    branches: [main]
+    paths: ['alloy-build/**', 'packages/**', '.github/workflows/alloy-build.yml']
+  pull_request:
+    paths: ['alloy-build/**', 'packages/**', '.github/workflows/alloy-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alloy-build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: alloy-build
+
+jobs:
+  test:
+    name: Model, drawings, files and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: alloy-build/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - run: npm run test:ui
