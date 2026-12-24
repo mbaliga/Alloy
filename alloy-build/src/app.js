@@ -61,7 +61,7 @@ function tidyAssets() { const used = new Set([S.doc, ...(S.real ? [S.real] : [])
 const asFile = () => { const d = S.real || S.doc; return { ...d, assets: Object.fromEntries(d.underlays.filter((u) => S.assets.has(u.asset)).map((u) => [u.asset, S.assets.get(u.asset)])) }; };
 /** Another state of this building from its history: to look at (`on`), or null to come back to the real one. */
 function showOther(file, on) {
-  tools.cancel(); if (on) { const { assets = {}, ...d } = file; for (const [k, a] of Object.entries(assets)) if (!S.assets.has(k)) S.assets.set(k, a); S.real = S.real || S.doc; S.doc = d; } else { if (!S.real) return; S.doc = S.real; S.real = null; }
+  tools.cancel(); if (on) { const { assets = {}, ...d } = file; for (const [k, x] of Object.entries(assets)) { const a = !S.assets.has(k) && checkAsset(x); if (a) S.assets.set(k, a); } S.real = S.real || S.doc; S.doc = d; } else { if (!S.real) return; S.doc = S.real; S.real = null; }
   S.und = null; S.pre = null; S.sel = []; S.room = null; if (!S.doc.levels.some((l) => l.id === S.level)) S.level = sortedLevels(S.doc)[0].id; show(buildOf(S.doc));
 }
 const pickOut = (ids) => { const on = (ids || []).filter((id) => S.model.byId.has(id)); if (S.page !== 'model' && on.length) page('model'); select(on); };

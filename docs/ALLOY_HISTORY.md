@@ -16,7 +16,7 @@ A design is written as a few text files with one wall, street or step to a line.
 
 | Question | Choice | Why |
 | --- | --- | --- |
-| A Git library or our own code | Our own, about 40 KB before packing, no dependency | The usual library (isomorphic-git) needs a file system and Node's Buffer in the page and cannot reach GitHub from one. Every format is tested against Git itself |
+| A Git library or our own code | Our own, 47 KB in the built app (18 KB as downloaded), no dependency | The usual library (isomorphic-git) needs a file system and Node's Buffer in the page and cannot reach GitHub from one. Every format is tested against Git itself |
 | Words on screen | Version, branch, clone, bring in, sync | They are the owner's words and people learn them once. No HEAD, detached, rebase or merge conflict |
 | Many automatic versions | Folded into one line in the picture | Thinning them out would rewrite a history others may hold |
 | Large data | Each file is stored once by its content | A new version of a plan does not store its map again. 6,000 building elements take about 40 ms and 23 KB a version |
