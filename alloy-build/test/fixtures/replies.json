@@ -1,0 +1,61 @@
+[
+{"explanation":"Added a study, 3.0 x 3.0 m clear (9.0 m²), on the east side, with a door from the living room and a 1.5 m window facing east. Its south wall lines up with the bath's north wall so the bath window stays open to the outside, which means the study projects 0.93 m past the north wall. The floor and flat roof follow.",
+"ops":[
+{"op":"add_walls","level":"L0","pts":[[6000,1900],[9230,1900],[9230,5130],[6000,5130],[6000,4200]],"closed":false,"t":230},
+{"op":"add","type":"door","wall":"w2","at":3000,"w":900,"h":2100,"kind":"swing","hinge":"start","side":"right","name":"Study door"},
+{"op":"add","type":"window","wall":"w8","at":1615,"w":1500,"h":1200,"sill":900,"name":"Study window"},
+{"op":"name_room","level":"L0","at":[7600,3500],"name":"Study","use":"habitable"}
+]},
+{"explanation":"Repeated the plan as a first floor without the entrance door, added a dogleg stair (900 mm flights, 260 mm going) along the living room's west wall, and changed the roof to a 25° hip with 500 mm eaves and no parapet. I moved the north window 300 mm east on both floors to clear the half landing; the upper floor is one open room with a bath.",
+"ops":[
+{"op":"set","id":"n2","set":{"at":2700}},
+{"op":"remove","ids":["d1"]},
+{"op":"copy_level","from":"L0","name":"First"},
+{"op":"add","type":"door","id":"d1","wall":"w1","at":3400,"w":1000},
+{"op":"add","type":"stair","level":"L0","at":[570,1100],"dir":90,"w":900,"kind":"dogleg","turn":"right","tread":260,"riser":175,"name":"Stair"},
+{"op":"set","id":"r1","set":{"kind":"hip","pitch":25,"overhang":500,"parapet":0}}
+]},
+{"explanation":"Moved the south wall out by 600 mm; the living room and bath grow with it and the floor and roof follow. I took the big window to be the one in the south wall (the north one is already 2.4 m wide) and widened it to 2.4 m about its centre.",
+"ops":[
+{"op":"push","id":"w1","face":"right","by":600},
+{"op":"set","id":"n1","set":{"w":2400}}
+]},
+{"explanation":"Replaced the studio with a single-storey house of about 92 m² gross (11.43 x 8.03 m): living room and kitchen/dining on the west, two bedrooms of about 13.9 m² on the east, and a hall with an en suite and a shared bath between them. I assumed the entrance is on the south and kept the flat roof with its parapet.",
+"ops":[
+{"op":"remove","ids":["w1","w2","w3","w4","w5","w6"]},
+{"op":"add","type":"wall","id":"w11","level":"L0","a":[0,0],"b":[11200,0],"t":230},
+{"op":"add","type":"wall","id":"w12","level":"L0","a":[11200,0],"b":[11200,7800],"t":230},
+{"op":"add","type":"wall","id":"w13","level":"L0","a":[11200,7800],"b":[0,7800],"t":230},
+{"op":"add","type":"wall","id":"w14","level":"L0","a":[0,7800],"b":[0,0],"t":230},
+{"op":"add","type":"wall","id":"w15","level":"L0","a":[5600,0],"b":[5600,7800],"t":115},
+{"op":"add","type":"wall","id":"w16","level":"L0","a":[7300,0],"b":[7300,7800],"t":115},
+{"op":"add","type":"wall","id":"w17","level":"L0","a":[0,4500],"b":[5600,4500],"t":115},
+{"op":"add","type":"wall","id":"w18","level":"L0","a":[5600,2650],"b":[7300,2650],"t":115},
+{"op":"add","type":"wall","id":"w19","level":"L0","a":[5600,5150],"b":[7300,5150],"t":115},
+{"op":"add","type":"wall","id":"w20","level":"L0","a":[7300,3900],"b":[11200,3900],"t":115},
+{"op":"add","type":"door","wall":"w11","at":4600,"w":1000,"h":2100,"kind":"swing","hinge":"end","side":"left","name":"Entrance"},
+{"op":"add","type":"door","wall":"w17","at":2800,"w":1500,"h":2100,"kind":"opening","name":"Living to kitchen"},
+{"op":"add","type":"door","wall":"w15","at":3500,"w":1200,"h":2100,"kind":"opening","name":"Living to hall"},
+{"op":"add","type":"door","wall":"w16","at":3300,"w":900,"h":2100,"kind":"swing","hinge":"end","side":"right","name":"Bedroom 1 door"},
+{"op":"add","type":"door","wall":"w16","at":4500,"w":900,"h":2100,"kind":"swing","hinge":"start","side":"right","name":"Bedroom 2 door"},
+{"op":"add","type":"door","wall":"w16","at":1900,"w":750,"h":2100,"kind":"swing","hinge":"end","side":"left","name":"En suite door"},
+{"op":"add","type":"door","wall":"w19","at":850,"w":750,"h":2100,"kind":"swing","hinge":"start","side":"left","name":"Bath door"},
+{"op":"add","type":"window","wall":"w11","at":2000,"w":2400,"h":1500,"sill":600,"name":"Living south"},
+{"op":"add","type":"window","wall":"w14","at":5500,"w":1500,"h":1200,"sill":900,"name":"Living west"},
+{"op":"add","type":"window","wall":"w13","at":8400,"w":1800,"h":1050,"sill":1050,"name":"Kitchen north"},
+{"op":"add","type":"window","wall":"w14","at":1650,"w":1200,"h":1050,"sill":1050,"name":"Kitchen west"},
+{"op":"add","type":"window","wall":"w11","at":9250,"w":1800,"h":1200,"sill":900,"name":"Bedroom 1 south"},
+{"op":"add","type":"window","wall":"w12","at":1900,"w":1200,"h":1200,"sill":900,"name":"Bedroom 1 east"},
+{"op":"add","type":"window","wall":"w13","at":1950,"w":1800,"h":1200,"sill":900,"name":"Bedroom 2 north"},
+{"op":"add","type":"window","wall":"w12","at":5900,"w":1200,"h":1200,"sill":900,"name":"Bedroom 2 east"},
+{"op":"add","type":"window","wall":"w11","at":6450,"w":600,"h":600,"sill":1500,"name":"En suite window"},
+{"op":"add","type":"window","wall":"w13","at":4750,"w":600,"h":600,"sill":1500,"name":"Bath window"},
+{"op":"name_room","level":"L0","at":[2800,2000],"name":"Living","use":"habitable"},
+{"op":"name_room","level":"L0","at":[2800,6200],"name":"Kitchen / Dining","use":"kitchen"},
+{"op":"name_room","level":"L0","at":[6450,3900],"name":"Hall","use":"other"},
+{"op":"name_room","level":"L0","at":[9250,1900],"name":"Bedroom 1","use":"habitable"},
+{"op":"name_room","level":"L0","at":[9250,5900],"name":"Bedroom 2","use":"habitable"},
+{"op":"name_room","level":"L0","at":[6450,1300],"name":"En suite","use":"wet"},
+{"op":"name_room","level":"L0","at":[6450,6500],"name":"Bath","use":"wet"}
+]}
+]
