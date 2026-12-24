@@ -57,7 +57,8 @@ const opName = (op) => (op && typeof op === 'object' ? op.op : undefined);
 
 /**
  * Runs `ops` (a list of { op: name, ... }) on a copy of `doc` and returns { doc, steps, log }. All or nothing: the first refused step
- * throws an OpError naming it, and `doc` is never changed. (A TypeError or ReferenceError from an app's op is a bug and is thrown as it is.) Every step is checked for a known name and an allowed actor before any is run.
+ * throws an OpError naming it, and `doc` is never changed (a TypeError or ReferenceError from an app's op is a bug and is thrown as it is).
+ * Every step is checked for a known name and an allowed actor before any is run.
  * options: actor (required: 'person' | 'rules' | 'model' or { kind, name, request }), now() for the time (ISO text), random for ids (tests).
  * Each step is { id, op (the cleaned op), by (the actor), at, say }: what the version history stores.
  */
