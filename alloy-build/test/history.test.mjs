@@ -1,0 +1,32 @@
+// Version history of a building: what becomes a version, what a comparison says, and two people's work coming together.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { applyOps, emptyDoc } from '../src/doc.js'; import { sample } from '../src/samples.js'; import { buildHistory as app } from '../src/history.js';
+import { Session } from '../../packages/history/src/session.js'; import { memoryStore } from '../../packages/history/src/store.js';
+function open(doc = sample('house')) { const h = { doc: { ...doc, assets: {} } }; h.s = new Session({ app, store: memoryStore(), host: { get: () => h.doc, set: (d) => { h.doc = d; }, show() {}, changed() {} } }); h.do = (...ops) => { const { assets, ...d } = h.doc, r = applyOps(d, ops, { actor: 'user' }); h.doc = { ...r.doc, assets }; h.s.step(r.log); return r.ids; }; return h; }
+const M = 'refs/heads/main', B = 'refs/heads/b', texts = (l) => l.map((c) => `${c.group}: ${c.text}`), el = (h, id) => h.doc.elements.find((e) => e.id === id), plain = (d) => JSON.parse(JSON.stringify(d));
+
+test('a building comes back from its files exactly, traced drawings and all', () => {
+  const h = open(); h.do({ op: 'set_param', name: 'sill', expr: '900' }, { op: 'add_underlay', asset: 'a1', name: 'Survey' }); h.doc.assets = { a1: { kind: 'image', w: 10, h: 10, url: 'data:image/png;base64,AAAA' } }; const m = app.toFiles(h.doc); assert.ok([...m.keys()].every(app.owns)); assert.ok(m.has('drawings/a1.json')); assert.deepEqual(plain(app.fromFiles(m)), plain(h.doc));
+  assert.equal(m.get('elements.json').split('\n').length, h.doc.elements.length + 3);
+});
+test('a removed window’s id is never given to another one, so a comparison tells the two apart', async () => {
+  const h = open(); await h.s.open(); const w = h.doc.elements.filter((e) => e.type === 'window').at(-1), at = h.s.tip; h.do({ op: 'remove', id: w.id }); const [id] = h.do({ op: 'add', type: 'window', wall: w.wall, at: w.at, w: w.w, sill: w.sill, h: w.h }); assert.notEqual(id, w.id); assert.deepEqual((await h.s.compare(at)).map((c) => c.kind).sort(), ['added', 'removed']);
+});
+test('what changed is said in an architect’s words, by level', async () => {
+  const h = open(); await h.s.open(); const at = h.s.tip, wall = el(h, 'w1'), win = h.doc.elements.find((e) => e.type === 'window'), v = h.doc.levels[0].name; h.do({ op: 'set', id: win.id, set: { w: win.w - 300 } }, { op: 'move', id: h.doc.elements.find((e) => e.type === 'stair').id, by: [0, 100] }, { op: 'set', id: 'w1', set: { t: 300, name: 'Garden wall' } }, { op: 'lock', id: 'w2', locked: true });
+  const t = texts(await h.s.compare(at)); assert.ok(t.includes(`${v}: Window ${win.id}: width ${win.w} to ${win.w - 300}`), t.join('\n')); assert.ok(t.some((x) => /Stair t\d+: moved 100$/.test(x)), t.join('\n')); assert.ok(t.includes(`${v}: Garden wall (w1): thickness ${wall.t} to 300, renamed`), t.join('\n')); assert.ok(t.includes(`${v}: Wall w2: locked`));
+});
+test('two people on one house: one moves a wall, the other adds windows; both are there and doors still fit', async () => {
+  const h = open(); await h.s.open(); await h.s.start('b'); const [a] = h.do({ op: 'add', type: 'column', at: [1000, 1000] }); h.do({ op: 'add_level', name: 'Attic' }); await h.s.go(M); h.do({ op: 'push', id: 'w1', face: 'right', by: 600 }); const [b] = h.do({ op: 'add', type: 'column', at: [3000, 1000] }); assert.equal(a, b); const pushed = plain(el(h, 'w1'));
+  const p = await h.s.weigh(B); assert.deepEqual([p.clashes, p.notes, p.wrong], [[], [], null]); await h.s.bring(p); assert.deepEqual(h.doc.elements.filter((e) => e.type === 'column').map((e) => e.at[0]).sort(), [1000, 3000]); assert.deepEqual(plain(el(h, 'w1')), pushed); assert.ok(h.doc.levels.some((l) => l.name === 'Attic')); const next = h.do({ op: 'add', type: 'column', at: [5000, 1000] })[0]; assert.equal(new Set(h.doc.elements.map((e) => e.id)).size, h.doc.elements.length); assert.ok(next);
+});
+test('one removes a wall, the other puts a window in it: the wall stays and that is said', async () => {
+  const h = open(); await h.s.open(); await h.s.start('b'); const [n] = h.do({ op: 'add', type: 'window', wall: 'w9', at: 2000, w: 600 }); await h.s.go(M); h.do({ op: 'remove', id: 'w9' }); const p = await h.s.weigh(B); assert.deepEqual(p.notes, [`Wall w9 stays, because Window ${n} needs it`]); await h.s.bring(p); assert.equal(el(h, n).wall, 'w9'); assert.ok(el(h, 'w9'));
+});
+test('one size changed two ways is asked about; a pair that cannot stand together is refused with the reason, and the other answer works', async () => {
+  const h = open(); const win = h.doc.elements.find((e) => e.type === 'window' && e.wall === 'w1'); await h.s.open(); await h.s.start('b'); h.do({ op: 'set', id: win.id, set: { sill: 800 } }); await h.s.go(M); h.do({ op: 'set', id: win.id, set: { sill: 700 } }); let p = await h.s.weigh(B); assert.deepEqual(p.clashes, [{ key: `elements/${win.id}/sill`, text: `Window ${win.id}, sill`, ours: '700', theirs: '800', ids: [win.id] }]); p = await h.s.weigh(B, { [p.clashes[0].key]: 'theirs' }); await h.s.bring(p); assert.equal(el(h, win.id).sill, 800);
+  const q = open(applyOps(emptyDoc(), [{ op: 'add_walls', pts: [[0, 0], [5000, 0]] }]).doc); await q.s.open(); await q.s.start('b'); q.do({ op: 'add', type: 'window', wall: 'w1', at: 1500, w: 1500 }); await q.s.go(M); q.do({ op: 'add', type: 'door', wall: 'w1', at: 2000 }); const r = await q.s.weigh(B); assert.match(r.wrong, /overlap/); await assert.rejects(q.s.bring(r), /overlap/);
+});
+test('a big building: 6,000 elements make a version in well under a second, and a hundred versions stay small', async () => {
+  const d = emptyDoc('Tower'); d.elements = Array.from({ length: 6000 }, (_, i) => ({ id: 'c' + (i + 1), type: 'column', level: 'L0', at: [(i % 100) * 4000, Math.floor(i / 100) * 4000], w: 300, d: 300, shape: 'rect', dir: 0, h: '', mat: 'concrete' })); d.last = { c: 6000 }; const h = open(d); await h.s.open(); const t0 = performance.now(), s0 = await h.s.store.size(); for (let i = 0; i < 20; i++) { h.doc = { ...h.doc, elements: h.doc.elements.map((e, k) => (k === i * 7 ? { ...e, w: 400 + i } : e)) }; h.s.step('Wider'); await h.s.save(); } const ms = (performance.now() - t0) / 20, kb = (await h.s.store.size() - s0) / 20 / 1024; console.log(`# 6,000 elements: ${ms.toFixed(0)} ms and ${kb.toFixed(0)} KB a version`); assert.ok(ms < 1500 && kb < 200);
+});

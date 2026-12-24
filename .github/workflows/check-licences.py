@@ -16,6 +16,7 @@ COMMERCIAL = (
         "forge/src/ext/LICENSE",
         "packages/conformance/step/LICENSE",
         "packages/core/LICENSE",
+        "packages/history/LICENSE",
         "packages/kernel/LICENSE",
         "packages/solver2d/LICENSE",
         "plan/LICENSE",

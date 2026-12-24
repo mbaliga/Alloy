@@ -118,7 +118,8 @@ export const buildOf = (d, e) => (e.build && e.kind !== 'curtain' ? d.builds.fin
 export const wallT = (d, e, sc) => { const b = buildOf(d, e); return b ? b.layers.reduce((s, l) => s + l.t, 0) : val(d, e, 't', sc); };
 export const wallPath = (d, e, sc) => pathOf(e.a, e.b, e.bow ? val(d, e, 'bow', sc) : 0);
 
-function nextId(d, pre) { let n = 1; const used = new Set(d.elements.map((e) => e.id)); while (used.has(pre + n)) n++; return pre + n; }
+/** An id nothing here has had before: `last` remembers the highest number given out, so a new window never takes the name of a removed one and versions compare truly. */
+function nextId(d, pre) { let n = (d.last?.[pre] || 0) + 1; const used = new Set(d.elements.map((e) => e.id)); while (used.has(pre + n)) n++; d.last = { ...d.last, [pre]: n }; return pre + n; }
 const P = (v, k) => { if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => Number.isFinite(x) && Math.abs(x) < 1e7)) fail(`${k} must be [x, y] in millimetres`); return [Math.round(v[0] * 100) / 100, Math.round(v[1] * 100) / 100]; };
 function outline(v, k) {
   if (!Array.isArray(v) || v.length < 3 || v.length > 400) fail(`${k} needs 3 or more [x, y] points`);

@@ -1,0 +1,59 @@
+[
+  {
+    "sha": "fd5b969c43434daf3dccce11cfdf5e28637a8c48",
+    "message": "Merge pull request #94 from mbaliga/claude/alloy-plan-start-2acb6d\n\nAlloy Plan: product plan and first working version (urban planning)",
+    "tree": {
+      "sha": "f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6"
+    },
+    "parents": [
+      {
+        "sha": "ef1c66edbfdbe3d9337812a33b23506533004a6a"
+      },
+      {
+        "sha": "6a1fb1ea63c326a5ff838c3ce4562720b5eb90da"
+      }
+    ],
+    "author": {
+      "name": "Madhav Baliga",
+      "email": "x",
+      "date": "2026-12-24T08:38:12Z"
+    },
+    "committer": {
+      "name": "GitHub",
+      "email": "noreply@github.com",
+      "date": "2026-12-24T08:38:12Z"
+    },
+    "verification": {
+      "verified": true,
+      "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrLNn0CRC1aQ7uu5UhlAAAVwUQAEkZQKXdCnoI3IXOp3j7XaEO\nhATJvqDgkUezwr080Y9MKtzJO4pnhDN/4E6MRTnW2fMlWxtwW3mZ6hh2rISn5bXK\nvgay7JnOGftoyH6MV2m/J4z6dYNanO0PuXnqm+Vw0nSneplybvYm23ScKstjtK/N\nvjK5c8bD2+s/e5SMo7pQQoiqBWcqifYe+3EA1VzIan1szsqVUnavQe/MRoIisRht\n6Pdu6W1xEXfFgdRP41BiOlV8B+wZyyVMnK4MMG2Kc6kketUO1cMca49uqINWLjrw\nB5a6PeP7rMFQg0bOdndcVoJtBBhJmt21VDO440uMb4a1X2cCGdvJ12JJazXY5Qdz\nv61s9EaABmv9PSOyDz+LG8sQ5Vd9ku6rIO4ym9PywuWX7QD4lMZVZRG+6GLEc7eO\nIlivwxWSCjSzd3PYmA4EWjo2V5S4JN0yl4IfRpfA4k9cY3ojg/AThvLXvf9h3y6w\n4lBNGEUmUtFshaCUh0mA57WOOFM+kiogaTm7KpPbqXPa80ry6B+9rHyIib2SrhGG\nHtXgBzAMkcWy+mM4hTnDfpNd8kT/x1Bp0itmkRLgd6p/IBKl+yqTuzsKjCbEQY4m\nmUj82RZLGUY1fCoq/DwDaNBJHRl5zLH0dtvLCEWGV61XGu9cfajJR7qt9x8zJgLF\nVQs7xf6SzcIW//nfRelV\n=qksm\n-----END PGP SIGNATURE-----\n",
+      "payload": "tree f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6\nparent ef1c66edbfdbe3d9337812a33b23506533004a6a\nparent 6a1fb1ea63c326a5ff838c3ce4562720b5eb90da\nauthor Madhav Baliga <42736071+mbaliga@users.noreply.github.com> 1798101492 +0530\ncommitter GitHub <noreply@github.com> 1798101492 +0530\n\nMerge pull request #94 from mbaliga/claude/alloy-plan-start-2acb6d\n\nAlloy Plan: product plan and first working version (urban planning)"
+    }
+  },
+  {
+    "sha": "6a1fb1ea63c326a5ff838c3ce4562720b5eb90da",
+    "message": "Alloy Plan: counting sheet, and the record of what was checked in stage P1\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+    "tree": {
+      "sha": "f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6"
+    },
+    "parents": [
+      {
+        "sha": "6c4efadddc08b778ae97aaf39b43a15b71e8dca4"
+      }
+    ],
+    "author": {
+      "name": "Claude",
+      "email": "x",
+      "date": "2026-12-23T11:20:27Z"
+    },
+    "committer": {
+      "name": "Claude",
+      "email": "noreply@anthropic.com",
+      "date": "2026-12-23T11:20:27Z"
+    },
+    "verification": {
+      "verified": true,
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrLzsfFISF4by8Q+FKz27YpkK1USsBB+m\namu1QkJnbDsAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQNlJA6ec\n6+pQl8UfKUtTWal3erNrL7A/BEe8/d5//H9Ko2tDnsa8dxjyzZhRQV6dtLqfArnfoJanJoGVPbMr\nIQ8=\n-----END SSH SIGNATURE-----",
+      "payload": "tree f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6\nparent 6c4efadddc08b778ae97aaf39b43a15b71e8dca4\nauthor Claude <noreply@anthropic.com> 1798024827 +0000\ncommitter Claude <noreply@anthropic.com> 1798024827 +0000\n\nAlloy Plan: counting sheet, and the record of what was checked in stage P1\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n"
+    }
+  }
+]

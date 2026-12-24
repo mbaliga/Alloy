@@ -1,0 +1,59 @@
+name: Alloy history (versions, branches, Git)
+
+# packages/history has no dependencies. Its page checks need the two apps that use it, so this builds both.
+on:
+  push:
+    branches: [main]
+    paths: ['packages/history/**', 'plan/src/history.js', 'alloy-build/src/history.js', '.github/workflows/alloy-history.yml']
+  pull_request:
+    paths: ['packages/history/**', 'plan/src/**', 'alloy-build/src/**', '.github/workflows/alloy-history.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alloy-history-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Formats, hosts and pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Against Git itself
+        run: node --test test/*.test.mjs
+        working-directory: packages/history
+      - name: Build Plan and Build
+        run: |
+          (cd plan && npm ci --no-audit --no-fund && npm run build) & P=$!
+          (cd alloy-build && npm ci --no-audit --no-fund && npm run build)
+          wait $P
+      - run: node --test test/history.test.mjs
+        working-directory: plan
+      - run: npm test
+        working-directory: alloy-build
+      - name: Install Playwright with Firefox and WebKit, and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          (cd "$tools_dir" && npx playwright install --with-deps firefox webkit)
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Pages in Chrome, Firefox and WebKit
+        run: node packages/history/test/ui.mjs --shots "$RUNNER_TEMP/shots"
+        env:
+          BROWSERS: chromium,firefox,webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-history-pages
+          retention-days: 5
+          path: |
+            ${{ runner.temp }}/shots
+            plan/dist
+            alloy-build/dist

@@ -16,27 +16,39 @@ import { USES } from '../zoning.js';
 import { readByRules, planPrompt, planState, HINTS } from '../ask.js';
 import { toGeoJSON, toCsv } from '../output.js';
 import { panel, gateOf } from './panels.js';
+import { planHistory } from '../history.js';
+import { createHistory } from '../../../packages/history/src/panel.js';
 import { callModel, extractJSON, noModel, PROVIDERS, hostedSample } from '../../../packages/core/src/ai.js';
 
 const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const store = { get(k, d = null) { try { return localStorage.getItem('ap.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('ap.' + k, v); } catch { /* private window */ } } };
 const S = { project: null, undo: [], redo: [], sel: null, page: 'map', tool: 'select', overlay: store.get('overlay', 'speed'), playing: false, rate: 8, tab: 'checks', scope: 'one', walkKind: 'transit', results: {}, resultKey: '', running: null, sun: { day: 355, hour: 15.5 }, minutes: 20, runs: 5, checks: null, base: null, walk: null };
-let map, v3 = null, D = null, sim = null, actx = null;
+let map, v3 = null, D = null, sim = null, actx = null, H = null;
 
 // ── small things
 function blip(f = 660, d = 0.04) { if (store.get('sound', '1') === '0') return; try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = f; g.gain.value = 0.02; g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + d); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + d); } catch { /* no sound here */ } }
 let noteT = 0; function note(text, o = {}) { const n = $('#note'); clearTimeout(noteT); if (!text) { n.hidden = true; return; } n.className = 'glass' + (o.bad ? ' bad' : ''); n.innerHTML = `<span>${esc(text)}</span>${o.undo ? '<button data-act="undo">Undo</button>' : ''}`; n.hidden = false; if (!o.stay) noteT = setTimeout(() => { n.hidden = true; }, o.bad ? 7000 : 4500); }
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const db = { open: () => new Promise((ok, no) => { const r = indexedDB.open('alloy-plan', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }), async put(v) { try { const d = await db.open(); d.transaction('p', 'readwrite').objectStore('p').put(v, 'last'); } catch { /* not kept between visits */ } }, async get() { try { const d = await db.open(); return await new Promise((ok) => { const r = d.transaction('p').objectStore('p').get('last'); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); } catch { return null; } } };
-const keepNow = () => db.put(JSON.stringify(S.project)), keep = debounce(keepNow, 400); addEventListener('visibilitychange', () => { if (document.hidden && S.project) keepNow(); }); // phones close a page without warning
+const keepNow = () => db.put(JSON.stringify(S.real || S.project)), keep = debounce(keepNow, 400); addEventListener('visibilitychange', () => { if (document.hidden && S.project) keepNow(); }); // phones close a page without warning
 
 // ── the plan
-function open(project, { fresh = false } = {}) { S.project = project; S.undo = []; S.redo = []; S.sel = null; S.results = {}; S.resultKey = ''; S.base = null; refresh(); map.fit(); if (v3) { v3.data = null; } if (fresh) go('map'); note(''); }
+function open(project, { fresh = false } = {}) { const before = S.real || S.project; S.real = null; S.project = project; if (fresh) H?.begin(before); S.undo = []; S.redo = []; S.sel = null; S.results = {}; S.resultKey = ''; S.base = null; refresh(); map.fit(); if (v3) { v3.data = null; } if (fresh) go('map'); note(''); }
 function act(ops, { quiet = false, by = 'user', merge = null } = {}) {
-  const r = applyOps(S.project, ops, { by }); if (r.changed) { if (!(merge && S.merge === merge)) { S.undo.push(S.project); if (S.undo.length > 120) S.undo.shift(); } S.merge = merge; S.redo = []; S.project = r.project; refresh(); }
+  if (H?.looking) { note('You are looking at another version. Go back to now first.', { bad: true }); return { project: S.project, log: [], errors: ['looking'], changed: false }; }
+  const r = applyOps(S.project, ops, { by }); if (r.changed) { H?.step(r.log, by === 'user' ? 'you' : 'ai', !!merge && S.merge === merge); if (!(merge && S.merge === merge)) { S.undo.push(S.project); if (S.undo.length > 120) S.undo.shift(); } S.merge = merge; S.redo = []; S.project = r.project; refresh(); }
   if (r.errors.length) { note(r.errors[0], { bad: true }); blip(220, 0.08); } else if (!quiet && r.log.length) { note(r.log.length > 1 ? `${r.log[0]}, and ${r.log.length - 1} more` : r.log[0], { undo: true }); blip(740); } return r;
 }
-function undo(a = S.undo, b = S.redo, f = 440) { if (!a.length) return; b.push(S.project); S.project = a.pop(); S.merge = null; refresh(); blip(f); note(''); }
+function undo(a = S.undo, b = S.redo, f = 440) { if (!a.length || H?.looking) return; if (a === S.undo) H?.back(); else H?.again(); b.push(S.project); S.project = a.pop(); S.merge = null; refresh(); blip(f); note(''); }
+/** Another state of this plan from its history: to look at (`on`), or null to come back to the real one. The option on screen stays when it is there too. */
+function showOther(p, on) { if (on) S.real = S.real || S.project; else if (!S.real) return; const id = S.project.active; S.project = on ? { ...p, active: optionOf(p, id) ? id : p.active } : S.real; if (!on) S.real = null; S.sel = null; S.base = null; S.results = {}; refresh(); }
+function takeUp(p, why) { const id = (S.real || S.project)?.active; S.real = null; S.project = { ...p, active: optionOf(p, id) ? id : p.active }; S.undo = []; S.redo = []; S.merge = null; S.sel = null; S.base = null; S.results = {}; S.resultKey = ''; refresh(); if (why === 'open') map.fit(); }
+/** Shows on the map what a line of a comparison is about. */
+function pickOut(ids, c) {
+  if (!ids?.length) { S.sel = map.o.sel = null; map.o.mark = null; drawSide(); map.dirty = true; return; } const o = c && S.project.options.find((q) => q.name === c.group); if (o && o.id !== S.project.active) { S.project = { ...S.project, active: o.id }; refresh(); } if (S.page !== 'map') go('map');
+  const v = D.view, roads = ids.filter((id) => v.source.some((r) => r.id === id)), one = ids[0], kind = roads.length ? 'street' : v.plots.some((q) => q.id === one) ? 'plot' : v.buildings.some((q) => q.id === one) ? 'building' : v.places.some((q) => q.id === one) ? 'place' : v.source.some((r) => r.nodes.includes(one)) ? 'junction' : null; if (!kind) { note('It is not on this map any more.'); return; }
+  S.sel = map.o.sel = kind === 'junction' ? { kind, at: one } : { kind, ids: kind === 'street' ? roads : [one] }; map.dirty = true; drawSide(); drawTools();
+}
 /** Everything that follows from the plan: network, demand, checks. The drivers start again on the new streets. */
 function refresh() {
   D = setUp(S.project, S.project.active); if (S.sel && !selLives()) S.sel = null; map.o.sel = S.sel; map.set(D); map.o.mark = null; S.checks = null; S.walk = null; sim = null; if (S.playing || S.page === 'map' || S.page === '3d') startSim(); if (v3 && S.page === '3d') v3.set(D, map.c, true); if (S.page === 'walk') showWalk(); keep(); draw(); later();
@@ -62,7 +74,7 @@ function drawLive() {
 function draw() { drawHead(); drawBar(); drawTools(); drawSide(); }
 function drawHead() {
   const p = S.project; $('#pname').textContent = p.name; $('#opts').innerHTML = p.options.map((o) => `<button class="tab ${o.id === p.active ? 'on' : ''}" role="tab" aria-selected="${o.id === p.active}" data-act="option" data-id="${o.id}">${esc(o.name)}</button>`).join('') + `<button class="ib" data-act="newoption" aria-label="New option from this one" title="New option from this one">${icon('plus', 16)}</button>`;
-  $('#hr').innerHTML = `<button class="ib" data-act="undo" aria-label="Undo" title="Undo" ${S.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button class="ib" data-act="redo" aria-label="Redo" title="Redo" ${S.redo.length ? '' : 'disabled'}>${icon('redo')}</button><button class="ib" data-act="save" aria-label="Save and export" title="Save and export">${icon('save')}</button><button class="ib" data-act="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`;
+  $('#hr').innerHTML = `<button class="ib" data-act="undo" aria-label="Undo" title="Undo" ${S.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button class="ib" data-act="redo" aria-label="Redo" title="Redo" ${S.redo.length ? '' : 'disabled'}>${icon('redo')}</button><button class="ib" data-act="history" aria-label="History" title="History">${icon('history')}</button><button class="ib" data-act="save" aria-label="Save and export" title="Save and export">${icon('save')}</button><button class="ib" data-act="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`;
   const c = p.base.source; $('#credit').innerHTML = c.credit ? `<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">${esc(c.credit)}</a>` : 'An invented district'; const on = $('#opts .on'); on?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 const PAGES = [['map', 'map', 'Map'], ['3d', 'cube', '3D'], ['walk', 'walk', 'Walk'], ['compare', 'compare', 'Compare']];
@@ -151,7 +163,7 @@ async function ask(text) {
   if (plain && (noModel(c) || plain.ops.length || plain.run)) { $('#q').value = ''; if (plain.ops.length) act(plain.ops); else if (plain.say) note(plain.say); return run(plain.run); }
   if (noModel(c)) { note('No AI model is set, so Plan reads simple words. Try: ' + HINTS.slice(0, 3).join(', ') + '.', { stay: true }); return; }
   const btn = $('#send'); btn.disabled = true; note('Thinking', { stay: true });
-  try { const res = S.table && Object.fromEntries(Object.entries(S.table).map(([id, m]) => [optionOf(S.project, id)?.name, { seconds_per_trip: Math.round(m.door.mean), seconds_lost_per_km: Math.round(m.delayKm.mean), speed_kmh: +m.speed.mean.toFixed(1), change_in_trip_time: m.door.verdict || 'reference' }])), out = extractJSON(await callModel(c, [{ role: 'user', content: 'CURRENT STATE (JSON):\n' + JSON.stringify(planState(S.project, D.view, D.net, S.sel, res)) + '\n\nREQUEST: ' + text }], undefined, planPrompt())); $('#q').value = ''; const ops = Array.isArray(out.ops) ? out.ops.slice(0, 60) : []; const r = ops.length ? act(ops, { by: 'ai', quiet: true }) : null; note([out.explanation, r?.errors.length ? `${r.errors.length} step${r.errors.length > 1 ? 's' : ''} refused: ${r.errors[0]}` : ''].filter(Boolean).join(' '), { undo: !!r?.changed, stay: true }); run(out.run); } catch (e) { note(e.message || 'The model did not answer.', { bad: true }); } finally { btn.disabled = false; }
+  try { const res = S.table && Object.fromEntries(Object.entries(S.table).map(([id, m]) => [optionOf(S.project, id)?.name, { seconds_per_trip: Math.round(m.door.mean), seconds_lost_per_km: Math.round(m.delayKm.mean), speed_kmh: +m.speed.mean.toFixed(1), change_in_trip_time: m.door.verdict || 'reference' }])), out = extractJSON(await callModel(c, [{ role: 'user', content: 'CURRENT STATE (JSON):\n' + JSON.stringify(planState(S.project, D.view, D.net, S.sel, res)) + '\n\nREQUEST: ' + text }], undefined, planPrompt())); $('#q').value = ''; const ops = Array.isArray(out.ops) ? out.ops.slice(0, 60) : []; if (ops.length) await H?.before(); const r = ops.length ? act(ops, { by: 'ai', quiet: true }) : null; if (r?.changed) H?.asked(text); note([out.explanation, r?.errors.length ? `${r.errors.length} step${r.errors.length > 1 ? 's' : ''} refused: ${r.errors[0]}` : ''].filter(Boolean).join(' '), { undo: !!r?.changed, stay: true }); run(out.run); } catch (e) { note(e.message || 'The model did not answer.', { bad: true }); } finally { btn.disabled = false; }
 }
 const run = (r) => { if (r === 'play') { go('map'); setPlay(true); } if (r === 'compare') { go('compare'); runCompare(); } };
 function setPlay(on) { S.playing = on; owed = 0; drawBar(); }
@@ -193,7 +205,7 @@ function setTheme(light) { document.body.classList.toggle('light', light); store
 // ── what buttons do
 const streetIds = () => { const s = S.sel; if (S.scope === 'all' && s.name) return D.view.source.filter((r) => r.name === s.name).map((r) => r.id); return s.ids; };
 const ACT = {
-  undo: () => undo(), redo: () => undo(S.redo, S.undo, 520), page: (d) => { blip(600); go(d.id); }, play: () => { setPlay(!S.playing); blip(S.playing ? 880 : 500); }, rate: () => { const R = [1, 4, 8, 20, 60]; S.rate = R[(R.indexOf(S.rate) + 1) % R.length]; blip(560); drawBar(); },
+  history: () => H?.toggle(), undo: () => undo(), redo: () => undo(S.redo, S.undo, 520), page: (d) => { blip(600); go(d.id); }, play: () => { setPlay(!S.playing); blip(S.playing ? 880 : 500); }, rate: () => { const R = [1, 4, 8, 20, 60]; S.rate = R[(R.indexOf(S.rate) + 1) % R.length]; blip(560); drawBar(); },
   option: (d) => { if (d.id === S.project.active) { if (d.id !== 'today') DLGopt(); return; } blip(620); S.project = applyOps(S.project, [{ op: 'show_option', id: d.id }]).project; refresh(); if (S.page === 'compare') drawCompare(); }, newoption: () => act([{ op: 'add_option' }]),
   area: () => DLG.area(), save: () => DLG.save(), settings: () => DLG.settings(), ai: () => DLG.settings(), closedlg: () => $('#dlg').close(), sample: (d) => openSample(+d.id), fetch: fetchArea,
   here: () => navigator.geolocation.getCurrentPosition((p) => { $('#where').value = `${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}`; }, () => { $('#areaerr').textContent = 'This page may not see where you are.'; }),
@@ -248,6 +260,6 @@ function start() {
   if (store.get('tiles')) map.tiles(store.get('tiles'), '');
   hostedSample().then((s) => { S.hosted = !!window.claude; if (s && !store.get('ai')) store.set('ai', JSON.stringify({ provider: 'claude' })); });
   requestAnimationFrame(tick);
-  db.get().then(async (t) => { let p = null; try { p = t && new URLSearchParams(location.search).get('fresh') === null ? readProject(t) : null; } catch { p = null; } if (p) { open(p); } else { await openSample(0); setPlay(true); } window.__plan = { S, get D() { return D; }, get sim() { return sim; }, map, act, go, ask, get v3() { return v3; } }; }); // for tests
+  db.get().then(async (t) => { let p = null; try { p = t && new URLSearchParams(location.search).get('fresh') === null ? readProject(t) : null; } catch { p = null; } if (p) { open(p); } else { await openSample(0); setPlay(true); } H = await createHistory({ app: planHistory, get: () => S.real || S.project, set: takeUp, show: showOther, select: pickOut, blip, say: (t, bad) => note(t, { bad, stay: !bad }), save: (n, b, t) => download(n, new Blob([b], { type: t })), hosted: !!window.claude, note: 'Options are different: they sit side by side in one plan, with the same traffic, so that you can compare them. A branch is a whole plan of its own.' }); await H.open(!!p); window.__plan = { S, H, get D() { return D; }, get sim() { return sim; }, map, act, go, ask, get v3() { return v3; } }; }); // for tests
 }
 start();
