@@ -54,7 +54,7 @@ Details and numbers: [`plan/validation/RESULTS.md`](../plan/validation/RESULTS.m
 | Published engineering figures, 15 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
 | SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 93 to 100 % of links agree. **They part once streets are full** (62 to 81 %) |
 | Busy give-way crossings | A little hopeful: trips take 4 to 22 % less time than in SUMO |
-| Tuning to a count | Finds a made-up truth again at six of seven junctions. On busy streets queues can be 10 to 20 m off |
+| Tuning to a count | Finds a made-up truth again at seven junctions. On busy streets a long queue can be far off, 46 m in one case |
 | Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about 30 % too generous |
 | **A real street with real counts** | **Not done** |
 

@@ -13,6 +13,7 @@ import { setUp, compare, webster, MEASURES, runOnce, lighten, streetShift } from
 import { runChecks } from '../checks.js';
 import { walkReport } from '../access.js';
 import { USES } from '../zoning.js';
+import { degree } from '../geo.js';
 import { readByRules, planPrompt, planState, HINTS } from '../ask.js';
 import { toGeoJSON, toCsv } from '../output.js';
 import { panel, gateOf } from './panels.js';
@@ -183,7 +184,7 @@ function readPlace(t) { let m = t.match(/#map=\d+(?:\.\d+)?\/(-?\d+\.\d+)\/(-?\d
 const SERVER = 'https://overpass.private.coffee/api/interpreter';
 async function fetchArea() {
   const at = readPlace($('#where').value), km = Number($('#size').value), err = $('#areaerr'); if (!at) { err.textContent = 'Paste a map link or coordinates, like 17.4239, 78.4483.'; return; } const b = $('#getit'); b.disabled = true; err.textContent = ''; b.textContent = 'Getting the streets';
-  const m = 111320, dy = (km * 500) / m, dx = dy / Math.cos((at[0] * Math.PI) / 180), box = [at[0] - dy, at[1] - dx, at[0] + dy, at[1] + dx];
+  const m = degree(at[0]), dy = (km * 500) / m.y, dx = (km * 500) / m.x, box = [at[0] - dy, at[1] - dx, at[0] + dy, at[1] + dx];
   try { const r = await fetch(store.get('server') || SERVER, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(overpassQuery(box)) }); if (r.status === 429 || r.status === 504) throw new Error('The map server is busy. Try again in a minute.'); if (!r.ok) throw new Error(`The map server said no (${r.status}).`); const base = readOsm(await r.json(), { box, name: $('#where').dataset.name || `${at[0].toFixed(3)}, ${at[1].toFixed(3)}` }); $('#dlg').close(); open(newProject(base), { fresh: true }); note(`${base.quality.roadKm.toFixed(0)} km of streets. Lanes are known for ${Math.round(base.quality.lanes * 100)} %, the rest are assumed.`, { stay: true }); } catch (e) { err.textContent = e instanceof TypeError ? 'This page cannot reach the map server. Open a file instead.' : e.message; } finally { b.disabled = false; b.textContent = 'Get the streets'; }
 }
 async function openFile(f) { if (/\.(csv|geojsonl?|geojsons|ndjson|gz)$/i.test(f.name)) return addBuildings(f); try { const t = await f.text(); if (/"format"\s*:\s*"alloy-plan"/.test(t.slice(0, 400))) open(readProject(t), { fresh: true }); else { const base = readOsm(parseOsmText(t), { name: f.name.replace(/\.(osm|json|xml)$/i, '') }); open(newProject(base), { fresh: true }); note(`${base.quality.roadKm.toFixed(0)} km of streets. Lanes are known for ${Math.round(base.quality.lanes * 100)} %, the rest are assumed.`, { stay: true }); } $('#dlg').close(); } catch (e) { const err = $('#areaerr'); if (err) err.textContent = e.message; else note(e.message, { bad: true }); } }

@@ -78,15 +78,15 @@ Plan can be tuned to a count made at one junction. `node validation/recover.mjs`
 
 | Junction | Turns that fit before | after | Pace found (true: 0.85) | Queues, m: true / tuned |
 | --- | --- | --- | --- | --- |
-| Sample: Old Mill Road / Station Road | 83 % | 100 % | 0.91 | 34 / 50, 112 / 92, 20 / 26, 46 / 50 |
-| Sample: Stadium Road / Temple Street | 92 % | 100 % | 1.01 | 12 / 14, 26 / 26, 47 / 37, 35 / 44 |
-| Sample: Stadium Road / Station Road | 75 % | 83 % | 0.76 | 24 / 29, 37 / 39, 9 / 18, 41 / 49 |
+| Sample: Old Mill Road / Station Road | 92 % | 100 % | 0.91 | 39 / 37, 113 / 67, 24 / 27, 54 / 59 |
+| Sample: Stadium Road / Temple Street | 67 % | 100 % | 1.03 | 12 / 13, 36 / 35, 33 / 38, 23 / 28 |
+| Sample: Stadium Road / Station Road | 92 % | 100 % | 1.01 | 24 / 26, 40 / 41, 13 / 20, 36 / 44 |
 | Helsinki: Bulevardi / Annankatu | 100 % | 100 % | 0.93 | 2 / 1, 5 / 6, 13 / 13, 1 / 3 |
 | Helsinki: Uudenmaankatu / Yrjönkatu | 89 % | 100 % | 0.89 | 0 / 1, 0 / 0, 5 / 3, 0 / 0 |
 | Helsinki: Fabianinkatu / Eteläesplanadi | 100 % | 100 % | 0.89 | 1 / 2, 3 / 1, 4 / 4 |
 | Helsinki: Unioninkatu / Eteläinen Makasiinikatu | 100 % | 100 % | 0.91 | 0 / 1, 7 / 7, 1 / 2 |
 
-A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 24 Dec 2026, with trips from the buildings: its streets are now about three times as busy, and there tuning does less well. Most queues come out within 10 m, one is 20 m off, and one junction fits 83 % of its turns, just under the 85 % aimed for. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
+A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 24 Dec 2026, with trips from the buildings: its streets are now about three times as busy, and there tuning does less well: most queues come out within 8 m, but the longest is 46 m short, and how closely drivers follow is found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
 
 ## 4. Not checked
 

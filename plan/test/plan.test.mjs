@@ -1,6 +1,6 @@
 // Headless tests of the plan document, the map reader, the network, zoning, walking and the prompt rules.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { area, inset, projector, offsetLine } from '../src/geo.js';
+import { area, inset, projector, degree, gridOf, offsetLine } from '../src/geo.js';
 import { readOsm, parseOsmXml, parseOsmText, overpassQuery, keepsLeft } from '../src/osm.js';
 import { buildNetwork, lightsAt, place } from '../src/network.js';
 import { newProject, applyOps, resolve, readProject, optionOf } from '../src/doc.js';
@@ -16,7 +16,14 @@ import { living } from '../src/people.js';
 const J = JSON.parse(fs.readFileSync(new URL('../samples/sample-district.json', import.meta.url))), base = readOsm(J, { name: 'Sample district', sample: true }), fresh = () => newProject(base), square = [[0, 0], [100, 0], [100, 60], [0, 60]];
 const ok = (p, ops) => { const r = applyOps(p, ops); assert.deepEqual(r.errors, []); return r.project; };
 
-test('projection goes there and back', () => { const P = projector(17.42, 78.45), [x, y] = P.to(17.43, 78.46), [a, b] = P.from(x, y); assert.ok(Math.abs(a - 17.43) < 1e-9 && Math.abs(b - 78.46) < 1e-9); assert.ok(Math.abs(y - 1113.2) < 1); });
+test('projection goes there and back', () => { const P = projector(17.42, 78.45), [x, y] = P.to(17.43, 78.46), [a, b] = P.from(x, y); assert.ok(Math.abs(a - 17.43) < 1e-9 && Math.abs(b - 78.46) < 1e-9); assert.ok(Math.abs(y - 1106.7) < 0.5); });
+test('lengths are right both ways: WGS 84 metres in a degree, as published', () => { // Bowring's series, the one in the usual tables
+  for (const la of [0, 17.4, 51.5, -33.9, 60.2]) { const p = (la * Math.PI) / 180, y = 111132.954 - 559.822 * Math.cos(2 * p) + 1.175 * Math.cos(4 * p), x = 111412.84 * Math.cos(p) - 93.5 * Math.cos(3 * p) + 0.118 * Math.cos(5 * p), d = degree(la); assert.ok(Math.abs(d.y / y - 1) < 2e-6 && Math.abs(d.x / x - 1) < 2e-6, `${la}: ${d.y} ${y}, ${d.x} ${x}`); }
+  assert.ok(Math.abs(degree(17.4, true).y / degree(17.4).y - 1.0058) < 1e-4);
+});
+test('a plan opened before the length was put right still goes back to the same place on the map', () => {
+  const old = { ...base }; delete old.earth; const at = [120, 480], way = { ...old, roads: [{ ...base.roads[0], pts: [at, [220, 480]] }] }, p = newProject(way), v = resolve(p), c = toGeoJSON(p, v, []).features[0].geometry.coordinates[0], w = projector(...base.origin, true).from(...at); assert.ok(Math.abs(c[1] - w[0]) < 1e-6 && Math.abs(c[0] - w[1]) < 1e-6); assert.equal(base.earth, 'wgs84'); assert.ok(Math.abs(gridOf(base).from(...at)[0] - w[0]) > 2e-5, 'a new map uses the right length');
+});
 test('a setback pulls a plot in by the same distance on every side, and says when nothing is left', () => { assert.equal(Math.round(area(inset(square, 10))), 80 * 40); assert.equal(inset(square, 31), null); assert.ok(Math.abs(area(inset([[0, 0], [100, 0], [50, 80]], 5))) < 4000); });
 test('a street moved sideways keeps its distance at a bend', () => { const o = offsetLine([[0, 0], [50, 0], [50, 50]], 5); assert.deepEqual(o[1].map(Math.round), [45, 5]); });
 

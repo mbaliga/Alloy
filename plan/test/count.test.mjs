@@ -1,7 +1,7 @@
 // Counts, tuning and the second source for buildings.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import zlib from 'node:zlib';
 import { readOsm } from '../src/osm.js'; import { newProject, applyOps, readProject, resolve } from '../src/doc.js'; import { setUp } from '../src/study.js'; import { armsOf, geh, cleanCount } from '../src/count.js'; import { tune, measure } from '../src/tune.js'; import { Sim } from '../src/sim.js';
-import { readFootprints, newBuildings } from '../src/footprints.js'; import { projector } from '../src/geo.js'; import { saturation } from '../src/bench.js'; import { toGeoJSON } from '../src/output.js';
+import { readFootprints, newBuildings } from '../src/footprints.js'; import { gridOf } from '../src/geo.js'; import { saturation } from '../src/bench.js'; import { toGeoJSON } from '../src/output.js';
 const base = readOsm(JSON.parse(fs.readFileSync(new URL('../samples/sample-district.json', import.meta.url))), { name: 'S', sample: true }), fresh = () => newProject(base);
 const busy = (net) => net.junctions.filter((j) => j.control === 'signal' && j.ways === 4)[0], ok = (p, ops) => { const r = applyOps(p, ops); assert.deepEqual(r.errors, []); return r.project; };
 
@@ -23,7 +23,7 @@ test('tuning finds hidden traffic and drivers again from a count, and the queues
 });
 test('GEH: the usual examples', () => { assert.equal(geh(100, 100), 0); assert.ok(Math.abs(geh(1000, 1200) - 6.03) < 0.01); assert.equal(geh(0, 0), 0); });
 
-const P = projector(...base.origin), box = (x, y, w = 10, h = 12) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].map(([a, b]) => { const [la, lo] = P.from(a, b); return [lo, la]; }), file = (name, data) => { const b = new Blob([data]); b.name = name; return b; };
+const P = gridOf(base), box = (x, y, w = 10, h = 12) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].map(([a, b]) => { const [la, lo] = P.from(a, b); return [lo, la]; }), file = (name, data) => { const b = new Blob([data]); b.name = name; return b; };
 /** A clear spot: no building within reach and no street. */
 const bare = { ...base, buildings: base.buildings.filter((b) => Math.hypot(b.ring[0][0] - 260, b.ring[0][1] + 60) > 70) }, spot = base.areas.find((a) => a.kind === 'water') ? [260, -60] : [260, -60];
 const has = bare.buildings[0], over = box((Math.min(...has.ring.map((p) => p[0]))), Math.min(...has.ring.map((p) => p[1])), 8, 8), far = box(90000, 90000), A = box(...spot), wk = (r) => `POLYGON((${r.map((p) => p.join(' ')).join(', ')}))`;

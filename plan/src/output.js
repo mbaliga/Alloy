@@ -1,9 +1,9 @@
 // Files that leave Plan. Anything made from OpenStreetMap carries its credit and licence with it.
-import { projector } from './geo.js';
+import { gridOf } from './geo.js';
 import { MEASURES } from './study.js';
 
 export function toGeoJSON(project, view, facts, results = null) {
-  const P = projector(...view.origin), c = ([x, y]) => { const [la, lo] = P.from(x, y); return [Math.round(lo * 1e7) / 1e7, Math.round(la * 1e7) / 1e7]; }, F = [], osm = project.base.source.licence;
+  const P = gridOf(project.base), c = ([x, y]) => { const [la, lo] = P.from(x, y); return [Math.round(lo * 1e7) / 1e7, Math.round(la * 1e7) / 1e7]; }, F = [], osm = project.base.source.licence;
   for (const r of view.source) F.push({ type: 'Feature', id: r.id, properties: { layer: 'street', name: r.name, class: r.cls, lanes_along: r.f, lanes_against: r.b, speed_kmh: r.speed, closed: !!r.closed, new: !!r.added, changed: view.touched.has(r.id), ...(r.foot != null ? { footpath_m: r.foot } : {}), ...(r.cycle ? { cycle_m: r.cycle } : {}) }, geometry: { type: 'LineString', coordinates: r.pts.map(c) } });
   for (const [p, f] of facts) F.push({ type: 'Feature', id: p.id, properties: { layer: 'plot', name: p.name || '', use: p.use, floor_space_ratio: p.far, floors: f.floors, height_m: f.height, floor_area_m2: Math.round(f.gfa), homes: f.homes, jobs: f.jobs }, geometry: { type: 'Polygon', coordinates: [[...p.ring, p.ring[0]].map(c)] } });
   return { type: 'FeatureCollection', name: `${project.name}, ${project.options.find((o) => o.id === project.active).name}`, ...(osm ? { attribution: project.base.source.credit, licence: `Street data ${osm}. If you publish this file, that part must stay under ${osm}.` } : {}), features: F };
