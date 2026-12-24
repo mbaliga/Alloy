@@ -23,55 +23,69 @@ export function drawingPage(d, m = 10) { const w = (d.box.max[0] - d.box.min[0])
 export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1]));
 
 /** The sheet set: plans, then elevations, then sections with the room schedule. All drawings on a sheet share one scale. */
-export function sheets(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
-  const [W, H] = SIZES[size], m = 12, foot = 16, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length), pages = [];
+export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
+/** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
+export function* eachSheet(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
+  const [W, H] = SIZES[size], m = 12, foot = 16, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0;
   for (const [title, all] of set) for (let at = 0; at < all.length; at += 4) {
     const l = all.slice(at, at + 4), n = l.length + (title === 'Sections' && rows ? 1 : 0), cols = n === 1 ? 1 : n <= 2 ? 2 : title === 'Sections' ? 3 : 2, rws = Math.ceil(n / cols), cw = (W - 2 * m) / cols, ch = (H - 2 * m - foot) / rws, items = [];
-    let first = l.map((x) => draw(model, bodies, wasm, x.id, { scale: 100 })); // notes take room on paper, so the scale is settled in a second pass
+    const first = []; for (const x of l) { first.push(draw(model, bodies, wasm, x.id, { scale: 100 })); yield null; } // notes take room on paper, so the scale is settled in a second pass
     const fit = (ds) => Math.max(...ds.map((d) => pickScale(d.box.max[0] - d.box.min[0], d.box.max[1] - d.box.min[1], cw - 10, ch - 16)));
     let s = fit(first), ds = first; for (let k = 0; k < 4; k++) { ds = s === ds[0].scale ? ds : l.map((x) => draw(model, bodies, wasm, x.id, { scale: s })); const t = fit(ds); if (t <= s) break; s = t; }
     ds.forEach((d, i) => { const c = i % cols, r = Math.floor(i / cols), x0 = m + c * cw, y0 = H - m - (r + 1) * ch, w = (d.box.max[0] - d.box.min[0]) / d.scale, h = (d.box.max[1] - d.box.min[1]) / d.scale; items.push(...place(d, x0 + (cw - w) / 2, y0 + 10 + (ch - 10 - h) / 2), { k: 'text', at: [x0 + 4, y0 + 3], s: d.title, size: 3.4, bold: true }, { k: 'text', at: [x0 + cw - 4, y0 + 3], s: `1:${d.scale}`, size: 2.6, align: 'end' }); if (d.kind === 'plan') items.push(...northMark([x0 + cw - 12, y0 + ch - 12], d.north)); });
     if (title === 'Sections' && rows) { const x = m + (l.length % cols) * cw + 6; let y = H - m - 10; items.push({ k: 'text', at: [x, y], s: 'Rooms', size: 3.4, bold: true }); y -= 7; for (const r of rows.slice(0, 40)) { r.forEach((c, i) => items.push({ k: 'text', at: [x + [0, 48, 78][i], y], s: c, size: 2.4 })); y -= 4.6; } }
-    items.push({ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${pages.length + 1}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' });
-    pages.push({ title, size: [W, H], scale: ds[0].scale, items });
+    items.push({ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' });
+    yield { title, size: [W, H], scale: ds[0].scale, items };
   }
-  return pages;
 }
 function northMark(c, north) { const r = -north * Math.PI / 180, q = (x, y) => [c[0] + x * Math.cos(r) - y * Math.sin(r), c[1] + x * Math.sin(r) + y * Math.cos(r)]; return [{ k: 'line', pts: [q(0, -5), q(0, 5)], w: 0.18 }, { k: 'fill', loops: [[q(-2, -2), q(0, 5), q(0, -0.8)]], color: INK }, { k: 'line', pts: [q(-2, -2), q(0, 5), q(2, -2), q(0, -0.8)], closed: true, w: 0.18 }, { k: 'text', at: q(0, 6.4), s: 'N', size: 2.6, align: 'middle', bold: true }]; }
 
-/** A PDF of pages (each { size, items }), vectors and Helvetica only. Characters outside Latin-1 are shown as "?". */
-export function pdf(pages, title = '') {
+const WIN = { '€': 128, '‚': 130, 'ƒ': 131, '„': 132, '…': 133, '†': 134, '‡': 135, 'ˆ': 136, '‰': 137, 'Š': 138, '‹': 139, 'Œ': 140, 'Ž': 142, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151, '˜': 152, '™': 153, 'š': 154, '›': 155, 'œ': 156, 'ž': 158, 'Ÿ': 159 };
+const inHelvetica = (c) => { const x = c.codePointAt(0); return (x > 31 && x < 127) || (x >= 160 && x < 256) || c in WIN; };
+/** Bytes packed the way PDF's RunLengthDecode reads them, as a string of characters 0 to 255. */
+function runs(b) {
+  let s = ''; for (let i = 0; i < b.length;) { let n = 1; while (n < 128 && b[i + n] === b[i]) n++; if (n > 1) { s += String.fromCharCode(257 - n, b[i]); i += n; continue; } let j = i + 1; while (j < b.length && j - i < 128 && b[j] !== b[j + 1]) j++; s += String.fromCharCode(j - i - 1, ...b.subarray(i, j)); i = j; } return s + '\x80';
+}
+/**
+ * A PDF of pages (each { size, items }): vectors, and Helvetica for Latin text. Any other script needs `ink` (ink.js), which draws the words with the
+ * browser's own fonts: they go in as sharp one-colour pictures that can still be searched and copied. Without it such letters are shown as "?".
+ */
+export function pdf(pages, title = '', { ink = null } = {}) {
   const K = 72 / 25.4, n = (v) => (Math.round(v * K * 1000) / 1000).toString(), obj = [], put = (s) => { obj.push(s); return obj.length; };
-  const lat = (s) => [...String(s)].map((c) => { const x = c.codePointAt(0); return c === '(' || c === ')' || c === '\\' ? '\\' + c : x < 127 && x > 31 ? c : x >= 160 && x < 256 ? '\\' + x.toString(8).padStart(3, '0') : '?'; }).join('');
+  const lat = (s) => [...String(s)].map((c) => { const x = c.codePointAt(0); return c === '(' || c === ')' || c === '\\' ? '\\' + c : x < 127 && x > 31 ? c : inHelvetica(c) ? '\\' + (WIN[c] || x).toString(8).padStart(3, '0') : '?'; }).join(''), wideHex = (s) => '<FEFF' + [...Array(s.length).keys()].map((i) => s.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')).join('') + '>', plain = (s) => [...s].every(inHelvetica);
   const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ');
   const wide = 'WMmw@%', slim = "iljtfI.,:;'|! ()/", width = (s, z) => [...s].reduce((a, c) => a + (wide.includes(c) ? 0.85 : slim.includes(c) ? 0.28 : /[A-Z]/.test(c) ? 0.68 : 0.556), 0) * z;
   put('<< /Type /Catalog /Pages 2 0 R >>'); put(''); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); put('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-  const kids = [];
+  const kids = [], pics = new Map(), picture = (s, bold) => { // each piece of writing once
+    const k = (bold ? 'b' : '') + s; if (!pics.has(k)) { const p = ink?.(s, bold), data = p && runs(p.bits); pics.set(k, p ? { ...p, bits: null, name: 'I' + pics.size, id: put(`<< /Type /XObject /Subtype /Image /ImageMask true /Width ${p.w} /Height ${p.h} /BitsPerComponent 1 /Decode [1 0] /Filter /RunLengthDecode /Length ${data.length} >>\nstream\n${data}\nendstream`) } : null); } return pics.get(k); };
   for (const pg of pages) {
+    const has = new Map();
     const s = [`1 J 1 j ${rgb(INK)} RG`]; let pen = null, dash = '';
     for (const i of pg.items) {
       if (i.k === 'fill') { s.push(`${rgb(i.color || tint(i.mat))} rg`); for (const l of i.loops) s.push(l.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + ' h'); s.push('f*'); } else if (i.k === 'text') {
-        const w = width(i.s, i.size), dx = i.align === 'middle' ? -w / 2 : i.align === 'end' ? -w : 0, a = (i.rot || 0) * Math.PI / 180, c = Math.cos(a), t = Math.sin(a);
-        s.push(`BT ${rgb(INK)} rg /${i.bold ? 'B' : 'F'} ${n(i.size)} Tf ${c.toFixed(5)} ${t.toFixed(5)} ${(-t).toFixed(5)} ${c.toFixed(5)} ${n(i.at[0] + dx * c)} ${n(i.at[1] + dx * t)} Tm (${lat(i.s)}) Tj ET`);
+        const T = String(i.s), pic = plain(T) ? null : picture(T, i.bold), w = pic ? pic.adv / pic.px * i.size : width(T, i.size), dx = i.align === 'middle' ? -w / 2 : i.align === 'end' ? -w : 0, a = (i.rot || 0) * Math.PI / 180, c = Math.cos(a), t = Math.sin(a);
+        if (pic) { const k = i.size / pic.px, u = dx - pic.x * k, v = -(pic.h - pic.base) * k, W = pic.w * k, H = pic.h * k; has.set(pic.name, pic.id); s.push(`/Span << /ActualText ${wideHex(T)} >> BDC q ${rgb(INK)} rg ${n(W * c)} ${n(W * t)} ${n(-H * t)} ${n(H * c)} ${n(i.at[0] + u * c - v * t)} ${n(i.at[1] + u * t + v * c)} cm /${pic.name} Do Q EMC`); continue; }
+        s.push(`BT ${rgb(INK)} rg /${i.bold ? 'B' : 'F'} ${n(i.size)} Tf ${c.toFixed(5)} ${t.toFixed(5)} ${(-t).toFixed(5)} ${c.toFixed(5)} ${n(i.at[0] + dx * c)} ${n(i.at[1] + dx * t)} Tm (${lat(T)}) Tj ET`);
       } else { if (i.w !== pen) { pen = i.w; s.push(`${n(pen)} w`); } const D = i.dash ? `[${i.dash.map(n).join(' ')}] 0 d` : '[] 0 d'; if (D !== dash) { dash = D; s.push(D); } s.push(i.pts.map((p, j) => `${n(p[0])} ${n(p[1])} ${j ? 'l' : 'm'}`).join(' ') + (i.closed ? ' s' : ' S')); }
     }
-    const body = s.join('\n'), c = put(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); kids.push(put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(pg.size[0])} ${n(pg.size[1])}] /Contents ${c} 0 R /Resources << /Font << /F 3 0 R /B 4 0 R >> >> >>`));
+    const body = s.join('\n'), c = put(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); kids.push(put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(pg.size[0])} ${n(pg.size[1])}] /Contents ${c} 0 R /Resources << /Font << /F 3 0 R /B 4 0 R >>${has.size ? ` /XObject << ${[...has].map(([k, v]) => `/${k} ${v} 0 R`).join(' ')} >>` : ''} >> >>`));
   }
-  obj[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((k) => k + ' 0 R').join(' ')}] >>`; const info = put(`<< /Title (${lat(title)}) /Producer (Alloy Build) >>`);
+  obj[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((k) => k + ' 0 R').join(' ')}] >>`; const info = put(`<< /Title ${plain(title) ? `(${lat(title)})` : wideHex(title)} /Producer (Alloy Build) >>`);
   let out = '%PDF-1.4\n'; const off = obj.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; }), x = out.length;
   out += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${off.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${x}\n%%EOF\n`; return out;
 }
 
-const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7 };
-/** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. */
+const ACI = { WALL: 7, FLOOR: 8, ROOF: 30, STAIR: 4, COLUMN: 7, VOLUME: 9, WINDOW: 5, GLASS: 151, DOOR: 3, HATCH: 8, DIM: 1, ROOM: 6, TEXT: 6, LEVEL: 1, GROUND: 7, MARK: 2, SECTION: 1 };
+/** Drawings as DXF R12, full size in millimetres, side by side, one layer per kind of thing. Letters outside ASCII are written as \\U+ codes, in a text style with a real font. */
 export function dxf(drawings) {
-  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[^\x20-\x7e]/g, (c) => ({ '²': '%%178', '×': 'x', '°': '%%d' })[c] ?? '?');
+  const o = [], g = (c, v) => o.push(c, v), all = drawings.flatMap((d) => d.items), layers = [...new Set(['TEXT', ...all.map((i) => i.layer || 'TEXT')])], N = (v) => (Math.round(v * 1000) / 1000).toFixed(3), txt = (s) => String(s).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/[^\x20-\x7e]/g, (c) => ({ '×': 'x', '°': '%%d' })[c] ?? '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC');
   g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid'); g(72, 65); g(73, 0); g(40, '0.0'); g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed'); g(72, 65); g(73, 2); g(40, '350.0'); g(49, '200.0'); g(49, '-150.0'); g(0, 'ENDTAB');
-  g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1); for (const l of ['0', ...layers]) { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, ACI[l] || 7); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
+  g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1); for (const l of ['0', ...layers]) { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, ACI[l] || 7); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB');
+  g(0, 'TABLE'); g(2, 'STYLE'); g(70, 2); for (const [k, f] of [['STANDARD', 'txt'], ['WORDS', 'arial.ttf']]) { g(0, 'STYLE'); g(2, k); g(70, 0); g(40, '0.0'); g(41, '1.0'); g(50, '0.0'); g(71, 0); g(42, '2.5'); g(3, f); g(4, ''); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
   let x = 0;
   for (const d of drawings) {
-    const dx = x - d.box.min[0], P = (p) => [p[0] + dx, p[1]], text = (at, s, h, a, r, layer) => { g(0, 'TEXT'); g(8, layer); g(10, N(at[0])); g(20, N(at[1])); g(30, '0.0'); g(40, N(h)); g(1, txt(s)); if (r) g(50, N(r)); if (a) { g(72, a); g(11, N(at[0])); g(21, N(at[1])); g(31, '0.0'); } };
+    const dx = x - d.box.min[0], P = (p) => [p[0] + dx, p[1]], text = (at, s, h, a, r, layer) => { g(0, 'TEXT'); g(8, layer); g(10, N(at[0])); g(20, N(at[1])); g(30, '0.0'); g(40, N(h)); g(1, txt(s)); if (/[^\x20-\x7e°×]/.test(s)) g(7, 'WORDS'); if (r) g(50, N(r)); if (a) { g(72, a); g(11, N(at[0])); g(21, N(at[1])); g(31, '0.0'); } };
     for (const i of d.items) {
       if (i.k === 'fill') continue; const layer = i.layer || 'TEXT';
       if (i.k === 'text') { text(P(i.at), i.s, i.size * d.scale, { middle: 1, end: 2 }[i.align] || 0, i.rot, layer); continue; }

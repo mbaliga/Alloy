@@ -12,13 +12,14 @@ export function rooms(model) {
   }
   return out;
 }
+/** Doors or windows by mark. The marks live in the document, so a list printed last month still holds. */
 export function openings(model, type) {
   const g = new Map();
-  for (const o of model.items) if (o.type === type) { const k = [Math.round(o.w), Math.round(o.h), type === 'window' ? Math.round(o.sill) : o.kind].join('|'); if (!g.has(k)) g.set(k, { w: o.w, h: o.h, sill: o.sill, kind: o.kind, ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); if (o.out) e.faces.add(compass(mul(o.n, o.out), model.doc.site.north)); }
-  return [...g.values()].sort((a, b) => b.ids.length - a.ids.length || b.w * b.h - a.w * a.h).map((e, i) => ({ mark: (type === 'door' ? 'D' : 'W') + (i + 1), count: e.ids.length, ...e, faces: [...e.faces] }));
+  for (const o of model.items) if (o.type === type) { const k = o.src.mark; if (!g.has(k)) g.set(k, { mark: k, w: o.w, h: o.h, sill: o.sill, kind: o.kind, ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); if (o.out) e.faces.add(compass(mul(o.n, o.out), model.doc.site.north)); }
+  return [...g.values()].sort((a, b) => a.mark.slice(1) - b.mark.slice(1)).map((e) => ({ count: e.ids.length, ...e, faces: [...e.faces] }));
 }
 export function materials(bodies) {
-  const g = new Map(); for (const b of bodies) if (['wall', 'slab', 'roof', 'parapet', 'stair', 'column', 'volume', 'dormer', 'dormer-roof'].includes(b.role)) { const k = b.role + '|' + b.mat; g.set(k, (g.get(k) || 0) + b.volume / 1e9); }
+  const g = new Map(); for (const b of bodies) if (['wall', 'plinth', 'slab', 'roof', 'parapet', 'stair', 'column', 'volume', 'dormer', 'dormer-roof'].includes(b.role)) { const k = b.role + '|' + b.mat; g.set(k, (g.get(k) || 0) + b.volume / 1e9); }
   return [...g].map(([k, v]) => { const [role, m] = k.split('|'); return { role, mat: m, label: MATERIALS[m]?.label || m, volume: v }; }).sort((a, b) => b.volume - a.volume);
 }
 export function totals(model) {

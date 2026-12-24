@@ -19,7 +19,8 @@ npm run serve      # then open http://localhost:8766
 
 | To | Do this |
 | --- | --- |
-| Draw a room | **Room**, press at one corner, then the other, or type `6x4` |
+| Draw a room | **Room**, press at one corner, then the other, or type `6x4`: the clear size inside its walls |
+| Raise the floor above the ground | Tap the level twice and set its height, or Settings, **Ground outside** |
 | Push or pull | **Push**, drag any face, then type the distance to correct it |
 | Type a size | Type while drawing. `3.2`, `3200mm`, `12'6"` and `1+2.5` all work |
 | Set a room's width | **Push** in plan view, point at the wall from inside the room, press, type the clear size |
@@ -40,10 +41,10 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/path.js` | Straight and curved wall lines |
 | `src/dxf-in.js`, `src/trace.js` | Reading a DXF, and drawings under the model |
-| `src/project.js`, `src/drawings.js`, `src/paper.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF |
+| `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
 | `src/ifc.js`, `src/meshfile.js`, `src/schedule.js`, `src/sun.js` | IFC4, OBJ and STL, lists, sun |
 | `src/ai.js` | What the model is told, and the retry when a change is refused. The model only sends typed steps |
-| `src/view.js`, `src/tools.js`, `src/snap.js`, `src/panels.js`, `src/app.js` | The 3D view, the drawing tools, snapping, panels and the interface |
+| `src/view.js`, `src/tools.js`, `src/room.js`, `src/snap.js`, `src/panels.js`, `src/app.js` | The 3D view, the drawing tools, snapping, panels and the interface |
 
 ## Test it
 
@@ -59,10 +60,12 @@ What has and has not been checked:
 | Joints, curves, layers, rooms, roofs, dormers, stairs, railings, repeats, volumes | Exact volumes and areas in `npm test` |
 | IFC of both samples, a building with every kind of part, and a real 200 m² house | `ifcopenshell` validation with the express rules, by hand: no issues |
 | DXF of the same | `ezdxf` audit, by hand: no errors |
+| The ten faults an architects' review found | One test each in `test/practice.test.mjs` |
 | DXF in | One file written by `ezdxf`, compared with its own extents |
 | A real house from its printed plan | The Honor, 1921, 198 m²: see the product plan |
 | Sun | A published worked example, within 0.05° |
 | Drawing, typing, pushing, touch, export, light and dark | Headless Chromium with software graphics and simulated touch |
-| **Not checked** | A real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; buildings larger than 200 m²; DXF files from AutoCAD, Revit or Archicad |
+| A building of 1,500 parts on 14 floors | Timed by hand in a simulated browser: a window change 0.2 s, an A1 drawing set 10 s |
+| **Not checked** | A real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 
 Room targets are numbers to design against. They are not a code check.
