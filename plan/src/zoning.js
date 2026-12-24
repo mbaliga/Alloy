@@ -1,6 +1,6 @@
 // What a plot can hold: floor space, homes, jobs, parking and the traffic it makes, from the rules set on it.
 import { area, inset, centroid } from './geo.js';
-import { RATES, PEAKS } from './demand.js';
+import { tripsOf } from './demand.js';
 
 /** Uses, with a hatch so they read without colour. Floor space per home and per job in m² of gross floor. */
 export const USES = {
@@ -16,7 +16,8 @@ export function footprintRing(ring, from, want) {
   for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2, r = inset(ring, m); if (r && area(r) >= want) { lo = m; best = r; } else hi = m; }
   return best;
 }
-export function plotFacts(plot, peak = 'pm') {
+/** drive: the share of trips made by car, two-wheeler or auto, against a town where everyone drives. */
+export function plotFacts(plot, peak = 'pm', drive = 1) {
   const p = { ...PLOT_DEFAULTS, ...plot }, A = Math.abs(area(p.ring)), c = centroid(p.ring);
   if (p.use === 'park') return { area: A, park: A, footprint: 0, floors: 0, height: 0, gfa: 0, homes: 0, people: 0, jobs: 0, spaces: 0, out: 0, in: 0, x: c[0], y: c[1], open: A, far: 0, cover: 0, notes: [] };
   const inner = inset(p.ring, p.setback), can = inner ? area(inner) : 0, notes = [];
@@ -28,6 +29,5 @@ export function plotFacts(plot, peak = 'pm') {
   let homesF = 0, officeF = 0, shopF = 0, otherF = 0;
   if (p.use === 'homes') homesF = gfa; else if (p.use === 'mixed') { shopF = Math.min(foot, gfa); homesF = gfa - shopF; } else if (p.use === 'offices') officeF = gfa; else if (p.use === 'shops') shopF = gfa; else otherF = gfa;
   const homes = Math.floor(homesF / p.homeSize), jobs = Math.round(officeF / p.officeJob + shopF / p.shopJob + otherF / 40), spaces = Math.ceil(homes * p.carsPerHome + officeF / 70 + shopF / 50);
-  const K = PEAKS[peak] || PEAKS.pm, hv = homes * RATES.home, jv = jobs * RATES.job, sv = (shopF / 100) * RATES.shop;
-  return { area: A, park: 0, footprint: foot, ring, floors, height: floors * p.floorH, gfa, homes, people: homes * p.perHome, jobs, spaces, parking: spaces * p.slot, out: hv * K.homeOut + jv * (1 - K.workIn) + sv / 2, in: hv * (1 - K.homeOut) + jv * K.workIn + sv / 2, x: c[0], y: c[1], open: A - foot, far: A ? gfa / A : 0, cover: A ? foot / A : 0, asked: p.far, notes };
+  return { area: A, park: 0, footprint: foot, ring, floors, height: floors * p.floorH, gfa, homes, people: homes * p.perHome, jobs, spaces, parking: spaces * p.slot, ...tripsOf({ homes, jobs, shop: shopF }, peak, drive), x: c[0], y: c[1], open: A - foot, far: A ? gfa / A : 0, cover: A ? foot / A : 0, asked: p.far, notes };
 }

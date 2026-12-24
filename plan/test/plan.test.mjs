@@ -10,6 +10,8 @@ import { setUp, compare, webster, stats } from '../src/study.js';
 import { runChecks } from '../src/checks.js';
 import { readByRules, planPrompt, planState } from '../src/ask.js';
 import { toGeoJSON, toCsv } from '../src/output.js';
+import { tripsOf } from '../src/demand.js';
+import { living } from '../src/people.js';
 
 const J = JSON.parse(fs.readFileSync(new URL('../samples/sample-district.json', import.meta.url))), base = readOsm(J, { name: 'Sample district', sample: true }), fresh = () => newProject(base), square = [[0, 0], [100, 0], [100, 60], [0, 60]];
 const ok = (p, ops) => { const r = applyOps(p, ops); assert.deepEqual(r.errors, []); return r.project; };
@@ -63,7 +65,7 @@ test('every option gets the same traffic: closing, widening, one-way and new str
   assert.ok(g.length, 'the street reaches the edge'); const edge = Math.max(...t.gates.map((q) => q.x)), side = t.gates.filter((q) => q.x > edge - 5).sort((a, b) => a.y - b.y), y = (side[0].y + side[1].y) / 2;
   for (const op of [{ op: 'set_street', id: r.id, set: { closed: true } }, { op: 'set_street', id: r.id, set: { f: 4, b: 4 } }, { op: 'set_street', id: r.id, set: { b: 0 } }, { op: 'add_street', pts: [[edge - 260, y], [edge + 40, y]], cls: 'primary' }]) { const d = setUp(ok(fresh(), [op])).demand; assert.ok(Math.abs(sum(d, 'in') - sum(t, 'in')) <= 1, `${JSON.stringify(op)}: in ${sum(d, 'in')} against ${sum(t, 'in')}`); assert.ok(Math.abs(sum(d, 'out') - sum(t, 'out')) <= 1, `${JSON.stringify(op)}: out ${sum(d, 'out')} against ${sum(t, 'out')}`); assert.ok(Math.abs(d.total - t.total) < 0.02 * t.total); }
 });
-test('a new plot adds its trips to the demand', () => { const p = ok(fresh(), [{ op: 'add_plot', ring: [[215, -120], [330, -118], [332, -22], [214, -20]], use: 'homes', far: 4 }]), a = setUp(p, 'today').demand.total, b = setUp(p).demand.total, f = setUp(p).facts[0][1]; assert.ok(Math.abs(b - a - f.out) < 2, `${b - a} against ${f.out}`); });
+test('a new plot adds its trips and takes away those of the buildings it replaces', () => { const p = ok(fresh(), [{ op: 'add_plot', ring: [[215, -120], [330, -118], [332, -22], [214, -20]], use: 'homes', far: 4 }]), a = setUp(p, 'today').demand.total, b = setUp(p).demand.total, f = setUp(p).facts[0][1], left = new Set(resolve(p).buildings.map((q) => q.id)), gone = base.buildings.filter((q) => !left.has(q.id)).reduce((s, q) => s + tripsOf(living(q), 'pm', 0.35).out, 0); assert.ok(gone > 0 && f.out > 0); assert.ok(Math.abs(b - a - (f.out - gone)) < 2, `${b - a} against ${f.out - gone}`); });
 
 test('walking times follow the paths, and a new stop shortens them', () => { const p = fresh(), v = resolve(p), a = walkReport(v).kinds.school, w = walkReport(resolve(ok(p, [{ op: 'add_place', kind: 'school', x: 500, y: -300 }]))).kinds.school; assert.ok(w.share10 > a.share10); for (const [id, t] of a.time) assert.ok(w.time.get(id) <= t + 1e-6); const b = v.buildings.find((q) => a.time.get(q.id) < Infinity), s = v.places.find((q) => q.kind === 'school'), d = Math.hypot(b.ring[0][0] - s.x, b.ring[0][1] - s.y); assert.ok(a.time.get(b.id) * 1.33 > d * 0.8, 'never faster than a straight line'); });
 test('the scorecard catches a street that is too wide, a plot on a street and a plot with none', () => {
