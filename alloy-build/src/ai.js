@@ -5,6 +5,7 @@ import { TYPES, FACES, USES, MATERIALS, BUILDS } from './doc.js';
 import { compass } from './resolve.js';
 import { mul, mid } from './geom.js';
 import { rooms as roomRows } from './schedule.js';
+import { plotRows } from './land.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
@@ -38,6 +39,7 @@ OPERATIONS
 {"op":"set_build","id":"cavity","name":"Insulated cavity","layers":[["brick",110],["air",50],["insulation",80],["block",100],["render",12]]}   changes or adds a wall type, thicknesses in mm  {"op":"explode","id":"x1"}   turns a repeat into separate parts
 {"op":"clear"}   empties the building, to design a new one
 {"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0,"ground":-600}   ground is the height of the ground outside: with a floor at 0, -600 gives a 600 mm plinth  {"op":"set_project","name":"House"}
+{"op":"set_plot","pts":[[0,0],[12000,0],[12000,18000],[0,18000]],"setbacks":[3000,1500,1500,1500],"height":10000,"coverage":0.6,"far":2}   the plot and its limits. Setback i is for the side from corner i to the next. The state shows what the building uses under "plot": keep inside it  {"op":"add_neighbour","pts":[...],"h":9000}   a building next door: it shades and is never counted
 
 Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the next number after the highest one ever used for that kind, in "last_ids" of the state (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v, railings g, dormers y, repeats x; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
 A "corner" stair turns 90° at a quarter landing as deep as a flight is wide; a "well" stair does so twice, round an open well as long as its middle flight. A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
@@ -58,6 +60,7 @@ export function context(model, selection) {
   return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, last_ids: d.last || {}, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
     elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
     rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
+    ...(model.land?.plot ? { plot: { outline: model.land.plot.outline, build_inside: model.land.plot.may, uses: plotRows(model).rows } } : {}), ...(model.land?.neighbours.length ? { neighbours: model.land.neighbours.map((n) => ({ id: n.id, outline: n.outline, height: n.z1 - n.z0 })) } : {}), ...(model.land?.surface ? { ground_at_corners: (model.levels[0].outline || model.land.plot?.outline || []).slice(0, 12).map((p) => [...p.map(r), r(model.groundAt(p))]) } : {}),
     warnings: model.notes, selection: selection || null };
 }
 /** One turn. tryApply(ops) validates and builds (throws with a plain reason). Returns { explanation, ops, result, turn }. */

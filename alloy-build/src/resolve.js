@@ -2,6 +2,7 @@
 // rooms found. No solids here. `wasm` is the Manifold module; only its 2D CrossSection is used, to merge wall footprints.
 import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copiesOf } from './doc.js';
 import { pathOf } from './path.js';
+import { landOf } from './land.js';
 import { unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const PLINTH = 1500; // a floor raised by more than this stands on something else: columns, or a level that is not drawn yet
@@ -127,9 +128,11 @@ export function resolve(doc, wasm) {
   for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), net = w.len * w.h - w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), side = (s) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.find((r) => inside(p, r.poly) && !r.holes.some((h) => inside(p, h))) || null; }, A = side(1), B = side(-1); if (A && B || !A && !B) continue; const r = A || B; r.glass += net / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
   for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(q.p, q.n, s * (w.t / 2 + 30)), w.lv.outline)) : []; }
-  const ground = doc.site.ground || 0, low = levels.find((l) => l.walls.length), rise = low ? low.elev - ground : 0; // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
-  if (rise > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = rise; for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = rise; } else if (rise > PLINTH) notes.push(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it`);
-  return { doc, levels, items, byId, notes, ground, level: (id) => L.get(id) };
+  const flat = doc.site.ground || 0, land = landOf(doc), groundAt = (p) => land?.heightAt(p) ?? flat, low = levels.find((l) => l.walls.length), hs = low && land?.surface ? low.outlines.flat().map(groundAt) : [flat], ground = Math.max(...hs), rise = low ? low.elev - ground : 0, deep = (pts) => low.elev - Math.min(...pts.map(groundAt)); // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
+  if (low && (land?.surface ? deep(low.outlines.flat()) : rise) > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = Math.max(0, deep(w.poly)); for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = Math.max(0, deep([c.at])); } else if (rise > PLINTH) notes.push(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it`);
+  if (land?.surface && low && rise < -1 && rise > -low.height / 2) notes.push(`The ground stands up to ${(-rise / 1000).toFixed(2)} m above the ${low.name} floor at its walls. Raise the floor, or keep the earth off the wall`);
+  if (land?.plot?.none) notes.push('The setbacks leave nothing of the plot to build on');
+  return { doc, levels, items, byId, notes, ground, groundAt, land, level: (id) => L.get(id) };
 }
 /**
  * How a stair with n risers lies on plan: `runs` (each { p: middle of its first riser, u, deg, n: risers, from: risers below it, end }), `lands`

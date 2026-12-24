@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { num, VIEWPORT } from '../../packages/core/src/tokens.js';
+import { massMesh } from './land.js';
 import { MATERIALS } from './doc.js';
 
 const K = 1e-3, hex = (h) => new THREE.Color(h), AXC = VIEWPORT.axes, FX = VIEWPORT.fixed;
@@ -55,8 +56,17 @@ export function createView(el, { onFrame } = {}) {
     }
   }
   function placeGrid() { const e = box.isEmpty(), c = e ? new THREE.Vector3(4, 3, 0) : box.getCenter(new THREE.Vector3()), s = e ? new THREE.Vector3(10, 10, 3) : box.getSize(new THREE.Vector3()), r = Math.max(8, Math.hypot(s.x, s.y) * 0.75), u = grid.material.uniforms; u.uC.value.set(c.x, c.y); u.uR.value = r; grid.scale.set(r * 7, r * 7, 1); grid.position.set(c.x, c.y, land - 0.004); }
-  /** Height of the ground outside, in mm. */
-  function setLand(mm) { if (Math.abs(land - mm / 1000) < 1e-6) return; land = mm / 1000; ground.position.z = land - 0.002; grid.position.z = land - 0.004; dirty = true; }
+  /** The ground outside, flat at a height or shaped by a survey, with the plot and the neighbours (land.js). */
+  let siteKey = null; const landG = new THREE.Group(); scene.add(landG);
+  function setLand(mm, L) {
+    if (Math.abs(land - mm * K) > 1e-6) { land = mm * K; ground.position.z = land - 0.002; grid.position.z = land - 0.004; dirty = true; }
+    const key = L ? L.site : null; if (key === siteKey) return; siteKey = key; dirty = true; for (const m of [...landG.children]) { landG.remove(m); m.geometry.dispose(); m.material.dispose(); } grid.visible = !L?.surface; if (!L) return;
+    const mesh = (pos, idx, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals(); const m = new THREE.Mesh(f, mat); landG.add(m); return m; }, line = (pts, color, dash) => { const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), m = new THREE.Line(g, dash ? new THREE.LineDashedMaterial({ color, dashSize: 0.5, gapSize: 0.3 }) : new THREE.LineBasicMaterial({ color })); if (dash) m.computeLineDistances(); landG.add(m); return m; };
+    if (L.surface) { const m = mesh(L.surface.points.flat(), L.surface.triangles.flat(), new THREE.MeshStandardMaterial({ color: 0xcfd6c4, roughness: 1, side: THREE.DoubleSide })); m.receiveShadow = true; const lo = L.surface.box.min[2], hi = L.surface.box.max[2], step = [0.25, 0.5, 1, 2, 5].find((v) => (hi - lo) / v < 40) || 10; for (const c of L.surface.contours(step)) line([...c.line, ...(c.closed ? [c.line[0]] : [])].map((p) => [p[0], p[1], c.z + 0.02]), 0x8d9a7c); }
+    for (const n of L.neighbours) { const b = massMesh(n), m = mesh(b.mesh.pos.map((v) => v * K), b.mesh.idx, new THREE.MeshStandardMaterial({ color: 0xdfe3e4, roughness: 1, transparent: true, opacity: 0.75 })); m.castShadow = true; }
+    const on = (p) => [p[0] * K, p[1] * K, (L.heightAt(p) ?? mm) * K + 0.03], ring = (o) => { const out = []; o.forEach((p, i) => { const q = o[(i + 1) % o.length], N = L.surface ? 16 : 1; for (let j = 0; j < N; j++) out.push(on([p[0] + (q[0] - p[0]) * j / N, p[1] + (q[1] - p[1]) * j / N])); }); out.push(out[0]); return out; };
+    if (L.plot) { line(ring(L.plot.outline), 0xb3432f); if (L.plot.may) line(ring(L.plot.may), 0xb3432f, true); }
+  }
   function aim() { const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), r = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length() * 0.75 + 2, d = new THREE.Vector3(...sunDir).normalize(); sun.target.position.copy(c); sun.position.copy(c).addScaledVector(d, r * 2.5); const s = sun.shadow.camera; s.left = s.bottom = -r * 1.4; s.right = s.top = r * 1.4; s.near = 0.1; s.far = r * 6; s.updateProjectionMatrix(); sun.shadow.needsUpdate = true; }
   /** dir: unit vector to the sun, or null for the studio light. */
   function setSun(dir) { const up = dir && dir[2] > 0; sunDir = dir ? (up ? dir : [0, 0, 1]) : [-0.8, -0.42, 0.85]; sun.intensity = dir ? (up ? 2.6 * Math.min(1, dir[2] * 5 + 0.15) : 0) : 2.7; hemi.intensity = dir ? (up ? 2.2 : 0.6) : 2.7; aim(); dirty = true; }
@@ -66,7 +76,7 @@ export function createView(el, { onFrame } = {}) {
     if (on) for (const c of caps) { const sh = shapes(c.loops); if (!sh.length) continue; const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: hex(c.color) })); m.position.z = cutZ * K + 0.001; m.scale.setScalar(K); const l = c.loops.flatMap((q) => q.flatMap((p, i) => { const n = q[(i + 1) % q.length]; return [p[0] * K, p[1] * K, 0, n[0] * K, n[1] * K, 0]; })), lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(l, 3)); const e = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: theme.edge })); e.position.z = cutZ * K + 0.004; G.cap.add(m, e); }
     if (on && lines.length) { const l = lines.flatMap((q) => q.pts.flatMap((p, i) => { const n = q.pts[i + 1] || (q.closed ? q.pts[0] : null); return n ? [p[0] * K, p[1] * K, 0, n[0] * K, n[1] * K, 0] : []; })), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(l, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: theme.edge })); e.position.z = cutZ * K + 0.004; G.cap.add(e); }
     if (on !== was) { cam = on ? ortho : persp; ctl.object = cam; ctl.enableRotate = !on; ctl.screenSpacePanning = true; nav(); if (on) { ortho.up.set(0, 1, 0); } resize(); frame(); }
-    sun.castShadow = !on; ground.visible = !on; style(); dirty = true;
+    sun.castShadow = !on; ground.visible = !on && !siteKey?.terrain.length; style(); dirty = true;
   }
   /** Drawings to trace: [{ key, kind:'image', url, corners, z, fade } | { key, kind:'dxf', lines, z, fade }], in mm. In plan they lie just under the cut, so floors do not hide them. */
   const under = new Map(); let underAt = [];

@@ -101,6 +101,20 @@ A drawing set of a large building is also drawn a step at a time, so the page no
 
 **Limits.** The filling under a raised floor is not drawn, and there are no steps up to it yet. PDF writing in other scripts is a one-colour picture that can be searched and copied, not a font. In a DXF, the program that opens it needs a font with that script.
 
+## The ground, first part (24 Dec 2026)
+
+Build now knows the plot it stands on. The site is kept in one format shared with Alloy Plan (`packages/site`): Plan owns what is outside the plot line, Build what is inside.
+
+- A plot by its size or its corners, with a setback for each side, and limits on height, coverage and floor space ratio, measured on the built model as you design
+- The ground from a survey file: contours, a sloping ground line in elevations and sections, and walls that go down to the ground where it falls
+- Digging and filling for the lowest floor, worked out on the survey
+- Neighbours that shade and are drawn, and are never counted or exported as the building
+- A site plan that leads the drawing set, and the plot, ground and map position in IFC
+
+**Rules it keeps.** Heights carry a grade: site survey, laser or drone, satellite. Digging is refused on satellite heights, and only a person can call heights surveyed. The limits are the ones you type, not a code check. A level more than half under the ground is left out of the floor space ratio, and height is taken from the average ground at the walls: city rules differ, so check yours.
+
+**Not there yet.** Steps and ramps up to a raised floor, retaining walls, changed ground levels on the plot, city rule sets, and rain and drains, which come next.
+
 ## Stages after that
 
 | Stage | What it adds | Done when |
