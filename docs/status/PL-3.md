@@ -9,7 +9,7 @@ Branch `claude/project-thread-0fpmw7`. Asked for by the owner on 24 Dec 2026: "S
 | Chief town planner: housing by a lake | 4,012 homes on Shah Hatim Talab, every check fine | `water` fails: 14.4 ha on Shah Hatim Talab. Buildings within 30 m or 9 m of the shore get a warning |
 | The same, on a park | 4,507 homes on Lake Park, park access unchanged | `parks` fails: 10.1 ha built on. The park is no longer one to walk to |
 | The same plot drawn twice | 513 + 513 homes, nothing said | `twice` fails: 1.5 ha drawn twice. The homes count once |
-| Urban designer: close a main street | "Trips take 6 % less time" and no more | Trips take 22 % **more** time, and the headline names Stadium Road (+37 %). Six streets gain traffic, listed and on the map |
+| Urban designer: close a main street | "Trips take 6 % less time" and no more | Trips take 22 % **more** time, and the headline names Stadium Road (+37 %). Seven streets gain traffic, listed and on the map |
 | Transport modeller: trust the evening peak | 1,878 trips an hour on 2.25 km² of Tolichowki, none from its buildings, 31 km/h, no caution | 2,665 trips, 55,000 people, 30 km/h. **Still about twice the real speed**, so the scorecard now says the traffic is a guess |
 | Drainage, groundwater, pipes | Not possible, and the prompt said only that it did not understand | Still not possible. The prompt says so and changes nothing |
 | GIS analyst: second source of buildings | Worked. The export leaves out buildings, lakes and stops | The same. Export belongs to a later stage |
@@ -31,7 +31,7 @@ The closure changed its answer because the streets are fuller once people live t
 
 ## Commands
 
-From `plan/`: `npm test` (59 pass), `npm run validate` (15 figures inside their bands), `node validation/recover.mjs`, `npm run test:ui` (8 tests, run in CI).
+From `plan/`: `npm test` (59 pass), `npm run validate` (15 figures inside their bands), `node validation/recover.mjs`, `npm run test:ui` (9 tests, run in CI).
 
 ## Known limits
 
