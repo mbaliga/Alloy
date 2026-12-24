@@ -70,4 +70,4 @@ About two sessions, after the split of the shared core. Draft can take the same 
 
 ## Not tried
 
-A real GitHub account (a stand-in with the behaviour of GitHub's real answers was used), a real phone or iPad, a history of thousands of versions on a slow machine. Safari clears a site's data after some weeks without a visit unless the app is on the home screen, so a history that matters should also be in a folder, a repository or a file.
+A real GitHub account (a stand-in with the behaviour of GitHub's real answers was used), a real phone or iPad, a history of thousands of versions on a slow machine. Safari can clear a site's data after seven days of use without a visit, unless the app is on the home screen, so a history that matters should also be in a folder, a repository or a file.
