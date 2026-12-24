@@ -18,6 +18,7 @@ COMMERCIAL = (
         "packages/core/LICENSE",
         "packages/kernel/LICENSE",
         "packages/solver2d/LICENSE",
+        "plan/LICENSE",
         "runner/LICENSE",
     ),
 )

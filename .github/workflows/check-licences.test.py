@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / ".github/workflows/check-licences.py"
 FILES = (
     "LICENSE", "alloy-build/LICENSE", "android/LICENSE", "slicer-ports/LICENSE", "forge/LICENSE",
-    "draft/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE",
+    "draft/LICENSE", "plan/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE",
     "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/tokens/LICENSE",
     "packages/conformance/step/LICENSE", "forge/src/ext/LICENSE",
     "forge/examples/ext/LICENSE", "docs/licences/alloy-paid-commercial.md",
