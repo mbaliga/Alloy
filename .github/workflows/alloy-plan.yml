@@ -1,0 +1,45 @@
+name: Alloy Plan (urban planning)
+
+# plan/ bundles packages/core/src/ai.js, tokens.js and packages/tokens, and takes its logo from forge/brand.
+on:
+  push:
+    branches: [main]
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+  pull_request:
+    paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alloy-plan-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: plan
+
+jobs:
+  test:
+    name: Map, plan, drivers and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plan/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Drivers against published figures
+        run: npm run validate
+      - run: npm run build
+      - name: Install Playwright and select the runner's Chrome
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - run: npm run test:ui
