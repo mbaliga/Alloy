@@ -1,7 +1,7 @@
 // Alloy Build: the page. One document, one undo list; every change is a list of ops through commit().
 import Module from 'manifold-3d/manifold.js';
 import wasmBytes from 'manifold-3d/manifold.wasm';
-import { PROVIDERS, noModel, needsKey } from '../../packages/core/src/ai.js';
+import { PROVIDERS, noModel, needsKey } from '../../packages/core/src/models.js';
 import { emptyDoc, migrate, applyOps, TYPES, MATERIALS, USES, sortedLevels, clone, OpError, BUILDS } from './doc.js';
 import { resolve } from './resolve.js';
 import { createSolids } from './solids.js';
