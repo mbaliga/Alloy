@@ -10,6 +10,8 @@ const NAME = { t: 'thickness', h: 'height', h2: 'height at the end', base: 'heig
 const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v), show = (v) => (v === undefined || v === '' || v === null ? 'auto' : v === true ? 'on' : isPt(v) ? `${num(v[0])}, ${num(v[1])}` : typeof v === 'object' ? 'changed' : String(num(v)));
 const nameOf = (e) => (e.name && e.name !== e.id ? `${e.name} (${e.id})` : `${TYPES[e.type].label} ${e.id}`), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
 const keyed = (rooms) => { const n = {}; return new Map(rooms.map((r) => { const k = `${r.level}|${r.name}`; n[k] = (n[k] || 0) + 1; return [`${k}|${n[k]}`, r]; })); };
+/** A step as the history says it: “Wall w1: thickness”, where the building's own log has “Changed w1: t”. */
+export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(text), e = m && d.elements.find((x) => x.name === m[1] || x.id === m[1]); return e ? `${nameOf(e)}: ${m[2].split(', ').map((k) => NAME[k] || k).join(', ')}` : text; }
 /** The one step every point of an element took, or null when it changed shape. */
 function shift(a, b) { const P = (e) => [...['a', 'b', 'at'].map((k) => e[k]).filter(isPt), ...(e.pts || [])], p = P(a), q = P(b); if (!p.length || p.length !== q.length) return null; const v = sub(q[0], p[0]); return (v[0] || v[1]) && p.every((x, i) => dist(sub(q[i], x), v) < 0.5) ? v : null; }
 

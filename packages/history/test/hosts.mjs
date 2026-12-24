@@ -4,7 +4,7 @@
 import http from 'node:http'; import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs';
 import { git, out, tmp } from './toy.mjs';
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE', 'access-control-allow-headers': 'Authorization, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Unmodified-Since, X-Requested-With', 'access-control-expose-headers': 'ETag, Link, X-RateLimit-Remaining' };
-const listen = (f) => new Promise((ok) => { const s = http.createServer(async (q, r) => { const parts = []; for await (const c of q) parts.push(c); if (q.method === 'OPTIONS') { r.writeHead(204, CORS); return r.end(); } f(q, r, Buffer.concat(parts)); }); s.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${s.address().port}`, close: () => new Promise((d) => { s.closeAllConnections(); s.close(d); }) })); });
+const listen = (f) => new Promise((ok) => { const s = http.createServer(async (q, r) => { const parts = []; for await (const c of q) parts.push(c); if (q.method === 'OPTIONS') { r.writeHead(204, CORS); return r.end(); } f(q, r, Buffer.concat(parts)); }); s.keepAliveTimeout = 0; /* the tests block this process while Git runs, and a line dropped meanwhile would look like a dead host */ s.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${s.address().port}`, close: () => new Promise((d) => { s.closeAllConnections(); s.close(d); }) })); });
 export function bare() { const d = tmp(); git(d, ['init', '-q', '--bare', 'r.git']); git(d + '/r.git', ['config', 'http.receivepack', 'true']); return d; }
 
 export async function gitServer(root, token) {

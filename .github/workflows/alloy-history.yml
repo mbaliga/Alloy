@@ -18,9 +18,9 @@ concurrency:
 
 jobs:
   test:
-    name: Formats, hosts and pages
+    name: Formats and hosts
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,32 +29,44 @@ jobs:
       - name: Against Git itself
         run: node --test test/*.test.mjs
         working-directory: packages/history
+      - name: The way each app keeps its design
+        run: |
+          (cd plan && npm ci --no-audit --no-fund && node --test test/history.test.mjs)
+          (cd alloy-build && npm ci --no-audit --no-fund && node --test test/history.test.mjs)
+  pages:
+    name: Pages in ${{ matrix.browser }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Build Plan and Build
         run: |
           (cd plan && npm ci --no-audit --no-fund && npm run build) & P=$!
           (cd alloy-build && npm ci --no-audit --no-fund && npm run build)
           wait $P
-      - run: node --test test/history.test.mjs
-        working-directory: plan
-      - run: npm test
-        working-directory: alloy-build
-      - name: Install Playwright with Firefox and WebKit, and select the runner's Chrome
+      - name: Install Playwright, and the browser unless it is the runner's Chrome
+        env:
+          BROWSER: ${{ matrix.browser }}
         run: |
           tools_dir="$RUNNER_TEMP/playwright"
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
-          (cd "$tools_dir" && npx playwright install --with-deps firefox webkit)
+          if [ "$BROWSER" != chromium ]; then (cd "$tools_dir" && npx playwright install --with-deps "$BROWSER"); fi
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - name: Pages in Chrome, Firefox and WebKit
-        run: node packages/history/test/ui.mjs --shots "$RUNNER_TEMP/shots"
+      - name: Pages
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node packages/history/test/ui.mjs --shots "$RUNNER_TEMP/shots"
         env:
-          BROWSERS: chromium,firefox,webkit
+          BROWSERS: ${{ matrix.browser }}
           SHOTS_IN_LOG: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: alloy-history-pages
+          name: alloy-history-pages-${{ matrix.browser }}
           retention-days: 5
-          path: |
-            ${{ runner.temp }}/shots
-            plan/dist
-            alloy-build/dist
+          path: ${{ runner.temp }}/shots

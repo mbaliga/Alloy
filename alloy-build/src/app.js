@@ -20,7 +20,7 @@ import { createPanels } from './panels.js';
 import { dxfAsset, imageAsset, assetId, takeAssets, checkAsset, corners, lines as dxfLines, makeTracer } from './trace.js';
 import { DxfError } from './dxf-in.js';
 import { createHistory } from '../../packages/history/src/panel.js';
-import { buildHistory } from './history.js';
+import { buildHistory, plainStep } from './history.js';
 
 const $ = (s) => document.querySelector(s), h = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k === 'on') for (const [n, f] of Object.entries(v)) e.addEventListener(n, f); else if (k === 'html') e.innerHTML = v; else if (k === 'text') e.textContent = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); } e.append(...kids.flat().filter((x) => x != null && x !== false)); return e; };
 const ib = (ic, label, fn, more = {}) => h('button', { type: 'button', className: 'ic', title: label, 'aria-label': label, html: icon(ic), on: { click: fn }, ...more });
@@ -49,7 +49,7 @@ function commit(ops, { actor = 'user', quiet } = {}) {
   const before = S.errors.length; S.pre = null; const b = buildOf(r.doc);
   for (const l of b.model.levels) for (const q of l.rooms) if (q.tag) q.tag.at = q.at.map(Math.round); // a room's name stays in the middle of its room
   S.undo.push(S.doc); if (S.undo.length > 200) S.undo.shift(); S.redo = []; S.doc = r.doc; S.sel = S.sel.filter((id) => b.model.byId.has(id)); if (!S.doc.levels.some((l) => l.id === S.level)) S.level = S.doc.levels[0].id; if (S.room) S.room = b.model.levels.flatMap((l) => l.rooms).find((q) => q.id === S.room.id) || null;
-  show(b); save(); H?.step(r.log, actor === 'user' ? 'you' : 'ai'); if (!quiet) blip(880); if (b.errors.length > before) say(b.errors.at(-1).message, true); return r.ids;
+  show(b); save(); H?.step(r.log.map((t) => plainStep(t, r.doc)), actor === 'user' ? 'you' : 'ai'); if (!quiet) blip(880); if (b.errors.length > before) say(b.errors.at(-1).message, true); return r.ids;
 }
 function step(from, to) { if (!S[from].length || H?.looking) return; tools.cancel(); S[to].push(S.doc); S.doc = S[from].pop(); S.pre = null; if (!S.doc.levels.some((l) => l.id === S.level)) S.level = S.doc.levels[0].id; S.room = null; const b = buildOf(S.doc); S.sel = S.sel.filter((id) => b.model.byId.has(id)); show(b); save(); if (from === 'undo') H?.back(); else H?.again(); blip(from === 'undo' ? 440 : 560); }
 const undo = () => step('undo', 'redo'), redo = () => step('redo', 'undo');

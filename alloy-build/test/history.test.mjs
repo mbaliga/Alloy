@@ -1,6 +1,6 @@
 // Version history of a building: what becomes a version, what a comparison says, and two people's work coming together.
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { applyOps, emptyDoc } from '../src/doc.js'; import { sample } from '../src/samples.js'; import { buildHistory as app } from '../src/history.js';
+import { applyOps, emptyDoc } from '../src/doc.js'; import { sample } from '../src/samples.js'; import { buildHistory as app, plainStep } from '../src/history.js';
 import { Session } from '../../packages/history/src/session.js'; import { memoryStore } from '../../packages/history/src/store.js';
 function open(doc = sample('house')) { const h = { doc: { ...doc, assets: {} } }; h.s = new Session({ app, store: memoryStore(), host: { get: () => h.doc, set: (d) => { h.doc = d; }, show() {}, changed() {} } }); h.do = (...ops) => { const { assets, ...d } = h.doc, r = applyOps(d, ops, { actor: 'user' }); h.doc = { ...r.doc, assets }; h.s.step(r.log); return r.ids; }; return h; }
 const M = 'refs/heads/main', B = 'refs/heads/b', texts = (l) => l.map((c) => `${c.group}: ${c.text}`), el = (h, id) => h.doc.elements.find((e) => e.id === id), plain = (d) => JSON.parse(JSON.stringify(d));
@@ -30,3 +30,4 @@ test('one size changed two ways is asked about; a pair that cannot stand togethe
 test('a big building: 6,000 elements make a version in well under a second, and a hundred versions stay small', async () => {
   const d = emptyDoc('Tower'); d.elements = Array.from({ length: 6000 }, (_, i) => ({ id: 'c' + (i + 1), type: 'column', level: 'L0', at: [(i % 100) * 4000, Math.floor(i / 100) * 4000], w: 300, d: 300, shape: 'rect', dir: 0, h: '', mat: 'concrete' })); d.last = { c: 6000 }; const h = open(d); await h.s.open(); const t0 = performance.now(), s0 = await h.s.store.size(); for (let i = 0; i < 20; i++) { h.doc = { ...h.doc, elements: h.doc.elements.map((e, k) => (k === i * 7 ? { ...e, w: 400 + i } : e)) }; h.s.step('Wider'); await h.s.save(); } const ms = (performance.now() - t0) / 20, kb = (await h.s.store.size() - s0) / 20 / 1024; console.log(`# 6,000 elements: ${ms.toFixed(0)} ms and ${kb.toFixed(0)} KB a version`); assert.ok(ms < 1500 && kb < 200);
 });
+test('a step reads as a person would say it', () => { const { assets, ...d } = open().doc, r = applyOps(d, [{ op: 'set', id: 'w1', set: { t: 300, h: 2800 } }], { actor: 'user' }); assert.deepEqual(r.log.map((t) => plainStep(t, r.doc)), ['Wall w1: thickness, height']); assert.equal(plainStep('Changed the site', r.doc), 'Changed the site'); });
