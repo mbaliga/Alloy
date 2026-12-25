@@ -1,7 +1,7 @@
 // The built app in a real browser engine: traffic runs, a street is changed, a plot is drawn by touch, two options are compared, a model
 // is asked (its reply is canned), an area is opened (the map server's reply is canned) and a plan survives a save.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { groundTests } from './ui.ground.mjs';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { groundTests } from './ui.ground.mjs'; import { layerTests } from './ui.layers.mjs';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
 let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
 const srv = http.createServer((q, r) => { if (q.url !== '/') { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': 'text/html' }); r.end(fs.readFileSync(page)); });
@@ -17,7 +17,7 @@ async function open(o = {}) {
 const ok = async ({ bad, out, c }, allow = []) => { assert.deepEqual(bad, []); assert.deepEqual(out.filter((u) => !allow.some((a) => u.startsWith(a))), [], 'nothing else leaves the browser'); await c.close(); };
 
 const TESTS = {
-  ...groundTests({ open, ok, cors }),
+  ...groundTests({ open, ok, cors }), ...layerTests({ open, ok }),
   async 'desktop: cars drive, a street is closed as Option A, 3D and walk open, undo'() {
     const t = await open(), { p, shot, on } = t; await p.waitForFunction(() => window.__plan.sim.n > 30); await p.mouse.click(...await on('Station Road')); await p.waitForSelector('[data-act=close]'); await shot('street');
     await p.click('[data-act=close]'); assert.deepEqual(await p.evaluate(() => [window.__plan.S.project.options.length, window.__plan.D.view.source.some((r) => r.closed)]), [2, true]); await p.click('#hr [data-act=undo]'); assert.equal(await p.evaluate(() => window.__plan.D.view.source.some((r) => r.closed)), false);

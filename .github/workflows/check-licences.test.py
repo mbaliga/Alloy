@@ -12,7 +12,7 @@ CHECK = ROOT / ".github/workflows/check-licences.py"
 FILES = (
     "LICENSE", "alloy-build/LICENSE", "android/LICENSE", "slicer-ports/LICENSE", "forge/LICENSE",
     "draft/LICENSE", "plan/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE", "packages/doc/LICENSE",
-    "packages/history/LICENSE", "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/tokens/LICENSE",
+    "packages/history/LICENSE", "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/survey/LICENSE", "packages/tokens/LICENSE",
     "packages/conformance/step/LICENSE", "forge/src/ext/LICENSE",
     "forge/examples/ext/LICENSE", "docs/licences/alloy-paid-commercial.md",
 )

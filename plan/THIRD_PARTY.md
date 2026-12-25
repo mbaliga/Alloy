@@ -13,6 +13,7 @@ Alloy Plan itself is under the [Alloy Paid Commercial Licence](LICENSE). It incl
 | [SUMO](https://eclipse.dev/sumo/) | EPL-2.0 | A yardstick for `validation/sumo/`, installed separately by whoever runs that check. Not included, linked or shipped |
 
 | `packages/site` | [Alloy Paid Commercial Licence](../packages/site/LICENSE) | Heights, contours and the shared site format; own code, no third-party parts; bundled into the page |
+| `packages/survey` | [Alloy Paid Commercial Licence](../packages/survey/LICENSE) | Reads drawings, surveys, tables and pictures the person opens; own code from the published formats, no third-party parts; bundled into the page |
 
 ## Ground heights
 
@@ -37,3 +38,9 @@ The driver model is own code written from published descriptions: the Intelligen
 Streets, buildings and places a user opens come from OpenStreetMap: **© OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright)**. The credit stays on the map, on pictures and in exported files. The exports that carry map data say so and name the licence.
 
 A user can add buildings from a file they downloaded. Plan ships none of these. It uses all of them under ODbL and adds the maker to the credit: Google Open Buildings (offered under CC BY 4.0 or ODbL), Microsoft building footprints (ODbL) and Overture Maps buildings (ODbL). `samples/sample-district.json` is invented by `tools/make-sample.mjs` and holds no OpenStreetMap data.
+
+## Files the person brings
+
+Plan ships no soil or survey data and fetches none. A file the person opens stays in their browser, and the layer keeps the maker, date and licence they give it. The limits for low, medium and high in soil tests are those used by the Indian Council of Agricultural Research (Indian Institute of Soil Science) for the Soil Health Card; numbers are facts, no text was copied.
+
+`packages/survey/test/files/dem.tif` is a 60 by 60 corner of Copernicus GLO-30, used in tests only, under the terms and notice above. The other test files are invented by `packages/survey/tools/make-files.py`.

@@ -17,7 +17,7 @@ const range = (label, key, k, v, lo, hi, step, fmt) => `<div class="f"><label fo
 const chips = (act, list, on) => `<div class="chips">${list.map(([id, t]) => `<button class="chip ${id === on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${id === on}">${t}</button>`).join('')}</div>`;
 export const gateOf = (D, at) => D.demand.gates.find((g) => g.key === at) || { in: 0, out: 0 };
 
-export function panel(S, D, sim, esc) { const s = S.sel; return s ? (P[s.kind]?.(S, D, sim, esc) ?? '') : S.tab === 'drivers' ? P.drivers(S, D, sim, esc) : P.checks(S, D, sim, esc); }
+export function panel(S, D, sim, esc) { const s = S.sel; return s ? (P[s.kind]?.(S, D, sim, esc) ?? '') : S.tab === 'layers' ? panel.layers() : S.tab === 'drivers' ? P.drivers(S, D, sim, esc) : P.checks(S, D, sim, esc); }
 panel.show = (f, v) => (FMT[f] || FMT.n)(v);
 const linksOf = (D, s) => D.net.links.filter((l) => s.ids.includes(l.road) || (l.alias && l.alias.some((a) => s.ids.includes(a))));
 panel.live = (S, D, sim, what) => {
