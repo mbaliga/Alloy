@@ -88,7 +88,7 @@ export const TYPES = {
 /** Said when a new longitude brings its own clock along. */
 export const zoneWords = (site) => `Hours from UTC are now ${site.tz}, by the longitude and without summer time. Change them if the clocks there differ`;
 /** A building's own id. It never changes, so what is exported keeps its ids whatever the building is called. */
-const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 export function emptyDoc(name = 'Untitled') {
   return {
     app: APP, v: VERSION, uid: newUid(), name, units: 'm', params: [],

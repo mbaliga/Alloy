@@ -96,6 +96,7 @@ dialog.wide{width:min(620px,calc(100vw - 20px))}a.big{color:inherit;text-decorat
 /* a phone on its side */
 @media(max-height:520px) and (max-width:1000px){#side{left:auto;right:calc(var(--edge) + var(--sar) + var(--ctl) + 20px);width:320px;top:calc(var(--edge) + var(--sat));bottom:auto;max-height:calc(100dvh - 2*var(--edge) - var(--barh) - var(--gap))}#row{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+body.ah-on #side{display:none!important}
 </style>
 </head>
 <body class="light">

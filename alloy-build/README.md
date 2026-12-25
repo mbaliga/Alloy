@@ -40,6 +40,7 @@ Open in two tabs, Build saves from one of them: the other asks which building st
 
 | File | What it holds |
 | --- | --- |
+| `src/history.js` | What the shared version history ([packages/history](../packages/history/README.md)) needs to know of a building |
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/path.js` | Straight and curved wall lines |
