@@ -81,7 +81,7 @@ test('step 4 row buttons and the step 1 no-key line are described as the app bui
 });
 
 test('step 1 quotes the offline banner as offline.js words it; the phone sheet closes at the press; the phone Keep step says to tap Model', () => {
-  const off = rd('./src/offline.js'), msg = rd('../packages/core/src/offline-msg.js');
+  const off = rd('./src/offline.js'), msg = rd('../packages/pwa/src/offline-words.js');
   // the banner: "<line>. The first visit has to be online. N of M files saved." and "Ready offline: N files, X MB"
   assert.ok(/`\$\{d\.line\}\. The first visit has to be online\. \$\{s\.done\} of \$\{s\.total \|\| '…'\} files saved\.`/.test(off), 'offline.js builds the saving banner');
   assert.ok(msg.includes("line: 'Not ready yet: stay online until this finishes'") && /Ready offline: \$\{done \|\| total\} files, \$\{mb\(st\.bytes\)\} MB/.test(msg));

@@ -1,0 +1,95 @@
+# What the driver simulation has been checked against
+
+**In short:** on small test roads the simulated drivers behave as published traffic engineering figures say they should, and on a real street map they agree closely with SUMO, a long-established open traffic simulator, given the same trips. **Nothing here has been checked against counts or speeds measured on a real street.** Until it is, use Plan to compare options, not to predict a queue length on a given road.
+
+## 1. Against published figures
+
+`npm run validate` runs these small made-up roads with three seeds each and fails if a figure leaves its band. The bands are wide because the published figures vary.
+
+<!--table-->
+| What | Alloy Plan | Unit | Published | Band | |
+| --- | --- | --- | --- | --- | --- |
+| Queue leaving a green light, one lane, 50 km/h | 1714 ± 36 | cars/h | 1,500 to 2,000 seen in the field, 1,900 ideal (FHWA Traffic Signal Timing Manual, 3.3) | 1500 to 2000 | in |
+| The same, two lanes | 1665 ± 64 | cars/h a lane | as above (as above) | 1500 to 2000 | in |
+| Time lost starting up | 0.8 ± 0.7 | s | about 2 (as above) | 0.5 to 3.0 | in |
+| Mixed traffic leaving a green light, 7 m wide | 693 ± 81 | PCU/h a metre | 720 (Indo-HCM 2017, base saturation flow) | 540 to 972 | in |
+| Mixed traffic leaving a green light, 10.5 m wide | 672 ± 102 | PCU/h a metre | 510 (Indo-HCM 2017, base saturation flow) | 383 to 689 | in |
+| Delay at a signal, 200 cars/h | 19 ± 3 | s each | 15 (HCM 2000 control delay formula) | 11 to 23 | in |
+| Delay at a signal, 400 cars/h | 22 ± 1 | s each | 19 (HCM 2000 control delay formula) | 13 to 28 | in |
+| Delay at a signal, 600 cars/h | 27 ± 5 | s each | 26 (HCM 2000 control delay formula) | 18 to 40 | in |
+| Side road joining the near lane, 400 cars/h on the main road | 857 ± 74 | cars/h | 846 from a stop line (HCM gap acceptance formula) | 592 to 1354 | in |
+| Side road crossing, 400 cars/h on the main road | 582 ± 216 | cars/h | 541 from a stop line (HCM gap acceptance formula) | 379 to 866 | in |
+| Side road joining the near lane, 800 cars/h on the main road | 712 ± 41 | cars/h | 654 from a stop line (HCM gap acceptance formula) | 458 to 1047 | in |
+| Side road crossing, 800 cars/h on the main road | 317 ± 141 | cars/h | 320 from a stop line (HCM gap acceptance formula) | 224 to 513 | in |
+| Turning off the main road across 400 cars/h | 975 ± 7 | cars/h | 1170 (HCM gap acceptance formula) | 760 to 1637 | in |
+| Turning off the main road across 800 cars/h | 803 ± 58 | cars/h | 832 (HCM gap acceptance formula) | 541 to 1165 | in |
+| Most one open lane carries, 50 km/h | 1692 ± 32 | cars/h | 1,700 (3,200 both ways) (HCM 2000, two-lane roads) | 1450 to 1950 | in |
+<!--end-->
+
+Where the published side comes from:
+
+- **Leaving a queue, start-up time:** [FHWA Traffic Signal Timing Manual, chapter 3](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter3.htm).
+- **Mixed traffic:** the base saturation flow of Indo-HCM 2017 (630 PCU an hour a metre below 7 m, 1,140 − 60w from 7 to 10.5 m, 500 above), read from [a set of lecture slides](https://www.slideshare.net/slideshow/248889022), not from the manual.
+- **Delay at a signal:** the [HCM 2000 control delay formula](https://archive.nptel.ac.in/content/storage2/courses/105101008/572_Delay_A/point8/point.html).
+- **Side roads and turns:** the HCM gap acceptance formula with its base values: 6.2 s and 3.3 s to join, 6.5 s and 4.0 s to cross, 4.1 s and 2.2 s to turn off the main road ([the study behind them](https://nap.nationalacademies.org/read/6340/chapter/8)). **Since 23 Dec 2026 the drivers are set to this formula, so these rows no longer test them from outside.** The SUMO rows below do. The formula describes drivers who keep lanes. How big a gap a rider in Hyderabad takes was looked for in Indo-HCM and not found.
+- **An open lane:** HCM 2000 gives 3,200 cars an hour for both directions of a two-lane road ([FHWA HPMS manual, appendix N](https://www.fhwa.dot.gov/ohim/hpmsmanl/appn3.cfm)). The 1,700 for one direction was recalled.
+
+What to read from it:
+
+- Drivers at **give-way junctions** now carry about what the formula says. Before 23 Dec 2026 they crossed a third bolder. Joining the far lane from a side road is still up to a quarter too generous, and crossing varies a lot from run to run.
+- Simulated drivers **start off a little too briskly** at a green light: under a second is lost, where about two is usual.
+- **Wide roads with mixed traffic are too generous**: 10.5 m carries about 30 % more than Indo-HCM gives.
+
+## 2. Against SUMO
+
+`validation/sumo/export.mjs` writes Plan's network, trips, routes and signal times out for [SUMO](https://eclipse.dev/sumo/) 1.29, and `compare.py` runs it and compares. Both sides get the same trips on the same routes, so this tests how the drivers move, not how many there are or where they go. SUMO's own default drivers are used. GEH is the usual measure of how far two flows differ. Traffic models are commonly accepted when it is under 5 on 85 % of links.
+
+Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second.
+
+| Traffic | Trips finished an hour | Seconds a trip | Average km/h | Links with GEH under 5 |
+| --- | --- | --- | --- | --- |
+| Light (0.4) | 624 / 620, 640 / 620, 604 / 596 | 236 / 250, 234 / 248, 227 / 235 | about 21.4 / 20.5 | 99 to 100 % |
+| Normal (0.8) | 1,252 / 1,268, 1,296 / 1,276, 1,384 / 1,384 | 227 / 234, 249 / 257, 240 / 246 | 21.2 / 20.2, 20.6 / 19.7, 20.5 / 19.6 | 99 to 100 % |
+| Busy (1.3) | 1,976 / 1,900, 2,068 / 2,040, 2,068 / 2,040 | 258 / 260, 258 / 269, 264 / 275 | 18.9 / 17.6, 19.5 / 18.3, 17.8 / 16.8 | 93 to 96 % |
+| Near full (1.8) | 2,360 / 2,076, 2,344 / 2,128, 2,252 / 2,068 | 282 / 276, 300 / 317, 306 / 298 | 15.2 / 12.1, 14.1 / 12.0, 12.6 / 10.6 | 89 to 92 % |
+| Over full (2.4), two seeds | 2,324 / 2,220, 1,708 / 1,876 | 312 / 324, 296 / 295 | 10.6 / 8.8, 9.5 / 8.0 | **73 to 81 %** |
+| Jammed (3.0), two seeds | 1,740 / 1,812, 1,416 / 1,548 | 347 / 329, 325 / 293 | 7.1 / 6.9, 7.1 / 6.3 | **62 to 63 %** |
+
+Single junctions, three seeds:
+
+| | Trips finished an hour | Seconds a trip |
+| --- | --- | --- |
+| Busy crossroads with signals | 2,234 / 2,396, 2,474 / 2,416, 2,514 / 2,412 | 299 / 213, 256 / 241, 202 / 221 |
+| Busy crossing, give way | 1,234 / 1,202, 1,234 / 1,234, 1,192 / 1,186 | 109 / 140, 113 / 122, 95 / 99 |
+
+What to read from it:
+
+- Up to busy streets the two agree closely.
+- **Once streets are full they part**, and neither can be called right. The app says so when an option leaves many trips unfinished.
+- **At a busy give-way crossing Plan is still a little hopeful**: trips take 4 to 22 % less time than in SUMO. Before the change of 23 Dec 2026 it was 13 to 34 %. The price is that streets already jammed now agree a little less well than before (62 to 63 % of links, from 67 to 70 %).
+- One of the three runs of the busy signal crossroads is 40 % slower than SUMO. That junction sits right at its capacity, where a small difference in how a queue starts decides whether it clears.
+- Mixed, lane-free traffic was not compared with SUMO. It has only the two Indo-HCM rows above behind it.
+
+The Helsinki extract is OpenStreetMap data (© OpenStreetMap contributors, ODbL) from the test files of the `pyrosm` Python package. It is not in this repository.
+
+## 3. Tuning to a count
+
+Plan can be tuned to a count made at one junction. `node validation/recover.mjs` tests the method on a made-up truth: other traffic at every way in, another mix of vehicles, drivers who follow 15 % closer. That truth is simulated and "counted" for half an hour. Tuning gets the count and nothing else. It is never given the queues to fit, so they are the test.
+
+| Junction | Turns that fit before | after | Pace found (true: 0.85) | Queues, m: true / tuned |
+| --- | --- | --- | --- | --- |
+| Sample: Old Mill Road / Station Road | 92 % | 100 % | 0.91 | 39 / 37, 113 / 67, 24 / 27, 54 / 59 |
+| Sample: Stadium Road / Temple Street | 67 % | 100 % | 1.03 | 12 / 13, 36 / 35, 33 / 38, 23 / 28 |
+| Sample: Stadium Road / Station Road | 92 % | 100 % | 1.01 | 24 / 26, 40 / 41, 13 / 20, 36 / 44 |
+| Helsinki: Bulevardi / Annankatu | 100 % | 100 % | 0.93 | 2 / 1, 5 / 6, 13 / 13, 1 / 3 |
+| Helsinki: Uudenmaankatu / Yrjönkatu | 89 % | 100 % | 0.89 | 0 / 1, 0 / 0, 5 / 3, 0 / 0 |
+| Helsinki: Fabianinkatu / Eteläesplanadi | 100 % | 100 % | 0.89 | 1 / 2, 3 / 1, 4 / 4 |
+| Helsinki: Unioninkatu / Eteläinen Makasiinikatu | 100 % | 100 % | 0.91 | 0 / 1, 7 / 7, 1 / 2 |
+
+A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 24 Dec 2026, with trips from the buildings: its streets are now about three times as busy, and there tuning does less well: most queues come out within 8 m, but the longest is 46 m short, and how closely drivers follow is found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
+
+## 4. Not checked
+
+- Any street with real counts, speeds or queue lengths. **This is the check that matters most**: one junction, one peak hour of counts by turn, and the signal times. The [counting sheet](../docs/counting-sheet.html) says how.
+- How many trips there are and where they go. Traffic at the edges is a guess from the kind of road until a count is typed in. Trips from homes and jobs use one rate each, and who lives and works in existing buildings is a guess from their size, floors and use. **Speeds are likely too high**: on 2.25 km² of Tolichowki in Hyderabad the drivers average about 30 km/h, against [15 km/h in the city's evening rush](https://www.tomtom.com/traffic-index/city/hyderabad).
+- Buses with timetables, people walking across the road, on-street parking, and how people change to walking or transit when driving gets slow.

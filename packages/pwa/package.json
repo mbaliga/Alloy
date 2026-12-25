@@ -1,0 +1,13 @@
+{
+  "name": "@alloy/pwa",
+  "version": "0.1.0",
+  "description": "Alloy's shared install and offline setup: the service worker, updates, the install state, on-device project storage, saving files on phones, and the web app manifest",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/pwa.test.mjs"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

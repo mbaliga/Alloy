@@ -6,6 +6,7 @@
     "packages/core",
     "packages/kernel",
     "packages/mcp",
+    "packages/pwa",
     "packages/solver2d"
   ],
   "scripts": {

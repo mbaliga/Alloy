@@ -8,6 +8,7 @@ COMMERCIAL = (
     (
         "docs/licences/alloy-paid-commercial.md",
         "LICENSE",
+        "alloy-build/LICENSE",
         "docs/LICENSE",
         "draft/LICENSE",
         "forge/LICENSE",
@@ -16,7 +17,9 @@ COMMERCIAL = (
         "packages/conformance/step/LICENSE",
         "packages/core/LICENSE",
         "packages/kernel/LICENSE",
+        "packages/pwa/LICENSE",
         "packages/solver2d/LICENSE",
+        "plan/LICENSE",
         "runner/LICENSE",
     ),
 )

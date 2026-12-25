@@ -26,7 +26,7 @@ fs.writeFileSync('dist/index.html', withTokens(fs.readFileSync('index.src.html',
 await build({ entryPoints: ['tools/timing/page.js'], nodePaths, bundle: true, format: 'iife', outfile: 'dist/timing.js', minify: true, target: 'es2020', platform: 'browser', logLevel: 'info' });
 fs.writeFileSync('dist/timing.html', withTokens(fs.readFileSync('tools/timing/index.html', 'utf8')));
 // brand files (the Alloy wordmark, 32 px favicon, 192 and 512 px icons, 180 px apple-touch icon on the Forge ground) and the web app manifest
-for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png']) fs.copyFileSync('brand/' + f, 'dist/' + f);
+for (const f of ['alloy-logo.png', 'favicon-32.png', 'icon-192.png', 'apple-touch-icon.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync('brand/' + f, 'dist/' + f);
 fs.writeFileSync('dist/manifest.webmanifest', JSON.stringify(manifestWithTokens(JSON.parse(fs.readFileSync('brand/manifest.webmanifest', 'utf8'))), null, 2) + '\n');
 // sample extension packages (own work, Alloy Paid Commercial Licence) so Settings > Extensions can install them same-origin
 const { packDir } = await import('./tools/pack-ext.mjs');
@@ -38,7 +38,7 @@ fs.copyFileSync('src/step-worker.js', 'dist/step-worker.js'); // reads STEP file
 for (const f of ['occt-import-js.js', 'occt-import-js.wasm']) fs.copyFileSync('node_modules/occt-import-js/dist/' + f, 'dist/' + f);
 fs.copyFileSync('node_modules/occt-import-js/dist/license.occt-import-js.txt', 'dist/LICENSE.occt-import-js.txt');
 // the service worker: every file above (and so everything the app loads lazily) is listed from dist/ itself, with a version hash
-{ const { writeServiceWorker } = await import('./tools/offline-manifest.mjs'); const m = writeServiceWorker('dist', 'src/sw.js'); console.log(`sw.js: ${m.files.length} files, ${(m.bytes / 1048576).toFixed(1)} MB, version ${m.version}`); }
+{ const { writeServiceWorker } = await import('../packages/pwa/tools/service-worker.mjs'); const m = writeServiceWorker('dist', { app: 'alloy-forge' }); console.log(`sw.js: ${m.files.length} files, ${(m.bytes / 1048576).toFixed(1)} MB, version ${m.version}`); }
 // Cloudflare Workers static assets read _headers from the asset directory. It is copied last so the service worker's file list above does not include it.
 fs.copyFileSync('cloudflare/_headers', 'dist/_headers');
 const walk = (d) => fs.readdirSync(d).flatMap((f) => (fs.statSync(d + '/' + f).isDirectory() ? walk(d + '/' + f) : [d + '/' + f]));

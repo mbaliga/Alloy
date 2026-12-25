@@ -7,12 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { execSync } from 'node:child_process';
-import { listFiles, buildManifest, swSource, writeServiceWorker, SW_NAME } from './tools/offline-manifest.mjs';
-import { NEEDS_FILE, isFetchFailure, friendly, kernelNote, describeOffline, describePersist, describeCheck } from '../packages/core/src/offline-msg.js';
+import { listFiles, buildManifest, swSource as fillSw, writeServiceWorker as writeSw, SW_NAME, TEMPLATE as TEMPLATE_FILE } from '../packages/pwa/tools/service-worker.mjs';
+import { NEEDS_FILE, isFetchFailure, friendly, kernelNote } from '../packages/core/src/offline-msg.js';
+import { describeOffline, describePersist, describeCheck } from '../packages/pwa/src/offline-words.js';
 import { createOffline } from './src/offline.js';
+import { checkApp } from '../packages/pwa/tools/check-app.mjs';
 import { createOcctClient } from '../packages/kernel/src/occt/client.js';
 
-const TEMPLATE = fs.readFileSync('src/sw.js', 'utf8');
+const TEMPLATE = fs.readFileSync(TEMPLATE_FILE, 'utf8'), app = 'alloy-forge';
+const swSource = (t, m) => fillSw(t, m, app), writeServiceWorker = (d) => writeSw(d, { app });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'offline-'));
 const put = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
 const sample = () => { const d = tmp(); put(d, 'index.html', '<html>'); put(d, 'app.js', 'a'); put(d, 'occt/replicad_single.wasm', 'wasm'); put(d, 'ext-samples/x.alloyext', 'zip'); put(d, 'manifest.webmanifest', '{}'); put(d, 'sw.js', 'old worker'); return d; };
@@ -47,7 +50,8 @@ test('manifest: the built dist/sw.js lists every file in dist', () => {
   assert.ok(listed.filter((p) => p.startsWith('ext-samples/') && p.endsWith('.alloyext')).length >= 9, 'every sample analysis package');
   for (const [p, size] of m.files) assert.equal(fs.statSync(path.join(dist, p)).size, size, p);
   assert.ok(!/https?:\/\//.test(src));
-  const w = writeServiceWorker(sample(), 'src/sw.js'); assert.ok(w.version);
+  const w = writeServiceWorker(sample()); assert.ok(w.version);
+  assert.deepEqual(checkApp('dist', { app }), [], 'the build can be installed on iPhone, iPad and Android');
 });
 
 // ── the service worker, in a sandbox: fake caches, fake fetch, a fake page
@@ -67,7 +71,7 @@ function sandbox({ files = { 'index.html': 'SHELL', 'app.js': 'APP', 'occt/repli
   const fetchImpl = async (u) => { u = String(u && u.url || u); fetched.push(u); if (opts.failOn && u.endsWith(opts.failOn)) throw new TypeError('Failed to fetch'); const rel = u.slice(scope.length).split('?')[0] || 'index.html'; if (!(rel in files)) return new Response('nope', { status: 404 }); return new Response(files[rel], { status: 200 }); };
   const flags = { skipped: false, claimed: false };
   const self = { registration: { scope }, location: { origin: 'https://forge.test', href: scope + 'sw.js' }, clients: { matchAll: async () => [client], claim: async () => { flags.claimed = true; } }, skipWaiting: () => { flags.skipped = true; }, addEventListener: (t, f) => { listeners[t] = f; } };
-  vm.runInNewContext(src, { self, caches, fetch: fetchImpl, URL, Response, Promise, Set, Map, Error, JSON, console });
+  vm.runInNewContext(src, { self, caches, fetch: fetchImpl, URL, Response, Promise, Set, Map, Error, JSON, console, crypto: globalThis.crypto, Headers, Uint8Array });
   const wait = async (type, ev = {}) => { let p; ev.waitUntil = (x) => { p = x; }; listeners[type](ev); await p; };
   const get = async (url, { mode = 'cors', method = 'GET', headers = {} } = {}) => { let out = null; const ev = { request: { url, mode, method, headers: new Headers(headers) }, respondWith: (p) => { out = p; } }; listeners.fetch(ev); return out ? { intercepted: true, res: await out } : { intercepted: false }; };
   return { opts, scope, stores, posted, fetched, wait, get, listeners, flags, self, files };
