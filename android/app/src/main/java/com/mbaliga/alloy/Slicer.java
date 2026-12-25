@@ -171,22 +171,44 @@ public final class Slicer {
     private static final float SUPPORT_GAP_MM = 0.35f;
     private static final int MAX_SUPPORT_PROJECTIONS = 100_000;
     private static final int MAX_SUPPORT_SEGMENTS_PER_LAYER = 20_000;
+    private static final long MAX_SUPPORT_WORK = 10_000_000L;
+    private static final int MAX_LAYERS = 5_000;
+    /** A little under what the safety check reads, for the lines around the layers. */
+    private static final long MAX_FILE_BYTES = 127L * 1024L * 1024L;
+    private static final String FILE_TOO_LONG = "The file for this model would be over 128 MB. Use thicker layers or less infill, or make the model smaller.";
+    private static final String TOO_MUCH_SUPPORT = "This model has more overhangs than supports can be made for in this version. Turn supports off, turn the model over, or use a model with fewer triangles.";
+
+    private static int layerCount(float height, Config config) {
+        return height <= config.firstLayerHeight ? 1 : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight - 0.001f);
+    }
+
+    private static String tooManyLayers(int layers) {
+        return String.format(Locale.US, "This model would need %,d layers. The limit is %,d, so use thicker layers or make the model smaller.", layers, MAX_LAYERS);
+    }
+
+    /** Why this engine will not slice the model, or null when it will. The review before slicing asks, so nobody waits for a refusal. */
+    static String refusal(MeshModel mesh, Config config) {
+        int layers = layerCount(mesh.maxZ - mesh.minZ, config);
+        if (layers > MAX_LAYERS) return tooManyLayers(layers);
+        if (!config.supports) return null;
+        try {
+            return (long) collectSupportProjections(mesh, config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
+        } catch (IllegalArgumentException error) {
+            return error.getMessage();
+        }
+    }
 
     public Result slice(MeshModel mesh, Config config, ProgressListener listener) {
         validate(mesh, config);
         if (mesh.vertices.length == 0 || mesh.triangles.length == 0) throw new IllegalArgumentException("Empty mesh");
         float height = mesh.maxZ - mesh.minZ;
         if (height <= EPS) throw new IllegalArgumentException("Model has no height");
-        int layerCount = height <= config.firstLayerHeight
-                ? 1
-                : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight - 0.001f);
-        long workEstimate = (long) (mesh.triangles.length / 3) * layerCount;
-        if (layerCount > 5_000 || workEstimate > 50_000_000L)
-            throw new IllegalArgumentException("This offline fallback is limited to simple models; enable the native engine for larger geometry");
+        int layerCount = layerCount(height, config);
+        if (layerCount > MAX_LAYERS) throw new IllegalArgumentException(tooManyLayers(layerCount));
         ArrayList<SupportProjection> supportProjections = config.supports
                 ? collectSupportProjections(mesh, config) : new ArrayList<>();
-        if (config.supports && (long) supportProjections.size() * layerCount > 10_000_000L)
-            throw new IllegalArgumentException("This offline fallback cannot generate supports for this model; enable the native engine");
+        if (config.supports && (long) supportProjections.size() * layerCount > MAX_SUPPORT_WORK)
+            throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
         float width = mesh.maxX - mesh.minX, depth = mesh.maxY - mesh.minY;
         if (width > config.bedX || depth > config.bedY || height > config.bedZ)
             throw new IllegalArgumentException(String.format(Locale.US,
@@ -195,10 +217,11 @@ public final class Slicer {
         float shiftX = config.bedX / 2f - (mesh.minX + mesh.maxX) / 2f;
         float shiftY = config.bedY / 2f - (mesh.minY + mesh.maxY) / 2f;
         ArrayList<Layer> layers = new ArrayList<>();
-        StringBuilder out = new StringBuilder();
+        LongText text = new LongText();
+        StringBuilder out = text.now;
         out.append("; Alloy v1 offline slice\n");
-        out.append("; printer = ").append(config.printer).append("\n");
-        out.append("; filament = ").append(config.filament).append("\n");
+        out.append("; printer = ").append(plain(config.printer)).append("\n");
+        out.append("; filament = ").append(plain(config.filament)).append("\n");
         out.append("; layer_height = ").append(String.format(Locale.US, "%.2f", config.layerHeight)).append("\n");
         out.append("; first_layer_height = ").append(String.format(Locale.US, "%.2f", config.firstLayerHeight)).append("\n");
         out.append("; WARNING: validate this artifact before physical printing\n");
@@ -210,20 +233,22 @@ public final class Slicer {
         out.append(String.format(Locale.US, "M140 S%.0f\nM104 S%.0f\nM190 S%.0f\nM109 S%.0f\n", config.firstLayerBedTemperature,
                 config.firstLayerNozzleTemperature, config.firstLayerBedTemperature, config.firstLayerNozzleTemperature));
         out.append("G28\nG90\nM83\nG92 E0\nM107\n");
-        Path path = new Path(out, config);
+        Path path = new Path(text, config);
         int thinLayers = 0, openLayers = 0;
+        float[] planes = new float[layerCount];
+        for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
+            planes[layerIndex] = mesh.minZ + Math.min(height - EPS, layerIndex == 0 ? config.firstLayerHeight * 0.5f
+                    : config.firstLayerHeight + (layerIndex - 0.5f) * config.layerHeight);
+        Cuts cuts = new Cuts(mesh, planes);
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
             if (layerIndex == 1) {
                 out.append(String.format(Locale.US, "M104 S%.0f\nM140 S%.0f\nM106 S%.0f\n",
                         config.nozzleTemperature, config.bedTemperature, config.fanMaxPercent * 2.55f));
             }
-            float plane = layerIndex == 0
-                    ? mesh.minZ + Math.min(height - EPS, config.firstLayerHeight * 0.5f)
-                    : mesh.minZ + Math.min(height - EPS, config.firstLayerHeight + (layerIndex - 0.5f) * config.layerHeight);
             Layer layer = new Layer(layerIndex, layerIndex == 0
                     ? config.firstLayerHeight
                     : config.firstLayerHeight + layerIndex * config.layerHeight);
-            LayerOutline outline = outlineAt(mesh, plane, shiftX, shiftY);
+            LayerOutline outline = cuts.outline(layerIndex, shiftX, shiftY);
             float layerHeight = layerIndex == 0 ? config.firstLayerHeight : config.layerHeight;
             if (config.supports) addSupportSegments(layer, supportProjections, mesh.minZ, shiftX, shiftY, config, outline);
             // Each line is as wide as the nozzle, so the first one runs half a width inside for the part to come out at its own size.
@@ -262,8 +287,7 @@ public final class Slicer {
                 double inset = outline.closed ? (config.perimeters - 0.25) * config.nozzle : 0.5 * config.nozzle;
                 ArrayList<Segment> infill = new ArrayList<>();
                 for (double y = outline.minY() + inset + 0.25 * config.nozzle; y <= outline.maxY() - inset; y += spacing) {
-                    if (Thread.currentThread().isInterrupted())
-                        throw new java.util.concurrent.CancellationException("Slice cancelled");
+                    checkCancelled();
                     for (double[] piece : outline.clear(outline.minX() - 1, y, outline.maxX() + 1, y, inset)) {
                         if (piece[2] - piece[0] < 0.3 || !outline.inside((piece[0] + piece[2]) / 2, y)) continue;
                         infill.add(new Segment(new Point((float) piece[0], (float) y), new Point((float) piece[2], (float) y)));
@@ -277,6 +301,7 @@ public final class Slicer {
                 }
             }
             layers.add(layer);
+            if (text.length() > MAX_FILE_BYTES) throw new IllegalArgumentException(FILE_TOO_LONG);
             if (listener != null) listener.onProgress((layerIndex + 1) * 100 / layerCount, "Slicing layer " + (layerIndex + 1) + " / " + layerCount);
         }
         float timeSeconds = path.seconds + layerCount * 2.5f;
@@ -285,7 +310,6 @@ public final class Slicer {
                 (int) (timeSeconds / 60f), (int) timeSeconds % 60, path.filament));
         if (thinLayers > 0) head.append(NOTE).append("Some places are thinner than one line and are left out (").append(count(thinLayers)).append(").\n");
         if (openLayers > 0) head.append(NOTE).append("The model has gaps, so walls there are one line wide and slightly too big (").append(count(openLayers)).append(").\n");
-        out.insert(0, head);
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
         out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
@@ -293,10 +317,13 @@ public final class Slicer {
         if (config.supports) warnings++;
         if (thinLayers > 0) warnings++;
         if (openLayers > 0) warnings++;
-        return new Result(out.toString(), layers, path.filament, warnings,
+        return new Result(text.finish(head.toString()), layers, path.filament, warnings,
                 ENGINE_ID, false, timeSeconds,
                 Result.PRINT_TIME_SOURCE_ESTIMATED, path.travel);
     }
+
+    /** ASCII only: with a single other letter in it a phone keeps the whole file at two bytes for each character. */
+    private static String plain(String name) { return name.replaceAll("\\s*[^\\x20-\\x7e]+\\s*", " - ").trim(); }
 
     private static String count(int layers) { return layers + (layers == 1 ? " layer" : " layers"); }
 
@@ -334,11 +361,12 @@ public final class Slicer {
 
     /** Writes moves and keeps count of what they take. */
     private static final class Path {
+        final LongText text;
         final StringBuilder out;
         final Config config;
         float x, y, filament, travel, seconds;
 
-        Path(StringBuilder out, Config config) { this.out = out; this.config = config; }
+        Path(LongText text, Config config) { this.text = text; out = text.now; this.config = config; }
 
         void print(ArrayList<Segment> segments, float layerHeight, float flow, float requestedSpeed) {
             float speed = printSpeed(requestedSpeed, layerHeight, config);
@@ -347,7 +375,11 @@ public final class Slicer {
                 float gap = distance(new Point(x, y), s.a);
                 if (gap > 0.0005f) travel(out, s.a, gap, filament > 0f, config);
                 float e = extrusion(length, layerHeight, config) * flow;
-                out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, speed * 60f));
+                DecimalText.append(out.append("G1 X"), s.b.x, 3);
+                DecimalText.append(out.append(" Y"), s.b.y, 3);
+                DecimalText.append(out.append(" E"), e, 5);
+                DecimalText.append(out.append(" F"), speed * 60f, 0).append('\n');
+                text.tidy();
                 filament += e;
                 travel += gap;
                 seconds += gap / config.travelSpeed + length / speed;
@@ -357,26 +389,93 @@ public final class Slicer {
     }
 
     /**
-     * The model cut by a level plane. A corner exactly on the plane counts as above it, so every triangle gives one line or none and
-     * the lines meet: a flat ledge at that height adds nothing of its own.
+     * The model cut by level planes, from the bottom up. Each layer looks only at the triangles that reach it, so the work follows the
+     * size of the outlines and not the number of triangles times the number of layers.
      */
-    private static LayerOutline outlineAt(MeshModel mesh, float plane, float shiftX, float shiftY) {
-        ArrayList<Segment> raw = new ArrayList<>();
-        float[] v = mesh.vertices;
-        for (int t = 0; t < mesh.triangles.length; t += 3) {
-            if ((t & 0x3fff) == 0 && Thread.currentThread().isInterrupted())
-                throw new java.util.concurrent.CancellationException("Slice cancelled");
-            int a = mesh.triangles[t] * 3, b = mesh.triangles[t + 1] * 3, c = mesh.triangles[t + 2] * 3;
-            boolean aboveA = v[a + 2] >= plane, aboveB = v[b + 2] >= plane, aboveC = v[c + 2] >= plane;
-            if (aboveA == aboveB && aboveB == aboveC) continue;
-            // Turn the triangle until its first corner is the one alone on its side.
-            if (aboveB != aboveA && aboveB != aboveC) { int first = a; a = b; b = c; c = first; }
-            else if (aboveC != aboveA && aboveC != aboveB) { int first = c; c = b; b = a; a = first; }
-            Point one = crossing(v, a, b, plane, shiftX, shiftY), two = crossing(v, a, c, plane, shiftX, shiftY);
-            boolean above = v[a + 2] >= plane;
-            raw.add(above ? new Segment(one, two) : new Segment(two, one));
+    private static final class Cuts {
+        private final MeshModel mesh;
+        private final float[] planes;
+        /** The last layer each triangle reaches. */
+        private final int[] last;
+        /** Triangles by the first layer they reach: those of layer n are order[starts[n]] up to order[starts[n + 1]], in model order. */
+        private final int[] starts, order;
+        private int[] active = new int[256], merged = new int[256];
+        private int activeCount;
+
+        Cuts(MeshModel mesh, float[] planes) {
+            this.mesh = mesh;
+            this.planes = planes;
+            int count = mesh.triangles.length / 3;
+            int[] first = new int[count];
+            last = new int[count];
+            starts = new int[planes.length + 1];
+            for (int triangle = 0; triangle < count; triangle++) {
+                if ((triangle & 0x3fff) == 0) checkCancelled();
+                float a = z(triangle * 3), b = z(triangle * 3 + 1), c = z(triangle * 3 + 2);
+                // A corner on the plane counts as above it, so the planes that cut are those above the lowest corner, up to the highest.
+                first[triangle] = planesUpTo(Math.min(a, Math.min(b, c)));
+                last[triangle] = planesUpTo(Math.max(a, Math.max(b, c))) - 1;
+                if (first[triangle] <= last[triangle]) starts[first[triangle]]++;
+            }
+            for (int layer = 1; layer < starts.length; layer++) starts[layer] += starts[layer - 1];
+            order = new int[starts[planes.length]];
+            for (int triangle = count - 1; triangle >= 0; triangle--)
+                if (first[triangle] <= last[triangle]) order[--starts[first[triangle]]] = triangle;
         }
-        return new LayerOutline(raw);
+
+        private float z(int corner) { return mesh.vertices[mesh.triangles[corner] * 3 + 2]; }
+
+        private int planesUpTo(float height) {
+            int low = 0, high = planes.length;
+            while (low < high) {
+                int middle = (low + high) >>> 1;
+                if (planes[middle] <= height) low = middle + 1; else high = middle;
+            }
+            return low;
+        }
+
+        /**
+         * A corner exactly on the plane counts as above it, so every triangle gives one line or none and the lines meet: a flat ledge at
+         * that height adds nothing of its own. Ask for the layers in order.
+         */
+        LayerOutline outline(int layer, float shiftX, float shiftY) {
+            checkCancelled();
+            advance(layer);
+            float plane = planes[layer];
+            float[] v = mesh.vertices;
+            ArrayList<Segment> raw = new ArrayList<>(activeCount);
+            for (int index = 0; index < activeCount; index++) {
+                int t = active[index] * 3;
+                int a = mesh.triangles[t] * 3, b = mesh.triangles[t + 1] * 3, c = mesh.triangles[t + 2] * 3;
+                boolean aboveA = v[a + 2] >= plane, aboveB = v[b + 2] >= plane, aboveC = v[c + 2] >= plane;
+                if (aboveA == aboveB && aboveB == aboveC) continue;
+                // Turn the triangle until its first corner is the one alone on its side.
+                if (aboveB != aboveA && aboveB != aboveC) { int first = a; a = b; b = c; c = first; }
+                else if (aboveC != aboveA && aboveC != aboveB) { int first = c; c = b; b = a; a = first; }
+                Point one = crossing(v, a, b, plane, shiftX, shiftY), two = crossing(v, a, c, plane, shiftX, shiftY);
+                boolean above = v[a + 2] >= plane;
+                raw.add(above ? new Segment(one, two) : new Segment(two, one));
+            }
+            return new LayerOutline(raw);
+        }
+
+        /** Drops the triangles that end below this layer and takes in the ones that start here, all still in model order. */
+        private void advance(int layer) {
+            int from = starts[layer], to = starts[layer + 1], count = 0;
+            if (merged.length < activeCount + to - from) merged = new int[(activeCount + to - from) * 2];
+            for (int index = 0; index < activeCount || from < to; ) {
+                if (index < activeCount && last[active[index]] < layer) index++;
+                else if (from == to || index < activeCount && active[index] < order[from]) merged[count++] = active[index++];
+                else merged[count++] = order[from++];
+            }
+            int[] spare = active;
+            active = merged; merged = spare;
+            activeCount = count;
+        }
+    }
+
+    private static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Slice cancelled");
     }
 
     /** Worked out from the lower corner, so both triangles on an edge give the same point. */
@@ -461,7 +560,7 @@ public final class Slicer {
                     mesh.vertices[ib], mesh.vertices[ib + 1],
                     mesh.vertices[ic], mesh.vertices[ic + 1], minZ));
             if (result.size() > MAX_SUPPORT_PROJECTIONS)
-                throw new IllegalArgumentException("This offline fallback has too many support faces; enable the native engine");
+                throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
         }
         return result;
     }
@@ -497,7 +596,7 @@ public final class Slicer {
                     layer.supportSegments.add(support);
                     layer.segments.add(support);
                     if (layer.supportSegments.size() > MAX_SUPPORT_SEGMENTS_PER_LAYER)
-                        throw new IllegalArgumentException("This offline fallback generated too many support lines; enable the native engine");
+                        throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
                 }
             }
         }
@@ -555,7 +654,9 @@ public final class Slicer {
     private static void travel(StringBuilder out, Point to, float distance, boolean printing, Config c) {
         boolean retract = printing && distance > Math.max(1.5f, c.nozzle * 4f);
         if (retract) out.append(String.format(Locale.US, "G1 E-%.5f F1800\n", RETRACT_MM));
-        out.append(String.format(Locale.US, "G0 X%.3f Y%.3f F%.0f\n", to.x, to.y, c.travelSpeed * 60f));
+        DecimalText.append(out.append("G0 X"), to.x, 3);
+        DecimalText.append(out.append(" Y"), to.y, 3);
+        DecimalText.append(out.append(" F"), c.travelSpeed * 60f, 0).append('\n');
         if (retract) out.append(String.format(Locale.US, "G1 E%.5f F1800\n", RETRACT_MM));
     }
 

@@ -146,11 +146,11 @@ public final class PrinterCredentialStore {
 
         public Credentials(String name, String host, String serial, String accessCode,
                            String certificateFingerprint, String model) {
-            this.name = safeField(name, "printer name", 120, true);
+            this.name = requireName(name);
             this.host = PrinterHostValidator.require(host);
-            this.serial = topicToken(serial, "printer serial", 128);
+            this.serial = requireSerial(serial);
             this.model = optionalSafeField(model, "printer model", 64);
-            this.accessCode = safeField(accessCode, "access code", 128, true);
+            this.accessCode = requireAccessCode(accessCode);
             this.certificateFingerprint = normalizeFingerprint(certificateFingerprint);
         }
 
@@ -166,6 +166,10 @@ public final class PrinterCredentialStore {
             return "n1".equals(normalized) || "a1mini".equals(normalized)
                     || "bambulaba1mini".equals(normalized);
         }
+
+        static String requireName(String value) { return safeField(value, "printer name", 120, true); }
+        static String requireSerial(String value) { return topicToken(value, "printer serial", 128); }
+        static String requireAccessCode(String value) { return safeField(value, "access code", 128, true); }
 
         private static String topicToken(String value, String label, int maxLength) {
             String normalized = safeField(value, label, maxLength, false);
@@ -191,7 +195,7 @@ public final class PrinterCredentialStore {
             return safeField(value, label, maxLength, true);
         }
 
-        private static String normalizeFingerprint(String value) {
+        static String normalizeFingerprint(String value) {
             if (value == null || value.trim().length() == 0) return "";
             String normalized = value.replace(":", "").replace(" ", "").toLowerCase(java.util.Locale.US);
             if (!normalized.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Certificate fingerprint must be SHA-256");

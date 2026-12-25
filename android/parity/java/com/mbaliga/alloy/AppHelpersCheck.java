@@ -80,7 +80,7 @@ public final class AppHelpersCheck {
         config.perimeters = 4;
         PreviousProject previous = new PreviousProject(new MemoryPreferences());
         require(!previous.exists(), "nothing is kept at first");
-        previous.keep("Lamp", plates, history, config, new org.json.JSONArray("[{\"id\":\"pla\"}]"));
+        previous.keep("Lamp", plates, history, config, new org.json.JSONArray("[{\"id\":\"pla\"}]"), null);
         plates.clear(); history.clearAll();
         ProjectArchive.ImportedProject back = previous.load();
         require("Lamp".equals(previous.name()) && previous.exists(), "name");

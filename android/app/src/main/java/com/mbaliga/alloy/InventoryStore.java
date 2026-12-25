@@ -15,13 +15,13 @@ import java.util.UUID;
 
 /** Small local inventory store; the persistence boundary can later move to Room. */
 public final class InventoryStore {
-    private static final int MAX_QUANTITY = 100_000;
+    static final int MAX_QUANTITY = 100_000;
     private static final int MAX_CUSTOM_ITEMS = 64;
     private static final int MAX_NAME = 80;
     private static final int MAX_CATEGORY = 40;
     private static final int MAX_UNIT = 24;
     private static final int MAX_CARE = 240;
-    private static final int MAX_SERVICE_INTERVAL_DAYS = 3_650;
+    static final int MAX_SERVICE_INTERVAL_DAYS = 3_650;
     private static final long MAX_FILAMENT_USAGE_MM = 100_000_000L;
     private static final int MAX_CONSUMED_JOBS = 128;
     private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;

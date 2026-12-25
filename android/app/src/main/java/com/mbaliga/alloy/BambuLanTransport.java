@@ -1222,7 +1222,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         // The transport owns the last local-artifact boundary before FTPS or
         // MQTT side effects. Recheck A1 Mini motion, homing and heater-stop
         // invariants here even when the Activity has been recreated.
-        GcodePackageValidator.validateForPhysicalPrint(source, new Slicer.Config());
+        GcodePackageValidator.validateForPhysicalPrint(source, ArtifactStore.sendTarget());
         String digest = ArtifactStore.sha256(source);
         if (!digest.equalsIgnoreCase(artifact.sha256))
             throw new IOException("Artifact digest does not match the staged manifest");

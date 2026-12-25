@@ -73,7 +73,7 @@ public final class BatchSliceResultStore {
             String artifactName = encoded.getString("artifact_name");
             long size = encoded.getLong("artifact_size");
             String sha256 = encoded.getString("artifact_sha256");
-            PrinterTransport.Artifact artifact = ArtifactStore.recover(filesDir, artifactName, size, sha256);
+            PrinterTransport.Artifact artifact = ArtifactStore.recover(filesDir, artifactName, size, sha256, request.config);
             verifyMetrics(encoded, slice);
             MeshModel model = BatchSliceJobController.loadPlate(resolver, filesDir, plate, request.config);
             Slicer.validate(model, request.config);

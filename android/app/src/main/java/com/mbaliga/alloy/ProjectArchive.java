@@ -78,6 +78,16 @@ public final class ProjectArchive {
                              SourceProvider provider, JSONArray inventorySnapshot,
                              byte[] thumbnailPng,
                              ArrayList<ModelHistoryStore.Timeline> history) throws IOException {
+        return write(output, activePlateIndex, plates, config, provider, inventorySnapshot, thumbnailPng, history, null);
+    }
+
+    /** As above, with the printer profile the recipe belongs to: the recipe alone does not hold all of it. */
+    public static int write(OutputStream output, int activePlateIndex,
+                             ArrayList<PlateStore.Plate> plates, Slicer.Config config,
+                             SourceProvider provider, JSONArray inventorySnapshot,
+                             byte[] thumbnailPng,
+                             ArrayList<ModelHistoryStore.Timeline> history,
+                             ProfileCatalog.Profile profile) throws IOException {
         if (output == null || plates == null || plates.isEmpty() || plates.size() > PlateStore.MAX_PLATES
                 || config == null || provider == null || activePlateIndex < 0 || activePlateIndex >= PlateStore.MAX_PLATES)
             throw new IllegalArgumentException("project archive inputs are invalid");
@@ -123,7 +133,7 @@ public final class ProjectArchive {
             int cut;
             if (files.size() > MAX_MODEL_FILES) cut = 1;
             else {
-                int size = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, kept)
+                int size = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, kept, profile)
                         .toString().getBytes(StandardCharsets.UTF_8).length;
                 if (size <= MAX_MANIFEST_BYTES) break;
                 cut = Math.max(1, (int) ((long) (size - MAX_MANIFEST_BYTES) * steps / size));
@@ -166,7 +176,7 @@ public final class ProjectArchive {
         // The manifest is written after model streams so it can bind every
         // embedded source to its exact byte count and SHA-256 digest. ZIP
         // readers do not require the manifest to be the first entry.
-        byte[] manifest = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, kept).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] manifest = manifest(activePlateIndex, plates, filesByUri, config, inventorySnapshot, kept, profile).toString().getBytes(StandardCharsets.UTF_8);
         if (manifest.length > MAX_MANIFEST_BYTES) throw new IOException("Project manifest is too large");
         put(zip, MANIFEST, manifest);
         if (thumbnailPng != null) put(zip, THUMBNAIL, thumbnailPng);
@@ -321,13 +331,15 @@ public final class ProjectArchive {
     private static JSONObject manifest(int activePlateIndex, ArrayList<PlateStore.Plate> plates,
                                        HashMap<String, ModelFile> filesByUri, Slicer.Config config,
                                        JSONArray inventorySnapshot,
-                                       ArrayList<ModelHistoryStore.Timeline> history) throws IOException {
+                                       ArrayList<ModelHistoryStore.Timeline> history,
+                                       ProfileCatalog.Profile profile) throws IOException {
         try {
             JSONObject root = new JSONObject();
             root.put("format", "alloy-project");
             root.put("version", VERSION);
             root.put("active_plate", activePlateIndex);
             root.put("recipe", recipe(config));
+            if (profile != null) root.put("profile", ProfileCatalog.encode(profile));
             if (inventorySnapshot != null) root.put("inventory", inventorySnapshot);
             JSONArray encodedPlates = new JSONArray();
             for (PlateStore.Plate plate : plates) encodedPlates.put(encodePlate(plate, filesByUri));
@@ -352,6 +364,14 @@ public final class ProjectArchive {
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project manifest could not be written", error);
         }
+    }
+
+    /** Projects saved by earlier versions have none, and one that cannot be read is no reason to refuse the models. */
+    private static ProfileCatalog.Profile parseProfile(JSONObject root) {
+        JSONObject encoded = root.optJSONObject("profile");
+        if (encoded == null) return null;
+        try { return ProfileCatalog.decodeForeign(encoded); }
+        catch (Exception error) { return null; }
     }
 
     private static JSONObject encodePlate(PlateStore.Plate plate,
@@ -479,7 +499,8 @@ public final class ProjectArchive {
         if (version >= 2 && referencedPaths.size() != modelFiles.size())
             throw new IOException("Project archive contains an unreferenced model entry");
         if (!seen.contains(active)) active = plates.get(0).index;
-        return new ImportedProject(plates, active, parseRecipe(root.optJSONObject("recipe")), inventory, thumbnail, history);
+        return new ImportedProject(plates, active, parseRecipe(root.optJSONObject("recipe")), inventory, thumbnail, history,
+                parseProfile(root));
     }
 
     private static Slicer.Config parseRecipe(JSONObject value) throws Exception {
@@ -769,16 +790,19 @@ public final class ProjectArchive {
         public final JSONArray inventorySnapshot;
         public final byte[] thumbnailPng;
         public final ArrayList<ModelHistoryStore.Timeline> history;
+        /** The printer profile of the recipe, or null when the project does not say. */
+        public final ProfileCatalog.Profile profile;
 
         ImportedProject(ArrayList<PlateStore.Plate> plates, int activePlateIndex, Slicer.Config config,
                         JSONArray inventorySnapshot, byte[] thumbnailPng,
-                        ArrayList<ModelHistoryStore.Timeline> history) {
+                        ArrayList<ModelHistoryStore.Timeline> history, ProfileCatalog.Profile profile) {
             this.plates = plates;
             this.activePlateIndex = activePlateIndex;
             this.config = config;
             this.inventorySnapshot = inventorySnapshot;
             this.thumbnailPng = thumbnailPng;
             this.history = history == null ? new ArrayList<>() : new ArrayList<>(history);
+            this.profile = profile;
         }
     }
 

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 public final class PreviousProject {
     private static final String NAME = "previous_name";
     private static final String RECIPE = "previous_recipe";
+    private static final String PROFILE = "previous_profile";
     private static final String INVENTORY = "previous_inventory";
 
     /** The model a first start shows. Until it is changed there is nothing of anyone's to lose. */
@@ -34,9 +35,11 @@ public final class PreviousProject {
     }
 
     /** Keeps what is open now, in place of what was kept before. */
-    public void keep(String name, PlateStore current, ModelHistoryStore currentHistory, Slicer.Config config, JSONArray inventory) throws Exception {
+    public void keep(String name, PlateStore current, ModelHistoryStore currentHistory, Slicer.Config config, JSONArray inventory,
+                     ProfileCatalog.Profile profile) throws Exception {
         String recipe = BatchSliceRequestStore.encodeConfig(config).toString();
         if (!preferences.edit().clear().putString(NAME, name == null ? "Project" : name).putString(RECIPE, recipe)
+                .putString(PROFILE, profile == null ? null : ProfileCatalog.encode(profile).toString())
                 .putString(INVENTORY, inventory == null ? null : inventory.toString()).commit())
             throw new IllegalStateException("the open project could not be kept");
         for (PlateStore.Plate plate : current.plates()) plates.save(plate);
@@ -51,9 +54,11 @@ public final class PreviousProject {
     /** In the shape of an opened project file, so both come back the same way. */
     public ProjectArchive.ImportedProject load() throws Exception {
         String inventory = preferences.getString(INVENTORY, null);
+        String profile = preferences.getString(PROFILE, null);
         return new ProjectArchive.ImportedProject(plates.plates(), plates.activeIndex(),
                 BatchSliceRequestStore.parseConfig(new JSONObject(preferences.getString(RECIPE, ""))),
-                inventory == null ? null : new JSONArray(inventory), null, history.exportTimelines());
+                inventory == null ? null : new JSONArray(inventory), null, history.exportTimelines(),
+                profile == null ? null : ProfileCatalog.decodeForeign(new JSONObject(profile)));
     }
 
     /** Every plate whose model files must stay on the phone for this project to come back. */

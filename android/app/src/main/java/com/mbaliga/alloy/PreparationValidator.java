@@ -58,6 +58,10 @@ public final class PreparationValidator {
             if (error.getMessage() != null && !errors.contains(error.getMessage())) errors.add(error.getMessage());
         }
 
+        if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) {
+            String refusal = Slicer.refusal(mesh, config);
+            if (refusal != null) errors.add(refusal);
+        }
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
@@ -81,11 +85,16 @@ public final class PreparationValidator {
      */
     private static void addPartCollisionWarnings(MeshModel mesh, ArrayList<String> warnings) {
         if (mesh.parts == null || mesh.parts.length < 2) return;
+        MeshModel.PartBounds[] bounds = new MeshModel.PartBounds[mesh.parts.length];
+        for (int part = 0; part < bounds.length; part++) bounds[part] = mesh.partBounds(part);
+        ShellNesting nesting = null;
         int added = 0;
         for (int left = 0; left < mesh.parts.length; left++) {
-            MeshModel.PartBounds leftBounds = mesh.partBounds(left);
             for (int right = left + 1; right < mesh.parts.length; right++) {
-                if (!leftBounds.intersects(mesh.partBounds(right), COLLISION_CLEARANCE_MM)) continue;
+                if (!bounds[left].intersects(bounds[right], COLLISION_CLEARANCE_MM)) continue;
+                if (nesting == null) nesting = nesting(mesh);
+                // The hollow in a part is not another part that is in its way.
+                if (nesting.isVoid(left) && nesting.around(left) == right || nesting.isVoid(right) && nesting.around(right) == left) continue;
                 warnings.add("Potential part collision: " + mesh.parts[left].name + " ↔ "
                         + mesh.parts[right].name + " · inspect placement or auto-arrange");
                 if (++added >= MAX_COLLISION_WARNINGS) {
@@ -95,6 +104,15 @@ public final class PreparationValidator {
                 }
             }
         }
+    }
+
+    private static ShellNesting nesting(MeshModel mesh) {
+        int[][] shells = new int[mesh.parts.length][];
+        for (int part = 0; part < shells.length; part++) {
+            shells[part] = new int[mesh.parts[part].triangleCount];
+            for (int index = 0; index < shells[part].length; index++) shells[part][index] = mesh.parts[part].triangleStart + index;
+        }
+        return new ShellNesting(mesh.vertices, mesh.triangles, shells);
     }
 
     private static boolean finite(float value) {

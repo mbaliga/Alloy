@@ -13,6 +13,8 @@ final class LayerOutline {
     /** Outline ends this close together are the same corner; meshes from the web often have hairline cracks. */
     private static final double GAP_MM = 0.1;
     private static final double TOLERANCE_MM = 0.002;
+    /** How close the corner of one line has to come to another line to lie on it. */
+    private static final double TOUCH_MM = 0.0005;
     private static final double SAGITTA_MM = 0.005;
     private static final double SHORTEST_MM = 0.01;
     private static final int MAX_LOOSE_ENDS = 2_000;
@@ -23,38 +25,56 @@ final class LayerOutline {
     private int[] nodeA, nodeB;
     private double[] nodeX, nodeY;
     private int nodes;
-    private double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
-    private double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+    private double minX, minY, maxX, maxY;
     private double cell;
     private int columns, rows;
-    private int[][] cells;
-    private int[] cellSizes;
+    /** The lines of cell c are cellItems[cellStarts[c]] up to cellItems[cellStarts[c + 1]]. */
+    private int[] cellStarts, cellItems;
     private int[] stamps;
     private int stamp;
+    /** Every line of every body, for telling inside from outside; this outline itself where no body reaches into another. */
+    private LayerOutline bodies = this;
     /** False when the mesh leaves a hole in the outline, so inside and outside cannot be told apart. */
     final boolean closed;
     /** Set by {@link #wall}: part of the outline is too close to its other side for a line at that depth. */
     private boolean thin;
 
-    /** Each segment has the solid on its left, as the triangle's winding says; the winding only decides which doubled lines cancel. */
+    /**
+     * Each segment has the solid on its left, as the triangle's winding says. Where bodies overlap they are one solid, and the lines
+     * inside it go; a shell that is turned inside out within a body is a void and stays.
+     */
     LayerOutline(ArrayList<Slicer.Segment> raw) {
-        LinkedHashMap<Long, Slicer.Segment> unique = new LinkedHashMap<>();
-        HashMap<Long, Integer> corners = new HashMap<>();
-        for (Slicer.Segment segment : raw) {
-            long from = corner(corners, segment.a), to = corner(corners, segment.b);
-            if (from == to) continue;
-            // Two bodies that touch share this line in opposite directions: it is inside the solid, not an edge of it.
-            if (unique.remove(to << 32 | from) == null) unique.put(from << 32 | to, segment);
-        }
-        for (Slicer.Segment segment : unique.values()) add(segment.a.x, segment.a.y, segment.b.x, segment.b.y);
+        for (Slicer.Segment segment : raw)
+            if (place(segment.a.x, segment.a.y) != place(segment.b.x, segment.b.y)) add(segment.a.x, segment.a.y, segment.b.x, segment.b.y);
+        int own = count;
         closed = closeGaps() && count > 0;
-        trim();
-        indexNodes();
-        buildGrid();
+        if (closed) {
+            finish();
+            joinBodies();
+        } else {
+            count = own;
+            ArrayList<double[]> lines = new ArrayList<>(count);
+            for (int index = 0; index < count; index++) lines.add(new double[]{ax[index], ay[index], bx[index], by[index]});
+            replace(lines, false);
+        }
     }
 
-    private static long corner(HashMap<Long, Integer> known, Slicer.Point point) {
-        Integer id = known.putIfAbsent(place(point.x, point.y), known.size());
+    private LayerOutline(boolean closed) { this.closed = closed; }
+
+    /** Two bodies that touch share a line in opposite directions: it is inside the solid, not an edge of it. */
+    private static void meet(LinkedHashMap<Long, int[]> unique, long from, long to, int index) {
+        int[] opposite = unique.get(to << 32 | from);
+        if (opposite != null) {
+            if (--opposite[1] == 0) unique.remove(to << 32 | from);
+            return;
+        }
+        int[] same = unique.get(from << 32 | to);
+        if (same == null) unique.put(from << 32 | to, new int[]{index, 1});
+        else same[1]++;
+    }
+
+    private static long corner(HashMap<Long, Integer> known, double x, double y) {
+        Integer id = known.putIfAbsent(place(x, y), known.size());
         return id == null ? known.size() - 1 : id;
     }
 
@@ -71,14 +91,15 @@ final class LayerOutline {
         }
         ax[count] = x0; ay[count] = y0; bx[count] = x1; by[count] = y1;
         count++;
-        minX = Math.min(minX, Math.min(x0, x1)); maxX = Math.max(maxX, Math.max(x0, x1));
-        minY = Math.min(minY, Math.min(y0, y1)); maxY = Math.max(maxY, Math.max(y0, y1));
     }
 
-    private void trim() {
+    private void finish() {
         ax = Arrays.copyOf(ax, count); ay = Arrays.copyOf(ay, count);
         bx = Arrays.copyOf(bx, count); by = Arrays.copyOf(by, count);
         stamps = new int[count];
+        stamp = 0;
+        indexNodes();
+        buildGrid();
     }
 
     /** Numbers the corners and returns how many lines meet at each. */
@@ -133,20 +154,30 @@ final class LayerOutline {
     }
 
     private void buildGrid() {
+        minX = minY = Double.POSITIVE_INFINITY;
+        maxX = maxY = Double.NEGATIVE_INFINITY;
+        for (int index = 0; index < count; index++) {
+            minX = Math.min(minX, Math.min(ax[index], bx[index])); maxX = Math.max(maxX, Math.max(ax[index], bx[index]));
+            minY = Math.min(minY, Math.min(ay[index], by[index])); maxY = Math.max(maxY, Math.max(ay[index], by[index]));
+        }
         if (count == 0) return;
         cell = Math.max(0.5, Math.max(maxX - minX, maxY - minY) / GRID);
         columns = (int) ((maxX - minX) / cell) + 1;
         rows = (int) ((maxY - minY) / cell) + 1;
-        cells = new int[columns * rows][];
-        cellSizes = new int[columns * rows];
-        for (int index = 0; index < count; index++) {
-            int left = column(Math.min(ax[index], bx[index])), right = column(Math.max(ax[index], bx[index]));
-            int bottom = row(Math.min(ay[index], by[index])), top = row(Math.max(ay[index], by[index]));
-            for (int y = bottom; y <= top; y++) for (int x = left; x <= right; x++) {
-                int slot = y * columns + x;
-                if (cells[slot] == null) cells[slot] = new int[4];
-                else if (cellSizes[slot] == cells[slot].length) cells[slot] = Arrays.copyOf(cells[slot], cellSizes[slot] * 2);
-                cells[slot][cellSizes[slot]++] = index;
+        cellStarts = new int[columns * rows + 1];
+        // Once to count what goes into each cell, once to put it there.
+        for (int pass = 0; pass < 2; pass++) {
+            for (int index = count - 1; index >= 0; index--) {
+                int left = column(Math.min(ax[index], bx[index])), right = column(Math.max(ax[index], bx[index]));
+                int bottom = row(Math.min(ay[index], by[index])), top = row(Math.max(ay[index], by[index]));
+                for (int y = bottom; y <= top; y++) for (int x = left; x <= right; x++) {
+                    if (pass == 0) cellStarts[y * columns + x]++;
+                    else cellItems[--cellStarts[y * columns + x]] = index;
+                }
+            }
+            if (pass == 0) {
+                for (int slot = 1; slot < cellStarts.length; slot++) cellStarts[slot] += cellStarts[slot - 1];
+                cellItems = new int[cellStarts[cellStarts.length - 1]];
             }
         }
     }
@@ -167,24 +198,207 @@ final class LayerOutline {
         return result;
     }
 
-    /** Even-odd test, with each line counted at its lower end only so a corner is never counted twice. */
-    boolean inside(double x, double y) {
-        if (count == 0 || y < minY || y > maxY || x > maxX) return false;
-        boolean inside = false;
+    boolean inside(double x, double y) { return bodies.winding(x, y, null, -1) != 0; }
+
+    /**
+     * How often the lines go round a spot, counter-clockwise ones up and clockwise ones down, leaving out one loop when asked. A line
+     * counts at its lower end only, so a corner is never counted twice.
+     */
+    private int winding(double x, double y, int[] loopOf, int except) {
+        if (count == 0 || y < minY || y > maxY || x > maxX) return 0;
+        int turns = 0;
         int line = row(y);
         stamp++;
         for (int col = column(x); col < columns; col++) {
             int slot = line * columns + col;
-            for (int item = 0; item < cellSizes[slot]; item++) {
-                int index = cells[slot][item];
+            for (int item = cellStarts[slot]; item < cellStarts[slot + 1]; item++) {
+                int index = cellItems[item];
                 if (stamps[index] == stamp) continue;
                 stamps[index] = stamp;
-                if ((ay[index] <= y) == (by[index] <= y)) continue;
+                if (ay[index] <= y == by[index] <= y || except >= 0 && loopOf[index] == except) continue;
                 double at = ax[index] + (y - ay[index]) * (bx[index] - ax[index]) / (by[index] - ay[index]);
-                if (at > x) inside = !inside;
+                if (at > x) turns += by[index] > ay[index] ? 1 : -1;
             }
         }
-        return inside;
+        return turns;
+    }
+
+    /** Makes one outline of bodies that reach into each other, and puts the solid on the left of every line. */
+    private void joinBodies() {
+        turnLoops();
+        splitWhereLinesMeet();
+        boolean[] keep = new boolean[count];
+        LinkedHashMap<Long, int[]> unique = new LinkedHashMap<>();
+        boolean changed = false;
+        for (int index = 0; index < count; index++) {
+            double dx = bx[index] - ax[index], dy = by[index] - ay[index], length = Math.hypot(dx, dy);
+            double nx = -dy / length * TOLERANCE_MM, ny = dx / length * TOLERANCE_MM;
+            double middleX = (ax[index] + bx[index]) / 2, middleY = (ay[index] + by[index]) / 2;
+            boolean left = winding(middleX + nx, middleY + ny, null, -1) != 0, right = winding(middleX - nx, middleY - ny, null, -1) != 0;
+            keep[index] = left != right && unique.put((long) nodeA[index] << 32 | nodeB[index], new int[0]) == null;
+            changed |= !keep[index];
+            if (keep[index] && right) flip(index);
+        }
+        if (!changed) return;
+        LayerOutline whole = new LayerOutline(true);
+        whole.ax = ax; whole.ay = ay; whole.bx = bx; whole.by = by;
+        whole.count = count;
+        whole.finish();
+        bodies = whole;
+        int total = count;
+        count = 0;
+        ax = new double[64]; ay = new double[64]; bx = new double[64]; by = new double[64];
+        for (int index = 0; index < total; index++) if (keep[index]) add(whole.ax[index], whole.ay[index], whole.bx[index], whole.by[index]);
+        finish();
+    }
+
+    private void flip(int index) {
+        double x = ax[index], y = ay[index];
+        ax[index] = bx[index]; ay[index] = by[index]; bx[index] = x; by[index] = y;
+        int node = nodeA[index];
+        nodeA[index] = nodeB[index]; nodeB[index] = node;
+    }
+
+    /** Cuts lines where others cross them or end on them, so that each piece is either wholly inside another body or wholly outside. */
+    private void splitWhereLinesMeet() {
+        HashMap<Integer, ArrayList<double[]>> cuts = new HashMap<>();
+        for (int slot = 0; slot < columns * rows; slot++)
+            for (int first = cellStarts[slot]; first < cellStarts[slot + 1]; first++)
+                for (int second = first + 1; second < cellStarts[slot + 1]; second++) cut(cuts, cellItems[first], cellItems[second]);
+        ArrayList<double[]> pieces = new ArrayList<>(count + cuts.size());
+        for (int index = 0; index < count; index++) {
+            double x = ax[index], y = ay[index];
+            ArrayList<double[]> places = cuts.get(index);
+            if (places != null) {
+                places.sort((one, other) -> Double.compare(one[0], other[0]));
+                for (double[] at : places) { pieces.add(new double[]{x, y, at[1], at[2]}); x = at[1]; y = at[2]; }
+            }
+            pieces.add(new double[]{x, y, bx[index], by[index]});
+        }
+        replace(pieces, true);
+    }
+
+    /** Takes these lines instead, without the ones that two bodies share. */
+    private void replace(ArrayList<double[]> lines, boolean copies) {
+        LinkedHashMap<Long, int[]> unique = new LinkedHashMap<>();
+        HashMap<Long, Integer> corners = new HashMap<>();
+        for (int index = 0; index < lines.size(); index++) {
+            double[] line = lines.get(index);
+            long from = corner(corners, line[0], line[1]), to = corner(corners, line[2], line[3]);
+            if (from != to) meet(unique, from, to, index);
+        }
+        count = 0;
+        ax = new double[64]; ay = new double[64]; bx = new double[64]; by = new double[64];
+        for (int[] kept : unique.values())
+            for (int copy = 0; copy < (copies ? kept[1] : 1); copy++) {
+                double[] line = lines.get(kept[0]);
+                add(line[0], line[1], line[2], line[3]);
+            }
+        finish();
+    }
+
+    private void cut(HashMap<Integer, ArrayList<double[]>> cuts, int first, int second) {
+        if (Math.max(ax[first], bx[first]) < Math.min(ax[second], bx[second]) - TOUCH_MM || Math.max(ax[second], bx[second]) < Math.min(ax[first], bx[first]) - TOUCH_MM
+                || Math.max(ay[first], by[first]) < Math.min(ay[second], by[second]) - TOUCH_MM || Math.max(ay[second], by[second]) < Math.min(ay[first], by[first]) - TOUCH_MM)
+            return;
+        boolean touches = cutAt(cuts, first, second, nodeA[second], ax[second], ay[second]) | cutAt(cuts, first, second, nodeB[second], bx[second], by[second])
+                | cutAt(cuts, second, first, nodeA[first], ax[first], ay[first]) | cutAt(cuts, second, first, nodeB[first], bx[first], by[first]);
+        if (touches || nodeA[first] == nodeA[second] || nodeA[first] == nodeB[second] || nodeB[first] == nodeA[second] || nodeB[first] == nodeB[second]) return;
+        double dx = bx[first] - ax[first], dy = by[first] - ay[first], ex = bx[second] - ax[second], ey = by[second] - ay[second];
+        double cross = dx * ey - dy * ex;
+        if (Math.abs(cross) < 1e-12) return;
+        double at = ((ax[second] - ax[first]) * ey - (ay[second] - ay[first]) * ex) / cross;
+        double other = ((ax[second] - ax[first]) * dy - (ay[second] - ay[first]) * dx) / cross;
+        if (at <= 0 || at >= 1 || other <= 0 || other >= 1) return;
+        double x = ax[first] + dx * at, y = ay[first] + dy * at;
+        mark(cuts, first, at, x, y);
+        mark(cuts, second, other, x, y);
+    }
+
+    /** Cuts a line at the corner of another one that lies on it. */
+    private boolean cutAt(HashMap<Integer, ArrayList<double[]>> cuts, int line, int other, int corner, double x, double y) {
+        if (corner == nodeA[line] || corner == nodeB[line]) return false;
+        double dx = bx[line] - ax[line], dy = by[line] - ay[line], length = Math.hypot(dx, dy);
+        double along = ((x - ax[line]) * dx + (y - ay[line]) * dy) / length;
+        if (along <= 0 || along >= length || Math.abs((x - ax[line]) * dy - (y - ay[line]) * dx) / length > TOUCH_MM) return false;
+        mark(cuts, line, along / length, x, y);
+        return true;
+    }
+
+    /** Lines that share more than one cell are looked at more than once, but are cut only once at each place. */
+    private static void mark(HashMap<Integer, ArrayList<double[]>> cuts, int line, double at, double x, double y) {
+        ArrayList<double[]> places = cuts.computeIfAbsent(line, ignored -> new ArrayList<>());
+        for (double[] known : places) if (Math.abs(known[1] - x) < TOUCH_MM && Math.abs(known[2] - y) < TOUCH_MM) return;
+        places.add(new double[]{at, x, y});
+    }
+
+    /**
+     * Follows the lines round and gives each loop one direction, the one most of its length has: single triangles that face the wrong way
+     * are common. A loop that runs backwards is a void when it lies in another body, and a body turned inside out when it does not.
+     */
+    private void turnLoops() {
+        int[] starts = new int[nodes + 1], around = new int[count * 2];
+        for (int index = 0; index < count; index++) { starts[nodeA[index]]++; starts[nodeB[index]]++; }
+        for (int node = 1; node <= nodes; node++) starts[node] += starts[node - 1];
+        for (int index = count - 1; index >= 0; index--) { around[--starts[nodeA[index]]] = index; around[--starts[nodeB[index]]] = index; }
+        int[] loopOf = new int[count];
+        Arrays.fill(loopOf, -1);
+        ArrayList<int[]> loops = new ArrayList<>();
+        ArrayList<Double> areas = new ArrayList<>();
+        int[] walk = new int[count];
+        boolean[] against = new boolean[count];
+        double total = 0;
+        for (int start = 0; start < count; start++) {
+            if (loopOf[start] >= 0) continue;
+            int loop = loops.size(), steps = 0;
+            int first = nodeA[start], at = first, next = start;
+            double along = 0, back = 0, area = 0;
+            while (next >= 0) {
+                loopOf[next] = loop;
+                walk[steps++] = next;
+                boolean forward = nodeA[next] == at;
+                against[next] = !forward;
+                double length = Math.hypot(bx[next] - ax[next], by[next] - ay[next]);
+                if (forward) along += length; else back += length;
+                double turn = (ax[next] - minX) * (by[next] - minY) - (bx[next] - minX) * (ay[next] - minY);
+                area += forward ? turn : -turn;
+                at = forward ? nodeB[next] : nodeA[next];
+                next = -1;
+                if (at == first) break;
+                for (int item = starts[at]; item < starts[at + 1]; item++) {
+                    int candidate = around[item];
+                    if (loopOf[candidate] >= 0) continue;
+                    next = candidate;
+                    if (nodeA[candidate] == at) break;
+                }
+            }
+            boolean reversed = back > along;
+            for (int step = 0; step < steps; step++) if (against[walk[step]] != reversed) flip(walk[step]);
+            if (reversed) area = -area;
+            loops.add(Arrays.copyOf(walk, steps));
+            areas.add(area);
+            total += area;
+        }
+        if (total < 0) for (int loop = 0; loop < loops.size(); loop++) turn(loops, areas, loop);
+        if (loops.size() == 1) return;
+        boolean[] outer = new boolean[loops.size()];
+        for (int loop = 0; loop < loops.size(); loop++) {
+            if (areas.get(loop) >= 0) continue;
+            int[] lines = loops.get(loop);
+            int samples = Math.min(16, lines.length), outside = 0;
+            for (int sample = 0; sample < samples; sample++) {
+                int line = lines[(int) ((long) sample * lines.length / samples)];
+                if (winding((ax[line] + bx[line]) / 2, (ay[line] + by[line]) / 2, loopOf, loop) == 0) outside++;
+            }
+            // A void lies wholly within its body.
+            outer[loop] = outside * 4 >= samples;
+        }
+        for (int loop = 0; loop < loops.size(); loop++) if (outer[loop]) turn(loops, areas, loop);
+    }
+
+    private void turn(ArrayList<int[]> loops, ArrayList<Double> areas, int loop) {
+        for (int line : loops.get(loop)) flip(line);
+        areas.set(loop, -areas.get(loop));
     }
 
     /** The parts of a line that stay at least {@code distance} from the outline, as x0 y0 x1 y1. */
@@ -196,8 +410,8 @@ final class LayerOutline {
             stamp++;
             for (int y = bottom; y <= top; y++) for (int x = left; x <= right; x++) {
                 int slot = y * columns + x;
-                for (int item = 0; item < cellSizes[slot]; item++) {
-                    int index = cells[slot][item];
+                for (int item = cellStarts[slot]; item < cellStarts[slot + 1]; item++) {
+                    int index = cellItems[item];
                     if (stamps[index] == stamp) continue;
                     stamps[index] = stamp;
                     double[] range = near(x0, y0, x1, y1, index, distance);
@@ -266,10 +480,6 @@ final class LayerOutline {
             double length = Math.hypot(dx, dy);
             if (length < 1e-6) continue;
             double nx = -dy / length, ny = dx / length;
-            double middleX = (ax[index] + bx[index]) / 2, middleY = (ay[index] + by[index]) / 2;
-            boolean left = inside(middleX + nx * TOLERANCE_MM, middleY + ny * TOLERANCE_MM);
-            if (left == inside(middleX - nx * TOLERANCE_MM, middleY - ny * TOLERANCE_MM)) continue;
-            if (!left) { nx = -nx; ny = -ny; }
             inwardX[index] = nx; inwardY[index] = ny;
             remember(meeting, nodeA[index], index);
             remember(meeting, nodeB[index], index);
@@ -311,7 +521,7 @@ final class LayerOutline {
 
     /** End to end where the pieces meet, so the nozzle goes round a wall instead of jumping between its pieces. */
     private static ArrayList<Slicer.Segment> ordered(ArrayList<double[]> pieces) {
-        ArrayList<Slicer.Segment> result = new ArrayList<>(pieces.size());
+        Straightener result = new Straightener();
         HashMap<Long, ArrayList<Integer>> ends = new HashMap<>();
         for (int index = 0; index < pieces.size(); index++) {
             double[] piece = pieces.get(index);
@@ -327,8 +537,7 @@ final class LayerOutline {
                 double[] piece = pieces.get(next);
                 boolean forward = Math.hypot(piece[0] - x, piece[1] - y) <= Math.hypot(piece[2] - x, piece[3] - y);
                 double endX = forward ? piece[2] : piece[0], endY = forward ? piece[3] : piece[1];
-                result.add(new Slicer.Segment(new Slicer.Point((float) (forward ? piece[0] : piece[2]), (float) (forward ? piece[1] : piece[3])),
-                        new Slicer.Point((float) endX, (float) endY)));
+                result.add(forward ? piece[0] : piece[2], forward ? piece[1] : piece[3], endX, endY);
                 x = endX; y = endY;
                 next = -1;
                 double nearest = LINK_MM;
@@ -344,7 +553,56 @@ final class LayerOutline {
                 }
             }
         }
-        return result;
+        return result.done();
+    }
+
+    /** Joins pieces that lie on one line, to within what no printer shows: a fine mesh cuts its walls into hundreds of them. */
+    private static final class Straightener {
+        private static final double JOIN_MM = 0.005;
+        private final ArrayList<Slicer.Segment> result = new ArrayList<>();
+        private Slicer.Point last;
+        private double startX, startY, endX, endY, reach, low, high, way;
+        private boolean open;
+
+        void add(double x0, double y0, double x1, double y1) {
+            if (open && Math.hypot(x0 - endX, y0 - endY) <= JOIN_MM && extend(x1, y1)) return;
+            flush();
+            startX = x0; startY = y0;
+            reach = 0; low = Double.NEGATIVE_INFINITY; high = Double.POSITIVE_INFINITY;
+            open = true;
+            if (!extend(x1, y1)) { endX = x1; endY = y1; }
+        }
+
+        /** Every end so far narrows the directions in which the line may leave its start and still pass it closely enough. */
+        private boolean extend(double x, double y) {
+            double distance = Math.hypot(x - startX, y - startY);
+            if (distance <= reach || distance < 1e-9) return false;
+            double angle = Math.atan2(y - startY, x - startX);
+            if (reach == 0) way = angle;
+            angle -= way;
+            if (angle > Math.PI) angle -= 2 * Math.PI;
+            if (angle < -Math.PI) angle += 2 * Math.PI;
+            if (angle < low || angle > high) return false;
+            double room = distance <= JOIN_MM ? Math.PI / 2 : Math.asin(JOIN_MM / distance);
+            low = Math.max(low, angle - room); high = Math.min(high, angle + room);
+            reach = distance;
+            endX = x; endY = y;
+            return true;
+        }
+
+        private void flush() {
+            if (!open) return;
+            Slicer.Point from = new Slicer.Point((float) startX, (float) startY);
+            if (last != null && last.x == from.x && last.y == from.y) from = last;
+            last = new Slicer.Point((float) endX, (float) endY);
+            result.add(new Slicer.Segment(from, last));
+        }
+
+        ArrayList<Slicer.Segment> done() {
+            flush();
+            result.trimToSize();
+            return result;
+        }
     }
 
     private static final double LINK_MM = 0.06;

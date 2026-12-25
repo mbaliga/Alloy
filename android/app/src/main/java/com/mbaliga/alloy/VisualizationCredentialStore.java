@@ -31,19 +31,21 @@ public final class VisualizationCredentialStore {
 
     public void save(Credentials credentials) throws GeneralSecurityException {
         if (credentials == null) throw new IllegalArgumentException("visualization credentials are required");
-        byte[] iv = new byte[12];
-        new java.security.SecureRandom().nextBytes(iv);
         byte[] plaintext = serialize(credentials);
+        byte[] iv = null;
         byte[] encrypted = null;
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key(), new GCMParameterSpec(128, iv));
+            // The Android Keystore makes the IV itself and refuses one from the app.
+            cipher.init(Cipher.ENCRYPT_MODE, key());
+            iv = cipher.getIV();
             encrypted = cipher.doFinal(plaintext);
             if (!preferences.edit().putString(IV, Base64.encodeToString(iv, Base64.NO_WRAP))
                     .putString(ENCRYPTED, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
                 throw new GeneralSecurityException("Could not persist visualization credentials");
         } finally {
-            Arrays.fill(iv, (byte) 0); Arrays.fill(plaintext, (byte) 0);
+            if (iv != null) Arrays.fill(iv, (byte) 0);
+            Arrays.fill(plaintext, (byte) 0);
             if (encrypted != null) Arrays.fill(encrypted, (byte) 0);
         }
     }
@@ -112,7 +114,7 @@ public final class VisualizationCredentialStore {
             this.apiKey = text(apiKey, "API key", 512);
         }
 
-        private static String endpoint(String value) {
+        static String endpoint(String value) {
             String normalized = text(value, "endpoint", 512);
             try {
                 java.net.URI uri = new java.net.URI(normalized);

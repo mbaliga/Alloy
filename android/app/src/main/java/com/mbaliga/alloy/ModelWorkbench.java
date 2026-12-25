@@ -168,24 +168,15 @@ public final class ModelWorkbench {
         if (source == null || source.vertices.length == 0 || source.triangles.length == 0)
             throw new IOException("Mirror source is empty");
         float centre = xAxis ? (source.minX + source.maxX) / 2f : (source.minY + source.maxY) / 2f;
-        ArrayList<Float> vertices = new ArrayList<>(source.vertices.length);
-        for (int index = 0; index < source.vertices.length; index += 3) {
-            float x = source.vertices[index];
-            float y = source.vertices[index + 1];
-            if (xAxis) x = 2f * centre - x;
-            else y = 2f * centre - y;
-            vertices.add(x); vertices.add(y); vertices.add(source.vertices[index + 2]);
+        int axis = xAxis ? 0 : 1;
+        float[] vertices = source.vertices.clone();
+        for (int index = axis; index < vertices.length; index += 3) vertices[index] = 2f * centre - vertices[index];
+        int[] triangles = source.triangles.clone();
+        for (int index = 0; index < triangles.length; index += 3) {
+            triangles[index + 1] = source.triangles[index + 2];
+            triangles[index + 2] = source.triangles[index + 1];
         }
-        ArrayList<Integer> triangles = new ArrayList<>(source.triangles.length);
-        for (int index = 0; index < source.triangles.length; index += 3) {
-            triangles.add(source.triangles[index]);
-            triangles.add(source.triangles[index + 2]);
-            triangles.add(source.triangles[index + 1]);
-        }
-        ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        for (MeshModel.Part part : source.parts)
-            parts.add(new MeshModel.Part(part.name, part.triangleStart, part.triangleCount));
-        return MeshModel.generated(safeName(name, "Mirrored model"), vertices, triangles, parts);
+        return MeshModel.generated(safeName(name, "Mirrored model"), vertices, triangles, new ArrayList<>(java.util.Arrays.asList(source.parts)));
     }
 
     /**
@@ -296,21 +287,18 @@ public final class ModelWorkbench {
 
     /** Export only the validated indexed mesh into a standard binary STL. */
     public static byte[] toBinaryStl(MeshModel model) throws IOException {
-        return toBinaryStl(model, MAX_TRIANGLES);
+        return toBinaryStl(model, MeshModel.MAX_TRIANGLES);
     }
 
-    /**
-     * Export a larger imported mesh for the native boolean bridge. The public
-     * default remains deliberately small for generated parametric models.
-     */
+    /** The same with a lower limit, for the native boolean bridge. */
     public static byte[] toBinaryStl(MeshModel model, int maxTriangles) throws IOException {
         if (model == null || model.vertices.length == 0 || model.triangles.length == 0)
             throw new IOException("Generated model is empty");
         int triangleCount = model.triangles.length / 3;
-        if (maxTriangles <= 0 || maxTriangles > 200_000 || triangleCount <= 0 || triangleCount > maxTriangles)
-            throw new IOException("Generated model exceeds the STL limit");
         long length = 84L + triangleCount * 50L;
-        if (length > 16L * 1024L * 1024L) throw new IOException("Generated STL is too large");
+        if (triangleCount <= 0 || triangleCount > maxTriangles || length > ModelStore.MAX_MODEL_BYTES)
+            throw new IOException(String.format(java.util.Locale.US, "The result has %,d triangles and the limit here is %,d. Use a model with fewer triangles.",
+                    triangleCount, Math.min(maxTriangles, (ModelStore.MAX_MODEL_BYTES - 84L) / 50L)));
         ByteBuffer output = ByteBuffer.allocate((int) length).order(ByteOrder.LITTLE_ENDIAN);
         byte[] header = new byte[80];
         byte[] title = "Alloy parametric model".getBytes(StandardCharsets.US_ASCII);

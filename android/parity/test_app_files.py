@@ -20,7 +20,7 @@ def java_checks(name):
 
 @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "needs a Java compiler")
 class AppJavaTest(unittest.TestCase):
-    """Every check in AppFilesCheck and AppHelpersCheck becomes one test here."""
+    """Every check in the App...Check classes becomes one test here."""
 
     @classmethod
     def setUpClass(cls):
@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -151,6 +151,52 @@ class SourceRulesTest(unittest.TestCase):
         for one in filters:
             for kind in ("model/stl", "application/vnd.ms-pki.stl", "application/sla", "application/octet-stream", "model/obj", "model/3mf", "application/zip"):
                 self.assertIn(f'"{kind}"', one)
+
+    def test_every_change_to_model_or_recipe_drops_the_old_result(self):
+        methods = java_methods(JAVA / "MainActivity.java")
+        changing = {name: body for name, body in methods if "projectStore.saveRecipe(" in body
+                    or re.search(r"\bprepareModelMutation\(", body) and name != "prepareModelMutation"}
+        self.assertGreaterEqual(len(changing), 9)
+        for name, body in changing.items():
+            with self.subTest(name):
+                self.assertRegex(body, r"discardResults\(\)|applyLoadedModel\(|installGeneratedModel\(")
+        dropped = dict(methods)["discardResults"] + dict(methods)["hideResult"]
+        for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)"):
+            self.assertIn(what, dropped)
+
+    def test_forms_read_their_boxes_through_showForm(self):
+        # The button of an AlertDialog closes it whatever its listener finds, and everything typed is gone.
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        for line, chain in chains(text, "new AlertDialog.Builder("):
+            if "setPositiveButton" in own_calls(chain): self.assertNotRegex(chain, r"typedNumber|typedWhole|typedText|parseFloat|parseInt|new FormMistake", f"MainActivity.java:{line}")
+        self.assertGreaterEqual(text.count("showForm(new AlertDialog.Builder(this)"), 11)
+        self.assertNotIn("Optional SHA-256", text)
+
+    def test_a_restored_plate_does_not_bring_back_the_recipe_of_its_file(self):
+        load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
+        self.assertIn("readSettings = !restoreTransform", load)
+        self.assertEqual(load.count("BambuProjectSettingsExtractor.extract("), load.count("if (readSettings) embeddedProjectSettings"))
+        for change in ("writeImportedProfile(", "rememberProfile(", ".applyTo(", "saveRecipe("):
+            self.assertNotIn(change, load)
+
+    def test_the_keystore_makes_its_own_iv(self):
+        found = 0
+        for path in JAVA.glob("*CredentialStore.java"):
+            for call in re.findall(r"init\(Cipher\.ENCRYPT_MODE,[^;]*;", path.read_text(encoding="utf-8")):
+                found += 1
+                self.assertNotIn("GCMParameterSpec", call, path.name)
+        self.assertEqual(found, 2)
+
+    def test_jobs_say_so_when_memory_runs_out(self):
+        for name in ("SliceJobService", "BatchSliceJobService", "SliceJobController", "BatchSliceJobController"):
+            self.assertRegex((JAVA / f"{name}.java").read_text(encoding="utf-8"), r"Exception \| OutOfMemoryError", name)
+
+
+def java_methods(path):
+    """Name and text of each method that starts at the first level of a class."""
+    text = path.read_text(encoding="utf-8")
+    starts = [(m.start(), m[1]) for m in re.finditer(r"^    (?:@Override )?(?:public |private |protected |static |final |synchronized )*[\w.<>\[\]]+ (\w+)\([^;=]*?\)(?: throws [\w., ]+)? \{", text, re.M)]
+    return [(name, text[at:text.find("\n    }\n", at)]) for at, name in starts]
 
 
 if __name__ == "__main__":

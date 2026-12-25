@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -110,8 +111,8 @@ public final class BatchSliceJobController {
                         engine, null,
                         (percent, phase) -> postIfActive(jobId, () -> callback.onProgress(jobId, percent, phase)));
                 postIfActive(jobId, () -> callback.onComplete(jobId, result));
-            } catch (Exception error) {
-                postIfActive(jobId, () -> callback.onFailure(jobId, error));
+            } catch (Exception | OutOfMemoryError error) {
+                postIfActive(jobId, () -> callback.onFailure(jobId, JobFailure.asException(error)));
             }
         });
         return jobId;
@@ -146,6 +147,7 @@ public final class BatchSliceJobController {
         if (nonEmpty.isEmpty()) throw new IllegalArgumentException("Add a model to at least one plate before batch slicing");
 
         ArrayList<PlateResult> results = new ArrayList<>();
+        HashSet<String> staged = new HashSet<>();
         for (int index = 0; index < nonEmpty.size(); index++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PlateStore.Plate plate = nonEmpty.get(index);
@@ -160,7 +162,8 @@ public final class BatchSliceJobController {
                             plate.name + "  ·  " + (phase == null ? "Slicing" : phase)));
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch slice cancelled");
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, model, slice, plateConfig,
-                    plate.name + "-plate-" + (plate.index + 1));
+                    plate.name + "-plate-" + (plate.index + 1), null, staged);
+            staged.add(artifact.displayName);
             PlateResult result = new PlateResult(plate, model, slice, artifact);
             results.add(result);
             if (plateCallback != null) plateCallback.onPlate(result, index + 1, nonEmpty.size());

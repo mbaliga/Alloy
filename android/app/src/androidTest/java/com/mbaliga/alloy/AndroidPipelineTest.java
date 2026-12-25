@@ -1250,7 +1250,7 @@ public final class AndroidPipelineTest {
         PrinterTransport.Artifact staged = ArtifactStore.stage(context.getFilesDir(), mesh, result, config, name);
         try {
             PrinterTransport.Artifact recovered = ArtifactStore.recover(context.getFilesDir(), staged.displayName,
-                    staged.sizeBytes, staged.sha256);
+                    staged.sizeBytes, staged.sha256, config);
             Assert.assertEquals(staged.displayName, recovered.displayName);
             Assert.assertEquals(staged.sizeBytes, recovered.sizeBytes);
             Assert.assertEquals(staged.sha256, recovered.sha256);
@@ -2404,6 +2404,24 @@ public final class AndroidPipelineTest {
         } catch (IllegalArgumentException expected) {
             // The access code is later interpolated into PASS, so it is
             // deliberately bounded to a single protocol-safe value.
+        }
+    }
+
+    @Test
+    public void visualizationKeyIsSavedAndReadBack() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences preferences = context.getSharedPreferences("alloy_visualization_test", Context.MODE_PRIVATE);
+        VisualizationCredentialStore store = new VisualizationCredentialStore(preferences);
+        try {
+            store.save(new VisualizationCredentialStore.Credentials("https://images.example.com/edit", "model-1", "test-key"));
+            VisualizationCredentialStore.Credentials loaded = store.load();
+            Assert.assertEquals("https://images.example.com/edit", loaded.endpoint);
+            Assert.assertEquals("model-1", loaded.model);
+            Assert.assertEquals("test-key", loaded.apiKey);
+            for (Object value : preferences.getAll().values())
+                Assert.assertFalse("the key must not be stored as it is", String.valueOf(value).contains("test-key"));
+        } finally {
+            store.clear();
         }
     }
 

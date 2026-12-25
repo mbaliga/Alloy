@@ -14,9 +14,13 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -29,8 +33,9 @@ public final class MeshModel {
     private static final long MAX_INPUT_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_3MF_ENTRY_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_VERTICES = 6_000_000;
-    private static final int MAX_TRIANGLES = 2_000_000;
+    static final int MAX_TRIANGLES = 2_000_000;
     private static final String DEFAULT_3MF_MODEL = "3D/3dmodel.model";
+    private static final String BAMBU_MODEL_CONFIG = "Metadata/model_settings.config";
     private static final int MAX_3MF_MODEL_ENTRIES = 64;
     private static final int MAX_3MF_ENTRIES = 4096;
     private static final int MAX_3MF_RELATIONSHIPS_BYTES = 4 * 1024 * 1024;
@@ -50,6 +55,8 @@ public final class MeshModel {
     public final Part[] parts;
     public final float minX, maxX, minY, maxY, minZ, maxZ;
     private volatile GeometryReport cachedGeometryReport;
+    /** What the file holds that is not part of the print, by name; set when the file is read. */
+    List<String> leftOut = Collections.emptyList();
 
     private MeshModel(float[] vertices, int[] triangles, String displayName, Part[] parts) {
         this(vertices, triangles, displayName, parts, null);
@@ -157,9 +164,10 @@ public final class MeshModel {
             throw new IOException("Combined source labels do not match the model count");
         if (!finite(packingWidthMm) || packingWidthMm < 1f || packingWidthMm > 5_000f)
             throw new IOException("Combined build width is invalid");
-        ArrayList<Float> vertices = new ArrayList<>();
-        ArrayList<Integer> triangles = new ArrayList<>();
+        Floats vertices = new Floats();
+        Ints triangles = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
+        ArrayList<String> leftOut = new ArrayList<>();
         float cursorX = 0f, cursorY = 0f, rowDepth = 0f;
         for (int sourceIndex = 0; sourceIndex < sources.size(); sourceIndex++) {
             MeshModel source = sources.get(sourceIndex);
@@ -194,10 +202,13 @@ public final class MeshModel {
                         ? sourceLabel : sourceLabel + " · " + part.name;
                 parts.add(new Part(partName, triangleBase + part.triangleStart, part.triangleCount));
             }
+            for (String item : source.leftOut) if (!leftOut.contains(item)) leftOut.add(item);
             cursorX += width + 5f;
             rowDepth = Math.max(rowDepth, depth);
         }
-        return create(name, vertices, triangles, parts);
+        MeshModel combined = create(name, vertices.toArray(), triangles.toArray(), parts, null);
+        combined.leftOut = leftOut;
+        return combined;
     }
 
     private static MeshModel readStl(String name, byte[] data) throws IOException {
@@ -206,24 +217,14 @@ public final class MeshModel {
                     .order(ByteOrder.LITTLE_ENDIAN).getInt());
             if (count > 0 && 84L + count * 50L <= data.length) {
                 if (count > triangleLimit(Runtime.getRuntime().maxMemory())) throw new IOException(tooLarge(count));
-                ArrayList<Float> vs = new ArrayList<>();
-                ArrayList<Integer> ts = new ArrayList<>();
+                float[] vs = new float[(int) count * 9];
                 ByteBuffer b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-                b.position(84);
-                for (int i = 0; i < count; i++) {
-                    b.position(b.position() + 12);
-                    int base = vs.size() / 3;
-                    for (int j = 0; j < 3; j++) {
-                        vs.add(b.getFloat()); vs.add(b.getFloat()); vs.add(b.getFloat());
-                        ts.add(base + j);
-                    }
-                    b.position(b.position() + 2);
-                }
-                return createStl(name, vs, ts);
+                for (int i = 0; i < count; i++)
+                    for (int j = 0; j < 9; j++) vs[i * 9 + j] = b.getFloat(84 + i * 50 + 12 + j * 4);
+                return createStl(name, vs, countUp(vs.length / 3));
             }
         }
-        ArrayList<Float> vs = new ArrayList<>();
-        ArrayList<Integer> ts = new ArrayList<>();
+        Floats vs = new Floats();
         int lineStart = 0;
         int lineNumber = 0;
         for (int index = 0; index <= data.length; index++) {
@@ -247,18 +248,17 @@ public final class MeshModel {
                         throw new IOException("STL vertex is invalid at line " + lineNumber, error);
                     }
                     if (vs.size() > MAX_VERTICES * 3) throw new IOException("STL exceeds the supported mesh size");
-                    ts.add(vs.size() / 3 - 1);
                 }
             }
             lineStart = index + 1;
         }
-        if (ts.size() < 3 || ts.size() % 3 != 0) throw new IOException("STL contains no complete triangles");
-        return createStl(name, vs, ts);
+        if (vs.size() < 9 || vs.size() % 9 != 0) throw new IOException("STL contains no complete triangles");
+        return createStl(name, vs.toArray(), countUp(vs.size() / 3));
     }
 
     private static MeshModel readObj(String name, byte[] data) throws IOException {
-        ArrayList<Float> vertices = new ArrayList<>();
-        ArrayList<Integer> triangles = new ArrayList<>();
+        Floats vertices = new Floats();
+        Ints triangles = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
         String partName = name;
         String objectName = name;
@@ -335,7 +335,7 @@ public final class MeshModel {
             parts.clear();
             parts.add(new Part(name, 0, triangles.size() / 3));
         }
-        return create(name, vertices, triangles, parts);
+        return create(name, vertices.toArray(), triangles.toArray(), parts, null);
     }
 
     private static int firstWhitespace(String value) {
@@ -382,45 +382,50 @@ public final class MeshModel {
      * files while identifying the small/medium assembly files users commonly
      * inspect on a phone.
      */
-    private static MeshModel createStl(String name, ArrayList<Float> vertices, ArrayList<Integer> triangles) throws IOException {
+    private static MeshModel createStl(String name, float[] vertices, int[] triangles) throws IOException {
         ArrayList<Part> parts = inferStlParts(name, vertices, triangles);
-        return create(name, vertices, triangles, parts);
+        return create(name, vertices, triangles, parts, null);
     }
 
-    private static ArrayList<Part> inferStlParts(String name, ArrayList<Float> vertices, ArrayList<Integer> triangles) {
+    private static int[] countUp(int length) {
+        int[] values = new int[length];
+        for (int index = 0; index < length; index++) values[index] = index;
+        return values;
+    }
+
+    /** Puts the triangles of each solid together, in place. */
+    private static ArrayList<Part> inferStlParts(String name, float[] vertices, int[] triangles) {
         ArrayList<Part> one = new ArrayList<>();
-        one.add(new Part(name, 0, triangles.size() / 3));
-        int triangleCount = triangles.size() / 3;
+        one.add(new Part(name, 0, triangles.length / 3));
+        int triangleCount = triangles.length / 3;
         if (triangleCount <= 1 || triangleCount > 250_000) return one;
 
         DisjointSet sets = new DisjointSet(triangleCount);
         HashMap<VertexKey, Integer> owners = new HashMap<>();
         for (int triangle = 0; triangle < triangleCount; triangle++) {
             for (int corner = 0; corner < 3; corner++) {
-                int vertex = triangles.get(triangle * 3 + corner);
-                int offset = vertex * 3;
-                VertexKey key = new VertexKey(vertices.get(offset), vertices.get(offset + 1), vertices.get(offset + 2));
+                int offset = triangles[triangle * 3 + corner] * 3;
+                VertexKey key = new VertexKey(vertices[offset], vertices[offset + 1], vertices[offset + 2]);
                 Integer owner = owners.putIfAbsent(key, triangle);
                 if (owner != null) sets.union(owner, triangle);
             }
         }
 
-        LinkedHashMap<Integer, ArrayList<Integer>> groups = new LinkedHashMap<>();
+        LinkedHashMap<Integer, ArrayList<Integer>> byRoot = new LinkedHashMap<>();
         for (int triangle = 0; triangle < triangleCount; triangle++)
-            groups.computeIfAbsent(sets.find(triangle), ignored -> new ArrayList<>()).add(triangle);
+            byRoot.computeIfAbsent(sets.find(triangle), ignored -> new ArrayList<>()).add(triangle);
+        ArrayList<ArrayList<Integer>> groups = withTheirVoids(new ArrayList<>(byRoot.values()), vertices, triangles);
         if (groups.size() <= 1) return one;
 
-        ArrayList<Integer> reordered = new ArrayList<>(triangles.size());
+        int[] reordered = new int[triangles.length];
+        int filled = 0;
         ArrayList<Part> result = new ArrayList<>();
         String lowerName = name == null ? "" : name.toLowerCase(Locale.US);
         int groupIndex = 0;
-        for (ArrayList<Integer> group : groups.values()) {
-            int triangleStart = reordered.size() / 3;
-            for (int triangle : group) {
-                reordered.add(triangles.get(triangle * 3));
-                reordered.add(triangles.get(triangle * 3 + 1));
-                reordered.add(triangles.get(triangle * 3 + 2));
-            }
+        for (ArrayList<Integer> group : groups) {
+            int triangleStart = filled / 3;
+            for (int triangle : group)
+                for (int corner = 0; corner < 3; corner++) reordered[filled++] = triangles[triangle * 3 + corner];
             String label;
             if (groups.size() == 2 && lowerName.contains("box") && lowerName.contains("lid"))
                 label = groupIndex == 0 ? "Box" : "Lid";
@@ -429,9 +434,24 @@ public final class MeshModel {
             result.add(new Part(label, triangleStart, group.size()));
             groupIndex++;
         }
-        triangles.clear();
-        triangles.addAll(reordered);
+        System.arraycopy(reordered, 0, triangles, 0, triangles.length);
         return result;
+    }
+
+    /** A closed shell that is turned inside out within another one is the hollow of that solid, not a part of its own. */
+    private static ArrayList<ArrayList<Integer>> withTheirVoids(ArrayList<ArrayList<Integer>> groups, float[] vertices, int[] triangles) {
+        if (groups.size() < 2) return groups;
+        int[][] shells = new int[groups.size()][];
+        for (int index = 0; index < shells.length; index++) {
+            ArrayList<Integer> group = groups.get(index);
+            shells[index] = new int[group.size()];
+            for (int item = 0; item < group.size(); item++) shells[index][item] = group.get(item);
+        }
+        ShellNesting nesting = new ShellNesting(vertices, triangles, shells);
+        ArrayList<ArrayList<Integer>> kept = new ArrayList<>();
+        for (int index = 0; index < shells.length; index++) if (!nesting.isVoid(index)) kept.add(groups.get(index));
+        for (int index = 0; index < shells.length; index++) if (nesting.isVoid(index)) groups.get(nesting.around(index)).addAll(groups.get(index));
+        return kept;
     }
 
     private static final class DisjointSet {
@@ -494,6 +514,9 @@ public final class MeshModel {
         final Map<String, Map<Integer, RawObject>> models = new HashMap<>();
         final ArrayList<BuildItem> buildItems = new ArrayList<>();
         Map<Integer, ArrayList<VolumeRange>> volumeRanges = new HashMap<>();
+        /** For each object of the root file, the parts of it that only steer a slicer, by object number. */
+        Map<Integer, Map<Integer, String>> helpers = new HashMap<>();
+        final LinkedHashSet<String> leftOut = new LinkedHashSet<>();
         String root;
 
         /** The objects of one model file, read the first time something in it is asked for. */
@@ -511,8 +534,8 @@ public final class MeshModel {
     }
 
     private static MeshModel read3mf(String name, byte[] data) throws IOException {
-        ArrayList<Float> vs = new ArrayList<>();
-        ArrayList<Integer> ts = new ArrayList<>();
+        Floats vs = new Floats();
+        Ints ts = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
         Package3mf contents;
         try {
@@ -526,6 +549,8 @@ public final class MeshModel {
         contents.root = rootModel(contents.files);
         byte[] modelConfig = contents.files.get("Metadata/Slic3r_PE_model.config");
         if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig);
+        byte[] partConfig = contents.files.get(BAMBU_MODEL_CONFIG);
+        if (partConfig != null) contents.helpers = readHelpers(partConfig);
         Map<Integer, RawObject> objects = contents.objects(contents.root);
         if (contents.buildItems.isEmpty()) {
             // Without a build list, take what the root file holds, but not twice: a part of an assembly comes with the assembly.
@@ -539,11 +564,73 @@ public final class MeshModel {
             for (BuildItem item : contents.buildItems) {
                 RawObject object = contents.objects(item.path).get(item.objectId);
                 String instanceName = object == null ? "object-" + item.objectId : object.name;
+                if (!item.printable) { contents.leftOut.add(instanceName + " (marked not to print)"); continue; }
                 appendObject(item.path, item.objectId, item.transform, contents, vs, ts, parts, instanceName, new HashSet<String>());
             }
         }
+        if (ts.size() < 3 && !contents.leftOut.isEmpty())
+            throw new IOException("Nothing in this file is meant to be printed. It holds " + leftOutText(contents.leftOut) + ".");
         if (ts.size() < 3) throw new IOException("3MF contains no mesh objects");
-        return create(name, vs, ts, parts);
+        MeshModel model = create(name, vs.toArray(), ts.toArray(), parts, null);
+        model.leftOut = new ArrayList<>(contents.leftOut);
+        return model;
+    }
+
+    /** The names of what was left out, the first few of them when there are many. */
+    static String leftOutText(java.util.Collection<String> items) {
+        StringBuilder text = new StringBuilder();
+        int shown = 0;
+        for (String item : items) {
+            if (shown == 6 && items.size() > 7) { text.append(" and ").append(items.size() - shown).append(" more"); break; }
+            text.append(shown == 0 ? "" : shown == items.size() - 1 ? " and " : ", ").append(item);
+            shown++;
+        }
+        return text.toString();
+    }
+
+    /** What to call a part that steers a slicer instead of being printed; null for one that is printed. */
+    private static String helperKind(String type) {
+        switch (type == null ? "" : type.trim().toLowerCase(Locale.US)) {
+            case "negative_part": case "negativevolume": return "a part that cuts a hole";
+            case "modifier_part": case "parametermodifier": return "a settings modifier";
+            case "support_blocker": case "supportblocker": return "a support blocker";
+            case "support_enforcer": case "supportenforcer": return "a support enforcer";
+            default: return null;
+        }
+    }
+
+    /** Bambu Studio and OrcaSlicer list the parts of each object here, with what each is for. */
+    private static Map<Integer, Map<Integer, String>> readHelpers(byte[] data) throws IOException {
+        Map<Integer, Map<Integer, String>> result = new HashMap<>();
+        XmlPullParser parser = Xml.newPullParser();
+        int object = -1, part = -1;
+        try {
+            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            int event;
+            while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
+                String tag = event == XmlPullParser.START_TAG || event == XmlPullParser.END_TAG ? localName(parser) : "";
+                if (event == XmlPullParser.END_TAG) {
+                    if ("part".equals(tag)) part = -1;
+                    else if ("object".equals(tag)) object = -1;
+                } else if ("object".equals(tag)) {
+                    object = integerAttribute(parser, "id", "model settings object");
+                } else if ("part".equals(tag) && object >= 0) {
+                    String kind = helperKind(parser.getAttributeValue(null, "subtype"));
+                    if (kind == null) continue;
+                    part = integerAttribute(parser, "id", "model settings part");
+                    result.computeIfAbsent(object, ignored -> new HashMap<>()).put(part, kind);
+                } else if ("metadata".equals(tag) && part >= 0 && "name".equals(parser.getAttributeValue(null, "key"))) {
+                    String value = parser.getAttributeValue(null, "value");
+                    String kind = result.get(object).get(part);
+                    if (value != null && value.trim().length() > 0 && !kind.contains("(")) result.get(object).put(part, value.trim() + " (" + kind + ")");
+                }
+            }
+        } catch (IOException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IOException("Could not read 3MF model settings: " + error.getMessage(), error);
+        }
+        return result;
     }
 
     /** Unpacks the model files and the few others that say how they belong together, within the size limits. */
@@ -585,7 +672,8 @@ public final class MeshModel {
     }
 
     private static boolean needed3mfEntry(String name) {
-        return "_rels/.rels".equals(name) || name.endsWith(".model") || "Metadata/Slic3r_PE_model.config".equals(name);
+        return "_rels/.rels".equals(name) || name.endsWith(".model") || "Metadata/Slic3r_PE_model.config".equals(name)
+                || BAMBU_MODEL_CONFIG.equals(name);
     }
 
     /** The model file the package names as its own; exporters are free to call it something else than 3D/3dmodel.model. */
@@ -669,6 +757,8 @@ public final class MeshModel {
                         current = new RawObject(id);
                         String objectName = parser.getAttributeValue(null, "name");
                         if (objectName != null && objectName.trim().length() > 0) current.name = objectName.trim();
+                        String type = parser.getAttributeValue(null, "type");
+                        current.printed = !"other".equals(type) && !"support".equals(type) && !"surface".equals(type);
                         objects.put(id, current);
                     } else if ("vertex".equals(tag) && current != null) {
                         current.vertices.add(Float.parseFloat(parser.getAttributeValue(null, "x")) * unitScale);
@@ -688,8 +778,10 @@ public final class MeshModel {
                     } else if (collectBuildItems && "item".equals(tag)) {
                         int id = integerAttribute(parser, "objectid", "build item");
                         String file = pathAttribute(parser);
+                        String printable = parser.getAttributeValue(null, "printable");
                         buildItems.add(new BuildItem(file == null ? path : file, id,
-                                transform(parser.getAttributeValue(null, "transform"), unitScale)));
+                                transform(parser.getAttributeValue(null, "transform"), unitScale),
+                                !"0".equals(printable) && !"false".equalsIgnoreCase(printable)));
                     }
                 } else if (event == XmlPullParser.END_TAG && "object".equals(localName(parser))) {
                     current = null;
@@ -741,6 +833,13 @@ public final class MeshModel {
                             && "name".equals(parser.getAttributeValue(null, "key"))) {
                         String value = parser.getAttributeValue(null, "value");
                         if (value != null && value.trim().length() > 0) currentVolume.name = value.trim();
+                    } else if ("metadata".equals(tag) && currentVolume != null
+                            && "volume".equals(parser.getAttributeValue(null, "type"))) {
+                        String key = parser.getAttributeValue(null, "key"), value = parser.getAttributeValue(null, "value");
+                        // Older files only say whether a volume is a modifier.
+                        if ("volume_type".equals(key)) currentVolume.helper = helperKind(value);
+                        else if ("modifier".equals(key) && "1".equals(value) && currentVolume.helper == null)
+                            currentVolume.helper = helperKind("ParameterModifier");
                     }
                 } else if (event == XmlPullParser.END_TAG) {
                     if ("volume".equals(localName(parser))) currentVolume = null;
@@ -812,7 +911,7 @@ public final class MeshModel {
     }
 
     private static void appendObject(String path, int id, float[] parent, Package3mf contents,
-                                     ArrayList<Float> vertices, ArrayList<Integer> triangles, ArrayList<Part> parts,
+                                     Floats vertices, Ints triangles, ArrayList<Part> parts,
                                      String instanceName, Set<String> stack) throws IOException {
         RawObject object = contents.objects(path).get(id);
         if (object == null) throw new IOException("3MF references missing object " + id);
@@ -821,25 +920,23 @@ public final class MeshModel {
             throw new IOException("3MF exceeds the supported combined vertex count");
         if (triangles.size() > MAX_TRIANGLES * 3 - object.triangles.size())
             throw new IOException("3MF exceeds the supported combined triangle count");
+        if (!object.printed) {
+            contents.leftOut.add(object.name + " (not a printable part)");
+            stack.remove(path + "#" + id);
+            return;
+        }
         int base = vertices.size() / 3;
-        int triangleStart = triangles.size() / 3;
         for (int i = 0; i < object.vertices.size(); i += 3) {
             float x = object.vertices.get(i), y = object.vertices.get(i + 1), z = object.vertices.get(i + 2);
             vertices.add(parent[0] * x + parent[1] * y + parent[2] * z + parent[3]);
             vertices.add(parent[4] * x + parent[5] * y + parent[6] * z + parent[7]);
             vertices.add(parent[8] * x + parent[9] * y + parent[10] * z + parent[11]);
         }
-        for (int i = 0; i < object.triangles.size(); i++) {
-            int index = object.triangles.get(i);
-            if (index < 0 || index * 3 + 2 >= object.vertices.size())
-                throw new IOException("3MF object " + id + " contains an invalid triangle index");
-            triangles.add(base + index);
-        }
         if (!object.triangles.isEmpty()) {
             String label = object.name.equals(instanceName) ? object.name : instanceName + " · " + object.name;
             ArrayList<VolumeRange> ranges = path.equals(contents.root) ? contents.volumeRanges.get(id) : null;
             if (ranges == null || ranges.isEmpty()) {
-                parts.add(new Part(label, triangleStart, object.triangles.size() / 3));
+                addTriangles(object, 0, object.triangles.size() / 3, parent, base, label, triangles, parts);
             } else {
                 int triangleCount = object.triangles.size() / 3;
                 int previousLast = -1;
@@ -848,26 +945,49 @@ public final class MeshModel {
                     if (range.firstTriangleId < 0 || range.lastTriangleId >= triangleCount
                             || range.firstTriangleId <= previousLast)
                         throw new IOException("3MF model config volume range does not match object " + id);
-                    String partName = range.name == null || range.name.length() == 0
-                            ? label + " · part-" + (index + 1)
-                            : label + " · " + range.name;
-                    parts.add(new Part(partName, triangleStart + range.firstTriangleId,
-                            range.lastTriangleId - range.firstTriangleId + 1));
+                    String volumeName = range.name == null || range.name.length() == 0 ? "part-" + (index + 1) : range.name;
+                    // Triangles that no volume claims are still part of the object.
+                    if (range.firstTriangleId > previousLast + 1)
+                        addTriangles(object, previousLast + 1, range.firstTriangleId, parent, base, label, triangles, parts);
+                    if (range.helper != null) contents.leftOut.add(volumeName + " (" + range.helper + ")");
+                    else addTriangles(object, range.firstTriangleId, range.lastTriangleId + 1, parent, base, label + " · " + volumeName, triangles, parts);
                     previousLast = range.lastTriangleId;
                 }
+                if (previousLast + 1 < triangleCount)
+                    addTriangles(object, previousLast + 1, triangleCount, parent, base, label, triangles, parts);
             }
         }
-        for (ComponentRef component : object.components)
+        Map<Integer, String> helpers = path.equals(contents.root) ? contents.helpers.get(id) : null;
+        for (ComponentRef component : object.components) {
+            String helper = helpers == null ? null : helpers.get(component.objectId);
+            if (helper != null) { contents.leftOut.add(helper); continue; }
             appendObject(component.path, component.objectId, multiply(parent, component.transform), contents, vertices, triangles, parts,
                     instanceName + " / object-" + component.objectId, stack);
+        }
         stack.remove(path + "#" + id);
+    }
+
+    private static void addTriangles(RawObject object, int from, int to, float[] placed, int base, String label,
+                                     Ints triangles, ArrayList<Part> parts) throws IOException {
+        // A mirrored copy turns inside out unless its corners go the other way round.
+        boolean mirrored = placed[0] * (placed[5] * placed[10] - placed[6] * placed[9]) - placed[1] * (placed[4] * placed[10] - placed[6] * placed[8])
+                + placed[2] * (placed[4] * placed[9] - placed[5] * placed[8]) < 0f;
+        int start = triangles.size() / 3;
+        for (int corner = from * 3; corner < to * 3; corner++) {
+            int index = object.triangles.get(mirrored && corner % 3 != 0 ? corner + (corner % 3 == 1 ? 1 : -1) : corner);
+            if (index < 0 || index * 3 + 2 >= object.vertices.size())
+                throw new IOException("3MF object " + object.id + " contains an invalid triangle index");
+            triangles.add(base + index);
+        }
+        parts.add(new Part(label, start, to - from));
     }
 
     private static final class RawObject {
         final int id;
         String name;
-        final ArrayList<Float> vertices = new ArrayList<>();
-        final ArrayList<Integer> triangles = new ArrayList<>();
+        boolean printed = true;
+        final Floats vertices = new Floats();
+        final Ints triangles = new Ints();
         final ArrayList<ComponentRef> components = new ArrayList<>();
 
         RawObject(int id) { this.id = id; this.name = "object-" + id; }
@@ -884,13 +1004,18 @@ public final class MeshModel {
         final String path;
         final int objectId;
         final float[] transform;
-        BuildItem(String path, int objectId, float[] transform) { this.path = path; this.objectId = objectId; this.transform = transform; }
+        final boolean printable;
+        BuildItem(String path, int objectId, float[] transform, boolean printable) {
+            this.path = path; this.objectId = objectId; this.transform = transform; this.printable = printable;
+        }
     }
 
     private static final class VolumeRange {
         final int firstTriangleId;
         final int lastTriangleId;
         String name;
+        /** What it is for when it is not printed. */
+        String helper;
 
         VolumeRange(int firstTriangleId, int lastTriangleId) {
             this.firstTriangleId = firstTriangleId;
@@ -1014,6 +1139,11 @@ public final class MeshModel {
         return create(name, vs, ts, partRanges);
     }
 
+    /** The same from arrays, which it takes over. */
+    static MeshModel generated(String name, float[] vertices, int[] triangles, ArrayList<Part> partRanges) throws IOException {
+        return create(name, vertices, triangles, partRanges, null);
+    }
+
     /** Package-private visual import boundary for a precomputed normal stream. */
     static MeshModel generated(String name, ArrayList<Float> vs, ArrayList<Integer> ts,
                                ArrayList<Part> partRanges, float[] displayNormals) throws IOException {
@@ -1027,17 +1157,22 @@ public final class MeshModel {
 
     private static MeshModel create(String name, ArrayList<Float> vs, ArrayList<Integer> ts,
                                     ArrayList<Part> partRanges, float[] displayNormals) throws IOException {
-        if (vs.isEmpty() || vs.size() % 3 != 0 || ts.isEmpty() || ts.size() % 3 != 0)
-            throw new IOException("Mesh contains incomplete geometry");
-        if (vs.size() / 3 > MAX_VERTICES) throw new IOException("Mesh exceeds the supported vertex count");
         float[] vertices = new float[vs.size()];
         int[] triangles = new int[ts.size()];
-        for (int i = 0; i < vs.size(); i++) vertices[i] = vs.get(i);
-        for (int i = 0; i < ts.size(); i++) {
-            triangles[i] = ts.get(i);
-            if (triangles[i] < 0 || triangles[i] * 3 + 2 >= vertices.length)
+        for (int i = 0; i < vertices.length; i++) vertices[i] = vs.get(i);
+        for (int i = 0; i < triangles.length; i++) triangles[i] = ts.get(i);
+        return create(name, vertices, triangles, partRanges, displayNormals);
+    }
+
+    /** Takes the arrays over; the caller does not change them afterwards. */
+    private static MeshModel create(String name, float[] vertices, int[] triangles,
+                                    ArrayList<Part> partRanges, float[] displayNormals) throws IOException {
+        if (vertices.length == 0 || vertices.length % 3 != 0 || triangles.length == 0 || triangles.length % 3 != 0)
+            throw new IOException("Mesh contains incomplete geometry");
+        if (vertices.length / 3 > MAX_VERTICES) throw new IOException("Mesh exceeds the supported vertex count");
+        for (int triangle : triangles)
+            if (triangle < 0 || triangle * 3 + 2 >= vertices.length)
                 throw new IOException("Mesh contains an invalid triangle index");
-        }
         for (float vertex : vertices) {
             if (Float.isNaN(vertex) || Float.isInfinite(vertex)) throw new IOException("Mesh contains a non-finite coordinate");
         }
@@ -1058,6 +1193,37 @@ public final class MeshModel {
         return new MeshModel(vertices, triangles, name, parts, displayNormals);
     }
 
+    /** The same triangles and parts with their corners somewhere else. */
+    private MeshModel moved(String name, float[] corners) throws IOException {
+        return create(name, corners, triangles, new ArrayList<>(Arrays.asList(parts)), null);
+    }
+
+    private static void dropToBed(float[] corners) {
+        float lowest = Float.POSITIVE_INFINITY;
+        for (int index = 2; index < corners.length; index += 3) lowest = Math.min(lowest, corners[index]);
+        for (int index = 2; index < corners.length; index += 3) corners[index] -= lowest;
+    }
+
+    /** Lists of numbers without an object for each: a model can have millions. */
+    private static final class Floats {
+        private float[] values = new float[1_024];
+        private int size;
+        void add(float value) { if (size == values.length) values = Arrays.copyOf(values, size * 2); values[size++] = value; }
+        float get(int index) { return values[index]; }
+        int size() { return size; }
+        float[] toArray() { return size == values.length ? values : Arrays.copyOf(values, size); }
+    }
+
+    private static final class Ints {
+        private int[] values = new int[1_024];
+        private int size;
+        void add(int value) { if (size == values.length) values = Arrays.copyOf(values, size * 2); values[size++] = value; }
+        int get(int index) { return values[index]; }
+        int size() { return size; }
+        boolean isEmpty() { return size == 0; }
+        int[] toArray() { return size == values.length ? values : Arrays.copyOf(values, size); }
+    }
+
     /** Return a scaled and oriented copy with its lowest point on the bed. */
     public MeshModel transformed(String name, float scale, float rotationDegrees) throws IOException {
         return transformed(name, scale, rotationDegrees, 0f, 0f);
@@ -1076,8 +1242,7 @@ public final class MeshModel {
         float cosX = (float) Math.cos(xRadians), sinX = (float) Math.sin(xRadians);
         float cosY = (float) Math.cos(yRadians), sinY = (float) Math.sin(yRadians);
         float cosZ = (float) Math.cos(zRadians), sinZ = (float) Math.sin(zRadians);
-        ArrayList<Float> transformed = new ArrayList<>(vertices.length);
-        float lowest = Float.POSITIVE_INFINITY;
+        float[] transformed = new float[vertices.length];
         for (int i = 0; i < vertices.length; i += 3) {
             float x = (vertices[i] - centerX) * scale;
             float y = (vertices[i + 1] - centerY) * scale;
@@ -1088,17 +1253,12 @@ public final class MeshModel {
             float zY = -x * sinY + zX * cosY;
             float xZ = xY * cosZ - yX * sinZ;
             float yZ = xY * sinZ + yX * cosZ;
-            transformed.add(centerX + xZ);
-            transformed.add(centerY + yZ);
-            transformed.add(zY);
-            lowest = Math.min(lowest, zY);
+            transformed[i] = centerX + xZ;
+            transformed[i + 1] = centerY + yZ;
+            transformed[i + 2] = zY;
         }
-        for (int i = 2; i < transformed.size(); i += 3) transformed.set(i, transformed.get(i) - lowest);
-        ArrayList<Integer> indices = new ArrayList<>(triangles.length);
-        for (int index : triangles) indices.add(index);
-        ArrayList<Part> partRanges = new ArrayList<>();
-        for (Part part : parts) partRanges.add(part);
-        return create(name, transformed, indices, partRanges);
+        dropToBed(transformed);
+        return moved(name, transformed);
     }
 
     /** Apply an independent X/Y rotation and scale to one logical part. */
@@ -1118,55 +1278,34 @@ public final class MeshModel {
                 || !finite(offsetX) || !finite(offsetY))
             throw new IOException("Part transform is invalid");
         Part part = parts[partIndex];
-        ArrayList<Float> transformed = new ArrayList<>(vertices.length + 32);
-        for (float vertex : vertices) transformed.add(vertex);
-        ArrayList<Integer> indices = new ArrayList<>(triangles.length);
-        for (int index : triangles) indices.add(index);
-
         // Duplicate vertices shared with another part before editing indices;
         // a part transform must never move a neighboring logical part.
-        HashSet<Integer> selectedVertices = new HashSet<>();
-        for (int triangle = part.triangleStart; triangle < part.triangleStart + part.triangleCount; triangle++) {
-            int offset = triangle * 3;
-            for (int corner = 0; corner < 3; corner++) selectedVertices.add(triangles[offset + corner]);
+        int vertexCount = vertices.length / 3, from = part.triangleStart * 3, to = from + part.triangleCount * 3;
+        boolean[] selected = new boolean[vertexCount], shared = new boolean[vertexCount];
+        for (int corner = from; corner < to; corner++) selected[triangles[corner]] = true;
+        int copies = 0;
+        for (int corner = 0; corner < triangles.length; corner++) {
+            int vertex = triangles[corner];
+            if (corner >= from && corner < to || !selected[vertex] || shared[vertex]) continue;
+            shared[vertex] = true;
+            copies++;
         }
-        HashSet<Integer> sharedVertices = new HashSet<>();
-        for (int other = 0; other < parts.length; other++) {
-            if (other == partIndex) continue;
-            Part otherPart = parts[other];
-            for (int triangle = otherPart.triangleStart; triangle < otherPart.triangleStart + otherPart.triangleCount; triangle++) {
-                int offset = triangle * 3;
-                for (int corner = 0; corner < 3; corner++) {
-                    int vertex = triangles[offset + corner];
-                    if (selectedVertices.contains(vertex)) sharedVertices.add(vertex);
-                }
-            }
-        }
-        HashMap<Integer, Integer> remapped = new HashMap<>();
-        for (int vertex : selectedVertices) {
-            if (sharedVertices.contains(vertex)) {
-                int oldOffset = vertex * 3;
-                int next = transformed.size() / 3;
-                transformed.add(vertices[oldOffset]);
-                transformed.add(vertices[oldOffset + 1]);
-                transformed.add(vertices[oldOffset + 2]);
-                remapped.put(vertex, next);
-            } else {
-                remapped.put(vertex, vertex);
-            }
-        }
-        for (int triangle = part.triangleStart; triangle < part.triangleStart + part.triangleCount; triangle++) {
-            int offset = triangle * 3;
-            for (int corner = 0; corner < 3; corner++) {
-                int old = triangles[offset + corner];
-                indices.set(offset + corner, remapped.get(old));
-            }
+        float[] transformed = Arrays.copyOf(vertices, vertices.length + copies * 3);
+        int[] indices = triangles;
+        int[] remapped = null;
+        if (copies > 0) {
+            indices = triangles.clone();
+            remapped = new int[vertexCount];
+            int next = vertexCount;
+            for (int vertex = 0; vertex < vertexCount; vertex++) remapped[vertex] = shared[vertex] ? next++ : vertex;
+            for (int corner = from; corner < to; corner++) indices[corner] = remapped[triangles[corner]];
         }
 
         float minX = Float.POSITIVE_INFINITY, maxX = Float.NEGATIVE_INFINITY;
         float minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
         float minZ = Float.POSITIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
-        for (int vertex : selectedVertices) {
+        for (int vertex = 0; vertex < vertexCount; vertex++) {
+            if (!selected[vertex]) continue;
             int offset = vertex * 3;
             minX = Math.min(minX, vertices[offset]); maxX = Math.max(maxX, vertices[offset]);
             minY = Math.min(minY, vertices[offset + 1]); maxY = Math.max(maxY, vertices[offset + 1]);
@@ -1177,8 +1316,9 @@ public final class MeshModel {
         float cosY = (float) Math.cos(yRadians), sinY = (float) Math.sin(yRadians);
         float cos = (float) Math.cos(zRadians), sin = (float) Math.sin(zRadians);
         float centerX = (minX + maxX) / 2f, centerY = (minY + maxY) / 2f, centerZ = (minZ + maxZ) / 2f;
-        for (int vertex : selectedVertices) {
-            int targetVertex = remapped.get(vertex);
+        for (int vertex = 0; vertex < vertexCount; vertex++) {
+            if (!selected[vertex]) continue;
+            int targetVertex = remapped == null ? vertex : remapped[vertex];
             int sourceOffset = vertex * 3;
             int targetOffset = targetVertex * 3;
             float x = (vertices[sourceOffset] - centerX) * scale;
@@ -1188,99 +1328,45 @@ public final class MeshModel {
             float zX = y * sinX + z * cosX;
             float xY = x * cosY + zX * sinY;
             float zY = -x * sinY + zX * cosY;
-            transformed.set(targetOffset, centerX + xY * cos - yX * sin + offsetX);
-            transformed.set(targetOffset + 1, centerY + xY * sin + yX * cos + offsetY);
-            transformed.set(targetOffset + 2, centerZ + zY);
+            transformed[targetOffset] = centerX + xY * cos - yX * sin + offsetX;
+            transformed[targetOffset + 1] = centerY + xY * sin + yX * cos + offsetY;
+            transformed[targetOffset + 2] = centerZ + zY;
         }
-        ArrayList<Part> ranges = new ArrayList<>();
-        for (Part value : parts) ranges.add(value);
-        return create(name, transformed, indices, ranges);
+        return create(name, transformed, indices, new ArrayList<>(Arrays.asList(parts)), null);
     }
 
     /** Return a copy translated vertically so its lowest vertex rests on Z=0. */
     public MeshModel leveledOnBed(String name) throws IOException {
         if (!finite(minZ)) throw new IOException("Model has no finite height");
-        ArrayList<Float> leveled = new ArrayList<>(vertices.length);
-        for (int index = 0; index < vertices.length; index += 3) {
-            leveled.add(vertices[index]);
-            leveled.add(vertices[index + 1]);
-            leveled.add(vertices[index + 2] - minZ);
-        }
-        ArrayList<Integer> indices = new ArrayList<>(triangles.length);
-        for (int index : triangles) indices.add(index);
-        ArrayList<Part> ranges = new ArrayList<>();
-        for (Part value : parts) ranges.add(value);
-        return create(name, leveled, indices, ranges);
+        float[] leveled = vertices.clone();
+        dropToBed(leveled);
+        return moved(name, leveled);
     }
 
     /**
-     * Rotate the largest non-degenerate triangle onto the build plate.
-     *
-     * This is deliberately a bounded preparation aid, not a general automatic
-     * orientation optimizer: it chooses one existing face, applies one proper
-     * 3-D rotation to the whole mesh, and leaves supports/material policy to
-     * the normal preparation review. The selected outward normal is mapped to
-     * -Z so a watertight solid rests on that face, then the lowest vertex is
-     * translated to Z=0.
+     * Turns the model onto the largest flat face that it can stand on without falling over, and puts that face on the bed. A flat side
+     * made of many triangles counts as one face, and so do several feet that touch the bed together. This is a preparation aid, not an
+     * orientation optimizer: supports and material stay with the normal review.
      */
     public MeshModel layFlat(String name) throws IOException {
-        if (triangles.length < 3) throw new IOException("Model has no face to lay flat");
-        int selected = -1;
-        double largestAreaSquared = 0d;
-        for (int triangle = 0; triangle < triangles.length / 3; triangle++) {
-            int a = triangles[triangle * 3] * 3;
-            int b = triangles[triangle * 3 + 1] * 3;
-            int c = triangles[triangle * 3 + 2] * 3;
-            double ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2];
-            double vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2];
-            double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            double areaSquared = nx * nx + ny * ny + nz * nz;
-            if (areaSquared > largestAreaSquared) {
-                largestAreaSquared = areaSquared;
-                selected = triangle;
-            }
-        }
-        if (selected < 0 || largestAreaSquared < 1.0e-12d)
-            throw new IOException("Model contains no usable face to lay flat");
-        int base = selected * 3;
-        int ia = triangles[base] * 3, ib = triangles[base + 1] * 3, ic = triangles[base + 2] * 3;
-        double ux = vertices[ib] - vertices[ia], uy = vertices[ib + 1] - vertices[ia + 1], uz = vertices[ib + 2] - vertices[ia + 2];
-        double vx = vertices[ic] - vertices[ia], vy = vertices[ic + 1] - vertices[ia + 1], vz = vertices[ic + 2] - vertices[ia + 2];
-        double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-        nx /= length; ny /= length; nz /= length;
+        double[] down = RestingFace.find(vertices, triangles);
+        if (down == null) throw new IOException("Model contains no usable face to lay flat");
+        double nx = down[0], ny = down[1], nz = down[2];
         // Rodrigues rotation from the selected normal to the downward bed normal.
-        double tx = 0d, ty = 0d, tz = -1d;
-        double kx = ny * tz - nz * ty, ky = nz * tx - nx * tz, kz = nx * ty - ny * tx;
-        double sine = Math.sqrt(kx * kx + ky * ky + kz * kz);
-        double cosine = nx * tx + ny * ty + nz * tz;
-        double angle = Math.atan2(sine, cosine);
-        if (sine > 1.0e-10d) { kx /= sine; ky /= sine; kz /= sine; }
-        else if (cosine < 0d) { kx = 1d; ky = 0d; kz = 0d; }
-        else { kx = 0d; ky = 0d; kz = 0d; }
-        double sinAngle = Math.sin(angle), cosAngle = Math.cos(angle);
+        double kx = -ny, ky = nx, sine = Math.hypot(kx, ky), cosine = -nz;
+        if (sine > 1.0e-10d) { kx /= sine; ky /= sine; }
+        else { kx = 1d; ky = 0d; sine = 0d; cosine = nz > 0d ? -1d : 1d; }
         float centerX = (minX + maxX) / 2f, centerY = (minY + maxY) / 2f, centerZ = (minZ + maxZ) / 2f;
-        ArrayList<Float> rotated = new ArrayList<>(vertices.length);
-        float lowest = Float.POSITIVE_INFINITY;
+        float[] rotated = new float[vertices.length];
         for (int index = 0; index < vertices.length; index += 3) {
             double px = vertices[index] - centerX, py = vertices[index + 1] - centerY, pz = vertices[index + 2] - centerZ;
-            double crossX = ky * pz - kz * py, crossY = kz * px - kx * pz, crossZ = kx * py - ky * px;
-            double dot = kx * px + ky * py + kz * pz;
-            double rx = px * cosAngle + crossX * sinAngle + kx * dot * (1d - cosAngle);
-            double ry = py * cosAngle + crossY * sinAngle + ky * dot * (1d - cosAngle);
-            double rz = pz * cosAngle + crossZ * sinAngle + kz * dot * (1d - cosAngle);
-            rotated.add((float) (centerX + rx));
-            rotated.add((float) (centerY + ry));
-            rotated.add((float) rz);
-            lowest = Math.min(lowest, (float) rz);
+            double dot = (kx * px + ky * py) * (1d - cosine);
+            rotated[index] = (float) (centerX + px * cosine + ky * pz * sine + kx * dot);
+            rotated[index + 1] = (float) (centerY + py * cosine - kx * pz * sine + ky * dot);
+            rotated[index + 2] = (float) (pz * cosine + (kx * py - ky * px) * sine);
         }
-        for (int index = 2; index < rotated.size(); index += 3)
-            rotated.set(index, rotated.get(index) - lowest);
-        ArrayList<Integer> indices = new ArrayList<>(triangles.length);
-        for (int index : triangles) indices.add(index);
-        ArrayList<Part> ranges = new ArrayList<>();
-        for (Part part : parts) ranges.add(part);
-        return create(name, rotated, indices, ranges);
+        dropToBed(rotated);
+        return moved(name, rotated);
     }
 
     /**
@@ -1316,6 +1402,9 @@ public final class MeshModel {
                 * (current.maxY - current.minY);
         return candidateFootprint > currentFootprint + epsilon;
     }
+
+    /** The same direction as an angle that can be saved: less than a full turn either way. */
+    static float withinOneTurn(float degrees) { return degrees % 360f; }
 
     public static final class PartTransform {
         public final float scale;
@@ -1716,6 +1805,7 @@ public final class MeshModel {
         }
         boolean[] visited = new boolean[triangleCount];
         boolean[] flip = new boolean[triangleCount];
+        ArrayList<ArrayList<Integer>> components = new ArrayList<>();
         int flipped = 0;
         for (int root = 0; root < triangleCount; root++) {
             if (visited[root]) continue;
@@ -1759,44 +1849,30 @@ public final class MeshModel {
             }
             flipped += componentConsistencyFlips;
 
-            boolean closed = true;
-            boolean[] inComponent = new boolean[triangleCount];
-            for (int local : component) inComponent[local] = true;
-            for (int local : component) {
-                int offset = (triangleStart + local) * 3;
-                for (int edgeIndex = 0; edgeIndex < 3; edgeIndex++) {
-                    int from = triangles.get(offset + edgeIndex);
-                    int to = triangles.get(offset + ((edgeIndex + 1) % 3));
-                    ArrayList<RepairEdge> uses = edges.get(edgeKey(from, to));
-                    if (uses == null || uses.size() != 2) {
-                        closed = false;
-                        break;
-                    }
-                    int other = uses.get(0).triangle == local ? uses.get(1).triangle : uses.get(0).triangle;
-                    if (!inComponent[other]) {
-                        closed = false;
-                        break;
-                    }
-                }
-                if (!closed) break;
-            }
-            if (!closed) continue;
-            double signedVolume = 0d;
-            for (int local : component) {
-                int offset = (triangleStart + local) * 3;
-                int a = triangles.get(offset) * 3;
-                int b = triangles.get(offset + 1) * 3;
-                int c = triangles.get(offset + 2) * 3;
-                double ax = vertices.get(a), ay = vertices.get(a + 1), az = vertices.get(a + 2);
-                double bx = vertices.get(b), by = vertices.get(b + 1), bz = vertices.get(b + 2);
-                double cx = vertices.get(c), cy = vertices.get(c + 1), cz = vertices.get(c + 2);
-                signedVolume += ax * (by * cz - bz * cy)
-                        - ay * (bx * cz - bz * cx)
-                        + az * (bx * cy - by * cx);
-            }
-            if (signedVolume >= -0.000000001d) continue;
-            for (int local : component) {
-                int offset = (triangleStart + local) * 3;
+            components.add(component);
+        }
+        return flipped + faceOutwards(vertices, triangles, triangleStart, components);
+    }
+
+    /** Turns closed shells so that they face away from the solid: outwards, or inwards for the hollow in another shell. */
+    private static int faceOutwards(ArrayList<Float> vertices, ArrayList<Integer> triangles, int triangleStart,
+                                    ArrayList<ArrayList<Integer>> components) {
+        float[] corners = new float[vertices.size()];
+        for (int index = 0; index < corners.length; index++) corners[index] = vertices.get(index);
+        int[] faces = new int[triangles.size()];
+        for (int index = 0; index < faces.length; index++) faces[index] = triangles.get(index);
+        int[][] shells = new int[components.size()][];
+        for (int shell = 0; shell < shells.length; shell++) {
+            ArrayList<Integer> component = components.get(shell);
+            shells[shell] = new int[component.size()];
+            for (int index = 0; index < component.size(); index++) shells[shell][index] = triangleStart + component.get(index);
+        }
+        ShellNesting nesting = new ShellNesting(corners, faces, shells);
+        int flipped = 0;
+        for (int shell = 0; shell < shells.length; shell++) {
+            if (!nesting.isClosed(shell) || nesting.insideOut(shell) == nesting.isVoid(shell)) continue;
+            for (int triangle : shells[shell]) {
+                int offset = triangle * 3;
                 int swap = triangles.get(offset + 1);
                 triangles.set(offset + 1, triangles.get(offset + 2));
                 triangles.set(offset + 2, swap);
@@ -2037,16 +2113,29 @@ public final class MeshModel {
         }
     }
 
+    /** The whole file, collected in pieces: one buffer that doubles would need up to three times its size at the end. */
     private static byte[] readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[32 * 1024];
-        int n;
+        ArrayList<byte[]> pieces = new ArrayList<>();
+        byte[] piece = new byte[1024 * 1024];
+        int filled = 0, n;
         long total = 0;
-        while ((n = input.read(buffer)) != -1) {
+        while ((n = input.read(piece, filled, piece.length - filled)) != -1) {
             total += n;
+            filled += n;
             if (total > MAX_INPUT_BYTES) throw new IOException("Model file exceeds the 256 MB import limit");
-            out.write(buffer, 0, n);
+            if (filled < piece.length) continue;
+            pieces.add(piece);
+            piece = new byte[1024 * 1024];
+            filled = 0;
         }
-        return out.toByteArray();
+        byte[] all = new byte[(int) total];
+        int at = 0;
+        for (int index = 0; index < pieces.size(); index++) {
+            byte[] full = pieces.set(index, null);
+            System.arraycopy(full, 0, all, at, full.length);
+            at += full.length;
+        }
+        System.arraycopy(piece, 0, all, at, filled);
+        return all;
     }
 }

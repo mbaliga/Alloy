@@ -7,15 +7,16 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.CancellationException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /** Writes the Bambu-shaped, inspectable .gcode.3mf package used by Alloy Export. */
 public final class GcodePackageWriter {
     private static final int MAX_THUMBNAIL_BYTES = 1 * 1024 * 1024;
+    private static final int TEXT_CHUNK = 64 * 1024;
 
     private GcodePackageWriter() { }
 
@@ -264,9 +265,13 @@ public final class GcodePackageWriter {
 
     private static String md5(String value) throws IOException {
         try {
-            byte[] digest = MessageDigest.getInstance("MD5").digest(value.getBytes(StandardCharsets.UTF_8));
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            write(new OutputStream() {
+                @Override public void write(int one) { digest.update((byte) one); }
+                @Override public void write(byte[] bytes, int offset, int length) { digest.update(bytes, offset, length); }
+            }, value);
             StringBuilder out = new StringBuilder(32);
-            for (byte item : digest) out.append(String.format(Locale.US, "%02X", item & 0xff));
+            for (byte item : digest.digest()) out.append(String.format(Locale.US, "%02X", item & 0xff));
             return out.toString();
         } catch (NoSuchAlgorithmException error) {
             throw new IOException("MD5 is unavailable", error);
@@ -287,48 +292,56 @@ public final class GcodePackageWriter {
         Writer xml = new OutputStreamWriter(destination, StandardCharsets.UTF_8);
         xml.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?><model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"><resources><object id=\"1\" type=\"model\" name=\"");
         xml.write(xmlEscape(mesh.displayName)); xml.write("\"><mesh><vertices>");
-        Map<Integer, Integer> localVertices = new HashMap<>();
+        int[] localVertices = new int[mesh.vertices.length / 3];
+        Arrays.fill(localVertices, -1);
+        int used = 0;
+        StringBuilder text = new StringBuilder(TEXT_CHUNK + 256);
         // 3MF requires vertices before triangles. Discover and stream the
         // unique vertices in one pass, then stream triangle references in a
         // second pass without retaining XML text for the whole mesh.
         for (MeshModel.Part part : parts) {
-            for (int triangle = part.triangleStart; triangle < part.triangleStart + part.triangleCount; triangle++) {
-                int triangleOffset = triangle * 3;
-                localIndex(mesh, mesh.triangles[triangleOffset], localVertices, xml);
-                localIndex(mesh, mesh.triangles[triangleOffset + 1], localVertices, xml);
-                localIndex(mesh, mesh.triangles[triangleOffset + 2], localVertices, xml);
+            for (int corner = part.triangleStart * 3; corner < (part.triangleStart + part.triangleCount) * 3; corner++) {
+                int vertex = mesh.triangles[corner];
+                if (localVertices[vertex] >= 0) continue;
+                localVertices[vertex] = used++;
+                DecimalText.append(text.append("<vertex x=\""), mesh.vertices[vertex * 3], 5);
+                DecimalText.append(text.append("\" y=\""), mesh.vertices[vertex * 3 + 1], 5);
+                DecimalText.append(text.append("\" z=\""), mesh.vertices[vertex * 3 + 2], 5).append("\"/>");
+                if (text.length() >= TEXT_CHUNK) flush(text, xml);
             }
         }
-        xml.write("</vertices><triangles>");
+        text.append("</vertices><triangles>");
         for (MeshModel.Part part : parts) {
-            for (int triangle = part.triangleStart; triangle < part.triangleStart + part.triangleCount; triangle++) {
-                int triangleOffset = triangle * 3;
-                Integer first = localVertices.get(mesh.triangles[triangleOffset]);
-                Integer second = localVertices.get(mesh.triangles[triangleOffset + 1]);
-                Integer third = localVertices.get(mesh.triangles[triangleOffset + 2]);
-                if (first == null || second == null || third == null)
-                    throw new IOException("Mesh vertex map changed while exporting");
-                xml.write(String.format(Locale.US, "<triangle v1=\"%d\" v2=\"%d\" v3=\"%d\"/>", first, second, third));
+            for (int corner = part.triangleStart * 3; corner < (part.triangleStart + part.triangleCount) * 3; corner += 3) {
+                text.append("<triangle v1=\"").append(localVertices[mesh.triangles[corner]])
+                        .append("\" v2=\"").append(localVertices[mesh.triangles[corner + 1]])
+                        .append("\" v3=\"").append(localVertices[mesh.triangles[corner + 2]]).append("\"/>");
+                if (text.length() >= TEXT_CHUNK) flush(text, xml);
             }
         }
-        xml.write("</triangles></mesh></object></resources><build/></model>");
+        flush(text.append("</triangles></mesh></object></resources><build/></model>"), xml);
         xml.flush();
     }
 
-    private static int localIndex(MeshModel mesh, int globalIndex, Map<Integer, Integer> localVertices, Writer xml) throws IOException {
-        Integer existing = localVertices.get(globalIndex);
-        if (existing != null) return existing;
-        int local = localVertices.size();
-        int offset = globalIndex * 3;
-        xml.write(String.format(Locale.US, "<vertex x=\"%.5f\" y=\"%.5f\" z=\"%.5f\"/>",
-                mesh.vertices[offset], mesh.vertices[offset + 1], mesh.vertices[offset + 2]));
-        localVertices.put(globalIndex, local);
-        return local;
+    private static void flush(StringBuilder text, Writer output) throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
+        output.append(text);
+        text.setLength(0);
+    }
+
+    /** Text in pieces, so that a large toolpath is not held twice. */
+    private static void write(OutputStream output, String value) throws IOException {
+        for (int start = 0; start < value.length(); ) {
+            int end = Math.min(value.length(), start + TEXT_CHUNK);
+            if (end < value.length() && Character.isHighSurrogate(value.charAt(end - 1))) end++;
+            output.write(value.substring(start, end).getBytes(StandardCharsets.UTF_8));
+            start = end;
+        }
     }
 
     private static void entry(ZipOutputStream zip, String name, String value) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
-        zip.write(value.getBytes(StandardCharsets.UTF_8));
+        write(zip, value);
         zip.closeEntry();
     }
 

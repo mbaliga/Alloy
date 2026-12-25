@@ -97,7 +97,9 @@ public final class PlateArrangementPlanner {
             Candidate best = null;
             for (int shelfIndex = 0; shelfIndex < shelves.size(); shelfIndex++) {
                 Shelf shelf = shelves.get(shelfIndex);
-                best = chooseBetter(best, candidateForShelf(part, shelf, shelfIndex,
+                // Only the top shelf can grow deeper: the next one starts right above every other.
+                boolean canGrow = shelfIndex == shelves.size() - 1;
+                best = chooseBetter(best, candidateForShelf(part, shelf, shelfIndex, canGrow,
                         bedWidth, bedDepth));
             }
             float newShelfY = packedDepth == 0f ? 0f : packedDepth + clearanceMm;
@@ -125,13 +127,14 @@ public final class PlateArrangementPlanner {
         return placed;
     }
 
-    private static Candidate candidateForShelf(Part part, Shelf shelf, int shelfIndex,
+    private static Candidate candidateForShelf(Part part, Shelf shelf, int shelfIndex, boolean canGrow,
                                                 float bedWidth, float bedDepth) {
         Candidate best = null;
-        best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
-                part.width, part.depth, 0f, shelfIndex, false,
-                shelf.height, bedWidth, bedDepth));
-        if (Math.abs(part.width - part.depth) > EPSILON) {
+        if (canGrow || part.depth <= shelf.height)
+            best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
+                    part.width, part.depth, 0f, shelfIndex, false,
+                    shelf.height, bedWidth, bedDepth));
+        if ((canGrow || part.width <= shelf.height) && Math.abs(part.width - part.depth) > EPSILON) {
             best = chooseBetter(best, candidate(part, shelf.nextX, shelf.y,
                     part.depth, part.width, 90f, shelfIndex, false,
                     shelf.height, bedWidth, bedDepth));

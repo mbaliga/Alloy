@@ -123,7 +123,7 @@ public final class BatchSliceJobService extends Service {
         try {
             store.markRunning(jobId);
         } catch (Exception error) {
-            store.fail(jobId, "Could not start batch slice: " + safeMessage(error));
+            store.fail(jobId, "Could not start batch slice: " + JobFailure.reason(error));
             publish(jobId, BatchSliceJobStore.State.FAILED, "Could not start batch slice", -1, "");
             stopSelfResult(startId);
             return START_NOT_STICKY;
@@ -200,9 +200,9 @@ public final class BatchSliceJobService extends Service {
                 store.cancel(jobId, "Batch slice cancelled");
                 publish(jobId, BatchSliceJobStore.State.CANCELLED, "Batch slice cancelled", -1, "Cancelled");
             }
-        } catch (Exception error) {
-            store.fail(jobId, "Batch slice failed: " + safeMessage(error));
-            publish(jobId, BatchSliceJobStore.State.FAILED, "Batch slice failed: " + safeMessage(error), -1, "Failed");
+        } catch (Exception | OutOfMemoryError error) {
+            store.fail(jobId, "Batch slice failed: " + JobFailure.reason(error));
+            publish(jobId, BatchSliceJobStore.State.FAILED, "Batch slice failed: " + JobFailure.reason(error), -1, "Failed");
         } finally {
             handler.removeCallbacks(watchdog);
             if (jobId.equals(activeJobId)) activeJobId = null;
@@ -267,10 +267,5 @@ public final class BatchSliceJobService extends Service {
 
     private static boolean validJobId(String value) {
         return value != null && value.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    }
-
-    private static String safeMessage(Exception error) {
-        String message = error.getMessage();
-        return message == null || message.length() == 0 ? error.getClass().getSimpleName() : message;
     }
 }

@@ -242,13 +242,13 @@ public final class ProfileCatalog {
         String printerModel = boundedText(text(machine, all, "printer_model"), printerName);
         String filamentName = projectSettings == null
                 ? boundedText(text(filament, all, "name"), baseline.filamentName)
-                : boundedText(text(filament, all, "default_filament_profile", "filament_name", "name"), baseline.filamentName);
+                : boundedText(chosenPreset(filament, all, "filament_settings_id", "filament_name", "default_filament_profile"), baseline.filamentName);
         String material = boundedText(text(filament, all, "filament_type", "material"), baseline.material);
         String revision = hex(digest.digest());
         String profileName = printerName;
         String processName = projectSettings == null
                 ? boundedText(text(process, all, "name"), "")
-                : boundedText(text(process, all, "default_print_profile", "process_name", "name"), "");
+                : boundedText(chosenPreset(process, all, "print_settings_id", "process_name", "default_print_profile"), "");
         if (processName.length() > 0 && !processName.equals(printerName)) profileName += " · " + processName;
         if (filamentName.length() > 0 && !filamentName.equals(printerName)) profileName += " · " + filamentName;
 
@@ -275,10 +275,6 @@ public final class ProfileCatalog {
                 "nozzle_temperature", "nozzle_temperature_c");
         double firstNozzleTemp = number(filament, all, baseline.firstLayerNozzleTemperature,
                 "nozzle_temperature_initial_layer", "first_layer_nozzle_temperature", "first_layer_nozzle_temperature_c");
-        double bedTemp = number(filament, all, baseline.bedTemperature,
-                "hot_plate_temp", "bed_temperature", "bed_temperature_c");
-        double firstBedTemp = number(filament, all, baseline.firstLayerBedTemperature,
-                "hot_plate_temp_initial_layer", "first_layer_bed_temperature", "first_layer_bed_temperature_c");
         double flow = number(filament, all, baseline.flowRatio, "filament_flow_ratio", "flow_ratio");
         double maxVolumetric = number(filament, all, baseline.maxVolumetricSpeed,
                 "filament_max_volumetric_speed", "max_volumetric_speed_mm3_s");
@@ -299,6 +295,12 @@ public final class ProfileCatalog {
             if (value.length() <= 4_096 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0)
                 nativeSettings.put(nativeKey, value);
         }
+        // Presets hold a temperature for every plate; the one that counts is that of the plate the recipe is for.
+        String plate = nativeSettings.get("curr_bed_type");
+        double bedTemp = BuildPlate.temperature(nativeSettings, plate, false, (float) number(filament, all, baseline.bedTemperature,
+                "bed_temperature", "bed_temperature_c", "hot_plate_temp"));
+        double firstBedTemp = BuildPlate.temperature(nativeSettings, plate, true, (float) number(filament, all, baseline.firstLayerBedTemperature,
+                "first_layer_bed_temperature", "first_layer_bed_temperature_c", "hot_plate_temp_initial_layer"));
         String printerId = "bambu.imported." + slug(printerModel);
         String filamentId = "bambu.imported." + slug(filamentName);
         return new Profile(
@@ -324,56 +326,110 @@ public final class ProfileCatalog {
     public static byte[] serialize(Profile profile) throws IOException {
         if (profile == null) throw new IllegalArgumentException("Profile is missing");
         try {
-            JSONObject root = new JSONObject();
-            root.put("schema_version", 1);
-            root.put("id", profile.id);
-            root.put("name", profile.name);
-            root.put("verified", profile.verified);
-            JSONObject provenance = new JSONObject();
-            provenance.put("source", profile.provenanceSource);
-            provenance.put("revision", profile.provenanceRevision);
-            root.put("provenance", provenance);
-            JSONObject printer = new JSONObject();
-            printer.put("id", profile.printerId);
-            printer.put("bed_x_mm", profile.bedX);
-            printer.put("bed_y_mm", profile.bedY);
-            printer.put("build_z_mm", profile.buildZ);
-            printer.put("nozzle_mm", profile.nozzle);
-            root.put("printer", printer);
-            JSONObject process = new JSONObject();
-            process.put("layer_height_mm", profile.layerHeight);
-            process.put("first_layer_height_mm", profile.firstLayerHeight);
-            process.put("infill_percent", profile.infill * 100f);
-            process.put("perimeters", profile.perimeters);
-            process.put("top_layers", profile.topLayers);
-            process.put("bottom_layers", profile.bottomLayers);
-            process.put("support_enabled", profile.supports);
-            process.put("support_threshold_degrees", profile.supportThresholdDegrees);
-            process.put("travel_speed_mm_s", profile.travelSpeed);
-            process.put("outer_wall_speed_mm_s", profile.outerWallSpeed);
-            process.put("inner_wall_speed_mm_s", profile.innerWallSpeed);
-            process.put("infill_speed_mm_s", profile.infillSpeed);
-            process.put("initial_layer_speed_mm_s", profile.initialLayerSpeed);
-            root.put("process", process);
-            JSONObject filament = new JSONObject();
-            filament.put("id", profile.filamentId);
-            filament.put("name", profile.filamentName);
-            filament.put("material", profile.material);
-            filament.put("diameter_mm", profile.filamentDiameter);
-            filament.put("nozzle_temperature_c", profile.nozzleTemperature);
-            filament.put("first_layer_nozzle_temperature_c", profile.firstLayerNozzleTemperature);
-            filament.put("bed_temperature_c", profile.bedTemperature);
-            filament.put("first_layer_bed_temperature_c", profile.firstLayerBedTemperature);
-            filament.put("flow_ratio", profile.flowRatio);
-            filament.put("max_volumetric_speed_mm3_s", profile.maxVolumetricSpeed);
-            filament.put("fan_min_percent", profile.fanMinPercent);
-            filament.put("fan_max_percent", profile.fanMaxPercent);
-            root.put("filament", filament);
-            root.put("native_settings", NativeSettings.encode(profile.nativeSettings));
-            return root.toString().getBytes(StandardCharsets.UTF_8);
+            return encode(profile).toString().getBytes(StandardCharsets.UTF_8);
         } catch (Exception error) {
             throw new IOException("Could not serialize profile: " + error.getMessage(), error);
         }
+    }
+
+    /** A profile that came with a file. Whatever it says of itself, it has not been checked here. */
+    static Profile decodeForeign(JSONObject encoded) throws JSONException {
+        return parse(encoded.put("verified", false));
+    }
+
+    /** The profile with this name among those that come with the app, or null. */
+    static Profile bundled(AssetManager assets, String profileId) throws IOException {
+        Profile found = loadPlanningById(assets, profileId);
+        return found.id.equals(profileId) ? found : null;
+    }
+
+    /** Whether a profile came with a file; the others come with the app. */
+    static boolean isImported(Profile profile) {
+        return profile != null && (profile.id.startsWith("bambu.imported.") || profile.id.startsWith("alloy.project."));
+    }
+
+    /** The profile a project belongs to. A project from an earlier version has only its recipe, which names its printer and bed. */
+    static Profile forProject(AssetManager assets, Profile saved, Slicer.Config recipe) throws IOException {
+        Profile known = saved == null ? null : bundled(assets, saved.id);
+        if (known != null) return known;
+        if (saved != null) return saved;
+        for (String[] group : new String[][]{A1_MINI_MATERIAL_ASSETS, A1_MATERIAL_ASSETS, P1S_MATERIAL_ASSETS})
+            for (String asset : group) {
+                Profile profile = loadAsset(assets, asset);
+                if (profile.name.equals(recipe.printer) && profile.bedX == recipe.bedX && profile.bedY == recipe.bedY
+                        && profile.nozzle == recipe.nozzle) return profile;
+            }
+        return fromRecipe(recipe);
+    }
+
+    private static Profile fromRecipe(Slicer.Config recipe) throws IOException {
+        try {
+            byte[] encoded = BatchSliceRequestStore.encodeConfig(recipe).toString().getBytes(StandardCharsets.UTF_8);
+            String revision = hex(MessageDigest.getInstance("SHA-1").digest(encoded));
+            LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>(recipe.nativeSettings);
+            // A stored profile has to have some; this one says no more than the recipe did.
+            if (nativeSettings.isEmpty()) nativeSettings.put("curr_bed_type", BuildPlate.DEFAULT);
+            return new Profile("alloy.project." + revision.substring(0, 12), boundedText(recipe.printer, "Printer of this project"), false,
+                    "Alloy project", revision, "alloy.project." + slug(recipe.printer), recipe.bedX, recipe.bedY, recipe.bedZ, recipe.nozzle,
+                    recipe.layerHeight, recipe.firstLayerHeight, recipe.infill * 100d, recipe.perimeters, recipe.topLayers, recipe.bottomLayers,
+                    recipe.supports, recipe.supportThresholdDegrees, recipe.travelSpeed, recipe.outerWallSpeed, recipe.innerWallSpeed,
+                    recipe.infillSpeed, recipe.initialLayerSpeed, "alloy.project." + slug(recipe.filament),
+                    boundedText(recipe.filament, "PLA"), boundedText(recipe.filament, "PLA"), recipe.filamentDiameter, recipe.nozzleTemperature,
+                    recipe.firstLayerNozzleTemperature, recipe.bedTemperature, recipe.firstLayerBedTemperature, recipe.extrusionMultiplier,
+                    recipe.maxVolumetricSpeed, recipe.fanMinPercent, recipe.fanMaxPercent, nativeSettings);
+        } catch (Exception error) {
+            throw new IOException("The printer of this project could not be read: " + error.getMessage(), error);
+        }
+    }
+
+    static JSONObject encode(Profile profile) throws JSONException {
+        JSONObject root = new JSONObject();
+        root.put("schema_version", 1);
+        root.put("id", profile.id);
+        root.put("name", profile.name);
+        root.put("verified", profile.verified);
+        JSONObject provenance = new JSONObject();
+        provenance.put("source", profile.provenanceSource);
+        provenance.put("revision", profile.provenanceRevision);
+        root.put("provenance", provenance);
+        JSONObject printer = new JSONObject();
+        printer.put("id", profile.printerId);
+        printer.put("bed_x_mm", profile.bedX);
+        printer.put("bed_y_mm", profile.bedY);
+        printer.put("build_z_mm", profile.buildZ);
+        printer.put("nozzle_mm", profile.nozzle);
+        root.put("printer", printer);
+        JSONObject process = new JSONObject();
+        process.put("layer_height_mm", profile.layerHeight);
+        process.put("first_layer_height_mm", profile.firstLayerHeight);
+        process.put("infill_percent", profile.infill * 100f);
+        process.put("perimeters", profile.perimeters);
+        process.put("top_layers", profile.topLayers);
+        process.put("bottom_layers", profile.bottomLayers);
+        process.put("support_enabled", profile.supports);
+        process.put("support_threshold_degrees", profile.supportThresholdDegrees);
+        process.put("travel_speed_mm_s", profile.travelSpeed);
+        process.put("outer_wall_speed_mm_s", profile.outerWallSpeed);
+        process.put("inner_wall_speed_mm_s", profile.innerWallSpeed);
+        process.put("infill_speed_mm_s", profile.infillSpeed);
+        process.put("initial_layer_speed_mm_s", profile.initialLayerSpeed);
+        root.put("process", process);
+        JSONObject filament = new JSONObject();
+        filament.put("id", profile.filamentId);
+        filament.put("name", profile.filamentName);
+        filament.put("material", profile.material);
+        filament.put("diameter_mm", profile.filamentDiameter);
+        filament.put("nozzle_temperature_c", profile.nozzleTemperature);
+        filament.put("first_layer_nozzle_temperature_c", profile.firstLayerNozzleTemperature);
+        filament.put("bed_temperature_c", profile.bedTemperature);
+        filament.put("first_layer_bed_temperature_c", profile.firstLayerBedTemperature);
+        filament.put("flow_ratio", profile.flowRatio);
+        filament.put("max_volumetric_speed_mm3_s", profile.maxVolumetricSpeed);
+        filament.put("fan_min_percent", profile.fanMinPercent);
+        filament.put("fan_max_percent", profile.fanMaxPercent);
+        root.put("filament", filament);
+        root.put("native_settings", NativeSettings.encode(profile.nativeSettings));
+        return root;
     }
 
     private static Profile parse(JSONObject root) throws JSONException {
@@ -588,6 +644,15 @@ public final class ProfileCatalog {
                 || "tree_hybrid".equals(normalized) || "tree".equals(normalized)) return "tree";
         if ("tree_organic".equals(normalized)) return "organic";
         return normalized;
+    }
+
+    /** The preset a project was made with. "project_settings" only says that the project has its own values. */
+    private static String chosenPreset(Map<String, Object> primary, Map<String, Object> fallback, String... keys) {
+        for (String key : keys) {
+            String value = text(primary, fallback, key);
+            if (value.length() > 0 && !"project_settings".equalsIgnoreCase(value)) return value;
+        }
+        return "";
     }
 
     private static String text(Map<String, Object> primary, Map<String, Object> fallback, String... keys) {
@@ -919,8 +984,12 @@ public final class ProfileCatalog {
             config.initialLayerSpeed = initialLayerSpeed;
             config.nozzleTemperature = nozzleTemperature;
             config.firstLayerNozzleTemperature = firstLayerNozzleTemperature;
-            config.bedTemperature = bedTemperature;
-            config.firstLayerBedTemperature = firstLayerBedTemperature;
+            // Profiles saved by an earlier version hold the hot plate's value here, whatever plate they are for.
+            String plate = nativeSettings.get("curr_bed_type");
+            config.bedTemperature = plate == null ? bedTemperature
+                    : BuildPlate.temperature(nativeSettings, plate, false, bedTemperature);
+            config.firstLayerBedTemperature = plate == null ? firstLayerBedTemperature
+                    : BuildPlate.temperature(nativeSettings, plate, true, firstLayerBedTemperature);
             config.extrusionMultiplier = flowRatio;
             config.maxVolumetricSpeed = maxVolumetricSpeed;
             config.fanMinPercent = fanMinPercent;

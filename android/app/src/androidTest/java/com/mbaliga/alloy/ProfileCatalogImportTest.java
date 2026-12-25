@@ -340,6 +340,9 @@ public final class ProfileCatalogImportTest {
         Assert.assertEquals("Cool Plate", imported.nativeSettings.get("curr_bed_type"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp"));
         Assert.assertEquals("35", imported.nativeSettings.get("cool_plate_temp_initial_layer"));
+        Assert.assertEquals(35f, imported.bedTemperature, 0.001f);
+        Assert.assertEquals(35f, imported.firstLayerBedTemperature, 0.001f);
+        Assert.assertEquals("Alloy G3 PLA @BBL A1M", imported.filamentName);
         Assert.assertEquals("0.28", imported.nativeSettings.get("max_layer_height"));
         Assert.assertEquals("0.08", imported.nativeSettings.get("min_layer_height"));
         Assert.assertEquals("disabled", imported.nativeSettings.get("draft_shield"));

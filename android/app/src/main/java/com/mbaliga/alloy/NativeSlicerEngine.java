@@ -651,7 +651,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
 
     private static String selectedBedTemperature(Slicer.Config config, boolean initialLayer) {
         String bedType = config.nativeSettings.get("curr_bed_type");
-        String key = plateKey(bedType, initialLayer);
+        String key = BuildPlate.knownKey(bedType, initialLayer);
         if (key != null && config.nativeSettings.containsKey(key))
             return integerNumber(parseTemperature(config.nativeSettings.get(key),
                     initialLayer ? config.firstLayerBedTemperature : config.bedTemperature));
@@ -662,18 +662,6 @@ public final class NativeSlicerEngine implements SlicerEngine {
         String value = config.nativeSettings.get(key);
         if (value == null || value.trim().isEmpty()) return integerNumber(fallback);
         return integerNumber(parseTemperature(value, fallback));
-    }
-
-    private static String plateKey(String bedType, boolean initialLayer) {
-        if (bedType == null) return null;
-        String normalized = bedType.trim().toLowerCase(Locale.US);
-        String suffix = initialLayer ? "_initial_layer" : "";
-        if (normalized.contains("cool")) return "cool_plate_temp" + suffix;
-        if (normalized.contains("engineering") || normalized.startsWith("eng")) return "eng_plate_temp" + suffix;
-        if (normalized.contains("supertack") || normalized.contains("super tack")) return "supertack_plate_temp" + suffix;
-        if (normalized.contains("textured")) return "textured_plate_temp" + suffix;
-        if (normalized.contains("hot")) return "hot_plate_temp" + suffix;
-        return null;
     }
 
     private static float parseTemperature(String raw, float fallback) {
@@ -866,7 +854,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
             throw new IOException("Native G-code file is missing or empty");
         if (file.length() > MAX_GCODE_BYTES)
             throw new IOException("Native G-code exceeds the 128 MB limit");
-        StringBuilder gcode = new StringBuilder();
+        LongText text = new LongText();
         ArrayList<Slicer.Layer> layers = new ArrayList<>();
         Slicer.Layer current = new Slicer.Layer(0, config.layerHeight);
         layers.add(current);
@@ -893,7 +881,8 @@ public final class NativeSlicerEngine implements SlicerEngine {
                     throw new java.util.concurrent.CancellationException("G-code preview cancelled");
                 bytes += line.length() + 1L;
                 if (bytes > MAX_GCODE_BYTES) throw new IOException("Native G-code exceeds the 128 MB limit");
-                gcode.append(line).append('\n');
+                text.now.append(line).append('\n');
+                text.tidy();
                 String trimmed = line.trim();
                 String upper = trimmed.toUpperCase(Locale.US);
                 if (upper.contains("WARNING")) warnings++;
@@ -1014,8 +1003,9 @@ public final class NativeSlicerEngine implements SlicerEngine {
                 sawMotion = true;
             }
         }
+        String gcode = text.finish("");
         if (gcode.length() == 0) throw new IOException("Native G-code is empty");
-        GcodeSafetyValidator.requireSafe(gcode.toString());
+        GcodeSafetyValidator.requireSafe(gcode);
         if (preview.truncated) warnings++;
         if (reportedFilament < 0f) reportedFilament = computedFilament;
         if (!finite(reportedFilament) || reportedFilament < 0f) reportedFilament = 0f;
@@ -1032,7 +1022,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
         float reportedSupportFilament = sawFeatureMarker ? supportFilament
                 : (config.supports ? -1f : 0f);
         float reportedStartupFilament = sawLayerMarker ? startupFilament : -1f;
-        return new Slicer.Result(gcode.toString(), layers, reportedFilament, warnings,
+        return new Slicer.Result(gcode, layers, reportedFilament, warnings,
                 resultEngineId == null ? "unknown-engine" : resultEngineId, resultEngineVerified,
                 reportedTimeSeconds, reportedTimeSource, travelMm, reportedSupportFilament,
                 reportedStartupFilament);

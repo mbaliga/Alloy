@@ -16,6 +16,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_alloy_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:roundIcon="@drawable/ic_alloy_launcher"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"

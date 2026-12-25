@@ -132,7 +132,7 @@ public final class SliceJobService extends Service {
         try {
             store.markRunning(jobId);
         } catch (Exception error) {
-            store.fail(jobId, "Could not start slice: " + safeMessage(error));
+            store.fail(jobId, "Could not start slice: " + JobFailure.reason(error));
             publish(jobId, SliceJobStore.State.FAILED, "Could not start slice", -1, "");
             stopSelfResult(startId);
             return START_NOT_STICKY;
@@ -182,7 +182,10 @@ public final class SliceJobService extends Service {
             });
             if (cancelRequested || Thread.currentThread().isInterrupted()) throw new CancellationException("Slice cancelled");
             File jobDir = SliceRequestStore.jobDirectory(filesDir, jobId);
+            lastProgressAt = System.currentTimeMillis();
+            publish(jobId, SliceJobStore.State.RUNNING, "Checking and saving the file", 99, "Checking the file");
             SliceResultStore.write(jobDir, result);
+            lastProgressAt = System.currentTimeMillis();
             PrinterTransport.Artifact artifact = ArtifactStore.stage(filesDir, request.model, result, request.config,
                     request.displayName + "-foreground", null);
             store.complete(jobId, artifact, "Slice complete");
@@ -199,9 +202,9 @@ public final class SliceJobService extends Service {
                 store.cancel(jobId, "Slice cancelled");
                 publish(jobId, SliceJobStore.State.CANCELLED, "Slice cancelled", -1, "Cancelled");
             }
-        } catch (Exception error) {
-            store.fail(jobId, "Slice failed: " + safeMessage(error));
-            publish(jobId, SliceJobStore.State.FAILED, "Slice failed: " + safeMessage(error), -1, "Failed");
+        } catch (Exception | OutOfMemoryError error) {
+            store.fail(jobId, "Slice failed: " + JobFailure.reason(error));
+            publish(jobId, SliceJobStore.State.FAILED, "Slice failed: " + JobFailure.reason(error), -1, "Failed");
         } finally {
             handler.removeCallbacks(watchdog);
             if (jobId.equals(activeJobId)) activeJobId = null;
@@ -262,10 +265,5 @@ public final class SliceJobService extends Service {
         }
         if (executor != null) executor.shutdownNow();
         super.onDestroy();
-    }
-
-    private static String safeMessage(Exception error) {
-        String message = error.getMessage();
-        return message == null || message.length() == 0 ? error.getClass().getSimpleName() : message;
     }
 }

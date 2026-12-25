@@ -33,7 +33,7 @@ The repository now contains a runnable Android application. It can:
   persisted quantities, reorder thresholds, notes and service intervals,
   including 14-day service-soon and overdue states;
 - keep up to eight bounded plate snapshots, each with its own model sources, selection and transforms, so a box, lid and parts can be prepared as one phone project;
-- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the typed recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI; an archive over its size limit leaves out the oldest undo steps and says how many;
+- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the printer profile and recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI; an archive over its size limit leaves out the oldest undo steps and says how many;
 - bring back the previous project after starting or opening another one; the workshop inventory on the phone is replaced only when asked for;
 - stage complete gcode.3mf artifacts in durable app-private storage with bounded retention, size/SHA-256 verification, and checkpoint recovery for controlled phone-to-printer upload;
 - run upload, start, telemetry monitoring and cancellation in an Android foreground printer-job service so ordinary Activity recreation does not tear down a live LAN session;
@@ -58,7 +58,18 @@ are rejected before coordinate parsing. 3MF files may keep their models in separ
 package parts and carry other files besides. STEP needs the build with the native
 engine; the default build says so and asks for STL or 3MF. How many triangles open
 depends on the memory of the phone (up to two million), and a larger file is
-refused with that number.
+refused with that number. What opens can be sliced, stored and exported again;
+a slice that needs more memory than the phone has stops with a message that says so.
+
+A 3MF from Bambu Studio or OrcaSlicer opens without what is not printed as a
+solid: negative parts, modifiers, support blockers and enforcers, and items
+marked not to print. The app names what it left out. When the file has a printer
+and recipe of its own, the app asks whether to use them or keep the current ones.
+
+Bodies that overlap in one mesh print as one solid, and closed hollows inside a
+body stay hollow. **Lay flat** rests a model on the widest flat side it can stand on.
+
+On a phone held sideways the rows of the main screen move beside the 3D view and scroll.
 
 This is a personal-use v1 foundation, not yet a production replacement for Bambu Studio. The optional Android-native path now embeds the pinned Orca `libslic3r` engine with Arachne and TreeSupport3D support generation; the default offline path remains a conservative grid-support fallback. Automatic hole filling, full multi-object arrangement, modifiers, multi-material, advanced cooling/seam logic, exact Bambu metadata, and printer-specific parity are still incomplete. Exported jobs must be opened and checked before any physical print. The app intentionally does not expose a one-tap Print action until engine/profile, support parity, LAN transport, and real-printer gates are proven.
 
