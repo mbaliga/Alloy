@@ -24,6 +24,12 @@ Two switches in both apps, alone or together: **Contours** (lines of equal heigh
 - The colour scale gets lighter all the way up, for every kind of colour blindness; a test holds it to that.
 - In 3D the ground is true to scale, never stretched. Streets, plots, buildings and vehicles stand on it. The light on the slopes is raised so that a gentle city still shows its shape.
 
+## In Build
+
+- With a survey, the lines and the shading are the survey's own. The site plan always draws its contours, as before.
+- Without one, the switches show the **surroundings**: free heights 150 m each way, drawn level under the building. They never move a floor, a plinth, a drawing or a figure, because 30 m heights cannot say how one plot slopes.
+- `alloy-build/src/relief.js` gives its two switches as `switches`, in the shape `src/viewlist.js` takes, so they can move into the View list when that is merged.
+
 ## For rain
 
 `ground.rough` is the untouched grid (`nx`, `ny`, `dx`, `z`, row 0 in the south), the shape the rain trial takes. `hollows(grid)` gives the depth at which each cell would hold water with no drain. Neither is shown as a result: 30 m heights are too coarse to say which street floods.
