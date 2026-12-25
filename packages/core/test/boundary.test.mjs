@@ -1,10 +1,13 @@
-// CORE-3 (CC-11): the boundaries between Forge and the shared packages, read from the source (a static import-graph check, no imports run).
+// CORE-3 (CC-11) and CORE-split: the boundaries between Forge and the shared packages, read from the source (a static import-graph check, no imports run).
 //   node --test packages/core/test/boundary.test.mjs
 // 1. packages/core imports only itself and packages/tokens: never Forge, never the kernel package, never three.js or another view library.
 // 2. packages/kernel imports only itself, packages/core and packages/tokens, and of three.js only the math (no controls, no renderer).
 // 3. Neither package builds UI: no DOM element is made or looked up, except in the files named in DOM_GLUE, each with its reason.
 // 4. Forge does not grow a copy of a moved module back: no file under forge/src (or forge/templates, forge/analysis/shared) sits at the
 //    path a package module came from, and no file there has the same text as a package module.
+// 5. The model connection (packages/core/src/models.js) reaches no enclosure code: its import closure is a short named list, so Plan, Build
+//    and Draft can use it without Forge's prompts, document or template. Plan and Build take it from there, not from ai.js.
+// 6. packages/doc imports nothing outside itself (no other package, no Forge, no third-party or node: module in its source).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -39,7 +42,7 @@ const KERNEL_BARE = new Set(['three', 'replicad']);
 const DOM_GLUE = {
   'packages/core/src/io.js': 'loads the STEP reader (occt-import-js) on first use by adding its script tag; browser only, never on import',
   'packages/core/src/native.js': 'marks the page as running inside the Android or iOS shell; the window is passed in and the call is Forge main.js',
-  'packages/core/src/ai.js': 'asks for the host sample model (window.claude) when the page is hosted where one exists; guarded, returns null elsewhere',
+  'packages/core/src/models.js': 'asks for the host sample model (window.claude) when the page is hosted where one exists; guarded, returns null elsewhere',
 };
 const DOM = /(?<![\w.$])document\.|(?<![\w.$])window\.|\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML|querySelector|getElementById|createElement\(|appendChild\(|\.classList\b|\.style\.|getComputedStyle|requestAnimationFrame|customElements|\blocalStorage\b|\bsessionStorage\b/;
 
@@ -110,4 +113,44 @@ test('Forge imports the packages by relative path, so it builds and tests from f
   assert.ok(!(root.workspaces || []).includes('forge'), 'forge is not a root workspace (npm would then install it from the root, which Vercel and CI do not do)');
   for (const s of ['postinstall', 'pretest', 'prebuild']) assert.match(pkg.scripts[s], /link-packages\.mjs/, `${s} makes packages/node_modules`);
   assert.match(fs.readFileSync(path.join(FORGE, 'build.mjs'), 'utf8'), /nodePaths/, 'the bundles resolve the packages\' third-party imports from forge/node_modules');
+});
+
+/** Every file reachable from `entry` by relative imports (bare and node: imports are listed apart). */
+export function closureOf(entry) {
+  const seen = new Set(), bare = new Set(), todo = [path.resolve(entry)];
+  while (todo.length) {
+    const f = todo.pop(); if (seen.has(f)) continue; seen.add(f);
+    if (!/\.m?js$/.test(f) || !fs.existsSync(f)) continue;
+    for (const spec of importsOf(fs.readFileSync(f, 'utf8'))) { if (spec.startsWith('.')) todo.push(path.resolve(path.dirname(f), spec.replace(/[?#].*$/, ''))); else bare.add(spec); }
+  }
+  return { files: [...seen].map(rel).sort(), bare: [...bare].sort() };
+}
+// The whole closure of the model connection. Adding a file here is a decision: it must be provider plumbing, never enclosure code.
+const MODELS_CLOSURE = ['packages/core/src/device-model.js', 'packages/core/src/model-images.js', 'packages/core/src/models.js', 'packages/core/src/native.js'];
+const ENCLOSURE = /packages\/core\/(src\/(model|ai|device|organic-ai|organic|meaning-types|part-[\w-]+|port-[\w-]+|vents|keep-region|enclosure-stations|assembly[\w-]*|clamshell-design|snap-design|slide-design|compact)\.js|src\/ext\/|src\/analysis\/|templates\/|analysis\/)/;
+test('the model connection (models.js) reaches no enclosure code, so Plan, Build and Draft can use it without Forge', () => {
+  const c = closureOf(path.join(CORE, 'src/models.js'));
+  assert.deepEqual(c.files.filter((f) => ENCLOSURE.test(f)), [], 'models.js must not import the document, the prompts or the template');
+  assert.deepEqual(c.files, MODELS_CLOSURE, 'the import closure of models.js is exactly the named provider plumbing');
+  assert.deepEqual(c.bare, [], 'no third-party module');
+  const forge = closureOf(path.join(CORE, 'src/ai.js'));
+  assert.ok(forge.files.some((f) => ENCLOSURE.test(f)) && forge.files.includes('packages/core/src/models.js'), 'the check can see enclosure code (ai.js has it) and ai.js builds on models.js');
+  for (const f of ['packages/core/src/model.js', 'packages/core/templates/pcb-enclosure/index.js', 'packages/core/src/organic-ai.js', 'packages/core/src/ext/templates.js', 'packages/core/src/meaning-types.js']) assert.ok(ENCLOSURE.test(f), `${f} counts as enclosure code`);
+});
+
+test('Plan and Build take the model connection from models.js, not from Forge\'s ai.js', () => {
+  const bad = [];
+  for (const app of ['plan', 'alloy-build']) for (const e of edges(path.join(REPO, app, 'src'))) if (e.target && rel(e.target) === 'packages/core/src/ai.js') bad.push(`${rel(e.file)} imports ${e.spec}`);
+  assert.deepEqual(bad, []);
+});
+
+test('packages/doc imports nothing outside itself', () => {
+  const DOC = path.join(REPO, 'packages/doc'), bad = [];
+  for (const e of edges(DOC)) {
+    if (e.target) { if (!inside(e.target, DOC)) bad.push(`${rel(e.file)} imports ${e.spec} (${rel(e.target)})`); else if (!fs.existsSync(e.target)) bad.push(`${rel(e.file)} imports missing ${e.spec}`); }
+    else bad.push(`${rel(e.file)} imports package ${e.spec}`);
+  }
+  assert.deepEqual(bad, [], 'packages/doc is dependency-free: no other package, no Forge, no third-party or node: module');
+  assert.ok(code(DOC).length >= 1, 'the scan read packages/doc');
+  for (const f of code(DOC)) assert.ok(!DOM.test(noComments(fs.readFileSync(f, 'utf8'))), `${rel(f)} touches the page`);
 });

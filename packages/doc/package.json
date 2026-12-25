@@ -1,0 +1,14 @@
+{
+  "name": "@alloy/doc",
+  "version": "0.1.0",
+  "description": "Alloy's shared document base: typed ops with locks and authorship, undo and redo, ids that stay unique across branches, and a stable serialiser for clean git diffs",
+  "type": "module",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/doc.test.mjs"
+  },
+  "author": "Madhav Baliga",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=20" }
+}

@@ -1,6 +1,6 @@
 name: Alloy Plan (urban planning)
 
-# plan/ bundles packages/core/src/ai.js, tokens.js and packages/tokens, and takes its logo from forge/brand.
+# plan/ bundles packages/core/src/models.js (the model connection), tokens.js and packages/tokens, and takes its logo from forge/brand.
 on:
   push:
     branches: [main]

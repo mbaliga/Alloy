@@ -5,7 +5,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test test/boundary.test.mjs test/core.test.mjs"
+    "test": "node --test test/boundary.test.mjs test/core.test.mjs test/models.test.mjs"
   },
   "peerDependencies": {
     "d3-delaunay": "^6.0.6"
