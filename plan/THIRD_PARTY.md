@@ -43,4 +43,4 @@ A user can add buildings from a file they downloaded. Plan ships none of these. 
 
 Plan ships no soil or survey data and fetches none. A file the person opens stays in their browser, and the layer keeps the maker, date and licence they give it. The limits for low, medium and high in soil tests are those used by the Indian Council of Agricultural Research (Indian Institute of Soil Science) for the Soil Health Card; numbers are facts, no text was copied.
 
-`packages/survey/test/files/dem.tif` is a 60 by 60 corner of Copernicus GLO-30, used in tests only, under the terms and notice above. The other test files are invented by `packages/survey/tools/make-files.py`.
+`packages/survey/test/files/dem.tif` is a 50 by 50 corner of Copernicus GLO-30, used in tests only, under the terms and notice above. The other test files are invented by `packages/survey/tools/make-files.py`.
