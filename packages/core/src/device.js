@@ -10,6 +10,7 @@
 // Everything is derived from names and boxes; nothing is hidden state. Every decision is a normal edit of the document (a role on a part).
 import { baseName, orientBox, orientOf } from './assembly.js';
 import { effAsset, live } from './part-ops.js';
+import { portPads, portWide } from './part-overrides.js';
 
 export const ROLES = ['inside', 'sticks', 'case', 'out'];
 export const ROLE_LABEL = { inside: 'Inside', sticks: 'Sticks out', case: 'Old case', out: 'Leave out', board: 'Board' };
@@ -240,11 +241,11 @@ export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2
   for (const c of pcb.components || []) {
     const dir = dirs[c.name]; if (!dir) continue;
     if (skip(pcb, c)) { delete dirs[c.name]; continue; } // a part that must stay inside (E7: a connector with external false) gets no opening
-    const ov = over(pcb, c.name) || {}, pad = Number.isFinite(+ov.pad) ? +ov.pad : pad0, sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
+    const ov = over(pcb, c.name) || {}, pads = portPads(ov, pad0), wide = portWide(dir), sh = Array.isArray(ov.shift) ? ov.shift.map(Number) : [0, 0, 0];
     if (ov.remove) { removed.push(c.name); continue; }
     const b = c.box, a = AXIS[dir[1]], hi = dir[0] === '+';
     let box = b.slice();
-    for (const k of [0, 1, 2]) if (k !== a) { box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
+    for (const k of [0, 1, 2]) if (k !== a) { const pad = k === wide ? pads.w : pads.h; box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
     if (hi) { box[2 * a] = near(b[2 * a + 1] - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(b[2 * a] + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
     if (grow) box = grow(pcb, c, dir, box); // E7: a tagged connector's opening passes its plug
     const moved = sh.some((v) => v) ? box.map((v, i) => near(v + (sh[i >> 1] || 0))) : box;

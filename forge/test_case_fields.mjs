@@ -5,6 +5,8 @@ import { applyOps } from '../packages/core/src/model.js';
 import { starterProject } from './src/starter.js';
 import { caseSize } from './src/direct-words.js';
 import { setCaseField } from './src/case-fields.js';
+import fs from 'node:fs';
+import { formBase, formNow, formOp } from './src/enclosure-form.js';
 
 const run = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project;
 const made = () => run(starterProject(), { op: 'design_enclosure' }), enc = (P) => P.features.find((f) => f.type === 'enclosure');
@@ -36,4 +38,14 @@ test('a parameter that is the wall fits the case again when it changes, and what
 test('the Inspector uses it for typing and for the lists', async () => {
   const src = await (await import('node:fs/promises')).readFile(new URL('./src/main.js', import.meta.url), 'utf8');
   assert.equal((src.match(/setCaseField\(np, f\.id/g) || []).length, 2); assert.match(src, /if \(!refit\(fd\.k, ex, np\)\)/);
+});
+
+test('the Design enclosure form in Layers shows the case there is and sends only what was changed', () => {
+  assert.deepEqual(formOp(starterProject(), {}), { style: 'monolith', clearance: 1, wall: 1.6 }, 'a first design: the starting values');
+  const P = run(starterProject(), { op: 'design_enclosure', style: 'cell', wall: 2, clearance: 0.2, power_W: 2 }); assert.deepEqual(formNow(P, {}), { style: 'cell', clearance: '0.2', wall: '2', power: '2' });
+  assert.deepEqual(formOp(P, {}), {}); const same = enc(run(P, { op: 'design_enclosure', ...formOp(P, {}) })); assert.deepEqual([same.style, same.wall, same.clearance], ['cell', '2', '0.2'], 'pressing it untouched changes nothing');
+  assert.deepEqual(formOp(P, { clearance: '0.6' }), { clearance: 0.6 }); assert.deepEqual(formOp(P, { style: 'monolith', wall: '2' }), { style: 'monolith' }, 'a value typed as it was is not a change'); assert.deepEqual(formOp(P, { wall: '' }), {}, 'an emptied field leaves the wall alone');
+  const Q = run(P, { op: 'design_enclosure', ...formOp(P, { clearance: '0.6' }) }); assert.deepEqual([enc(Q).style, enc(Q).wall, enc(Q).clearance], ['cell', '2', '0.6']); assert.equal(formNow(Q, {}).clearance, '0.6');
+  assert.equal(formBase(run(starterProject(), { op: 'design_enclosure' })).power, '', 'an assumed watt is not shown as typed');
+  const pane = fs.readFileSync(new URL('./src/pcb-ui.js', import.meta.url), 'utf8'); assert.match(pane, /host\.design\(id, formOp\(S\.project, typed\)\)/); assert.doesNotMatch(pane, /clearance: '1', wall: '1\.6'/, 'the panel has no defaults of its own');
 });

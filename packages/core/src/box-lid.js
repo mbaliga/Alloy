@@ -60,6 +60,30 @@ export function closedMoves(P) {
   }
   return out;
 }
+/**
+ * The build the way it is used: the bodies of closedMoves moved to where they sit, the rest untouched. This is the one place that decides it. The analyses
+ * (analysis/setup.js) and the outside size in the report read the design shut; the view, the section, the print plate and every exported file keep it as drawn.
+ * Returns the build itself when nothing is drawn open.
+ */
+export function asUsed(P, build) {
+  const moves = closedMoves(P), shut = ((build && build.bodies) || []).filter((b) => moves.has(b.name)).map((b) => b.name); if (!shut.length) return build;
+  const by = (pos, m) => { const out = Float32Array.from(pos); for (let i = 0; i < out.length; i++) out[i] += m[i % 3]; return out; };
+  return { ...build, shut, bodies: build.bodies.map((b) => {
+    const m = moves.get(b.name); if (!m) return b;
+    const g = b.mesh || b.view, mesh = g && { ...g, pos: by(g.pos, m) };
+    return { ...b, ...(mesh ? { mesh, view: mesh } : {}), ...(b.bbox ? { bbox: { min: b.bbox.min.map((v, k) => v + m[k]), max: b.bbox.max.map((v, k) => v + m[k]) } } : {}) };
+  }) };
+}
+/** What a condition or a joint says about a place on a body that is drawn open, moved with that body: a mount's box, a joint's point. Changes `conditions` and `joints` in place. */
+export function placesAsUsed(P, build, conditions, joints = []) {
+  const moves = closedMoves(P), box = (n) => ((build && build.bodies) || []).find((b) => b.name === n && b.bbox)?.bbox, has = (bb, p) => bb && [0, 1, 2].every((k) => p[k] >= bb.min[k] - 0.01 && p[k] <= bb.max[k] + 0.01);
+  if (!moves.size) return;
+  for (const m of (conditions && conditions.mounts) || []) { const mv = moves.get(m.body); if (mv && Array.isArray(m.box)) m.box = m.box.map((v, i) => v + mv[i >> 1]); }
+  for (const j of joints) for (const [n, mv] of moves) if (Array.isArray(j.where) && has(box(n), j.where) && !build.bodies.some((b) => !moves.has(b.name) && has(b.bbox, j.where))) { j.where = j.where.map((v, k) => v + mv[k]); break; }
+}
+/** One plain sentence for a result or a report, or '' when nothing is drawn open. */
+export const shutText = (P, build) => { const l = (asUsed(P, build) || {}).shut || []; return l.length ? `Worked out with the ${l.map((n) => (n === 'Lid' ? 'lid' : n)).join(' and ')} on.` : ''; };
+
 /** The wall openings of the design as boxes [x0,x1,y0,y1,z0,z1], each reaching 2 mm further in than the wall: what must stay free when the lid is on. */
 function portBoxes(P, bb) {
   const sc = makeScope(P.params || []), out = [];

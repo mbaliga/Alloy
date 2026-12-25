@@ -179,6 +179,13 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})`, tag);
   }
 
+  // a body of its own next to the case (a clip, a half the shell was split into) may not run through a part either
+  if (opts.others && opts.others.length) {
+    const through = [], unmO = [];
+    for (const o of opts.others) for (const c of comps) { try { const v = overlapVol(k, (opts.shapes && opts.shapes[c.name] && opts.shapes[c.name].shape) || keepouts[c.name], o.shape); if (v > OVERLAP_TOL) through.push(`${o.name} overlaps ${c.name} by ${r2(v)} mm³`); } catch (e) { unmO.push(`${o.name} and ${c.name} (${unmeasured(e)})`); } }
+    chk('the other bodies are clear of the parts', !through.length && !unmO.length, [...through, ...unmO].join('; ') || opts.others.map((o) => o.name).join(', '));
+  }
+
   lap('parts');
   // every part that sticks out has an opening that EXITS: a probe the part's own cross-section (shrunk 0.2 mm so a hole sized part + pad always
   // contains it), run from the part's tip straight out past the far side of all body material (the shell and the cap, however deep the body is
@@ -266,10 +273,11 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     } catch (_) { vst = null; }
     const anyCradle = comps.some((c) => c.cradle) || (pcb.supports || []).length > 0;
     const inCavity = (b) => !anyCradle || cavities.some((q) => b[0] >= q[0] - 1e-6 && b[1] <= q[1] + 1e-6 && b[2] >= q[2] - 1e-6 && b[3] <= q[3] + 1e-6 && b[4] >= q[4] - 1e-6 && b[5] <= q[5] + 1e-6);
+    const grown = (b) => (opts.grown || []).some((g) => [0, 1, 2].every((q) => b[2 * q] < g[2 * q + 1] && g[2 * q] < b[2 * q + 1])); // a later feature added material there: the station table no longer says it is clear
     const noCradle = !comps.some((c) => c.cradle) && !(pcb.supports || []).length;
     for (const kp of opts.kept) {
       if (Date.now() - t0 > budget) break;
-      if (vst && !opts.keptExact && !kp.stick && kp.box && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
+      if (vst && !opts.keptExact && !kp.stick && kp.box && !grown(kp.box) && (noCradle || inCavity(kp.box)) && boxInVoid(vst, kp.box)) { fast++; done++; continue; }
       done++; if (kp.byBox) boxed++;
       try {
         const v = hit(kp.shape);

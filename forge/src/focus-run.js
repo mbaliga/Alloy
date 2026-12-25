@@ -4,7 +4,7 @@ import { applyOps } from '../../packages/core/src/model.js';
 import { planFocus, plainLabel } from './local-focus.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
-async function failingRows(env, rebuild) {
+export async function failingRows(env, rebuild) {
   try {
     if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
     if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
@@ -12,6 +12,14 @@ async function failingRows(env, rebuild) {
     return res.checks.filter((c) => !c.pass).map((c) => ({ key: c.label, text: plainRow(c) }));
   } catch (_) { return null; }
 }
+/** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
+export function brokenBy(before, after) {
+  const was = new Set((before || []).map((x) => x.key)), fresh = (after || []).filter((x) => !was.has(x.key));
+  return fresh.length ? `Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.` : '';
+}
+/** The ops that change the shape of a case without designing it again: no design guard runs after them, so the fit is checked and a broken row is said. */
+const RESHAPES = new Set(['set_enclosure_stations', 'add_feature', 'update_feature', 'retype_feature', 'apply_template', 'keep_from', 'set_port', 'set_part_clearance', 'set_part_type', 'add_button', 'add_light_pipe', 'add_text', 'set_param']);
+export const reshapes = (P, ops) => ((P && P.features) || []).some((f) => f.type === 'enclosure' && !f.suppressed) && !(ops || []).some((o) => o.op === 'design_enclosure') && (ops || []).some((o) => RESHAPES.has(o.op));
 /** One failing row in plain words. */
 export function plainRow(c) {
   const m = /^no interference: (.+)$/.exec(c.label || '');
@@ -58,8 +66,8 @@ export async function runFocusPrompt(env, prompt) {
     const after = await failingRows(env, true);
     if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');
     else {
-      const was = new Set((before || []).map((x) => x.key)), fresh = after.filter((x) => !was.has(x.key));
-      if (fresh.length) note(`Fit check: ${fresh.map((x) => x.text).join('; ')}. Undo, or ask for less.`);
+      const broke = brokenBy(before, after);
+      if (broke) note(broke);
       else if (after.length) note(`Fit check: still failing from before this change: ${after.map((x) => x.text).join('; ')}.`);
       else note('Fit check passes.');
     }

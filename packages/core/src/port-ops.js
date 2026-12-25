@@ -32,7 +32,7 @@ export function refreshOpenings(P, f = enclosureOf(P)) {
   return ports;
 }
 
-/** { op:'set_port', part, pad?, shift?, remove?, reset? }: pad = mm larger than the part on every side (0 to 4), shift = [dx,dy,dz] mm (each within 20), remove = no opening, reset = back to the default. */
+/** { op:'set_port', part, pad?, pad_w?, pad_h?, shift?, remove?, reset? }: pad = mm larger than the part on every side (0 to 4), pad_w and pad_h = the same for its width or its height alone, shift = [dx,dy,dz] mm (each within 20), remove = no opening, reset = back to the default. */
 export function setPort(P, op) {
   const { f, comp } = need(P, op);
   if (!f) throw new Error('there is no enclosure yet: design one first');
@@ -41,7 +41,8 @@ export function setPort(P, op) {
   if (!portCutouts(bare, wall, clearance).names.includes(comp.name)) throw new Error(`"${comp.name}" has no opening: it does not reach the board edge`);
   const before = JSON.stringify(P.pcb.cutouts || []);
   const all = { ...(P.pcb.portOverrides || {}) }; let o = op.reset ? {} : { ...(all[comp.name] || {}) };
-  if (op.pad != null) { const n = Number(op.pad); if (!Number.isFinite(n) || n < 0 || n > PORT_PAD_MAX) throw new Error(`pad must be between 0 and ${PORT_PAD_MAX} mm`); o.pad = rnd(n); }
+  if (op.pad != null) { const n = Number(op.pad); if (!Number.isFinite(n) || n < 0 || n > PORT_PAD_MAX) throw new Error(`pad must be between 0 and ${PORT_PAD_MAX} mm`); o.pad = rnd(n); delete o.padW; delete o.padH; }
+  for (const [from, to] of [['pad_w', 'padW'], ['pad_h', 'padH']]) if (op[from] != null) { const n = Number(op[from]); if (!Number.isFinite(n) || n < 0 || n > PORT_PAD_MAX) throw new Error(`${from} must be between 0 and ${PORT_PAD_MAX} mm`); o[to] = rnd(n); }
   if (op.shift != null) {
     const s = Array.isArray(op.shift) ? op.shift.map(Number) : [];
     if (s.length !== 3 || s.some((v) => !Number.isFinite(v) || Math.abs(v) > PORT_SHIFT_MAX)) throw new Error(`shift must be [dx,dy,dz] numbers within ${PORT_SHIFT_MAX} mm`);
@@ -56,6 +57,8 @@ export function setPort(P, op) {
   if (op.reset) bits.push('back to the default');
   if (o.remove) bits.push('closed'); else if (op.remove === false) bits.push('open again');
   if (op.pad != null) bits.push(`${rnd(o.pad)} mm larger than the part`);
+  if (op.pad_w != null) bits.push(`${o.padW} mm wider than the part on each side`);
+  if (op.pad_h != null) bits.push(`${o.padH} mm taller than the part above and below`);
   if (op.shift != null) bits.push(o.shift ? `moved [${o.shift.join(', ')}] mm` : 'centred on the part');
   return [`~ opening "${comp.name}": ${bits.join(', ') || 'changed'}`];
 }

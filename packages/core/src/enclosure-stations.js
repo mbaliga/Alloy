@@ -77,7 +77,7 @@ export function setStations(P, op, locked = () => false) {
     }
     if (!touched.has(i)) throw new Error(`station ${i}: nothing to change (use ${COLS.map((c) => c[0]).join(', ')})`);
   }
-  const rows = next.map((r) => ({ x: coord(r[0], ref), hb: num(r[1]), ht: num(r[2]), yb: num(r[3]), yt: num(r[4]), rb: num(r[5]), rt: num(r[6]), zc: num(r[7], 0) }));
+  const read = (r) => ({ x: coord(r[0], ref), hb: num(r[1]), ht: num(r[2]), yb: num(r[3]), yt: num(r[4]), rb: num(r[5]), rt: num(r[6]), zc: num(r[7], 0) }), rows = next.map(read), was = tab.map(read);
   rows.forEach((s, i) => {
     if (i && !(s.x > rows[i - 1].x)) throw new Error(`station ${i}: x must stay in order (${r2(s.x)} is not after ${r2(rows[i - 1].x)})`);
     if (!(s.hb > 0 && s.ht > 0)) throw new Error(`station ${i}: half widths must be positive`);
@@ -90,10 +90,11 @@ export function setStations(P, op, locked = () => false) {
     let b; try { b = componentBox(c); } catch (_) { continue; }
     const cc = clearance + (Number(c.clearanceExtra) || 0), x0 = Math.max(b[0] - cc, lo), x1 = Math.min(c.insert === 'rear' ? ref.xRear - wall : b[1] + cc, hi);
     for (let x = x0, n = 0; x <= x1 + 1e-6 && n < 400; x += Math.max((x1 - x0) / 20, 0.25), n++) {
-      const p = profileAt(rows, x), need = cc + wall, half = Math.min(p.hb, p.ht), zext = Math.max(Math.abs(b[4] - p.zc), Math.abs(b[5] - p.zc));
-      if (zext + need > half + 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too narrow for part "${c.name}". It needs ${r2(zext + need)} mm half width; the table has ${r2(half)} mm`);
-      if (c.insert !== 'bottom' && p.yb + need > b[2] + 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too low for part "${c.name}". It starts at y = ${r2(b[2])} mm; wall and clearance end at ${r2(p.yb + need)} mm`);
-      if (p.yt - need < b[3] - 1e-6) throw new Error(`the section at x = ${r2(x)} mm is too short for part "${c.name}". It reaches y = ${r2(b[3])} mm; wall and clearance start at ${r2(p.yt - need)} mm`);
+      const p = profileAt(rows, x), q = profileAt(was, x), need = cc + wall, half = Math.min(p.hb, p.ht), reach = (o) => Math.max(Math.abs(b[4] - o.zc), Math.abs(b[5] - o.zc)), zext = reach(p);
+      const less = (now, before) => now < -1e-6 && now < before - 1e-6; // too little room, and less than it had: a case at the tightest level already hugs its parts closer than this rule, and an edit of its height is not to blame for that
+      if (less(half - zext - need, Math.min(q.hb, q.ht) - reach(q) - need)) throw new Error(`the section at x = ${r2(x)} mm is too narrow for part "${c.name}". It needs ${r2(zext + need)} mm half width; the table has ${r2(half)} mm`);
+      if (c.insert !== 'bottom' && less(b[2] - p.yb - need, b[2] - q.yb - need)) throw new Error(`the section at x = ${r2(x)} mm is too low for part "${c.name}". It starts at y = ${r2(b[2])} mm; wall and clearance end at ${r2(p.yb + need)} mm`);
+      if (less(p.yt - need - b[3], q.yt - need - b[3])) throw new Error(`the section at x = ${r2(x)} mm is too short for part "${c.name}". It reaches y = ${r2(b[3])} mm; wall and clearance start at ${r2(p.yt - need)} mm`);
     }
   }
   f.spec.stations[style] = next;

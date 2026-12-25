@@ -264,6 +264,7 @@ await page.close();
   // a key stays with its provider, and a reply is announced
   await pg.click('#gear'); await pg.waitForSelector('#settings[open]'); await pg.selectOption('#s-provider', 'anthropic'); await pg.fill('#s-key', 'k-one'); await pg.selectOption('#s-provider', 'openai'); assert.equal(await pg.inputValue('#s-key'), '');
   await pg.selectOption('#s-provider', 'anthropic'); assert.equal(await pg.inputValue('#s-key'), 'k-one'); await pg.fill('#s-key', ''); await pg.selectOption('#s-provider', 'rules'); await pg.click('#sclose');
+  await pg.fill('#ask', 'how big is the case?'); await pg.press('#ask', 'Enter'); await pg.waitForSelector('#reply:not([hidden])');
   assert.equal(await pg.evaluate(() => { const l = document.querySelector('#reply-live'); return !!l && l.getAttribute('aria-live') === 'polite' && l.textContent.length > 0; }), true, 'a screen reader hears the reply');
   await c.close();
 }

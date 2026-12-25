@@ -71,3 +71,19 @@ test('fields that hold an expression are evaluated, not cut to their first numbe
   // no module reads a wall or a clearance by turning the field into a number itself
   for (const d of ['../packages/core/src', './src', './analysis/fatigue', './analysis/modal']) for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.js'))) assert.doesNotMatch(fs.readFileSync(`${d}/${f}`, 'utf8'), /(^|[^\w.'"+])\+(f|f0|e|enc|ef)\.(wall|clearance)\b|parseFloat\((f|f0|e|enc|ef)\.\w+\)/, `${d}/${f}`);
 });
+
+test('the heat a person gave stays theirs: moved to a chip, set to nothing; a guess is made once and marked', () => {
+  const heat = (P) => P.analysis.conditions.heat, total = (P) => heat(P).reduce((t, h) => t + h.power_W, 0);
+  assert.deepEqual(heat(base).map((h) => [h.id, h.power_W, h.assumed, h.basis]), [['board', 1.5, true, 'board']], 'the watts of the example board are a guess, and say so');
+  const chip = run(base, { op: 'remove_condition', list: 'heat', id: 'board' }, { op: 'set_condition', list: 'heat', item: { id: 'soc', target: { pcb: base.pcb.components.find((c) => /^RP3A0/.test(c.name)).name }, power_W: 1.5 } }).project;
+  assert.equal(total(chip), 1.5); assert.deepEqual(heat(design(chip, { wall: 2 }).project).map((h) => h.id), ['soc']); assert.equal(total(design(chip).project), 1.5, 'not 3 W');
+  const none = design(base, { power_W: 0 }).project; assert.equal(total(none), 0); assert.equal(total(design(none).project), 0, '0 W is an answer'); assert.equal(total(design(base, { power_W: 2 }).project), 2); assert.ok(!heat(design(base, { power_W: 2 }).project)[0].assumed);
+});
+
+test('an opening has a width and a height of its own, and a redesign keeps both', () => {
+  const box = (P) => P.pcb.cutouts.find((c) => c.name === 'port: USB_POWER').box, size = (P) => { const b = box(P); return [b[1] - b[0], b[3] - b[2]].map((v) => +v.toFixed(2)); };
+  assert.deepEqual(size(base), [8.1, 3.6]); const wide = run(base, { op: 'set_port', part: 'USB_POWER', pad_w: 1.3 }).project; assert.deepEqual(size(wide), [10.1, 3.6]);
+  const both = run(wide, { op: 'set_port', part: 'USB_POWER', pad_h: 0.8 }).project; assert.deepEqual(size(both), [10.1, 4.6]); assert.deepEqual(size(design(both, { wall: 2 }).project), [10.1, 4.6]);
+  assert.deepEqual(size(run(both, { op: 'set_port', part: 'USB_POWER', pad: 0.5 }).project), [8.5, 4], 'every side again'); assert.deepEqual(size(run(both, { op: 'set_port', part: 'USB_POWER', reset: true }).project), [8.1, 3.6]);
+  assert.throws(() => run(base, { op: 'set_port', part: 'USB_POWER', pad_w: 9 }), /pad_w must be between 0 and 4/);
+});

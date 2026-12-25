@@ -140,6 +140,7 @@ function requests(text) {
   for (const c of splitRequests(text)) { const k = kindOf(c), last = out[out.length - 1]; if (last && last.k === k && (k === 'tool' || k === 'general')) last.t += (k === 'tool' ? ' and ' : ', ') + c; else out.push({ k, t: c }); }
   return out;
 }
+const SHAPED = /\b(?:bullet|tapered|snout|streamlin\w*|aerodynamic|organic|smooth|flowing|rounded|curvy|sculpted|plain|simple|clean|straight|monolith|boxy|square|honeycomb|cells?|cell pattern|hex(?:agonal)?|voronoi|lattice|patterned|textured)\s+(?:body|shape|form|outline|style|look)\b/;
 const PART_OP = /^(?:delete_part|set_part_role|rename_part|move_part|restore_part)$/;
 
 function basePlan(text, project, ctx = {}) {
@@ -190,7 +191,8 @@ function readPlan(text, project, sen, ctx) {
 
   // no case yet, and the sentence asks for one: it is designed first, then the rest of the sentence is read on it ("a red snap-fit case", "a case that is 80 mm long")
   const onto = has(low, /^\s*(?:add|put|attach|install|fit|mount|fix)\b/) && has(low, /\b(?:to|on|onto|in|into|for) (?:the|my|it)\b/) && !has(low, /\b(?:design|build|create|generate|make)\b/); // "put feet on the case" asks for feet, not for a case
-  const design0 = asm && !cs && !onto && !sen.question && (wantsCase || has(low, COMPACT_ANY)) && !has(low, /^\s*(?:run|analy[sz]e|how hot)/);
+  const shaped = has(low, SHAPED) || has(low, /^\s*(?:an?\s+)?(?:bullet|tapered|streamlined|aerodynamic|boxy)\s*$/); // "tapered body", "boxy shape": the case, by the look it should have
+  const design0 = asm && !cs && !onto && !sen.question && (wantsCase || shaped || has(low, COMPACT_ANY)) && !has(low, /^\s*(?:run|analy[sz]e|how hot)/);
   const base = design0 ? designed(project, { op: 'design_enclosure', asset: asm }) : project, now = compactState(base || {}) || cs;
   if (corner && corner.no && !corner.rest.trim()) return { ops: [], run: null, say: `Nothing changed. ${corner.no}${RULED}`, understood: true };
   // the wall and the space round the parts are read first, so their numbers are never taken for a size of the case
@@ -213,7 +215,7 @@ function readPlan(text, project, sen, ctx) {
   const hasNeg = !!cs && /\b(?:without|no)\s+(?:the\s+|a\s+|an\s+|any\s+)?[a-z0-9]/.test(t);
   const lever = !!cs && (wall != null || clr != null || thinWalls);
   const rc = readCompact(thinWalls ? t.replace(THIN, ' ') : t, project); // the compaction words, read against the enclosure there is now (src/compact-words.js: the one list both tests use)
-  const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture|organic|smooth|flowing|blobby|rounded)\b/) || has(t, CLAMSHELL_WORDS) || has(t, SNAP_WORDS) || has(t, SLIDE_WORDS); // "two halves, screwed together" (or "clips together", "sliding lid") asks for a design too
+  const baseWords = shaped || has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture|organic|smooth|flowing|blobby|rounded)\b/) || has(t, CLAMSHELL_WORDS) || has(t, SNAP_WORDS) || has(t, SLIDE_WORDS); // "two halves, screwed together" (or "clips together", "sliding lid") asks for a design too
   const again = [REDO, STYLE_WORDS, CLAMSHELL_WORDS, SNAP_WORDS, SLIDE_WORDS, SLEEVE_WORDS].some((re) => has(t, re));
   const wantsDesign = !sen.question && (rc.words || (cs ? again : (baseWords && !onto) || !!design0) || lever || hasNeg);
   const negOnly = !rc.words && !(cs ? again : baseWords) && !lever;
@@ -221,7 +223,7 @@ function readPlan(text, project, sen, ctx) {
   const wantsRun = !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop|overheat\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff)\b/);
   let made = null; // the design as this sentence leaves it, for what is set on top of it
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
-    const o = { op: 'design_enclosure', asset: asm }; if (rc.words) use(SIZE_WORDS); if (thinWalls) use(THIN);
+    const o = { op: 'design_enclosure', asset: asm }; if (shaped) t = t.replace(SHAPED, (m) => m.replace(/\s+(?:body|shape|form|outline)$/, ' ')); if (rc.words) use(SIZE_WORDS); if (thinWalls) use(THIN);
     if (use(/\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
     else if (!has(t, /\b(?:not|no|without)\s+(?:organic|smooth|rounded)\b/) && use(/\b(organic|smooth|flowing|flows?|rounded|blobby|blob|curvy|sculpted|soft|streamlined body)\b/)) { o.style = 'organic'; said.push('organic body'); } // a smooth shell that follows the parts (src/device.js organicStations)
     else if (!has(t, NO_PATTERN) && use(/\b(honeycomb|hex(agonal)?|pattern(ed)?|textur\w+|cells?|voronoi|lattice|mesh pattern)\b/)) { o.style = 'cell'; said.push('cell pattern'); }

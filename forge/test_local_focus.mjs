@@ -72,7 +72,7 @@ test('a part maps to its pcb component and its opening, by tag order, not by gue
 test('part focus: bigger, smaller, move, remove, restore, room: each becomes the right typed op', () => {
   const P = mk(), f = partFocus(P, 'USB_DATA'), plan = (t) => planFocus(t, f, P, ctxOf(P));
   assert.deepEqual(plan('make this opening bigger').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 0.8 }]);
-  assert.deepEqual(plan('make the opening 2 mm wider').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 2.3 }]);
+  assert.deepEqual(plan('make the opening 2 mm wider').ops, [{ op: 'set_port', part: 'USB_DATA', pad_w: 1.3 }], 'the width alone, 1 mm on each side');
   assert.deepEqual(plan('smaller opening').ops, [{ op: 'set_port', part: 'USB_DATA', pad: 0 }]);
   assert.deepEqual(plan('move this connector opening up').ops, [{ op: 'set_port', part: 'USB_DATA', shift: [0, 1, 0] }]);
   assert.deepEqual(plan('move the opening down 2 mm').ops, [{ op: 'set_port', part: 'USB_DATA', shift: [0, -2, 0] }]);

@@ -16,7 +16,7 @@ import { describeChange } from './describe.js';
 import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
-import { rememberFace } from '../../packages/core/src/on-face.js';
+import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
 import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
@@ -31,7 +31,7 @@ import { bedState, bedLabel, bedTitle, dropToBedOps } from '../../packages/core/
 import { containCheck, realRefs } from './device-refs.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
 import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
-import { runFocusPrompt } from './focus-run.js';
+import { runFocusPrompt, failingRows, brokenBy, reshapes } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
@@ -160,6 +160,7 @@ function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
+  try { refreshFaces(np, S.project); } catch (e) { console.warn('faces', e); } // a step moved, turned or copied by hand is on the face it stands on now
   S.redo = []; S.redoL = []; snaps.trim(S.undo); S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
@@ -1425,14 +1426,17 @@ async function designGuard({ before, lead = '' } = {}) {
 async function runLocalPlan(lp, { before } = {}) {
   const inp = $('#ask');
   try {
+    const env = { S, rebuildDone }, check = reshapes(S.project, lp.ops), was = check ? await failingRows(env) : null; // a case made taller or wider, or given a hole: no design guard follows, so the fit is compared with what it was
     const r = lp.ops.length ? applyOps(S.project, lp.ops, { actor: 'user' }) : null;
     if (r) { S.fitted = false; S.solo = null; commit(r.project); blip(980); }
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     const designed = lp.ops.some((o) => o.op === 'design_enclosure');
     const log = r ? r.log.filter((l) => !(designed && /^! the enclosure was designed with the old roles/.test(l))) : []; // a role changed and the design ran again in the same step: it is not out of date
-    say(lp.say, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, designed && !lp.run ? nextStrip() : null));
+    const reply = (text) => say(text, h('div', { class: 'log' }, log.map((l) => h('code', {}, l)), log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null, designed && !lp.run ? nextStrip() : null));
+    reply(lp.say); const mine = replyCard ? replyCard.id() : 0;
     if (lp.note) addNote(lp.note);
     if (designed) await designGuard({ before, lead: lp.lead });
+    if (check) { const broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) reply(`${lp.say} ${broke}`); }
     const kf = designed ? kernelNote(S) : null; // designGuard has waited for the build: if the kernel failed, say so (the ops stay undoable)
     if (kf) { say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'))); return; }
     if (lp.run) { await rebuildDone(); await openAnalysis(lp.run, { run: true }); }
@@ -1508,6 +1512,7 @@ async function sendPrompt() {
     });
     S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
     S.chat = S.chat.slice(-8);
+    const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null;
     if (out.res.log.length) { commit(out.res.project); blip(980); }
     const undoBtn = out.res.log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null;
     const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
@@ -1517,7 +1522,7 @@ async function sendPrompt() {
     inp.value = ''; chromeEnv.syncPrompt && chromeEnv.syncPrompt();
     if (bad) { S.busy = false; document.body.classList.remove('thinking'); return; }
     const guarded = out.res.log.some((l) => /enclosure/.test(l)) && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly');
-    if (guarded) await designGuard({ lead: convNote });
+    if (guarded) await designGuard({ lead: convNote }); else if (check) { const mine = replyCard ? replyCard.id() : 0, broke = brokenBy(was, await failingRows(env, true)); if (broke && (!replyCard || replyCard.id() === mine)) addNote(broke, null, mine); }
     const kf = guarded ? kernelNote(S) : null; // the kernel could not build it: say so, the ops stay undoable
     if (kf) say('✕ ' + kf, h('div', { class: 'log' }, h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
     else if (want) { await rebuildDone(); await openAnalysis(want, { run: true }); }
@@ -1755,7 +1760,7 @@ async function boot() {
     callText: (messages, signal, system) => callModel(S.cfg, messages, signal, system), openSettings, isPopped: (p) => !!(popout && popout.isOut(p)) });
   layersPanel = createLayersPanel({ h, S, $, blip, say, tip: tipToggle, typeOf, refreshSel, showSheet, openMenu: openRowMenu, moveFeature, renameFeature, renameBody, setFeatureFlag, setBodyFlag, bulk,
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
-      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; S.solo = null; commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
+      design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; S.solo = null; S.asmDesign = null; /* the form shows the new enclosure's values */ commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
         if (matchMedia('(max-width:899px)').matches) { showSheet('none'); requestAnimationFrame(() => setTimeout(go, 0)); } else go(); /* on a phone the sheet would hide the result and the next steps: it closes at the press, the work starts after the next paint, however long it takes */ },
       reimport: (id) => { chromeEnv.pickFile ? chromeEnv.pickFile('assembly', id) : null; }, review: (kind) => reviewUi && reviewUi.start({ kind }) }) });
   askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });

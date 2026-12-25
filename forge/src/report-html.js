@@ -150,7 +150,7 @@ export function buildReportHtml(d) {
   const o = sizeNow.original;
   if (sizeNow.envelope_mm) {
     const vol = (e) => e.reduce((a, b) => a * b, 1);
-    const rows = [tr([td(`Envelope (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
+    const rows = [tr([td(`Envelope${sizeNow.shut ? ', lid on' : ''} (${UNIT.len})`), td(esc(o ? o.envelope_mm.map(nl).join(' × ') : 'no original case'), 'num'), td(esc(sizeNow.envelope_mm.map(nl).join(' × ')), 'num'), td(o ? esc(pct(vol(sizeNow.envelope_mm), vol(o.envelope_mm)) + ' volume') : '', 'num')])];
     if (o && o.plastic_mm3) rows.push(tr([td('Plastic (cm³, estimate)'), td(n1(o.plastic_mm3 / 1000), 'num'), td(n1(sizeNow.plastic_mm3 / 1000), 'num'), td(esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)), 'num')]));
     else rows.push(tr([td('Plastic (cm³, estimate)'), td('–', 'num'), td(n1((sizeNow.plastic_mm3 || 0) / 1000), 'num'), td('', 'num')]));
     rows.push(tr([td(`Mass (g, estimate) at ${esc(sizeNow.density)} g/cm³`), td(o && o.plastic_mm3 ? n1(o.plastic_mm3 / 1000 * sizeNow.density) : '–', 'num'), td(n1(sizeNow.mass_g), 'num'), td(o && o.plastic_mm3 ? esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)) : '', 'num')]));

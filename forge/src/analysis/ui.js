@@ -6,6 +6,7 @@ import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFA
 import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from '../../../packages/core/src/analysis/conditions.js';
 import { VALIDITY_TEXT, compare, unusedText } from './result.js';
 import { resolveSetup } from '../../../packages/core/src/analysis/setup.js';
+import { asUsed } from '../../../packages/core/src/box-lid.js';
 import { buildReport } from './report.js';
 import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
 import { buildTestPlan } from './testplan.js';
@@ -82,7 +83,7 @@ export function mountAnalyze(env) {
   const ICON = { ok: '✓', warn: '△', bad: '✕', invalid: '⚠', info: 'ℹ' };
   function assumeControl(a) {
     const wrap = h('span', { class: 'assume', id: 'an-assume' });
-    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'Assumed 1 W: no file power' }, `Assuming ${a.watts.toFixed(1)} W: change`);
+    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'The board power is assumed' }, `Assuming ${a.watts.toFixed(1)} W: change`);
     btn.onclick = () => {
       const inp = h('input', { type: 'number', step: 'any', min: '0', value: String(a.watts), id: 'an-assume-w', 'aria-label': 'Board power in watts' });
       const set = async () => { const w = parseFloat(inp.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const hs = conds().heat.find((x) => x.id === a.heatId); if (!hs) return; if (ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, w) }])) { await new Promise((r) => setTimeout(r, 120)); run(); } };
@@ -106,7 +107,7 @@ export function mountAnalyze(env) {
     const other = rec && rec.key === inputKey() ? { kind: sib === 'thermal-3d' ? 'heat3d' : 'heat', result: rec.result } : null;
     const siblings = {}; // every other temperature result of this same design, so each card discloses the gap to its siblings
     for (const [id, k] of [['thermal-estimate', 'heat'], ['thermal-3d', 'heat3d'], ['airflow', 'airflow']]) { const rc = id !== d.item.id && st.recent[id]; if (rc && rc.key === inputKey() && rc.result) siblings[k] = rc.result; }
-    const bs = S.result ? S.result.bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
+    const bs = S.result ? asUsed(P, S.result).bodies : [], bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
     const v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, other, siblings, bbox, frame: frameOfProject(P) }); if (!v) return null;
     return { d, v };
   }

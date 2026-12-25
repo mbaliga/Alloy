@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps, migrate } from '../packages/core/src/model.js';
-import { caseFaces } from '../packages/core/src/on-face.js';
+import { caseFaces, refreshFaces } from '../packages/core/src/on-face.js';
+import fs from 'node:fs';
 import { starterProject } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
 
@@ -43,4 +44,16 @@ test('a hole in the top goes to the half that has the top', () => {
 
 test('two designs that change nothing leave every step where it is', () => {
   const P = add(add(CASE, HOLE), BOSS), Q = apply(P, [{ op: 'design_enclosure' }]); for (const n of ['Cable', 'Post']) assert.deepEqual(f(Q, n).pos, f(P, n).pos);
+});
+
+test('a step moved, turned or copied by hand is on the face it stands on now, and follows that one', () => {
+  const P = add(CASE, HOLE), hand = (Q, ch) => { const N = structuredClone(Q); Object.assign(f(N, 'Cable'), ch); return refreshFaces(N, Q); }, z = String(right);
+  const one = hand(P, { pos: ['-20', '5', z] }); assert.equal(f(one, 'Cable').on.face, '+y', 'half way there it keeps its side'); const two = hand(one, { dir: '-z' }); assert.equal(f(two, 'Cable').on.face, '+z');
+  const other = hand(hand(P, { dir: '-z' }), { pos: ['-20', '5', z] }); assert.equal(f(other, 'Cable').on.face, '+z', 'the other order');
+  const Q = apply(two, [{ op: 'design_enclosure', wall: 3 }]), N = caseFaces(Q); near(f(Q, 'Cable').pos[1], 5, 'its height stays'); near(f(Q, 'Cable').pos[2], N.at('+z', [-20, 5, 0]), 'it moved out with the side'); assert.ok(N.at('+z', [-20, 5, 0]) > right + 1);
+  const op = apply(P, [{ op: 'update_feature', id: f(P, 'Cable').id, set: { pos: ['-20', '5', z], dir: '-z' } }]); assert.deepEqual(f(op, 'Cable').on, f(two, 'Cable').on, 'the same as the op');
+  const copy = structuredClone(P); copy.features.push({ ...structuredClone(f(P, 'Cable')), id: 'copy1', name: 'Copy', pos: ['-10', '5', z], dir: '-z' }); refreshFaces(copy, P); assert.equal(f(copy, 'Copy').on.face, '+z'); assert.equal(f(copy, 'Cable').on.face, '+y');
+  const away = structuredClone(P); away.features.push({ ...structuredClone(f(P, 'Cable')), id: 'copy2', name: 'Elsewhere', body: 'Shell 2' }); refreshFaces(away, P); assert.equal(f(away, 'Elsewhere').on, undefined, 'on a body that is not the case');
+  const grown = apply(P, [{ op: 'design_enclosure', wall: 3 }]), kept = JSON.stringify(grown.features); assert.equal(JSON.stringify(refreshFaces(grown, P).features), kept, 'a design has moved its own steps');
+  assert.match(fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), /function commit\(np\) \{[\s\S]{0,700}refreshFaces\(np, S\.project\)/, 'every edit by hand goes through the one commit');
 });

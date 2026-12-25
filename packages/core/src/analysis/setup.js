@@ -4,6 +4,7 @@ import { materialOf, siProps, PROPS, allMaterials } from './materials.js';
 import { validateConditions, defaultConditions } from './conditions.js';
 import { jointBodies } from './durability.js';
 import { resolveOrient } from '../print-orient.js';
+import { asUsed, placesAsUsed, shutText } from '../box-lid.js';
 import { withDefaults, assumedOf, ASSUMED_FOR } from './defaults.js';
 
 /** What each kind of condition is called in a sentence. */
@@ -31,6 +32,7 @@ export function unusedConditions(P, conditions, bodyList, analysis = null) {
 }
 
 export function resolveSetup(P, build, { analysis = null } = {}) {
+  const shut = shutText(P, build); // a lid drawn above its box is analysed shut (box-lid.js asUsed): said with every result
   const warnings = [];
   const bodies = [];
   for (const b of (build && build.bodies) || []) {
@@ -48,12 +50,13 @@ export function resolveSetup(P, build, { analysis = null } = {}) {
   const total = conditions.heat.reduce((a, h) => a + h.power_W, 0);
   // joints (A6) and the materials they name: external parts, bolt metals; nothing is sent anywhere, this is the analysis input
   const joints = clone(P.joints || []), byId = {};
+  placesAsUsed(P, build, conditions, joints);
   if (joints.length) {
     const all = allMaterials(P), want = new Set(JOINT_METALS);
     for (const j of joints) for (const c of j.clamps || []) if (c.external && c.material) want.add(c.material);
     for (const id of want) if (all.has(id)) byId[id] = packMaterial(all.get(id));
   }
-  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, assumed: assumedOf(P), ...(unused.length ? { unused } : {}), warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
+  return { bodies, joints, materialsById: byId, conditions, pcb: clone((P && P.pcb) || {}), totalHeat_W: total, assumed: assumedOf(P), ...(unused.length ? { unused } : {}), ...(shut ? { shut } : {}), warnings, units: 'Quantities are SI (K, W, N, Pa, m/s, m/s²); positions are millimetres.' };
 }
 
 /** The analyses that need to know which way the layers lie. */
@@ -70,7 +73,7 @@ export function meshesOf(build) {
 /** `analysis`: the id of the analysis the input is for; what nothing was set for is then filled with the labelled assumed defaults it uses (analysis/defaults.js), so it gives a number. The saved project is not changed here. */
 export function prepareInput(P0, build, { analysis = null } = {}) {
   const P = analysis ? withDefaults(P0, build, ASSUMED_FOR[analysis] || null).project : P0;
-  const setup = resolveSetup(P, build, { analysis }), bodies = meshesOf(build);
+  const setup = resolveSetup(P, build, { analysis }), bodies = meshesOf(asUsed(P, build));
   if (LAYERS.has(analysis)) for (const b of setup.bodies) { // the way each body stands on the print bed, the same as on the print plate: tension pulls its layers apart along `up`
     const m = bodies.find((x) => x.name === b.name); if (!m || !m.indices.length) continue;
     const o = resolveOrient(P, b, { pos: m.positions, idx: m.indices }); b.print = { up: o.down.map((v) => (v ? -v : 0)), label: o.label, source: o.source };

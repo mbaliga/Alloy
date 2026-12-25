@@ -13,7 +13,7 @@ import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the ke
 import { fitForAI } from './compact.js';
 import { keepFeatureFields } from './keep-region.js';
 import { stationsForAI, setStations } from './enclosure-stations.js';
-import { caseFaces, followFaces, followLines, rememberFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
+import { caseFaces, followFaces, followLines, rememberFace, rereadFace, facesMoved } from './on-face.js'; // steps put on a face of the case go with it
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
@@ -491,7 +491,7 @@ export function applyOps(project, ops, opts = {}) {
         const bad = Object.keys(op.set || {}).filter((k) => !(k in merged) && k !== 'suppressed');
         if (bad.length) throw new Error(`feature "${f.name}" (${f.type}) has no field(s): ${bad.join(', ')}`);
         for (const k of changed) if (k === 'name') renameStep(P, f, merged.name); else f[k] = merged[k];
-        if (f.on && changed.some((k) => /^(?:pos|dir|body)$/.test(k))) { const had = f.on; delete f.on; rememberFace(P, f); if (!f.on && !changed.includes('dir') && !changed.includes('body')) f.on = had; } // moved by hand: it may be on another side now
+        if (f.on && changed.some((k) => /^(?:pos|dir|body)$/.test(k))) rereadFace(P, f, !changed.includes('dir') && !changed.includes('body')); // moved by hand: it may be on another side now
         if ('suppressed' in (op.set || {})) f.suppressed = !!op.set.suppressed;
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;

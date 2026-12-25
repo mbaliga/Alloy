@@ -19,7 +19,7 @@ const plainErr = (e) => String(e.message || e).replace(/ — .*$/, '').replace(/
 
 // ───────── what kind of sentence it is
 const POLITE = /^\s*(?:please|kindly|(?:can|could|would|will) (?:you|we)(?: please)?|i(?:'d| would) like (?:you )?to|i (?:want|need) (?:you )?to|let'?s|how about|what about|now|then|and|so|ok(?:ay)?|hey|hi|just)\b[,\s]*/;
-const QUESTION = /^(?:what|what's|whats|how|why|which|who|where|when|is|are|does|do (?!not\b)|did|has|have|can|could|would|should|will|shall|may|tell me|show me (?:the|how|what))\b/;
+const QUESTION = /^(?:what|what's|whats|how|why|which|who|where|when|is|are|does|do (?!not\b)|did|has|have|can|could|would|should|will|shall|may|tell me|show me (?:the|how|what)|(?:the )?print(?:ing)? time(?=\s*\??\s*$))\b/;
 const NOT = /^(?:do not|don'?t|dont|never|not|no need to|without (?:changing|touching|moving)|avoid|stop|leave .*\b(?:alone|as (?:it|they|that) (?:is|are)|unchanged)|keep .*\b(?:as (?:it|they|that) (?:is|are)|unchanged|the same|untouched))\b/;
 /**
  * { text: the part that asks for something, dropped: [clauses that say what not to do], question: bool }. "make it smaller but do not move the ports" keeps the
@@ -106,6 +106,11 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
 
   if (question) {
     const tg = targets(t, P), bs = bodies.filter((b) => !b.ghost && (!tg.length || tg.includes(b.name)));
+    // how long a print takes, how much filament or money: Forge does not slice, so it says who knows and what it does know
+    if (/\bprint(?:ing|ed|er|s)?\b/.test(t) && /\b(?:how long|how quickly|how fast|how many (?:hours?|minutes?|days?)|time|hours?|minutes?|finish\w*|take|duration|cost|price)\b/.test(t) || /\bfilament\b|\b(?:how much|cost|price)\b.*\b(?:plastic|material|cost)\b/.test(t)) {
+      const g = bs.reduce((a, b) => a + massOf(P, b.name, b.volume), 0), cm = bs.reduce((a, b) => a + (b.volume || 0), 0) / 1000, know = bs.length ? `The ${bs.length > 1 ? 'bodies hold' : 'body holds'} ${r1(cm)} cm³ of plastic, about ${g < 10 ? r1(g) : Math.round(g)} g printed solid (${densityText(P, bs.map((b) => b.name))}).` : 'Nothing is built yet, so there is no volume to give either.';
+      return { answer: `${/\bfilament\b|\b(?:cost|price|plastic|material)\b/.test(t) && !/\b(?:how long|time|hours?|minutes?)\b/.test(t) ? 'What a print really uses' : 'The print time'} comes from your slicer, for your printer, layers and infill. ${know}` };
+    }
     if (/\b(?:weigh\w*|weight|heavy|mass|grams?)\b/.test(t)) {
       if (!bs.length) return { answer: 'Nothing is built yet, so there is no weight to give.' };
       const g = bs.reduce((a, b) => a + massOf(P, b.name, b.volume), 0);
@@ -153,14 +158,13 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     // one opening: "make the usb port bigger"
     const KINDS = '(?:ports?|openings?|connectors?|sockets?|jacks?|cut-?outs?)', OPEN = new RegExp(`\\b(?:${KINDS}|usb(?:[- ]?c)?|hdmi|ethernet)\\b`), CHANGE = /\b(?:bigger|larger|wider|taller|smaller|narrower|tighter|close[ds]?|cover|seal|fill|enlarge|widen|shrink|reopen|restore|increase|decrease|reduce)\b/;
     const plainly = t.replace(/\b(?:without|no)\b[^,;]*/g, ' '); // "smaller without the hdmi connector" is no request about its opening
-    const inWall = ((P.pcb || {}).components || []).filter((c) => c.opening), sized = e && new RegExp(`\\b(?:the |my )?(.*?)\\b${KINDS}\\s+(?:to |to be )?${N}\\s*mm\\s*(wide|tall|high|long|across)?\\b`).exec(t);
+    const inWall = ((P.pcb || {}).components || []).filter((c) => c.opening), sized = e && new RegExp(`\\b(?:the |my )?(.*?)\\b${KINDS}\\s+(?:to |to be |of )?${N}\\s*(?:mm\\b|(?:x|by|×)\\s*\\d)`).exec(t);
     if (e && focus && (OPEN.test(plainly) || /\b(?:close|seal|reopen|restore)\b/.test(plainly) && inWall.some((c) => plainly.includes(flat(c.name)))) && (CHANGE.test(plainly) || sized)) {
-      const phrase = t.replace(CHANGE, ' ').replace(new RegExp(`${N}\\s*${LEN}\\b`), ' ').replace(new RegExp(`\\b(?:make|the|a|an|by|${KINDS}|hole|for|to|of|please|all|every|wide|tall|high|long|across|up|off|size)\\b`, 'g'), ' ').replace(/\s+/g, ' ').trim(), plural = /\b(?:ports|openings|connectors|sockets|jacks|cut-?outs)\b/.test(t);
+      const phrase = t.replace(new RegExp(`(?:\\band\\s+)?${N}\\s*${LEN}\\s*(?:wide|tall|high|long|narrow|short|bigg|larg|small)(?:e?r)?\\b`, 'g'), ' ').replace(CHANGE, ' ').replace(new RegExp(`${N}\\s*(?:${LEN}\\s*)?(?:x|by|×)\\s*${N}\\s*(?:${LEN}\\b)?`), ' ').replace(new RegExp(`${N}\\s*${LEN}\\b`), ' ').replace(new RegExp(`\\b(?:make|set|the|a|an|by|${KINDS}|hole|for|to|of|please|all|every|wide|tall|high|long|across|up|off|size)\\b`, 'g'), ' ').replace(/\s+/g, ' ').trim(), plural = /\b(?:ports|openings|connectors|sockets|jacks|cut-?outs)\b/.test(t);
       const had = findNamed(((P.pcb || {}).components || []).filter((c) => c.opening || ((P.pcb.portOverrides || {})[c.name] || {}).remove), phrase), f = phrase ? findPartIn(P, phrase) : { none: true }, asset = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
       const each = !had.one && !had.many && /\band\b|,/.test(phrase) ? phrase.split(/\s*(?:,|\band\b)\s*/).filter(Boolean).map((q) => findNamed(inWall, q).one) : [], pick = had.one ? [had.one] : each.length > 1 && each.every(Boolean) ? each : phrase ? had.many || [] : plural || inWall.length === 1 ? inWall : [];
       if (f.i != null && !pick.length) no(`${f.name} has no opening to change.`, true);
       else if (!pick.length || pick.length > 1 && !plural && pick !== each) no(`Which opening? ${pick.length ? `"${phrase}" fits ${pick.map((c) => c.name).join(', ')}` : phrase ? `None is called "${phrase}": there is ${inWall.map((c) => c.name).join(', ') || 'none'}` : `There is ${inWall.map((c) => c.name).join(', ') || 'none'}`}. No opening was changed.`, true);
-      else if (sized && !CHANGE.test(t)) no(`An opening follows its connector, so it has no size of its own. Say how much bigger, like "make the ${flat(pick[0].name)} opening 1 mm bigger". No opening was changed.`, true);
       else {
         let Q = P; const got = [], ask = t.replace(new RegExp(`\\b${KINDS}\\b`, 'g'), 'opening').replace(/\bincrease\b/, 'bigger').replace(/\b(?:decrease|reduce)\b/, 'smaller').trim();
         let left = ''; for (const c of pick) { const i = c.part ?? -1, r = i >= 0 && focus(/\bopening\b/.test(ask) ? ask : `${ask} opening`, { kind: 'part', asset, i, name: c.name }, Q); if (r && r.ops && r.ops.length) { ops.push(...r.ops); got.push(c.name); left = left || (/Not used: .*\.$/.exec(r.say) || [''])[0]; if (pick.length === 1) notes.push(r.say); } else if (r && r.say && pick.length === 1) { no(r.say, true); return { ops, said, notes, run, rest: '', failed }; } }
@@ -178,11 +182,12 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     }
     // the vents, thicker or thinner walls: as if the case were pointed at
     const VENTS = /\b(?:vents?|vent slots?|slots?|ventilation|air holes?)\b/, side = /\b(?:on|in|through|at|to) (?:the )?(top|bottom|sides?|front|back|rear|left|right|lid|base)\b/.exec(t);
+    const cable = !/\b(?:vents?|ventilation|cooling|air ?\w*|heat|breathe)\b/.test(t) && /\bslots?\s+(?:for|to (?:pass|fit|feed|run|let))\b|\b(?:an?|one|another)\s+(?:(?!slot\b)[\w.-]+\s+){0,5}slot\b/.test(t); // "a slot for the ribbon cable" is one opening in a wall, not a row of vents
     const first = fresh && /(?:\b(?:and|with|add|put|give it|cut)\s+)*(?:(\d+)\s+)?(?:some |the )?\b(?:vents?|vent slots?|ventilation|air holes?)\b(?:\s+((?:over|above|near|next to|beside|on|in|at)\s+(?:the\s+)?[\w-]+(?:\s+(?:side|sides|only|half|end))*))?/.exec(t);
     if (first && !/\b(?:no|without)\s+(?:any\s+|the\s+)?$/.test(t.slice(0, first.index)) && !new RegExp(`${N}\\s*mm`).test(first[0])) {
       cut(first[0]); if (first[1]) ops.push({ op: 'design_enclosure', vents: +first[1] }); said.push(first[1] ? `${first[1]} vents in each row` : 'vents in the top and the bottom');
       if (first[2] && !/\b(?:top|bottom|case|enclosure|box|housing|shell)$/.test(first[2])) notes.push(`Vents were not placed "${first[2]}". The first design puts them in the top and the bottom. Tap the case there and say "add vents here".`);
-    } else if (e && focus && shell && VENTS.test(t)) {
+    } else if (e && focus && shell && VENTS.test(t) && !cable) {
       const rows = autoRows(P).map((x) => x.f), w = new RegExp(`${N}\\s*${LEN}\\s*(?:wide\\s+)?vents?\\b|vents?\\b[^.,;]*?${N}\\s*${LEN}\\s*wide\\b`).exec(t);
       if (w && rows.length) { const mm = TO_MM(w[1] || w[3], w[2] || w[4]), most = Math.min(...rows.map((f) => Math.abs(fieldValue(P, f.patD[0], 4.6)))) - 0.8; if (!(mm >= 0.4 && mm <= most)) no(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. They were not changed.`, true); else { cut(w[0]); t = t.replace(VENTS, ' '); for (const f of rows) ops.push({ op: 'update_feature', id: f.id, set: { width: S(mm) } }); said.push(`vents ${S(mm)} mm wide`); } }
       else if (/\b(?:move|shift|turn|rotate|swap)\b/.test(t)) no('Vents cannot be moved in words. Tap the face where you want them and say "add vents here", or "remove the vents from the top".', true);

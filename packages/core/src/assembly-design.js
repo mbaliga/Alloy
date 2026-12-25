@@ -405,15 +405,17 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   if (opts.power_W != null && board) {
     const w = num(opts.power_W, 0, 0, 500, 'power_W');
     P.analysis = P.analysis || emptyAnalysis();
-    const c = P.analysis.conditions; c.heat = (c.heat || []).filter((x) => x.id !== 'board'); if (w > 0) c.heat.push({ id: 'board', target: { pcb: board.name }, power_W: w });
+    const c = P.analysis.conditions; c.heat = (c.heat || []).filter((x) => x.id !== 'board'); c.heat.push({ id: 'board', target: { pcb: board.name }, power_W: w }); // 0 W is an answer too: kept, so the next design does not guess again
     log.push(w > 0 ? `heat: ${w} W on the board` : 'heat: none');
   }
   // 5. analysis defaults, so the heat, airflow and strength analyses work the moment the enclosure exists (a person can change all of it under Analyze).
   P.analysis = P.analysis || emptyAnalysis(); P.ext = P.ext || {};
   const cond = P.analysis.conditions;
-  if (opts.power_W == null && board && a.power_W > 0 && !(cond.heat || []).some((x) => x.id === 'board')) { cond.heat = [...(cond.heat || []), { id: 'board', target: { pcb: board.name }, power_W: a.power_W }]; log.push(`heat: ${a.power_W} W on the board (assumed)`); }
+  // A guess is only made when no heat source is set at all: one a person put on a chip, or set to 0 W, is their answer, and the board does not get heat again beside it.
+  const guess = opts.power_W == null && board && !(cond.heat || []).length;
+  if (guess && a.power_W > 0) { cond.heat = [{ id: 'board', target: { pcb: board.name }, power_W: a.power_W, assumed: true, basis: 'board' }]; log.push(`heat: ${a.power_W} W on the board, ASSUMED (a typical figure for it); change it under Analyze > Conditions or tell me the real watts`); }
   // no power information at all (a STEP carries none): do not leave 0 W, which would show a clean 25 °C pass. Assume 1 W on the board, flagged "assumed" everywhere it shows.
-  if (board && opts.power_W == null && !(cond.heat || []).some((x) => x.power_W > 0)) { cond.heat = [...(cond.heat || []).filter((x) => x.id !== 'board'), { id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true, basis: 'file' }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
+  if (guess && !(a.power_W > 0)) { cond.heat = [{ id: 'board', target: { pcb: board.name }, power_W: ASSUMED_POWER_W, assumed: true, basis: 'file' }]; log.push(`heat: ${ASSUMED_POWER_W.toFixed(1)} W on the board, ASSUMED (the file has no power information); change it under Analyze > Conditions or tell me the real watts`); }
   // gravity, airflow mode, the fixed base, the drop preset and the duty preset: the shared labelled defaults (analysis/defaults.js), only where nothing is set
   const seed = seedOps(P, null); if (seed.ops.some((o) => o.op === 'set_ambient')) log.push('gravity: the board lies flat (down is -y in the enclosure frame)');
   const keep = seed.ops.filter((o) => !(o.op === 'set_condition' && o.list === 'heat')); applySeed(P, keep); for (const n of seed.notes) if (n.kind !== 'heat') log.push(`${n.kind === 'airflow' ? 'airflow' : n.kind === 'duty' ? 'fatigue' : 'strength'}: ${n.text}, ASSUMED`);

@@ -41,7 +41,7 @@ export function assumedPower(setup) {
   return { kind: 'power', watts: heat.reduce((t, h) => t + h.power_W, 0), heatId: heat[0].id, ...(heat[0].basis ? { basis: heat[0].basis } : {}) };
 }
 /** Why the board power is a guess, from the heat item's basis: an imported file carries none; a template's demo board has none of its own. */
-export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
+export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'board' ? 'a typical figure for this board' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
 const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat (${powerWhy(a.basis)}).` : '');
 
 const HEAT_LABEL = { heat: 'Heat (estimate)', heat3d: 'Heat 3D' };
@@ -233,5 +233,6 @@ export function verdictFor(o) {
     v = leftOut('other', v, o.result);
   }
   if (o.result.invalid && v.level !== 'invalid') v = { ...v, level: 'invalid', text: o.result.invalid, headline: o.result.invalid };
+  if (o.setup && o.setup.shut && v.text) v = { ...v, text: `${v.text} ${o.setup.shut}` }; // the lid is drawn open and was analysed shut
   return { kind, ...v };
 }

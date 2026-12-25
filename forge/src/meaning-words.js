@@ -9,7 +9,7 @@
 import { applyOps } from '../../packages/core/src/model.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
-import { findNamed, sideOf } from './read-words.js';
+import { findNamed, sideOf, N, LEN, TO_MM } from './read-words.js';
 import { CHARSET } from '../../packages/core/src/stroke-font.js';
 
 const RULES = ' (Read by rules: no AI model was used.)';
@@ -42,6 +42,13 @@ export function typeFromWords(phrase) {
   return top.length === 1 ? top[0].e : { many: top.map((x) => x.e) };
 }
 
+/** The height and depth said of letters, and the sentence without them: 'write "V1.2" on the bottom, 5 mm high' -> { size: 5, rest }. What is inside quotes is never read as a size. */
+function letterSize(raw) {
+  const kept = [], out = {}; let t = raw.replace(new RegExp(QUOTED.source, 'g'), (q) => `\u0001${kept.push(q) - 1}\u0001`);
+  const say = (words) => new RegExp(`\\s*,?\\s*(?:\\b(?:and|with|in|at|about|make (?:it|them)|letters?|characters?)\\s+)*(?<![\\w.])${N}\\s*${LEN}[\\s-]*(?:${words})\\b(?:\\s+(?:letters?|text|lettering|characters?))?`, 'i');
+  for (const [k, words] of [['depth', 'deep|in depth'], ['size', 'high|tall|big|large|in height|in size|letters?|lettering|characters?|text']]) { const m = say(words).exec(t); if (m) { out[k] = +TO_MM(m[1], m[2]).toFixed(2); t = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`; } }
+  return { ...out, rest: t.replace(/\u0001(\d+)\u0001/g, (m, i) => kept[+i]).replace(/\s+/g, ' ').trim() };
+}
 function tryOps(P, ops, done) {
   try {
     const r = applyOps(P, ops);
@@ -132,13 +139,17 @@ export function planMeaning(text, project, { part = null } = {}) {
   // engrave or emboss a label on a face
   const says = /^\s*(?:please\s+)?(?:add|put|make)\s+(?:a |the )?(?:label|text|sign)\s+(?:that\s+)?(?:says?|saying|reads?|reading)\s+(.+?)(?:\s+(?:on|in|onto)\s+(?:the\s+)?(top|lid|bottom|base|front|rear|back|left|right)(?:\s+(?:side|face|wall|end))?)?\s*[.!]?$/i.exec(raw);
   if (says && enclosureHere(project)) return planMeaning(`engrave ${QUOTED.test(says[1]) ? says[1] : `"${says[1]}"`} on the ${says[2] || 'top'}`, project, { part });
-  m = raw.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
+  const L = /^\s*(?:please\s+)?(?:engrave|emboss|write|print|put|add)\b/i.test(raw) ? letterSize(raw) : { rest: raw }, letters = { ...(L.size ? { size: L.size } : {}), ...(L.depth ? { depth: L.depth } : {}) }; // their size is not the case's
+  m = L.rest.match(/^\s*(?:please\s+)?(engrave|emboss|write|print|put|add)\s+(?:the\s+)?(?:(?:text|label|word|words|name)\s+)?(.+?)\s+(?:on|into|onto|in)\s+(?:the\s+)?(top|lid|bottom|base|underside|front|rear|back|left|right|it|case|enclosure|housing|box)(?:\s+(?:side|face|wall|end))?\s*[.!]?$/i);
   if (m && (/^(engrave|emboss|write)$/i.test(m[1]) || QUOTED.test(m[2]) || /\b(text|label|word|name)\b/i.test(raw))) {
     const words = labelText(m[2], /^\s*$/), side = m[3].toLowerCase().replace(/^(?:it|case|enclosure|housing|box)$/, 'top');
     const enc = enclosureHere(project), face = side === 'lid' && enc && (enc.architecture || 'sleeve') === 'sleeve' && enc.cap !== 'none' ? '+x' : sideOf(side, 'case'); // the lid of a sleeve is its rear cap
     const mode = /^emboss$/i.test(m[1]) ? 'emboss' : 'engrave';
     if (!words) return null;
-    return tryOps(project, [{ op: 'add_text', text: words, face, mode }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.`; });
+    const make = (more) => tryOps(project, [{ op: 'add_text', text: words, face, mode, ...letters, ...more }], (Q) => { const f = Q.features.filter((x) => x.type === 'text').pop(); return `${mode === 'emboss' ? 'Embossed' : 'Engraved'} "${f.text}" ${f.size} mm tall on the ${side} (${f.body}, ${f.face} face), clear of the vents and openings.`; });
+    const r = make({}); if (r.ops.length || !(L.size > 1)) return r;
+    for (let z = Math.min(12, Math.ceil(L.size * 2) / 2 - 0.5); z >= 3; z -= 0.5) if (make({ size: z }).ops.length) return { ...r, say: r.say.replace(RULES, ` ${L.size} mm letters do not fit there. The tallest that fit are ${z} mm.${RULES}`) };
+    return r;
   }
   if (/^\s*(?:engrave|emboss)\b/.test(t)) return { ops: [], run: null, say: `Nothing changed: say what and where, like "engrave ACME on the top" (the font has ${CHARSET}).${RULES}`, understood: true };
   return null;

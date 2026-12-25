@@ -6,8 +6,11 @@ import fs from 'node:fs';
 import Module from 'manifold-3d';
 import { build } from '../packages/kernel/src/kernel.js';
 import { wizardProject, WIZARD_DEFAULTS, applyOps } from '../packages/core/src/model.js';
-import { wizardProblems, closedMoves, needsNotch } from '../packages/core/src/box-lid.js';
+import { wizardProblems, closedMoves, needsNotch, asUsed } from '../packages/core/src/box-lid.js';
 import { runChecks } from '../packages/core/src/checks.js';
+import { prepareInput } from '../packages/core/src/analysis/setup.js';
+import { verdictFor } from './src/analysis/verdict.js';
+import { sizeFacts } from './src/export-ui.js';
 
 const wasm = await Module(); wasm.setup();
 const user = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project;
@@ -45,4 +48,19 @@ test('the closed position follows the parameters, a renamed lid and older projec
 
 test('the dialog shows the reasons and holds Create back; the B-rep checks have the same row', () => {
   const m = fs.readFileSync('src/main.js', 'utf8'); assert.match(m, /wizardProblems\(w, \(v\) => fmtLen\(v\)\)/); assert.match(m, /\$\('#wgo'\)\.disabled = !!l\.length/); assert.match(fs.readFileSync('../packages/kernel/src/occt/session.js', 'utf8'), /closedRow\(P,/);
+});
+
+test('a lid drawn above its box is analysed and measured shut, and the result says so', async () => {
+  const core = {}; new Function('__core', fs.readFileSync(new URL('./examples/ext/thermal-estimate/main.js', import.meta.url), 'utf8'))(core); const st = {}; new Function('__core', fs.readFileSync(new URL('./examples/ext/structural/main.js', import.meta.url), 'utf8'))(st);
+  const heat = { op: 'set_condition', list: 'heat', item: { id: 'h', target: { body: 'Base' }, power_W: 2.5 } }, open = user(wizardProject(), heat), shut = user(open, { op: 'set_param', name: 'lidGap', expr: '0' });
+  const hot = (P) => { const b = build(P, wasm), i = prepareInput(P, b, { analysis: 'thermal-estimate' }), r = core.thermalModel(i); return { size: r.bb.size.map((v) => +v.toFixed(1)), v: verdictFor({ id: 'thermal-estimate', result: { summary: r.summary }, setup: i.setup, limits: {} }), b, i }; }, a = hot(open), z = hot(shut);
+  assert.deepEqual(a.size, z.size); assert.equal(a.v.level, 'bad'); assert.equal(a.v.text, `${z.v.text} Worked out with the lid on.`); assert.equal(z.i.setup.shut, undefined);
+  // the build itself is not touched: the view, the plate and the files keep the lid where it is drawn
+  assert.equal(asUsed(shut, z.b), z.b); const lid = (b) => b.bodies.find((x) => x.name === 'Lid'), u = asUsed(open, a.b); assert.deepEqual(u.shut, ['Lid']); assert.equal(+(lid(a.b).bbox.min[2] - lid(u).bbox.min[2]).toFixed(6), 8); assert.equal(lid(u).volume, lid(a.b).volume);
+  const f = sizeFacts({ project: open, result: a.b }, null); assert.deepEqual(f.envelope_mm.map((v) => +v.toFixed(1)), z.size); assert.deepEqual(f.shut, ['Lid']);
+  // Strength holds the whole box now; a mount and a joint placed on the drawn lid go down with it
+  const hold = user(open, { op: 'set_condition', list: 'mounts', item: { id: 'm', kind: 'fixed', body: 'Base', face: '-z' } }, { op: 'set_condition', list: 'mounts', item: { id: 'top', kind: 'contact', body: 'Lid', face: '+z', conductance_W_m2K: 10, box: [0, 1, 0, 1, 20, 30] } }, { op: 'set_condition', list: 'loads', item: { id: 'l', kind: 'force', body: 'Lid', face: '+z', vector_N: [0, 0, -20] } });
+  const i = prepareInput(hold, build(hold, wasm), { analysis: 'structural' }); assert.deepEqual(i.setup.conditions.mounts.find((m) => m.id === 'top').box, [0, 1, 0, 1, 12, 22]); assert.deepEqual(hold.analysis.conditions.mounts.find((m) => m.id === 'top').box, [0, 1, 0, 1, 20, 30], 'the project keeps its own');
+  i.project.ext = { ...(i.project.ext || {}), 'xyz.mdhv.structural': { settings: { quality: 'draft', backend: 'cpu', preset: 'none' } } }; const run = Object.keys(st).find((k) => /^run/.test(k)), r = await st[run](i, { progress() {}, signal: { aborted: false } }); assert.ok(!r.invalid && r.summary.find((s) => s.metric === 'max_von_mises').value > 0);
+  const moved = user(open, { op: 'add_feature', feature: { type: 'transform', body: 'Lid', mode: 'move', offset: ['80', '0', '0'] } }); assert.equal(prepareInput(moved, build(moved, wasm)).setup.shut, undefined, 'a lid that was moved is where it was put');
 });

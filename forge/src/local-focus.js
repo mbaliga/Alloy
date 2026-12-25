@@ -21,7 +21,7 @@ import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { readWall } from './case-words.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
-import { PORT_PAD, PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride } from '../../packages/core/src/part-overrides.js';
+import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride, portPads, portWide } from '../../packages/core/src/part-overrides.js';
 
 const AXI = { x: 0, y: 1, z: 2 };
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -450,6 +450,15 @@ function byName(raw, f, comp, project, ctx) {
   const mine = (o) => o.part === comp.name || o.asset === f.asset && o.part === f.i || o.name === comp.name || !!(o.item && o.item.target && o.item.target.pcb === comp.name) || !!(o.component && o.component.name === comp.name);
   return r.ops.length && r.ops.every(mine) && !/Not used:/.test(r.say) ? { handled: true, ops: r.ops, say: r.say } : null;
 }
+/** The sizes a sentence gives an opening: [{ k: 'w' | 'h', how: 'set' | 'by', mm }]. "14 by 6 mm", "14 mm wide", "2 mm wider", and "wider" alone, which is 1 mm. "Bigger" is every side and is not here. */
+function openingSizes(t, amt) {
+  const d = dimsIn(t); if (d.pair) return [{ k: 'w', how: 'set', mm: d.pair[0] }, { k: 'h', how: 'set', mm: d.pair[1] }];
+  const side = (axis, text) => (axis === 'height' || /\bshort/.test(text) ? 'h' : 'w'), l = sizesIn(t).map((s) => ({ k: side(s.axis, s.text), how: s.how, mm: s.mm })); if (l.length) return l;
+  const noun = /\bwidth\b/.test(t) !== /\bheight\b/.test(t) && (/\bwidth\b/.test(t) ? 'w' : 'h'); if (noun && (GROW.test(t) || SHRINK.test(t))) return [{ k: noun, how: 'by', mm: (SHRINK.test(t) ? -1 : 1) * (amt ?? 1) }];
+  if (/\b(?:bigger|larger|smaller|enlarge\w*|expand|shrink\w*|snugger|tighter|increase|decrease|reduce|grow)\b/.test(t)) return [];
+  const one = (k, up, down) => (up.test(t) ? [{ k, how: 'by', mm: amt ?? 1 }] : down.test(t) ? [{ k, how: 'by', mm: -(amt ?? 1) }] : []);
+  return [...one('w', /\b(?:wider|widen\w*)\b/, /\bnarrow(?:er)?\b/), ...one('h', /\btaller\b/, /\bshorter\b/)];
+}
 function planPartOwn(t, f, project, ctx, raw) {
   const tr = topicReply(t, f, project); if (tr) return tr;
   const label = plainLabel(project, f), comp = componentFor(project, f);
@@ -469,7 +478,7 @@ function planPartOwn(t, f, project, ctx, raw) {
   }
   if (noEnclosure(project) || !comp) return help(project, f, ctx, label);
   const open = openingOf(project, comp), now = open && openingNow(project, comp), ov = portOverride(project.pcb, comp.name) || {};
-  const pad0 = Number.isFinite(+ov.pad) ? +ov.pad : PORT_PAD;
+  const pads0 = portPads(ov);
   const extra0 = Number((project.pcb.partClearance || {})[comp.name]) || 0;
   const noOpening = (what) => nothing(`${label} has no opening in the case${open ? '' : ' (it does not reach an edge of the board)'}, so there is nothing to ${what}. I can give it "more room around this" or "add vents over it".`);
   const amt = mmIn(t);
@@ -486,7 +495,7 @@ function planPartOwn(t, f, project, ctx, raw) {
   // restore / remove the opening
   if (/\b(restore|put back|reopen|re-open|bring back|reset)\b/.test(t) && (OPENING.test(t) || /\bit\b|\bthis\b/.test(t))) {
     if (!open) return noOpening('restore');
-    if (!now.removed && !ov.shift && ov.pad == null) return nothing(`the opening for ${label} is already the default size and place.`);
+    if (!now.removed && !ov.shift && ov.pad == null && ov.padW == null && ov.padH == null) return nothing(`the opening for ${label} is already the default size and place.`);
     return plan([{ op: 'set_port', part: comp.name, reset: true }], `Opening for ${label} put back to the default size and place.`);
   }
   if (/\b(remove|delete|close|seal|fill|block|get rid of|no|without)\b/.test(t) && (OPENING.test(t) || /\b(it|this)\b/.test(t)) && !ROOM.test(t)) {
@@ -528,18 +537,27 @@ function planPartOwn(t, f, project, ctx, raw) {
     return plan([{ op: 'set_part_clearance', part: comp.name, mm: next }], `Room around ${label}: ${S2(clrOf(project) + extra0)} -> ${S2(clrOf(project) + next)} mm all round. Case ${S2(clrOf(project))} mm plus ${S2(next)} mm for this part. The shell steps out to keep its wall.`);
   }
   // bigger / smaller opening
-  const grow = GROW.test(t), shrink = SHRINK.test(t), od = dimsIn(t), oc = changeIn(t), sized = !!(od.pair || oc && oc.how === 'set' && amt != null);
-  const sizeOfOpening = () => { const b = now.box, i = AXI[open.dir[1]], w = [0, 1, 2].filter((k) => k !== i).sort((p, q) => (p === 1) - (q === 1)).map((k) => r2(b[k * 2 + 1] - b[k * 2])), p = sz({ size: w }), want = od.pair ? od.pair[0] : amt, by = r2((want - w[od.tall != null ? 1 : 0]) / 2);
-    return nothing(`the opening for ${label} is ${p} mm. It is the connector plus the same margin on every side (${S2(pad0)} mm now). ${by > 0 ? `Say "${S2(by)} mm bigger" to reach ${S2(want)} mm.` : by < 0 ? `Say "${S2(-by)} mm smaller" to reach ${S2(want)} mm.` : ''}`.trim()); };
-  if (sized && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t))) return sizeOfOpening();
+  const grow = GROW.test(t), shrink = SHRINK.test(t), sized = openingSizes(t, amt);
+  if (sized.length && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t) || /\b(?:it|this)\b/.test(t) || sized.every((q) => q.how === 'by'))) {
+    const wide = portWide(open.dir), a = AXI[open.dir[1]], at = { w: wide, h: [0, 1, 2].find((k) => k !== a && k !== wide) }, op = { op: 'set_port', part: comp.name }, said = [], short = [];
+    for (const q of sized) {
+      const k = at[q.k], part = r2(comp.box[2 * k + 1] - comp.box[2 * k]), is = r2(now.box[2 * k + 1] - now.box[2 * k]), want = q.how === 'set' ? q.mm : r2(is + q.mm), next = r2(Math.max(0, Math.min(PORT_PAD_MAX, (want - part) / 2))), word = q.k === 'w' ? ['wide', 'wider', 'narrower'] : ['tall', 'taller', 'shorter'];
+      if (r2(part + 2 * next) < want - 0.02) short.push(`${S2(r2(part + 2 * next))} mm ${word[0]} is the most I allow (${PORT_PAD_MAX} mm past the connector on each side), not ${S2(want)} mm`); else if (part > want + 0.02) short.push(`the connector itself is ${S2(part)} mm ${word[0]}, so its opening cannot be ${S2(want)} mm`);
+      const by = r2(part + 2 * next - is); if (Math.abs(by) < 0.02) continue;
+      op[q.k === 'w' ? 'pad_w' : 'pad_h'] = next; said.push(`${S2(Math.abs(by))} mm ${by > 0 ? word[1] : word[2]}`);
+    }
+    if (!said.length) return nothing(short.length ? `${short.join(' and ')}.` : `the opening for ${label} is already that size.`);
+    return plan([op], `Opening for ${label}: ${said.join(' and ')} in total, half on each side.${short.length ? ` ${short.map((q) => q[0].toUpperCase() + q.slice(1)).join('. ')}.` : ''}`);
+  }
+  const oc = !sized.length && amt != null && changeIn(t);
+  if (oc && oc.how === 'set' && open && !now.removed && (OPENING.test(t) || OPEN_NOUN.test(t))) { const k = AXI[open.dir[1]], w = portWide(open.dir), size = (q) => S2(r2(now.box[2 * q + 1] - now.box[2 * q])); return nothing(`the opening for ${label} is ${size(w)} mm wide and ${size([0, 1, 2].find((q) => q !== k && q !== w))} mm tall. Say which one to set, like "make the opening ${S2(amt)} mm wide".`); }
   if ((grow || shrink) && !(grow && shrink)) {
     if (!open) return noOpening(grow ? 'enlarge' : 'shrink');
-    if (sized) return sizeOfOpening();
     if (now.removed) return nothing(`the opening for ${label} is closed. Say "restore the opening" first.`);
-    const step = amt != null ? amt : 0.5, next = Math.max(0, Math.min(PORT_PAD_MAX, r2(pad0 + (grow ? step : -step))));
-    if (next === r2(pad0)) return nothing(grow ? `the opening for ${label} is at its largest (${PORT_PAD_MAX} mm bigger than the part).` : `the opening for ${label} is at its snuggest (${S2(pad0)} mm bigger than the part).`);
-    const d = r2(Math.abs(next - pad0));
-    return plan([{ op: 'set_port', part: comp.name, pad: next }], `${S2(d)} mm ${grow ? 'bigger' : 'smaller'} on each side: ${S2(d * 2)} mm ${grow ? 'wider' : 'narrower'} and ${S2(d * 2)} mm ${grow ? 'taller' : 'shorter'} in total. Opening for ${label}: ${S2(pad0)} -> ${S2(next)} mm larger than the part, on every side.${amt != null && d < amt - 0.01 ? ` That is as far as it goes, not the ${S2(amt)} mm asked for.` : ''}`);
+    const step = amt != null ? amt : 0.5, to = (p) => Math.max(0, Math.min(PORT_PAD_MAX, r2(p + (grow ? step : -step)))), next = { w: to(pads0.w), h: to(pads0.h) };
+    if (next.w === r2(pads0.w) && next.h === r2(pads0.h)) return nothing(grow ? `the opening for ${label} is at its largest (${PORT_PAD_MAX} mm bigger than the part).` : `the opening for ${label} is at its snuggest (${S2(pads0.w)} mm bigger than the part).`);
+    const d = r2(Math.abs(next.w - pads0.w)), dh = r2(Math.abs(next.h - pads0.h)), one = next.w === next.h;
+    return plan([one ? { op: 'set_port', part: comp.name, pad: next.w } : { op: 'set_port', part: comp.name, pad_w: next.w, pad_h: next.h }], `${S2(d)} mm ${grow ? 'bigger' : 'smaller'} on each side: ${S2(d * 2)} mm ${grow ? 'wider' : 'narrower'} and ${S2(dh * 2)} mm ${grow ? 'taller' : 'shorter'} in total.${one && pads0.w === pads0.h ? ` Opening for ${label}: ${S2(pads0.w)} -> ${S2(next.w)} mm larger than the part, on every side.` : ''}${amt != null && Math.max(d, dh) < amt - 0.01 ? ` That is as far as it goes, not the ${S2(amt)} mm asked for.` : ''}`);
   }
   return byName(raw || t, f, comp, project, ctx) || help(project, f, ctx, label);
 }

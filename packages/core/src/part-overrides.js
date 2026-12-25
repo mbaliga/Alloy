@@ -1,7 +1,7 @@
 // Per-part overrides stored in the pcb block, so a person (or the rules planner) can fix one connector opening or one part's room
 // without a redesign wiping it. Leaf module: no imports, pure functions over the pcb block.
 //
-//   pcb.portOverrides[componentName] = { pad?: mm, shift?: [dx,dy,dz], remove?: true }   the opening through the wall for that part
+//   pcb.portOverrides[componentName] = { pad?: mm, padW?: mm, padH?: mm, shift?: [dx,dy,dz], remove?: true }   the opening through the wall for that part
 //   pcb.partClearance[componentName] = mm                                                extra room around that part, on top of the enclosure's
 //
 // Both are plain optional data: the generator ignores them when they are absent, design_enclosure keeps them (it only regenerates the
@@ -13,6 +13,12 @@ export const PORT_SHIFT_MAX = 20;     // mm
 export const PART_CLEARANCE_MAX = 5;  // mm
 
 export const portOverride = (pcb, name) => (pcb && pcb.portOverrides && pcb.portOverrides[name]) || null;
+const mmOr = (v, d) => (v != null && Number.isFinite(+v) ? +v : d);
+/** How much larger than the part its opening is, in mm on each side: { w, h }. `pad` is both; padW and padH are the width's and the height's own. */
+export const portPads = (ov, dflt = PORT_PAD) => { const p = mmOr(ov && ov.pad, dflt); return { w: mmOr(ov && ov.padW, p), h: mmOr(ov && ov.padH, p) }; };
+/** The axis (0 x, 1 y, 2 z) an opening's width runs along, by the side it faces ('+z' ...); its height is the other one across. */
+export const portWide = (dir) => (dir[1] === 'x' ? 2 : 0);
+
 /** Extra room (mm) around one component, on top of the enclosure's clearance. 0 when none is set. */
 export const partExtra = (pcb, comp) => { const v = pcb && pcb.partClearance && comp ? Number(pcb.partClearance[comp.name]) : 0; return Number.isFinite(v) && v > 0 ? v : 0; };
 

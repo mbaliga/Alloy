@@ -285,7 +285,6 @@ export function createSession(k, { log = () => {} } = {}) {
     const merged = cur ? cur.fuse(region) : region;
     if (cur && merged.solids.length > cur.solids.length) warnings.push(`${f.name}: the kept region does not touch the ${tn} body, so it is a separate piece; grow the box until it overlaps the wall by about 1 mm`);
     bodies.set(tn, merged);
-    if (enc && (enc.feature.body || 'Shell') === tn) enc.gen = { ...enc.gen, shell: merged }; // the checks look at what is really printed
     status[f.id].kept_mm3 = r2(k.volume(region));
   }
 
@@ -330,6 +329,18 @@ export function createSession(k, { log = () => {} } = {}) {
     }
   }
 
+  /**
+   * Where a feature after the enclosure may have put material into the case (extra.enclosure.grown, boxes): the scorecard may only settle a kept part from
+   * the generated wall table where nothing was added since. A cut adds nothing; a feature that does not say where it added counts as everywhere.
+   */
+  function noteGrown(f, before, bodies, extra, added) {
+    const enc = extra.enclosure; if (!enc || enc.feature === f || ['hollow', 'split', 'button_cap', 'light_pipe'].includes(f.type) || (f.type === 'text' && f.mode !== 'emboss') || (added && !added.length)) return;
+    if (![enc.feature.body || 'Shell', enc.feature.capBody || 'Cap'].some((n) => bodies.get(n) && bodies.get(n) !== before.get(n))) return;
+    const box = added || [-Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity], t = f.type === 'text' && extra.meaning && extra.meaning.get(f.id);
+    if (t && Number.isFinite(t.S0)) { const a = 'xyz'.indexOf(t.face[1]), out = t.face[0] === '+' ? 1 : -1, ends = [t.S0 - out * 0.3, t.S0 + out * t.depth]; box[2 * a] = Math.min(...ends); box[2 * a + 1] = Math.max(...ends); } // raised letters stand on their face
+    (enc.grown = enc.grown || []).push(box);
+  }
+
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
     const sc = makeScope(project.params);
@@ -347,7 +358,7 @@ export function createSession(k, { log = () => {} } = {}) {
       status[f.id] = { ok: true };
       if (f.suppressed) { status[f.id] = { ok: true, suppressed: true }; continue; }
       if (f.type === 'keep_from') { keeps.push(f); continue; }
-      const before = new Map(bodies);
+      const before = new Map(bodies); let added = null; // the box of what this feature adds, when it says so
       try {
        (() => {
         if (f.type === 'enclosure') {
@@ -390,6 +401,7 @@ export function createSession(k, { log = () => {} } = {}) {
         const m = placed(f, num, vec, f.type === 'import' ? importSolid(f, project, src, num) : PROFILE_SOLIDS.has(f.type) ? mod.profileSolid(f, mctx) : null);
         if (f.op === 'ref') { refs.push({ id: f.id, name: f.name, shape: m }); return; }
         const targets = f.body === '*' ? [...bodies.keys()] : [f.body || 'Body'];
+        added = f.op === 'add' ? flat6(k.bounds(m)) : [];
         for (const t of targets) {
           const cur = bodies.get(t);
           if (f.op === 'add') bodies.set(t, cur ? cur.fuse(m) : m);
@@ -397,6 +409,7 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
        })();
+       noteGrown(f, before, bodies, extra, added);
        guardValid(f, before, bodies); // the enclosure's shell and cap too: a generated body is held to the same rule as a modelled one
       } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
@@ -408,7 +421,7 @@ export function createSession(k, { log = () => {} } = {}) {
     for (const f of keeps) {
       const before = new Map(bodies);
       if (encFailed && !extra.enclosure) { status[f.id] = { ok: false, error: `"${f.name || f.type}" was not applied: the enclosure it is kept into did not build, so there is no shell to join the old case's region to. Fix the enclosure first.` }; continue; }
-      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); guardValid(f, before, bodies); } catch (e) {
+      try { applyKeep(f, project, src, bodies, extra, num, warnings, status); noteGrown(f, before, bodies, extra, null); guardValid(f, before, bodies); } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh);
         status[f.id] = { ok: false, error: plainError(f, e) };
       }
@@ -443,19 +456,24 @@ export function createSession(k, { log = () => {} } = {}) {
     const enc = rec.extra.enclosure;
     let scorecard = null;
     if (enc && failing.length === 0) {
-      // the clamshell is checked as it is printed: its halves after every later feature (vents and cuts can reach a screw boss)
-      const clam = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap';
-      const gen = clam ? { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: rec.bodies.get(fc) || enc.gen.cap, emptied: [[fb, 'base'], [fc, 'lid']].filter(([n]) => !rec.bodies.get(n)).map(([, h]) => h) } : enc.gen; // a half a later feature emptied fails the clamshell rows
+      // Every architecture is judged as it is printed: the shell and the cap after every later feature, so a boss through the board, a block on top or a vent
+      // cut out counts. Only the wall rule still measures to the generated outer skin (gen.outer), which no hole or added block moves.
+      const two = !!TWO_PART[enc.enc.architecture], fb = enc.feature.body || 'Shell', fc = enc.feature.capBody || 'Cap', capIsBody = two || !!enc.feature.capBody;
+      const lost = [[fb, 'base'], ...(enc.gen.cap && capIsBody ? [[fc, 'lid']] : [])].filter(([n]) => !rec.bodies.get(n)); // a body a later feature emptied or renamed: its rows are measured on the generated one, and the row below fails
+      const gen = { ...enc.gen, shell: rec.bodies.get(fb) || enc.gen.shell, cap: (capIsBody && rec.bodies.get(fc)) || enc.gen.cap, ...(two ? { emptied: lost.map(([, h]) => h) } : {}) };
+      const mine = new Set([fb, fc, ...[...(rec.extra.meaning || new Map()).values()].filter((r) => r.kind !== 'text').map((r) => r.body)]); // a button cap and a light pipe stand over their part by design and have rows of their own
+      const others = [...rec.bodies].filter(([n]) => !mine.has(n)).map(([name, shape]) => ({ name, shape }));
       const real = shapesMode(enc.pcb) === 'real' ? realShapes(P, enc.pcb, rec.extra.src || {}) : null; // E5: the parts' own solids for the interference and wall rows
       try {
-        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, ...(real ? { shapes: real.shapes } : {}) });
+        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, grown: enc.grown || [], others, ...(real ? { shapes: real.shapes } : {}) });
       } finally { if (real) k.dispose(...real.made); }
       if (real) scorecard.metrics.part_shapes = real.summary;
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
-      const stray = strayRow(k, [[fb, rec.bodies.get(fb) || (clam ? null : enc.gen.shell)], [fc, rec.bodies.get(fc) || (clam ? null : enc.gen.cap)]]);
+      const stray = strayRow(k, [[fb, gen.shell], [fc, gen.cap]]);
+      if (lost.length) { stray.pass = false; stray.detail = `${lost.map(([n]) => n).join(' and ')}: nothing is left of it after the later features`; }
       const at = scorecard.checks.findIndex((c) => c.check === 'solid bodies are valid');
       scorecard.checks.splice(at < 0 ? scorecard.checks.length : at, 0, stray); scorecard.pass = scorecard.checks.every((c) => c.pass);
       const t = scorecardToChecks(scorecard);

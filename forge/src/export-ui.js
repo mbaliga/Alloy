@@ -6,11 +6,12 @@ import { buildReportHtml } from './report-html.js';
 import { ORIENTS } from '../../packages/core/src/print-orient.js';
 import { export3MF, ORIENT_LABEL, caseOrient } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
-import { originalCase, ASSUMED_POWER_W } from '../../packages/core/src/assembly-design.js';
+import { originalCase } from '../../packages/core/src/assembly-design.js';
 import { previewCache } from '../../packages/core/src/assembly.js';
 import { assemblyPartMesh } from './space-report.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
+import { asUsed } from '../../packages/core/src/box-lid.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
@@ -46,12 +47,12 @@ export function renderViews(view, S, { width = 640, height = 480, type = 'image/
 
 /** The material and plate facts of a build, against the original case when the board came in one. */
 export function sizeFacts(S, card) {
-  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), w = weightOf(S.project, bs);
+  const used = S.result ? asUsed(S.project, S.result) : null, bs = (used ? used.bodies : []).filter((b) => !b.ghost), w = weightOf(S.project, bs); // the outside size is the one it has in use, lid on
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
   let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
   if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
   const plastic = bs.reduce((a, b) => a + (b.volume || 0), 0);
-  return { envelope_mm: env, plastic_mm3: plastic, density: w.density, density_text: w.text, mass_g: w.grams, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
+  return { envelope_mm: env, ...(used && used.shut ? { shut: used.shut } : {}), plastic_mm3: plastic, density: w.density, density_text: w.text, mass_g: w.grams, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
     bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: massOf(S.project, b.name, b.volume), density_text: densityText(S.project, [b.name]) })) };
 }
 
@@ -67,7 +68,7 @@ export async function analysisSections(S, runner) {
     const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
     let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, frame: frameOfProject(P) }); } catch (_) { /* a result with no sentence */ }
     const c = setup.conditions, assumptions = [];
-    for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (${powerWhy(h.basis)}, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
+    for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (${powerWhy(h.basis)}, ${h.power_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
     if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}${c.ambient.temperature_set ? '' : ' (nothing was set: room temperature)'}`, assumed: !c.ambient.temperature_set });
     for (const m of c.mounts || []) assumptions.push({ text: `${m.kind === 'contact' ? 'Contact' : m.kind === 'slider' ? 'Slider' : 'Fixed'} mount: ${m.body} ${m.face}${m.box ? ' within ' + m.box.join(', ') + ' mm' : ''}` });
     if (r.use) assumptions.push({ text: `Use: ${r.use.text}. The temperature rows are the peak during use; the average and the left-running figure are listed with them (estimate)`, assumed: !!r.use.assumed });

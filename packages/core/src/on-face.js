@@ -46,6 +46,26 @@ const tallOf = (P, f) => { const n = (k) => fieldValue(P, f[k], 0); return f.typ
 /** Remember the side a new step was put on, so it can follow later. Nothing is written for a step that is on no face of a case. */
 export function rememberFace(P, f) { const C = caseFaces(P); if (!C || !C.bodies.includes(f.body) || f.on || f.type === 'text') return; const face = faceOfStep(P, f, C); if (face) f.on = { face }; }
 
+/** Read a step's side again after its place, direction or body changed. A step only slid off its side keeps it; one that was turned or put on another body does not. */
+export function rereadFace(P, f, slidOnly) {
+  const had = f.on, C = caseFaces(P); delete f.on; rememberFace(P, f);
+  if (!f.on && had && slidOnly && C && C.bodies.includes(f.body)) f.on = had;
+}
+/**
+ * The same for edits that are not ops: the Inspector's fields, the move arrows, Duplicate, Paste. `before` is the project they were made on. Every such edit goes
+ * through one commit, which calls this. When the case itself changed too, the design that changed it has already moved its steps, and nothing is read again.
+ */
+export function refreshFaces(P, before) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), caseOf = (Q) => [encOf(Q), Q.params, (Q.pcb || {}).components];
+  if (!before || !encOf(P) || !same(caseOf(P), caseOf(before))) return P;
+  const old = new Map(before.features.map((f) => [f.id, f]));
+  P.features = P.features.map((f) => {
+    const o = old.get(f.id), k = place(f); if (!placed(f) || f.type === 'text' || (o && (!same(o.on, f.on) || (same(o[k], f[k]) && same(o.dir, f.dir) && same(o.body, f.body))))) return f;
+    const g = { ...f }; rereadFace(P, g, !o || (same(o.dir, f.dir) && same(o.body, f.body))); return g;
+  });
+  return P;
+}
+
 /**
  * Move every hand-made step of P with the face it is on, from the case `was` (caseFaces of the design before) to the case P has now. Changes P.
  * locked(f): it may not be touched. Returns { moved: [names], lost: [{ name, why }] }.
