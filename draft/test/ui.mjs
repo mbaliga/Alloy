@@ -60,15 +60,17 @@ const TESTS = {
     assert.deepEqual(await st(p, () => { const r = document.querySelector('#cv').getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)]; }), [390, 844], 'the canvas fills the phone screen');
     const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
     assert.deepEqual(small, []); const bot = await p.locator('#bot').boundingBox(); assert.ok(bot.x >= 0 && bot.x + bot.width <= 390, 'the bottom bar fits');
-    const x0 = await st(p, () => window.__draft.S.cam.x), cvb = await p.locator('#cv').boundingBox();
-    const cdp = await t.c.newCDPSession(p); const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-    await tp('touchStart', cvb.x + 200, cvb.y + 300); for (let i = 1; i <= 6; i++) await tp('touchMove', cvb.x + 200 - i * 15, cvb.y + 300); await tp('touchEnd');
-    assert.ok(await st(p, () => window.__draft.S.cam.x) > x0, 'a one-finger drag pans');
     await p.waitForTimeout(100); const at = await st(p, () => { const r = document.querySelector('[data-act=addpage]').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && e.closest('[data-act]') ? e.closest('[data-act]').dataset.act : e && e.outerHTML.slice(0, 80); });
     assert.equal(at, 'addpage', 'nothing covers Add a page');
     await p.tap('[data-act=addpage]'); await p.waitForFunction(() => window.__draft.S.doc.pages.length === 2, null, { timeout: 3000 }).catch(() => {}); // the click that follows a tap can come a moment after it
     assert.equal(await st(p, () => window.__draft.S.doc.pages.length), 2, `page not added; page errors: ${t.bad.join(' | ')}; note: ${await p.textContent('#note')}`); await p.tap('#set'); await p.waitForSelector('#sheet:not([hidden])'); await shot('phone-settings');
-    const sh = await p.locator('#sheet').boundingBox(); assert.ok(sh.x >= 0 && sh.x + sh.width <= 390); await ok(t); await t.c.close();
+    const sh = await p.locator('#sheet').boundingBox(); assert.ok(sh.x >= 0 && sh.x + sh.width <= 390);
+    await p.tap('#set'); await p.waitForSelector('#sheet', { state: 'hidden' }); // close it, then pan: taps come before the scripted touches, which can leave the browser's touch state behind
+    const x0 = await st(p, () => window.__draft.S.cam.x), cvb = await p.locator('#cv').boundingBox();
+    const cdp = await t.c.newCDPSession(p); const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await tp('touchStart', cvb.x + 200, cvb.y + 300); for (let i = 1; i <= 6; i++) await tp('touchMove', cvb.x + 200 - i * 15, cvb.y + 300); await tp('touchEnd');
+    assert.ok(await st(p, () => window.__draft.S.cam.x) > x0, 'a one-finger drag pans');
+    await ok(t); await t.c.close();
   },
 };
 
