@@ -18,6 +18,10 @@ The driver model is own code written from published descriptions: the Intelligen
 
 ## Map data
 
+**The city map** on the first page comes from [OpenFreeMap](https://openfreemap.org), which serves OpenStreetMap data in the [OpenMapTiles](https://openmaptiles.org) layout. Its terms allow commercial use and ask for this credit, which stays on the map: **OpenFreeMap © OpenMapTiles Data from OpenStreetMap**. Plan reads the data and draws it in its own colours. It includes no OpenMapTiles or OpenFreeMap style, code or font.
+
+**The city list** (`data/cities.txt`) and **city packs** made with `tools/make-city.mjs` come from [Overture Maps](https://docs.overturemaps.org/attribution/): © OpenStreetMap contributors, Overture Maps Foundation, ODbL. A pack's streets also hold data from TomTom, and its buildings from Google Open Buildings (CC BY 4.0) and Microsoft (ODbL), all named in the pack's own licence file. The list ships with Plan under ODbL. Packs are not in this repository.
+
 Streets, buildings and places a user opens come from OpenStreetMap: **© OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright)**. The credit stays on the map, on pictures and in exported files. The exports that carry map data say so and name the licence.
 
 A user can add buildings from a file they downloaded. Plan ships none of these. It uses all of them under ODbL and adds the maker to the credit: Google Open Buildings (offered under CC BY 4.0 or ODbL), Microsoft building footprints (ODbL) and Overture Maps buildings (ODbL). `samples/sample-district.json` is invented by `tools/make-sample.mjs` and holds no OpenStreetMap data.

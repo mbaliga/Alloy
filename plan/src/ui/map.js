@@ -64,6 +64,7 @@ export class PlanMap {
       x.strokeStyle = C.ink; x.lineWidth = 1.4 * px; x.stroke(path);
     }
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
+    if (v.outline) { x.beginPath(); v.outline.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.closePath(); x.strokeStyle = C.dim; x.lineWidth = 1.4 * px; x.setLineDash([2 * px, 6 * px]); x.stroke(); x.setLineDash([]); } // the region that was drawn
     x.setTransform(d, 0, 0, d, 0, 0); this.labels(x, t); this.places(x, t);
   }
   offset(x, l, y) { const n = Math.max(1, Math.ceil(l.len / 12)); x.beginPath(); for (let i = 0; i <= n; i++) { const p = place(l, (l.len * i) / n, y, this.data.net.side); i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y); } x.stroke(); }

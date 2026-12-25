@@ -114,7 +114,7 @@ function say(o, view) {
 
 /** The plan as it stands in one option: today's map with that option's ops on it. */
 export function resolve(project, id = project.active) {
-  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, control: {}, plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, touched: new Set() };
+  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, control: {}, plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, outline: b.outline || null, touched: new Set() };
   for (const [at, c] of Object.entries(project.counts || {})) if (c.green || c.phasing) v.control[at] = { ...(c.green ? { type: 'signal', green: c.green } : {}), ...(c.phasing ? { phasing: c.phasing } : {}) }; // signal times seen on the street hold in every option until one changes them
   for (const op of o ? o.ops : []) {
     switch (op.op) {

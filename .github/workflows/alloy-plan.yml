@@ -43,6 +43,11 @@ jobs:
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - name: The first page, choosing a city and drawing a region
+        if: success() || failure()
+        run: npm run test:start -- --shots "$RUNNER_TEMP/shots"
+        env:
+          SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand
       - uses: actions/upload-artifact@v4
         if: always()
         with:

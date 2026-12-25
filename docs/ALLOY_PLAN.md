@@ -8,7 +8,7 @@ Planners draw in one tool, model traffic in another that only specialists can ru
 
 Three promises, in order:
 
-1. **A real place in a minute.** Paste a map link and get its streets, buildings and stops, with nothing to install and no account.
+1. **A real place in a minute.** Choose a city, draw round the part you mean, and get its streets, buildings and stops, with nothing to install and no account.
 2. **An answer you can defend.** Every option gets the same drivers, several times over, and Plan says "no clear change" when that is the truth.
 3. **Nothing hidden.** Every guess is marked as a guess and can be replaced with a count.
 
@@ -29,7 +29,7 @@ Three promises, in order:
 
 **In:**
 
-- Any place from OpenStreetMap by link or coordinates, or a map file. An invented sample district opens first
+- Plan opens on a city, Hyderabad by default. Search 44,676 cities and towns, draw a rectangle or a free outline, or tap a ward, and that region becomes the plan. A map link, coordinates, a map file and the invented sample are still there, second to the city
 - Streets: lanes, widths, footpaths, cycle tracks, parking, speed, one-way, closed. The street is drawn in section, to scale, against the real gap between its buildings
 - New streets that join what they touch, bridges, and four kinds of junction: signals with green times, give way, all give way, roundabout
 - Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make
@@ -77,9 +77,21 @@ Plan keeps the planner's own work as steps on a separate layer over an untouched
 | --- | --- | --- |
 | OpenStreetMap picture tiles | [No guarantee, commercial use can be cut off, no bulk or offline copies](https://operations.osmfoundation.org/policies/tiles/) | Uses none. Plan draws its own map |
 | Main Overpass server (street data) | [For the OpenStreetMap community, commercial use discouraged](https://wiki.openstreetmap.org/wiki/Overpass_API) | Not used |
-| Private.coffee Overpass | [Free, no set limit, asks larger projects to get in touch](https://wiki.openstreetmap.org/wiki/Overpass_API) | Default for now. The address can be changed in Settings |
+| [Private.coffee Overpass](https://overpass.private.coffee) (street data) | Free, commercial use allowed, no set limit, asks to be told of more than 10 requests a second, no promise that it stays up | Default for now. The address can be changed in Settings. It was overloaded both times it was asked on 25 Dec 2026, so Plan waits as long as the server says and tries again, in plain sight |
+| [OpenFreeMap](https://openfreemap.org) (the city map) | [Free, commercial use allowed, no limit on views, credit required, no guarantee](https://openfreemap.org/tos/). No bulk or offline copies | Draws the first page's map from it, in Plan's colours. Nothing is stored |
+| [Public Nominatim](https://operations.osmfoundation.org/policies/nominatim/) (place search) | No search-as-you-type, one request a second, commercial apps warned off | Not used. Plan carries its own list of cities and searches it on the device |
 
-Before Plan is sold, street data needs its own source: a small server of ours, or a paid provider. Picture tiles, if ever wanted, can come from [OpenFreeMap](https://openfreemap.org/) (free, commercial use allowed, no guarantee) or be [self-hosted](https://protomaps.com/faq). No provider has been signed up for or paid.
+### What a sold version needs
+
+Both free servers allow selling Plan. Neither promises to answer, and a customer who has paid will not accept "the server is busy". Three ways out, prices read on 25 Dec 2026:
+
+| Way | Cost | Good for |
+| --- | --- | --- |
+| **Our own city files.** `plan/tools/make-city.mjs` turns Overture's open data into plain files for one city, map and buildings included, that any web host can serve. Hyderabad is 115 MB and takes about a minute | Hosting only. No server to run | **Recommended.** A set list of cities, always up, and far more buildings in India than OpenStreetMap has |
+| A paid street server, [Geofabrik](https://geofabrik.de/data/overpass-api.html) | EUR 40, 80 or 160 a month for 10,000, 100,000 or 1 million requests, paid by the year, without VAT | Anywhere in the world. Its key needs a small relay of ours, since a key in a web page is public |
+| A paid map, [MapTiler](https://www.maptiler.com/cloud/pricing/) | From USD 30 a month. The free plan is not for commercial use | Only if OpenFreeMap stops or proves unreliable. It can also be [run on our own server](https://github.com/hyperknot/openfreemap) |
+
+So: own files for the main cities, the paid street server for everywhere else once there are customers there. No provider has been signed up for or paid.
 
 **Offline.** A plan holds its own copy of the streets, so an opened plan can work without a connection. Picture tiles must not be stored that way.
 
@@ -90,6 +102,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 | Layer | What it does | Where |
 | --- | --- | --- |
 | Map reader | Streets, buildings and places, with a note of what the map did not say | `plan/src/osm.js` |
+| First page | City search, the city map, drawing the region, cutting the streets to it | `plan/src/city/` |
 | Plan document | Options as typed steps, undo, locks | `plan/src/doc.js` |
 | Network and drivers | Lanes, turns, signals, then each driver every half second | `plan/src/network.js`, `sim.js`, `demand.js` |
 | Study | Repeated runs, the same traffic for each option, ranges | `plan/src/study.js` |
@@ -111,6 +124,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 | --- | --- | --- |
 | P1. Trust it | One real junction with counts, tuning from a user's own counts, a better give-way model, a second source for buildings | Simulated flows are within GEH 5 on 85 % of a counted junction's turns, and the result is published either way. **Built on 23 Dec 2026 except the junction itself**, which needs a count from the street: [counting sheet](../plan/docs/counting-sheet.html) |
 | Safe to believe | What a planning review found misleading: lakes, parks and overlaps flagged, streets that gain and lose traffic shown and named, people and trips in existing buildings, shares counted by people, requests it cannot do refused | Every job of the review is run again and each wrong answer is caught. **Built on 24 Dec 2026**: [done list](status/PL-3.md) |
+| Start from a city | Choose a city, draw the region, get its streets cut to that shape | A region of any city can be drawn and opened on a phone, tablet and desktop, and the cut edge does not distort the traffic. **Built on 25 Dec 2026**: [done list](status/PL-4.md) |
 | P2. Design with it | Kerbs, turning lanes, medians, bus lanes and stops, crossings, people walking, trace over a drawing | A real street redesign can be drawn to concept level |
 | P3. Plan with it | Local rule sets by city, land use across a whole area, phasing, areas and cost tables | A neighbourhood plan can be tested against one city's published rules |
 | P4. Send it | A review link, printed boards, a plot opened in Alloy Build with its limits, DXF and Shapefile | A client can compare two options without an account |
@@ -131,15 +145,17 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 | Trips made by vehicle | 35 % of that where traffic keeps left, 60 % elsewhere. One slider | [34 % of trips to work in 72 Indian cities](https://pmc.ncbi.nlm.nih.gov/articles/PMC7197754) were by two-wheeler, car or auto (2011 census). The 60 % has no study behind it |
 | Distance from water | 30 m from a lake of 10 hectares or more, 9 m from a smaller one or a stream | [Telangana's building rules](https://www.deccanchronicle.com/southern-states/telangana/hydraa-demolitions-all-you-want-to-know-about-ftl-buffer-zone-1819329). A warning, not a local rule book |
 | Park space | 10 m² a person | [Reported from India's URDPFI guidelines](https://www.indianbureaucracy.com/?p=370699) |
-| Area size | A neighbourhood, one or two kilometres across | Drivers are simulated one by one |
+| First city | Hyderabad | Madhav's choice, 25 Dec 2026 |
+| Area size | Up to 5 km² runs well. Up to 10 km² opens with a warning, and beyond that Plan refuses and offers to shrink the region. The same goes for 150 and 300 km of streets | Drivers are simulated one by one |
+| Streets at the region's edge | Kept to 25 m beyond the line, and a street that leaves and comes back within 150 m is kept whole. Where a street is cut, traffic enters and leaves | On four parts of Hyderabad, traffic on the main roads stayed within 8 % of a square cut around the same place |
 | AI | Bring your own key. Alloy supplies no model and no key | Decided for the family |
-| Privacy | No account, no telemetry. Only the map server and the user's own model provider are called | House rule |
+| Privacy | No account, no telemetry. Only the map and street servers and the user's own model provider are called. The city search stays on the device | House rule |
 
 ## Decisions for Madhav
 
 1. **Name: Plan or Plot.** Recommended: Plan.
 2. **Licence of `plan/`. Decided on 23 Dec 2026:** the [Alloy Paid Commercial Licence](../plan/LICENSE), as for Forge and Draft.
-3. **Street data for the paid version.** Recommended: a small server of our own, city extracts first. The alternative is a paid provider, quicker to start and a running cost.
+3. **Street data for the paid version.** Recommended: our own city files on a plain web host, the main cities first, and a paid street server for the rest of the world later. Costs are under "What a sold version needs".
 4. **A real junction to test against.** One junction in Hyderabad, one peak hour, vehicles counted by turn, and the signal times. The [counting sheet](../plan/docs/counting-sheet.html) fits on one page. This is worth more than any feature on the list.
 5. **Web address.** Recommended: `plan.asystemofcells.com`, next to Forge. Nothing is deployed until you say so.
 
@@ -149,4 +165,4 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 - **Map gaps.** Lane counts are often missing. Plan says how much it filled in, and a wrong guess changes the answer.
 - **Scope.** This category has swallowed good projects. Each stage has to be useful alone.
 - **Devices.** Touch was tried in a simulated browser only. A real phone, iPad and pen come next.
-- **Live map requests.** Opening an area was tested with a stand-in for the map server. The real one has not been called from Plan yet.
+- **Live map requests.** The first page and opening a region were tested with stand-ins for both servers, and with real Hyderabad data carried as files. The real street server was asked twice on 25 Dec 2026 and was too busy to answer.

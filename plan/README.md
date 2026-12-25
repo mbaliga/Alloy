@@ -1,6 +1,6 @@
 # Alloy Plan
 
-Urban planning in the browser. Open a real place, change its streets, junctions and plots, and watch simulated drivers use both versions. The product plan is in [`docs/ALLOY_PLAN.md`](../docs/ALLOY_PLAN.md).
+Urban planning in the browser. Choose a city, draw the region to work on, change its streets, junctions and plots, and watch simulated drivers use both versions. The product plan is in [`docs/ALLOY_PLAN.md`](../docs/ALLOY_PLAN.md).
 
 This folder is under the [Alloy Paid Commercial Licence](LICENSE), as Forge is, by the owner's decision of 23 Dec 2026. Other people's code and the map data keep their own terms: see [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
@@ -15,12 +15,18 @@ npm run serve        # http://localhost:8766
 npm run validate     # drivers against published figures, about 20 seconds
 ```
 
-`npm run test:ui` runs the built page in a browser. It needs Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
+`npm run test:ui` runs the built page in a browser, and `npm run test:start` its first page. They need Playwright and Chrome: `PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome npm run test:ui`.
 
 ## Where things are
 
 | Path | What |
 | --- | --- |
+| `src/city/start.js` | The first page: choose a city, draw a region, open it |
+| `src/city/cities.js`, `data/` | The city search and its list. The search runs on the device and sends nothing |
+| `src/city/region.js`, `src/city/cut.js` | The region's shape and size, and cutting the streets to it |
+| `src/city/source.js` | Where the map, the streets and the wards come from |
+| `src/city/mvt.js`, `draw.js`, `layer.js` | The city map, drawn in Plan's own colours |
+| `src/city/pack.js`, `tools/make-city.mjs` | One city carried as files, for a page that may ask no server |
 | `src/osm.js` | Reads OpenStreetMap streets, buildings, land and places, and fills in what the map does not say |
 | `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
 | `src/network.js` | Lanes, turns, junction paths, signals |
@@ -39,6 +45,15 @@ npm run validate     # drivers against published figures, about 20 seconds
 
 ## What leaves the browser
 
-Nothing, until you ask. Opening a place asks the map server in Settings for its streets. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+The first page asks [OpenFreeMap](https://openfreemap.org) for the map of the part of the city you look at. Typing in the city search sends nothing. Opening a region, or asking for the wards, sends the region's box to the street server in Settings. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
 
-The default map server, [overpass.private.coffee](https://overpass.private.coffee), is free and run by volunteers. It is fine for trying Plan and not for selling it: see "Map data" in the plan.
+The default map server, [overpass.private.coffee](https://overpass.private.coffee), is free and run by volunteers. Its rules allow commercial use, but it promises nothing and can be too busy to answer: Plan then says so, waits and tries again. See "Map data" in the plan for what a sold version needs.
+
+## One city as files
+
+```
+node tools/make-city.mjs "Hyderabad" IN 78.28,17.27,78.62,17.57 /some/folder
+OUT=/another/folder node build.mjs --pack /some/folder --only
+```
+
+The first line reads Overture's public files (about a minute, 115 MB for Hyderabad) and writes the map, streets, buildings and wards of that box. The second builds a page that carries them and asks no server. Without `--only`, the page uses the files where they reach and the servers elsewhere. The files are map data under ODbL and never go in this repository.

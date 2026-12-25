@@ -81,7 +81,8 @@ export function buildNetwork(roads, opt = {}) {
   // ── links
   const links = [];
   const width = (s) => (s.road.f + s.road.b) * s.road.laneW;
-  const trimAt = (s, j) => { if (j.ways <= 1) return 0; if (j.ways === 2) return 0.4; let w = 0; for (const t of ext) if (t !== s && (jOf(t.a) === j || jOf(t.b) === j)) w = Math.max(w, width(t)); return Math.max(4, w / 2 + 2.5); };
+  const byJ = new Map(); for (const t of ext) for (const j of new Set([jOf(t.a), jOf(t.b)])) { const l = byJ.get(j); if (l) l.push(t); else byJ.set(j, [t]); }
+  const trimAt = (s, j) => { if (j.ways <= 1) return 0; if (j.ways === 2) return 0.4; let w = 0; for (const t of byJ.get(j)) if (t !== s) w = Math.max(w, width(t)); return Math.max(4, w / 2 + 2.5); };
   for (const s of ext) {
     const ja = jOf(s.a), jb = jOf(s.b); let ta = Math.min(trimAt(s, ja), s.len * 0.38), tb = Math.min(trimAt(s, jb), s.len * 0.38);
     const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), n1 = f(s), n2 = b(s);
