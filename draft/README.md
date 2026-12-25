@@ -12,6 +12,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 5:** files. Open and save drawings as `.alloy-draft`, bring in SVG and DXF (dropped on the page, opened, or SVG pasted from Figma or Illustrator), and export the picked layers or the page as SVG, DXF, PDF or PNG, all at true size. Draft installs as an app on phones, tablets and computers and runs with no connection.
 
+**Item 6:** parameters, constraints and dimensions. Name values in the Parameters panel and use them in dimensions, such as `width / 2`; dimension lengths, angles, radii and diameters with the Dimension tool or Shift+D; make lines level, upright, parallel, square, equal or touching, join ends and fix layers in place. Every change is solved again with the shared 2D solver, and a change the constraints cannot meet is refused in words.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -33,6 +35,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/svg.js` | SVG out, and SVG in through a small XML reader (paths, arcs, transforms, units). No DOM. |
 | `src/dxf.js` | DXF R12 out, DXF in (bulges, arcs, text, splines). No DOM. |
 | `src/pdf.js` | A vector PDF at true size, written by hand. No DOM. |
+| `src/constraints.js` | Constraints and dimensions on the shared solver: the points and sides of each layer, solving a page, measures, where dimensions are drawn. No DOM. |
 | `src/files.js` | What a file is, what an export holds, file names, placing what came in. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |
 | `src/ui/layers.js` | The layers panel. |
