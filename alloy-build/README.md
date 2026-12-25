@@ -30,6 +30,7 @@ npm run serve      # then open http://localhost:8766
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
 | See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
+| Set up the site | File, **Site and plot**: draw the plot or type `12x18`, set its setbacks and limits, open a survey (lines of east, north, height). Draw a volume next door, select it and tap **Neighbour** |
 | Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ, STL |
 
 A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in a formula.
@@ -41,6 +42,7 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 | `src/history.js` | What the shared version history ([packages/history](../packages/history/README.md)) needs to know of a building |
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
+| `src/land.js` | The plot, the ground and the neighbours, from the shared format in [packages/site](../packages/site/README.md) |
 | `src/path.js` | Straight and curved wall lines |
 | `src/dxf-in.js`, `src/trace.js` | Reading a DXF, and drawings under the model |
 | `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
@@ -64,6 +66,7 @@ What has and has not been checked:
 | IFC of both samples, a building with every kind of part, and a real 200 m² house | `ifcopenshell` validation with the express rules, by hand: no issues |
 | DXF of the same | `ezdxf` audit, by hand: no errors |
 | The ten faults an architects' review found | One test each in `test/practice.test.mjs` |
+| Plot, setbacks, contours, digging, survey files | Areas, wedges and planes worked by hand in `test/land.test.mjs`. Survey files are made up, not from a surveyor |
 | DXF in | One file written by `ezdxf`, compared with its own extents |
 | A real house from its printed plan | The Honor, 1921, 198 m²: see the product plan |
 | Sun | A published worked example, within 0.05° |

@@ -49,4 +49,4 @@ Clouds, trees, hills, planets, lamps on the plot or in the street, colour of the
 | Haze from today's air | Haze from an air quality reading, or by month for a city | People know their AQI, not an optical depth. The link between the two is loose and needs care |
 | City glow in Plan | The same glow over a whole city, with lamp types and shields as a planning choice | The model takes lumens per person and the share sent upwards already |
 
-Neighbours come with Build's ground (pull request 98): once it is merged they shade the moon and the sky as they shade the sun.
+The neighbours drawn on a site shade the moon and the sky as they shade the sun.

@@ -8,7 +8,7 @@ export function airOf(site) { const haze = site.haze ?? SKY_START.haze; return s
 export const toPlan = ([e, n, u], north = 0) => { const c = Math.cos(north * R), s = Math.sin(north * R); return [e * c + n * s, n * c - e * s, u]; };
 export const toEast = ([x, y, z], north = 0) => toPlan([x, y, z], -north);
 
-/** The part of the sky one pane sees past the building, patch by patch, from the middle of the glass. pane: { n, at } from sunHours; hit: from shadower. */
+/** The part of the sky one pane sees past the building and its neighbours, patch by patch, from the middle of the glass. pane: { n, at } from sunHours; hit: from shadower. */
 export function paneSees(pane, id, hit, north) {
   const n = toEast(pane.n, north), skip = new Set([id]), out = new Float32Array(PATCHES.length), o = pane.at[4]; PATCHES.forEach((p, i) => { if (p.dir[0] * n[0] + p.dir[1] * n[1] + p.dir[2] * n[2] > 0) out[i] = hit(o, toPlan(p.dir, north), skip) ? 0 : 1; }); return out;
 }

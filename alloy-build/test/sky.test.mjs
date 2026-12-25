@@ -1,10 +1,10 @@
 // The night over a building: the site's air, what each window sees of the sky, and the moonlight on it. The sky itself is tested in packages/sky.
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { emptyDoc, applyOps, migrate, SKY_START } from '../src/doc.js'; import { sample } from '../src/samples.js'; import { sunHours, sunVector, shadower } from '../src/sun.js'; import { buildHistory } from '../src/history.js'; import { systemPrompt } from '../src/ai.js';
+import { emptyDoc, applyOps, migrate, SKY_START } from '../src/doc.js'; import { sample } from '../src/samples.js'; import { sunHours, sunVector, shadower, casters } from '../src/sun.js'; import { buildHistory } from '../src/history.js'; import { systemPrompt } from '../src/ai.js';
 import { airOf, toPlan, toEast, paneSees, paneLight, moonPath, moonHours, moonTop, nightOf, skyColour, shown } from '../src/skylight.js'; import { skyAt, dirOf, PATCHES, luxWords } from '../../packages/sky/src/index.js';
 import { make, near } from './helpers.mjs';
 const FULL = { y: 2026, m: 12, d: 24 }, DARK = { y: 2026, m: 12, d: 9 }, set = (d, o) => applyOps(d, [{ op: 'set_sky', ...o }]).doc, no = (d, o, re) => assert.throws(() => applyOps(d, [{ op: 'set_sky', ...o }]), re);
-const panes = (doc) => { const m = make(doc), hit = shadower(m.bodies), rows = sunHours(m.model, m.bodies, FULL); return { m, hit, rows, at: (id) => rows.find((r) => r.id === id) }; };
+const panes = (doc) => { const m = make(doc), hit = shadower(casters(m.model, m.bodies)), rows = sunHours(m.model, m.bodies, FULL); return { m, hit, rows, at: (id) => rows.find((r) => r.id === id) }; };
 
 test('the air of a site: starting values, a reading, a city nearby, and what is refused', () => {
   const d = emptyDoc('x'); assert.deepEqual(airOf(d.site), { haze: SKY_START.haze, mag: SKY_START.mag, magAt: SKY_START.haze }); assert.equal(d.site.haze, undefined, 'nothing is written until somebody sets it');
@@ -24,6 +24,7 @@ test('moonlight on glass: the winter full moon rides north of the sun\'s path, a
   for (const k of ['n1', 'n2']) { const n = a[k].sees.reduce((x, y) => x + y, 0); assert.ok(n > open * 0.5 && n <= open + 5, `${k} sees half the sky at most: ${n} of ${PATCHES.length}`); assert.ok(a[k].total > 0.001 && a[k].total < 0.4); } assert.ok(a.n1.hours + a.n2.hours > 1 && a.n1.hours + a.n2.hours < 14);
   const t = run(applyOps(sample('studio'), [{ op: 'set_site', north: 180 }]).doc); assert.ok(Math.abs(t.n1.hours - a.n2.hours) < 1.2 && Math.abs(t.n2.hours - a.n1.hours) < 1.2, 'turned round, each window has what the other had');
   const wall = run(applyOps(sample('studio'), [{ op: 'add', type: 'volume', pts: [[-3000, -3000], [9000, -3000], [9000, -1000], [-3000, -1000]], h: 9000 }]).doc); assert.ok(wall.n1.sky < a.n1.sky * 0.6 && wall.n1.hours <= a.n1.hours); assert.ok(near(wall.n2.sky, a.n2.sky, 0.05));
+  const next = run(applyOps(sample('studio'), [{ op: 'add_neighbour', pts: [[-3000, -3000], [9000, -3000], [9000, -1000], [-3000, -1000]], h: 9000 }]).doc); for (const k of ['n1', 'n2']) assert.ok(near(next[k].sky, wall[k].sky, 0.05) && Math.abs(next[k].hours - wall[k].hours) < 0.3, `a neighbour of the site shades ${k} like a volume of the same size`);
   const city = run(sample('studio'), { haze: 0.45, mag: 17.5 }); for (const k of ['n1', 'n2']) assert.ok(city[k].sky > a[k].sky * 1.5, 'city light and haze fill the shade');
 });
 test('the night to show: the highest moon, and colours and light levels that keep their order', () => {
