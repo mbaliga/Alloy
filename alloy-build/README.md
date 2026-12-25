@@ -29,6 +29,7 @@ npm run serve      # then open http://localhost:8766
 | Repeat or copy | Select, then Copy, Repeat, Mirror or Group. A repeat follows its original |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
+| See the night | **Sky**, then Next full moon or Next dark night. Set the haze and the city light of the place lower down |
 | Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ, STL |
 
 A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in a formula.
@@ -44,6 +45,7 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 | `src/dxf-in.js`, `src/trace.js` | Reading a DXF, and drawings under the model |
 | `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
 | `src/ifc.js`, `src/meshfile.js`, `src/schedule.js`, `src/sun.js` | IFC4, OBJ and STL, lists, sun |
+| `src/skylight.js`, `src/skypanel.js`, `src/skyview.js` | The night: light on each window, the Sky page, and moonlight and stars in the 3D view. The sky itself is [packages/sky](../packages/sky/README.md) |
 | `src/ai.js` | What the model is told, and the retry when a change is refused. The model only sends typed steps |
 | `src/view.js`, `src/tools.js`, `src/room.js`, `src/snap.js`, `src/panels.js`, `src/app.js` | The 3D view, the drawing tools, snapping, panels and the interface |
 
@@ -65,8 +67,9 @@ What has and has not been checked:
 | DXF in | One file written by `ezdxf`, compared with its own extents |
 | A real house from its printed plan | The Honor, 1921, 198 m²: see the product plan |
 | Sun | A published worked example, within 0.05° |
+| Moon, stars, haze, city light | Published tables and measurements: see [ALLOY_SKY.md](../docs/ALLOY_SKY.md) |
 | Drawing, typing, pushing, touch, export, light and dark | Headless Chromium with software graphics and simulated touch |
 | A building of 1,500 parts on 14 floors | Timed by hand in a simulated browser: a window change 0.2 s, an A1 drawing set 10 s |
-| **Not checked** | A real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
+| **Not checked** | Light levels at night against a meter on a real site; a real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 
 Room targets are numbers to design against. They are not a code check.

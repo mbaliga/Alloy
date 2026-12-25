@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { num, VIEWPORT } from '../../packages/core/src/tokens.js';
 import { MATERIALS } from './doc.js';
+import { createSkyView } from './skyview.js';
 
 const K = 1e-3, hex = (h) => new THREE.Color(h), AXC = VIEWPORT.axes, FX = VIEWPORT.fixed;
 const TH = (t) => ({ bg: num(VIEWPORT[t].bg), line: VIEWPORT[t].line_rgb, glow: VIEWPORT[t].glow_rgb, edge: num(VIEWPORT[t].edge) });
@@ -60,6 +61,15 @@ export function createView(el, { onFrame } = {}) {
   function aim() { const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), r = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length() * 0.75 + 2, d = new THREE.Vector3(...sunDir).normalize(); sun.target.position.copy(c); sun.position.copy(c).addScaledVector(d, r * 2.5); const s = sun.shadow.camera; s.left = s.bottom = -r * 1.4; s.right = s.top = r * 1.4; s.near = 0.1; s.far = r * 6; s.updateProjectionMatrix(); sun.shadow.needsUpdate = true; }
   /** dir: unit vector to the sun, or null for the studio light. */
   function setSun(dir) { const up = dir && dir[2] > 0; sunDir = dir ? (up ? dir : [0, 0, 1]) : [-0.8, -0.42, 0.85]; sun.intensity = dir ? (up ? 2.6 * Math.min(1, dir[2] * 5 + 0.15) : 0) : 2.7; hemi.intensity = dir ? (up ? 2.2 : 0.6) : 2.7; aim(); dirty = true; }
+  /**
+   * The night, drawn by skyview.js over the light setSun gave. dir: unit vector to the moon, or to the sun at dusk. null goes back to the day, where clear (0 to 1)
+   * is how much of a clear day's direct sun comes through the haze: what is lost lights the shadows.
+   */
+  const night = createSkyView({ scene, hemi, sun, fill, ground });
+  function setSky(sky, clear = 1) {
+    dirty = true; if (!sky) { night.set(null); const lost = sun.intensity * (1 - clear); sun.intensity -= lost; hemi.intensity += lost * 0.45; return; }
+    if (sky.dir) { sunDir = sky.dir; aim(); } const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), r = box.isEmpty() ? 10 : box.getSize(new THREE.Vector3()).length(); night.set({ ...sky, at: { x: c.x, y: c.y, z: land, r: Math.max(30, r * 6) } });
+  }
   /** Plan mode: looking straight down at a level, cut `cut` mm above it. caps: [{ loops, color }] drawn on the cut. */
   function setPlan(on, z = 0, cutZ = 0, caps = [], lines = []) {
     const was = isPlan; isPlan = on; planes = on ? [clip] : []; clip.constant = cutZ * K; top = on ? cutZ : Infinity; clear(G.cap);
@@ -126,6 +136,6 @@ export function createView(el, { onFrame } = {}) {
   function resize() { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; R.setSize(w, h); const up = Math.round(Math.min(52, h * 0.07)); persp.aspect = w / h; persp.setViewOffset(w, h, 0, up, w, h); ortho.setViewOffset(w, h, 0, up, w, h); persp.updateProjectionMatrix(); const H = ortho.top - ortho.bottom; ortho.right = H * w / h / 2; ortho.left = -ortho.right; ortho.updateProjectionMatrix(); dirty = true; }
   function setTheme(t) { theme = THEMES[t]; scene.background = new THREE.Color(theme.bg); scene.fog.color.set(theme.bg); const u = grid.material.uniforms; u.uL.value.set(...theme.line); u.uG.value.set(...theme.glow); ground.material.opacity = t === 'dark' ? 0.42 : 0.17; style(); dirty = true; }
   new ResizeObserver(resize).observe(el); resize(); setTheme('light');
-  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; R.render(scene, cam); onFrame?.(); } })();
-  return { setLand, el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
+  (function loop() { requestAnimationFrame(loop); ctl.update(); if (dirty && !document.hidden) { dirty = false; night.follow(cam); R.render(scene, cam); onFrame?.(); } })();
+  return { setLand, el: R.domElement, controls: ctl, setBodies, setPlan, setUnder, setSun, setSky, setTheme, pick, onPlane, alongLine, toScreen, mmPerPx, showFace, overlay, frame, look, nav, select(ids) { sel = new Set(ids); style(); dirty = true; }, roof(hide) { hiddenRoof = hide; style(); dirty = true; }, shot() { R.render(scene, cam); return new Promise((ok) => R.domElement.toBlob(ok, 'image/png')); }, get plan() { return isPlan; }, stats: () => ({ calls: R.info.render.calls, triangles: R.info.render.triangles }) };
 }

@@ -101,6 +101,10 @@ A drawing set of a large building is also drawn a step at a time, so the page no
 
 **Limits.** The filling under a raised floor is not drawn, and there are no steps up to it yet. PDF writing in other scripts is a one-colour picture that can be searched and copied, not a font. In a DXF, the program that opens it needs a font with that script.
 
+## The night (25 Dec 2026)
+
+The sun page is now **Sky**. It adds moonlight, starlight, haze and city light: how much reaches the ground and each window, with shadows in the 3D view. The models, what each was checked against, and what could come next are in [ALLOY_SKY.md](ALLOY_SKY.md).
+
 ## Stages after that
 
 | Stage | What it adds | Done when |

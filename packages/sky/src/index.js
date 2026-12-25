@@ -28,7 +28,8 @@ export function cityGlow({ haze, mag, magAt = haze, town }) {
 /**
  * Everything about the light of a place at a clock hour.
  *   place: { lat, lon, tz }, date: { y, m, d }, hour (may run past 24), air: { haze, mag, magAt, town }
- * Gives sun and moon (altitude as the eye sees it), ground: lux on open ground by source, sky: brightness of each patch in cd/m², overhead (mag/arcsec²), and seen(): the stars.
+ * Gives sun and moon (altitude as the eye sees it), ground: lux on open ground by source, sky: brightness of each patch in cd/m², at(p): of any direction, lamps(alt, az): the
+ * city's part of it, overhead (mag/arcsec²), and seen(): the stars.
  */
 export function skyAt({ place, date, hour, air }) {
   const jd = julian(date, hour, place.tz), haze = air.haze, up = (o) => ({ ...o, altitude: o.altitude + lift(o.altitude) }), sun = up(sunNow(jd, place)), moon = up(moonAt(jd, place)), turn = turned(jd, place.lon), city = cityGlow(air);
@@ -38,7 +39,7 @@ export function skyAt({ place, date, hour, air }) {
   const all = stars(date.y); let points = 0; for (const s of all) { if (s.mag > 4) break; const u = fromSky(s.v, place.lat, turn)[2]; if (u > 0) points += starLux(s.mag) * u * kept(Math.asin(u) / R, haze); } g.stars += points * 1.78; // those from magnitude 4 to 6 add another 78 % between them
   const total = Object.values(g).reduce((a, b) => a + b, 0), at = (p, star) => { const d = dark(p.alt, star || where(toSky(p.dir, place.lat, turn))); return d.stars + d.air + city(p.alt, p.az) + bySun(p) + byMoon(p); }, top = at({ alt: 90, az: 0, dir: [0, 0, 1] });
   return {
-    jd, sun, moon, turn, ground: g, total, sky, at, overhead: toMag(top), straight: { sun: S.straight, moon: M.straight },
+    jd, sun, moon, turn, ground: g, total, sky, at, overhead: toMag(top), lamps: city, straight: { sun: S.straight, moon: M.straight },
     /** The stars an eye would find: [{ dir [east, north, up], mag (as it looks overhead in clear air), colour }]. */
     seen() { const out = []; if (sun.altitude > -4) return out; for (const s of all) { const dir = fromSky(s.v, place.lat, turn); if (dir[2] < 0.02) continue; const alt = Math.asin(clamp(dir[2])) / R, mag = s.mag + dimmed(alt, haze) - OVERHEAD, az = Math.atan2(dir[0], dir[1]) / R; if (mag <= faintest(at({ alt, az, dir }, s))) out.push({ dir, mag, colour: s.colour }); } return out; },
   };
