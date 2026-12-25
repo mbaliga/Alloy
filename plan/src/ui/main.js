@@ -52,7 +52,7 @@ function pickOut(ids, c) {
   const v = D.view, roads = ids.filter((id) => v.source.some((r) => r.id === id)), one = ids[0], kind = roads.length ? 'street' : v.plots.some((q) => q.id === one) ? 'plot' : v.buildings.some((q) => q.id === one) ? 'building' : v.places.some((q) => q.id === one) ? 'place' : v.source.some((r) => r.nodes.includes(one)) ? 'junction' : null; if (!kind) { note('It is not on this map any more.'); return; }
   S.sel = map.o.sel = kind === 'junction' ? { kind, at: one } : { kind, ids: kind === 'street' ? roads : [one] }; map.dirty = true; drawSide(); drawTools();
 }
-const rest = ({ base, layers: l, ...p }) => JSON.stringify(p);
+const rest = ({ base, layers: l, counts = {}, ...p }) => JSON.stringify([p, counts]);
 /** Everything that follows from the plan: network, demand, checks. The drivers start again on the new streets. */
 function refresh() {
   const was = seen; seen = S.project; if (was && D && was.layers !== seen.layers && was.base === seen.base && rest(was) === rest(seen)) { map.dirty = true; keep(); draw(); return; } // a layer changes nothing the drivers know about
