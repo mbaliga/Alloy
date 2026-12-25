@@ -43,8 +43,6 @@ jobs:
         run: npm ci
       - name: Headless tests (kernel, design loop, selection actions, OCCT)
         run: npm test
-      - name: Analysis validation suite (a missed tolerance fails the build)
-        run: npm run test:analysis
       - name: Production build
         run: npm run build
       - name: The build produced the app and the OCCT kernel files
@@ -54,6 +52,23 @@ jobs:
             test -s "$f" || { echo "missing build output: $f"; exit 1; }
           done
           ls -l dist | head -20
+
+  # On its own: on a slow runner the tests alone take 33 minutes, and the two together ran into the 40-minute limit.
+  analysis-validation:
+    name: Analysis validation suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Install Forge dependencies
+        run: npm ci
+      - name: Analysis validation suite (a missed tolerance fails the build)
+        run: npm run test:analysis
 
   browser-smoke:
     name: Forge browser smoke
