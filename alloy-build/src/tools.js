@@ -42,7 +42,7 @@ export function createTools(app) {
   const own = (t, fields) => Object.fromEntries(fields.map((f) => [f, app.usual(t, f)]).filter(([, v]) => v !== undefined));
   function set(t, keep = false) { M.keep = keep;
     if (t === 'slab' || t === 'roof') { reset(); tool = 'select'; V.nav(false); const l = app.level(), have = app.model().items.find((o) => o.type === t && o.level === l.id); if (have) { app.select([have.id]); app.say(`This level has a ${t === 'slab' ? 'floor' : 'roof'} already. It is selected`); } else { const ids = app.commit([{ op: 'add', type: t, level: l.id, ...own(t, t === 'roof' ? ['kind', 'pitch', 'overhang'] : ['t']) }]); if (ids) app.made(ids, { tool: t }); } return app.toolChanged(tool); }
-    reset(); PK.abandon(); tool = t; lastPush = null; usual(t); if (t !== 'select' && t !== 'push') app.select([]); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
+    reset(); PK.abandon(); tool = t; lastPush = null; if (t !== 'select' && t !== 'push') app.select([]); usual(t); V.el.style.cursor = t === 'select' ? '' : 'crosshair'; V.nav(t !== 'select'); app.toolChanged(t);
   }
   const wallLook = () => ({ t: M.t || (st.t ?? wallT()), ...(M.build === 'curtain' ? { kind: 'curtain', t: 100 } : M.build ? { build: M.build, t: undefined } : {}) }), thick = () => { const b = M.build && app.model().doc.builds.find((x) => x.id === M.build); return M.build === 'curtain' ? 100 : M.build ? (b ? b.layers : app.builds[M.build].layers.map(([mat, t]) => ({ t }))).reduce((s, l) => s + l.t, 0) : M.t || (st.t ?? wallT()); };
 

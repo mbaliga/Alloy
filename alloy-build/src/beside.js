@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { showKey } from './keys.js';
 
 export function createBeside(app) {
-  const { h, blip } = app, near = h('div', { id: 'near', className: 'glass', role: 'toolbar', 'aria-label': 'For what is picked', hidden: true }), over = h('div', { id: 'over', className: 'glass', hidden: true }), offer = h('div', { id: 'offer', className: 'glass', role: 'group', hidden: true }), tag = h('div', { id: 'tag', hidden: true }), mark = h('button', { id: 'mark', type: 'button', hidden: true, title: 'What can be done with this overlap', 'aria-label': 'Show the choices again', html: icon('spark') }), sweep = h('div', { id: 'sweep', hidden: true }), root = document.body;
+  const { h, blip } = app, near = h('div', { id: 'near', className: 'glass', role: 'toolbar', 'aria-label': 'For what is picked', hidden: true }), over = h('div', { id: 'over', className: 'glass', hidden: true }), offer = h('div', { id: 'offer', className: 'glass', role: 'group', hidden: true }), tag = h('div', { id: 'tag', hidden: true }), mark = h('button', { id: 'mark', type: 'button', hidden: true, title: 'What can be done with this overlap', 'aria-label': 'Show the choices again', html: icon('join') }), sweep = h('div', { id: 'sweep', hidden: true }), root = document.body;
   root.append(sweep, mark, near, over, offer, tag); let C = null, O = null, box = null, timer = 0, hovered = null, peeking = false;
   const room = () => { const top = (document.querySelector('header')?.getBoundingClientRect().bottom || 60) + 8, bot = document.querySelector('#stack')?.getBoundingClientRect().top || innerHeight, side = document.querySelector('#side'), right = side && !side.hidden && innerWidth >= 900 ? side.getBoundingClientRect().left - 8 : innerWidth - 8; return { top, bot: Math.min(bot, innerHeight) - 8, left: 8, right }; };
   /** Above the box, or below it, or at the edge that is free: never over it when there is room anywhere else. */
@@ -24,7 +24,8 @@ export function createBeside(app) {
   }
   mark.addEventListener('click', () => { if (O) { mark.hidden = true; propose(O); blip(620); } });
   function place() {
-    box = C && app.boxOnScreen(C); if (C && !near.hidden && box) sit(near, box, box.gap); if (O && !offer.hidden) { const b = app.offerBox(O); if (b) { if (innerWidth < 600) { const R = room(); offer.style.left = '8px'; offer.style.top = R.bot - offer.offsetHeight + 'px'; } else sit(offer, b, 26); } if (!near.hidden) { const a = near.getBoundingClientRect(), q = offer.getBoundingClientRect(); near.style.visibility = a.left < q.right && a.right > q.left && a.top < q.bottom && a.bottom > q.top ? 'hidden' : ''; } } else near.style.visibility = ''; if (O && !mark.hidden) { const p = app.toScreen(O.at); mark.style.transform = `translate(${p[0]}px,${p[1]}px) translate(-50%,-50%)`; }
+    box = C && app.boxOnScreen(C); near.classList.toggle('wait', !!O && !offer.hidden); if (C && !near.hidden && box && !peeking) sit(near, box, box.gap); // the row stays where it is while a shape is tried, or it would slip from under the pointer
+     if (O && !offer.hidden) { const b = app.offerBox(O); if (b) { if (innerWidth < 600) { const R = room(); offer.style.left = '8px'; offer.style.top = R.bot - offer.offsetHeight + 'px'; } else sit(offer, b, 26); } } if (O && !mark.hidden) { const p = app.toScreen(O.at); mark.style.transform = `translate(${p[0]}px,${p[1]}px) translate(-50%,-50%)`; }
   }
   // over a wall with the mouse at rest: the few things people do to a wall right there
   function hover(t) {
@@ -33,7 +34,7 @@ export function createBeside(app) {
   }
   over.addEventListener('pointerleave', () => { over.hidden = true; hovered = null; });
   return {
-    show, place, hover, propose, get offer() { return O; }, get target() { return C; }, /** Fold an offer away, leaving a mark on the plan that opens it again. */ fold() { if (O && !offer.hidden) { offer.hidden = true; mark.hidden = O.id !== 'overlap' || O.taken; if (mark.hidden) O = null; near.style.visibility = ''; place(); } }, drop() { O = null; offer.hidden = true; mark.hidden = true; near.style.visibility = ''; },
+    show, place, hover, propose, get offer() { return O; }, get target() { return C; }, /** Fold an offer away, leaving a mark on the plan that opens it again. */ again() { if (O) propose(O); }, fold() { if (O && !offer.hidden) { offer.hidden = true; mark.hidden = O.id !== 'overlap' || O.taken; if (mark.hidden) O = null; place(); } }, drop() { O = null; offer.hidden = true; mark.hidden = true; near.classList.remove('wait'); },
     hide(on) { near.classList.toggle('away', on); offer.classList.toggle('away', on); }, closed: () => { over.hidden = true; clearTimeout(timer); },
     tag(t) { tag.hidden = !t; if (!t) return; tag.replaceChildren(h('b', { text: t.text }), t.word ? h('span', { text: t.word }) : ''); const w = tag.offsetWidth, k = tag.offsetHeight; tag.style.left = Math.max(8, Math.min(innerWidth - w - 8, t.touch ? t.x - w / 2 : t.x + 18)) + 'px'; tag.style.top = Math.max(8, t.touch ? t.y - k - 52 : t.y + 18) + 'px'; },
     sweep(s) { sweep.hidden = !s; if (!s) return; Object.assign(sweep.style, { left: Math.min(s.x0, s.x1) + 'px', top: Math.min(s.y0, s.y1) + 'px', width: Math.abs(s.x1 - s.x0) + 'px', height: Math.abs(s.y1 - s.y0) + 'px' }); sweep.className = s.touch ? 'touch' : ''; },

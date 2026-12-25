@@ -71,7 +71,7 @@ export function createSurface(ctx) {
 
   // ── offers
   function picture(model, o) { // a small plan, north up
-    const b = o.box, w = Math.max(b.max[0] - b.min[0], 1), k = Math.max(b.max[1] - b.min[1], 1), s = Math.min(80 / w, 54 / k), X = (p) => ((p[0] - (b.min[0] + b.max[0]) / 2) * s + 48).toFixed(1), Y = (p) => (32 - (p[1] - (b.min[1] + b.max[1]) / 2) * s).toFixed(1), path = (l) => l.map((q) => 'M' + q.map((p) => X(p) + ' ' + Y(p)).join('L') + 'Z').join(''), d = planOf(model, o.level); return `<svg class="plan" viewBox="0 0 96 64" aria-hidden="true"><path class="r" d="${path(d.rooms)}"/><path class="w" d="${path(d.walls)}"/></svg>`;
+    const b = o.frame || o.box, w = Math.max(b.max[0] - b.min[0], 1), k = Math.max(b.max[1] - b.min[1], 1), s = Math.min(80 / w, 54 / k), X = (p) => ((p[0] - (b.min[0] + b.max[0]) / 2) * s + 48).toFixed(1), Y = (p) => (32 - (p[1] - (b.min[1] + b.max[1]) / 2) * s).toFixed(1), path = (l) => l.map((q) => 'M' + q.map((p) => X(p) + ' ' + Y(p)).join('L') + 'Z').join(''), d = planOf(model, o.level); return `<svg class="plan" viewBox="0 0 96 64" aria-hidden="true"><path class="r" d="${path(d.rooms)}"/><path class="w" d="${path(d.walls)}"/></svg>`;
   }
   function dressed(o, base) { const out = []; for (const c of o.choices) { try { const doc = c.ops.length ? applyOps(base, c.ops, { actor: 'user' }).doc : base; out.push({ ...c, picture: picture(resolve(doc, ctx.wasm), o) }); } catch (e) { if (!(e instanceof OpError)) throw e; } } const like = habits.likes(o.id), i = out.findIndex((c) => c.id === like); if (i > 0) out.unshift(...out.splice(i, 1)); return { ...o, base, choices: out, taken: null }; }
   function propose(o) { if (!o) return; const d = dressed(o, S.doc); if (d.choices.length > 1) beside.propose(d); }
@@ -80,7 +80,7 @@ export function createSurface(ctx) {
   }
   function setAside() { const o = beside.offer; if (o?.said) { habits.chose(o.id, o.said); o.said = null; } beside.fold(); }
   /** The building changed by some other step: the person has carried on. */
-  function stepped() { if (trying) return; const o = beside.offer; if (!o) return; if (o.said) habits.chose(o.id, o.said); if (o.taken || o.id !== 'overlap') beside.drop(); else { beside.fold(); const d = dressed(o, S.doc); if (d.choices.length > 1 && o.choices.length) Object.assign(o, { base: d.base, choices: d.choices, taken: null, said: null }); else beside.drop(); } }
+  function stepped(back) { if (trying) return; const o = beside.offer; if (!o) return; if (back && o.taken) { o.taken = o.said = null; beside.again(); return; } if (o.said) habits.chose(o.id, o.said); if (o.taken || o.id !== 'overlap') beside.drop(); else { beside.fold(); const d = dressed(o, S.doc); if (d.choices.length > 1 && o.choices.length) Object.assign(o, { base: d.base, choices: d.choices, taken: null, said: null }); else beside.drop(); } }
 
   // ── what was just made, and what it settles to
   function settle() { for (const id of fresh) { const o = S.kept?.byId.get(id), v = o && valuesOf(o); if (v) habits.settled(o.type, v); } fresh = []; }

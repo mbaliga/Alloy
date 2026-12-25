@@ -10,6 +10,13 @@ export function sidesOf(room, walls) {
     const w = best?.w, s = w ? [w.path.near(a).s, w.path.near(b).s].sort((x, y) => x - y) : [0, 0]; return { a, b, u, n, wall: w || null, face: w ? (dot(w.n, n) < 0 ? 'left' : 'right') : null, s0: s[0], s1: s[1], len: dist(a, b) };
   });
 }
+/** Every stretch of wall round a room: a long side can run along several walls in a line. [{ wall, face, s0, s1 }] */
+export function stretchesOf(room, walls) {
+  return sidesOf(room, walls).flatMap((s) => {
+    const own = s.wall ? [{ wall: s.wall, face: s.face, s0: s.s0, s1: s.s1 }] : []; if (s.wall?.path.arc) return own; const more = [];
+    for (const w of walls) { if (w === s.wall || w.path.arc || Math.abs(cross(w.u, s.u)) > 0.02) continue; const off = dot(sub(w.a, s.a), s.n) - w.t / 2; if (Math.abs(off) > 4) continue; const k = [dot(sub(s.a, w.a), w.u), dot(sub(s.b, w.a), w.u)].sort((x, y) => x - y), s0 = Math.max(0, k[0]), s1 = Math.min(w.len, k[1]); if (s1 - s0 > 1) more.push({ wall: w, face: dot(w.n, s.n) < 0 ? 'left' : 'right', s0, s1 }); } return [...own, ...more];
+  });
+}
 /** Its outline along the centre lines of its walls. */
 export function centreLoop(room, walls) {
   const S = sidesOf(room, walls); if (S.some((s) => !s.wall || s.wall.path.arc)) return offset(room.poly, Math.max(...S.map((s) => (s.wall ? s.wall.t / 2 : 0)), 40));
@@ -24,7 +31,7 @@ export function spanOf(room, walls) {
 export const sizeOp = (span, size, end = 'hi', stack = false) => { const s = span[end]; return s.wall ? { op: 'push', id: s.wall.of || s.wall.id, face: s.face === 'left' ? 'right' : 'left', by: Math.round((size - span.size) * 100) / 100, stack } : null; };
 /** Rooms on the other side of a room's walls: [{ room, parts: [{ wall, from, to }] }], the stretches of wall between the two. */
 export function neighbours(room, lv) {
-  const mine = sidesOf(room, lv.walls), out = []; for (const r of lv.rooms) { if (r === room || r.id === room.id) continue; const parts = []; for (const s of sidesOf(r, lv.walls)) for (const m of mine) if (s.wall && s.wall === m.wall && s.face !== m.face) { const from = Math.max(s.s0, m.s0), to = Math.min(s.s1, m.s1); if (to - from > 100) parts.push({ wall: m.wall, from, to }); } if (parts.length) out.push({ room: r, parts }); } return out.sort((a, b) => b.parts.reduce((t, p) => t + p.to - p.from, 0) - a.parts.reduce((t, p) => t + p.to - p.from, 0));
+  const mine = stretchesOf(room, lv.walls), out = []; for (const r of lv.rooms) { if (r === room || r.id === room.id) continue; const parts = []; for (const s of stretchesOf(r, lv.walls)) for (const m of mine) if (s.wall && s.wall === m.wall && s.face !== m.face) { const from = Math.max(s.s0, m.s0), to = Math.min(s.s1, m.s1); if (to - from > 100) parts.push({ wall: m.wall, from, to }); } if (parts.length) out.push({ room: r, parts }); } return out.sort((a, b) => b.parts.reduce((t, p) => t + p.to - p.from, 0) - a.parts.reduce((t, p) => t + p.to - p.from, 0));
 }
 /** The steps that make one room of two: the wall between them goes, with its doors. Where the whole of a wall stood between them, its corners go too. */
 export function joinOps(between) {
@@ -36,7 +43,7 @@ export function divideOp(room, lv, at, t, dir) {
   const a = reach([-u[0], -u[1]]), b = reach(u); if (!a || !b || dist(a, b) < 300) return null; return { op: 'add_walls', level: room.level, pts: [a, b], t };
 }
 /** The walls round a room, each once. */
-export const wallsOf = (room, lv) => [...new Set(sidesOf(room, lv.walls).map((s) => s.wall).filter(Boolean))];
+export const wallsOf = (room, lv) => [...new Set(stretchesOf(room, lv.walls).map((s) => s.wall))];
 /** How far to move a copy of a room so that it stands beside it and shares its wall, on a side with nothing there. */
 export function besideStep(room, lv) {
   const loop = centreLoop(room, lv.walls), span = spanOf(room, lv.walls), b = bounds(loop), size = [b.max[0] - b.min[0], b.max[1] - b.min[1]], steps = span && Math.abs(span.u[1]) < 1e-6 ? [[size[0], 0], [-size[0], 0], [0, size[1]], [0, -size[1]]] : [[size[0] + 300, 0]], c = room.at;
