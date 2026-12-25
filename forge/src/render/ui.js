@@ -5,7 +5,7 @@
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
-import { IMAGE_PROVIDERS, imageSet, providerName, generateImage, explainImageError } from './providers.js';
+import { IMAGE_PROVIDERS, currentImageModel, imageSet, providerName, generateImage, explainImageError } from './providers.js';
 import { openGallery } from './gallery.js';
 import { VIEWPORT, pal } from '../../../packages/core/src/tokens.js';
 
@@ -104,7 +104,7 @@ async function decode(bytes, mime, w, hh) {
 /** Settings > Image model: the block's fields, read and written here so main.js only calls fill() and save(). Keys follow the text model's rule: kept for the visit, remembered only when asked. */
 export function imageSettings({ $, store }) {
   let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' };
-  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) cfg = { ...cfg, ...c }; } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
+  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) cfg = currentImageModel({ ...cfg, ...c }); } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
   const NOTE = {
     none: 'No image model: renders only. Nothing is sent.',
     openai: 'The render goes to OpenAI with your key.',

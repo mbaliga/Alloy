@@ -6,7 +6,7 @@ import { organicPrompt } from './organic-ai.js'; // ORGANIC
 import { meaningPrompt } from './meaning-types.js'; // E7
 import { templatesPrompt } from './ext/templates.js'; // E8: empty unless a template or style pack is installed
 
-export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError } from './models.js';
+export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError, currentModel } from './models.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([t, T]) => {

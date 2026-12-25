@@ -1,7 +1,7 @@
 // Alloy Build: the page. One document, one undo list; every change is a list of ops through commit().
 import Module from 'manifold-3d/manifold.js';
 import wasmBytes from 'manifold-3d/manifold.wasm';
-import { PROVIDERS, noModel, needsKey } from '../../packages/core/src/models.js';
+import { PROVIDERS, noModel, needsKey, currentModel } from '../../packages/core/src/models.js';
 import { emptyDoc, migrate, applyOps, TYPES, MATERIALS, USES, sortedLevels, clone, OpError, BUILDS } from './doc.js';
 import { resolve } from './resolve.js';
 import { createSolids } from './solids.js';
@@ -27,7 +27,7 @@ const ib = (ic, label, fn, more = {}) => h('button', { type: 'button', className
 const store = { get(k, d) { try { const v = localStorage.getItem('ab.' + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem('ab.' + k, JSON.stringify(v)); return true; } catch (_) { return false; } } };
 
 const S = { doc: emptyDoc(), model: null, bodies: [], errors: [], undo: [], redo: [], sel: [], room: null, und: null, assets: new Map(), level: 'L0', page: 'model', plan: false, drawing: null, scale: 100, sheet: null, sun: { date: '', hour: 12, play: false }, pre: null, history: [] };
-const cfg = { provider: window.claude ? 'claude' : 'rules', key: '', model: '', base: '', sound: true, theme: 'light', stack: true, ...store.get('cfg', {}) };
+const cfg = currentModel({ provider: window.claude ? 'claude' : 'rules', key: '', model: '', base: '', sound: true, theme: 'light', stack: true, ...store.get('cfg', {}) });
 let wasm, solids, view, tools, noteT = 0; const traced = makeTracer();
 
 // ── sound: short square blips, off in Settings

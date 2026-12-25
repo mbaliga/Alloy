@@ -68,7 +68,7 @@ import { partActions, attachPartGizmo } from './parts-panel.js';
 import { previewState } from '../../packages/core/src/part-ops.js';
 import { mountLoopPane } from './loop-pane.js';
 import { createLibrary } from './loop-library.js';
-import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel } from '../../packages/core/src/ai.js';
+import { assist, resolveField, PROVIDERS, needsKey, noModel, hostedSample, testModel, explainModelError, callModel, currentModel } from '../../packages/core/src/ai.js';
 import { ExtRegistry, idbStore, memoryStore, enabledIn, projectEntry } from '../../packages/core/src/ext/registry.js';
 import { ExtHost, ExtError, browserWorkerFactory } from '../../packages/core/src/ext/host.js';
 import { ExtApi } from '../../packages/core/src/ext/api.js';
@@ -1517,7 +1517,7 @@ async function boot() {
   S.project.bodies = S.project.bodies || {};
   if (S.project.settings && S.project.settings.units) setUnits(S.project.settings.units); // a project saved with units opens in them
   let saw = false;
-  try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = { ...S.cfg, ...c }; saw = true; } } catch (_) {}
+  try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = currentModel({ ...S.cfg, ...c }); saw = true; } } catch (_) {}
   if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; });
 
   $('#pname').addEventListener('change', (e) => { const np = clone(S.project); np.name = e.target.value || 'Untitled'; commit(np); });

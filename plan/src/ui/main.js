@@ -18,7 +18,7 @@ import { degree } from '../geo.js';
 import { readByRules, planPrompt, planState, HINTS } from '../ask.js';
 import { toGeoJSON, toCsv } from '../output.js';
 import { panel, gateOf } from './panels.js';
-import { callModel, extractJSON, noModel, PROVIDERS, hostedSample } from '../../../packages/core/src/models.js';
+import { callModel, extractJSON, noModel, PROVIDERS, hostedSample, currentModel } from '../../../packages/core/src/models.js';
 
 const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const store = { get(k, d = null) { try { return localStorage.getItem('ap.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('ap.' + k, v); } catch { /* private window */ } } };
@@ -174,7 +174,7 @@ async function addBuildings(f) {
 }
 
 // ── the prompt
-const cfg = () => { try { return { provider: 'rules', key: '', model: '', base: '', ...JSON.parse(store.get('ai', '{}')) }; } catch { return { provider: 'rules' }; } };
+const cfg = () => { try { return currentModel({ provider: 'rules', key: '', model: '', base: '', ...JSON.parse(store.get('ai', '{}')) }); } catch { return { provider: 'rules' }; } };
 async function ask(text) {
   text = text.trim(); if (!text) return; const c = cfg(), view = { ...D.view, level: S.project.traffic.level }, plain = readByRules(text, view, S.sel && { ...S.sel });
   if (plain?.no && noModel(c)) { note(plain.no, { stay: true }); blip(220, 0.08); return; }
