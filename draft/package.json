@@ -12,8 +12,13 @@
     "test:ui": "node test/ui.mjs",
     "serve": "cd dist && python3 -m http.server 8767"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "polygon-clipping": "0.15.7"
   }
 }

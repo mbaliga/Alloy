@@ -89,3 +89,25 @@ export function resize(start, h, [px, py], { ratio = false, centre = false, min 
   }
   return { x0, y0, x1: x0 + w, y1: y0 + hh };
 }
+
+/**
+ * Moves that line boxes up: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom', against `ref` (the selection's box, or the
+ * frame a single layer sits in). Returns one { dx, dy } per box.
+ */
+export function alignMoves(boxes, how, ref) {
+  const mid = (a, b) => (a + b) / 2;
+  return boxes.map((b) => ({
+    dx: how === 'left' ? ref.x0 - b.x0 : how === 'right' ? ref.x1 - b.x1 : how === 'hcenter' ? mid(ref.x0, ref.x1) - mid(b.x0, b.x1) : 0,
+    dy: how === 'top' ? ref.y0 - b.y0 : how === 'bottom' ? ref.y1 - b.y1 : how === 'vcenter' ? mid(ref.y0, ref.y1) - mid(b.y0, b.y1) : 0,
+  }));
+}
+/** Moves that space three or more boxes evenly along `axis` ('x' or 'y'): the first and last stay, the gaps between all become equal. */
+export function distributeMoves(boxes, axis) {
+  const lo = axis === 'x' ? 'x0' : 'y0', hi = axis === 'x' ? 'x1' : 'y1', out = boxes.map(() => ({ dx: 0, dy: 0 }));
+  if (boxes.length < 3) return out;
+  const order = boxes.map((b, i) => i).sort((a, b) => boxes[a][lo] - boxes[b][lo] || a - b), first = boxes[order[0]], last = boxes[order.at(-1)];
+  const sizes = order.reduce((s, i) => s + boxes[i][hi] - boxes[i][lo], 0), gap = (Math.max(last[hi], first[hi]) - first[lo] - sizes) / (order.length - 1);
+  let at = first[lo];
+  for (const i of order) { const d = at - boxes[i][lo]; if (axis === 'x') out[i].dx = d; else out[i].dy = d; at += boxes[i][hi] - boxes[i][lo] + gap; }
+  return out;
+}

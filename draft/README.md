@@ -8,6 +8,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 3:** rectangles (with round corners), ellipses, lines, the pen (tap for corners, drag for curves, tap the first point to close), the pencil (a stroke becomes a few smooth curves) and text typed straight onto the canvas; a fill and a stroke on every shape (colour, opacity, width, dashes in the file), text size, font, weight and alignment. Double-click a path to drag its points and handles, or text to retype it. Each kind of shape starts in the style you last gave it, remembered on this device.
 
+**Item 4, first part:** combine shapes (union, subtract, intersect, exclude, with holes kept), align them to each other or to their frame, space three or more evenly, snap to the corners, middles and centres of what is already drawn and to the points of paths while drawing, and type a line's length and angle.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -22,6 +24,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/doc.js` | The drawing and its ops on `packages/doc`: units, grid, pages, guides, frames, groups and their layer settings. Locks hold for every actor; only a person unlocks. |
 | `src/presets.js` | Frame sizes: paper, icons, screens and social. |
 | `src/shapes.js` | Shapes: exact curve boxes, what a tap hits, moving and scaling, pencil smoothing, text measuring. No DOM. |
+| `src/booleans.js` | Combining shapes on their outlines (polygon-clipping). |
 | `src/scene.js` | Finding layers, their boxes, what a tap or a marquee picks. No DOM. |
 | `src/geom.js` | Smart guides, equal gaps, measuring and resizing by a handle. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |

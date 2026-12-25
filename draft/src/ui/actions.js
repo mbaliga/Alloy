@@ -9,15 +9,17 @@
 export function keyOf(e) {
   const k = e.key.length === 1 ? e.key.toUpperCase() : e.key, parts = [];
   if (e.ctrlKey || e.metaKey) parts.push('Ctrl'); if (e.altKey) parts.push('Alt');
-  const shifted = e.shiftKey && (e.key.length > 1 || /[A-Z0-9]/i.test(e.key) || /^Digit/.test(e.code));
+  const shifted = e.shiftKey && (e.key.length > 1 || /[A-Z0-9]/i.test(e.key) || /^(Digit|Key)/.test(e.code));
   if (shifted) parts.push('Shift');
-  const base = /^Digit\d$/.test(e.code) && (e.shiftKey || e.altKey) ? e.code.slice(5) : k === ' ' ? 'Space' : k === 'Backspace' ? 'Delete' : k;
+  const base = /^Digit\d$/.test(e.code) && (e.shiftKey || e.altKey) ? e.code.slice(5) : /^Key[A-Z]$/.test(e.code) && e.altKey ? e.code.slice(3) : k === ' ' ? 'Space' : k === 'Backspace' ? 'Delete' : k; // Alt+letter types another letter on a Mac: read the key itself
   parts.push(base); return parts.join('+');
 }
 
 export function makeActions() {
   const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
   const unlocked = (c) => any(c) && c.nodes.every((n) => !c.locked(n.id));
+  const shapes = (c) => c.sel.length > 1 && unlocked(c) && c.nodes.every((n) => ['rect', 'ellipse', 'path'].includes(n.type));
+  const alignable = (c) => unlocked(c) && (c.sel.length > 1 || c.inFrame());
   return [
     { id: 'tool-select', label: 'Select', key: 'V', group: 'Tools', when: () => true, run: (c) => c.setTool('select') },
     { id: 'tool-frame', label: 'Frame', key: 'F', group: 'Tools', when: () => true, run: (c) => c.setTool('frame') },
@@ -41,6 +43,18 @@ export function makeActions() {
     { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
     { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
     { id: 'hide', label: 'Hide', key: 'Ctrl+Shift+H', group: 'Layer', when: any, run: (c) => c.hide() },
+    { id: 'union', label: 'Union', key: 'Ctrl+Alt+U', group: 'Combine', row: true, when: (c) => shapes(c), run: (c) => c.combine('union') },
+    { id: 'subtract', label: 'Subtract', key: 'Ctrl+Alt+S', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('subtract') },
+    { id: 'intersect', label: 'Intersect', key: 'Ctrl+Alt+I', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('intersect') },
+    { id: 'exclude', label: 'Exclude', key: 'Ctrl+Alt+X', group: 'Combine', when: (c) => shapes(c), run: (c) => c.combine('exclude') },
+    { id: 'align-left', label: 'Align left', key: 'Alt+A', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('left') },
+    { id: 'align-hcenter', label: 'Align centres across', key: 'Alt+H', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('hcenter') },
+    { id: 'align-right', label: 'Align right', key: 'Alt+D', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('right') },
+    { id: 'align-top', label: 'Align top', key: 'Alt+W', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('top') },
+    { id: 'align-vcenter', label: 'Align middles', key: 'Alt+V', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('vcenter') },
+    { id: 'align-bottom', label: 'Align bottom', key: 'Alt+S', group: 'Align', when: (c) => alignable(c), run: (c) => c.align('bottom') },
+    { id: 'spread-x', label: 'Space evenly across', key: 'Alt+Shift+H', group: 'Align', when: (c) => c.sel.length > 2 && unlocked(c), run: (c) => c.distribute('x') },
+    { id: 'spread-y', label: 'Space evenly down', key: 'Alt+Shift+V', group: 'Align', when: (c) => c.sel.length > 2 && unlocked(c), run: (c) => c.distribute('y') },
     { id: 'select-all', label: 'Select all', key: 'Ctrl+A', group: 'Select', when: (c) => c.list().length > 0, run: (c) => c.selectAll() },
     { id: 'enter', label: 'Go inside', key: 'Ctrl+Enter', group: 'Select', when: (c) => one(c) && (c.nodes[0].children || []).length > 0, run: (c) => c.enter() },
     { id: 'zoom-sel', label: 'Zoom to selection', key: 'Shift+2', group: 'View', row: false, when: any, run: (c) => c.zoomSel() },

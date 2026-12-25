@@ -8,6 +8,7 @@ import { isUnit, formatLength, UNIT_NAMES } from './units.js';
 import { find, walk, isLocked, boxOf, isEmpty } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
+import { combine, HOW } from './booleans.js';
 
 export const FORMAT = 'alloy-draft', VERSION = 1;
 const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'drawing' };
@@ -319,7 +320,7 @@ export const OPS = defineOps({
     targets: (op) => op.ids,
   },
   set_path: {
-    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; },
+    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; }, // rings stay as they are
     apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; n.anchors = op.anchors; n.closed = op.closed; },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])}: points changed`,
     targets: (op) => [op.id],
@@ -337,6 +338,27 @@ export const OPS = defineOps({
     apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; for (const k of ['text', 'size', 'font', 'weight', 'align', 'w', 'h']) if (op[k] !== undefined) n[k] = op[k]; },
     say: (op, doc) => (op.text !== undefined ? `Text changed to "${op.text.split('\n')[0].slice(0, 40)}"` : `${namesOf(pageOf(doc, op.page), [op.id])}: text style changed`),
     targets: (op) => [op.id],
+  },
+  combine: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); if (!HOW.includes(op.how)) throw new Error('Shapes combine by union, subtract, intersect or exclude.');
+      const ids = topOnly(p, idsOk(p, op.ids)); if (ids.length < 2) throw new Error('Pick two or more shapes to combine.');
+      const found = ids.map((id) => find(p, id)); if (found.some((f) => !['rect', 'ellipse', 'path'].includes(f.node.type))) throw new Error('Only rectangles, ellipses and paths can be combined.');
+      if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only shapes side by side in one list can be combined.');
+      const list = found[0].list, order = found.sort((a, b) => a.index - b.index), rings = combine(order.map((f) => f.node), op.how);
+      if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : 'Nothing is left of these shapes.');
+      const bottom = order[0].node, words = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+      void list;
+      return { op: 'combine', page: op.page, ids: order.map((f) => f.node.id), how: op.how, id: ctx.newId('s'), name: freeName(p, words[op.how]), anchors: rings[0], rings: rings.slice(1), fill: bottom.fill || null, stroke: bottom.stroke || null };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
+      const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
+      if (!n.fill && !n.stroke) n.fill = { color: '#c9ced4', opacity: 1 };
+      list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
+    targets: (op) => op.ids,
   },
   set_layout_grids: {
     clean(op, doc) {
@@ -381,7 +403,7 @@ export function fromFile(text) {
       if (node.type === 'frame' || node.type === 'group') node.children = Array.isArray(node.children) ? node.children : [];
       else if (node.children !== undefined) bad(`shape ${node.name || node.id} has layers inside it`);
       if (['frame', 'rect', 'ellipse', 'text'].includes(node.type) && ![node.x, node.y, node.w, node.h].every(Number.isFinite)) bad(`${node.type === 'frame' ? 'frame' : 'shape'} ${node.name || node.id} has no size`);
-      if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); } catch (_) { bad(`path ${node.name || node.id} has no points`); } node.closed = !!node.closed; }
+      if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); if (node.rings !== undefined) { if (!Array.isArray(node.rings)) throw new Error(); node.rings = node.rings.map(anchorsOk); if (!node.rings.length) delete node.rings; } } catch (_) { bad(`path ${node.name || node.id} has no points`); } node.closed = !!node.closed; }
       if (node.type === 'text') { if (typeof node.text !== 'string' || !Number.isFinite(node.size)) bad(`text ${node.name || node.id} has no words or size`); node.font = node.font in FONTS ? node.font : 'sans'; }
       if (KINDS.includes(node.type)) { try { node.fill = node.fill == null ? null : fillOk(node.fill); node.stroke = node.stroke == null ? null : strokeOk(node.stroke); } catch (e) { bad(`${node.name || node.id}: ${e.message}`); } }
     }

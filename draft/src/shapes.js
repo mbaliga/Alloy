@@ -2,7 +2,8 @@
 // hits, and turning a pencil stroke into a few smooth curves. Pure functions in millimetres, no DOM.
 //
 // A path is a list of anchors { x, y, ix?, iy?, ox?, oy? }: the point, and the handles that pull the curve in to it (i) and out of it
-// (o), both absolute. A side with no handle is straight. `closed` joins the last anchor back to the first.
+// (o), both absolute. A side with no handle is straight. `closed` joins the last anchor back to the first. A path made by combining
+// shapes also has `rings`: more closed outlines in the same layer (holes and separate pieces), filled even-odd.
 
 export const KINDS = ['rect', 'ellipse', 'path', 'text'];
 export const FONTS = { sans: 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif', serif: 'Georgia,"Times New Roman",serif', mono: 'ui-monospace,"SF Mono",Menlo,Consolas,monospace' };
@@ -33,7 +34,8 @@ function turns(p0, p1, p2, p3) {
   return ts.filter((t) => t > 0 && t < 1);
 }
 /** The exact box of a path (curves included, not just their handles). */
-export function pathBox(anchors, closed) {
+export function pathBox(anchors, closed, rings = []) {
+  if (rings && rings.length) return rings.reduce((b, r) => { const q = pathBox(r, true); return { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }, pathBox(anchors, closed));
   let b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   const add = (x, y) => { b = { x0: Math.min(b.x0, x), y0: Math.min(b.y0, y), x1: Math.max(b.x1, x), y1: Math.max(b.y1, y) }; };
   for (const a of anchors) add(a.x, a.y);
@@ -54,7 +56,7 @@ export function flatten(anchors, closed, n = 16) {
 }
 
 /** A shape's box: its own for rect, ellipse and text, the curve's for a path. */
-export const shapeBox = (n) => (n.type === 'path' ? pathBox(n.anchors, n.closed) : { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h });
+export const shapeBox = (n) => (n.type === 'path' ? pathBox(n.anchors, n.closed, n.rings) : { x0: n.x, y0: n.y, x1: n.x + n.w, y1: n.y + n.h });
 
 const segDist = ([x, y], [ax, ay], [bx, by]) => { const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0; return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
 const inPoly = ([x, y], pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
@@ -75,22 +77,22 @@ export function hitShape(n, pt, tol = 0) {
     const edge = Math.abs(k - 1) * Math.min(rx, ry); // about how far from the outline
     return (n.fill && k <= 1) || edge <= near || (k <= 1 && Math.min(rx, ry) <= near);
   }
-  const pts = flatten(n.anchors, n.closed);
-  if (n.fill && n.closed && pts.length > 2 && inPoly(pt, pts)) return true;
-  for (let i = 0; i + 1 < pts.length; i++) if (segDist(pt, pts[i], pts[i + 1]) <= near) return true;
-  return pts.length === 1 && Math.hypot(pt[0] - pts[0][0], pt[1] - pts[0][1]) <= near;
+  const outlines = [flatten(n.anchors, n.closed), ...(n.rings || []).map((r) => flatten(r, true))];
+  if (n.fill && n.closed && outlines.filter((pts) => pts.length > 2 && inPoly(pt, pts)).length % 2 === 1) return true; // even-odd, like the fill
+  for (const pts of outlines) for (let i = 0; i + 1 < pts.length; i++) if (segDist(pt, pts[i], pts[i + 1]) <= near) return true;
+  return outlines[0].length === 1 && Math.hypot(pt[0] - outlines[0][0][0], pt[1] - outlines[0][0][1]) <= near;
 }
 
 const mapAnchor = (a, f) => { const o = { ...a }; [o.x, o.y] = f(a.x, a.y); if (a.ix !== undefined) [o.ix, o.iy] = f(a.ix, a.iy); if (a.ox !== undefined) [o.ox, o.oy] = f(a.ox, a.oy); return o; };
 /** Move a shape in place by dx, dy. */
 export function translate(n, dx, dy) {
-  if (n.type === 'path') n.anchors = n.anchors.map((a) => mapAnchor(a, (x, y) => [x + dx, y + dy]));
+  if (n.type === 'path') { const f = (x, y) => [x + dx, y + dy]; n.anchors = n.anchors.map((a) => mapAnchor(a, f)); if (n.rings) n.rings = n.rings.map((r) => r.map((a) => mapAnchor(a, f))); }
   else if (n.x !== undefined) { n.x += dx; n.y += dy; }
 }
 /** Fit a shape from box `b` into box `nb` in place: a path's points scale, text grows its letters with the height. */
 export function scaleShape(n, b, nb) {
   const sx = (nb.x1 - nb.x0) / Math.max(b.x1 - b.x0, 1e-12), sy = (nb.y1 - nb.y0) / Math.max(b.y1 - b.y0, 1e-12), f = (x, y) => [nb.x0 + (x - b.x0) * sx, nb.y0 + (y - b.y0) * sy];
-  if (n.type === 'path') { n.anchors = n.anchors.map((a) => mapAnchor(a, f)); return; }
+  if (n.type === 'path') { n.anchors = n.anchors.map((a) => mapAnchor(a, f)); if (n.rings) n.rings = n.rings.map((r) => r.map((a) => mapAnchor(a, f))); return; }
   const [x0, y0] = f(n.x, n.y), [x1, y1] = f(n.x + n.w, n.y + n.h);
   n.x = Math.min(x0, x1); n.y = Math.min(y0, y1); n.w = Math.abs(x1 - x0); n.h = Math.abs(y1 - y0);
   if (n.type === 'text') n.size *= Math.abs(sy);
@@ -126,3 +128,26 @@ export function textBox(text, size, measure) {
 export const cssFont = (n, px) => `${n.weight === 700 ? 700 : 400} ${px}px ${FONTS[n.font] || FONTS.sans}`;
 /** A colour is #rrggbb. */
 export const isColour = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+/** The closed outlines of a shape as polygons [[x, y], ...], curves cut into short pieces: what combining shapes works on. */
+export function outlinesOf(n, pieces = 24) {
+  if (n.type === 'rect') {
+    const r = Math.min(n.radius || 0, n.w / 2, n.h / 2); if (!(r > 0)) return [[[n.x, n.y], [n.x + n.w, n.y], [n.x + n.w, n.y + n.h], [n.x, n.y + n.h]]];
+    const out = [], c = [[n.x + n.w - r, n.y + r, -Math.PI / 2], [n.x + n.w - r, n.y + n.h - r, 0], [n.x + r, n.y + n.h - r, Math.PI / 2], [n.x + r, n.y + r, Math.PI]];
+    for (const [cx, cy, a0] of c) for (let k = 0; k <= pieces / 4; k++) { const a = a0 + (k / (pieces / 4)) * (Math.PI / 2); out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+    return [out];
+  }
+  if (n.type === 'ellipse') { const out = [], k = Math.max(pieces * 2, 32); for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2; out.push([n.x + n.w / 2 + (n.w / 2) * Math.cos(a), n.y + n.h / 2 + (n.h / 2) * Math.sin(a)]); } return [out]; }
+  if (n.type === 'path') return [flatten(n.anchors, true, pieces), ...(n.rings || []).map((r) => flatten(r, true, pieces))].map((p) => (p.length > 1 && p[0][0] === p.at(-1)[0] && p[0][1] === p.at(-1)[1] ? p.slice(0, -1) : p)).filter((p) => p.length > 2);
+  return [];
+}
+/** Twice the signed area of a polygon (positive when it runs clockwise with y down). */
+export const area2 = (p) => { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += (p[j][0] + p[i][0]) * (p[i][1] - p[j][1]); return -a; };
+/** The key points of a layer that a pointer snaps to: corners, middles of sides and the centre of a box; a path's points. */
+export function snapPointsOf(n, box) {
+  if (n.type === 'path') return [...n.anchors, ...(n.rings || []).flat()].map((a) => [a.x, a.y]);
+  const b = box, mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
+  return [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1], [mx, b.y0], [b.x1, my], [mx, b.y1], [b.x0, my], [mx, my]];
+}
+/** The point nearest `p` within `tol`, or null. */
+export function nearestPoint(points, p, tol) { let best = null, d = tol; for (const q of points) { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= d) { d = e; best = q; } } return best; }
