@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.thermal-3d",
-  "name": "Thermal 3D",
-  "version": "0.1.1",
+  "name": "Heat 3D",
+  "version": "0.1.2",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Steady and transient heat conduction on a voxel grid, with PCB and body heat sources. An estimate; no 3D reference exists yet.",
+  "description": "Follows heat through the walls and parts in 3D, at rest or over time, and shows the hot spots on the model. Slower than Heat. An estimate; there is no 3D reference for it yet.",
   "main": "main.js",
   "permissions": ["doc.read", "geometry.read", "storage", "agent.tools", "compute.gpu"],
   "contributes": {

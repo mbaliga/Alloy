@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.fatigue",
-  "name": "Fatigue and thermal cycling",
-  "version": "0.1.0",
+  "name": "Fatigue",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Fatigue life of printed parts under repeated shots, thermal cycling and humidity. Life overlay and ranked risk flags; an estimate, never a sign-off.",
+  "description": "How long a printed part lasts under repeated drops or shots, hot and cold cycles and damp. Colors the weak spots and ranks the risks. An estimate for comparing designs, never a sign-off.",
   "main": "main.js",
   "permissions": [
     "doc.read"

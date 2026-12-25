@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.wall-mount",
   "name": "Wall mount",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A template. Puts four ears on the sides of the enclosure's base, flush with its bottom face, so the case screws flat to a wall: round clearance holes, or keyhole slots to hang it on screw heads. Screw sizes are typical pan-head values.",
+  "description": "Four ears level with the back of the case, so it screws flat to a wall. Choose round holes, or keyholes to hang it on the screw heads. Sizes are typical for pan-head screws.",
   "main": "main.js",
   "permissions": ["doc.ops", "checks"],
   "contributes": {

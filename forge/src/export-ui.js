@@ -63,11 +63,12 @@ export async function analysisSections(S, runner) {
   if (!runner || !S.result) return out;
   let setup; try { setup = resolveSetup(P, S.result); } catch (_) { return out; }
   let fresh = new Set(); try { fresh = new Set((await runner.summaries(P, S.result)).map((s) => s.id)); } catch (_) { /* no build */ }
-  const conds = (P.analysis && P.analysis.conditions) || { limits: {} };
+  const conds = (P.analysis && P.analysis.conditions) || { limits: {} }, bs = S.result.bodies.filter((b) => b.bbox);
+  const bbox = bs.length ? { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.bbox.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.bbox.max[k]))) } : null;
   for (const d of runner.declared(P)) {
     const r = runner.lastResult(d.ext, d.item.id); if (!r) continue;
     const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
-    let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits }); } catch (_) { /* a result with no sentence */ }
+    let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, bbox }); } catch (_) { /* a result with no sentence */ }
     const c = setup.conditions, assumptions = [];
     for (const h of c.heat || []) assumptions.push({ text: `${h.power_W} W of heat in ${h.target.pcb != null ? 'the board part ' + h.target.pcb : 'body ' + h.target.body}${h.assumed ? ` (${powerWhy(h.basis)}, ${ASSUMED_POWER_W} W was assumed: set the real power under Analyze > Conditions)` : ' (set by you)'}`, assumed: !!h.assumed });
     if (c.ambient) assumptions.push({ text: `Ambient ${r1(c.ambient.temperature_K - 273.15)} °C, ${c.ambient.airspeed_ms > 0 ? 'forced air ' + c.ambient.airspeed_ms + ' m/s' : 'still air'}${c.ambient.temperature_set ? '' : ' (nothing was set: room temperature)'}`, assumed: !c.ambient.temperature_set });

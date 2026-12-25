@@ -1,0 +1,214 @@
+{
+ "id": "xyz.mdhv.print-cost",
+ "name": "Print cost",
+ "version": "0.1.0",
+ "forgeApi": "^1.0",
+ "author": "Madhav Baliga",
+ "licence": "Alloy Paid Commercial Licence",
+ "description": "What the design costs to print and how long it takes, before you slice it: filament, supports, electricity and time on the printer, at your own prices. Shows which faces need supports. An estimate.",
+ "main": "main.js",
+ "permissions": [
+  "doc.read",
+  "geometry.read",
+  "agent.tools"
+ ],
+ "contributes": {
+  "analyses": [
+   {
+    "id": "print-cost",
+    "label": "Print cost",
+    "validity": "estimate",
+    "description": "Filament, time and cost of printing every body, and where it needs supports. An estimate: your slicer has the last word.",
+    "fields": [
+     "overhang"
+    ],
+    "settings": [
+     {
+      "key": "profile",
+      "label": "Printer",
+      "kind": "enum",
+      "opts": [
+       "standard",
+       "fast"
+      ],
+      "def": "standard",
+      "tip": "Standard prints at 30 to 80 mm/s, fast at 180 to 250 mm/s."
+     },
+     {
+      "key": "layer",
+      "label": "Layer height",
+      "kind": "num",
+      "unit": "mm",
+      "def": 0.2,
+      "min": 0.08,
+      "max": 0.6,
+      "tip": "Thinner layers look smoother and take longer."
+     },
+     {
+      "key": "walls",
+      "label": "Walls",
+      "kind": "num",
+      "unit": "",
+      "def": 2,
+      "min": 1,
+      "max": 8,
+      "tip": "Lines side by side in each outer wall."
+     },
+     {
+      "key": "infill",
+      "label": "Infill",
+      "kind": "num",
+      "unit": "%",
+      "def": 15,
+      "min": 0,
+      "max": 100,
+      "tip": "How full the inside is."
+     },
+     {
+      "key": "supports",
+      "label": "Supports",
+      "kind": "bool",
+      "def": true,
+      "tip": "On puts supports under every face that hangs past 45 degrees."
+     },
+     {
+      "key": "currency",
+      "label": "Currency",
+      "kind": "enum",
+      "opts": [
+       "EUR",
+       "USD",
+       "GBP",
+       "INR"
+      ],
+      "def": "EUR",
+      "tip": "Only the sign changes: type your prices in the same currency."
+     },
+     {
+      "key": "price_kg",
+      "label": "Filament price",
+      "kind": "num",
+      "unit": "per kg",
+      "def": 20,
+      "min": 0,
+      "max": 10000,
+      "tip": "What you pay for a kilogram."
+     },
+     {
+      "key": "machine_hour",
+      "label": "Printer cost",
+      "kind": "num",
+      "unit": "per hour",
+      "def": 0,
+      "min": 0,
+      "max": 1000,
+      "tip": "What an hour on the printer costs you. 0 leaves it out."
+     },
+     {
+      "key": "watts",
+      "label": "Power",
+      "kind": "num",
+      "unit": "W",
+      "def": 100,
+      "min": 0,
+      "max": 5000,
+      "tip": "Average draw while printing."
+     },
+     {
+      "key": "price_kwh",
+      "label": "Electricity",
+      "kind": "num",
+      "unit": "per kWh",
+      "def": 0.3,
+      "min": 0,
+      "max": 100,
+      "tip": "Your price for a kilowatt-hour."
+     },
+     {
+      "key": "failed",
+      "label": "Failed prints",
+      "kind": "num",
+      "unit": "%",
+      "def": 5,
+      "min": 0,
+      "max": 90,
+      "tip": "The share of prints you throw away. The good ones pay for them."
+     }
+    ],
+    "checks": [
+     {
+      "id": "print-cost",
+      "label": "Print cost ≤ limit",
+      "metric": "print_cost",
+      "op": "<=",
+      "limit": 10,
+      "unit": ""
+     },
+     {
+      "id": "print-time",
+      "label": "Print time ≤ limit",
+      "metric": "print_time",
+      "op": "<=",
+      "limit": 24,
+      "unit": "h"
+     }
+    ]
+   }
+  ],
+  "agentTools": [
+   {
+    "id": "print-cost",
+    "label": "Print cost",
+    "description": "Estimate filament (g, m), print time (h) and cost of the current design, per body, with the support share. Settings given here are used for this answer only; the project keeps its own. Use it to compare variants, or when asked what a print costs or how long it takes.",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "profile": {
+       "type": "string",
+       "enum": [
+        "standard",
+        "fast"
+       ]
+      },
+      "layer": {
+       "type": "number"
+      },
+      "walls": {
+       "type": "number"
+      },
+      "infill": {
+       "type": "number"
+      },
+      "supports": {
+       "type": "boolean"
+      },
+      "currency": {
+       "type": "string",
+       "enum": [
+        "EUR",
+        "USD",
+        "GBP",
+        "INR"
+       ]
+      },
+      "price_kg": {
+       "type": "number"
+      },
+      "machine_hour": {
+       "type": "number"
+      },
+      "watts": {
+       "type": "number"
+      },
+      "price_kwh": {
+       "type": "number"
+      },
+      "failed": {
+       "type": "number"
+      }
+     }
+    }
+   }
+  ]
+ }
+}

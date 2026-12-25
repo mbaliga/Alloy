@@ -1,0 +1,51 @@
+{
+  "id": "xyz.mdhv.strain-relief",
+  "name": "Strain relief",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "Holds a cable where it leaves the case, so a pull never reaches the solder joint or the connector. A printed tongue takes an ordinary cable tie. The cable goes through its own hole, or stays in its connector.",
+  "main": "main.js",
+  "permissions": ["doc.ops", "checks"],
+  "contributes": {
+    "featureTypes": [
+      {
+        "id": "cable-tongue", "label": "Strain relief", "icon": "⊸", "frame": "enclosure",
+        "desc": "A tongue with a saddle and two slots, so a cable tie holds the cable at the case",
+        "fields": [
+          { "k": "exit", "kind": "enum", "opts": ["auto", "hole", "port"], "def": "auto", "tip": "hole = the cable gets its own hole in the side wall; port = the cable is plugged into a connector and is held behind the plug; auto = a hole where one fits, else a connector (the grip row says which and why)" },
+          { "k": "side", "kind": "enum", "opts": ["auto", "left", "right", "front", "rear"], "def": "auto", "tip": "Which wall the cable leaves through. A hole can only go in the left or right wall" },
+          { "k": "port", "kind": "text", "def": "", "tip": "The connector to hold the cable of, by its name on the board. Blank = the first one that opens through a wall" },
+          { "k": "cable", "kind": "num", "def": "5", "tip": "Outside diameter of the cable (mm), 1.5 to 14" },
+          { "k": "tie", "kind": "num", "def": "2.5", "tip": "Width of the cable tie (mm): 2.5, 3.6 or 4.8 are the common ones" },
+          { "k": "reach", "kind": "num", "def": "0", "tip": "From the wall to the middle of the tie (mm). 0 = 10 mm at a hole, 24 mm behind a plug" },
+          { "k": "position", "kind": "num", "def": "", "opt": true, "tip": "Where along the wall the hole goes (mm, the x of the design). Blank = as near the middle as it is clear" }
+        ]
+      }
+    ],
+    "checks": [
+      { "id": "relief-grip", "label": "Cable tie holds the cable, not the plug" },
+      { "id": "relief-pull", "label": "Tongue takes a 60 N pull (estimate)" },
+      { "id": "relief-fused", "label": "Tongue is fused to the base and the cable has a clear way in" }
+    ],
+    "templates": [
+      {
+        "id": "strain-relief", "label": "Strain relief", "kind": "mount", "featureType": "cable-tongue",
+        "checks": ["relief-grip", "relief-pull", "relief-fused"],
+        "words": ["strain relief", "strain-relief", "cable relief", "cable clamp", "cable grip", "cable anchor", "cable exit", "cable tie mount", "hold the cable", "secure the cable"],
+        "options": [
+          { "words": ["plugged in", "behind the plug", "usb cable", "connector"], "set": { "exit": "port" } },
+          { "words": ["cable hole", "through a hole", "through the wall", "own hole"], "set": { "exit": "hole" } },
+          { "words": ["left side", "left wall", "on the left"], "set": { "side": "left" } },
+          { "words": ["right side", "right wall", "on the right"], "set": { "side": "right" } },
+          { "number": "mm", "field": "cable" }
+        ],
+        "architectures": ["sleeve", "clamshell", "snap", "slide"],
+        "quality": "typical",
+        "source": "Common cable tie widths (2.5, 3.6 and 4.8 mm), and the 60 N cord pull of IEC 60335-1 for appliances of 1 to 4 kg. Typical values. The tie's grip on the cable is not calculated.",
+        "ai": "A tongue on the case with a saddle and two slots: a cable tie holds the cable so a pull does not reach the joint. Fields: exit auto|hole|port (hole = own hole in a side wall, needs a tall base, so sleeve or slide; port = holds a cable plugged into a connector), side auto|left|right|front|rear, port (connector name), cable mm (diameter), tie mm (width), reach mm (0 = auto), position mm (x of the hole)."
+      }
+    ]
+  }
+}

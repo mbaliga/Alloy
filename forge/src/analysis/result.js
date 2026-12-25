@@ -27,7 +27,7 @@ export async function inputsHash({ ext, version, analysis, setup, bodies, extDat
 
 const isTyped = (d) => d instanceof Float32Array;
 
-/** Throws an Error listing the first problem. `meshes` ({name: vertexCount}) lets surface fields be checked against their body. */
+/** Throws an Error listing the first problem. `meshes` ({name: vertexCount or {vertices, triangles}}) lets surface fields be checked against their body. */
 export function validateResult(r, meshes = {}) {
   const bad = (m) => { throw new Error('invalid analysis result: ' + m); };
   if (!r || typeof r !== 'object') bad('not an object');
@@ -97,7 +97,9 @@ export function validateResult(r, meshes = {}) {
     bytes += f.data.byteLength;
     if (f.kind === 'surface') {
       if (typeof f.body !== 'string') bad(`field ${f.name}: a surface field needs the name of its body`);
-      if (f.body in meshes && f.data.length !== meshes[f.body]) bad(`field ${f.name}: ${f.data.length} values for ${meshes[f.body]} vertices of "${f.body}" (one value per vertex, in the order of the body mesh)`);
+      if (f.per !== undefined && f.per !== 'vertex' && f.per !== 'triangle') bad(`field ${f.name}: per must be "vertex" or "triangle"`);
+      const size = meshes[f.body], tri = f.per === 'triangle', want = size && typeof size === 'object' ? (tri ? size.triangles : size.vertices) : tri ? undefined : size;
+      if (want !== undefined && f.data.length !== want) bad(`field ${f.name}: ${f.data.length} values for ${want} ${tri ? 'triangles' : 'vertices'} of "${f.body}" (one value per ${tri ? 'triangle' : 'vertex'}, in the order of the body mesh)`);
     } else {
       const g = f.grid;
       if (!g || !(Array.isArray(g.origin) && g.origin.length === 3 && g.origin.every(Number.isFinite)) || !(g.h > 0) || !(Array.isArray(g.dims) && g.dims.length === 3 && g.dims.every((n) => Number.isInteger(n) && n > 0))) bad(`field ${f.name}: a ${f.kind} field needs grid { origin:[x,y,z] mm, h mm, dims:[nx,ny,nz] }`);

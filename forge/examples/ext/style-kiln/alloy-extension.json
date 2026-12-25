@@ -1,0 +1,34 @@
+{
+  "id": "xyz.mdhv.style-kiln",
+  "name": "Kiln",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "Makes the case look like fired clay: plain walls, full round corners and a deep terracotta. It changes only the look and can be taken off again. A saved design keeps the look without the pack.",
+  "main": "main.js",
+  "permissions": [],
+  "contributes": {
+    "stylePacks": [
+      {
+        "id": "kiln",
+        "label": "Kiln",
+        "words": [
+          "kiln",
+          "kiln style",
+          "kiln look",
+          "kiln style pack",
+          "terracotta",
+          "fired clay"
+        ],
+        "set": {
+          "style": "monolith"
+        },
+        "radiusScale": 1.9,
+        "color": "#A0361A",
+        "rubric": "Kiln style: it should read as one piece of fired clay. Plain walls with no pattern, corners as round as the case allows, one deep terracotta. Judge a calm outline and clean openings. Texture and hard edges count against it.",
+        "ai": "Kiln: plain walls, corner radii x1.9, deep terracotta. For a case that should look like pottery."
+      }
+    ]
+  }
+}

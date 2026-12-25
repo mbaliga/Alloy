@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.style-workshop",
-  "name": "Style pack: Workshop",
-  "version": "0.1.0",
+  "name": "Workshop",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A style pack, data only. Workshop: a coarse cell texture, tighter corners and safety orange, so the case looks like a tool. Applying it writes those values into the enclosure; a saved design keeps them if the pack is removed.",
+  "description": "Makes the case look like a tool: a deep cell texture, tighter corners and safety orange. It changes only the look and can be taken off again. A saved design keeps the look without the pack.",
   "main": "main.js",
   "permissions": [],
   "contributes": {

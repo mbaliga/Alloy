@@ -26,6 +26,7 @@ const METRICS = {
   modes_found: 'Modes found', q_factor: 'Damping (Q, assumed)', pulses_evaluated: 'Pulses evaluated', dynamic_amplification_recoil: 'Dynamic amplification, recoil', dynamic_amplification_drop: 'Dynamic amplification, drop', shock_recoil_over_a3_static: 'Shock stress over the Structural stress',
   continuous_max_component_temp: 'Hottest part, left running', avg_max_component_temp: 'Hottest part, average', continuous_max_outer_surface_temp: 'Outer surface, left running', avg_max_outer_surface_temp: 'Outer surface, average',
   continuous_max_temp: 'Hottest point, left running', avg_max_temp: 'Hottest point, average', average_heat: 'Average heat', use_period: 'One on and off period', use_settle_time: 'Time to settle', use_cool_time: 'Time to cool (within 2 K)', use_settled: 'Settled',
+  print_cost: 'Cost to print', print_time: 'Print time', filament_g: 'Filament', filament_m: 'Filament length', support_g: 'Of which supports', cost_filament: 'Filament cost', cost_power: 'Electricity', cost_machine: 'Printer time', cost_failed: 'Share for failed prints',
   plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
 };
 // The same metric id can mean a slightly different thing in each analysis: say which, in one clause, on the card that shows it.
@@ -48,6 +49,7 @@ export function metricLabel(id) {
   if (METRICS[k]) return METRICS[k];
   // one temperature per part: component_temp_USB_DATA -> "Part temperature (USB DATA)" (the part's own spelling is kept)
   const m = raw.match(/^component_temp[_:](.+)$/i); if (m) return `Part temperature (${m[1].replace(/_+/g, ' ').trim()})`;
+  const fb = raw.match(/^filament_(.+)$/i); if (fb) return `Filament (${fb[1].replace(/_+/g, ' ').trim()})`; // filament per body
   return humanize(k);
 }
 
@@ -161,6 +163,7 @@ export function fmtValue(metric, value, unit) {
   if (/^use_(?:period|settle_time|cool_time)$/i.test(String(metric))) return fmtDur(value); // a time in the words a person uses: 10 min, 1.5 h
   if (YESNO.has(String(metric).toLowerCase()) && (value === 0 || value === 1)) return value ? 'yes' : 'no'; // a flag reads as a word, never as 1 or 0
   if (/(error|residual)/i.test(String(metric)) && Math.abs(value) < 1e-3) return 'about 0' + u;
+  if (/^(print_cost|cost_\w+)$/.test(String(metric))) return value.toFixed(2) + u; // money, always with its cents
   const d = unit in DEC ? DEC[unit] : null;
   let s;
   if (d != null) s = value.toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');

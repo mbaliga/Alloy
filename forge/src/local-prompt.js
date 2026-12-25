@@ -46,7 +46,7 @@ function clamshellNote(project, asm, o) {
   } catch (e) { return ''; }
 }
 
-/** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
+/** localPlan(text, project) -> { ops, run, say, understood }. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | 'cost' | null. */
 export function localPlan(text, project) {
   if (!hasTemplates()) return basePlan(text, project); // no template or style pack installed: exactly the rules there were before E8
   const pt = planTemplates(text, project); if (!pt) return basePlan(text, project);
@@ -60,7 +60,7 @@ export function localPlan(text, project) {
   const ops = r.understood ? [...r.ops] : [];
   const needsEnc = pt.ops.some((o) => o.op === 'apply_template' || o.op === 'apply_style');
   if (needsEnc && !enc && !ops.some((o) => o.op === 'design_enclosure')) {
-    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ')} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
+    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ').replace(/^./, (c) => c.toUpperCase())} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
     ops.push({ op: 'design_enclosure', asset: asm });
   }
   ops.push(...pt.ops);
@@ -68,6 +68,9 @@ export function localPlan(text, project) {
   const say = r.understood && r.say ? r.say.replace(RULED, ` ${did}${RULED}`) : `${!enc && ops[0] && ops[0].op === 'design_enclosure' ? 'Designed a fitted enclosure (default settings). ' : ''}${did}${RULED}`;
   return { ops, run: r.understood ? r.run : null, say, understood: true };
 }
+
+// "how much will this cost to print", "print time", "how much filament": the Print cost analysis
+const COST_WORDS = /\b(?:print(?:ing)?\s+(?:costs?|price|times?)|(?:costs?|price|how long|how much|time)\b[^.;]*\b(?:to\s+)?(?:3d[- ]?)?print(?:ing)?|how much (?:filament|plastic)|filament (?:cost|use|needed|weight))\b/;
 
 function basePlan(text, project) {
   // ORGANIC: towers, canopies, pavilions and edits of them (src/organic-ai.js). With an imported assembly in the project and no tower-like noun, "organic", "flowing" and
@@ -95,7 +98,8 @@ function basePlan(text, project) {
   const baseWords = has(t, /\b(enclosure|case|housing|box|shell|design|make|build|fit(ted)?|rugged|tough|sturdy|style|pattern|honeycomb|texture|organic|smooth|flowing|blobby|rounded)\b/) || has(t, CLAMSHELL_WORDS) || has(t, SNAP_WORDS) || has(t, SLIDE_WORDS); // "two halves, screwed together" (or "clips together", "sliding lid") asks for a design too
   const wantsDesign = rc.words || baseWords || lever || hasNeg;
   const negOnly = !rc.words && !baseWords && !lever;
-  const wantsRun = has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/);
+  const wantsCost = has(t, COST_WORDS);
+  const wantsRun = wantsCost || has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop)\b/);
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
     const o = { op: 'design_enclosure', asset: asm };
     if (has(t, /\b(bullet|tapered|snout|streamlin\w*|aerodynamic)\b/)) { o.style = 'bullet'; said.push('tapered (bullet) body'); }
@@ -173,8 +177,9 @@ function basePlan(text, project) {
   const fan = num(t, /(\d+(?:\.\d+)?)\s*m\/s/);
   if (fan != null && fan >= 0 && fan <= 100) { ops.push({ op: 'set_ambient', ambient: { airspeed_ms: fan } }); said.push(`${fan} m/s air`); }
 
-  if (wantsRun && (!ops.some((o) => o.op === 'design_enclosure') || has(t, /\b(then|and then|and run|and analy[sz]e|and check|run|analy[sz]e|how hot)\b/))) {
-    if (has(t, /\b(3d heat|thermal 3d|heat 3d|voxel)\b/)) run = 'thermal3d';
+  if (wantsRun && (!ops.some((o) => o.op === 'design_enclosure') || has(t, /\b(then|and then|and run|and analy[sz]e|and check|run|analy[sz]e|how hot)\b/) || wantsCost)) {
+    if (wantsCost) run = 'cost';
+    else if (has(t, /\b(3d heat|thermal 3d|heat 3d|voxel)\b/)) run = 'thermal3d';
     else if (has(t, /\b(airflow|air flow|flow|vents?|fan|convection|cfd)\b/)) run = 'airflow';
     else if (has(t, /\b(strength|structural|stress|drop|load|stiff\w*)\b/)) run = 'structural';
     else if (has(t, /\b(heat|thermal|temperature|hot|cool\w*|degrees)\b/) || has(t, /\b(analy[sz]e|analysis|simulate)\b/)) run = 'thermal';
@@ -185,7 +190,7 @@ function basePlan(text, project) {
     ? 'No AI model is set up: simple rules found nothing to do. Try "compact enclosure with a honeycomb pattern", "rugged, 3 mm walls" or "run the heat analysis". Add an AI key in Settings for free-form requests.'
     : 'No AI model is set up: simple rules found nothing to do. Import a board first (Import, PCB assembly). Or add an AI key in Settings.';
   else if (floorMsg && !ops.length && !run) msg = floorMsg + ' (Read by rules: no AI model was used.)';
-  else msg = (floorMsg ? floorMsg + ' ' : '') + (ops.some((o) => o.op === 'design_enclosure') ? `Designed a fitted enclosure (${said.join(', ') || 'default settings'}).` : said.length ? `Set ${said.join(', ')}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run} analysis.` : '') + ' (Read by rules: no AI model was used.)';
+  else msg = (floorMsg ? floorMsg + ' ' : '') + (ops.some((o) => o.op === 'design_enclosure') ? `Designed a fitted enclosure (${said.join(', ') || 'default settings'}).` : said.length ? `Set ${said.join(', ')}.` : '') + (run ? ` Running the ${run === 'thermal3d' ? 'heat 3D' : run === 'thermal' ? 'heat' : run === 'cost' ? 'print cost' : run} analysis.` : '') + ' (Read by rules: no AI model was used.)';
   if (notes.length && ops.length) msg = msg.replace(' (Read by rules: no AI model was used.)', ` ${notes.join(' ')} (Read by rules: no AI model was used.)`);
   return { ops, run, say: msg, understood };
 }

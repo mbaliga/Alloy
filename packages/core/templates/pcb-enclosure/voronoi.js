@@ -73,9 +73,18 @@ export function insetConvex(poly, d) {
  * where each polygon is the Voronoi cell, inset by gap/2 (mitre), opened by `round` (inset then dilate: corners rounded
  * with radius `round`). The caller builds the rounded shape (true arcs) from `core` (inset by round) + radius `r`.
  */
-export function cellLayout({ window: win, nx = 10, ny = 3, jitter = 0.28, gap = 1.1, round = 0.6, minArea = 4, seed = 11, density = 1 }) {
+export function cellLayout(opts) {
+  const { window: [x0, x1, y0, y1], nx = 10, ny = 3, gap = 1.1, minArea = 4, density = 1 } = opts;
+  const cols = Math.max(1, Math.round(nx * density)), rows = Math.max(1, Math.round(ny * density)), asked = layCells(opts, cols, rows);
+  if (asked.cells.length >= 0.7 * cols * rows) return asked;
+  // A low case: the grid asked for makes cells too small to keep, and the few that stay look like damage. Fewer, larger cells fill the
+  // same window: at most as many as fit at the pitch of the smallest cell that is kept.
+  const pitch = Math.sqrt(minArea) + gap + 0.5, fit = layCells(opts, Math.max(1, Math.min(cols, Math.floor((x1 - x0) / pitch))), Math.max(1, Math.min(rows, Math.floor((y1 - y0) / pitch))));
+  return fit.cells.length > asked.cells.length ? fit : asked;
+}
+
+function layCells({ window: win, jitter = 0.28, gap = 1.1, round = 0.6, minArea = 4, seed = 11 }, nx, ny) {
   const [x0, x1, y0, y1] = win;
-  nx = Math.max(1, Math.round(nx * density)); ny = Math.max(1, Math.round(ny * density));
   const rnd = new MT19937(seed);
   const pts = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {

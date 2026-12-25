@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.runner",
   "name": "Alloy Runner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Sends the design to your own Alloy Runner (gmsh, Elmer) for structural and thermal results. Geometry leaves the browser only when you confirm, and only to the address in Settings.",
+  "description": "Sends the design to a solver you run on your own computer or server, for full 3D strength and heat results. Nothing leaves the browser until you confirm, and it goes only to the address you set.",
   "main": "main.js",
   "permissions": [
     "doc.read",

@@ -20,7 +20,7 @@ export function plainText(t) {
     .trim();
 }
 const NOT_RUN = /not run yet/i;
-const SOURCE = { 'thermal-estimate': 'Heat', 'thermal-3d': 'Heat 3D', airflow: 'Airflow', structural: 'Strength', fatigue: 'Fatigue' };
+const SOURCE = { 'thermal-estimate': 'Heat', 'thermal-3d': 'Heat 3D', airflow: 'Airflow', structural: 'Strength', fatigue: 'Fatigue', 'print-cost': 'Print cost' };
 /** The scorecard labels, one per row. Two rows that would read the same (the Heat and the Heat 3D outer-surface checks) name the analysis they come from. Pure. */
 export function scoreLabels(checks) {
   const base = checks.map((c) => checkLabel(c.label, c.pass)), seen = {};
