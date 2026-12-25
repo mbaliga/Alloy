@@ -81,6 +81,14 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand
+      - name: The same on a part of the real Hyderabad, made from open data
+        if: github.event_name == 'workflow_dispatch' && (success() || failure()) # by hand only, since it reads 60 MB from Overture's public store
+        run: |
+          node tools/make-city.mjs "Hyderabad" IN 78.44,17.33,78.51,17.39 "$RUNNER_TEMP/city"
+          npm run test:start -- --shots "$RUNNER_TEMP/shots" --real "$RUNNER_TEMP/city"
+        env:
+          BROWSER: ${{ matrix.browser }}
+          SHOTS_IN_LOG: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
