@@ -43,11 +43,6 @@ jobs:
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
-      - name: The first page, choosing a city and drawing a region
-        if: success() || failure()
-        run: npm run test:start -- --shots "$RUNNER_TEMP/shots"
-        env:
-          SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,3 +51,39 @@ jobs:
           path: |
             ${{ runner.temp }}/shots
             plan/dist
+
+  start:
+    name: First page in ${{ matrix.browser }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit] # WebKit is what every browser on an iPhone and iPad runs on
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: plan/package-lock.json
+      - run: npm ci && npm run build
+      - name: Install Playwright, and WebKit where it is needed
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          tools_dir="$RUNNER_TEMP/playwright"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          if [ "$BROWSER" != chromium ]; then (cd "$tools_dir" && npx playwright install --with-deps "$BROWSER"); fi
+          printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Choosing a city and drawing a region
+        run: npm run test:start -- --shots "$RUNNER_TEMP/shots"
+        env:
+          BROWSER: ${{ matrix.browser }}
+          SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-plan-first-page-${{ matrix.browser }}
+          retention-days: 5
+          path: ${{ runner.temp }}/shots

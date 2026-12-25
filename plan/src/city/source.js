@@ -14,7 +14,7 @@ const wait = (ms, stop) => new Promise((ok, no) => { const t = setTimeout(ok, ms
 /** The live map: where its tiles are is asked once, because the address changes with each week's map. */
 export function liveMap(server = MAP_SERVER, get = fetch) {
   let at = null; const where = () => (at = at || get(server).then(async (r) => { if (!r.ok) throw new Error(`The map server said no (${r.status}).`); const j = await r.json(); if (!/^https:\/\//.test(j.tiles?.[0] || '')) throw new Error('The map server gave no map.'); return j; }).catch((e) => { at = null; throw e; }));
-  return { credit: MAP_CREDIT, minZoom: 0, maxZoom: 14, async tile(z, x, y) { const j = await where(), n = 2 ** z; if (y < 0 || y >= n) return null; const r = await get(j.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y)); if (r.status === 404 || r.status === 204) return null; if (!r.ok) throw new Error(`The map server said no (${r.status}).`); return new Uint8Array(await r.arrayBuffer()); } };
+  return { credit: MAP_CREDIT, minZoom: 0, maxZoom: 14, async tile(z, x, y) { const j = await where(), n = 2 ** z; if (y < 0 || y >= n) return null; const url = j.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y); let r = await get(url).catch(() => null); if (!r || r.status === 429 || r.status >= 500) { await new Promise((ok) => setTimeout(ok, 1200)); r = await get(url); } if (r.status === 404 || r.status === 204) return null; if (!r.ok) throw new Error(`The map server said no (${r.status}).`); return new Uint8Array(await r.arrayBuffer()); } };
 }
 
 /** The outline with room to spare, as a box, and the part of the query that names it. A long or slanted region asks for its own shape, not for the whole box round it. */
