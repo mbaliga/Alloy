@@ -1,6 +1,7 @@
 // What is within a walk: times along the footways and streets to the nearest place of each kind.
 import { hyp, centroid, Grid, nearest } from './geo.js';
 import { heap } from './sim.js';
+import { living } from './people.js';
 
 export const WALK = 1.33; // m/s, about 4.8 km/h
 const SKIP = new Set(['motorway', 'trunk']);
@@ -23,16 +24,16 @@ export function walkTimes(g, places) {
   while (H.size) { const [t, i] = H.pop(); if (t > T[i]) continue; const e = g.E[i]; for (let k = 0; k < e.length; k += 2) { const q = t + e[k + 1] / WALK; if (q < T[e[k]]) { T[e[k]] = q; H.push(q, e[k]); } } }
   return T;
 }
-/** For each kind of place: how many buildings are within 5, 10 and 15 minutes' walk, and each building's time. */
+/** For each kind of place: the share of the people living here who are within 5, 10 and 15 minutes' walk, and each building's time. */
 export function walkReport(view, facts = []) {
   const g = walkGraph(view), homes = [];
-  for (const b of view.buildings) { if (b.use === 'minor') continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: 1 }); }
-  for (const [p, f] of facts) if (f.homes || f.jobs) { const s = snap(g, f.x, f.y); homes.push({ id: p.id, s, w: 1 }); }
+  for (const b of view.buildings) { if (b.use === 'minor') continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: living(b).people }); }
+  for (const [p, f] of facts) if (f.homes || f.jobs) { const s = snap(g, f.x, f.y); homes.push({ id: p.id, s, w: f.people }); }
   const kinds = {};
   for (const kind of ['transit', 'food', 'school', 'health', 'park']) {
     const at = view.places.filter((p) => p.kind === kind), T = walkTimes(g, at), time = new Map(); let n5 = 0, n10 = 0, n15 = 0, n = 0;
     for (const h of homes) { const t = h.s ? Math.min(T[h.s.a] + h.s.da / WALK, T[h.s.b] + h.s.db / WALK) + h.s.d / WALK : Infinity; time.set(h.id, t); n += h.w; if (t <= 300) n5 += h.w; if (t <= 600) n10 += h.w; if (t <= 900) n15 += h.w; }
     kinds[kind] = { places: at.length, share5: n ? n5 / n : 0, share10: n ? n10 / n : 0, share15: n ? n15 / n : 0, time, T };
   }
-  return { graph: g, kinds, buildings: homes.length };
+  return { graph: g, kinds, buildings: homes.length, people: homes.reduce((a, h) => a + h.w, 0) };
 }

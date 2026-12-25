@@ -4,6 +4,7 @@ import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copi
 import { pathOf } from './path.js';
 import { unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
+const PLINTH = 1500; // a floor raised by more than this stands on something else: columns, or a level that is not drawn yet
 const ENCLOSES = 1800; // a wall lower than this (a parapet, a counter) does not make a room
 
 /**
@@ -87,6 +88,7 @@ export function resolve(doc, wasm) {
     });
   }
   const below = (l) => levels[l.index - 1] || null, outlineFor = (l) => l.outline || (below(l) ? outlineFor(below(l)) : null);
+  const stairs = [];
   for (const e of all) {
     if (e.type === 'wall' || e.type === 'dormer') continue; const o = base(e), T = TYPES[e.type]; o.of = e.of; if (e.type === 'repeat') continue;
     if (T.host) {
@@ -106,24 +108,28 @@ export function resolve(doc, wasm) {
     }
     if (e.type === 'column') { o.h = o.h ?? wallHeight(doc, e, sc); o.z0 = l.elev; o.z1 = o.z0 + o.h; }
     if (e.type === 'volume') { o.z0 = l.elev + o.z; o.z1 = o.z0 + o.h; }
-    if (e.type === 'stair') {
-      const up = nextLevel(doc, l.id), H = up ? up.elev - l.elev : l.height, n = Math.max(2, Math.ceil(H / o.riser - 1e-9)); Object.assign(o, { H, n, r: H / n, z0: l.elev, z1: l.elev + H, to: up?.id || null });
-      Object.assign(o, stairWay(o, n));
-      if (!up) notes.push(`${o.id} has no level above to climb to`);
-      if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 to 700`);
-    }
+    if (e.type === 'stair') stairs.push(o);
+  }
+  for (const o of stairs) { // after the roofs, since a stair with no level above can climb to a flat one
+    const l = o.lv, up = nextLevel(doc, l.id), flat = !up && items.find((x) => x.type === 'roof' && x.kind === 'flat' && x.level === l.id && !x.empty) || null; o.toRoof = flat;
+    const H = up ? up.elev - l.elev : flat ? flat.z0 + flat.t - l.elev : l.height, n = Math.max(2, Math.ceil(H / o.riser - 1e-9)); Object.assign(o, { H, n, r: H / n, z0: l.elev, z1: l.elev + H, to: up?.id || null });
+    Object.assign(o, stairWay(o, n));
+    if (!up && !flat) notes.push(`${o.id} has no level or flat roof above to climb to`);
+    if (o.r < 100) notes.push(`${o.id} has very low risers`); if (2 * o.r + o.tread < 550 || 2 * o.r + o.tread > 700) notes.push(`${o.id}: two risers and a going make ${Math.round(2 * o.r + o.tread)} mm. Comfortable is 550 to 700`);
   }
   for (const e of all) if (e.type === 'dormer') { const o = base(e); o.of = e.of; o.host = null; o.onRoof = byId.get(e.roof); o.lv = o.onRoof.lv; o.level = o.lv.id; (o.onRoof.dormers = o.onRoof.dormers || []).push(o); }
   for (const o of items) if (o.type === 'railing') {
     const l = L.get(o.level), t = o.around && byId.get(o.around); o.z0 = l.elev + (o.base || 0); if (!t) { o.lines = [o.pts]; continue; }
-    const path = beside(t.rim, 45);
-    o.lines = []; let run = null; for (let i = 0; i + 1 < path.length; i++) { const near = [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => { const c = add(mul(path[i], 1 - k), mul(path[i + 1], k)); return l.walls.some((w) => { const s = w.path.near(c); return s.d < w.t / 2 + 200; }); }).length; if (near >= 4) { run = null; continue; } if (run) run.push(path[i + 1]); else o.lines.push(run = [path[i], path[i + 1]]); } // no railing where a wall closes the side
-    if (!t.to) { o.empty = true; notes.push(`${o.id}: its stair has no level above`); }
+    if (t.toRoof) o.z0 = t.z1 + (o.base || 0); const path = beside(t.rim, 45);
+    o.lines = []; let run = null; for (let i = 0; i + 1 < path.length; i++) { const near = [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => { const c = add(mul(path[i], 1 - k), mul(path[i + 1], k)); return l.walls.some((w) => { const s = w.path.near(c); return s.d < w.t / 2 + 200; }); }).length; if (near >= 4 && !t.toRoof) { run = null; continue; } if (run) run.push(path[i + 1]); else o.lines.push(run = [path[i], path[i + 1]]); } // no railing where a wall closes the side
+    if (!t.to && !t.toRoof) { o.empty = true; notes.push(`${o.id}: its stair has no level above`); }
   }
   for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), net = w.len * w.h - w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), side = (s) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.find((r) => inside(p, r.poly) && !r.holes.some((h) => inside(p, h))) || null; }, A = side(1), B = side(-1); if (A && B || !A && !B) continue; const r = A || B; r.glass += net / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
   for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(q.p, q.n, s * (w.t / 2 + 30)), w.lv.outline)) : []; }
-  return { doc, levels, items, byId, notes, level: (id) => L.get(id) };
+  const ground = doc.site.ground || 0, low = levels.find((l) => l.walls.length), rise = low ? low.elev - ground : 0; // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
+  if (rise > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = rise; for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = rise; } else if (rise > PLINTH) notes.push(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it`);
+  return { doc, levels, items, byId, notes, ground, level: (id) => L.get(id) };
 }
 /**
  * How a stair with n risers lies on plan: `runs` (each { p: middle of its first riser, u, deg, n: risers, from: risers below it, end }), `lands`

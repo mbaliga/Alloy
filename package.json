@@ -7,6 +7,7 @@
     "packages/doc",
     "packages/kernel",
     "packages/mcp",
+    "packages/pwa",
     "packages/solver2d"
   ],
   "scripts": {

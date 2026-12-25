@@ -27,7 +27,7 @@ ${types}
 
 OPERATIONS
 {"op":"add","type":"window","wall":"w1","at":2400,"w":1800,"h":1300,"sill":900,"id":"optional","name":"optional"}
-{"op":"add_walls","level":"L0","pts":[[0,0],[8000,0],[8000,6000],[0,6000]],"closed":true,"t":230}   a chain of walls. Stretches where a wall already runs are skipped. Ids follow on: the first new wall gets the next free w number
+{"op":"add_walls","level":"L0","pts":[[0,0],[8000,0],[8000,6000],[0,6000]],"closed":true,"t":230}   a chain of walls. Stretches where a wall already runs are skipped. Ids follow on: the first new wall gets the next w number
 {"op":"set","id":"w1","set":{"t":300}}
 {"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
@@ -37,11 +37,12 @@ OPERATIONS
 {"op":"group","ids":[...],"name":"Unit A"}  {"op":"ungroup","ids":["Unit A"]}   the name of a group can be used in ids of move, copy, remove and repeat
 {"op":"set_build","id":"cavity","name":"Insulated cavity","layers":[["brick",110],["air",50],["insulation",80],["block",100],["render",12]]}   changes or adds a wall type, thicknesses in mm  {"op":"explode","id":"x1"}   turns a repeat into separate parts
 {"op":"clear"}   empties the building, to design a new one
-{"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0}  {"op":"set_project","name":"House"}
+{"op":"set_param","name":"bay","expr":"3600"}  {"op":"set_site","lat":17.4,"lon":78.5,"tz":5.5,"north":0,"ground":-600}   ground is the height of the ground outside: with a floor at 0, -600 gives a 600 mm plinth  {"op":"set_project","name":"House"}
 
-Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the lowest free number at that moment (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v, railings g, dormers y, repeats x; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
+Ops run in order, each on the result of the one before. If any is refused, none is kept. An id you leave out is the next number after the highest one ever used for that kind, in "last_ids" of the state (walls w, doors d, windows n, floors s, roofs r, stairs t, columns c, volumes v, railings g, dormers y, repeats x; levels L). Give ids of your own ("id":"study-door") when a later op needs them.
 A "corner" stair turns 90° at a quarter landing as deep as a flight is wide; a "well" stair does so twice, round an open well as long as its middle flight. A dog-leg stair: at is the middle of the first riser of the first flight; the landing is as deep as a flight is wide; the second flight comes back beside the first, 100 mm away, on the side of turn. A stair cuts its own opening in the floor above.
 A size the user gives for a room is the clear size inside the walls, unless they say otherwise. Do not build against a window without moving it or saying so.
+"mark" on a door or window (W3) is its line in the schedule and is given by the app: one mark for each size.
 
 BEFORE YOU ANSWER, CHECK: every opening fits: at - w/2 >= 0 and at + w/2 <= the wall's length, and openings in one wall do not overlap. Every room has a door. Living rooms, bedrooms and kitchens have a window in an outside wall. New outer walls are closed. Coordinates are in mm, so a 4 m room is 4000.
 Sizes when none are given: outer walls 230, inner walls 115, storey 3000, doors 900 x 2100 (bath 750), habitable rooms 9.5 m² or more, stairs 900 wide or more.
@@ -54,7 +55,7 @@ Material ids: ${Object.keys(MATERIALS).join(', ')}.`;
 }
 export function context(model, selection) {
   const d = model.doc, r = Math.round;
-  return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
+  return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, last_ids: d.last || {}, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
     elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
     rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
     warnings: model.notes, selection: selection || null };

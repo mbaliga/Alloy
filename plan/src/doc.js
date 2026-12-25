@@ -7,6 +7,7 @@ import { PRESETS } from './sim.js';
 import { buildNetwork } from './network.js';
 import { armsOf, cleanCount } from './count.js';
 import { newBuildings, withBuildings, SOURCES } from './footprints.js';
+import { parkGone } from './land.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
 export function newProject(base, name) {
@@ -66,7 +67,7 @@ function freeId(view, k) { const used = new Set([...view.roads, ...view.plots, .
 
 /** Ops that hold for every option, so that options are always compared on the same day with the same drivers. */
 const SHARED = {
-  set_traffic(p, op) { const t = p.traffic; if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else t.gates[k] = { in: n(op.in ?? 0, 0, 12000, 'A count'), out: n(op.out ?? 0, 0, 12000, 'A count') }; } return op.level !== undefined ? `Traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
+  set_traffic(p, op) { const t = p.traffic; if (op.level !== undefined) t.level = n(op.level, 0, 5, 'The traffic level'); if (op.peak !== undefined) { if (!['am', 'pm'].includes(op.peak)) throw new Error('The peak is am or pm.'); t.peak = op.peak; } if (op.drive !== undefined) t.drive = n(op.drive, 0, 1.5, 'The share of trips by vehicle'); if (op.gate !== undefined) { const k = String(op.gate); if (op.in === null) delete t.gates[k]; else t.gates[k] = { in: n(op.in ?? 0, 0, 12000, 'A count'), out: n(op.out ?? 0, 0, 12000, 'A count') }; } return op.drive !== undefined ? `${Math.round(t.drive * 100)} % of trips by vehicle` : op.level !== undefined ? `Traffic at ${Math.round(t.level * 100)} %` : op.peak ? (op.peak === 'am' ? 'Morning peak' : 'Evening peak') : 'Count set'; },
   set_drivers(p, op) { const d = p.drivers; if (op.preset) { if (!PRESETS[op.preset]) throw new Error('No such set of drivers.'); p.drivers = { preset: op.preset, ...structuredClone(PRESETS[op.preset]) }; delete p.drivers.label; return PRESETS[op.preset].label; } for (const k of ['mix', 'moods']) if (op[k]) { d[k] = { ...d[k] }; for (const q in op[k]) { if (!(q in PRESETS.mixed[k])) throw new Error(`No drivers called "${q}".`); d[k][q] = n(op[k][q], 0, 1, 'A share'); } } for (const k of ['free', 'informed']) if (op[k] !== undefined) d[k] = n(op[k], 0, 1, 'A share'); d.preset = 'own'; return 'Drivers changed'; },
   set_setting(p, op) { if (op.key === 'left') { p.settings.left = !!op.value; return op.value ? 'Traffic keeps left' : 'Traffic keeps right'; } if (op.key === 'phasing') { if (!['paired', 'split'].includes(op.value)) throw new Error('Phasing is paired or split.'); p.settings.phasing = op.value; return 'Signals changed'; } throw new Error('No such setting.'); },
   set_count(p, op) {
@@ -131,6 +132,7 @@ export function resolve(project, id = project.active) {
   }
   if (v.plots.length) { const gone = v.plots.map((p) => ({ ring: p.ring, b: bounds(p.ring) })); v.buildings = v.buildings.filter((q) => { const c = centroid(q.ring); return !gone.some((g) => c[0] > g.b[0] && c[0] < g.b[2] && c[1] > g.b[1] && c[1] < g.b[3] && insideRing(c, g.ring)); }); }
   for (const p of v.plots) if (p.use === 'park') { const c = centroid(p.ring); v.places = [...v.places, { id: 'park:' + p.id, kind: 'park', name: p.name || 'New park', x: c[0], y: c[1], ring: p.ring, added: true }]; }
+  if (v.plots.length) v.places = v.places.filter((q) => q.added || q.kind !== 'park' || !q.ring || !parkGone(q.ring, v.plots)); // a park that is mostly built on is no longer one to walk to
   v.source = v.roads; // the streets as drawn, before roundabouts are cut into them
   for (const [at, c] of Object.entries(v.control)) if (c.type === 'roundabout') cutRoundabout(v, at);
   return v;

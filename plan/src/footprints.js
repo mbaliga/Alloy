@@ -1,7 +1,7 @@
 // A second source for buildings. OpenStreetMap has few buildings in many Indian cities; Google, Microsoft and Overture publish outlines
 // traced from satellite pictures. This reads their files and adds only the buildings the map does not have, so what people drew always wins.
 //   Google Open Buildings: CSV (or .csv.gz), CC BY 4.0 or ODbL. Microsoft footprints: one GeoJSON a line, ODbL. Overture: GeoJSON, ODbL.
-import { projector, bounds, centroid, inRing, area, dedupe, nearest, Grid } from './geo.js';
+import { gridOf, bounds, centroid, inRing, area, dedupe, nearest, Grid } from './geo.js';
 
 export const SOURCES = {
   google: { name: 'Google Open Buildings', credit: 'Google Open Buildings', licence: 'ODbL 1.0' }, // offered under CC BY 4.0 or ODbL: ODbL is the one that can be mixed with OpenStreetMap
@@ -26,7 +26,7 @@ async function* lines(file) {
  * Returns { source, found: [{ ring, h, levels }] } with rings in the map's own metres.
  */
 export async function readFootprints(file, base) {
-  const P = projector(...base.origin), B = base.box, found = []; let source = null, head = null, seen = 0, col = null, unsure = 0;
+  const P = gridOf(base), B = base.box, found = []; let source = null, head = null, seen = 0, col = null, unsure = 0;
   const inside = (x, y) => x > B[0] && y > B[1] && x < B[2] && y < B[3];
   const put = (ll, p = {}) => { if (!ll || ll.length < 4) return; const c = P.to(ll[0][1], ll[0][0]); if (!inside(c[0], c[1])) return; if (p.confidence != null && +p.confidence >= 0 && +p.confidence < SURE) { unsure++; return; } const ring = dedupe(ll.map(([lo, la]) => P.to(la, lo).map((v) => Math.round(v * 10) / 10))); if (ring.length < 3 || Math.abs(area(ring)) < 9) return; const h = +p.height > 1 ? +p.height : 0, lv = +p.num_floors || 0; found.push({ ring, h, levels: lv }); };
   const feature = (f) => { const g = f?.geometry, p = f?.properties || {}; if (!g) return; seen++; if (!source) source = p.sources || p.num_floors !== undefined || p.subtype !== undefined || p.theme ? 'overture' : p.full_plus_code || p.area_in_meters ? 'google' : 'height' in p || 'confidence' in p ? 'microsoft' : null; if (Array.isArray(p.sources) && p.sources[0]?.dataset === 'OpenStreetMap') return; for (const poly of g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []) put(poly[0], p); };
