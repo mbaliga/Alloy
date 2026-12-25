@@ -264,7 +264,7 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
     }
     if (sum) wSum.append(fact('Size', sum.size), fact('Mass', sum.mass + ' (estimate)'), fact('Checks', sum.checks));
     if (note) wSum.append(h('span', {}, note));
-    if (o.project) wSum.append(h('button', { type: 'button', title: 'Apply as one undoable step', onclick: () => { if (preview) preview.restore(); if (pane.applyOutcome(o.project, o.label.toLowerCase())) { ui.outcome = 'current'; fillWindow(); showOutcome('current'); } else showOutcome(key); } }, 'Apply'));
+    if (o.project) wSum.append(h('button', { type: 'button', title: 'Apply as one undoable step', onclick: async () => { if (preview) preview.restore(); if (await pane.applyOutcome(o.project, o.label.toLowerCase())) { ui.outcome = 'current'; fillWindow(); showOutcome('current'); } else showOutcome(key); } }, 'Apply'));
     if (!quiet) blip && blip(520, 0.04);
   }
 

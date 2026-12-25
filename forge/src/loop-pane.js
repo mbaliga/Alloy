@@ -2,7 +2,7 @@
 // pick a result. DOM only; the loop itself lives in design-loop.js and is headless-tested. Style canon: glass panels,
 // monospace uppercase labels, explanatory copy behind `i` tips, sounds via the host's blip(), phone-first.
 
-import { LOOP_DEFINITION, runDesignLoop, runVariants, lockedIntact, DEFAULT_THRESHOLD } from './design-loop.js';
+import { LOOP_DEFINITION, runDesignLoop, runVariants, takeover, DEFAULT_THRESHOLD } from './design-loop.js';
 import { featureLocked } from '../../packages/core/src/model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
 import { nameOf, defaultsOf, openDraft, exportLoops, FORGE_KINDS, fitsForge, OUTCOME_LABEL, withoutUnavailable } from './loop-library.js';
@@ -79,7 +79,7 @@ export function mountLoopPane(host) {
   const { h, root } = host;
   const st = { running: false, run: null, ac: null, rounds: [], progress: null, state: null, approval: null, variants: null, vprog: [], result: null, applied: false, form: { goal: '', styleBrief: '', maxRounds: 4, threshold: DEFAULT_THRESHOLD, maxTokens: 120000, maxCost: 1, inPerM: '', outPerM: '', minWall: '', n: 1 } };
   let graph = loopGraph();
-  const act = host.act || null, outcomes = new Map(), listeners = new Set(); let runId = null, activeNode = null;
+  const act = host.act || null, outcomes = new Map(), listeners = new Set(); let runId = null, activeNode = null, mine = null; const bases = new WeakMap(); // the project each result was made from
   const emit = () => { for (const f of listeners) f(); };
   const setActive = (id) => { activeNode = id; graph.setActive(id); emit(); };
   const lib = host.library;
@@ -222,6 +222,7 @@ export function mountLoopPane(host) {
     record({ state: r.state, ok: r.ok, rounds: r.rounds.length, score: r.score, tokens: r.usage && r.usage.tokens, cost: r.usage && r.usage.cost, reason: r.reason });
     renderTrace(); host.blip(r.ok ? 990 : 200, 0.12);
     const prj = r.project || r.bestEffort;
+    if (prj) bases.set(prj, base);
     if (runId) { outcomes.set(runId, [...(prj ? [{ key: 'result', label: r.project ? 'Result' : 'Best attempt', project: prj, ok: !!r.ok, score: r.score, rounds: r.rounds.length }] : []), ...r.rounds.filter((x) => !x.overBudget).map((x) => ({ key: 'round' + x.n, label: 'Round ' + x.n, project: null, ok: !!x.passed, score: x.score, rounds: 1, checks: x.checks }))]);
       act.finish(runId, { state: r.state, rounds: r.rounds.filter((x) => !x.overBudget).length, outcomes: prj ? 1 : 0, score: r.score ?? null, tokens: r.usage && r.usage.tokens, cost: st.form.inPerM !== '' || st.form.outPerM !== '' ? (r.usage && r.usage.cost) ?? null : null, summary: r.ok ? 'All checks passed' + (r.score != null ? ', score ' + r.score : '') : (r.reason || STATE_LABEL[r.state] || '') }); }
     emit();
@@ -246,6 +247,7 @@ export function mountLoopPane(host) {
     record({ state: list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET', ok: list.some((v) => v.ok), rounds: list.reduce((a, v) => a + v.rounds.length, 0), score: list.find((v) => v.ok)?.score ?? null, reason: `${n} variants` });
     st.variants = list; st.state = list.some((v) => v.ok) ? 'SUCCEEDED_VERIFIED' : 'STOPPED_BUDGET'; st.reason = list.some((v) => v.ok) ? '' : 'no variant passed every check';
     renderVariants(base); host.blip(list.some((v) => v.ok) ? 990 : 200, 0.12);
+    for (const v of list) if (v.project) bases.set(v.project, base);
     if (runId) { outcomes.set(runId, list.map((v) => ({ key: 'v' + (v.index + 1), label: 'Variant ' + (v.index + 1), project: v.project || null, ok: !!v.ok, score: v.score, rounds: v.rounds.length, checks: v.checks }))); const best = list.find((v) => v.ok);
       act.finish(runId, { state: st.state, rounds: list.reduce((a, v) => a + v.rounds.length, 0), outcomes: list.length, score: best?.score ?? null, tokens: list.reduce((a, v) => a + ((v.usage && v.usage.tokens) || 0), 0), summary: best ? `Variant #${best.index + 1} passed every check` : 'No variant passed every check' }); }
     emit();
@@ -267,8 +269,11 @@ export function mountLoopPane(host) {
     });
   }
 
-  function applyResult(project, base, what = 'result') {
-    if (!lockedIntact(base, project)) { host.say('The result would change something you locked, so it was not applied.'); host.blip(150, 0.15); return false; }
+  async function applyResult(project, from, what = 'result') {
+    const now = host.getProject(), can = takeover({ base: bases.get(project) || from, now, result: project, mine });
+    if (can === 'locked') { host.say('The result would change something you locked, so it was not applied.'); host.blip(150, 0.15); return false; }
+    if (can === 'changed' && !await host.confirmReplace('Apply the loop result', ['Everything changed since the loop started. The result was made from the project as it was then'])) return false;
+    mine = project;
     host.commit(project); st.applied = true; host.blip(900); if (act && runId) act.patch(runId, { applied: true, status: 'applied', summary: 'Applied ' + what });
     after.hidden = false; after.textContent = '';
     after.append(h('span', {}, `Applied ${what}. `), h('button', { class: 'lnk', onclick: () => { host.undo(); after.hidden = true; } }, 'Undo'));

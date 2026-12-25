@@ -3,7 +3,7 @@ import Module from 'manifold-3d';
 import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { selectionActions, renderSelBar, openCtxMenu } from './selbar.js';
-import { TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from '../../packages/core/src/model.js';
+import { lockedUsers, TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from '../../packages/core/src/model.js';
 import { paramLabel, projectSummaryLine } from '../../packages/core/src/labels.js';
 import { build } from '../../packages/kernel/src/kernel.js';
 import { createView } from './view.js';
@@ -50,6 +50,9 @@ import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { mountApp, askTapWith, sheet } from './app-ui.js';
 import { createWork } from './work.js';
+import { createTabs } from '../../packages/pwa/src/tabs.js';
+import { createOwnKeys } from './own-keys.js';
+import { notBuilt } from './not-built.js';
 import { hasWork } from './replace.js';
 import { mountProjects } from './projects-ui.js';
 import { createSnapshots } from './snapshots.js';
@@ -114,7 +117,7 @@ const store = {
   get(k) { try { return localStorage.getItem('af.' + k) ?? localStorage.getItem('sw.' + k); } catch (_) { return null; } },
   set(k, v) { try { localStorage.setItem('af.' + k, v); return true; } catch (_) { return false; } }, // false: no room, or storage is blocked
 };
-const keep = createKeep({ name: 'alloy-forge' }), work = createWork({ store, keep, reduce: storable }), startGuard = createStartGuard(store);
+const keep = createKeep({ name: 'alloy-forge' }), tabs = createTabs(store), work = createWork({ store, keep, reduce: storable, tabs, onBehind: () => behind() }), startGuard = createStartGuard(store);
 
 // ── tiny menu blips
 let statusBar = null, actx = null, soundOn = store.get('sound') !== '0';
@@ -195,7 +198,12 @@ function renderKState() {
   }
 }
 const untouched = () => isEmptyProject(S.project) && S.project.name === 'Untitled';
-const saveWork = () => work.save(S.project, untouched()), saveChanged = () => work.saveChanged(S.project, untouched());
+let toldPart = false; // said once, until it is whole again
+const saveWork = async () => {
+  const ok = await work.save(S.project, untouched());
+  if (work.whole) toldPart = false; else if (!ok && !toldPart) { toldPart = true; say('⚠ This device has no room for the whole project. The imported board would be gone after a reload, so save the project as a file (Export > Project).'); }
+  return ok;
+}, saveChanged = () => work.saveChanged(S.project, untouched());
 function applyResult(res) {
   predicted = null; // the build has landed: gizmos read the real geometry again
   view.clearBodyPreview(); // the shifted look of a just-moved body gives way to the real geometry
@@ -515,14 +523,15 @@ function renderParams() {
   const box = $('#p-params'); box.textContent = '';
   const vals = S.result?.params || {};
   S.project.params.forEach((p, i) => {
-    const v = vals[p.name], pl = paramLabel(p.name);
-    const inp = h('input', { class: 'pe', value: p.expr, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
-      onchange: (e) => fieldInput(e.target, { kind: 'param', name: p.name, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }) });
+    const v = vals[p.name], pw = paramLabel(p.name), len = pw.unit === 'mm', pl = len ? { ...pw, text: `${pw.name}, ${getUnits().len}` } : pw, value = len ? fieldShow({ tip: 'mm' }, p.expr) : p.expr;
+    const free = () => { const by = lockedUsers(S.project, p.name); if (by.length) { say(`${pl.name} also sets the size of ${by.slice(0, 3).map((f) => f.name).join(', ')}, which you locked. Unlock it first.`); blip(150, 0.1); } return !by.length; };
+    const inp = h('input', { class: 'pe', value, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
+      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, len, prev: value, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }); } });
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
       h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
       h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + (pl.unit === 'mm' ? fmtLen(v) : +v.toFixed(3)) : '= ?'),
       ibtn('ra g' + (p.locked ? ' on lk' : ''), p.locked ? 'lock' : 'lock-open', p.locked ? 'Unlock parameter' : 'Lock parameter', null, () => { const np = clone(S.project); np.params[i].locked = !np.params[i].locked; commit(np); blip(400); }),
-      ibtn('ra g', 'trash-2', 'Remove parameter', null, () => { const np = clone(S.project); np.params.splice(i, 1); commit(np); }, { disabled: !!p.locked })));
+      ibtn('ra g', 'trash-2', 'Remove parameter', null, () => { if (!free()) return; const np = clone(S.project); np.params.splice(i, 1); commit(np); }, { disabled: !!p.locked })));
   });
   const nn = h('input', { class: 'pn-in', placeholder: 'name', spellcheck: 'false' });
   const ne = h('input', { class: 'pe', placeholder: 'value, expression or words', spellcheck: 'false' });
@@ -1030,6 +1039,21 @@ const confirmReplace = async (title, extra) => {
   if (!work || await putAway(P)) return true;
   return confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
 };
+// Another tab of Forge saved since this one did. Both copies are kept: the one that gives way goes to Recent projects.
+let asking = false;
+async function behind() {
+  if (asking || !document.body.classList.contains('ready')) return; asking = true;
+  const mine = hasWork(S.project), room = () => say('✕ This device has no room for both copies, so nothing was replaced. Save this project as a file first.');
+  const pick = await sheet({ h, title: 'Open in another tab', body: [h('p', { class: 'note' }, 'Another tab of Forge saved a newer project. This tab does not save until you choose. The other copy stays under Import > Recent projects.')], acts: [{ label: 'Keep this one', ghost: true, act: 'tab-keep', value: 'keep' }, { label: 'Show the newer one', act: 'tab-newer', value: 'newer' }] });
+  if (pick === 'newer') { if (mine && !await putAway(S.project)) room(); else { location.reload(); return; } }
+  if (pick === 'keep') { if (await work.takeOver((p) => { const m = migrate(p); return !hasWork(m) || putAway(m); })) saveWork(); else room(); }
+  asking = false; // closed without choosing: asked again at the next change
+}
+// A large project that the browser would not hand over is still there: nothing is saved over it.
+async function offerUnread() {
+  const pick = await sheet({ h, title: 'Project not loaded', body: [h('p', { class: 'note' }, 'The browser could not read your saved project just now. It is still on this device, and Forge saves nothing over it. If you go on without it, save new work as a file.')], acts: [{ label: 'Go on without it', ghost: true }, { label: 'Try again', act: 'unread-retry', value: 'retry' }] });
+  if (pick === 'retry') location.reload();
+}
 const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projectSummaryLine(P).replace(/^Project ".*": /s, '') }, JSON.stringify(P));
 /** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
 async function openShelved(text) {
@@ -1037,7 +1061,7 @@ async function openShelved(text) {
   if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
   S.fitted = false; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(p); await rebuildDone(); await work.flush(); return work.whole;
 }
-const projects = mountProjects({ h, shelf: keep.shelf, confirm: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
+const projects = mountProjects({ h, shelf: keep.shelf, ask: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
 async function newProject() {
   if (!isEmptyProject(S.project)) {
@@ -1063,18 +1087,19 @@ function uploadFile(file) {
 }
 function openWizard() {
   const d = $('#wizard'), body = $('#wbody'); body.textContent = '';
-  body.append(h('p', { class: 'wlead' }, 'A plain box and lid with a space of the size you type. It is not designed around a board file.'));
+  body.append(h('p', { class: 'wlead' }, `A plain box and lid, sizes in ${getUnits().len}. It is not designed around a board file.`));
   const w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) };
   const labels = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', clr: 'Clearance', wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', innerH: 'Height above floor', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
+  const shown = (mm) => +toUnit(mm).toFixed(4), typed = (t) => fromUnit(parseFloat(t) || 0); // the unit picked in the status bar; the project itself is in mm
   const grid = h('div', { class: 'wgrid' });
-  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { type: 'number', step: 'any', value: w[k], oninput: (e) => { w[k] = parseFloat(e.target.value) || 0; } })));
+  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { type: 'number', step: 'any', value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); } })));
   const portBox = h('div', { class: 'ports' });
   const drawPorts = () => {
     portBox.textContent = '';
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
       h('input', { value: p.name, class: 'pname', oninput: (e) => { p.name = e.target.value; } }),
       h('select', { onchange: (e) => { p.side = e.target.value; } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, s))),
-      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, value: p[k], oninput: (e) => { p[k] = parseFloat(e.target.value) || 0; } })),
+      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `${p.name}: ${ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); } })),
       h('button', { class: 'x', onclick: () => { w.ports.splice(i, 1); drawPorts(); } }, '×'))));
   };
   drawPorts();
@@ -1113,14 +1138,14 @@ function keyLabel() {
   $('#s-test').textContent = alloy ? 'Test code' : 'Test key';
 }
 function fillAi() {
-  $('#s-provider').value = effectiveProvider(S.cfg); $('#s-base').value = S.cfg.base || ''; $('#s-model').value = S.cfg.model || ''; $('#s-key').value = S.cfg.key || '';
+  shownProv = effectiveProvider(S.cfg); $('#s-provider').value = shownProv; $('#s-base').value = S.cfg.base || ''; $('#s-model').value = S.cfg.model || ''; $('#s-key').value = S.cfg.key || '';
   $('#s-key-st').textContent = ''; $('#s-key-st').className = '';
   const k = $('#s-key'); k.type = 'password'; $('#s-eye').textContent = 'Show'; $('#s-eye').setAttribute('aria-pressed', 'false'); $('#s-eye').setAttribute('aria-label', 'Show key');
   keyLabel();
 }
 function openSettings(focus) {
   fillAi(); if (imgSettings) imgSettings.fill();
-  try { $('#s-remember').checked = !!JSON.parse(store.get('cfg') || '{}').key; } catch (_) {}
+  $('#s-remember').checked = keysKept();
   $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-edge').checked = document.body.classList.contains('vignette'); $('#s-triad').checked = !document.body.classList.contains('notriad'); $('#s-bloom').checked = document.body.classList.contains('bloom'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
   $('#s-pv').value = S.project.settings.printVolume.join(',');
   $('#s-review').checked = store.get('reviewAI') !== '0';
@@ -1143,11 +1168,14 @@ async function testKeyNow() {
   catch (e) { st.className = 'bad'; st.textContent = explainModelError(cfg, e, ac.signal.aborted); }
   finally { clearTimeout(to); btn.disabled = false; }
 }
+const ownKeys = createOwnKeys((provider) => needsKey({ provider })); let shownProv = '';
+const keysKept = () => { try { const c = JSON.parse(store.get('cfg') || '{}'); return !!c.key || Object.values(c.own || {}).some((v) => v && v.key); } catch (_) { return false; } };
 function saveSettings() {
-  const prev = S.cfg.provider;
+  const prev = S.cfg.provider, remember = $('#s-remember').checked;
   S.cfg = { provider: $('#s-provider').value, base: $('#s-base').value.trim(), model: $('#s-model').value.trim(), key: $('#s-key').value.trim() };
   if (prev !== S.cfg.provider && !$('#s-model').dataset.touched) S.cfg.model = PROVIDERS[S.cfg.provider].model;
-  store.set('cfg', JSON.stringify({ ...S.cfg, key: $('#s-remember').checked ? S.cfg.key : '' }));
+  if (!needsKey(S.cfg)) S.cfg.key = '';
+  ownKeys.put(S.cfg.provider, S.cfg); store.set('cfg', JSON.stringify({ ...S.cfg, key: remember ? S.cfg.key : '', own: ownKeys.stored(remember) }));
   if (imgSettings) { imgSettings.save(); renderUi && renderUi.refresh(); }
   setSound($('#s-sound').checked); statusBar && statusBar.paintSound(soundOn);
   store.set('reviewAI', $('#s-review').checked ? '1' : '0');
@@ -1206,7 +1234,8 @@ const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, sa
 async function built() {
   if (buildGate.isBuilding()) { say('Building the latest change. The file follows.'); await buildGate.whenReady(); }
   if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file: ' + S.result.fatal); return false; }
-  return true;
+  const gone = notBuilt(S.project, S.result);
+  return !gone.length || confirmDialog({ title: 'Part of it did not build', head: 'The file will lack', confirmLabel: 'Save without it', lose: gone, note: 'Fix these in the feature list first if you want them in the file.' });
 }
 // the project as a file of the person's own: the one copy no browser can clear, so the Settings row remembers when it was made
 async function saveProjectFile() {
@@ -1502,12 +1531,13 @@ async function sendPrompt() {
 function setTheme(t) { S.theme = t; document.body.classList.toggle('light', t === 'light'); view.setTheme(t); statusBarFor(t); store.set('theme', t); if (panes) setTimeout(() => panes.theme(), 0); }
 
 // ───────────────────────── boot ─────────────────────────
+let bootFailed = false;
 async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
   view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } });
   buildToggles();
   const stuck = startGuard.begin(); // the last two starts never finished: most likely the saved project was too much for this device
-  addEventListener('pagehide', () => startGuard.done()); // closed or reloaded by the person, not by a crash
+  addEventListener('pagehide', () => { if (!bootFailed) startGuard.done(); }); // closed or reloaded by the person, not by a crash
   let proj = await work.load();
   if (stuck && proj && await keep.setAside(JSON.stringify(proj))) proj = null; else if (stuck) startGuard.done();
   const startQ = new URLSearchParams(location.search).get('start');
@@ -1517,18 +1547,20 @@ async function boot() {
   S.project.bodies = S.project.bodies || {};
   if (S.project.settings && S.project.settings.units) setUnits(S.project.settings.units); // a project saved with units opens in them
   let saw = false;
-  try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = currentModel({ ...S.cfg, ...c }); saw = true; } } catch (_) {}
+  try { const c = JSON.parse(store.get('cfg') || 'null'); if (c) { S.cfg = currentModel({ ...S.cfg, ...c }); delete S.cfg.own; ownKeys.load({ ...c, ...S.cfg }); if (!needsKey(S.cfg)) S.cfg.key = ''; saw = true; } } catch (_) {}
   if (!saw && window.claude) hostedSample().then((s) => { if (s && !S.cfg.key) S.cfg.provider = 'claude'; });
 
   $('#pname').addEventListener('change', (e) => { const np = clone(S.project); np.name = e.target.value || 'Untitled'; commit(np); });
   $('#undo').onclick = undo; $('#redo').onclick = redo;
   $('#new').onclick = newProject; $('#wclose').onclick = () => $('#wizard').close();
-  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; store.set('cfg', JSON.stringify({ ...S.cfg, key: '' })); if ($('#settings').open) fillAi(); ux && ux.refresh(); noKeyLine && noKeyLine.refresh(); } });
+  const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; ownKeys.put(S.cfg.provider, S.cfg); store.set('cfg', JSON.stringify({ ...S.cfg, key: '', own: ownKeys.stored(keysKept()) })); if ($('#settings').open) fillAi(); ux && ux.refresh(); noKeyLine && noKeyLine.refresh(); } });
   $('#s-keys').onclick = () => chromeEnv.openShortcuts();
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
   $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
   $('#settings').addEventListener('close', () => { offlineUi && offlineUi.dismissFirst && offlineUi.dismissFirst(); }); // Done or Esc: the first-run offline note goes with the no-key line (the demo script, step 0)
-  $('#s-provider').addEventListener('change', () => { keyLabel(); const d = PROVIDERS[$('#s-provider').value]; if (!$('#s-model').dataset.touched) $('#s-model').value = d.model; if (!$('#s-base').dataset.touched) $('#s-base').value = ''; $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
+  $('#s-provider').addEventListener('change', () => { // every provider has its own key, address and model
+    const to = $('#s-provider').value, v = ownKeys.swap(shownProv, { key: $('#s-key').value.trim(), base: $('#s-base').value.trim(), model: $('#s-model').value.trim() }, to, PROVIDERS[to].model); shownProv = to;
+    $('#s-key').value = v.key; $('#s-base').value = v.base; $('#s-model').value = v.model; keyLabel(); $('#s-key-st').textContent = ''; $('#s-key-st').className = ''; });
   $('#s-base').addEventListener('input', (e) => { e.target.dataset.touched = '1'; });
   $('#s-eye').onclick = () => { const k = $('#s-key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#s-eye').textContent = show ? 'Hide' : 'Show'; $('#s-eye').setAttribute('aria-pressed', String(show)); $('#s-eye').setAttribute('aria-label', show ? 'Hide key' : 'Show key'); };
   $('#s-test').onclick = testKeyNow;
@@ -1695,7 +1727,7 @@ async function boot() {
 
   setTheme(S.theme);
   const loopAct = createActivity(store);
-  loopPane = mountLoopPane({ act: loopAct, library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, getRiskEntries: () => (resolver && S.result ? resolver.analysisFlags(S.project, S.result) : []), getImages: loopImages, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
+  loopPane = mountLoopPane({ confirmReplace, act: loopAct, library: createLibrary(store), download, h, $, root: $('#p-loop'), getProject: () => S.project, getCfg: () => S.cfg, getWasm: () => wasm, getOcct, getExt: () => resolver, getRiskEntries: () => (resolver && S.result ? resolver.analysisFlags(S.project, S.result) : []), getImages: loopImages, commit, undo: async () => { if (await confirmDialog({ title: 'Revert loop result', confirmLabel: 'Revert', lose: [`The applied loop result: ${S.undoL[S.undoL.length - 1] || 'the last change'}`], note: 'It goes back to the project as it was before the loop applied it.' })) undo(); }, say, blip, needsKey, noModel, openSettings });
   // Loops page: the model window shows one outcome at a time. A preview is built from the outcome's project WITHOUT touching the document (S.project, undo stack,
   // S.result stay as they are); restore() puts the current model back. The B-rep kernel and extension features build in a worker, so those outcomes show a summary only.
   const loopPreview = (() => {
@@ -1765,6 +1797,7 @@ async function boot() {
   starterHint();
   window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
-  offerAside();
+  if (work.unread) offerUnread(); else offerAside();
+  tabs.watch(window, behind);
 }
-boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });
+boot().catch((e) => { bootFailed = true; console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

@@ -97,7 +97,7 @@ export async function callModel(cfg, messages, signal, system, meta = null) {
   }
   const r = await fetch((cfg.base || PROVIDERS.openai.base).replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json', ...(cfg.key ? { authorization: 'Bearer ' + cfg.key } : {}) },
+    headers: { 'content-type': 'application/json', ...(cfg.key && needsKey(cfg) ? { authorization: 'Bearer ' + cfg.key } : {}) },
     body: JSON.stringify({ model: cfg.model, ...(!(meta && meta.maxTokens) ? {} : isOpenAI(cfg) ? { max_completion_tokens: Math.max(maxTokens, OPENAI_ROOM) } : { max_tokens: maxTokens }), messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
   });
   const j = await r.json().catch(() => ({}));

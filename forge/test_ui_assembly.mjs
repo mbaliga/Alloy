@@ -253,6 +253,17 @@ await page.close();
   await pg.waitForFunction(() => !window.__af.S.project.features.length); await pg.waitForSelector('#sc-recent:not([hidden])'); await pg.reload(); await pg.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
   await pg.click('#imp'); await pg.click('#imp-recent'); await pg.waitForSelector('#projdlg .opt'); if (shots) await pg.screenshot({ path: path.join(shots, 'recent-projects.png') }); assert.match(await pg.textContent('#projdlg .opt'), /Lamp.*step/s); await pg.click('#projdlg .opt');
   await pg.waitForFunction(() => window.__af.S.project.name === 'Lamp' && window.__af.S.project.features.length > 0); await pg.waitForFunction(async () => { document.querySelector('#imp-recent').click(); await new Promise((r) => setTimeout(r, 200)); return /comes here when/.test(document.querySelector('#projdlg')?.textContent || ''); }, null, { timeout: 10000, polling: 500 });
+  // a second tab: opening it says nothing; the tab that is behind asks before it saves, and both copies are kept
+  const two = await open(c); await two.waitForFunction(() => window.__af.S.project.name === 'Lamp'); await two.waitForTimeout(500); assert.equal(await pg.$('[data-act=tab-newer]'), null, 'opening a second tab is not a change');
+  await two.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, name: 'Lamp, second tab' }); }); await pg.waitForSelector('[data-act=tab-keep]', { timeout: 20000 });
+  if (shots) await pg.screenshot({ path: path.join(shots, 'two-tabs.png') });
+  await pg.click('[data-act=tab-keep]'); await pg.waitForFunction(() => JSON.parse(localStorage.getItem('af.project')).name === 'Lamp');
+  await two.waitForSelector('[data-act=tab-newer]', { timeout: 20000 }); await Promise.all([two.waitForNavigation(), two.click('[data-act=tab-newer]')]); await two.waitForFunction(() => document.body.classList.contains('ready') && window.__af.S.project.name === 'Lamp');
+  await two.click('#imp'); await two.click('#imp-recent'); await two.waitForSelector('#projdlg .opt'); assert.match(await two.textContent('#projdlg'), /Lamp, second tab/); await two.close();
+  // a key stays with its provider, and a reply is announced
+  await pg.click('#gear'); await pg.waitForSelector('#settings[open]'); await pg.selectOption('#s-provider', 'anthropic'); await pg.fill('#s-key', 'k-one'); await pg.selectOption('#s-provider', 'openai'); assert.equal(await pg.inputValue('#s-key'), '');
+  await pg.selectOption('#s-provider', 'anthropic'); assert.equal(await pg.inputValue('#s-key'), 'k-one'); await pg.fill('#s-key', ''); await pg.selectOption('#s-provider', 'rules'); await pg.click('#sclose');
+  assert.equal(await pg.evaluate(() => { const l = document.querySelector('#reply-live'); return !!l && l.getAttribute('aria-live') === 'polite' && l.textContent.length > 0; }), true, 'a screen reader hears the reply');
   await c.close();
 }
 

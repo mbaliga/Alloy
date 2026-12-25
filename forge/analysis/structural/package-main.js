@@ -682,11 +682,13 @@ async function runStructural(input, ctx) {
   const { grid, owners, h } = model;
   const pa = presetAccel(settings), axPrint = 'xyz'.indexOf(settings.print_axis);
   const printStress = (sg) => { const a = new Float32Array(model.nn); for (let q = 0; q < model.nn; q++) a[q] = sg.sigN[6 * q + axPrint]; return a; }, spPeak = printStress(sim), spRest = simRest ? printStress(simRest) : null;
+  // a body whose material has no strength cannot pass: the lowest factor of the others is given only when it already is a failure
+  const noStrength = owners.slice(1).filter((o) => !(o.strength > 0)).map((o) => o.name), judged = !noStrength.length || sim.sfMin < 1;
   const rows = [
     { metric: 'max_displacement', value: sim.maxU, unit: 'mm', where: sim.nodePos(Math.max(0, sim.maxNode)) },
     { metric: 'max_von_mises', value: sim.vmMax, unit: 'MPa', where: sim.nodePos(sim.nVm) },
     { metric: 'max_von_mises_unsmoothed', value: sim.rawMax, unit: 'MPa', where: sim.pos(sim.eRaw) },
-    { metric: 'min_safety_factor', value: Math.min(sim.sfMin, SF_BIG), unit: '', ...(sim.nSf >= 0 ? { where: sim.nodePos(sim.nSf) } : {}) },
+    ...(judged ? [{ metric: 'min_safety_factor', value: Math.min(sim.sfMin, SF_BIG), unit: '', ...(sim.nSf >= 0 ? { where: sim.nodePos(sim.nSf) } : {}) }] : []),
     { metric: 'peak_on_boundary', value: sim.boundaryNode(sim.nVm) ? 1 : 0, unit: '' },
   ];
   if (pa) rows.push({ metric: 'preset_acceleration_g', value: pa.a / G_STD, unit: 'g' });
@@ -738,7 +740,7 @@ async function runStructural(input, ctx) {
   if (fm.length) warnings.push(`FDM knock-down: tension along ${settings.print_axis} (the print axis; the document has no print orientation, so this is the setting) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
   warnings.push('Validity "estimate": the beam, bar, pressure, symmetry and body-force cases pass (analysis-validation/cases/structural.json) but the bracket against an Elmer reference from the Alloy Runner does not exist yet (skipped, not a pass), so neither displacement nor stress is claimed as validated.');
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate' };
+  return { summary: rows, fields, warnings, validity: 'estimate', ...(noStrength.length ? { noStrength } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

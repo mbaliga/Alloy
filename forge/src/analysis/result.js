@@ -132,6 +132,7 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
     ...(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings) ? { fix: { label: r.fix.label.slice(0, 60), settings: r.fix.settings, ...(Number.isFinite(r.fix.seconds) ? { seconds: r.fix.seconds } : {}) } } : {}), // one tap that makes an invalid result valid: settings to apply to this analysis, then run again
     ...(r.use && typeof r.use === 'object' && !Array.isArray(r.use) && typeof r.use.text === 'string' ? { use: JSON.parse(JSON.stringify({ ...r.use, text: r.use.text.slice(0, 300) })) } : {}), // the usage profile a heat result is for (peak, average and left-running rows follow it)
     ...(Array.isArray(r.na) ? { na: r.na.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // ids of checks that do not apply to this run (a passive case has no forced-flow criteria)
+    ...(Array.isArray(r.noStrength) ? { noStrength: r.noStrength.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // bodies whose material has no strength: nothing can be said to hold
     validity: VALIDITY.includes(r.validity) ? r.validity : 'experimental',
   };
 }

@@ -179,6 +179,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     if (!text) { box.dispatchEvent(new CustomEvent('replyshown')); return; }
     const { summary, rest, note, problem } = splitReply(text);
     box.dataset.problem = problem ? '1' : '';
+    const live = document.getElementById('reply-live'); if (live) live.textContent = problem && note ? `${summary} ${note}` : summary; // the card itself holds buttons, so a screen reader hears its sentence from here
     const codes = [], acts = [];
     if (extra) {
       if (extra.classList && extra.classList.contains('log')) for (const c of [...extra.children]) (c.tagName === 'CODE' ? codes : acts).push(c);

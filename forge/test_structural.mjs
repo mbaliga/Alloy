@@ -283,6 +283,15 @@ test('package: the FDM knock-down lowers the safety factor of a part pulled alon
   } finally { s.box.build.dispose(); }
 });
 
+test('package: a body whose material has no strength gets no safety factor, so no check and no sentence can say that it holds', async () => {
+  const bare = mat('bare', 2e9, 0.35, 0); delete bare.properties.yield_strength; delete bare.properties.tensile_strength;
+  const s = await rig(block({ size: [60, 6, 3], mounts: [fixedW], loads: [tip], ext: { h_mm: 1.5 }, material: bare }));
+  try {
+    const r = await s.runner.run(s.box.P, s.box.build, EXT, 'structural'); assert.ok(!r.summary.some((q) => q.metric === 'min_safety_factor')); assert.deepEqual(r.noStrength, ['Block']);
+    const sf = (await s.runner.rows(s.box.P, s.box.build, { run: false })).find((x) => x.id.endsWith('min-safety-factor')); assert.ok(!sf || !sf.pass, 'the check does not pass');
+  } finally { s.box.build.dispose(); }
+});
+
 test('package: Cancel stops a long run quickly; checks join the scorecard as hard rows with editable limits; the AI tool validates and stores settings', async () => {
   const s = await rig(block({ size: [30, 10, 10], mounts: [fixedW], loads: [tip], ext: { h_mm: 0.5 } }));
   try {

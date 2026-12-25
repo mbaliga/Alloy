@@ -275,8 +275,8 @@ export function migrate(p) {
   out.settings = Object.assign({ detail: 48, density: DEFAULT_DENSITY, printVolume: bedSize(), kernel: 'manifold' }, out.settings || {});
   if (!KERNELS.includes(out.settings.kernel)) out.settings.kernel = 'manifold';
   out.pcb = Object.assign(emptyPcb(), out.pcb || {});
-  out.bodies = out.bodies || {};
-  out.assets = out.assets || {};
+  for (const k of ['params', 'features']) out[k] = Array.isArray(out[k]) ? out[k].filter((x) => x && typeof x === 'object') : []; // a damaged file must not keep the app from starting
+  for (const k of ['bodies', 'assets']) if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) out[k] = {};
   if (!Array.isArray(out.extensions)) out.extensions = [];
   if (!out.ext || typeof out.ext !== 'object' || Array.isArray(out.ext)) out.ext = {};
   const an = out.analysis && typeof out.analysis === 'object' && !Array.isArray(out.analysis) ? out.analysis : {};
@@ -406,6 +406,17 @@ export const COMPONENT_STIFFNESS = ['rigid', 'compliant', 'flexible'];
 
 export const bodyLocked = (P, b) => !!(P.bodies && P.bodies[b] && P.bodies[b].locked);
 export const featureLocked = (P, f) => !!f.locked || (f.body !== '*' && bodyLocked(P, f.body));
+const WORDS = new Set(['id', 'name', 'type', 'body', 'onBody', 'profile', 'profiles', 'path', 'text', 'tool', 'note']); // names, not numbers
+const namesIn = (v, out, k = '') => { if (WORDS.has(k)) return out; if (typeof v === 'string') for (const m of v.match(/[A-Za-z_]\w*/g) || []) out.add(m); else if (v && typeof v === 'object') for (const [q, x] of Object.entries(v)) namesIn(x, out, Array.isArray(v) ? k : q); return out; };
+/** The parameters a feature's sizes come from, through other parameters too: Set of names. */
+export function drivers(P, f) {
+  const ps = new Map((P.params || []).map((p) => [p.name, p])), seen = new Set(), todo = [...namesIn(f, new Set())];
+  while (todo.length) { const n = todo.pop(); if (!ps.has(n) || seen.has(n)) continue; seen.add(n); todo.push(...namesIn(String(ps.get(n).expr), new Set())); }
+  return seen;
+}
+/** The locked features whose size a parameter sets. A lock on the shape would mean little if a parameter could still change it. */
+export const lockedUsers = (P, name) => (P.features || []).filter((f) => featureLocked(P, f) && drivers(P, f).has(name));
+const guardParam = (P, name, verb) => { const by = lockedUsers(P, name); if (by.length) throw new Error(`parameter "${name}" sets the size of ${by.slice(0, 3).map((f) => `"${f.name}"`).join(', ')}, locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`); };
 function guard(P, f, verb) {
   if (featureLocked(P, f)) throw new Error(`"${f.name}" is locked by the user (${f.locked ? 'feature' : 'body ' + f.body} lock) — cannot ${verb} it. Tell the user it needs unlocking.`);
 }
@@ -435,6 +446,7 @@ export function applyOps(project, ops, opts = {}) {
         checkSyntax(expr);
         const ex = P.params.find((p) => p.name === op.name);
         if (ex && ex.locked) throw new Error(`parameter "${op.name}" is locked by the user`);
+        if (ex && ex.expr !== expr) guardParam(P, op.name, 'change');
         if (ex) { log.push(`~ ${op.name}: ${ex.expr} → ${expr}`); ex.expr = expr; }
         else { P.params.push({ name: op.name, expr }); log.push(`+ param ${op.name} = ${expr}`); }
         break;
@@ -443,6 +455,7 @@ export function applyOps(project, ops, opts = {}) {
         const i = P.params.findIndex((p) => p.name === op.name);
         if (i < 0) throw new Error(`no parameter "${op.name}"`);
         if (P.params[i].locked) throw new Error(`parameter "${op.name}" is locked by the user`);
+        guardParam(P, op.name, 'remove');
         P.params.splice(i, 1); log.push(`− param ${op.name}`); break;
       }
       case 'add_feature': {

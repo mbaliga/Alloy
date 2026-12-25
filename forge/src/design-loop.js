@@ -9,7 +9,7 @@
 
 import { LoopRunDriver } from './loop/index.js';
 import designLoop from '../loops/enclosure-design.loop.json' with { type: 'json' };
-import { applyOps, projectForAI, clone, featureLocked, usesOcct } from '../../packages/core/src/model.js';
+import { applyOps, projectForAI, clone, featureLocked, drivers, usesOcct } from '../../packages/core/src/model.js';
 import { build as kernelBuild } from '../../packages/kernel/src/kernel.js';
 import { withImages } from '../../packages/core/src/model-images.js';
 import { callModel as defaultCallModel, systemPrompt, extractJSON } from '../../packages/core/src/ai.js';
@@ -36,14 +36,18 @@ export function lockedSnapshot(P) {
     features: (P.features || []).filter((f) => featureLocked(P, f)).map((f) => [f.id, f]).sort(),
     params: (P.params || []).filter((p) => p.locked).map((p) => [p.name, p.expr, p.locked]).sort(),
     bodies: Object.entries(P.bodies || {}).filter(([, b]) => b && b.locked).sort(),
+    drivers: (P.params || []).filter((p) => (P.features || []).some((f) => featureLocked(P, f) && drivers(P, f).has(p.name))).map((p) => [p.name, p.expr]).sort(),
   });
 }
 /** True when everything locked in `base` is unchanged in `next` (defence in depth; applyOps already enforces it). */
 export const lockedIntact = (base, next) => {
   const a = JSON.parse(lockedSnapshot(base)), b = JSON.parse(lockedSnapshot(next));
   const has = (list, key) => list.some((x) => JSON.stringify(x) === JSON.stringify(key));
-  return ['features', 'params', 'bodies'].every((k) => a[k].every((x) => has(b[k], x)));
+  return ['features', 'params', 'bodies', 'drivers'].every((k) => a[k].every((x) => has(b[k], x)));
 };
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** May a finished loop take the project's place? base: what it started from, now: what is open, mine: the result this pane applied last. 'locked': no. 'changed': only when the person says so, since their edits would go. */
+export const takeover = ({ base, now, result, mine = null }) => (!lockedIntact(now, result) || !lockedIntact(base, result) ? 'locked' : same(now, base) || (mine && same(now, mine)) ? 'ok' : 'changed');
 
 function summariseChecks(res) {
   return res.checks.map((c) => ({ id: c.id, label: c.label, pass: c.pass, detail: c.detail }));

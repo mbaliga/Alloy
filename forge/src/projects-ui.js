@@ -8,8 +8,8 @@ export function shelfLine(e, now = Date.now(), locale) {
   return [e.info, size, today ? d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(', ');
 }
 
-/** env: { h, shelf, confirm (src/confirm.js), open(project text) -> true when it is open now, say, blip }. Returns { show(), count() }. */
-export function mountProjects({ h, shelf, confirm, open, say, blip = () => {} }) {
+/** env: { h, shelf, ask (src/confirm.js), open(project text) -> true when it is open now, say, blip }. Returns { show(), count() }. */
+export function mountProjects({ h, shelf, ask, open, say, blip = () => {} }) {
   async function show() {
     document.querySelector('#projdlg')?.remove();
     const box = h('div', { class: 'opts' }), d = h('dialog', { id: 'projdlg', class: 'sheet', 'aria-labelledby': 'proj-t' }, h('h2', { id: 'proj-t' }, 'Recent projects'), box, h('div', { class: 'dact' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => d.close() }, 'Close')));
@@ -17,7 +17,7 @@ export function mountProjects({ h, shelf, confirm, open, say, blip = () => {} })
       const list = await shelf.list(); box.textContent = '';
       if (!list.length) box.append(h('p', { class: 'note' }, 'A project comes here when another one takes its place.'));
       for (const e of list) {
-        const x = h('button', { type: 'button', class: 'ib', 'aria-label': `Remove ${e.name}`, title: 'Remove', onclick: async () => { if (await confirm({ title: 'Remove project', lose: [`${e.name}: ${shelfLine(e)}`], confirmLabel: 'Remove', note: 'This cannot be undone.' })) { await shelf.drop(e.id); blip(360); await draw(); } } });
+        const x = h('button', { type: 'button', class: 'ib', 'aria-label': `Remove ${e.name}`, title: 'Remove', onclick: async () => { if (await ask({ title: 'Remove project', lose: [`${e.name}: ${shelfLine(e)}`], confirmLabel: 'Remove', note: 'This cannot be undone.' })) { await shelf.drop(e.id); blip(360); await draw(); } } });
         x.innerHTML = iconSvg('trash-2', 18);
         box.append(h('div', { class: 'projrow' }, h('button', { type: 'button', class: 'opt', 'data-id': e.id, onclick: async () => {
           const text = await shelf.text(e.id); if (text == null) { say(`${e.name} could not be read from this device.`); return; }

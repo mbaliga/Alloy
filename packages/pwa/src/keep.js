@@ -7,12 +7,12 @@
 //   keep.save(text)                         queued; the newest text wins; resolves true when it is on disk
 //   await keep.flush()                      before a reload
 //   keep.shelf                              list(), put({ name, info }, text), text(id), drop(id): projects that made room for another one
-//   keep.state                              { at, bytes, error, fileAt, changed }   error: null | 'quota' | 'blocked'
+//   keep.state                              { at, bytes, error, fileAt, changed, unread }   error: null | 'quota' | 'blocked'; unread: the last load failed, which is not the same as nothing saved
 
 const STORE = 'work', KEY = 'project', ASIDE = 'aside', SHELF = 'shelf';
 
 export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.now() } = {}) {
-  const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false }, subs = new Set();
+  const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false, unread: false }, subs = new Set();
   let dbp = null, next = null, running = null, last = null; // last: the newest text given or loaded
   const emit = () => { for (const f of subs) { try { f(st); } catch (_) { /* a view must not break the state */ } } };
   const open = () => dbp || (dbp = new Promise((res, rej) => {
@@ -41,8 +41,9 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
     /** The saved work, or null. Never rejects: a browser that blocks storage has nothing saved. wait: give up after this many ms (iOS has had versions where the store never answers). */
     async load({ wait = 10000 } = {}) {
+      st.unread = false;
       try { const r = await Promise.race([tx('readonly', (s) => s.get(KEY)), new Promise((_, rej) => setTimeout(() => rej(new Error('no answer')), wait))]); if (r && typeof r.text === 'string') { st.at = r.at; st.bytes = r.text.length; st.fileAt = r.fileAt || 0; st.changed = r.changed !== false; last = r.text; return { text: r.text, at: r.at }; } }
-      catch (_) { /* nothing saved, or storage is blocked: save() says so */ }
+      catch (_) { st.unread = true; }
       return null;
     },
     save(text) {

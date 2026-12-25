@@ -16,6 +16,9 @@ const durText = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${+(s / 60).
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
 // Stated uncertainty of each heat model, in K: Heat is a lumped estimate, Heat 3D follows the real walls.
 export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
+// Heat gives one temperature per wall. On the comparison cases (analysis-validation/cases, enclosures 1 to 3) the warmest spot Heat 3D finds outside is up to
+// 2.1 times as far above the room as Heat's warmest wall, so Heat alone passes the outside only when that spot would pass too.
+export const HEAT_SPOT = 2.2;
 const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[id] : d);
 
 /** The assumed board power, when the heat on the board was a guess (conditions.heat[].assumed). */
@@ -58,7 +61,11 @@ function heatOwn(kind, { result: r, setup, limits }) {
   else if (hotS === 'close' || outS === 'close') {
     const bits = [hotS === 'close' ? `the part ${num(hot)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(out)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
     text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
-  } else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
+  } else {
+    const room = setup && setup.conditions && setup.conditions.ambient && setup.conditions.ambient.temperature_K, amb = (Number.isFinite(room) ? room : 298.15) - 273.15, spot = est && out !== null ? amb + HEAT_SPOT * (out - amb) : null;
+    if (spot !== null && spot > outLim - unc) { text = `${parts.join(' and ')}: fine inside. The outside is not settled: this estimate has one temperature per wall, and a warm spot can reach about ${deg(spot)}. Run Heat 3D before you call it safe to touch.`; level = 'info'; }
+    else { text = `${parts.join(' and ')}: looks fine.`; level = 'ok'; }
+  }
   if (use) {
     const bound = contHot !== null ? ` Left running it would reach ${deg(contHot)}${contOut !== null ? ` inside and ${deg(contOut)} outside` : ''}.` : '';
     const cool = once && Number.isFinite(use.cool_s) ? ` It is within 2 K of the room again after ${durText(use.cool_s)}.` : use.kind === 'periodic' && use.settled && Number.isFinite(use.settle_s) ? ` It settles into this after about ${durText(use.settle_s)}.` : use.kind === 'periodic' && use.settled === false ? ' It had not settled in the time simulated, so the peak may still rise.' : '';
@@ -159,10 +166,14 @@ function strengthVerdict({ result: r, setup, settings, limits, bbox }) {
   const peakAt = r.summary && ((r.summary.find((s) => s.metric === 'min_safety_factor') || {}).where || (r.summary.find((s) => s.metric === 'max_von_mises') || {}).where);
   const place = placeWords(peakAt, bbox);
   let level = 'ok', text;
-  if (sf !== null && sf < 1) { level = 'bad'; text = `Strength: at risk. It would likely break in ${event}${place ? `, ${place}` : ''} (safety factor ${sig(sf, 2)}, needs at least ${sfLim}).`; }
-  else if (sf !== null && sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
+  if (sf === null) {
+    const who = r.noStrength && r.noStrength.length ? r.noStrength.join(', ') : 'a body';
+    return { level: 'warn', label: 'Strength', headline: 'Strength: cannot say whether it holds.', text: `Strength: cannot say whether it holds. The material of ${who} has no strength. Add its yield or tensile strength under Materials and run it again.`, tip: `Peak stress ${sig(vm)} MPa. Compare it with the strength in the material's data sheet.`, notes, assumed: null };
+  }
+  if (sf < 1) { level = 'bad'; text = `Strength: at risk. It would likely break in ${event}${place ? `, ${place}` : ''} (safety factor ${sig(sf, 2)}, needs at least ${sfLim}).`; }
+  else if (sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
   else {
-    const wide = sf === null || sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
+    const wide = sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
     text = `Strength: it survives ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}.`;
     if (!wide && sf < 2.5 * sfLim) level = 'ok';
   }

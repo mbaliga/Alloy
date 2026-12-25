@@ -5,6 +5,7 @@
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
+import { createOwnKeys } from '../own-keys.js';
 import { IMAGE_PROVIDERS, currentImageModel, imageSet, providerName, generateImage, explainImageError } from './providers.js';
 import { openGallery } from './gallery.js';
 import { VIEWPORT, pal } from '../../../packages/core/src/tokens.js';
@@ -103,8 +104,9 @@ async function decode(bytes, mime, w, hh) {
 
 /** Settings > Image model: the block's fields, read and written here so main.js only calls fill() and save(). Keys follow the text model's rule: kept for the visit, remembered only when asked. */
 export function imageSettings({ $, store }) {
-  let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' };
-  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) cfg = currentImageModel({ ...cfg, ...c }); } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
+  let cfg = { provider: 'none', base: '', model: '', key: '', controlnet: '' }, shown = 'none';
+  const own = createOwnKeys((p) => !!(Object.hasOwn(IMAGE_PROVIDERS, p) && IMAGE_PROVIDERS[p].key)), form = () => ({ base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim() });
+  try { const c = JSON.parse(store.get('imgcfg') || 'null'); if (c && Object.hasOwn(IMAGE_PROVIDERS, c.provider || '')) { cfg = currentImageModel({ ...cfg, ...c }); delete cfg.own; own.load({ ...c, ...cfg }); if (!IMAGE_PROVIDERS[cfg.provider].key) cfg.key = ''; } } catch (_) { /* nothing stored (a provider this build no longer has reads as none) */ }
   const NOTE = {
     none: 'No image model: renders only. Nothing is sent.',
     openai: 'The render goes to OpenAI with your key.',
@@ -120,21 +122,22 @@ export function imageSettings({ $, store }) {
     $('#s-img-model').placeholder = P.model || 'server default'; $('#s-img-base').placeholder = P.local ? P.base + ' (type it)' : P.base || 'default';
   };
   const wire = () => {
-    $('#s-img-provider').addEventListener('change', sync);
+    $('#s-img-provider').addEventListener('change', () => { const to = $('#s-img-provider').value, v = own.swap(shown, form(), to); shown = to; $('#s-img-base').value = v.base; $('#s-img-model').value = v.model; $('#s-img-key').value = v.key; sync(); });
     $('#s-img-eye').onclick = () => { const k = $('#s-img-key'), show = k.type === 'password'; k.type = show ? 'text' : 'password'; $('#s-img-eye').textContent = show ? 'Hide' : 'Show'; $('#s-img-eye').setAttribute('aria-pressed', String(show)); $('#s-img-eye').setAttribute('aria-label', show ? 'Hide image key' : 'Show image key'); };
   };
   return {
     get: () => cfg,
     wire,
     fill() {
-      $('#s-img-provider').value = cfg.provider; $('#s-img-base').value = cfg.base || ''; $('#s-img-model').value = cfg.model || ''; $('#s-img-key').value = cfg.key || ''; $('#s-img-cn').value = cfg.controlnet || '';
+      shown = cfg.provider; $('#s-img-provider').value = cfg.provider; $('#s-img-base').value = cfg.base || ''; $('#s-img-model').value = cfg.model || ''; $('#s-img-key').value = cfg.key || ''; $('#s-img-cn').value = cfg.controlnet || '';
       try { $('#s-img-remember').checked = !!JSON.parse(store.get('imgcfg') || '{}').key; } catch (_) { /* none */ }
       const k = $('#s-img-key'); k.type = 'password'; $('#s-img-eye').textContent = 'Show'; sync();
     },
     save() {
       const p = $('#s-img-provider').value;
       cfg = { provider: Object.hasOwn(IMAGE_PROVIDERS, p) ? p : 'none', base: $('#s-img-base').value.trim(), model: $('#s-img-model').value.trim(), key: $('#s-img-key').value.trim(), controlnet: $('#s-img-cn').value.trim() };
-      store.set('imgcfg', JSON.stringify({ ...cfg, key: $('#s-img-remember').checked ? cfg.key : '' }));
+      const remember = $('#s-img-remember').checked; own.put(cfg.provider, cfg); if (!IMAGE_PROVIDERS[cfg.provider].key) cfg.key = '';
+      store.set('imgcfg', JSON.stringify({ ...cfg, key: remember ? cfg.key : '', own: own.stored(remember) }));
       return cfg;
     },
   };

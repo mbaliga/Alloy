@@ -214,9 +214,9 @@ function packAsset(name, pos, idx) {
 }
 
 function parseSTL(buf) {
-  const dv = new DataView(buf);
-  const n = dv.getUint32(80, true);
-  if (84 + n * 50 === buf.byteLength) {
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+  const ascii = /^\s*solid\b/.test(new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(80, buf.byteLength)))), size = 84 + n * 50;
+  if (n > 0 && (size === buf.byteLength || (size < buf.byteLength && !ascii))) { // some programs add a few bytes of their own at the end
     const pos = new Float32Array(n * 9), idx = new Uint32Array(n * 3);
     for (let t = 0; t < n; t++) {
       const o = 84 + t * 50 + 12;
@@ -227,6 +227,7 @@ function parseSTL(buf) {
   }
   const txt = new TextDecoder().decode(buf);
   const v = [...txt.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)];
+  if (v.length < 3) throw new Error(n > 0 && size > buf.byteLength ? 'the STL file is cut short' : 'no triangles in this STL file');
   const pos = new Float32Array(v.length * 3), idx = new Uint32Array(v.length);
   v.forEach((m, i) => { pos[i * 3] = +m[1]; pos[i * 3 + 1] = +m[2]; pos[i * 3 + 2] = +m[3]; idx[i] = i; });
   return { pos, idx };
