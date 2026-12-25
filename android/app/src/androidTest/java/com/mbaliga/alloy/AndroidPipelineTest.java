@@ -535,6 +535,50 @@ public final class AndroidPipelineTest {
     }
 
     @Test
+    public void modelImportReads3mfWithModelsInSeparateFiles() throws Exception {
+        String mesh = "<mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"10\" y=\"0\" z=\"0\"/>"
+                + "<vertex x=\"0\" y=\"10\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"HEIGHT\"/></vertices><triangles>"
+                + "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+                + "<triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh>";
+        String head = "<model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" "
+                + "xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\"><resources>";
+        String[][] entries = {
+                {"_rels/.rels", "<Relationships><Relationship Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\" "
+                        + "Target=\"/3D/assembly.model\"/></Relationships>"},
+                {"Auxiliaries/", ""},
+                {"Auxiliaries/Model Pictures/cover.webp", "x"},
+                {"3D/assembly.model", head
+                        + "<object id=\"1\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\"/></components></object>"
+                        + "<object id=\"2\"><components><component p:path=\"/3D/Objects/b.model\" objectid=\"1\"/></components></object>"
+                        + "</resources><build><item objectid=\"1\"/><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 20 0 0\"/></build></model>"},
+                {"3D/Objects/a.model", head + "<object id=\"1\">" + mesh.replace("HEIGHT", "10") + "</object></resources><build/></model>"},
+                {"3D/Objects/b.model", head + "<object id=\"1\">" + mesh.replace("HEIGHT", "25") + "</object></resources><build/></model>"}};
+        ByteArrayOutputStream archive = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(archive, StandardCharsets.UTF_8)) {
+            for (String[] entry : entries) {
+                zip.putNextEntry(new ZipEntry(entry[0]));
+                zip.write(entry[1].getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        MeshModel read = MeshModel.read("assembly.3mf", new ByteArrayInputStream(archive.toByteArray()));
+        Assert.assertEquals(8, read.triangles.length / 3);
+        Assert.assertEquals(30f, read.maxX - read.minX, 0.001f);
+        Assert.assertEquals(25f, read.maxZ - read.minZ, 0.001f);
+    }
+
+    @Test
+    public void sliceRequestReopensModelsWithSharedCorners() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        MeshModel mesh = ModelWorkbench.createShowcaseBoxAssembly();
+        String jobId = SliceRequestStore.newJobId();
+        String hash = SliceRequestStore.write(context.getFilesDir(), jobId, mesh, new Slicer.Config(), "Showcase");
+        SliceRequestStore.Request request = SliceRequestStore.read(context.getFilesDir(), jobId);
+        Assert.assertEquals(hash, request.modelSha256);
+        Assert.assertEquals(mesh.triangles.length, request.model.triangles.length);
+    }
+
+    @Test
     public void modelImportSplitsSlic3rVolumeRangesIntoInspectableParts() throws Exception {
         StringBuilder vertices = new StringBuilder();
         StringBuilder triangles = new StringBuilder();

@@ -5,6 +5,7 @@
         <item name="android:navigationBarColor">@color/slicer_system_bar</item>
         <item name="android:statusBarColor">@color/slicer_system_bar</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/AlloyDialog</item>
         <item name="android:windowSplashScreenBackground">@color/splash_black</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/alloy_logo</item>
         <item name="android:windowSplashScreenBrandingImage">@drawable/alloy_logo</item>

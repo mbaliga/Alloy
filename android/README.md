@@ -20,7 +20,7 @@ The repository now contains a runnable Android application. It can:
 - calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 10%–10,000% plate scale and the same fit gate used before slicing;
 - undo and redo printable primitive, sketch, boolean, transform, arrange and repair edits with bounded per-plate history that survives process reload and portable project export/import;
 - select source-backed 0.4 mm planning profiles for A1 Mini, A1 and P1S, including material recipes (A1 Mini PLA/PETG/TPU/PVA, A1 PETG Basic, P1S PETG HF), then edit typed process values on the phone;
-- slice offline on-device into deterministic perimeter and clipped scanline-infill G-code;
+- slice offline on-device into deterministic G-code with the chosen number of perimeters, placed inside the model outline, and clipped scanline infill;
 - inspect the generated toolpath one layer at a time; and
 - export an inspectable `.gcode.3mf` package for the active plate through Android Storage Access Framework;
 - slice every populated plate in sequence and export the independently validated artifacts as one portable `.alloy-batch.zip`;
@@ -33,7 +33,8 @@ The repository now contains a runnable Android application. It can:
   persisted quantities, reorder thresholds, notes and service intervals,
   including 14-day service-soon and overdue states;
 - keep up to eight bounded plate snapshots, each with its own model sources, selection and transforms, so a box, lid and parts can be prepared as one phone project;
-- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the typed recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI;
+- save and reopen a portable `.alloy.zip` project archive containing source models, plate transforms, the typed recipe, workshop inventory state and bounded modeling history, so a project is not tied to one cloud-document URI; an archive over its size limit leaves out the oldest undo steps and says how many;
+- bring back the previous project after starting or opening another one; the workshop inventory on the phone is replaced only when asked for;
 - stage complete gcode.3mf artifacts in durable app-private storage with bounded retention, size/SHA-256 verification, and checkpoint recovery for controlled phone-to-printer upload;
 - run upload, start, telemetry monitoring and cancellation in an Android foreground printer-job service so ordinary Activity recreation does not tear down a live LAN session;
 - pause and resume an active print through the same foreground session, with telemetry confirmation before the durable job state changes;
@@ -53,11 +54,15 @@ The repository now contains a runnable Android application. It can:
 Model intake is bounded and fail-closed across STL, OBJ, 3MF and STEP: named OBJ
 parts, negative face references, 3MF units/components and optional package-root
 relationships are covered by regression tests, while oversized ASCII STL lines
-are rejected before coordinate parsing.
+are rejected before coordinate parsing. 3MF files may keep their models in separate
+package parts and carry other files besides. STEP needs the build with the native
+engine; the default build says so and asks for STL or 3MF. How many triangles open
+depends on the memory of the phone (up to two million), and a larger file is
+refused with that number.
 
 This is a personal-use v1 foundation, not yet a production replacement for Bambu Studio. The optional Android-native path now embeds the pinned Orca `libslic3r` engine with Arachne and TreeSupport3D support generation; the default offline path remains a conservative grid-support fallback. Automatic hole filling, full multi-object arrangement, modifiers, multi-material, advanced cooling/seam logic, exact Bambu metadata, and printer-specific parity are still incomplete. Exported jobs must be opened and checked before any physical print. The app intentionally does not expose a one-tap Print action until engine/profile, support parity, LAN transport, and real-printer gates are proven.
 
-Support settings are passed to the optional native engine; the offline fallback emits a bounded conservative grid and clearly marks it unverified. The previous Stage 1 research and parity tooling remains in `docs/`, `parity/`, `ci/`, and `tools/`. The integrated Orca-Mobile source and pinned commit are recorded in `THIRD_PARTY_NOTICES.md`; it remains an experimental engine dependency and is not represented as Bambu support parity.
+Support settings are passed to the optional native engine; the offline fallback emits a bounded conservative grid that stays clear of the model, and clearly marks it unverified. **Print plan** and the toolpath inspection list the recipe settings that the fallback does not follow. The previous Stage 1 research and parity tooling remains in `docs/`, `parity/`, `ci/`, and `tools/`. The integrated Orca-Mobile source and pinned commit are recorded in `THIRD_PARTY_NOTICES.md`; it remains an experimental engine dependency and is not represented as Bambu support parity.
 
 The product experience direction, including the premium editorial workspace and skeuomorphic workshop inventory, is recorded in `docs/PLATFORM_AND_EXPERIENCE.md`.
 Project recovery and engine-boundary decisions are documented in `docs/ARCHITECTURE.md`.
@@ -191,6 +196,12 @@ python3 tools/alloy_linux_gui.py --help
 ```
 
 The Android build is verified in CI because this workspace does not include an Android SDK or JDK. See `docs/STAGE_1_IA.md` for the product contract, `docs/V1_IMPLEMENTATION.md` for the v1 safety boundary, and `docs/ARCHITECTURE.md` for the longer-term native engine boundary.
+
+The app's file handling, stores and offline engine also run on a desktop JDK 17 or later, without an Android SDK:
+
+```sh
+python3 -m unittest -v parity/test_app_files.py parity/test_offline_slice.py
+```
 
 The Android workflow also runs `AndroidPipelineTest` on an API-35 emulator. It
 covers the bundled multi-part model, offline slice, staged-package validator,

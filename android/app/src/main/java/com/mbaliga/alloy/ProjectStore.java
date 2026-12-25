@@ -49,7 +49,6 @@ public final class ProjectStore {
     private static final String NATIVE_SETTINGS = "native_settings";
     private static final String PART_TRANSFORMS = "part_transforms";
     private static final String GEOMETRY_REPAIR = "geometry_repair";
-    private static final int MAX_PART_TRANSFORMS = 32;
 
     private final SharedPreferences preferences;
 
@@ -124,7 +123,7 @@ public final class ProjectStore {
     }
 
     public void savePartTransforms(ArrayList<MeshModel.PartTransform> transforms) {
-        if (transforms == null || transforms.size() > MAX_PART_TRANSFORMS)
+        if (transforms == null || transforms.size() > PlateStore.MAX_PART_TRANSFORMS)
             throw new IllegalArgumentException("part transform list is invalid");
         JSONArray values = new JSONArray();
         for (MeshModel.PartTransform transform : transforms) {
@@ -152,9 +151,9 @@ public final class ProjectStore {
 
     public ArrayList<MeshModel.PartTransform> savedPartTransforms(int partCount) {
         ArrayList<MeshModel.PartTransform> result = new ArrayList<>();
-        if (partCount <= 0 || partCount > MAX_PART_TRANSFORMS) return result;
+        if (partCount <= 0 || partCount > PlateStore.MAX_PART_TRANSFORMS) return result;
         String encoded = preferences.getString(PART_TRANSFORMS, null);
-        if (encoded == null || encoded.length() > MAX_PART_TRANSFORMS * 160) return result;
+        if (encoded == null || encoded.length() > PlateStore.MAX_PART_TRANSFORMS * 256) return result;
         try {
             JSONArray values = new JSONArray(encoded);
             if (values.length() > partCount) return result;

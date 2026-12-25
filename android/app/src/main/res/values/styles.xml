@@ -5,6 +5,13 @@
         <item name="android:navigationBarColor">@color/slicer_system_bar</item>
         <item name="android:statusBarColor">@color/slicer_system_bar</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/AlloyDialog</item>
         <item name="android:windowBackground">@drawable/splash_screen</item>
+    </style>
+
+    <!-- Light, because the fields and text built in code use ink colours. -->
+    <style name="AlloyDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/alloy_light_acc</item>
     </style>
 </resources>

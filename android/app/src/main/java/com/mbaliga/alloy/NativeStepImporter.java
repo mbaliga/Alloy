@@ -28,7 +28,7 @@ final class NativeStepImporter {
                                                  Slicer.Config config,
                                                  String displayName) throws IOException {
         if (!BuildConfig.NATIVE_ENGINE_ENABLED)
-            throw new IOException("STEP import needs the native OCCT runtime");
+            throw new IOException(ModelFormats.NO_STEP);
         if (appFilesDir == null || source == null || source.file == null)
             throw new IOException("STEP import inputs are missing");
         if (!".step".equals(source.extension))

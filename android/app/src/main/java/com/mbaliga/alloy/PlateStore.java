@@ -14,7 +14,8 @@ import java.util.HashSet;
 public final class PlateStore {
     public static final int MAX_PLATES = 8;
     private static final int MAX_MODELS = 32;
-    private static final int MAX_TRANSFORMS = 32;
+    /** Parts that can be placed one by one. Every store of a plate has this limit, so ask before changing anything. */
+    public static final int MAX_PART_TRANSFORMS = 32;
     private static final int MAX_URI_LENGTH = 4096;
     private static final int MAX_NAME_LENGTH = 64;
     private static final String PLATES = "plates";
@@ -188,7 +189,7 @@ public final class PlateStore {
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
         JSONArray transformValues = value.optJSONArray("part_transforms");
         if (transformValues != null) {
-            if (transformValues.length() > MAX_TRANSFORMS) return null;
+            if (transformValues.length() > MAX_PART_TRANSFORMS) return null;
             for (int item = 0; item < transformValues.length(); item++) {
                 JSONObject transform = transformValues.optJSONObject(item);
                 if (transform == null) return null;
@@ -208,7 +209,7 @@ public final class PlateStore {
         if (plate == null || plate.index < 0 || plate.index >= MAX_PLATES
                 || plate.uris == null || plate.names == null || plate.uris.size() != plate.names.size()
                 || plate.uris.size() > MAX_MODELS || plate.partTransforms == null
-                || plate.partTransforms.size() > MAX_TRANSFORMS)
+                || plate.partTransforms.size() > MAX_PART_TRANSFORMS)
             throw new IllegalArgumentException("plate snapshot is invalid");
         if (!finite(plate.scale) || plate.scale < MeshModel.MIN_MODEL_SCALE || plate.scale > MeshModel.MAX_MODEL_SCALE || !finite(plate.rotationDegrees)
                 || plate.rotationDegrees < -360f || plate.rotationDegrees > 360f

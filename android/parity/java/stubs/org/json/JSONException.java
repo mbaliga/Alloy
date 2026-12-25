@@ -1,3 +1,5 @@
 package org.json;
-/** Desktop stand-in, for compiling only. */
-public class JSONException extends Exception { }
+/** Desktop stand-in. */
+public class JSONException extends Exception {
+    public JSONException(String message) { super(message); }
+}

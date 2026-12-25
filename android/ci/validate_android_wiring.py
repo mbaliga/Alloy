@@ -92,7 +92,6 @@ def main() -> None:
         "setType(\"*/*\")",
         "EXTRA_ALLOW_MULTIPLE",
         "FLAG_GRANT_PERSISTABLE_URI_PERMISSION",
-        "model/obj",
         "firstLayerNozzleTemperature",
         "maxVolumetricSpeed",
         "updateRecipeMarkers()",
@@ -211,7 +210,7 @@ def main() -> None:
         require(project, token, project_path)
     mesh_path = ROOT / "app/src/main/java/com/mbaliga/alloy/MeshModel.java"
     mesh = mesh_path.read_text()
-    for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data)", "return readStl(name + \".stl\", data)", "if (lower.endsWith(\".obj\")) return readObj(name, data)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships do not target", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
+    for token in ("if (isZip(data)) return read3mf(name + \".3mf\", data)", "if (isLikelyObj(data)) return readObj(name + \".obj\", data)", "return readStl(name + \".stl\", data)", "if (lower.endsWith(\".obj\")) return readObj(name, data)", "private static MeshModel readObj", "MAX_3MF_RELATIONSHIPS_BYTES", "readEntryBytes", "root relationships name a model that is not in the file", "MAX_STL_LINE_CHARS", "MAX_OBJ_LINE_CHARS", "public RepairResult repair", "removedDegenerateTriangles", "normalizeClosedWinding", "RepairVertexKey", "RepairTriangleKey"):
         require(mesh, token, mesh_path)
     for token in ("public static Report validate", "isReady", "build volume", "profile.verified", "config.supports"):
         require(preparation, token, preparation_path)
@@ -351,6 +350,10 @@ def main() -> None:
         'android:mimeType="model/obj"',
         'android:mimeType="model/3mf"',
         'android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"',
+        'android:mimeType="application/vnd.ms-pki.stl"',
+        'android:mimeType="application/sla"',
+        'android:mimeType="application/octet-stream"',
+        'android:launchMode="singleTask"',
     ):
         require(manifest, token, manifest_path)
     for token in ('@drawable/alloy_logo', '@color/splash_black'):
@@ -358,6 +361,9 @@ def main() -> None:
     if not logo_path.is_file() or logo_path.stat().st_size == 0:
         raise SystemExit(f"missing or empty Alloy logo asset: {logo_path}")
     require(activity, "onNewIntent(Intent intent)", activity_path)
+    open_model = activity[activity.index("private void openModel()"):]
+    if "EXTRA_MIME_TYPES" in open_model[:open_model.index("startActivityForResult")]:
+        raise SystemExit(f"{activity_path}: a file type list greys out models on phones that name the types differently")
     require(pipeline_test, "sharedModelIntentCarriesStreamUri", pipeline_test_path)
     for asset in (
         "app/src/main/assets/models/box-and-lid.stl",

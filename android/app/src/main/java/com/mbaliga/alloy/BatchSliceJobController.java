@@ -184,7 +184,9 @@ public final class BatchSliceJobController {
             ModelStore.Materialized materialized = ModelStore.materialize(filesDir, resolver, source, name);
             try (InputStream input = resolver.openInputStream(materialized.uri)) {
                 if (input == null) throw new IOException("Could not open " + name);
-                loaded.add(MeshModel.read(ModelStore.parserName(name, materialized.extension), input));
+                MeshModel parsed = MeshModel.read(ModelStore.parserName(name, materialized.extension), input);
+                // The same repair, source by source, as when the plate is opened.
+                loaded.add(plate.geometryRepairEnabled ? parsed.repair(name).mesh : parsed);
             }
         }
         String name = plate.name == null ? "Plate " + (plate.index + 1) : plate.name;

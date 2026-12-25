@@ -35,12 +35,12 @@ public final class ViewportView extends FrameLayout {
         surface = new GlesViewportSurface(context, MAX_DRAW_TRIANGLES);
         addView(surface, new FrameLayout.LayoutParams(-1, -1));
         emptyHint = new TextView(context);
-        emptyHint.setText("Import an STL, OBJ, 3MF or STEP to begin");
+        emptyHint.setText("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
         emptyHint.setTextColor(Color.rgb(88, 82, 73));
         emptyHint.setTextSize(16f);
         emptyHint.setGravity(android.view.Gravity.CENTER);
         emptyHint.setPadding(24, 18, 24, 18);
-        emptyHint.setContentDescription("Import an STL, OBJ, 3MF or STEP to begin");
+        emptyHint.setContentDescription("Import a model to begin  ·  " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED));
         addView(emptyHint, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
     }
 

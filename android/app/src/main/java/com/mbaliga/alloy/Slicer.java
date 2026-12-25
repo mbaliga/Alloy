@@ -1,9 +1,10 @@
 package com.mbaliga.alloy;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Conservative, offline mesh slicer used by Alloy v1. It produces ordinary
@@ -111,7 +112,7 @@ public final class Slicer {
         public final float filamentMm;
         public final int warnings;
         public Result(String gcode, ArrayList<Layer> layers, float filamentMm, int warnings) {
-            this(gcode, layers, filamentMm, warnings, "alloy-legacy-offline", false, -1f, -1f);
+            this(gcode, layers, filamentMm, warnings, ENGINE_ID, false, -1f, -1f);
         }
         public final String engineId;
         public final boolean engineVerified;
@@ -164,6 +165,10 @@ public final class Slicer {
     }
 
     private static final float EPS = 0.0001f;
+    static final String ENGINE_ID = "alloy-legacy-offline";
+    private static final String NOTE = "; note = ";
+    /** Room between a support line and the model, so the two do not fuse. */
+    private static final float SUPPORT_GAP_MM = 0.35f;
     private static final int MAX_SUPPORT_PROJECTIONS = 100_000;
     private static final int MAX_SUPPORT_SEGMENTS_PER_LAYER = 20_000;
 
@@ -174,7 +179,7 @@ public final class Slicer {
         if (height <= EPS) throw new IllegalArgumentException("Model has no height");
         int layerCount = height <= config.firstLayerHeight
                 ? 1
-                : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight);
+                : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight - 0.001f);
         long workEstimate = (long) (mesh.triangles.length / 3) * layerCount;
         if (layerCount > 5_000 || workEstimate > 50_000_000L)
             throw new IllegalArgumentException("This offline fallback is limited to simple models; enable the native engine for larger geometry");
@@ -202,14 +207,11 @@ public final class Slicer {
             out.append("; support_projections = ").append(supportProjections.size()).append("\n");
             out.append("; WARNING: fallback supports are conservative and not production-equivalent\n");
         }
-        if (config.perimeters > 1) out.append("; WARNING: offline fallback emits one perimeter; requested perimeters = ").append(config.perimeters).append("\n");
         out.append(String.format(Locale.US, "M140 S%.0f\nM104 S%.0f\nM190 S%.0f\nM109 S%.0f\n", config.firstLayerBedTemperature,
                 config.firstLayerNozzleTemperature, config.firstLayerBedTemperature, config.firstLayerNozzleTemperature));
         out.append("G28\nG90\nM83\nG92 E0\nM107\n");
-        float filament = 0f;
-        float totalTravel = 0f;
-        float totalPrintSeconds = 0f;
-        float currentX = 0f, currentY = 0f;
+        Path path = new Path(out, config);
+        int thinLayers = 0, openLayers = 0;
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
             if (layerIndex == 1) {
                 out.append(String.format(Locale.US, "M104 S%.0f\nM140 S%.0f\nM106 S%.0f\n",
@@ -221,104 +223,168 @@ public final class Slicer {
             Layer layer = new Layer(layerIndex, layerIndex == 0
                     ? config.firstLayerHeight
                     : config.firstLayerHeight + layerIndex * config.layerHeight);
-            if (config.supports) addSupportSegments(layer, supportProjections, mesh.minZ, shiftX, shiftY, config);
-            for (int t = 0; t < mesh.triangles.length; t += 3) {
-                if ((t & 0x3fff) == 0 && Thread.currentThread().isInterrupted())
-                    throw new java.util.concurrent.CancellationException("Slice cancelled");
-                int ia = mesh.triangles[t] * 3, ib = mesh.triangles[t + 1] * 3, ic = mesh.triangles[t + 2] * 3;
-                ArrayList<Point> points = new ArrayList<>();
-                addUnique(points, intersection(mesh.vertices, ia, ib, plane, shiftX, shiftY));
-                addUnique(points, intersection(mesh.vertices, ib, ic, plane, shiftX, shiftY));
-                addUnique(points, intersection(mesh.vertices, ic, ia, plane, shiftX, shiftY));
-                if (points.size() >= 2) {
-                    Point p1 = points.get(0), p2 = points.get(1);
-                    if (distance(p1, p2) > 0.01f) {
-                        Segment perimeter = new Segment(p1, p2);
-                        layer.perimeterSegments.add(perimeter);
-                        layer.segments.add(perimeter);
-                    }
-                }
-            }
+            LayerOutline outline = outlineAt(mesh, plane, shiftX, shiftY);
             float layerHeight = layerIndex == 0 ? config.firstLayerHeight : config.layerHeight;
+            if (config.supports) addSupportSegments(layer, supportProjections, mesh.minZ, shiftX, shiftY, config, outline);
+            // Each line is as wide as the nozzle, so the first one runs half a width inside for the part to come out at its own size.
+            ArrayList<ArrayList<Segment>> walls = new ArrayList<>();
+            if (outline.closed) {
+                for (int wall = 0; wall < config.perimeters; wall++) {
+                    ArrayList<Segment> line = outline.wall((wall + 0.5) * config.nozzle);
+                    if (wall == 0 && outline.lastWallWasThin()) thinLayers++;
+                    if (line.isEmpty()) break;
+                    walls.add(line);
+                }
+            } else if (!outline.isEmpty()) {
+                openLayers++;
+                walls.add(outline.segments());
+            }
             out.append(";LAYER:").append(layerIndex).append("\n");
             out.append(String.format(Locale.US, "G1 Z%.3f F720\n", layer.z));
+            boolean firstLayer = layerIndex == 0;
             if (!layer.supportSegments.isEmpty()) {
                 out.append(";TYPE:Support material\n");
-                for (Segment s : layer.supportSegments) {
-                    float len = distance(s.a, s.b);
-                    float travel = distance(new Point(currentX, currentY), s.a);
-                    travel(out, s.a, travel, filament > 0f, config);
-                    float e = extrusion(len, layerHeight, config) * 0.75f;
-                    float supportSpeed = printSpeed(config.infillSpeed, config);
-                    out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, supportSpeed * 60f));
-                    filament += e; totalTravel += travel;
-                    totalPrintSeconds += travel / config.travelSpeed + len / supportSpeed;
-                    currentX = s.b.x; currentY = s.b.y;
-                }
+                path.print(layer.supportSegments, layerHeight, 0.75f, firstLayer ? config.initialLayerSpeed : config.infillSpeed);
             }
-            if (!layer.perimeterSegments.isEmpty()) out.append(";TYPE:Outer wall\n");
-            for (Segment s : layer.perimeterSegments) {
-                float len = distance(s.a, s.b);
-                float travel = distance(new Point(currentX, currentY), s.a);
-                travel(out, s.a, travel, filament > 0f, config);
-                float e = extrusion(len, layerHeight, config);
-                float wallSpeed = printSpeed(layerIndex == 0 ? config.initialLayerSpeed : config.outerWallSpeed, config);
-                out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, wallSpeed * 60f));
-                filament += e; totalTravel += travel;
-                totalPrintSeconds += travel / config.travelSpeed + len / wallSpeed;
-                currentX = s.b.x; currentY = s.b.y;
+            for (int wall = 0; wall < walls.size(); wall++) {
+                out.append(wall == 0 ? ";TYPE:Outer wall\n" : ";TYPE:Inner wall\n");
+                path.print(walls.get(wall), layerHeight, 1f, firstLayer ? config.initialLayerSpeed
+                        : wall == 0 ? config.outerWallSpeed : config.innerWallSpeed);
+                layer.perimeterSegments.addAll(walls.get(wall));
+                layer.segments.addAll(walls.get(wall));
             }
             boolean solidLayer = layerIndex < config.bottomLayers
                     || layerIndex >= Math.max(0, layerCount - config.topLayers);
             float effectiveInfill = solidLayer ? 1f : config.infill;
-            if (effectiveInfill > 0.001f && !layer.perimeterSegments.isEmpty()) {
-                float spacing = Math.max(1.0f, config.nozzle / effectiveInfill);
-                float y0 = mesh.minY + shiftY + config.nozzle;
-                float y1 = mesh.maxY + shiftY - config.nozzle;
-                out.append(solidLayer ? ";TYPE:Solid infill\n" : ";TYPE:Sparse infill\n");
-                for (float y = y0; y <= y1; y += spacing) {
+            if (effectiveInfill > 0.001f && !walls.isEmpty()) {
+                float spacing = config.nozzle / effectiveInfill;
+                // The lines end a quarter of a width into the innermost wall, so the two hold together.
+                double inset = outline.closed ? (config.perimeters - 0.25) * config.nozzle : 0.5 * config.nozzle;
+                ArrayList<Segment> infill = new ArrayList<>();
+                for (double y = outline.minY() + inset + 0.25 * config.nozzle; y <= outline.maxY() - inset; y += spacing) {
                     if (Thread.currentThread().isInterrupted())
                         throw new java.util.concurrent.CancellationException("Slice cancelled");
-                    ArrayList<Float> xs = new ArrayList<>();
-                    for (Segment s : layer.perimeterSegments) {
-                        if ((s.a.y <= y && s.b.y > y) || (s.b.y <= y && s.a.y > y)) {
-                            float x = s.a.x + (y - s.a.y) * (s.b.x - s.a.x) / (s.b.y - s.a.y);
-                            xs.add(x);
-                        }
+                    for (double[] piece : outline.clear(outline.minX() - 1, y, outline.maxX() + 1, y, inset)) {
+                        if (piece[2] - piece[0] < 0.3 || !outline.inside((piece[0] + piece[2]) / 2, y)) continue;
+                        infill.add(new Segment(new Point((float) piece[0], (float) y), new Point((float) piece[2], (float) y)));
                     }
-                    Collections.sort(xs);
-                    for (int i = 0; i + 1 < xs.size(); i += 2) {
-                        float xa = xs.get(i), xb = xs.get(i + 1);
-                        if (xb - xa < 0.3f) continue;
-                        Point a = new Point(xa, y), b = new Point(xb, y);
-                        float len = xb - xa, e = extrusion(len, layerHeight, config);
-                        float travel = distance(new Point(currentX, currentY), a);
-                        travel(out, a, travel, filament > 0f, config);
-                        float infillSpeed = printSpeed(config.infillSpeed, config);
-                        out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", b.x, b.y, e, infillSpeed * 60f));
-                        // Keep the preview model honest: infill is part of the inspected toolpath.
-                        layer.segments.add(new Segment(a, b));
-                        filament += e; totalTravel += travel;
-                        totalPrintSeconds += travel / config.travelSpeed + len / infillSpeed;
-                        currentX = b.x; currentY = b.y;
-                    }
+                }
+                if (!infill.isEmpty()) {
+                    out.append(solidLayer ? ";TYPE:Solid infill\n" : ";TYPE:Sparse infill\n");
+                    path.print(infill, layerHeight, 1f, firstLayer ? config.initialLayerSpeed : config.infillSpeed);
+                    // Keep the preview model honest: infill is part of the inspected toolpath.
+                    layer.segments.addAll(infill);
                 }
             }
             layers.add(layer);
             if (listener != null) listener.onProgress((layerIndex + 1) * 100 / layerCount, "Slicing layer " + (layerIndex + 1) + " / " + layerCount);
         }
-        float timeSeconds = totalPrintSeconds + layerCount * 2.5f;
-        out.insert(0, String.format(Locale.US,
+        float timeSeconds = path.seconds + layerCount * 2.5f;
+        StringBuilder head = new StringBuilder(String.format(Locale.US,
                 "; estimated printing time (normal mode) = %dm %02ds\n; filament used [mm] = %.2f\n",
-                (int) (timeSeconds / 60f), (int) timeSeconds % 60, filament));
+                (int) (timeSeconds / 60f), (int) timeSeconds % 60, path.filament));
+        if (thinLayers > 0) head.append(NOTE).append("Some places are thinner than one line and are left out (").append(count(thinLayers)).append(").\n");
+        if (openLayers > 0) head.append(NOTE).append("The model has gaps, so walls there are one line wide and slightly too big (").append(count(openLayers)).append(").\n");
+        out.insert(0, head);
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
         out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
         int warnings = layerCount == 1 || layers.get(0).segments.isEmpty() ? 1 : 0;
         if (config.supports) warnings++;
-        return new Result(out.toString(), layers, filament, warnings,
-                "alloy-legacy-offline", false, timeSeconds,
-                Result.PRINT_TIME_SOURCE_ESTIMATED, totalTravel);
+        if (thinLayers > 0) warnings++;
+        if (openLayers > 0) warnings++;
+        return new Result(out.toString(), layers, path.filament, warnings,
+                ENGINE_ID, false, timeSeconds,
+                Result.PRINT_TIME_SOURCE_ESTIMATED, path.travel);
+    }
+
+    private static String count(int layers) { return layers + (layers == 1 ? " layer" : " layers"); }
+
+    /** What the engine had to leave out of this model, as written at the top of its file. */
+    static ArrayList<String> notes(Result result) {
+        ArrayList<String> notes = new ArrayList<>();
+        if (result == null || result.gcode == null) return notes;
+        String head = result.gcode.substring(0, Math.min(result.gcode.length(), 2_000));
+        for (String line : head.split("\n")) if (line.startsWith(NOTE)) notes.add(line.substring(NOTE.length()).trim());
+        return notes;
+    }
+
+    /**
+     * What the recipe asks for that this engine does not do, in the recipe screen's words. Empty for any other engine.
+     * Keep it in step with {@link #slice}: a setting leaves this list only when the paths follow it.
+     */
+    static ArrayList<String> unusedSettings(Config config, Result result) {
+        ArrayList<String> unused = new ArrayList<>();
+        if (config == null || result == null || !ENGINE_ID.equals(result.engineId)) return unused;
+        if (config.topLayers > 0 || config.bottomLayers > 0) unused.add("Solid layers on ledges and under roofs (only the very top and bottom are solid)");
+        unused.add("Top and bottom surface pattern");
+        unused.add("Seam position");
+        unused.add("Bridge speed");
+        unused.add("Default acceleration");
+        unused.add("Minimum fan (the fan runs at the maximum after the first layer)");
+        String ironing = config.nativeSettings.get("ironing");
+        if (ironing != null && !"0".equals(ironing.trim()) && !"false".equalsIgnoreCase(ironing.trim())) unused.add("Ironing");
+        if (config.supports) {
+            unused.add("Support style, spacing, speeds and interface layers");
+            unused.add("Support contact gaps");
+            unused.add("Tree support geometry");
+        }
+        return unused;
+    }
+
+    /** Writes moves and keeps count of what they take. */
+    private static final class Path {
+        final StringBuilder out;
+        final Config config;
+        float x, y, filament, travel, seconds;
+
+        Path(StringBuilder out, Config config) { this.out = out; this.config = config; }
+
+        void print(ArrayList<Segment> segments, float layerHeight, float flow, float requestedSpeed) {
+            float speed = printSpeed(requestedSpeed, layerHeight, config);
+            for (Segment s : segments) {
+                float length = distance(s.a, s.b);
+                float gap = distance(new Point(x, y), s.a);
+                if (gap > 0.0005f) travel(out, s.a, gap, filament > 0f, config);
+                float e = extrusion(length, layerHeight, config) * flow;
+                out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, speed * 60f));
+                filament += e;
+                travel += gap;
+                seconds += gap / config.travelSpeed + length / speed;
+                x = s.b.x; y = s.b.y;
+            }
+        }
+    }
+
+    /**
+     * The model cut by a level plane. A corner exactly on the plane counts as above it, so every triangle gives one line or none and
+     * the lines meet: a flat ledge at that height adds nothing of its own.
+     */
+    private static LayerOutline outlineAt(MeshModel mesh, float plane, float shiftX, float shiftY) {
+        ArrayList<Segment> raw = new ArrayList<>();
+        float[] v = mesh.vertices;
+        for (int t = 0; t < mesh.triangles.length; t += 3) {
+            if ((t & 0x3fff) == 0 && Thread.currentThread().isInterrupted())
+                throw new java.util.concurrent.CancellationException("Slice cancelled");
+            int a = mesh.triangles[t] * 3, b = mesh.triangles[t + 1] * 3, c = mesh.triangles[t + 2] * 3;
+            boolean aboveA = v[a + 2] >= plane, aboveB = v[b + 2] >= plane, aboveC = v[c + 2] >= plane;
+            if (aboveA == aboveB && aboveB == aboveC) continue;
+            // Turn the triangle until its first corner is the one alone on its side.
+            if (aboveB != aboveA && aboveB != aboveC) { int first = a; a = b; b = c; c = first; }
+            else if (aboveC != aboveA && aboveC != aboveB) { int first = c; c = b; b = a; a = first; }
+            Point one = crossing(v, a, b, plane, shiftX, shiftY), two = crossing(v, a, c, plane, shiftX, shiftY);
+            boolean above = v[a + 2] >= plane;
+            raw.add(above ? new Segment(one, two) : new Segment(two, one));
+        }
+        return new LayerOutline(raw);
+    }
+
+    /** Worked out from the lower corner, so both triangles on an edge give the same point. */
+    private static Point crossing(float[] v, int first, int second, float plane, float shiftX, float shiftY) {
+        int low = v[first + 2] < plane ? first : second, high = low == first ? second : first;
+        double part = ((double) plane - v[low + 2]) / ((double) v[high + 2] - v[low + 2]);
+        return new Point((float) (v[low] + part * ((double) v[high] - v[low]) + shiftX),
+                (float) (v[low + 1] + part * ((double) v[high + 1] - v[low + 1]) + shiftY));
     }
 
     static void validate(MeshModel mesh, Config config) {
@@ -401,28 +467,52 @@ public final class Slicer {
     }
 
     private static void addSupportSegments(Layer layer, ArrayList<SupportProjection> projections,
-                                           float modelMinZ, float shiftX, float shiftY, Config config) {
+                                           float modelMinZ, float shiftX, float shiftY, Config config,
+                                           LayerOutline outline) {
         if (projections.isEmpty()) return;
         float spacing = Math.max(2.5f, config.nozzle * 5f);
         float supportZ = modelMinZ + layer.z;
+        TreeMap<Integer, ArrayList<float[]>> lines = new TreeMap<>();
         for (SupportProjection projection : projections) {
             if (supportZ >= projection.minZ - config.layerHeight * 0.75f) continue;
             float minY = Math.max(0f, projection.minY() + shiftY);
             float maxY = Math.min(config.bedY, projection.maxY() + shiftY);
-            float firstY = (float) (Math.floor(minY / spacing) * spacing + spacing * 0.5f);
-            for (float y = firstY; y <= maxY + EPS; y += spacing) {
-                float[] xs = supportIntersections(projection, y - shiftY);
+            for (int line = (int) Math.floor(minY / spacing); (line + 0.5f) * spacing <= maxY + EPS; line++) {
+                float[] xs = supportIntersections(projection, (line + 0.5f) * spacing - shiftY);
                 if (xs == null) continue;
                 float left = Math.max(0f, Math.min(config.bedX, xs[0] + shiftX));
                 float right = Math.max(0f, Math.min(config.bedX, xs[1] + shiftX));
-                if (right - left < Math.max(0.3f, config.nozzle * 0.5f)) continue;
-                Segment support = new Segment(new Point(left, y), new Point(right, y));
-                layer.supportSegments.add(support);
-                layer.segments.add(support);
-                if (layer.supportSegments.size() > MAX_SUPPORT_SEGMENTS_PER_LAYER)
-                    throw new IllegalArgumentException("This offline fallback generated too many support lines; enable the native engine");
+                if (right > left) lines.computeIfAbsent(line, ignored -> new ArrayList<>()).add(new float[]{left, right});
             }
         }
+        float shortest = Math.max(0.3f, config.nozzle * 0.5f);
+        for (Map.Entry<Integer, ArrayList<float[]>> line : lines.entrySet()) {
+            float y = (line.getKey() + 0.5f) * spacing;
+            for (float[] stretch : joined(line.getValue())) {
+                // Support goes round the model, never through it.
+                for (double[] piece : outline.clear(stretch[0], y, stretch[1], y, config.nozzle * 0.5 + SUPPORT_GAP_MM)) {
+                    if (piece[2] - piece[0] < shortest) continue;
+                    if (outline.closed && outline.inside((piece[0] + piece[2]) / 2, y)) continue;
+                    Segment support = new Segment(new Point((float) piece[0], y), new Point((float) piece[2], y));
+                    layer.supportSegments.add(support);
+                    layer.segments.add(support);
+                    if (layer.supportSegments.size() > MAX_SUPPORT_SEGMENTS_PER_LAYER)
+                        throw new IllegalArgumentException("This offline fallback generated too many support lines; enable the native engine");
+                }
+            }
+        }
+    }
+
+    /** Stretches of one line that touch or overlap, as one. */
+    private static ArrayList<float[]> joined(ArrayList<float[]> stretches) {
+        stretches.sort((first, second) -> Float.compare(first[0], second[0]));
+        ArrayList<float[]> result = new ArrayList<>();
+        for (float[] stretch : stretches) {
+            float[] last = result.isEmpty() ? null : result.get(result.size() - 1);
+            if (last != null && stretch[0] <= last[1] + 0.01f) last[1] = Math.max(last[1], stretch[1]);
+            else result.add(stretch);
+        }
+        return result;
     }
 
     private static float[] supportIntersections(SupportProjection triangle, float y) {
@@ -475,26 +565,9 @@ public final class Slicer {
         return length * beadArea / filamentArea * c.extrusionMultiplier;
     }
 
-    private static float printSpeed(float requested, Config c) {
-        float volumetricLimit = c.maxVolumetricSpeed / Math.max(0.0001f, c.layerHeight * c.nozzle);
+    private static float printSpeed(float requested, float layerHeight, Config c) {
+        float volumetricLimit = c.maxVolumetricSpeed / Math.max(0.0001f, layerHeight * c.nozzle);
         return Math.min(requested, volumetricLimit);
-    }
-
-    private static Point intersection(float[] v, int ia, int ib, float z, float sx, float sy) {
-        float za = v[ia + 2], zb = v[ib + 2];
-        if (Math.abs(za - z) < EPS) return new Point(v[ia] + sx, v[ia + 1] + sy);
-        if (Math.abs(zb - z) < EPS) return new Point(v[ib] + sx, v[ib + 1] + sy);
-        if ((za < z && zb > z) || (za > z && zb < z)) {
-            float t = (z - za) / (zb - za);
-            return new Point(v[ia] + t * (v[ib] - v[ia]) + sx, v[ia + 1] + t * (v[ib + 1] - v[ia + 1]) + sy);
-        }
-        return null;
-    }
-
-    private static void addUnique(ArrayList<Point> points, Point candidate) {
-        if (candidate == null) return;
-        for (Point p : points) if (distance(p, candidate) < 0.01f) return;
-        points.add(candidate);
     }
 
     private static float distance(Point a, Point b) {

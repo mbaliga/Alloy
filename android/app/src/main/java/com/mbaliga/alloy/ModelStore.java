@@ -142,7 +142,7 @@ public final class ModelStore {
                         throw new java.util.concurrent.CancellationException("Model import cancelled");
                     if (read == 0) continue;
                     bytes += read;
-                    if (bytes > MAX_MODEL_BYTES) throw new IOException("Model exceeds the 64 MB offline cache limit");
+                    if (bytes > MAX_MODEL_BYTES) throw new IOException("This file is too large. Alloy opens model files up to 64 MB.");
                     hash.update(buffer, 0, read);
                     output.write(buffer, 0, read);
                 }

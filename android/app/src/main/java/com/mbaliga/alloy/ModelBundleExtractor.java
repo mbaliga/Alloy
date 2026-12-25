@@ -70,19 +70,21 @@ public final class ModelBundleExtractor {
 
         ArrayList<Extracted> result = new ArrayList<>();
         long[] totalBytes = {0L};
-        int entries = 0;
+        int entries = 0, companions = 0;
         boolean projectArchive = false;
         try (ZipInputStream zip = new ZipInputStream(input)) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
-                if (++entries > maxEntries) throw new IOException("Model bundle has too many entries");
                 String path = validateEntryPath(entry.getName());
+                boolean macCompanion = isMacCompanion(path);
+                if (macCompanion ? ++companions > maxEntries : ++entries > maxEntries)
+                    throw new IOException("Model bundle has too many entries");
                 String lowerPath = path.toLowerCase(Locale.US);
                 if (lowerPath.equals("alloy-project.json") || lowerPath.endsWith("/alloy-project.json"))
                     projectArchive = true;
 
-                boolean modelEntry = !entry.isDirectory() && isSupportedMesh(path);
+                boolean modelEntry = !entry.isDirectory() && !macCompanion && isSupportedMesh(path);
                 BoundedEntryInputStream bounded =
                         new BoundedEntryInputStream(zip, maxEntryBytes, maxTotalBytes, totalBytes);
                 if (modelEntry) {
@@ -168,6 +170,12 @@ public final class ModelBundleExtractor {
             if (segment.equals("..") || segment.length() == 0) throw new IOException("Model bundle contains an unsafe entry path");
         }
         return path;
+    }
+
+    /** A Mac adds a "._part.stl" beside every "part.stl", in a folder of its own; it has the name of a model and none of its geometry. */
+    private static boolean isMacCompanion(String path) {
+        return path.equals("__MACOSX") || path.startsWith("__MACOSX/") || path.contains("/__MACOSX/")
+                || path.substring(path.lastIndexOf('/') + 1).startsWith("._");
     }
 
     private static boolean isSupportedMesh(String path) {

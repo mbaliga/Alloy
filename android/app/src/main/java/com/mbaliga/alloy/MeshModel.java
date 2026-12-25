@@ -30,6 +30,7 @@ public final class MeshModel {
     private static final long MAX_3MF_ENTRY_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_VERTICES = 6_000_000;
     private static final int MAX_TRIANGLES = 2_000_000;
+    private static final String DEFAULT_3MF_MODEL = "3D/3dmodel.model";
     private static final int MAX_3MF_MODEL_ENTRIES = 64;
     private static final int MAX_3MF_ENTRIES = 4096;
     private static final int MAX_3MF_RELATIONSHIPS_BYTES = 4 * 1024 * 1024;
@@ -75,7 +76,24 @@ public final class MeshModel {
     public static MeshModel read(String name, InputStream source) throws IOException {
         if (name == null || name.trim().length() == 0) throw new IOException("Model name is missing");
         if (source == null) throw new IOException("Model source is missing");
-        byte[] data = readAll(source);
+        try {
+            return parse(name, readAll(source));
+        } catch (OutOfMemoryError error) {
+            throw new IOException(tooLarge(0), error);
+        }
+    }
+
+    /** About how many triangles fit: reading and placing a model takes some 400 bytes of memory for each. */
+    static int triangleLimit(long heapBytes) {
+        return (int) Math.min(MAX_TRIANGLES, heapBytes / 400L);
+    }
+
+    static String tooLarge(long triangles) {
+        return String.format(Locale.US, "This model is too large for this phone%s. It can open about %,d triangles. Export the model with fewer and try again.",
+                triangles > 0 ? String.format(Locale.US, ": %,d triangles", triangles) : "", triangleLimit(Runtime.getRuntime().maxMemory()));
+    }
+
+    private static MeshModel parse(String name, byte[] data) throws IOException {
         String lower = name.trim().toLowerCase(Locale.US);
         if (lower.endsWith(".3mf")) return read3mf(name, data);
         if (lower.endsWith(".stl")) return readStl(name, data);
@@ -186,7 +204,8 @@ public final class MeshModel {
         if (data.length >= 84) {
             long count = Integer.toUnsignedLong(ByteBuffer.wrap(data, 80, 4)
                     .order(ByteOrder.LITTLE_ENDIAN).getInt());
-            if (count > 0 && count <= 2_000_000 && 84L + count * 50L <= data.length) {
+            if (count > 0 && 84L + count * 50L <= data.length) {
+                if (count > triangleLimit(Runtime.getRuntime().maxMemory())) throw new IOException(tooLarge(count));
                 ArrayList<Float> vs = new ArrayList<>();
                 ArrayList<Integer> ts = new ArrayList<>();
                 ByteBuffer b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
@@ -468,23 +487,71 @@ public final class MeshModel {
         }
     }
 
+    /** The files of one 3MF package that matter here; everything else in it is left alone. */
+    private static final class Package3mf {
+        final Map<String, byte[]> files = new HashMap<>();
+        /** Object ids are only unique inside one model file, so each file keeps its own. */
+        final Map<String, Map<Integer, RawObject>> models = new HashMap<>();
+        final ArrayList<BuildItem> buildItems = new ArrayList<>();
+        Map<Integer, ArrayList<VolumeRange>> volumeRanges = new HashMap<>();
+        String root;
+
+        /** The objects of one model file, read the first time something in it is asked for. */
+        Map<Integer, RawObject> objects(String path) throws IOException {
+            Map<Integer, RawObject> known = models.get(path);
+            if (known != null) return known;
+            byte[] data = files.remove(path);
+            if (data == null) throw new IOException("3MF model file is missing: " + path);
+            if (models.size() >= MAX_3MF_MODEL_ENTRIES) throw new IOException("3MF contains too many model entries");
+            Map<Integer, RawObject> objects = new LinkedHashMap<>();
+            models.put(path, objects);
+            parseModelEntry(data, path, path.equals(root), objects, buildItems);
+            return objects;
+        }
+    }
+
     private static MeshModel read3mf(String name, byte[] data) throws IOException {
         ArrayList<Float> vs = new ArrayList<>();
         ArrayList<Integer> ts = new ArrayList<>();
-        Map<Integer, RawObject> objects = new LinkedHashMap<>();
-        ArrayList<BuildItem> buildItems = new ArrayList<>();
         ArrayList<Part> parts = new ArrayList<>();
-        Map<Integer, ArrayList<VolumeRange>> volumeRanges = new HashMap<>();
-        int modelEntries = 0;
-        long[] totalModelBytes = new long[]{0L};
-        Set<String> entryNames = new HashSet<>();
-        byte[] rootRelationships = null;
-        byte[] modelRelationships = null;
-        Map<String, byte[]> relatedModels = new LinkedHashMap<>();
-        byte[] modelConfig = null;
-        java.io.File packageFile = null;
+        Package3mf contents;
         try {
-            packageFile = java.io.File.createTempFile("alloy-3mf-", ".zip");
+            contents = readPackage(data);
+        } catch (Exception e) {
+            String message = e.getMessage();
+            if (message != null && message.toLowerCase(Locale.US).contains("zip entry path"))
+                throw new IOException("Could not read 3MF model: 3MF contains an unsafe ZIP entry", e);
+            throw new IOException("Could not read 3MF model: " + e.getMessage(), e);
+        }
+        contents.root = rootModel(contents.files);
+        byte[] modelConfig = contents.files.get("Metadata/Slic3r_PE_model.config");
+        if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig);
+        Map<Integer, RawObject> objects = contents.objects(contents.root);
+        if (contents.buildItems.isEmpty()) {
+            // Without a build list, take what the root file holds, but not twice: a part of an assembly comes with the assembly.
+            Set<Integer> used = new HashSet<>();
+            for (RawObject object : objects.values())
+                for (ComponentRef component : object.components)
+                    if (component.path.equals(contents.root)) used.add(component.objectId);
+            for (RawObject object : objects.values()) if (!used.contains(object.id))
+                appendObject(contents.root, object.id, identity(), contents, vs, ts, parts, object.name, new HashSet<String>());
+        } else {
+            for (BuildItem item : contents.buildItems) {
+                RawObject object = contents.objects(item.path).get(item.objectId);
+                String instanceName = object == null ? "object-" + item.objectId : object.name;
+                appendObject(item.path, item.objectId, item.transform, contents, vs, ts, parts, instanceName, new HashSet<String>());
+            }
+        }
+        if (ts.size() < 3) throw new IOException("3MF contains no mesh objects");
+        return create(name, vs, ts, parts);
+    }
+
+    /** Unpacks the model files and the few others that say how they belong together, within the size limits. */
+    private static Package3mf readPackage(byte[] data) throws IOException {
+        Package3mf contents = new Package3mf();
+        long[] totalModelBytes = new long[]{0L};
+        java.io.File packageFile = java.io.File.createTempFile("alloy-3mf-", ".zip");
+        try {
             try (java.io.FileOutputStream output = new java.io.FileOutputStream(packageFile)) {
                 output.write(data);
             }
@@ -496,78 +563,92 @@ public final class MeshModel {
                     if (++entryCount > MAX_3MF_ENTRIES)
                         throw new IOException("3MF contains too many ZIP entries");
                     String entryName = entry.getName();
-                    if (!safeZipEntryName(entryName) || !supported3mfEntryName(entryName) || !entryNames.add(entryName))
-                        throw new IOException("3MF contains an unsafe or duplicate ZIP entry");
-                    // 3MF packages may carry auxiliary model documents with their
-                    // own local object-ID namespaces. The package root is the
-                    // declared assembly; importing every auxiliary document can
-                    // duplicate geometry or falsely report duplicate IDs.
+                    boolean folder = entryName != null && entryName.endsWith("/");
+                    if (!safeZipEntryName(folder ? entryName.substring(0, entryName.length() - 1) : entryName))
+                        throw new IOException("3MF contains an unsafe ZIP entry");
+                    // Pictures, notes and folders are not opened, so nothing in them can go wrong here.
+                    if (folder || !needed3mfEntry(entryName)) continue;
+                    if (contents.files.containsKey(entryName))
+                        throw new IOException("3MF contains a duplicate ZIP entry: " + entryName);
+                    int limit = entryName.endsWith(".rels") ? MAX_3MF_RELATIONSHIPS_BYTES
+                            : entryName.endsWith(".config") ? MAX_3MF_MODEL_CONFIG_BYTES : (int) MAX_3MF_ENTRY_BYTES;
                     try (InputStream entryInput = new CountingInputStream(
                             zip.getInputStream(entry), MAX_3MF_ENTRY_BYTES, totalModelBytes)) {
-                        if ("_rels/.rels".equals(entryName)) {
-                            rootRelationships = readEntryBytes(entryInput, MAX_3MF_RELATIONSHIPS_BYTES);
-                            continue;
-                        }
-                        if ("3D/_rels/3dmodel.model.rels".equals(entryName)) {
-                            modelRelationships = readEntryBytes(entryInput, MAX_3MF_RELATIONSHIPS_BYTES);
-                            continue;
-                        }
-                        if (!"3D/3dmodel.model".equals(entryName)) {
-                            if ("Metadata/Slic3r_PE_model.config".equals(entryName))
-                                modelConfig = readEntryBytes(entryInput, MAX_3MF_MODEL_CONFIG_BYTES);
-                            else if (entryName.startsWith("3D/Objects/") && entryName.endsWith(".model"))
-                                relatedModels.put(entryName, readEntryBytes(entryInput, (int) MAX_3MF_ENTRY_BYTES));
-                            else
-                                drain(entryInput);
-                            continue;
-                        }
-                        if (++modelEntries > MAX_3MF_MODEL_ENTRIES) throw new IOException("3MF contains too many model entries");
-                        parseModelEntry(readEntryBytes(entryInput, (int) MAX_3MF_ENTRY_BYTES), true,
-                                objects, buildItems);
+                        contents.files.put(entryName, readEntryBytes(entryInput, limit));
                     }
                 }
             }
-        } catch (Exception e) {
-            String message = e.getMessage();
-            if (message != null && message.toLowerCase(Locale.US).contains("zip entry path"))
-                throw new IOException("Could not read 3MF model: 3MF contains an unsafe ZIP entry", e);
-            throw new IOException("Could not read 3MF model: " + e.getMessage(), e);
         } finally {
-            if (packageFile != null && packageFile.exists() && !packageFile.delete())
-                packageFile.deleteOnExit();
+            if (packageFile.exists() && !packageFile.delete()) packageFile.deleteOnExit();
         }
-        if (modelConfig != null) volumeRanges = readVolumeRanges(modelConfig);
-        if (rootRelationships != null) {
-            String relationships = new String(rootRelationships, StandardCharsets.UTF_8);
-            if (!relationships.contains("3D/3dmodel.model"))
-                throw new IOException("3MF root relationships do not target 3D/3dmodel.model");
-        }
-        if (modelRelationships != null) {
-            for (String target : relatedModelTargets(modelRelationships)) {
-                byte[] related = relatedModels.get(target);
-                if (related == null) throw new IOException("3MF model relationship target is missing: " + target);
-                if (++modelEntries > MAX_3MF_MODEL_ENTRIES) throw new IOException("3MF contains too many model entries");
-                parseModelEntry(related, false, objects, buildItems);
-            }
-        }
-        if (objects.isEmpty()) throw new IOException("3MF contains no mesh objects");
-        if (buildItems.isEmpty()) {
-            for (RawObject object : objects.values()) appendObject(object.id, identity(), objects, vs, ts, parts,
-                    volumeRanges, object.name, new HashSet<Integer>());
-        } else {
-            for (BuildItem item : buildItems) {
-                RawObject object = objects.get(item.objectId);
-                String instanceName = object == null ? "object-" + item.objectId : object.name;
-                appendObject(item.objectId, item.transform, objects, vs, ts, parts,
-                        volumeRanges, instanceName, new HashSet<Integer>());
-            }
-        }
-        if (ts.size() < 3) throw new IOException("3MF contains no mesh triangles");
-        return create(name, vs, ts, parts);
+        return contents;
     }
 
-    /** Parse one 3MF model document into the shared object graph. */
-    private static void parseModelEntry(byte[] data, boolean collectBuildItems,
+    private static boolean needed3mfEntry(String name) {
+        return "_rels/.rels".equals(name) || name.endsWith(".model") || "Metadata/Slic3r_PE_model.config".equals(name);
+    }
+
+    /** The model file the package names as its own; exporters are free to call it something else than 3D/3dmodel.model. */
+    private static String rootModel(Map<String, byte[]> files) throws IOException {
+        byte[] relationships = files.get("_rels/.rels");
+        String target = relationships == null ? null : rootRelationship(relationships);
+        if (target != null) {
+            if (!files.containsKey(target))
+                throw new IOException("3MF root relationships name a model that is not in the file: " + target);
+            return target;
+        }
+        if (files.containsKey(DEFAULT_3MF_MODEL)) return DEFAULT_3MF_MODEL;
+        String only = null;
+        for (String file : files.keySet()) {
+            if (!file.endsWith(".model")) continue;
+            if (only != null) throw new IOException("3MF root relationships do not say which model to open");
+            only = file;
+        }
+        if (only == null) throw new IOException("3MF contains no model file");
+        return only;
+    }
+
+    private static String rootRelationship(byte[] data) throws IOException {
+        XmlPullParser parser = Xml.newPullParser();
+        try {
+            parser.setInput(new java.io.ByteArrayInputStream(data), "UTF-8");
+            int event;
+            while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
+                if (event != XmlPullParser.START_TAG || !"Relationship".equals(localName(parser))) continue;
+                String type = parser.getAttributeValue(null, "Type");
+                String target = parser.getAttributeValue(null, "Target");
+                if (target == null || type != null && !type.endsWith("/3dmodel")) continue;
+                if (type == null && !target.endsWith(".model")) continue;
+                return partPath(target);
+            }
+        } catch (IOException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IOException("Could not read 3MF root relationships: " + error.getMessage(), error);
+        }
+        return null;
+    }
+
+    /** A path inside the package, as its ZIP entry is called. */
+    private static String partPath(String value) throws IOException {
+        String path = value.trim();
+        while (path.startsWith("/")) path = path.substring(1);
+        if (!safeZipEntryName(path)) throw new IOException("3MF names an unsafe path");
+        return path;
+    }
+
+    /** The production extension's p:path: the model file an object is in, or null for the same file. */
+    private static String pathAttribute(XmlPullParser parser) throws IOException {
+        for (int index = 0; index < parser.getAttributeCount(); index++) {
+            String attribute = parser.getAttributeName(index);
+            if (attribute != null && (attribute.equals("path") || attribute.endsWith(":path")))
+                return partPath(parser.getAttributeValue(index));
+        }
+        return null;
+    }
+
+    /** Parse one 3MF model document into its own object table. */
+    private static void parseModelEntry(byte[] data, String path, boolean collectBuildItems,
                                         Map<Integer, RawObject> objects,
                                         ArrayList<BuildItem> buildItems) throws IOException {
         if (data == null || data.length == 0) throw new IOException("3MF model entry is empty");
@@ -601,11 +682,13 @@ public final class MeshModel {
                         if (current.triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("3MF exceeds the supported triangle count");
                     } else if ("component".equals(tag) && current != null) {
                         int id = integerAttribute(parser, "objectid", "component");
-                        current.components.add(new ComponentRef(id,
+                        String file = pathAttribute(parser);
+                        current.components.add(new ComponentRef(file == null ? path : file, id,
                                 transform(parser.getAttributeValue(null, "transform"), unitScale)));
                     } else if (collectBuildItems && "item".equals(tag)) {
                         int id = integerAttribute(parser, "objectid", "build item");
-                        buildItems.add(new BuildItem(id,
+                        String file = pathAttribute(parser);
+                        buildItems.add(new BuildItem(file == null ? path : file, id,
                                 transform(parser.getAttributeValue(null, "transform"), unitScale)));
                     }
                 } else if (event == XmlPullParser.END_TAG && "object".equals(localName(parser))) {
@@ -617,26 +700,6 @@ public final class MeshModel {
         } catch (Exception error) {
             throw new IOException("Could not read 3MF model entry: " + error.getMessage(), error);
         }
-    }
-
-    /** Return only bounded, relationship-declared auxiliary model paths. */
-    private static ArrayList<String> relatedModelTargets(byte[] data) throws IOException {
-        String relationships = new String(data, StandardCharsets.UTF_8);
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("Target\\s*=\\s*\\\"([^\\\"]+)\\\"", java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(relationships);
-        ArrayList<String> result = new ArrayList<>();
-        while (matcher.find()) {
-            String target = matcher.group(1).trim().replace('\\', '/');
-            while (target.startsWith("/")) target = target.substring(1);
-            if (!target.startsWith("3D/Objects/") || !target.endsWith(".model") || !safeZipEntryName(target))
-                throw new IOException("3MF model relationship has an unsafe target");
-            if (!result.contains(target)) result.add(target);
-            if (result.size() > MAX_3MF_MODEL_ENTRIES)
-                throw new IOException("3MF has too many related model entries");
-        }
-        if (result.isEmpty()) throw new IOException("3MF model relationships declare no related object model");
-        return result;
     }
 
     /**
@@ -728,7 +791,7 @@ public final class MeshModel {
     }
 
     private static float[] identity() {
-        return new float[]{1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f};
+        return new float[]{1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f};
     }
 
     private static float[] multiply(float[] a, float[] b) {
@@ -748,13 +811,12 @@ public final class MeshModel {
         };
     }
 
-    private static void appendObject(int id, float[] parent, Map<Integer, RawObject> objects,
+    private static void appendObject(String path, int id, float[] parent, Package3mf contents,
                                      ArrayList<Float> vertices, ArrayList<Integer> triangles, ArrayList<Part> parts,
-                                     Map<Integer, ArrayList<VolumeRange>> volumeRanges,
-                                     String instanceName, Set<Integer> stack) throws IOException {
-        RawObject object = objects.get(id);
+                                     String instanceName, Set<String> stack) throws IOException {
+        RawObject object = contents.objects(path).get(id);
         if (object == null) throw new IOException("3MF references missing object " + id);
-        if (!stack.add(id)) throw new IOException("3MF component graph contains a cycle at object " + id);
+        if (!stack.add(path + "#" + id)) throw new IOException("3MF component graph contains a cycle at object " + id);
         if (vertices.size() / 3 > MAX_VERTICES - object.vertices.size() / 3)
             throw new IOException("3MF exceeds the supported combined vertex count");
         if (triangles.size() > MAX_TRIANGLES * 3 - object.triangles.size())
@@ -775,7 +837,7 @@ public final class MeshModel {
         }
         if (!object.triangles.isEmpty()) {
             String label = object.name.equals(instanceName) ? object.name : instanceName + " · " + object.name;
-            ArrayList<VolumeRange> ranges = volumeRanges.get(id);
+            ArrayList<VolumeRange> ranges = path.equals(contents.root) ? contents.volumeRanges.get(id) : null;
             if (ranges == null || ranges.isEmpty()) {
                 parts.add(new Part(label, triangleStart, object.triangles.size() / 3));
             } else {
@@ -796,9 +858,9 @@ public final class MeshModel {
             }
         }
         for (ComponentRef component : object.components)
-            appendObject(component.objectId, multiply(parent, component.transform), objects, vertices, triangles, parts,
-                    volumeRanges, instanceName + " / object-" + component.objectId, stack);
-        stack.remove(id);
+            appendObject(component.path, component.objectId, multiply(parent, component.transform), contents, vertices, triangles, parts,
+                    instanceName + " / object-" + component.objectId, stack);
+        stack.remove(path + "#" + id);
     }
 
     private static final class RawObject {
@@ -812,15 +874,17 @@ public final class MeshModel {
     }
 
     private static final class ComponentRef {
+        final String path;
         final int objectId;
         final float[] transform;
-        ComponentRef(int objectId, float[] transform) { this.objectId = objectId; this.transform = transform; }
+        ComponentRef(String path, int objectId, float[] transform) { this.path = path; this.objectId = objectId; this.transform = transform; }
     }
 
     private static final class BuildItem {
+        final String path;
         final int objectId;
         final float[] transform;
-        BuildItem(int objectId, float[] transform) { this.objectId = objectId; this.transform = transform; }
+        BuildItem(String path, int objectId, float[] transform) { this.path = path; this.objectId = objectId; this.transform = transform; }
     }
 
     private static final class VolumeRange {
@@ -854,33 +918,12 @@ public final class MeshModel {
         return true;
     }
 
-    /**
-     * Keep package entries inside standard 3MF namespaces. This also protects
-     * against ZIP readers that normalize a traversal name such as
-     * ../outside.stl before exposing it to the caller.
-     */
-    private static boolean supported3mfEntryName(String name) {
-        return "[Content_Types].xml".equals(name)
-                || "_rels/.rels".equals(name)
-                || "3D/3dmodel.model".equals(name)
-                || name.startsWith("3D/_rels/")
-                || name.startsWith("3D/Objects/")
-                || name.startsWith("_rels/")
-                || name.startsWith("Metadata/")
-                || name.startsWith("Textures/");
-    }
-
     private static boolean hasControlCharacter(String value) {
         for (int index = 0; index < value.length(); index++) {
             char character = value.charAt(index);
             if (character < 0x20 || character == 0x7f) return true;
         }
         return false;
-    }
-
-    private static void drain(InputStream input) throws IOException {
-        byte[] buffer = new byte[32 * 1024];
-        while (input.read(buffer) != -1) { }
     }
 
     private static byte[] readEntryBytes(InputStream input, int limit) throws IOException {
@@ -932,6 +975,25 @@ public final class MeshModel {
             total[0] += read;
             if (count > limit) throw new IOException("3MF model entry exceeds the 128 MB limit");
             if (total[0] > MAX_INPUT_BYTES) throw new IOException("3MF decompressed model data exceeds the 256 MB limit");
+        }
+    }
+
+    /** Nine numbers for each triangle, kept in their order; without part ranges it is one part. */
+    static MeshModel separateTriangles(String name, float[] vertices, ArrayList<Part> partRanges) throws IOException {
+        if (vertices.length == 0 || vertices.length % 9 != 0) throw new IOException("Mesh contains incomplete geometry");
+        for (float value : vertices) if (!finite(value)) throw new IOException("Mesh contains a non-finite coordinate");
+        int[] triangles = new int[vertices.length / 3];
+        for (int index = 0; index < triangles.length; index++) triangles[index] = index;
+        if (partRanges.isEmpty()) partRanges.add(new Part(name, 0, triangles.length / 3));
+        Part[] parts = partRanges.toArray(new Part[0]);
+        requireRanges(parts, triangles.length / 3);
+        return new MeshModel(vertices, triangles, name, parts, null);
+    }
+
+    private static void requireRanges(Part[] parts, int triangles) throws IOException {
+        for (Part part : parts) {
+            if (part.triangleStart < 0 || part.triangleCount <= 0 || part.triangleStart > triangles - part.triangleCount)
+                throw new IOException("Mesh contains an invalid part range");
         }
     }
 
@@ -992,11 +1054,7 @@ public final class MeshModel {
             partRanges.add(new Part(name, 0, triangles.length / 3));
         }
         Part[] parts = partRanges.toArray(new Part[0]);
-        for (Part part : parts) {
-            if (part.triangleStart < 0 || part.triangleCount <= 0
-                    || part.triangleStart > triangles.length / 3 - part.triangleCount)
-                throw new IOException("Mesh contains an invalid part range");
-        }
+        requireRanges(parts, triangles.length / 3);
         return new MeshModel(vertices, triangles, name, parts, displayNormals);
     }
 

@@ -6,6 +6,8 @@ on:
     paths:
       - 'android/parity/**'
       - 'android/app/src/main/java/com/mbaliga/alloy/**'
+      - 'android/app/src/main/AndroidManifest.xml'
+      - 'android/app/src/main/res/values*/**'
       - 'android/ci/compare_hook_neutralized_g3.py'
       - 'android/ci/neutralize_bambu_motion_hooks.py'
       - 'android/ci/validate_release_readiness.py'
@@ -19,6 +21,8 @@ on:
     paths:
       - 'android/parity/**'
       - 'android/app/src/main/java/com/mbaliga/alloy/**'
+      - 'android/app/src/main/AndroidManifest.xml'
+      - 'android/app/src/main/res/values*/**'
       - 'android/ci/compare_hook_neutralized_g3.py'
       - 'android/ci/neutralize_bambu_motion_hooks.py'
       - 'android/ci/validate_release_readiness.py'
@@ -110,6 +114,9 @@ jobs:
       # The app's own Java on the runner's JDK: what its file would do at a printer.
       - name: Run offline engine file checks
         run: python3 -m unittest -v parity/test_offline_slice.py
+
+      - name: Run app file and screen checks
+        run: python3 -m unittest -v parity/test_app_files.py
 
       - name: Generate deterministic geometry fixtures
         run: |
