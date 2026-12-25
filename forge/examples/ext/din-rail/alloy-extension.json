@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.din-rail",
   "name": "DIN rail mount",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "A template. Puts a clip for a 35 mm top-hat DIN rail on the bottom of the enclosure: a fixed hook on one side and a snap latch (or a second hook, to slide it on from the rail's end, which it picks by itself where a case screw is in the latch's way) on the other, with windows over the bottom openings. Rail sizes are EN 60715 typical values.",
+  "description": "A clip under the case for a 35 mm DIN rail: a fixed hook on one side, a snap latch on the other. Where a case screw is in the latch's way, the clip slides on from the end of the rail. Rail sizes are typical EN 60715 values.",
   "main": "main.js",
   "permissions": ["doc.ops", "checks"],
   "contributes": {

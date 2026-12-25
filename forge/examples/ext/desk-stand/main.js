@@ -57,7 +57,7 @@ function planAt(d, v, F, autoHint = null) {
   };
   const corners = { fl: place(-1, -1, hF), fr: place(-1, 1, hF), rl: place(1, -1, hF), rr: place(1, 1, hF) };
   const missing = [];
-  const hint = autoHint || `the bottom openings leave no room for a ${d} mm foot there; try a smaller diameter`;
+  const hint = autoHint || `the bottom openings leave no room for ${d === 8 ? 'an' : 'a'} ${d} mm foot there; try a smaller diameter`;
   const lost = ['fl', 'fr', 'rl', 'rr'].find((k) => !corners[k]); // the first foot with no place, and the opening at its corner (auto's why)
   const at = lost && blocker(lost[0] === 'f' ? xa : xb, lost[1] === 'l' ? za : zb, hF);
   const blocked = at ? { corner: lost, open: at.name || at.kind } : null;

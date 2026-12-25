@@ -8,6 +8,7 @@ const BASE = {
   'thermal-3d': { draft: 12, normal: 24, fine: 90 },
   airflow: { auto: 40, draft: 30, normal: 45, fine: 240 },
   structural: { draft: 12, normal: 460, fine: 1500 },
+  'print-cost': { any: 3 },
 };
 const GPU_FACTOR = { 'thermal-3d': 0.3, airflow: 1, structural: 0.1 };
 

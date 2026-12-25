@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.modal",
-  "name": "Modes and random vibration",
-  "version": "0.1.0",
+  "name": "Modes and vibration",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Natural frequencies and mode shapes of the part, with random-vibration response. Flags resonance, loose parts and fatigue input; estimates only.",
+  "description": "Finds the frequencies at which the part rings and shows how it moves. Flags resonance with a motor or a vehicle, and parts that shake loose. An estimate.",
   "main": "main.js",
   "permissions": [
     "doc.read",

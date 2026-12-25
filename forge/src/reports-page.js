@@ -16,6 +16,7 @@ export const REPORT_ANALYSES = [
   { kind: 'thermal3d', name: 'Heat 3D', id: 'thermal-3d', on: true },
   { kind: 'structural', name: 'Strength', id: 'structural', on: true },
   { kind: 'fatigue', name: 'Fatigue', id: 'fatigue', on: true },
+  { kind: 'cost', name: 'Print cost', id: 'print-cost', on: true },
   { kind: 'airflow', name: 'Airflow', id: 'airflow', on: false }, // slow: off unless picked
 ];
 const STR_UP = 'xyz.mdhv.structural/structural';

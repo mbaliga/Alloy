@@ -23,7 +23,7 @@ For people writing a package. The design is in [EXTENSIONS_SPEC.md](EXTENSIONS_S
 
 ## One format, two tiers
 
-A package is a \`.alloyext\` file (a zip) with \`alloy-extension.json\` at its root. **What a package asks for decides its tier**; authors never pick it.
+A package is a \`.alloyext\` file (a zip) with \`alloy-extension.json\` at its root. **What a package asks for decides its tier**; authors never pick it. Put a square \`icon.svg\` (or \`icon.png\`) of at most 64 KB beside the manifest and Settings > Extensions shows it.
 
 - **Plugin**: only the permissions marked \`plugin\` below. Runs in one Web Worker with no DOM. For feature types, checks, importers/exporters, libraries, AI tools and loop steps.
 - **Extension**: asks for any permission marked \`extension\` (a pane, an overlay, the GPU, the runner, or a network host). Its own Worker, plus sandboxed iframes for panes.

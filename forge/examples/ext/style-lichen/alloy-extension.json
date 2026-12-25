@@ -1,0 +1,35 @@
+{
+  "id": "xyz.mdhv.style-lichen",
+  "name": "Lichen",
+  "version": "0.1.0",
+  "forgeApi": "^1.0",
+  "author": "Madhav Baliga",
+  "licence": "Alloy Paid Commercial Licence",
+  "description": "Makes the case quiet: small shallow cells like lichen on stone, soft corners and a pale green. It changes only the look and can be taken off again. A saved design keeps the look without the pack.",
+  "main": "main.js",
+  "permissions": [],
+  "contributes": {
+    "stylePacks": [
+      {
+        "id": "lichen",
+        "label": "Lichen",
+        "words": [
+          "lichen",
+          "lichen style",
+          "lichen look",
+          "lichen style pack"
+        ],
+        "set": {
+          "style": "cell",
+          "textureDensity": 1.5,
+          "textureDepth": 0.4,
+          "textureGap": 1
+        },
+        "radiusScale": 1.5,
+        "color": "#A6D0AF",
+        "rubric": "Lichen style: quiet and natural. Soft corners, small shallow cells spread evenly like growth on stone, one pale green. Judge calm and evenness over contrast. Nothing sharp, nothing that looks like a grip.",
+        "ai": "Lichen: fine shallow cells (density 1.5, 0.4 mm deep, 1 mm lands), corner radii x1.5, pale green. For a case that should sit quietly in a room or outdoors."
+      }
+    ]
+  }
+}

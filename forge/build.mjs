@@ -33,7 +33,8 @@ const { packDir } = await import('./tools/pack-ext.mjs');
 fs.mkdirSync('dist/ext-samples', { recursive: true });
 { const { bundle: bundleExt, TARGETS: EXT_TARGETS } = await import('./tools/bundle-ext.mjs'); // examples/ext/thermal-3d/main.js is generated from analysis/voxel-core and analysis/thermal-3d
   for (const n of Object.keys(EXT_TARGETS)) fs.writeFileSync(EXT_TARGETS[n].out, bundleExt(n)); }
-for (const d of ['sample-rib', 'sample-probe', 'sample-mass', 'thermal-estimate', 'joint-creep', 'fatigue', 'modal', 'shock', 'thermal-3d', 'structural', 'airflow', 'runner', 'component-library', 'din-rail', 'wall-mount', 'desk-stand', 'style-workshop']) fs.writeFileSync(`dist/ext-samples/${d}.alloyext`, await packDir(`examples/ext/${d}`));
+const { PACKED } = await import('./src/ext/catalogue.js');
+for (const d of PACKED) { fs.writeFileSync(`dist/ext-samples/${d}.alloyext`, await packDir(`examples/ext/${d}`)); fs.copyFileSync(fs.existsSync(`examples/ext/${d}/icon.svg`) ? `examples/ext/${d}/icon.svg` : 'examples/ext/sample-icon.svg', `dist/ext-samples/${d}.svg`); }
 fs.copyFileSync('src/step-worker.js', 'dist/step-worker.js'); // reads STEP files off the main thread
 for (const f of ['occt-import-js.js', 'occt-import-js.wasm']) fs.copyFileSync('node_modules/occt-import-js/dist/' + f, 'dist/' + f);
 fs.copyFileSync('node_modules/occt-import-js/dist/license.occt-import-js.txt', 'dist/LICENSE.occt-import-js.txt');

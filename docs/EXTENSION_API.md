@@ -5,7 +5,7 @@ For people writing a package. The design is in [EXTENSIONS_SPEC.md](EXTENSIONS_S
 
 ## One format, two tiers
 
-A package is a `.alloyext` file (a zip) with `alloy-extension.json` at its root. **What a package asks for decides its tier**; authors never pick it.
+A package is a `.alloyext` file (a zip) with `alloy-extension.json` at its root. **What a package asks for decides its tier**; authors never pick it. Put a square `icon.svg` (or `icon.png`) of at most 64 KB beside the manifest and Settings > Extensions shows it.
 
 - **Plugin**: only the permissions marked `plugin` below. Runs in one Web Worker with no DOM. For feature types, checks, importers/exporters, libraries, AI tools and loop steps.
 - **Extension**: asks for any permission marked `extension` (a pane, an overlay, the GPU, the runner, or a network host). Its own Worker, plus sandboxed iframes for panes.
@@ -112,7 +112,8 @@ The feature type of a template receives `values.frame`, and its checks `input.fr
 | `bottom` | { y, x: [x0, x1], z: [z0, z1] }: the flat part of the bottom face |
 | `side` | { y: [y0, y1], x: [x0, x1] }: the straight band of the two side walls (z = zc +- hb) |
 | `zc, hb, rb, rt, baseTop` | centre line in z, half width, bottom and top corner radii, top of the base half |
-| `open` | [{ name, kind, box: [x0, x1, y0, y1, z0, z1] }]: every opening a mount must leave clear: kind port or cutout (connector openings, with room for the plug), cut (cut features such as vents), screw (a clamshell's case screw driven from below, with room for the screwdriver) |
+| `open` | [{ name, kind, box: [x0, x1, y0, y1, z0, z1] }]: every opening a mount must leave clear: kind port or cutout (connector openings, with room for the plug), cut (cut features such as vents), screw (a clamshell's case screw driven from below, with room for the screwdriver). An opening of a tagged part also has part: its kind (connector, button, ...) |
+| `inside` | [{ name, kind, box }]: the board (kind board) and the parts on it (kind part), so a mount can keep out of their way |
 | `material` | { name, allowableStrain, quality, assumed }: the base body's material and its allowable snap strain (for a latch) |
 
 A style pack (`stylePacks`) is a look for the enclosure.
@@ -121,7 +122,7 @@ A style pack (`stylePacks`) is a look for the enclosure.
 "stylePacks": [{"id":"workshop","label":"Workshop","words":["workshop style"],"ai":"A tool-like look: crisp corners, a grip texture, safety orange.","set":{"style":"cell","textureDensity":1.4},"radiusScale":0.6,"color":"#e8731c","rubric":"Reads as a hand tool: crisp edges, a grip texture where the hand holds it."}]
 ```
 
-A style pack is data only and is applied with `{ "op": "apply_style", "pack": "<id>" }` (`remove_style` puts back what it replaced). `set` takes `style` (monolith, bullet, cell), `textureDensity` (0.3 to 3), `textureDepth` (0.2 to 1.2 mm; capped on a compact case so 0.6 mm of wall is left), `textureGap` (0.6 to 3 mm) and `textureSeed`. `radiusScale` (0.3 to 2) scales the corner radii of the enclosure's sections. `color` is the base body's colour. `rubric` is shown to the AI and the critic with the design. The values are copied into the document, so a project keeps its look when the pack is removed.
+A style pack is data only and is applied with `{ "op": "apply_style", "pack": "<id>" }` (`remove_style` puts back what it replaced). `set` takes `style` (monolith, bullet, cell), `textureDensity` (0.3 to 3), `textureDepth` (0.2 to 1.2 mm; capped on a compact case so 0.6 mm of wall is left), `textureGap` (0.6 to 3 mm) and `textureSeed`. `radiusScale` (0.3 to 2) scales the corner radii of the enclosure's sections. Above 1 it leaves the corners that hold a snap-fit's hooks or a sliding lid's rails as they are. `color` is the colour of the case, base and lid (a locked lid keeps its own). `rubric` is shown to the AI and the critic with the design. The values are copied into the document, so a project keeps its look when the pack is removed.
 
 ### Integrity
 

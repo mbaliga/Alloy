@@ -1,11 +1,11 @@
 {
   "id": "xyz.mdhv.shock",
-  "name": "Shock (recoil and drop)",
-  "version": "0.1.0",
+  "name": "Shock",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
-  "description": "Shock response of the recoil and drop pulses on the natural modes. Gives stress, amplification and part acceleration; estimates only.",
+  "description": "What a drop or a recoil does to the case and the parts in it: stress over the pulse, how much the case amplifies it, and the g each part feels. An estimate.",
   "main": "main.js",
   "permissions": [
     "doc.read",

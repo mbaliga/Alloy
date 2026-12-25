@@ -6,10 +6,10 @@ import { describeInstall } from '../../../packages/core/src/ext/manifest.js';
 import { enabledIn, projectEntry } from '../../../packages/core/src/ext/registry.js';
 import { rangeOf, legendTicks, cssGradient, gridText, sliceCount, vectorScale } from '../../../packages/core/src/ext/overlay.js';
 import { adapterLine } from '../analysis/runner-client.js';
+import { CATALOGUE, iconUrl } from './catalogue.js';
 import { createLayerStore, groupLayers, layerReadout } from './layers.js';
 
 const RUNNER_KEY = 'af.runner';
-const SAMPLES = [['Rib (plugin)', 'ext-samples/sample-rib.alloyext'], ['Height probe (extension)', 'ext-samples/sample-probe.alloyext'], ['Mass properties (analysis)', 'ext-samples/sample-mass.alloyext'], ['Thermal estimate (analysis)', 'ext-samples/thermal-estimate.alloyext'], ['Joint and creep (analysis, risk flags)', 'ext-samples/joint-creep.alloyext'], ['Fatigue and thermal cycling (analysis, risk flags)', 'ext-samples/fatigue.alloyext'], ['Modes and vibration (analysis, GPU, risk flags)', 'ext-samples/modal.alloyext'], ['Shock (analysis, GPU, risk flags)', 'ext-samples/shock.alloyext'], ['Thermal 3D (analysis, GPU)', 'ext-samples/thermal-3d.alloyext'], ['Structural (analysis, GPU)', 'ext-samples/structural.alloyext'], ['Airflow (analysis, GPU)', 'ext-samples/airflow.alloyext'], ['Alloy Runner (analysis, remote)', 'ext-samples/runner.alloyext'], ['Component library (parts with meaning)', 'ext-samples/component-library.alloyext'], ['DIN rail mount (template)', 'ext-samples/din-rail.alloyext'], ['Wall mount (template)', 'ext-samples/wall-mount.alloyext'], ['Desk stand (template)', 'ext-samples/desk-stand.alloyext'], ['Workshop (style pack)', 'ext-samples/style-workshop.alloyext']];
 
 import { confirmDialog } from '../confirm.js';
 import { fieldLabel } from '../../../packages/core/src/labels.js';
@@ -30,7 +30,7 @@ export function mountExtensions(env) {
     const d = describeInstall(pkg.manifest), dlg = $('#extconsent'), body = $('#extc-body'); body.textContent = '';
     const [tb, tt] = tip('Plugins edit your design through typed ops, like the AI. A package can only do what it lists here; Forge checks every call.');
     body.append(
-      h('div', { class: 'xhead' }, h('b', {}, pkg.manifest.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), tb),
+      h('div', { class: 'xhead' }, iconUrl(pkg.files) ? h('img', { class: 'xicon', src: iconUrl(pkg.files), alt: '', width: 36, height: 36 }) : null, h('b', {}, pkg.manifest.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), tb),
       tt, h('div', { class: 'xsub' }, `${pkg.manifest.id} · v${pkg.manifest.version}${pkg.manifest.author ? ' · ' + pkg.manifest.author : ''}${replaced ? ' · replaces v' + replaced : ''}`),
       h('div', { class: 'xline' }, d.line),
       pkg.manifest.description ? h('div', { class: 'xdesc' }, pkg.manifest.description) : null,
@@ -73,8 +73,7 @@ export function mountExtensions(env) {
     const file = h('input', { type: 'file', accept: '.alloyext,application/zip', hidden: true, id: 'extfile', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) f.arrayBuffer().then((b) => installBytes(new Uint8Array(b), f.name)); } });
     const url = h('input', { placeholder: 'https://…/package.alloyext', spellcheck: 'false', id: 'exturl', 'aria-label': 'Package address' });
     const [ub, ut] = tip('Fetching contacts that address once, from your browser. Prefer a file you trust.');
-    box.append(h('div', { class: 'xrow' }, file, h('button', { class: 'chip', id: 'extpick', onclick: () => file.click() }, 'choose file'),
-      ...SAMPLES.map(([t, p]) => h('button', { class: 'chip', 'data-sample': p.split('/').pop(), onclick: () => installFromUrl(p) }, 'sample · ' + t))),
+    box.append(h('div', { class: 'xrow' }, file, h('button', { class: 'chip', id: 'extpick', onclick: () => file.click() }, 'choose file')),
       h('div', { class: 'xrow' }, url, h('button', { class: 'chip', onclick: () => url.value.trim() && installFromUrl(url.value.trim()) }, 'fetch'), ub), ut);
     if (busy) box.append(h('div', { class: 'hint' }, busy));
     if (env.lastError) box.append(h('div', { class: 'errbox', id: 'exterr' }, env.lastError));
@@ -85,6 +84,9 @@ export function mountExtensions(env) {
     for (const pkg of registry.list()) box.append(packageRow(pkg));
     // packages this project used that are not installed
     for (const e of S.project.extensions || []) if (!registry.get(e.id)) box.append(h('div', { class: 'xpkg missing' }, h('div', { class: 'xhead' }, h('b', {}, e.name || e.id), h('span', { class: 'tier' }, 'needs install')), h('div', { class: 'xsub' }, `${e.id}${e.version ? ' · v' + e.version : ''} · used by this project, not installed. Its features are kept and skipped in builds.`)));
+
+    const [cb, ct] = tip('Made by Alloy and part of this app, so they install without a download from elsewhere. You still see what each one may do first.');
+    box.append(h('div', { class: 'sub' }, 'Made by Alloy', cb), ct, ...CATALOGUE.flatMap((g) => [h('div', { class: 'xgrp tag' }, g.group), h('div', { class: 'xcat' }, g.items.map(catalogueRow))]));
 
     const r = runner.get();
     const [rb, rt] = tip('An optional server you run for heavy analysis. Packages reach only this address; they never see the token, which stays in this browser.');
@@ -105,13 +107,21 @@ export function mountExtensions(env) {
     box.append(h('div', { class: 'sub' }, 'Alloy Runner', rb), rt, h('div', { class: 'xrow' }, ru), h('div', { class: 'xrow' }, rk, h('button', { class: 'chip', id: 'runner-save', onclick: save }, 'save'), h('button', { class: 'chip', id: 'runner-test', disabled: !env.client, onclick: test }, 'test')), status);
   }
 
+  const icon = (src) => h('img', { class: 'xicon', src, alt: '', width: 36, height: 36 });
+  function catalogueRow(x) {
+    const have = registry.list().find((p) => p.manifest.id === 'xyz.mdhv.' + x.dir);
+    const old = have && have.manifest.version !== x.v, word = !have ? 'install' : old ? 'update' : '✓ installed';
+    return h('div', { class: 'xitem' }, icon(`ext-samples/${x.dir}.svg`), h('div', { class: 'xwhat' }, h('b', {}, x.name), h('span', {}, x.what)),
+      h('button', { class: 'chip' + (have && !old ? ' on' : ''), type: 'button', 'data-sample': x.dir + '.alloyext', 'aria-label': `${!have ? 'Install' : old ? 'Update' : 'Install again'}: ${x.name}`, title: !have ? 'Shows its permissions first' : old ? `v${have.manifest.version} to v${x.v}` : `v${x.v}. Press to install it again`, onclick: () => installFromUrl(`ext-samples/${x.dir}.alloyext`) }, word));
+  }
+
   function packageRow(pkg) {
     const m = pkg.manifest, on = enabledIn(S.project, m.id), ent = projectEntry(S.project, m.id), d = describeInstall(m);
     const [ib, it] = tip(d.line + '. ' + d.perms.map((p) => p.id + ': ' + p.text).join('; '));
     const contrib = Object.entries(m.contributes || {}).filter(([k, v]) => Array.isArray(v) && v.length).map(([k, v]) => `${v.length} ${k}`);
     const logs = host.logOf(m.id).slice(-5);
     return h('div', { class: 'xpkg' + (on ? ' on' : ''), 'data-ext': m.id },
-      h('div', { class: 'xhead' }, h('b', {}, m.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), ib,
+      h('div', { class: 'xhead' }, iconUrl(pkg.files) ? icon(iconUrl(pkg.files)) : null, h('b', {}, m.name), h('span', { class: 'tier ' + d.tier }, d.tier === 'plugin' ? '▮ plugin' : '◆ extension'), ib,
         h('span', { class: 'xact' },
           h('button', { class: 'chip' + (on ? ' on' : ''), 'data-act': 'toggle', title: on ? 'Switch off in this project' : 'Switch on in this project', onclick: () => { if (on) clearOverlaysOf(m.id); setExtension({ op: 'set_extension', id: m.id, name: m.name, version: m.version, enabled: !on, checks: ((m.contributes || {}).checks || []).map((c) => c.id) }); blip(on ? 360 : 700); refreshAll(); } }, on ? '● on in project' : '○ off in project'),
           h('button', { class: 'chip', 'data-act': 'remove', onclick: () => removePkg(pkg) }, 'remove'))), it,

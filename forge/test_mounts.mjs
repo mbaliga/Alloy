@@ -220,7 +220,7 @@ test('break (sweep of the nine boards): on a small clamshell whose screws and ve
   assert.equal(slide.sc.checks.find((c) => c.label === 'screw engagement').pass, true, 'the counterbores stay open');
   // CC-9b: the default foot size is now auto (see below), so the 8 mm foot this sweep found is asked for explicitly here
   const big = await res.checkRows(applyOps(P, [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 8 } }]).project, { build: null });
-  assert.match(big.find((r) => r.id === `${DESK}:desk-stable`).detail, /no room for a 8 mm foot there; try a smaller diameter/);
+  assert.match(big.find((r) => r.id === `${DESK}:desk-stable`).detail, /no room for an 8 mm foot there; try a smaller diameter/);
   const small = await run(applyOps(P, [{ op: 'apply_template', template: 'desk-stand', set: { diameter: 5 } }]).project);
   assert.equal(small.sc.passed, true, failing(small.sc).join('; '));
 });
@@ -318,7 +318,7 @@ test('desk feet: a diameter the person set (or a project saved before auto, whic
     assert.equal(P.features.find((f) => f.template).diameter, '8');
     const r = await run(P), id = `${boards[i].id} ${arch}`;
     assert.equal(rowsOf(r.sc, DESK)[0].pass, false, id);
-    assert.ok(rowsOf(r.sc, DESK)[0].detail.startsWith('Desk feet: no clear place for the front feet (the bottom openings leave no room for a 8 mm foot there; try a smaller diameter)'), `${id}: ${rowsOf(r.sc, DESK)[0].detail}`);
+    assert.ok(rowsOf(r.sc, DESK)[0].detail.startsWith('Desk feet: no clear place for the front feet (the bottom openings leave no room for an 8 mm foot there; try a smaller diameter)'), `${id}: ${rowsOf(r.sc, DESK)[0].detail}`);
     for (const k of [0, 2]) assert.doesNotMatch(rowsOf(r.sc, DESK)[k].detail, /feet auto/, id);
     assert.equal(r.prep.project.features.filter((f) => f.fromExt).length, 0, `${id}: no feet built`);
   }
@@ -330,7 +330,7 @@ test('desk feet: a diameter the person set (or a project saved before auto, whic
   // a parameter is a value the person set, too
   const Q = applyOps(designed('clamshell', 1), [{ op: 'apply_template', template: 'desk-stand' }]).project;
   Q.params = [...(Q.params || []), { name: 'footD', expr: '8' }]; Q.features.find((f) => f.template).diameter = 'footD';
-  assert.match((await res.checkRows(Q, { build: null })).find((x) => x.id === `${DESK}:desk-stable`).detail, /no room for a 8 mm foot there; try a smaller diameter/);
+  assert.match((await res.checkRows(Q, { build: null })).find((x) => x.id === `${DESK}:desk-stable`).detail, /no room for an 8 mm foot there; try a smaller diameter/);
 });
 
 // ─────────────────────────── the ops: typed, validated, lock-checked
@@ -365,7 +365,7 @@ test('style pack: Workshop changes the built shell, survives a redesign, and rem
   const P0 = designed('sleeve'), r0 = await run(P0);
   const A = applyOps(P0, [{ op: 'apply_style', pack: 'workshop' }]), P = A.project, f = P.features.find((x) => x.type === 'enclosure');
   assert.match(A.log[0], /style pack "Workshop" on "PCB enclosure": cell body, texture density 1\.4, 0\.6 mm deep, 1\.4 mm land, corner radii x0\.6, colour #e8731c/);
-  assert.equal(f.style, 'cell'); assert.equal(P.bodies.Shell.color, '#e8731c');
+  assert.equal(f.style, 'cell'); assert.equal(P.bodies.Shell.color, '#e8731c'); assert.equal(P.bodies.Cap.color, '#e8731c', 'the lid is part of the case');
   assert.equal(f.stylePack.ext, STYLE); assert.equal(f.stylePack.values.radiusScale, 0.6); assert.match(f.stylePack.rubric, /tool, not a toy/);
   const r0rb = P0.features.find((x) => x.type === 'enclosure').spec.stations.monolith.map((s) => s[5]);
   assert.ok(f.spec.stations.monolith.every((s, i) => s[5] <= r0rb[i] + 1e-9) && f.spec.stations.monolith.some((s, i) => s[5] < r0rb[i] - 0.3), 'tighter corners');
@@ -382,8 +382,21 @@ test('style pack: Workshop changes the built shell, survives a redesign, and rem
   assert.equal(D.project.features.find((x) => x.type === 'enclosure').style, 'cell');
   // remove: exactly what was there before the pack
   const B = applyOps(P, [{ op: 'remove_style' }]).project;
-  assert.equal(JSON.stringify(B.features), JSON.stringify(P0.features)); assert.equal(B.bodies.Shell?.color, P0.bodies?.Shell?.color);
+  assert.equal(JSON.stringify(B.features), JSON.stringify(P0.features)); assert.equal(B.bodies.Shell?.color, P0.bodies?.Shell?.color); assert.equal(B.bodies.Cap?.color, P0.bodies?.Cap?.color);
   assert.throws(() => applyOps(B, [{ op: 'remove_style' }]), /has no style pack/);
+});
+
+test('style packs Lichen and Kiln: every check passes on all four architectures; fuller corners leave the snap hooks and the lid rails their room', async () => {
+  for (const d of ['style-lichen', 'style-kiln']) await reg.install(await packDir(`examples/ext/${d}`));
+  try {
+    for (const [pack, color] of [['lichen', '#A6D0AF'], ['kiln', '#A0361A']]) for (const arch of ARCHS) {
+      const P0 = designed(arch, 1), A = applyOps(P0, [{ op: 'apply_style', pack }]), a = await run(A.project), enc = (P) => P.features.find((x) => x.type === 'enclosure').spec.stations.monolith;
+      assert.equal(a.sc.passed, true, `${pack} ${arch}: ${failing(a.sc).join('; ')}`); assert.equal(a.shell.color, color);
+      const grew = (k) => enc(A.project).some((s, i) => s[k] > enc(P0)[i][k] + 0.2);
+      assert.deepEqual([grew(5), grew(6)], arch === 'snap' ? [false, false] : arch === 'slide' ? [true, false] : [true, true], `${pack} ${arch}: which corners are fuller`);
+      if (arch === 'snap') assert.match(A.log.join(' '), /would touch the snap hooks/); if (arch === 'slide') assert.match(A.log.join(' '), /the rails of the lid need them/);
+    }
+  } finally { for (const d of ['style-lichen', 'style-kiln']) await reg.remove(`xyz.mdhv.${d}`); }
 });
 
 // ─────────────────────────── the rules reader and the AI

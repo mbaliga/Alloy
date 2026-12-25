@@ -30,6 +30,7 @@ export const BUILT_IN = [
   { kind: 'airflow', ext: 'xyz.mdhv.airflow', item: 'airflow', name: 'Airflow', what: 'Coarse airflow estimate' },
   { kind: 'structural', ext: 'xyz.mdhv.structural', item: 'structural', name: 'Strength', what: 'Screening check of a drop' },
   { kind: 'fatigue', ext: 'xyz.mdhv.fatigue', item: 'fatigue', name: 'Fatigue', what: 'Life under repeated drops' },
+  { kind: 'cost', ext: 'xyz.mdhv.print-cost', item: 'print-cost', name: 'Print cost', what: 'Filament, time and money to print' },
 ];
 const slug = (s) => String(s || 'part').replace(/[^\w-]+/g, '_');
 

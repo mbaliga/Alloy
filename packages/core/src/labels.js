@@ -26,6 +26,7 @@ const METRICS = {
   modes_found: 'Modes found', q_factor: 'Damping (Q, assumed)', pulses_evaluated: 'Pulses evaluated', dynamic_amplification_recoil: 'Dynamic amplification, recoil', dynamic_amplification_drop: 'Dynamic amplification, drop', shock_recoil_over_a3_static: 'Shock stress over the Structural stress',
   continuous_max_component_temp: 'Hottest part, left running', avg_max_component_temp: 'Hottest part, average', continuous_max_outer_surface_temp: 'Outer surface, left running', avg_max_outer_surface_temp: 'Outer surface, average',
   continuous_max_temp: 'Hottest point, left running', avg_max_temp: 'Hottest point, average', average_heat: 'Average heat', use_period: 'One on and off period', use_settle_time: 'Time to settle', use_cool_time: 'Time to cool (within 2 K)', use_settled: 'Settled',
+  print_cost: 'Cost to print', print_time: 'Print time', filament_g: 'Filament', filament_m: 'Filament length', support_g: 'Of which supports', cost_filament: 'Filament cost', cost_power: 'Electricity', cost_machine: 'Printer time', cost_failed: 'Share for failed prints',
   plastic_cm3: 'Plastic', shell_cm3: 'Shell', cap_cm3: 'Cap', mass_pla_g: 'Mass in PLA', mass_petg_g: 'Mass in PETG', overhang_share_pct: 'Overhang over 45°', vs_original_plastic_pct: 'Plastic vs the original', min_wall_sampled_mm: 'Thinnest wall (sampled)',
 };
 // The same metric id can mean a slightly different thing in each analysis: say which, in one clause, on the card that shows it.
@@ -48,6 +49,7 @@ export function metricLabel(id) {
   if (METRICS[k]) return METRICS[k];
   // one temperature per part: component_temp_USB_DATA -> "Part temperature (USB DATA)" (the part's own spelling is kept)
   const m = raw.match(/^component_temp[_:](.+)$/i); if (m) return `Part temperature (${m[1].replace(/_+/g, ' ').trim()})`;
+  const fb = raw.match(/^filament_(.+)$/i); if (fb) return `Filament (${fb[1].replace(/_+/g, ' ').trim()})`; // filament per body
   return humanize(k);
 }
 
