@@ -42,6 +42,11 @@ test('part of a turn starts where the sketch is, on either side of the axis', ()
   const T = (cx) => run(mk(['sketch', { name: 'S', w: 10, h: 4, cx }], ['revolve', { profile: 'S', angle: 90 }])).box.Body; const l = T(-20), r = T(20);
   near(l.min[0], -25, 1e-3); near(l.max[0], 0, 1e-3); near(r.max[0], 25, 1e-3); near(r.min[0], 0, 1e-3); near(l.max[2], -r.min[2], 1e-3); near(l.min[2], -r.max[2], 1e-3);
 });
+test('a taper leans every side of a circle, a rectangle, a triangle and a regular polygon by the angle that was typed', () => {
+  const lean = (P) => { const b = build(P, wasm), m = { p: b.bodies[0].mesh.pos, i: b.bodies[0].mesh.idx }, out = []; b.dispose(); for (let t = 0; t < m.i.length; t += 3) { const p = [0, 1, 2].map((q) => [0, 1, 2].map((c) => m.p[m.i[t + q] * 3 + c])), u = p[1].map((v, i) => v - p[0][i]), w = p[2].map((v, i) => v - p[0][i]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n), a = (Math.asin(n[2] / l) * 180) / Math.PI; if (l > 1e-6 && Math.abs(a) < 89) out.push(a); } return out; };
+  const shapes = [['circle', { w: 20 }], ['rect', { w: 20, h: 10 }], ...[3, 4, 5, 6, 7, 8, 12].map((n) => ['polygon', { w: 20, n }]), ['polygon', { w: 20, n: 5, cx: 7, cy: -4 }], ['points', { pts: [['0', '0'], ['30', '0'], ['0', '20']] }], ['points', { pts: [['0', '0'], ['0', '20'], ['30', '0']] }]];
+  for (const [shape, o] of shapes) for (const taper of [10, 3, -10]) for (const mode of ['blind', 'symmetric']) { const a = lean(mk(['sketch', { name: 'S', shape, ...o }], ['extrude', { profile: 'S', dist: 6, taper, mode }])); assert.ok(a.length >= 6, shape); for (const v of a) assert.ok(Math.abs(v - taper) < (shape === 'circle' ? 0.05 : 0.01), `${shape} ${JSON.stringify(o)} ${mode}: a side leans ${v.toFixed(2)}°, not ${taper}°`); }
+});
 test('a taper narrows the far end, also when the extrusion goes the other way', () => {
   const at = (dist) => { const r = run(mk(['sketch', { name: 'S', w: 20, h: 20 }], ['extrude', { profile: 'S', dist, taper: 10 }])), p = r.mesh[0], w = (z) => { let m = 0; for (let i = 0; i < p.length; i += 3) if (Math.abs(p[i + 2] - z) < 1e-3) m = Math.max(m, Math.abs(p[i])); return 2 * m; }; return [w(0), w(dist)]; };
   for (const d of [10, -10]) { const [a, b] = at(d); near(a, 20, 1e-3); near(b, 20 - 2 * 10 * Math.tan(Math.PI / 18), 1e-3); }

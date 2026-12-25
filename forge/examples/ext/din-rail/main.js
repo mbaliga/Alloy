@@ -104,7 +104,7 @@ function layout(v, F, latch) {
   }
   return {
     ok: true, latch, railAxis, u: U === 0 ? 'x' : 'z', clr, lip, tp, adds, cuts, arm, blocked, windows: windowed.length,
-    inner: r2(uIn1 - uIn0), lipReach: r2(lip), lipInner: r2(half + clr - lip), hatEdge: RAIL.hat / 2 + RAIL.hatWall, flangeGap: r2(RAIL.flange + clr),
+    inner: r2(uIn1 - uIn0), lipReach: r2(lip - clr), lipInner: r2(half + clr - lip), hatEdge: RAIL.hat / 2 + RAIL.hatWall, flangeGap: r2(RAIL.flange + clr),
     yTip: r2(yLow), yB, mid: { u: r2(cu), v: r2(cv) },
   };
 }
@@ -142,6 +142,7 @@ forge.checks.register('din-fit', (input) => {
     if (p.clr < 0.1) bad.push(`${f.name}: ${p.clr} mm clearance is too tight to press onto a 35 mm rail (at least 0.1 mm)`);
     if (p.clr > 0.8) bad.push(`${f.name}: ${p.clr} mm clearance lets it rattle on the rail (at most 0.8 mm)`);
     if (p.lip < 1) bad.push(`${f.name}: a ${p.lip} mm lip barely reaches behind the flange (at least 1 mm)`);
+    else if (p.lipReach < 0.6) bad.push(`${f.name}: with ${p.clr} mm clearance a ${p.lip} mm lip reaches only ${p.lipReach} mm behind the flange (at least 0.6 mm)`);
     if (p.lipInner < p.hatEdge + 0.3) bad.push(`${f.name}: a ${p.lip} mm lip runs into the rail's hat (at most ${Math.max(0, Math.round((p.lipInner + p.lip - p.hatEdge - 0.3) * 10) / 10)} mm keeps it clear)`);
     if (p.tp < 1.5) bad.push(`${f.name}: a ${p.tp} mm plate is too thin to carry the hooks (at least 1.5 mm)`);
   }

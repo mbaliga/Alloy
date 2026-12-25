@@ -12,6 +12,7 @@
 // env.readStep(bytes, name) -> assembly asset  (Node: occt-import-js; the app reads STEP in io.js)
 //
 // The AI never edits geometry directly: apply_ops goes through applyOps (typed, validated, locks enforced), and every export is of a build.
+import { fileName } from '../../../packages/core/src/file-name.js';
 import { applyOps, projectForAI } from '../../../packages/core/src/model.js';
 import { export3MF } from '../export-3mf.js';
 import { buildReportHtml } from '../report-html.js';
@@ -98,7 +99,7 @@ export function createToolRegistry(env) {
 
     async export({ format }) {
       if (!last) await impl.build();
-      const P = last.project, bodies = last.build.bodies.filter((b) => !b.ghost), slug = (P.name || 'part').replace(/[^\w-]+/g, '_');
+      const P = last.project, bodies = last.build.bodies.filter((b) => !b.ghost), slug = fileName(P.name);
       if (!bodies.length) throw new Error('nothing to export: the build produced no solid body');
       // a file written from a build with failed features does not hold them: say so, one plain line each, so nobody ships it believing it is whole
       const left = [], frame = exportFrame(P);

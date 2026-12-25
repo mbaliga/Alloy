@@ -3,6 +3,7 @@
 // only the scene around it; the composite puts every object pixel back, so the object is exact. Creative: the render, depth and edge maps go to the model,
 // which redraws the object (its shape may drift). Nothing is sent before the user presses Generate, and the first send to a provider asks first.
 // The gallery lives in this browser (src/render/gallery.js), never in the project. Looks and tab settings are a per-browser convenience (af.render).
+import { fileName } from '../../../packages/core/src/file-name.js';
 import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap, edgeMap, resampleCover, composite, coverage, bytesToB64, b64ToBytes } from './pixels.js';
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
 import { createOwnKeys } from '../own-keys.js';
@@ -312,7 +313,7 @@ export function mountRender(deps) {
     const bm = await createImageBitmap(cur.image), ai = cur.kind !== 'plain', band = ai ? Math.max(28, Math.round(bm.height * 0.045)) : 0;
     const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height + band; const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
     if (ai) { x.fillStyle = pal('night'); x.fillRect(0, bm.height, c.width, band); x.fillStyle = pal('amber'); x.font = `${Math.round(band * 0.42)}px ui-monospace,monospace`; x.textBaseline = 'middle'; x.fillText(CAPTION.toUpperCase(), Math.round(band * 0.5), bm.height + band / 2); } // the caption travels with the file
-    c.toBlob((b) => { if (b) download(b, `${(S.project.name || 'forge').replace(/[^\w.-]+/g, '_')}-${ai ? 'visualization' : 'render'}.png`); }, 'image/png');
+    c.toBlob((b) => { if (b) download(b, `${fileName(S.project.name, 'forge')}-${ai ? 'visualization' : 'render'}.png`); }, 'image/png');
   }
 
   // ---- gallery

@@ -135,7 +135,7 @@ Audit, before this milestone against the list a person expects (checked in the c
 | Tool | Before F8 | Now |
 |---|---|---|
 | 2D profile (sketch) | no | `sketch`: xy / xz / yz or a body face; rect, rounded rect, circle, ellipse, polygon, slot, points (lines and bulge arcs), spline; point table in the Inspector. Mesh and B-rep. |
-| Extrude (taper, symmetric, through, add / cut) | no (box, cylinder only) | `extrude`. Taper is exact for circles, ellipses, rectangles, regular polygons; a scale of the far end for other shapes. Mesh and B-rep. |
+| Extrude (taper, symmetric, through, add / cut) | no (box, cylinder only) | `extrude`. Taper is exact for circles, rectangles, regular polygons; a scale of the far end for other shapes. Mesh and B-rep. |
 | Revolve | no | `revolve` (axis u or v, offset, angle). Mesh and B-rep. |
 | Sweep | no | `sweep` (closed profile along an open sketch). B-rep is exact; the mesh kernel does not widen the profile at a bend (volume a few percent low, measured in `test_modelling.mjs`). |
 | Loft | OCCT helper only (ruled, enclosure stations) | `loft` through 2+ sketches, ruled or smooth. Mesh (Catmull-Rom through resampled rings) and B-rep (different edge structures fall back to resampled polygons, with a warning). |

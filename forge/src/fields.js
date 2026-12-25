@@ -2,6 +2,7 @@
 // or a sum of numbers is converted ("1/2", "1.5 + 0.25"); an expression with a name in it is not (names are millimetres), but for the lengths in it that say their unit
 // ("wall + 1/8 in"). An explicit suffix ("1.5in", "3/8 in", "90 deg") always wins. Angles are always in degrees. Pure, Node-testable.
 import { getUnits, toUnit, parseLen, parseAng, fmtLen, readLength, lengthsToMm } from './units.js';
+import { fieldNumbers } from '../../packages/core/src/numbers.js';
 import { paramLabel } from '../../packages/core/src/labels.js';
 import { paramUnitIn } from '../../packages/core/src/field-units.js';
 import { fieldsFor } from '../../packages/core/src/model.js';
@@ -14,7 +15,7 @@ export const unitWord = (unit) => (unit === 'mm' ? getUnits().len : unit === 'de
 export const showValue = (v, unit) => (unit === 'mm' && getUnits().len !== 'mm' && v !== '' && v != null && isPlain(v) ? String(+toUnit(+v).toFixed(5)) : v ?? '');
 /** What was typed, as it is stored. `unit` undefined = not known (a new parameter): only a suffix converts. */
 export function readValue(text, unit) {
-  const t = String(text ?? '');
+  const n = fieldNumbers(text), t = n.ask ? String(text ?? '') : n.text; // "2,5" is 2.5; one that can be read two ways is refused by whoever stores it, with the question (numberTrouble)
   if (unit === 'mm' || unit === undefined) {
     const r = readLength(t); if (r) return r.said || (unit === 'mm' && getUnits().len !== 'mm') ? String(+r.mm.toFixed(6)) : t; // in millimetres an expression stays as it was typed
     const q = lengthsToMm(t); if (q !== t && NAMES.test(q)) return q; // "1 in 2" has no name left in it: refused by whoever reads it, not guessed
@@ -22,6 +23,8 @@ export function readValue(text, unit) {
   if ((unit === 'deg' || unit === undefined) && ANG_SUFFIX.test(t)) { const a = parseAng(t); if (Number.isFinite(a)) return String(+a.toFixed(6)); }
   return t;
 }
+/** Why a number that was typed cannot be read one way only ("1,500"), with what to write, or ''. */
+export const numberTrouble = (text) => fieldNumbers(text).ask || '';
 /** What to say of an expression typed while another unit is picked: a plain number added to a name counts as millimetres, as the name does. '' when there is none. */
 export const mmHint = (text, unit) => (unit === 'mm' && getUnits().len !== 'mm' && NAMES.test(text) && /(?:[+-]\s*[\d.]+(?![\d.\s]*\*)|(?:^|[(,])\s*[\d.]+\s*[+-])/.test(text) ? `Names are in mm, so a plain number added to one is too. Write "0.1 ${getUnits().len}" for ${getUnits().len}.` : '');
 /** "= 25.4" beside an expression, in the unit of the field. */

@@ -12,7 +12,7 @@
 //   enc  numeric enclosure parameters: { style, wall, clearance, yBottom, xFront, xRear?, stations:{monolith,bullet},
 //        cap:{...}, fastener, texture:{...}, ... }
 //   ctx  { sources: { id: Shape }, warn(msg) }
-import { cellLayout } from './voronoi.js';
+import { cutCells } from './cells.js';
 import { partExtra } from '../../src/part-overrides.js';
 import { plainMsg } from '../../src/plain.js';
 import { offsetPoly, clipRect } from '../../src/part-shapes.js'; // E5: keep-outs that follow the part's outline
@@ -327,27 +327,10 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   const cavity = stage('cavity shapes', () => k.fuseAll(cavityShapes(k, pcb, enc, ref, bound, warn)));
   shell = stage('subtract cavity', () => shell.cut(cavity));
 
+  let cells = null;
   if (style === 'cell') {
-    const tx = enc.texture || {};
-    const win = tx.window || [ref.xFront + 3.6, ref.xRear - 11.6, enc.yBottom + 2.4, enc.yBottom + 19.4];
-    const depth = tx.depth ?? 0.7;
-    const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
-    const prisms = [];
-    const zc = (st[0] && st[0].zc) || 0; // the pattern follows the centre line of the shell
-    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + plainMsg(e)); } }
-    lap('cellPrisms');
-    if (prisms.length) {
-      const keepClear = tx.keepClearHalfWidth ?? 10.2;
-      const [x0, x1, y0, y1] = win;
-      const band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
-      let rec = band.intersect(k.R.makeCompound(prisms)); // cells are separated by the gap, so the compound is a valid disjoint tool
-      lap('texture:bandCells');
-      const innerEnv = k.loftStations(insetStations(stationsFor(enc, ref, 'monolith'), depth, ref));
-      rec = rec.cut(innerEnv); lap('texture:cutEnv');
-      rec = rec.intersect(outer); lap('texture:clipOuter');
-      shell = shell.cut(rec);
-    }
-    lap('texture');
+    const made = cutCells(k, shell, { enc, ref, st, outer, inner: (d) => k.loftStations(insetStations(stationsFor(enc, ref, 'monolith'), d, ref)), prism: (c, h) => cellPrism(k, c, h), warn, lap });
+    shell = made.body; cells = made.cells; lap('texture');
   }
 
   // the cap's pocket: nothing of the shell (a cradle sleeve or support block that runs to the rear face) stands where the cap sits, so the cap is one clean plate
@@ -367,5 +350,5 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
   if (cap) { // the pocket above should leave the two apart; say so if anything of the shell still reaches into the cap
     try { const x = cap.intersect(shell); if (x.solids.length && k.volume(x) > 0.5) { warn('cap: the shell reaches into the cap by ' + k.volume(x).toFixed(1) + ' mm3'); } } catch (_) { /* disjoint */ }
   }
-  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb, warn), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings };
+  return { shell, cap, outer, keepouts: keepoutShapes(k, pcb, warn), xFront: ref.xFront, xRear: ref.xRear, stations: st, bound, warnings, timings, ...(cells ? { cells } : {}) };
 }

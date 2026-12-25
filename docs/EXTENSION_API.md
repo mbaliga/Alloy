@@ -151,7 +151,7 @@ forge.checks.register('rib-thickness', async () => {
 
 ## Panes
 
-A pane is an HTML file from your package (`contributes.panes[].file`), shown in a sandboxed iframe: `sandbox="allow-scripts"`, an opaque origin, and a CSP of `default-src 'none'` (inline script and style only; `<script src>` and `<link rel=stylesheet>` that point at files in your package are inlined for you). It has no network and cannot touch Forge. It talks to your Worker only:
+A pane is an HTML file from your package (`contributes.panes[].file`), shown in a sandboxed iframe: `sandbox="allow-scripts"`, an opaque origin, and a CSP of `default-src 'none'` (inline script and style only; `<script src>` and `<link rel=stylesheet>` that point at files in your package are inlined for you). Attach events from your script with `addEventListener`: an `onclick=` written in the HTML does not run. It has no network and cannot touch Forge. It talks to your Worker only:
 
 ```js
 // in the pane

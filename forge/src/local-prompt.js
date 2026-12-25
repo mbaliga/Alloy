@@ -17,6 +17,7 @@ import { planBox } from './box-words.js'; // the wizard's box and lid
 import { planRemove } from './remove-words.js';
 import { planRoles } from './role-words.js';
 import { inMm } from './word-lengths.js';
+import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { inCelsius, airIn } from './word-degrees.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from '../../packages/core/src/organic-ai.js'; // ORGANIC
@@ -89,7 +90,7 @@ const CASE_ANY = 'enclosure|case|casing|housing|box|shell|body';
 const CLAMSHELL_WORDS = /\b(?:clam\s*shell|two[- ]part|two[- ]piece|2[- ]part|split (?:case|enclosure|housing|box|shell)|(?:top and bottom|upper and lower|two) halves|screwed together|bolted together)\b/;
 const SLEEVE_WORDS = /\b(?:sleeve|one[- ]piece|single[- ]piece|slide[- ]in)\b/;
 // E4: the snap-fit (two halves that clip together, no tools) and the sliding lid. Read before the clamshell words: "a two-part snap-fit case" is a snap-fit
-const SNAP_WORDS = /\b(?:snap[- ]?fit(?:ted|s)?|snaps|snap(?:s|ped)? (?:together|shut|closed|on)|snap[- ]on|clips? together|clip[- ]on|clip[- ]together|tool[- ]?free|tool[- ]?less|without (?:any )?tools)\b/;
+const SNAP_WORDS = /\b(?:snap[- ]?fit(?:ted|s)?|snaps|snap(?:s|ped)? (?:together|shut|closed|on)|snap[- ](?:on|lid|top|cover|case)|clips? together|clip[- ]on|clip[- ]together|tool[- ]?free|tool[- ]?less|without (?:any )?tools)\b/;
 const SLIDE_WORDS = /\b(?:slid(?:e|ing)[- ](?:lid|top|cover)|lid that slides|slide[- ]top|pencil[- ]box)\b/;
 
 /** E4: the lines of the design log the reply repeats for a snap-fit or a sliding lid (read from the design itself, as the clamshell's note). */
@@ -123,6 +124,7 @@ function clamshellNote(project, asm, o) {
 
 /** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project, ctx = {}) {
+  const num = sentenceNumbers(text); if (num.ask) return { ops: [], run: null, say: `${num.ask} Nothing changed.${RULED}`, understood: true }; text = num.text.replace(/\bsnap[- ]on(?=[- ](?:lid|cover|cap|top|case|enclosure|housing)\b)/gi, 'snap-fit'); // 2,5 mm is 2.5 mm; a snap-on lid is a snap fit, nothing on a lid
   const r = planAll(text, project, ctx); if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
   const P = designed(project, ...r.ops), note = P ? depthText(project, P) : '';
   return note && !r.say.includes(note) ? { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${note}${RULED}`) : `${r.say} ${note}` } : r;

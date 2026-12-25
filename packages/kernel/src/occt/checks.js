@@ -6,6 +6,7 @@
 //   enclosureScorecard(k, gen, pcb, enc, opts) -> { variant, checks: [{check, pass, detail}], metrics, pass }
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
+import { cellRow } from '../../../core/templates/pcb-enclosure/cells.js';
 import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../../core/templates/pcb-enclosure/generate.js';
 import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../../../core/src/checks.js';
@@ -340,7 +341,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const fits = dims[ua] < bed[2] - margin && plate[0] < bedPlate[0] - margin && plate[1] < bedPlate[1] - margin;
   const bedLabel = bed[0] === bed[1] && bed[1] === bed[2] ? `${bed[0]}³` : bed.join('×');
   const stock = bedSize().every((v, i) => v === bed[i]), whose = opts.bedName || (stock ? enc.bedName || BED_NAME : 'your printer\'s'); // a bed someone set is not the default machine's, whatever its name was
-  chk(`fits ${whose} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
+  chk(`fits ${whose} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm${fits ? '' : dims[ua] <= bed[2] + 1e-3 && plate.every((v, i) => v <= bedPlate[i] + 1e-3) ? `: inside the ${bed.join(' × ')} mm the printer reaches, but this row keeps ${margin} mm of it free for a brim, so up to ${bed.map((v) => v - margin).join(' × ')} mm` : `, more than the ${bed.join(' × ')} mm the printer reaches`}`);
 
   lap('volume');
   // metrics
@@ -364,6 +365,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   R.metrics.shell_valid = k.isValid(shell);
   const archRows = ['clamshell', 'snap', 'slide'].includes(enc.architecture) ? { clamshell: clamshellChecks, snap: snapChecks, slide: slideChecks }[enc.architecture] : null; // E3, E4
   if (archRows) for (const c of archRows(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
+  if (enc.style === 'cell') { const c = cellRow(gen.cells, enc.wall); chk(c.check, c.pass, c.detail, c.severity ? { severity: c.severity } : null); }
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
   chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
   if (opts.minWallSamples > 0) {

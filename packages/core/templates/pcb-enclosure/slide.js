@@ -94,5 +94,5 @@ export function generateSlide(k, pcb, enc, ctx = {}) {
     base = stage('detent', () => base.fuse(k.cyl('z', d.r, plan.zc - d.hz, plan.zc + d.hz, d.x, d.y).intersect(outer)));
     lid = stage('detent notch', () => lid.cut(k.cyl('z', d.r + gs, plan.zc - d.hz - gs, plan.zc + d.hz + gs, d.x, d.y)));
   }
-  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'slide' };
+  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, cells: body.cells, architecture: 'slide' };
 }

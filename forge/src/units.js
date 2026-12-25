@@ -1,5 +1,7 @@
 // Units: what the person sees and types. All geometry stays in mm; only display and parsing convert.
 // Setting: { len: mm|cm|m|in|ft, dec: 0-4, ang: deg|rad }. Saved on the device, and in the project settings so exports and reports follow it.
+import { fieldNumbers } from '../../packages/core/src/numbers.js'; // 2,5 and 2.5
+
 export const LEN = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
 export const LEN_IDS = Object.keys(LEN);
 export const DEFAULTS = Object.freeze({ len: 'mm', dec: 2, ang: 'deg' });
@@ -46,7 +48,7 @@ const UNIT_OF = (u) => ({ '"': 'in', "'": 'ft' }[u] || u.toLowerCase()), NUM = /
  * a number without one is in `unit`, unless it multiplies or divides a length.
  */
 function sumOfLengths(text, unit) {
-  const s = String(text).trim(); let i = 0, any = false; const skip = () => { while (/\s/.test(s[i] || '')) i++; };
+  const n = fieldNumbers(text); if (n.ask) return null; const s = n.text; let i = 0, any = false; const skip = () => { while (/\s/.test(s[i] || '')) i++; };
   const K = (v) => (v.len ? v.v : v.v * LEN[unit]), suffix = (v) => { const m = SUFFIX.exec(s.slice(i)); if (!m || v.len) return v; i += m[0].length; any = true; return { v: v.v * LEN[UNIT_OF(m[1])], len: 1 }; };
   const number = () => { const m = NUM.exec(s.slice(i)); if (!m) return null; i += m[0].length; return +m[0]; };
   function atom() {

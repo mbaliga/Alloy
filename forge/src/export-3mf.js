@@ -74,7 +74,8 @@ export function layoutPlate(items, plate = plateSize(), { gap = 4, margin = 3 } 
   return { ...best, alone: order.filter((x) => best.over.includes(x.name) && fits(x)).map((x) => x.name) };
 }
 
-const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+const NS = 'https://forge.asystemofcells.com/ns/3mf'; // ours: the 3MF core specification keeps names with no namespace for its own list (Title, Designer, Application ...); anything else needs a prefix declared on <model>
+const esc = (s) => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const num = (v) => { const s = (+v).toFixed(5); return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') || '0' : s; };
 
 /**
@@ -106,10 +107,10 @@ export function build3MF(plan, { title = 'Alloy Forge plate' } = {}) {
     const id = i + 1; let v = '', t = '';
     for (let k = 0; k < o.pos.length; k += 3) v += `<vertex x="${num(o.pos[k])}" y="${num(o.pos[k + 1])}" z="${num(o.pos[k + 2])}"/>`;
     for (let k = 0; k < o.idx.length; k += 3) t += `<triangle v1="${o.idx[k]}" v2="${o.idx[k + 1]}" v3="${o.idx[k + 2]}"/>`;
-    res += `<object id="${id}" name="${esc(o.name)}" type="model"><metadatagroup><metadata name="PrintOrientation">${esc(o.label)}</metadata></metadatagroup><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`;
+    res += `<object id="${id}" name="${esc(o.name)}" type="model"><metadatagroup><metadata name="alloy:PrintOrientation">${esc(o.label)}</metadata></metadatagroup><mesh><vertices>${v}</vertices><triangles>${t}</triangles></mesh></object>`;
     items += `<item objectid="${id}"/>`;
   });
-  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${esc(title)}</metadata><metadata name="Application">Alloy Forge</metadata><resources>${res}</resources><build>${items}</build></model>`;
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:alloy="${NS}"><metadata name="Title">${esc(title)}</metadata><metadata name="Application">Alloy Forge</metadata><resources>${res}</resources><build>${items}</build></model>`;
   const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>';
   const rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
   return zipStore([{ name: '[Content_Types].xml', data: types }, { name: '_rels/.rels', data: rels }, { name: '3D/3dmodel.model', data: model }]);

@@ -18,9 +18,29 @@ test('a material and a colour go on both, or on the one that is named', () => {
 test('a size is the outside of the closed box, and a size that cannot close is refused once, with the reason', async () => {
   const { r, Q } = ask('make a 100 by 60 by 30 box', box()); assert.match(r.say, /100 × 60 × 30 mm outside with its lid on/); const S = standInSession(), b = await S.build(Q), base = b.bodies.find((x) => x.name === 'Base').bbox, lid = b.bodies.find((x) => x.name === 'Lid').bbox; S.dispose(b.id);
   assert.deepEqual([0, 1].map((k) => +(base.max[k] - base.min[k]).toFixed(2)), [100, 60]); assert.deepEqual([0, 1].map((k) => +(lid.max[k] - lid.min[k]).toFixed(2)), [100, 60]); assert.equal(+(base.max[2] - base.min[2] + val(Q, 'lidT')).toFixed(2), 30);
-  const no = ask('make a 40 by 20 by 10 box', box()).r; assert.equal(no.ops.length, 0); assert.match(no.say, /lid cannot close/); for (const s of no.say.split('. ')) assert.equal(no.say.split(s).length, 2, `said twice: ${s}`);
+  const no = ask('make a 70 by 50 by 10 box', box()).r; assert.equal(no.ops.length, 0); assert.match(no.say, /lid cannot close/); for (const s of no.say.split('. ')) assert.equal(no.say.split(s).length, 2, `said twice: ${s}`);
   assert.equal(val(ask('5 mm wider', box()).Q, 'outW'), val(box(), 'outW') + 5); assert.equal(val(ask('3 mm walls', box()).Q, 'wall'), 3);
   const linked = box(); linked.params.find((p) => p.name === 'wall').expr = 'lidT'; assert.match(ask('3 mm walls', linked).r.say, /follows "lidT"/);
+});
+test('a size said of the box never touches the circuit board in it: its size, its holes, the posts under them and the opening in line with it', async () => {
+  const BOARD = ['pcbL', 'pcbW', 'pcbT', 'holeInset', 'standoffD', 'screwD', 'standoffH', 'clr'], all = (P) => BOARD.map((k) => val(P, k));
+  const posts = (P) => { const f = P.features.find((x) => x.name === 'PCB standoffs'); return f.pos.slice(0, 2).map((e) => val(P, e)); }, ref = (P) => P.features.find((x) => x.name === 'PCB (reference)').size.map((e) => val(P, e));
+  for (const q of ['make the box 80 x 60 x 30 mm', '10 mm longer', '5 mm wider', '10 mm longer and 5 mm wider', 'make it 100 mm long', 'width 70 mm', '5 mm taller', '3 mm walls', 'round corners 4 mm', 'make it 90 x 70 mm and red']) {
+    const { r, Q } = ask(q, box()); assert.ok(r.ops.length, q); assert.deepEqual([all(Q), posts(Q), ref(Q)], [all(box()), [26.5, 16.5], [60, 40, 1.6]], `${q}: the board stays`);
+    if (/x|long|wid/.test(q) && !/walls/.test(q)) { assert.match(r.say, /the board stays 60 × 40 mm/, q); assert.ok(val(Q, 'inL') > val(box(), 'inL') || val(Q, 'inW') > val(box(), 'inW'), q); }
+  }
+  const { r, Q } = ask('make the box 80 x 60 x 30 mm', box()); assert.deepEqual([val(Q, 'outL'), val(Q, 'outW'), val(Q, 'baseH') + val(Q, 'lidT')], [80, 60, 30]); assert.match(r.say, /USB-C at the front: the board is now 8 mm from that wall/);
+  const S = standInSession(), b = await S.build(Q), size = (n) => { const x = b.bodies.find((y) => y.name === n).bbox; return [0, 1].map((k) => +(x.max[k] - x.min[k]).toFixed(2)); }; S.dispose(b.id); assert.deepEqual([size('Base'), size('Lid')], [[80, 60], [80, 60]]);
+  const again = ask('5 mm narrower', Q).Q; assert.deepEqual([val(again, 'outW'), val(again, 'pcbW')], [55, 40]); assert.equal(again.params.filter((p) => p.name === 'roomW').length, 1);
+  const small = ask('make the box 50 x 40 x 30 mm', box()).r; assert.equal(small.ops.length, 0); assert.match(small.say, /The board is 60 mm × 40 mm, so the box needs 65\.2 mm × 45\.2 mm or more outside/);
+  // the board changes when the board is what is named, and the box follows
+  for (const [q, l, w] of [['make the board 80 x 50 mm', 80, 50], ['the pcb is 100 mm long', 100, 40], ['make the box fit a 70 x 50 mm board', 70, 50], ['make room for a 70 x 50 board', 70, 50]]) { const a = ask(q, box()); assert.deepEqual([val(a.Q, 'pcbL'), val(a.Q, 'pcbW'), +val(a.Q, 'outL').toFixed(2)], [l, w, l + 5.2], q); assert.match(a.r.say, /the box follows/, q); assert.doesNotMatch(a.r.say, /Not used/, q); }
+  // several things in one sentence: each size goes to what its own words name
+  const both = ask('make the box 100 mm long and the board 80 mm long', box()).Q; assert.deepEqual([val(both, 'outL'), val(both, 'pcbL')], [100, 80]); const lid = ask('make the box 80 x 60 x 30 mm, black with a white lid', box()); assert.deepEqual([val(lid.Q, 'outL'), val(lid.Q, 'pcbL'), lid.Q.bodies.Lid.color], [80, 60, '#f2f2f0']); assert.doesNotMatch(ask('80 x 60 x 30 mm outside', box()).r.say, /Not used/);
+  const red = ask('make the board 50 x 30 mm and the box red', box()).Q; assert.deepEqual([val(red, 'pcbL'), red.bodies.Base.color === undefined], [50, false]); assert.deepEqual(ask('make the posts 5 mm taller', box()).r.ops, []);
+  // corners beside a board with room round it can be rounder; a tall port's way through the lip reaches the board where it stays
+  assert.equal(val(ask('round corners 8 mm', Q).Q, 'cornerR'), 8); assert.equal(ask('round corners 8 mm', box()).r.ops.length, 0);
+  const tall = wizardProject({ innerH: 12, ports: [{ name: 'Tall', side: '-y', along: 0, z: 0, w: 9, h: 5 }] }), notch = (P) => { const f = P.features.find((x) => /lip notch/.test(x.name)); return val(P, f.size[1]); }; assert.equal(notch(tall), 16); assert.equal(notch(ask('20 mm wider', tall).Q), 26);
 });
 test('corners are one radius for the box and its lid; one that would hit the board is refused; edges ask which part', () => {
   for (const q of ['round corners 4 mm', 'round the vertical edges 4 mm', 'corner radius 4 mm', 'rounded corners 4 mm', 'round the corners of the lid 4 mm']) { const { r, Q } = ask(q, box()); assert.deepEqual(r.ops, [{ op: 'set_param', name: 'cornerR', expr: '4' }], `${q}: ${r.say}`); assert.equal(Q.settings.kernel, box().settings.kernel); assert.doesNotMatch(r.say, /Not used/); }

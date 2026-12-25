@@ -143,7 +143,7 @@ export const TYPES = {
       { k: 'cap', kind: 'enum', opts: ['plug-screws', 'push-fit', 'none'], def: 'plug-screws', tip: 'Rear cap with a plug and screws, a push-fit plug with no screws, or an open rear' },
       { k: 'fastener', kind: 'enum', opts: ['M2', 'M2.5', 'M3'], def: 'M2', show: (f) => f.architecture === 'clamshell' || (f.cap !== 'none' && f.cap !== 'push-fit'), tip: 'Sets pilot hole, clearance hole and countersink sizes (a clamshell: the case screws when the board has no mounting holes; holes set their own size)' },
       { k: 'textureDensity', kind: 'num', def: '1', show: (f) => f.style === 'cell', tip: 'Cell count multiplier (1 = the template default)' },
-      { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm)' },
+      { k: 'textureDepth', kind: 'num', def: '0.7', show: (f) => f.style === 'cell', tip: 'Recess depth of the cells (mm). 0.6 mm of wall always stays under them' },
       { k: 'textureGap', kind: 'num', def: '1.1', show: (f) => f.style === 'cell', tip: 'Land between cells (mm)' },
       { k: 'textureSeed', kind: 'num', def: '11', show: (f) => f.style === 'cell', tip: 'Random seed of the cell layout' },
       { k: 'spec', kind: 'json', def: {}, tip: 'Frame and station tables: yBottom, xFront, xRear, stations {monolith, bullet, organic}, cap, texture, print' },

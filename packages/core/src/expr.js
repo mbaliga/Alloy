@@ -2,6 +2,8 @@
 // Supports + - * / % ^, parentheses, named parameters, constants and functions.
 // Trig works in DEGREES (CAD convention).
 
+import { fieldNumbers } from './numbers.js';
+
 export class ExprError extends Error {}
 
 const D2R = Math.PI / 180;
@@ -38,7 +40,7 @@ function tokenize(src) {
 
 function parse(src) {
   if (astCache.has(src)) return astCache.get(src);
-  const toks = tokenize(src);
+  const toks = tokenize(src.trimEnd()); // a space after the last number is no operator
   let p = 0;
   const peek = () => toks[p];
   const eat = (v) => {
@@ -88,7 +90,10 @@ function parse(src) {
   }
   if (!toks.length) throw new ExprError('empty expression');
   const ast = expr();
-  if (p < toks.length) throw new ExprError(`unexpected "${toks[p].v}" in "${src}"`);
+  if (p < toks.length) { // a comma for a point: say what to write
+    const n = toks[p].v === ',' ? fieldNumbers(src) : null; if (n && (n.ask || n.text !== src.trim())) throw new ExprError(n.ask || `"${src}": write a part of a number with a point, ${n.text}`);
+    throw new ExprError(`unexpected "${toks[p].v}" in "${src}"`);
+  }
   astCache.set(src, ast);
   return ast;
 }

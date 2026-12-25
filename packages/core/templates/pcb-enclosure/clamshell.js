@@ -14,7 +14,7 @@
 // Every number past `holes` is optional; lipGap, bossR and screwL exist so a deliberately bad value can be tried, and the checks catch it.
 // widen ({ mm, side, ends, by }, CC-4b) records that sizeClamshell made the case wider so the case screws fit beside an opening through an end wall.
 import { FASTENERS, CLEARANCE_CLASS, coord, componentBox, frameOf, stationsFor, keepoutShapes, cellPrism, offcutsGone } from './generate.js';
-import { cellLayout } from './voronoi.js';
+import { cutCells, cellDepth } from './cells.js';
 import { partExtra } from '../../src/part-overrides.js';
 
 /** Fixed rules of the clamshell, in mm. */
@@ -278,23 +278,12 @@ export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {}, plain 
   whole = stage('subtract void', () => whole.cut(voidS));
   const cavity = stage('cavity shapes', () => k.fuseAll(clamCavities(k, pcb, enc, ref, top)));
   whole = stage('subtract cavity', () => whole.cut(cavity));
+  let cells = null;
   if (style === 'cell') { // the cell texture of the sleeve, on the whole body before the split
-    const tx = enc.texture || {};
-    const win = tx.window || [ref.xFront + 3.6, ref.xRear - 11.6, enc.yBottom + 2.4, enc.yBottom + 19.4];
-    const depth = tx.depth ?? 0.7;
-    const { cells } = cellLayout({ window: win, nx: tx.nx ?? 10, ny: tx.ny ?? 3, jitter: tx.jitter ?? 0.28, gap: tx.gap ?? 1.1, round: tx.round ?? 0.6, minArea: tx.minArea ?? 4, seed: tx.seed ?? 11, density: tx.density ?? 1 });
-    const prisms = [], zc = (st[0] && st[0].zc) || 0;
-    for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
-    if (prisms.length) {
-      const keepClear = tx.keepClearHalfWidth ?? 10.2, [x0, x1, y0, y1] = win;
-      let band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
-      if (plain) band = band.cut(k.box(X0, X1, plain[0], plain[1], Z0, Z1));
-      let rec = band.intersect(k.R.makeCompound(prisms));
-      rec = rec.cut(k.loftStations(st.map((s) => shrink(s, depth)))).intersect(outer);
-      whole = stage('texture', () => whole.cut(rec));
-    }
+    const made = stage('texture', () => cutCells(k, whole, { enc, ref, st, outer, plain, inner: (d) => k.loftStations(st.map((s) => shrink(s, d))), prism: (c, h) => cellPrism(k, c, h), warn }));
+    whole = made.body; cells = made.cells;
   }
-  return { outer, ob, X0, X1, Y0, Y1, Z0, Z1, xa, xb, closed, voidS, cavity, whole };
+  return { outer, ob, X0, X1, Y0, Y1, Z0, Z1, xa, xb, closed, voidS, cavity, whole, cells };
 }
 
 export function generateClamshell(k, pcb, enc, ctx = {}) {
@@ -312,7 +301,7 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   if (plan.need.dyBottom > 0.01) warn(`the floor is ${plan.need.dyBottom} mm too high for the screw heads; run design_enclosure with architecture clamshell to size it`);
   const { yp, lip } = plan;
   // the lid is only half a wall thick beside the lip: a cell there would cut through it, so the pattern leaves that band plain
-  const skin = w / 2 - lip.g / 2 - ((enc.texture || {}).depth ?? 0.7), plain = skin < 0.6 ? [yp - 0.2, yp + lip.h + lip.g + 0.4] : null;
+  const skin = w / 2 - lip.g / 2 - cellDepth(enc).depth, plain = skin < 0.6 ? [yp - 0.2, yp + lip.h + lip.g + 0.4] : null;
   const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx, plain }); // the closed body, with every cavity and the texture cut
   const { outer, ob, X0, X1, Y0, Y1, Z0, Z1, closed, voidS, cavity } = body;
   const whole = body.whole;
@@ -362,5 +351,5 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   if (!made || !sound(made)) { const again = grooved(ring.cut(voidS)); if (!made || sound(again)) made = again; }
   lid = made;
   base = offcutsGone(k, base);
-  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
+  return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, cells: body.cells, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
 }

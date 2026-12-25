@@ -25,11 +25,16 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
   for (const [k, n] of Object.entries(NAMES)) if (!(w[k] > 0)) bad(k, `${n} needs a size above 0.`);
   for (const [k, n] of [['clr', 'Clearance'], ['cornerR', 'Corner radius'], ['standoffH', 'Standoff height'], ['screwD', 'Screw pilot Ø'], ['holeInset', 'Mount hole inset'], ['lipH', 'Lid lip'], ['lipTol', 'Lip tolerance']]) if (!(w[k] >= 0)) bad(k, `${n} needs a number, 0 or more.`);
   if (out.length) return out;
-  const inL = w.pcbL + 2 * w.clr, inW = w.pcbW + 2 * w.clr, need = w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
+  const roomL = +w.roomL || 0, roomW = +w.roomW || 0; // room beyond the clearance, both ends together: the box is larger than its board needs
+  if (roomL < -1e-6 || roomW < -1e-6) bad('room', `The board is ${len(w.pcbL)} × ${len(w.pcbW)}, so the box needs ${len(r2(w.pcbL + 2 * w.clr + 2 * w.wall))} × ${len(r2(w.pcbW + 2 * w.clr + 2 * w.wall))} or more outside. For another board, say its size: "board 50 x 30 mm".`);
+  const inL = w.pcbL + 2 * w.clr + Math.max(0, roomL), inW = w.pcbW + 2 * w.clr + Math.max(0, roomW), need = w.standoffH + w.pcbT + w.lipH, ri = Math.max(w.cornerR - w.wall, 0);
   if (w.innerH < need - 1e-6) bad('innerH', `The lid cannot close: its lip would press on the board. Height above floor must be ${len(r1up(need))} or more, or the lip shorter.`);
   if (w.screwD > 0 && (w.standoffD - w.screwD) / 2 < MIN_POST - 1e-6) bad('screwD', w.screwD >= w.standoffD ? `The screw pilot is as wide as the standoff, so no standoff is left. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.` : `The standoff wall is too thin round the screw. Make the standoff ${len(r1up(w.screwD + 2 * MIN_POST))} or more.`);
   if (w.cornerR > Math.min(inL, inW) / 2 + w.wall) bad('cornerR', `The corner radius is more than half the box. Use ${len(Math.floor((Math.min(inL, inW) / 2 + w.wall) * 10) / 10)} or less.`);
-  else if (ri > w.clr && (ri - w.clr) * Math.SQRT2 > ri + 1e-6) bad('cornerR', `The board's corners would hit the rounded corners. Use a corner radius of ${len(Math.floor((w.wall + w.clr * Math.SQRT2 / (Math.SQRT2 - 1)) * 10) / 10)} or less, or more clearance.`);
+  else {
+    const gl = w.clr + Math.max(0, roomL) / 2, gw = w.clr + Math.max(0, roomW) / 2, hits = (r) => r > gl && r > gw && Math.hypot(r - gl, r - gw) > r + 1e-6; // the board's corner against the inner corner's arc
+    if (hits(ri)) { let r = Math.floor(ri * 10) / 10; while (r > 0 && hits(r)) r = r2(r - 0.1); bad('cornerR', `The board's corners would hit the rounded corners. Use a corner radius of ${len(Math.floor((w.wall + r) * 10 + 1e-6) / 10)} or less, or more clearance.`); }
+  }
   if (w.holeInset >= Math.min(w.pcbL, w.pcbW) / 2) bad('holeInset', `The mount holes cross the middle of the board. Use an inset under ${len(Math.min(w.pcbL, w.pcbW) / 2)}.`);
   else if (w.screwD > 0 && w.holeInset < w.screwD / 2) bad('holeInset', `The mount holes run off the board's edge. Use an inset of ${len(r1up(w.screwD / 2))} or more.`);
   if (w.lipH > 0 && 2 * w.lipTol >= Math.min(inL, inW) - 2) bad('lipTol', 'The lip tolerance leaves no lip.');
@@ -48,6 +53,22 @@ export function wizardProblems(w, len = (v) => `${r2(v)} mm`) {
 export function notchFields(p, z) {
   const side = p.side || '-y', horiz = /x$/.test(side), sign = side[0] === '-' ? '-' : '', inside = horiz ? 'inL' : 'inW', D = `min(${PORT_DEPTH}, ${inside}/2)`, across = `${p.w} + 2*lipTol`, at = `${sign}(${inside}/2 + 0.5 - ${D}/2)`, along = String(p.along ?? 0);
   return { name: `${p.name || 'Port'} lip notch`, body: 'Lid', op: 'cut', anchor: 'bottom', size: [...(horiz ? [D, across] : [across, D]), `min(${z} + ${p.h ?? 3}/2 + lipTol, baseH) - baseH + lipH + 0.5`], pos: [...(horiz ? [at, along] : [along, at]), 'baseH + lidGap - lipH - 0.5'] };
+}
+
+/**
+ * The ops that make the box larger or smaller round the same board. The board's own sizes (pcbL, pcbW), its posts and the openings beside it stay: the room between the board and the
+ * walls is a parameter of its own, roomL and roomW, which the inside sizes follow. A project made without them gets them here. room: { roomL?, roomW? } in mm.
+ */
+export function roomOps(P, room) {
+  const ops = [], has = (n) => (P.params || []).find((p) => p.name === n), t = (v) => String(Math.round(v * 1000) / 1000 || 0);
+  for (const [name, inside] of [['roomL', 'inL'], ['roomW', 'inW']]) {
+    if (room[name] === undefined) continue;
+    ops.push({ op: 'set_param', name, expr: t(room[name]) });
+    const e = has(inside); if (e && !new RegExp(`\\b${name}\\b`).test(e.expr)) ops.push({ op: 'set_param', name: inside, expr: `${/^[\w\s+*]+$/.test(e.expr) ? e.expr : `(${e.expr})`} + ${name}` });
+    const old = `min(${PORT_DEPTH}, ${inside}/2)`, now = `min(${PORT_DEPTH} + ${name}/2, ${inside}/2)`; // the way of a connector through the lid's lip: it stays at the board, so it reaches in deeper
+    for (const f of P.features || []) { const set = {}; for (const k of ['size', 'pos']) if (Array.isArray(f[k]) && f.op === 'cut' && f[k].some((x) => String(x).includes(old))) set[k] = f[k].map((x) => String(x).split(old).join(now)); if (Object.keys(set).length) ops.push({ op: 'update_feature', id: f.id, set }); }
+  }
+  return ops;
 }
 
 /** How far each body moves to be where it is used: Map body -> [dx, dy, dz]. Only for a lid drawn above its box (lidGap, or the 8 mm of older projects) that nothing moved since. */

@@ -1,3 +1,4 @@
+import { fileName } from '../../packages/core/src/file-name.js';
 import { rippleTheme, originOf } from './theme-ripple.js';
 import Module from 'manifold-3d';
 import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
@@ -36,7 +37,7 @@ import { landed, runFocusPrompt, failingRows, brokenBy, reshapes } from './focus
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
-import { isPlain, unitWord, showValue, readValue, showResult, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
+import { isPlain, unitWord, showValue, readValue, showResult, numberTrouble, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
 import { wizardProblems } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
 import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
@@ -546,7 +547,7 @@ function renderParams() {
 
 // Every numeric input accepts a number, an expression — or plain words, which the model turns into an expression.
 async function fieldInput(input, o) {
-  const text = readValue(input.value, o.unit);
+  const text = readValue(input.value, o.unit), two = numberTrouble(input.value); if (two) { say(`${two} Nothing changed.`); input.value = o.prev ?? ''; blip(150, 0.1); return; }
   const vec = o.kind === 'vec3';
   if (isExpr(text)) {
     const np = clone(S.project);
@@ -1025,7 +1026,7 @@ function mountBack() {
 async function offerAside() {
   const text = await keep.aside(); if (!text) return;
   let p = null; try { p = JSON.parse(text); } catch (_) { return keep.dropAside(); }
-  const file = `${(p.name || 'part').replace(/[^\w-]+/g, '_')}.alloy.json`;
+  const file = `${fileName(p.name)}.alloy.json`;
   const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
   if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
   if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); const np = openUnits(migrate(p)); forget(S, askFocus); commit(np); await rebuildDone(); await keep.dropAside(); }
@@ -1133,7 +1134,7 @@ function openWizard() {
   $('#wgo').onclick = async () => {
     if (!judge()) return;
     if (!isEmptyProject(S.project) && !await confirmReplace('Start a new enclosure')) return;
-    const p = wizardProject({ ...w, name: S.project.name }); p.name = S.project.name; forget(S, askFocus); commit(p); d.close(); blip(980);
+    const p = wizardProject({ ...w, name: newName(S.project) }); forget(S, askFocus); commit(p); d.close(); blip(980);
   };
   d.showModal();
 }
@@ -1256,7 +1257,7 @@ async function download(blob, name) {
     ux2 && ux2.toast('Saved ' + name); return true; // the browser saves quietly: say it, with the file name
   } catch (e) { say('✕ Could not save ' + name + ': ' + (e && e.message || e)); }
 }
-const slug = () => (S.project.name || 'part').replace(/[^\w-]+/g, '_');
+const slug = () => fileName(S.project.name);
 // pictures of a loop round's build for the designer and the critic: the build is shown for a moment, drawn off-screen (src/export-ui.js), and the live view is put back
 async function loopImages(build) {
   if (!build || !build.bodies || !build.bodies.length) return null;
@@ -1284,7 +1285,7 @@ async function doExport(kind, body) {
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
   const frame = exportFrame(S.project), placed = inFrame(bodies, frame); // next to the board, as its own file has it
-  if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + body : ''}.stl`);
+  if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + fileName(body) : ''}.stl`);
   if (kind === 'obj') download(toOBJ(placed), `${slug()}.obj`);
   if (kind === 'step') {
     if (S.result.kernel === 'occt') { // true B-rep STEP from the OCCT kernel (not the faceted writer)

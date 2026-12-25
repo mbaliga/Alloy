@@ -9,6 +9,7 @@
 // ctx = { bodies: [{ name, bbox: { min, max } }] } (the built result), so a row of vents can stay inside the face it was put on.
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
+import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
 import { unreadWords } from './direct-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
@@ -772,6 +773,7 @@ function coolPlan(f, project, ctx, label) {
  * with ops or with an honest message: never a silent redesign.
  */
 export function planFocus(text, focus, project, ctx = {}) {
+  const num = sentenceNumbers(text); if (num.ask) return plan([], `${num.ask} Nothing changed.`, { nochange: true }); text = num.text; // 2,5 mm is 2.5 mm
   const parts = focus ? splitRequests(String(text || '').replace(/(\b(?:add|put|cut|place)\b[^,;]*?)(?:\s+and|,)\s+(?=(?:an?|some|\d+|two|three|four|five|six)\s+(?:[\w.-]+\s+){0,3}?(?:holes?|vents?|boss(?:es)?|standoffs?|ribs?|windows?|slots?|label|recess)\b)/gi, '$1 and add ')) : [];
   if (parts.length < 2) return overVents(planOne(text, focus, project, ctx), project);
   const rs = parts.map((p) => planOne(p, focus, project, ctx)); if (rs.every((x) => !x.handled)) return { handled: false };

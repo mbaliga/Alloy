@@ -26,7 +26,7 @@ export const YOURS = {
   // enclosure.spec: made from the parts, apart from the choices kept in it
   spec: {
     yours: list('asked screws fastener vents'),
-    made: list('yBottom xFront xRear stations stationsEdited cap texture print', 'bedName compact clamshell snap slide referencePlasticMm3'),
+    made: list('yBottom xFront xRear stations stationsEdited cap texture print', 'bedName compact clamshell snap slide referencePlasticMm3 wallHeld'),
   },
   // a row of vents (vent-rows.js): a value that differs from what the design wrote is the person's
   row: {

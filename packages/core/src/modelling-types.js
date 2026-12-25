@@ -32,7 +32,7 @@ export const MODELLING_TYPES = {
   },
   extrude: {
     group: 'Solids', label: 'Extrude', icon: '⬆', place: false,
-    desc: 'Push a closed sketch along its normal. Blind, symmetric or through everything (for cuts). Taper is a draft angle, exact for circles, rectangles and regular polygons.',
+    desc: 'Push a closed sketch along its normal. Blind, symmetric or through everything (for cuts). Taper is a draft angle, exact for circles, rectangles and regular polygons, close for other shapes.',
     fields: [
       SK(), { k: 'mode', kind: 'enum', opts: ['blind', 'symmetric', 'through'], def: 'blind', tip: 'blind = distance along the normal (negative goes the other way); symmetric = half each side; through = 1000 mm each side, for cuts' },
       { k: 'dist', kind: 'num', def: '10', show: (f) => f.mode !== 'through', tip: 'Distance (mm); with symmetric this is the total' },

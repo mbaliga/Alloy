@@ -1,7 +1,7 @@
 {
   "id": "xyz.mdhv.wall-mount",
   "name": "Wall mount",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "forgeApi": "^1.0",
   "author": "Madhav Baliga",
   "licence": "Alloy Paid Commercial Licence",
@@ -16,7 +16,7 @@
         "fields": [
           { "k": "hole", "kind": "enum", "opts": ["round", "keyhole"], "def": "round", "tip": "round = a clearance hole, screw through it; keyhole = hang it on screw heads left standing out of the wall, then slide it" },
           { "k": "screw", "kind": "enum", "opts": ["M3", "M4", "M5"], "def": "M4", "tip": "Screw size (pan head, typical sizes)" },
-          { "k": "thickness", "kind": "num", "def": "3", "tip": "Ear thickness (mm); a keyhole ear is made thick enough for the head pocket" },
+          { "k": "thickness", "kind": "num", "def": "3", "tip": "Ear thickness (mm). A keyhole ear is made thick enough for the screw head" },
           { "k": "earLength", "kind": "num", "def": "0", "tip": "Length of each ear along the case (mm); 0 = sized for the screw" }
         ]
       }

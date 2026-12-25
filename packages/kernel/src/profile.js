@@ -185,13 +185,26 @@ export function scaleSegs(segs, sx, sy, c) {
     return { t: 'ellipse', c: P(s.c), rx: s.rx * sx, ry: s.ry * sy };
   });
 }
-/** Draft (taper) of an extrusion of `height` at `deg` degrees: the per-axis scale of the far end, about the profile's box centre.
- *  Exact for circles, ellipses, rectangles and regular polygons; an approximation for other shapes (it scales, it does not offset). */
+/** The circle that touches every side of a closed outline of straight lines, from inside: { c, r } | null. Every triangle and every regular polygon has one; a rectangle that is no square has none. */
+function insideCircle(segs) {
+  if (segs.length < 3 || segs.some((s) => s.t !== 'line')) return null;
+  const sign = polyArea(segs.map((s) => s.a)) < 0 ? -1 : 1, E = segs.map(({ a, b }) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return l < 1e-9 ? null : { n: [(-sign * (b[1] - a[1])) / l, (sign * (b[0] - a[0])) / l], a }; }).filter(Boolean); // n: into the outline
+  // n . (c - a) = r for every side: three sides that are not parallel give c and r, the others must agree
+  for (let i = 1; i < E.length - 1; i++) {
+    const [p, q, s] = [E[0], E[i], E[i + 1]], row = (u, v) => [u.n[0] - v.n[0], u.n[1] - v.n[1], u.n[0] * u.a[0] + u.n[1] * u.a[1] - v.n[0] * v.a[0] - v.n[1] * v.a[1]], [A, B] = [row(p, q), row(q, s)], det = A[0] * B[1] - A[1] * B[0]; if (Math.abs(det) < 1e-9) continue;
+    const c = [(A[2] * B[1] - A[1] * B[2]) / det, (A[0] * B[2] - A[2] * B[0]) / det], r = p.n[0] * (c[0] - p.a[0]) + p.n[1] * (c[1] - p.a[1]);
+    return r > 1e-6 && E.every((e) => Math.abs(e.n[0] * (c[0] - e.a[0]) + e.n[1] * (c[1] - e.a[1]) - r) < 1e-6 * Math.max(1, r)) ? { c, r } : null;
+  }
+  return null;
+}
+/** Draft (taper) of an extrusion of `height` at `deg` degrees: the scale of the far end and the point it is scaled about. Exact for circles, rectangles along the axes, triangles and
+ *  regular polygons (every side moves in by the same distance); an approximation for other shapes: it scales the outline along its box, it does not offset it. */
 export function taperScale(segs, height, deg) {
   if (!deg) return { sx: 1, sy: 1, c: [0, 0] };
   const { lo, hi } = segsBBox(segs), w = hi[0] - lo[0], hh = hi[1] - lo[1], d = height * Math.tan(deg * D2R);
-  const sx = 1 - (2 * d) / w, sy = 1 - (2 * d) / hh;
+  const round = insideCircle(segs), sx = 1 - (round ? d / round.r : (2 * d) / w), sy = round ? sx : 1 - (2 * d) / hh;
   if (sx <= 0.01 || sy <= 0.01) throw new Error(`taper of ${deg}° over ${height} mm closes the profile: use a smaller angle or a shorter extrusion`);
+  if (round) return { sx, sy, c: round.c };
   return { sx, sy, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] };
 }
 

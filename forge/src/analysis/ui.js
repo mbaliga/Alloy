@@ -2,6 +2,8 @@
 // Cancel), read the summary with its validity, draw its fields in the viewport (legend and probe), edit the thresholds of its checks,
 // manage materials, export a report. Same style as the rest of the editor (docs/STYLE.md): glass, mono labels, explanations behind `i`
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
+import { fileName, idFor } from '../../../packages/core/src/file-name.js';
+import { linePlot } from './line-plot.js';
 import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from '../../../packages/core/src/analysis/materials.js';
 import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from '../../../packages/core/src/analysis/conditions.js';
 import { VALIDITY_TEXT, compare, unusedText } from './result.js';
@@ -314,7 +316,7 @@ export function mountAnalyze(env) {
       if (entries.length) { const reg = buildRegister(entries, S.project.risk || null), ctx = registerContext(S.project, entries); files['risk-register.csv'] = registerToCsv(reg, ctx); files['risk-register.md'] = registerToMarkdown(reg, ctx, { project: S.project.name }); files['test-plan.md'] = buildTestPlan({ project: S.project, entries, reg }).md; }
     } catch (_) { /* the report is still useful without the register */ }
     const zip = await writeZip(files);
-    env.download(new Blob([zip], { type: 'application/zip' }), `${slug(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved as a zip (risk register and test plan included).');
+    env.download(new Blob([zip], { type: 'application/zip' }), `${fileName(S.project.name)}_${slug(d.item.id)}_report.zip`); say('Report saved as a zip (risk register and test plan included).');
   }
 
   // ───────── sections
@@ -460,11 +462,9 @@ export function mountAnalyze(env) {
     const W = 260, H = 84, lg = (v) => Math.log10(Math.max(v, 1e-9)), X = c.xs.map(lg), x0 = X[0], x1 = X[X.length - 1], loglog = c.scale === 'loglog';
     const Y = c.ys.map((v) => (loglog ? lg(v) : v)), y0 = loglog ? Math.min(...Y) : 0, y1 = Math.max(...Y, y0 + 1e-9);
     const px = (x) => ((x - x0) / Math.max(x1 - x0, 1e-9)) * W, py = (y) => H - ((y - y0) / Math.max(y1 - y0, 1e-9)) * H;
-    const pts = X.map((x, i) => `${px(x).toFixed(1)},${py(Y[i]).toFixed(1)}`).join(' ');
-    const ticks = (c.marks || []).map((m) => `<line x1="${px(lg(m.x)).toFixed(1)}" x2="${px(lg(m.x)).toFixed(1)}" y1="0" y2="${H}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 2"/><text x="${(px(lg(m.x)) + 2).toFixed(1)}" y="9" font-size="8" fill="currentColor">${m.label}</text>`).join('');
     const d = h('div', { class: 'rseries', 'data-series': c.name });
     d.append(h('div', { class: 'hint' }, `${c.name}. Peak ${+Math.max(...c.ys).toPrecision(3)} (${c.y}) between ${+c.xs[0].toPrecision(3)} and ${+c.xs[c.xs.length - 1].toPrecision(3)} Hz; log frequency axis, numbered ticks are the natural modes.`));
-    const s = h('div', { class: 'rspark', style: 'color:var(--acc)' }); s.innerHTML = `<svg viewBox="0 0 ${W} ${H + 2}" width="100%" height="${H + 2}" role="img" aria-label="${String(c.name).replace(/"/g, '')}"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${pts}"/>${ticks}</svg>`; d.append(s);
+    d.append(h('div', { class: 'rspark', style: 'color:var(--acc)' }, linePlot({ w: W, h: H, label: c.name, points: X.map((x, i) => [px(x), py(Y[i])]), ticks: (c.marks || []).map((m) => ({ x: px(lg(m.x)), text: m.label })) })));
     return d;
   }
 
@@ -584,7 +584,7 @@ export function mountAnalyze(env) {
     const inputs = PROPS.map((p) => h('label', { class: 'matf' }, h('span', { class: 'lb' }, `${p.label}${p.ui ? ' · ' + p.ui : ''}`), h('input', { type: 'number', step: 'any', 'data-prop': p.k, placeholder: p.k })));
     const qsel = sel(QUALITIES.filter((q) => q !== 'n/a'), 'measured', () => {}, 'Quality of the values');
     form.append(name, h('div', { class: 'matgrid' }, inputs), h('div', { class: 'xrow' }, qsel, h('button', { class: 'chip', id: 'mat-add', onclick: () => {
-      const id = slug(name.value.trim().toLowerCase()).replace(/_/g, '-').slice(0, 32);
+      const called = name.value.trim(), id = idFor(called.toLowerCase().replace(/_/g, '-'), (x) => mats.some((m) => m.id === x && m.name !== called), 'material', 32);
       const props = {};
       for (const p of PROPS) { const el = form.querySelector(`[data-prop="${p.k}"]`), v = el.value === '' ? null : fromUi(p, parseFloat(el.value)); props[p.k] = v == null ? { value: null, quality: 'n/a', sources: [] } : { value: v, quality: qsel.value, sources: ['user'] }; }
       ops([{ op: 'set_material', material: { id, name: name.value.trim(), class: 'custom', notes: 'Entered by the user.', properties: props } }]);

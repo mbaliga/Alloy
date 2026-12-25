@@ -297,12 +297,16 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
   // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
   if (wall != null && wall < 1.2) { wall = 1.2; if (arch === 'sleeve') tell('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
-  let w = wall ?? (explicitLevel ? D.wall : Number.isFinite(has0('wall')) ? has0('wall') : D.wall);
+  // a wall that the last way of closing the case raised (a slide lid needs 2 mm) goes back to what it was before, unless a person changed it since
+  const held0 = ((f0 && f0.spec) || {}).wallHeld, heldBack = wall == null && !explicitLevel && held0 && Math.abs(has0('wall') - held0.now) < 1e-9 ? held0.was : null, before = heldBack == null ? NaN : fieldValue(P, heldBack, NaN);
+  let w = wall ?? (explicitLevel ? D.wall : Number.isFinite(before) ? before : Number.isFinite(has0('wall')) ? has0('wall') : D.wall); const w0 = w;
   if (arch === 'clamshell' && w < CLAM.minWall) { tell(`wall raised to ${CLAM.minWall} mm: the clamshell's lip and groove each take half of it`); w = CLAM.minWall; }
   if (e4 && w < e4.minWall) { tell(`wall raised to ${e4.minWall} mm: ${e4.wallWhy}`); w = e4.minWall; }
   const c = clearance ?? (explicitLevel ? D.clearance : Number.isFinite(has0('clearance')) ? has0('clearance') : D.clearance);
   // the value a design leaves alone keeps its link; one it replaces is said when a person had chosen it (a parameter, or not the last level's own)
+  const wallHeld = w > w0 + 1e-9 ? { was: wall != null ? String(wall) : heldBack ?? (explicitLevel || !f0 ? String(w0) : String(f0.wall)), now: w } : null;
   const linked = (k, v) => {
+    if (k === 'wall' && heldBack != null && !wallHeld && Math.abs(before - v) < 1e-9) { if (Math.abs(has0('wall') - v) > 1e-9) log.push(`wall back to ${v} mm, as it was before`); return String(heldBack); }
     if (!f0 || !Number.isFinite(has0(k))) return String(v);
     if (Math.abs(has0(k) - v) < 1e-9) return String(f0[k]);
     const asked = (k === 'wall' ? wall : clearance) != null, mine = isLinked(f0[k]) || Math.abs(has0(k) - LEVEL_DEFAULTS[st0 ? st0.level : 0][k]) > 1e-9;
@@ -423,6 +427,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
   if (sp0.stationsEdited) dropped.push('the cross-section you edited is made again from the parts');
   if (choice != null) spec.screws = choice;
+  if (wallHeld) spec.wallHeld = wallHeld; // what the walls go back to when the case is closed another way
   const ventRec0 = f0 && f0.spec && f0.spec.vents;
   let f = P.features.find((x) => x.type === 'enclosure');
   const set = { ...(opts.style ? { style: opts.style } : {}), wall: linked('wall', w), clearance: linked('clearance', c),
