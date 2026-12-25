@@ -32,10 +32,19 @@ export function facesOf(o, north = 0) {
     case 'wall': return [['left', `Side facing ${way(o.n)}`], ['right', `Side facing ${way(mul(o.n, -1))}`], ['top', 'Top'], ...(o.path.arc ? [] : [...(o.free?.start ? [['start', 'End at its start']] : []), ...(o.free?.end ? [['end', 'Far end']] : [])])];
     case 'door': case 'window': return [['start', 'Edge nearer the start'], ['end', 'Edge nearer the far end'], ['top', 'Top'], ...(o.type === 'window' ? [['bottom', 'Sill']] : [])];
     case 'slab': return [['top', 'Top'], ['bottom', 'Underside'], ...(o.auto ? [] : edges())]; case 'volume': return [['top', 'Top'], ['bottom', 'Underside'], ...edges()];
-    case 'roof': return [['eave', 'Overhang'], ['top', 'Top']]; case 'stair': return [['left', 'Both sides']]; case 'column': return [['top', 'Top'], ['x', 'Width'], ...(o.shape === 'round' ? [] : [['y', 'Depth']])];
+    case 'roof': return [['eave', 'Overhang'], ['top', 'Top'], ...(o.auto ? [] : edges())]; case 'stair': return [['left', 'Both sides']]; case 'column': return [['top', 'Top'], ['x', 'Width'], ...(o.shape === 'round' ? [] : [['y', 'Depth']])];
     case 'railing': return [['top', 'Top']]; case 'dormer': return [['left', 'Both sides'], ['top', 'Top']];
   } return [];
 }
+/** Where a part with a place of its own stands: { at: its point, what: which point of it }, or null for a part that goes where another part is. */
+export function placeOf(o) {
+  if (o.type === 'column') return { at: o.src.at, what: 'its middle' }; if (o.type === 'stair') return { at: o.src.at, what: 'the middle of its first riser' };
+  const pts = !o.auto && !o.around && Array.isArray(o.src.pts) ? o.src.pts : null; return pts?.length ? { at: [0, 1].map((k) => Math.min(...pts.map((p) => p[k]))), what: 'the lower left of its outline' } : null;
+}
+/** The step that puts it at a typed x or y. */
+export function placeAt(o, axis, v) { const p = placeOf(o), by = [0, 0]; by[axis] = v - p.at[axis]; return { op: 'move', ids: [o.id], by }; }
+/** The step that gives a floor or roof an outline of its own, the one it has now, or null when it has one, or lies over several blocks. */
+export const outlineOf = (o) => ((o.type === 'slab' || o.type === 'roof') && o.auto && !o.empty && (o.all?.length || 1) === 1 && o.pts ? { op: 'set', id: o.id, set: { pts: o.pts.map((p) => p.map((v) => Math.round(v * 10) / 10)) } } : null);
 /** One line for a part in a list. */
 export function lineOf(o, units, north = 0) {
   const L = (x) => fmtLen(x, units), out = (o.type === 'wall' || o.host) && o.type === 'wall' && o.outer.length === 1 ? `, facing ${WAY[compass(mul(o.n, o.outer[0]), north)]}` : '';

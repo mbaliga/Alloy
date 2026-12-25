@@ -20,14 +20,16 @@ npm run serve      # then open http://localhost:8766
 | To | Do this |
 | --- | --- |
 | Draw a room | **Room**, press at one corner, then the other, or type `6x4`: the clear size inside its walls |
-| Raise the floor above the ground | Tap the level twice and set its height, or Settings, **Ground outside** |
+| Raise the floor above the ground | Tap the lowest level twice and set its **Level**: the whole building goes up with it. Or Settings, **Ground outside** |
+| Give a floor or roof a shape of its own | Select it, **Give it its own outline**, then push its edges. **Follow the walls** goes back |
+| Roof a low wing | Select the lower level and add a roof: it covers what no floor stands on, and stops at the taller part |
 | Push or pull | **Push**, drag any face, then type the distance to correct it |
 | Type a size | Type while drawing, then Enter or **OK**, or tap where it goes. `3.2`, `3200mm`, `12'-6"`, `6 1/2"` and `1+2.5` all work, and one that can be read in two ways says how it was read. After a push it corrects that push, until something else changes |
 | Set a room's width | **Push** in plan view, point at the wall from inside the room, press, type the clear size |
 | Draw a curve | **Wall**, choose Curved: two ends, then where its middle goes |
 | Trace a drawing | File, **Trace a drawing**: a DXF, PNG or JPEG. Tap both ends of a length you know and type it |
 | Repeat or copy | Select, then Copy, Repeat, Mirror or Group. A repeat follows its original |
-| Work without a pointer | **L** lists every part, level by level. Choose one, then push a face or add a door or window by typing. A typed room goes beside the others |
+| Work without a pointer | **L** lists every part, level by level. Choose one, then push a face, place a stair, column or free shape, or add a door or window by typing. A typed room goes beside the others. On a drawing, plus and minus zoom, the arrow keys move it and 0 fits it |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
 | Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
@@ -77,6 +79,7 @@ What has and has not been checked:
 | Typed sizes, keys, menus, two tabs, room names, locks, missing parts | `npm test`; their steps in `test/ui.mjs` have not been run in a browser yet |
 | Drawing, typing, pushing, touch, export, light and dark | Headless Chromium with software graphics and simulated touch |
 | A building of 1,500 parts on 14 floors | Timed by hand in a simulated browser: a window change 0.2 s, an A1 drawing set 10 s |
+| Buildings at an angle, leaning walls, dormer windows, low wings, mirrored and layered walls | `npm test`: `test/shape.test.mjs` and `test/sheets.test.mjs` |
 | **Not checked** | A real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |
 
 Room targets are numbers to design against. They are not a code check.

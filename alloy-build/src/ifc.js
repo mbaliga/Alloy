@@ -3,6 +3,7 @@
 // ids come from the building's own id and the part's, never from a name.
 import { MATERIALS } from './doc.js';
 import { missing } from './resolve.js';
+import { dormerPane } from './parts.js';
 import { volumeOf } from './volumes.js';
 import { across } from './path.js';
 import { area, along, dot, left, mid, mul, sub } from './geom.js';
@@ -39,11 +40,11 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   const qty = (id, what, list) => { const q = list.map(([k, n, v]) => put(`IFCQUANTITY${k}(${str(n)},$,$,${num(v)},$)`)); const e = put(`IFCELEMENTQUANTITY(${G('q' + id)},${H},${str(what)},$,$,(${q.join(',')}))`); return e; }, rel = (id, el, def) => put(`IFCRELDEFINESBYPROPERTIES(${G('rq' + id)},${H},$,$,(${el}),${def})`);
   const pset = (id, name, list) => put(`IFCPROPERTYSET(${G('p' + id)},${H},${str(name)},$,(${list.map(([k, t, v]) => put(`IFCPROPERTYSINGLEVALUE(${str(k)},$,${t}(${v}),$)`)).join(',')}))`);
   const of = (id) => bodies.filter((b) => b.id === id), vol = (id) => volumeOf(bodies, id), mat = (m, el) => { if (!mats.has(m)) mats.set(m, []); mats.get(m).push(el); }, name = (o, t) => str(o.name || `${t} ${o.id}`);
-  const meshes = (o, z, F) => { const bs = of(o.id), items = bs.map((b) => { const it = mesh(b, z, F); paint(it, b.mat); return it; }); return items.length ? shape([rep(items, 'Tessellation')]) : '$'; };
+  const meshes = (o, z, F, only = () => true) => { const bs = of(o.id).filter(only), items = bs.map((b) => { const it = mesh(b, z, F); paint(it, b.mat); return it; }); return items.length ? shape([rep(items, 'Tessellation')]) : '$'; };
   for (const o of model.items) {
     if (o.empty || o.host || o.type === 'repeat') continue; const s = S.get(o.level), z = s.l.elev; let e, q;
     if (o.type === 'wall') {
-      const plain = o.kind !== 'curtain' && !o.lean && o.h2 == null && !(o.endsUp && o.lv.walls.some((x) => x.lean)) && !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
+      const plain = o.kind !== 'curtain' && !o.lean && !o.bands && o.h2 == null && !(o.endsUp && o.lv.walls.some((x) => x.lean)) && !(o.lv.roof && !o.lv.roof.empty && o.lv.roof.kind !== 'flat' && !o.src.h) && !model.items.some((v) => v.type === 'volume' && v.mode === 'cut'); let r;
       if (plain) { const its = [prism(o.poly, o.z0 - z, o.h), ...(o.down ? [prism(o.poly, o.z0 - o.down - z, o.down)] : [])]; for (const it of its) paint(it, o.mat); r = rep(its, 'SweptSolid'); } else { const its = of(o.id).map((b) => { const it = mesh(b, z); paint(it, b.mat); return it; }); if (!its.length) continue; r = rep(its, 'Tessellation'); } // under a pitched roof the shape already has its openings cut
       const ax = put(`IFCSHAPEREPRESENTATION(${foot},'Axis','Curve2D',(${put(`IFCPOLYLINE((${o.path.pts().map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`)}))`), pl = place(s.p);
       const glassy = o.kind === 'curtain'; e = put(`${glassy ? 'IFCCURTAINWALL' : 'IFCWALL'}(${G(o.id)},${H},${name(o, glassy ? 'Glass wall' : 'Wall')},$,$,${pl},${shape([ax, r])},${str(o.id)},.${plain ? 'STANDARD' : 'NOTDEFINED'}.)`);
@@ -57,13 +58,14 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
         put(`IFCRELFILLSELEMENT(${G('f' + w.id)},${H},$,$,${host},${f})`); s.has.push(f); mat(w.mat, f); rel(w.id, f, qty(w.id, T ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities', [['LENGTH', 'Width', w.w], ['LENGTH', 'Height', w.h], ['AREA', 'Area', w.w * w.h / 1e6]])); rel('p' + w.id, f, pset(w.id, T ? 'Pset_DoorCommon' : 'Pset_WindowCommon', [['Reference', 'IFCIDENTIFIER', str(w.src.mark)], ['IsExternal', 'IFCBOOLEAN', w.out ? '.T.' : '.F.']]));
       }
     } else {
-      const sh = meshes(o, z); if (sh === '$') continue; const head = (t) => `${G(o.id)},${H},${name(o, t)},$,$,${place(s.p)},${sh},${str(o.id)}`;
+      const pane = o.type === 'dormer' && dormerPane(o), isPane = (b) => b.role === 'window' || b.role === 'glass', sh = meshes(o, z, null, pane ? (b) => !isPane(b) : undefined); if (sh === '$') continue; const head = (t) => `${G(o.id)},${H},${name(o, t)},$,$,${place(s.p)},${sh},${str(o.id)}`;
       if (o.type === 'slab') { e = put(`IFCSLAB(${head('Floor')},.${s.l.index ? 'FLOOR' : 'BASESLAB'}.)`); q = qty(o.id, 'Qto_SlabBaseQuantities', [['LENGTH', 'Width', o.t], ['AREA', 'NetArea', vol(o.id) / (o.t / 1e3)], ['VOLUME', 'NetVolume', vol(o.id)]]); }
       if (o.type === 'roof') { e = put(`IFCROOF(${head('Roof')},.${{ flat: 'FLAT_ROOF', gable: 'GABLE_ROOF', hip: 'HIP_ROOF', shed: 'SHED_ROOF' }[o.kind]}.)`); q = qty(o.id, 'Qto_RoofBaseQuantities', [['AREA', 'NetArea', vol(o.id) / (o.t / 1e3)]]); }
       if (o.type === 'stair') { e = put(`IFCSTAIR(${head('Stair')},.${{ straight: 'STRAIGHT_RUN_STAIR', corner: 'QUARTER_TURN_STAIR' }[o.kind] || 'HALF_TURN_STAIR'}.)`); q = pset(o.id, 'Pset_StairCommon', [['NumberOfRiser', 'IFCCOUNTMEASURE', num(o.n)], ['RiserHeight', 'IFCPOSITIVELENGTHMEASURE', num(o.r)], ['TreadLength', 'IFCPOSITIVELENGTHMEASURE', num(o.tread)]]); }
       if (o.type === 'column') { e = put(`IFCCOLUMN(${head('Column')},.COLUMN.)`); q = qty(o.id, 'Qto_ColumnBaseQuantities', [['LENGTH', 'Length', o.h], ['VOLUME', 'NetVolume', vol(o.id)]]); }
       if (o.type === 'railing') { e = put(`IFCRAILING(${head('Railing')},.GUARDRAIL.)`); q = qty(o.id, 'Qto_RailingBaseQuantities', [['LENGTH', 'Length', o.lines.reduce((s, l) => s + l.reduce((t, p, i) => t + (i ? Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0), 0)]]); }
-      if (o.type === 'dormer') { e = put(`IFCBUILDINGELEMENTPROXY(${head('Dormer')},.NOTDEFINED.)`); q = qty(o.id, 'Qto_BuildingElementProxyQuantities', [['VOLUME', 'NetVolume', vol(o.id)]]); }
+      if (o.type === 'dormer') { e = put(`IFCBUILDINGELEMENTPROXY(${head('Dormer')},.NOTDEFINED.)`); q = qty(o.id, 'Qto_BuildingElementProxyQuantities', [['VOLUME', 'NetVolume', vol(o.id)]]);
+        if (pane && o.src.mark) { const w = o.id + '/window', x = mul(pane.u, dot(left(pane.u), pane.n) < 0 ? 1 : -1), F = { x, p: [...along(pane.c, x, -pane.w / 2), pane.z0] }, f = put(`IFCWINDOW(${G(w)},${H},${str(`Window in ${o.name || o.id}`)},$,$,${spot(place(s.p), [F.p[0], F.p[1], pane.z0 - z], x)},${meshes(o, z, F, isPane)},${str(w)},${num(pane.h)},${num(pane.w)},.WINDOW.,.NOTDEFINED.,$)`); s.has.push(f); mat('metal', f); rel(w, f, qty(w, 'Qto_WindowBaseQuantities', [['LENGTH', 'Width', pane.w], ['LENGTH', 'Height', pane.h], ['AREA', 'Area', pane.w * pane.h / 1e6]])); rel('p' + w, f, pset(w, 'Pset_WindowCommon', [['Reference', 'IFCIDENTIFIER', str(o.src.mark)], ['IsExternal', 'IFCBOOLEAN', '.T.']])); } }
       if (o.type === 'volume') { e = put(`IFCBUILDINGELEMENTPROXY(${head('Volume')},.NOTDEFINED.)`); q = qty(o.id, 'Qto_BuildingElementProxyQuantities', [['VOLUME', 'NetVolume', vol(o.id)]]); }
     }
     s.has.push(e); if (o.layers) { const k = o.build.id; if (!sets.has(k)) sets.set(k, { b: o.build, els: [] }); sets.get(k).els.push(e); } else mat(o.mat, e); if (q) rel(o.id, e, q);

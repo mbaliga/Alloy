@@ -21,6 +21,10 @@ export function wallsRound(d, lv, at, sc = scopeOf(d), S = sights(d, lv, sc)) {
   for (const r of one) { ids.add(r.id); for (const k of [0.5, 0.9]) for (const s of look(S, along(at, r.u, r.t * k), 16, 0.0511)) { if (!s.id) return null; ids.add(s.id); } }
   return [...ids].sort();
 }
+/** The sides of a wall that look out into the open, [1] = left, [-1] = right, at its middle. seen: what is known of each level already. */
+export function openSides(d, e, sc, seen = new Map()) {
+  if (!seen.has(e.level)) seen.set(e.level, sights(d, e.level, sc)); const S = seen.get(e.level), path = wallPath(d, e, sc), q = path.at(path.len / 2), t = wallT(d, e, sc); return [1, -1].filter((s) => look(S, along(q.p, q.n, s * (t / 2 + 30)), 24, 0.0137).some((r) => !r.id));
+}
 /** Before walls change: names that do not know their walls yet learn them. */
 export function pinNames(d) { const sc = scopeOf(d), S = new Map(); for (const t of d.rooms) if (!t.walls) { if (!S.has(t.level)) S.set(t.level, sights(d, t.level, sc)); const w = wallsRound(d, t.level, t.at, sc, S.get(t.level)); if (w) t.walls = w; } }
 /** Where every wall is, to see afterwards which ones moved. */

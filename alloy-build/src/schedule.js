@@ -2,6 +2,7 @@
 import { MATERIALS } from './doc.js';
 import { compass, missing } from './resolve.js';
 import { mul } from './geom.js';
+import { dormerPane } from './parts.js';
 import { isBulk, volumes, sharedNote } from './volumes.js';
 
 export function rooms(model) {
@@ -17,6 +18,7 @@ export function rooms(model) {
 export function openings(model, type) {
   const g = new Map();
   for (const o of model.items) if (o.type === type) { const k = o.src.mark; if (!g.has(k)) g.set(k, { mark: k, w: o.w, h: o.h, sill: o.sill, kind: o.kind, ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); for (const k of new Set(o.lit.map((x) => x.out))) e.faces.add(compass(mul(o.n, k), model.doc.site.north)); }
+  if (type === 'window') for (const o of model.items) if (o.type === 'dormer') { const p = dormerPane(o), k = o.src.mark; if (!p || !k) continue; if (!g.has(k)) g.set(k, { mark: k, w: p.w, h: p.h, sill: null, kind: 'dormer', ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); e.faces.add(compass(p.n, model.doc.site.north)); } // the window in a dormer. It stands in the roof, so it has no sill above a floor
   return [...g.values()].sort((a, b) => a.mark.slice(1) - b.mark.slice(1)).map((e) => ({ count: e.ids.length, ...e, faces: [...e.faces] }));
 }
 /** Volumes by part and material. They add up to what is there: what two parts share is counted once (volumes.js). */
@@ -32,7 +34,7 @@ const q = (v) => (/[",\n]/.test(String(v)) || /^[=+\-@]/.test(String(v)) && isNa
 export function csv(model, bodies) {
   const L = [['Rooms'], ['Level', 'Room', 'Use', 'Area m2', 'Perimeter m', 'Window m2', 'Notes'], ...rooms(model).map((r) => [r.levelName, r.name, r.use, r.area.toFixed(2), r.perimeter.toFixed(2), r.glass.toFixed(2), r.flags.join('; ')]), [],
     ['Doors'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.kind, d.ids.join(' ')]), [],
-    ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
+    ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.sill == null ? 'in a dormer' : Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
     ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)]),
     ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';

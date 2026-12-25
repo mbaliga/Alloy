@@ -37,12 +37,12 @@ export class Session {
     this.host.changed(); return this.rec.id; }); }
   /** The design as it is goes into its history and stays there, also when nothing was done to it. */
   park() { return this.turn(async () => { this.leave(); await this.write({}); this.rec.brought = true; await this.keep(); }); }
-  async fresh(brought = false) { this.looking = null; const t = Date.now(); this.rec = { id: uid(), app: this.app.id, title: this.app.titleOf(this.host.get()), made: t, used: t, head: HEAD + 'main', refs: {}, steps: [], remote: null, seen: {}, ...(brought ? { brought } : {}) }; await this.write({ subject: 'Start', kind: 'start', force: true }); }
+  async fresh(brought = false) { this.looking = null; this.past = false; const t = Date.now(); this.rec = { id: uid(), app: this.app.id, title: this.app.titleOf(this.host.get()), made: t, used: t, head: HEAD + 'main', refs: {}, steps: [], remote: null, seen: {}, ...(brought ? { brought } : {}) }; await this.write({ subject: 'Start', kind: 'start', force: true }); }
 
   // ── steps, as the app makes them
   /** One change was made. text: what it did, in the app's words. by: 'you' or 'ai'. over: it goes on from the last one, as a slider does, and takes its place. */
   step(text, by = 'you', over = false) { if (!this.rec) return; if (over && this.count?.length) { const n = this.count.pop(); if (n) this.rec.steps.splice(-n); } for (const t of [].concat(text).filter(Boolean)) this.rec.steps.push({ text: String(t).replace(/\s+/g, ' ').slice(0, 200), by, at: Date.now() }); this.undone = []; this.count = [...(this.count || []), [].concat(text).filter(Boolean).length].slice(-300); this.moved(); }
-  back() { if (!this.rec) return; const n = this.count?.pop() ?? 1; (this.undone = this.undone || []).push({ n, list: n && this.rec.steps.length >= n ? this.rec.steps.splice(-n) : [] }); this.moved(); }
+  back() { if (!this.rec) return; const n = this.count?.pop() ?? 1; if (n && this.rec.steps.length < n) this.past = true; (this.undone = this.undone || []).push({ n, list: n && this.rec.steps.length >= n ? this.rec.steps.splice(-n) : [] }); this.moved(); } // past: undone into what the last version holds, so the design is another one with no step to show for it
   again() { if (!this.rec) return; const u = this.undone?.pop(); if (!u) return; this.rec.steps.push(...u.list); (this.count = this.count || []).push(u.n); this.moved(); }
   moved() { this.touched = Date.now(); this.host.changed('steps'); clearTimeout(this.kt); this.kt = setTimeout(() => this.turn(() => this.keep()), 1500); this.kt.unref?.(); }
   /** Writes the record of this design, unless another window has moved something in it since: false. */
@@ -61,7 +61,7 @@ export class Session {
     if (lines(rec.remote || {}) === saw?.remote) Object.assign(rec, { remote: there.remote, seen: there.seen }); rec.refs = refs; this.saw = seenNow(there); return true;
   }
   /** Called now and then by the page. Keeps a version when the work has gone quiet or has gone on for long. */
-  tick() { if (!this.rec || this.looking || !this.steps.length || this.held) return; const t = Date.now(), quiet = (t - (this.touched || 0)) / 1000, since = (t - this.last) / 1000; if ((since > AUTO.every && quiet > AUTO.quiet) || since > AUTO.every * 2 || this.steps.length >= AUTO.steps) return this.save(); }
+  tick() { if (!this.rec || this.looking || !(this.steps.length || this.past) || this.held) return; const t = Date.now(), quiet = (t - (this.touched || 0)) / 1000, since = (t - this.last) / 1000; if ((since > AUTO.every && quiet > AUTO.quiet) || since > AUTO.every * 2 || this.steps.length >= AUTO.steps) return this.save(); }
 
   // ── versions
   /** Keeps a version of the design as it is. With a name it is one of yours; without, one the app keeps by itself. */
@@ -70,12 +70,18 @@ export class Session {
   asked(text) { return this.turn(() => this.write({ subject: text, kind: 'ai' })); }
   before() { return this.turn(() => this.write({})); }
 
+  /** The design as the files of a version, those that other people put in the repository with them. */
+  async shot(design, tip, files) {
+    const list = files || this.app.toFiles(design); list.set(MARK, lines({ app: this.app.id, name: this.app.name, version: this.app.version || 1 }));
+    if (tip) { const was = await this.g.listing(tip); for (const [p, e] of was) if (!this.owns(p) && !list.has(p)) list.set(p, e); } return this.g.snapshot(list);
+  }
+  /** Whether the design is what the last version holds. The steps alone do not say so: an undo can go back past that version. */
+  async settled() { const tip = this.tip; return !!tip && (await this.shot(this.host.get(), tip)).tree === (await this.g.commit(tip)).tree; }
+
   async write({ design = this.host.get(), subject, note, kind = 'auto', parents, force, files, ref = this.rec.head } = {}) {
-    const rec = this.rec, tip = rec.refs[ref] || null, n = rec.steps.length, steps = parents || kind === 'start' ? [] : rec.steps.slice(0, n), list = files || this.app.toFiles(design); list.set(MARK, lines({ app: this.app.id, name: this.app.name, version: this.app.version || 1 }));
-    if (tip) { const was = await this.g.listing(tip); for (const [p, e] of was) if (!this.owns(p) && !list.has(p)) list.set(p, e); } // files other people put in the repository stay in it
-    const { tree, objects } = await this.g.snapshot(list), old = tip && (await this.g.commit(tip));
-    if (old && old.tree === tree && !force && !parents) { if (n) { rec.steps.splice(0, n); this.count = []; } if (kind === 'version') return this.mark(tip, subject); await this.keep(); return null; }
-    subject = String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 120) || (steps.length ? steps[0].text + (steps.length > 1 ? `, and ${steps.length - 1} more` : '') : 'Changes');
+    const rec = this.rec, tip = rec.refs[ref] || null, n = rec.steps.length, steps = parents || kind === 'start' ? [] : rec.steps.slice(0, n), { tree, objects } = await this.shot(design, tip, files), past = this.past, old = tip && (await this.g.commit(tip));
+    if (old && old.tree === tree && !force && !parents) { if (n) { rec.steps.splice(0, n); this.count = []; } this.past = false; if (kind === 'version') return this.mark(tip, subject); await this.keep(); if (n) this.host.changed('steps'); return null; }
+    subject = String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 120) || (steps.length ? steps[0].text + (steps.length > 1 ? `, and ${steps.length - 1} more` : '') : past && kind === 'auto' ? 'Steps taken back' : 'Changes');
     const by = this.host.who?.() || {}, me = { name: by.name || this.app.name, email: by.email || '', time: Math.max(now(), old ? old.committer.time : 0) }, body = steps.slice(0, 200).map((s) => `- ${s.by === 'ai' && kind !== 'ai' ? 'AI: ' : ''}${s.text}`);
     const message = [subject, note && '\n' + String(note).trim(), body.length && '\n' + body.join('\n'), `\n${KIND}: ${kind}`].filter(Boolean).join('\n'), data = commitBytes({ tree, parents: parents || (tip ? [tip] : []), author: me, message }), sha = nameOf('commit', data);
     objects.push({ sha, type: 'commit', data }); const packed = await this.g.compress(objects), title = this.app.titleOf(design), to = ref === rec.head ? null : ref; let next;
@@ -83,7 +89,7 @@ export class Session {
       next = { ...rec, title, used: Date.now(), refs: { ...rec.refs, [to || rec.head]: sha } }; if (await this.put({ ...next, steps: rec.steps.slice(n) }, packed)) break;
       if (!(await this.rejoin())) { this.rec = { ...rec, refs: {}, head: HEAD + 'main', remote: null, seen: {} }; return this.write({ design, subject, note, kind, force: true }); } // removed in another window: this one starts it again
     }
-    next.steps = rec.steps.slice(n); this.rec = next; this.count = []; this.undone = []; this.last = Date.now(); this.host.changed(); return sha;
+    next.steps = rec.steps.slice(n); this.rec = next; this.count = []; this.undone = []; this.past = false; this.last = Date.now(); this.host.changed(); return sha;
   }
   /** Gives an earlier version a name: a Git tag that carries it. */
   async mark(sha, name) { name = String(name).replace(/\s+/g, ' ').trim().slice(0, 120); if (!name) return null; const taken = new Set(Object.keys(this.rec.refs).filter((r) => r.startsWith(TAG)).map((r) => r.slice(TAG.length))), tag = free(slug(name), taken), by = this.host.who?.() || {}, data = tagBytes({ object: sha, tag, tagger: { name: by.name || this.app.name, email: by.email || '', time: now() }, message: name }), id = nameOf('tag', data); this.rec.refs[TAG + tag] = id; await this.keep(await this.g.compress([{ sha: id, type: 'tag', data }])); this.host.changed(); return sha; }
@@ -125,7 +131,7 @@ export class Session {
    * { ref, name, clashes: [{ key, text, ours, theirs }], changes, notes, picks }. Call bring(plan) with plan.picks filled in to go through with it.
    */
   weigh(ref, picks = {}, called) { return this.turn(async () => {
-    this.leave(); if (this.steps.length) await this.write({}); const mine = this.tip, theirs = this.rec.refs[ref] || this.rec.seen[ref] || ref, name = called || label(ref); if (await this.g.isBehind(theirs, mine)) return { nothing: true, name }; const base = await this.g.base(mine, theirs); if (!base) throw new Error('These two have no version in common, so they cannot be brought together.');
+    this.leave(); await this.write({}); const mine = this.tip, theirs = this.rec.refs[ref] || this.rec.seen[ref] || ref, name = called || label(ref); if (await this.g.isBehind(theirs, mine)) return { nothing: true, name }; const base = await this.g.base(mine, theirs); if (!base) throw new Error('These two have no version in common, so they cannot be brought together.');
     if (base === mine) return { ref, name, follow: theirs, mine, clashes: [], notes: [], changes: await this.compare(mine, theirs), picks };
     const [B, O, T] = [await this.design(base), await this.design(mine), await this.design(theirs)], m = merge(this.app.model(B), this.app.model(O), this.app.model(T), this.app, picks), made = this.app.design(m.model, O, T); let notes = [...m.notes, ...(made.notes || [])], design = made.design, wrong = null; try { notes = [...notes, ...(this.app.check?.(design) || [])]; } catch (e) { wrong = e.message; }
     const extra = await this.others(base, mine, theirs, picks); return { ref, name, mine, theirs, design, wrong, notes, picks, extra: extra.files, clashes: [...m.clashes.map((c) => ({ key: c.key, ...this.app.clash(c, O, T) })), ...extra.clashes], changes: wrong ? [] : this.told(O, design) };
@@ -133,7 +139,7 @@ export class Session {
   /** Files in the repository that are not the app's: the same rule, whole files. */
   async others(b, o, t, picks) { const [B, O, T] = await Promise.all([b, o, t].map(async (s) => new Map([...(await this.g.listing(s))].filter(([p]) => !this.owns(p)).map(([p, e]) => [p, e])))), files = new Map(), clashes = [], eq = (x, y) => x?.sha === y?.sha; for (const p of new Set([...O.keys(), ...T.keys()])) { const x = O.get(p), y = T.get(p), w = B.get(p); let v; if (eq(x, y) || eq(w, y)) v = x; else if (eq(w, x)) v = y; else { const key = 'file/' + p; clashes.push({ key, text: `File ${p}`, ours: x ? 'Yours' : 'Removed', theirs: y ? 'Theirs' : 'Removed' }); v = picks[key] === 'theirs' ? y : x; } if (v) files.set(p, v); } return { files, clashes }; }
   bring(plan) { return this.turn(async () => {
-    if (this.tip !== plan.mine || this.steps.length) throw new Error(`The ${this.words.one} changed meanwhile. Look at the two again.`); if (plan.wrong) throw new Error(plan.wrong);
+    await this.write({}); if (this.tip !== plan.mine) throw new Error(`The ${this.words.one} changed meanwhile. Look at the two again.`); if (plan.wrong) throw new Error(plan.wrong);
     if (plan.follow) { const d = await this.design(plan.follow); this.rec.refs[this.rec.head] = plan.follow; await this.keep(); this.host.set(d, 'merge'); this.host.changed(); return this.tip; }
     const files = this.app.toFiles(plan.design); for (const [p, e] of plan.extra) files.set(p, e); const n = plan.clashes.length, sha = await this.write({ design: plan.design, files, subject: `${plan.name} brought into ${this.branch}`, note: [...plan.notes, n && `${n} ${n > 1 ? 'things were' : 'thing was'} changed on both; ${plan.clashes.map((c) => `${c.text}: ${plan.picks[c.key] === 'theirs' ? c.theirs : c.ours}`).join('; ')}`].filter(Boolean).join('\n'), kind: 'merge', parents: [plan.mine, plan.theirs], force: true }); this.host.set(plan.design, 'merge'); return sha;
   }); }

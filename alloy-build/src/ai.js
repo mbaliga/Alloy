@@ -8,7 +8,7 @@ import { rooms as roomRows } from './schedule.js';
 import { sizesIn } from './typed.js';
 
 export function systemPrompt() {
-  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
+  const types = Object.entries(TYPES).map(([k, T]) => `- ${k}: ${T.desc}. Fields: ${Object.entries(T.fields).filter(([, d]) => !d.own).map(([f, d]) => `${f}${d.kind === 'enum' ? ` (${d.opts.join('|')})` : d.kind === 'pt' ? ' [x,y]' : d.kind === 'pts' || d.kind === 'path' ? ' [[x,y],...]' : d.kind === 'ptopt' ? ' [x,y] or blank' : d.kind === 'ids' ? ' [ids]' : d.kind === 'build' ? ' (wall type id)' : ['level', 'wall', 'roof', 'stair'].includes(d.kind) ? ` (${d.kind} id)` : ` =${d.def === '' ? 'auto' : d.def}`}${d.tip && d.kind !== 'enum' ? ` ${d.tip}` : d.tip ? ` ${d.tip}` : ''}`).join('; ')}`).join('\n');
   return `You are the modelling assistant inside Alloy Build, an architecture app. You change the user's building by returning typed operations. You are working for an architect: use correct terms and be brief.
 
 UNITS AND AXES: every length is in MILLIMETRES. People write feet and inches as 12'-6" (12 feet 6 inches, 3810 mm; the hyphen takes nothing away) and fractions as 6 1/2" (165.1 mm). Plan x is to the right, y is up the page, z is up. North is +y unless site.north says otherwise. Angles are degrees from +x, counter-clockwise.
@@ -33,7 +33,7 @@ OPERATIONS
 {"op":"push","id":"w1","face":"right","by":600}   moves one face by mm, outward when positive. Walls joined to it stretch, openings stay put, floors and roofs follow. Add "stack":true to move the walls in line on the other levels too. Faces: ${Object.entries(FACES).map(([k, v]) => `${k}: ${v}`).join('. ')}
 {"op":"move","ids":["c1"],"by":[dx,dy]}  {"op":"move_corner","level":"L0","from":[x,y],"to":[x,y]}  {"op":"remove","ids":["w3"]}   removing a wall removes its doors and windows
 {"op":"name_room","level":"L0","at":[x,y],"name":"Kitchen","use":"${USES.join('|')}"}   the point must be inside a closed room
-{"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
+{"op":"add_level","name":"First","height":3000}  {"op":"set_level","id":"L0","height":3300}   a new height lifts the levels above; "elev" on the lowest level raises the whole building  {"op":"copy_level","from":"L0","name":"First"}   copy_level puts the walls, openings, floor, columns and room names on the level above (made if missing) and lifts the roof. A door to the outside would lead nowhere up there: remove it
 {"op":"remove_level","id":"L1","lower":true}   removes a level and what is on it; "lower" brings the levels above down by its height, without it the level below gets that much taller
 {"op":"copy","ids":["w1","w2"],"by":[dx,dy],"times":1}   also "turn":degrees with "about":[x,y], "mirror":"x" (swaps left and right) or "y" through "about", or "level":"L1". The doors and windows of a copied wall come along
 {"op":"group","ids":[...],"name":"Unit A"}  {"op":"ungroup","ids":["Unit A"]}   the name of a group can be used in ids of move, copy, remove and repeat
@@ -59,13 +59,13 @@ Material ids: ${Object.keys(MATERIALS).join(', ')}.`;
 export function context(model, selection) {
   const d = model.doc, r = Math.round;
   return { name: d.name, units_shown: d.units, site: d.site, params: d.params, levels: d.levels, last_ids: d.last || {}, ...(d.builds.length ? { builds: d.builds.map((b) => ({ id: b.id, name: b.name, layers: b.layers.map((l) => [l.mat, l.t]) })) } : {}), ...(d.underlays.length ? { drawings_to_trace: d.underlays.map((u) => ({ name: u.name, level: u.level })) } : {}),
-    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
+    elements: d.elements.map((e) => { const o = model.byId.get(e.id), x = {}; for (const [k, v] of Object.entries(e)) if (v !== '' && v !== TYPES[e.type].fields[k]?.def && !TYPES[e.type].fields[k]?.own) x[k] = v; if (e.type === 'wall') { x.length = r(o.len); if (o.build) x.thickness = r(o.t); if (o.outer.length) x.faces = compass(mul(o.n, o.outer[0]), d.site.north); } return x; }),
     rooms: roomRows(model).map((q) => ({ name: q.name, level: q.level, use: q.use, area_m2: Number(q.area.toFixed(1)), at: q.room.at.map(r), box: [0, 1].map((k) => [r(Math.min(...q.room.poly.map((p) => p[k]))), r(Math.max(...q.room.poly.map((p) => p[k])))]), openings: q.room.openings.map((o) => o.id), notes: q.flags })),
     warnings: model.notes, selection: selection || null };
 }
 /** What is shown after a turn, [[text, class]]: the model's own words, and the plain fact when nothing changed, whatever those words say. */
 export const replyLines = (r, changed) => [[r.explanation || (changed ? 'Done' : ''), ''], [changed ? '' : 'Nothing was changed', r.ops?.length ? 'warn' : 'dim']].filter(([t]) => t);
-/** One turn. tryApply(ops) validates and builds (throws with a plain reason; { changed: false, log } when it all was so already). Returns { explanation, ops, result, turn }. */
+/** One turn. tryApply(ops) validates and builds (throws with a plain reason, one with `final` when asking again cannot help; { changed: false, log } when it all was so already). Returns { explanation, ops, result, turn }. */
 export async function ask({ cfg, model, selection, prompt, history = [], tryApply, signal, retries = 2, call = callModel }) {
   const told = sizesIn(prompt), user = `CURRENT STATE (JSON):\n${JSON.stringify(context(model, selection))}\n\nREQUEST: ${prompt}${told.length ? `\n\nSIZES IN THE REQUEST, as the app reads them: ${told.map(([t, mm]) => `${t} = ${mm} mm`).join('; ')}` : ''}`, msgs = [...history, { role: 'user', content: user }], sys = systemPrompt(), meta = { maxTokens: 8192 }; let last;
   for (let i = 0; i <= retries; i++) {
@@ -75,7 +75,7 @@ export async function ask({ cfg, model, selection, prompt, history = [], tryAppl
       if (idle && i < retries) throw new Error(`Every step was accepted, but none of them changes anything: ${(result.log || []).join('; ')}. Correct them, or return no ops and say that it is so already`);
       return { explanation, ops, result, turn: [{ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: JSON.stringify({ explanation: idle ? 'Nothing was changed' : explanation, ops: idle ? [] : ops }) }] };
     }
-    catch (e) { last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
+    catch (e) { if (e.final) throw e; last = e; msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `That was refused, and nothing changed: ${e.message}\nReturn the whole corrected JSON object.` }); }
   }
   throw new Error(`The model's changes were refused: ${last.message}`);
 }

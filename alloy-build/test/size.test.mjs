@@ -6,8 +6,8 @@ const doc = (units = 'm') => ({ ...applyOps(emptyDoc(), [{ op: 'set_param', name
 const box = { op: 'add_walls', closed: true, pts: [[0, 0], [8000, 0], [8000, 6000], [0, 6000]] }, refuse = (f, re) => assert.throws(f, (e) => e instanceof OpError && re.test(e.message) && e.message.length > 5);
 
 test('feet and inches below zero, and level marks in the building\'s own unit', () => {
-  assert.deepEqual([-2800, 2800, -1, 0, -3048].map((v) => fmtLen(v, 'ft')), [`-9' 2"`, `9' 2"`, `0'`, `0'`, `-10'`]);
-  const d = run(emptyDoc(), box, { op: 'set_level', id: 'L0', elev: -2800, height: 2800 }, { op: 'copy_level', from: 'L0', name: 'First' }, { op: 'set_project', units: 'ft' }), r = make(d); for (const id of ['sect-long', 'elev-south']) { const s = draw(r.model, r.bodies, wasm, id).items.filter((i) => i.layer === 'LEVEL' && i.k === 'text').map((i) => i.s); assert.ok(s.includes(`First  +0'`), s.join()); if (id === 'sect-long') assert.ok(s.includes(`Ground  -9' 2"`), s.join()); }
+  assert.deepEqual([-2800, 2800, -0.5, 0, -3048].map((v) => fmtLen(v, 'ft')), [`-9' 2 1/4"`, `9' 2 1/4"`, `0'`, `0'`, `-10'`]); assert.deepEqual([3765.55, 15.875, 12.7, 304.7, 165.1].map((v) => fmtLen(v, 'ft')), [`12' 4 1/4"`, `0' 5/8"`, `0' 1/2"`, `1'`, `0' 6 1/2"`], 'to a sixteenth, as a tape has it'); for (const v of [3765.55, 15.875, 2743.2, 1000]) assert.ok(Math.abs(readSize(fmtLen(v, 'ft'), { units: 'ft' }).mm - v) <= 0.8, `${v} reads back`);
+  const d = run(emptyDoc(), box, { op: 'set_level', id: 'L0', elev: -2800, height: 2800 }, { op: 'copy_level', from: 'L0', name: 'First' }, { op: 'set_project', units: 'ft' }), r = make(d); for (const id of ['sect-long', 'elev-south']) { const s = draw(r.model, r.bodies, wasm, id).items.filter((i) => i.layer === 'LEVEL' && i.k === 'text').map((i) => i.s); assert.ok(s.includes(`First  +0'`), s.join()); if (id === 'sect-long') assert.ok(s.includes(`Ground  -9' 2 1/4"`), s.join()); }
   const m = make(run(d, { op: 'set_project', units: 'mm' })); assert.ok(draw(m.model, m.bodies, wasm, 'sect-long').items.some((i) => i.s === 'Ground  -2800'));
 });
 test('metres show a third figure only where it says something', () => { assert.deepEqual([115, 230, 3100, 2385, 0, -0.3, -115, 8000].map((v) => fmtLen(v)), ['0.115', '0.23', '3.10', '2.385', '0.00', '0.00', '-0.115', '8.00']); });
@@ -42,7 +42,7 @@ test('two sizes for a rectangle, with feet, inches, fractions and thousands in t
   assert.deepEqual([readPair('4, 3', doc()), readPair('4,5 x 3,2', doc()), readPair('3,600 x 4,200', doc('mm'))], [[4000, 3000], [4500, 3200], [3600, 4200]]); for (const s of ['6 1/2', '4 x', 'x 4', '4 x 3 x 2', `12'-6"`]) assert.equal(readPair(s, doc()), null, s);
 });
 test('what can be read in two ways says how it was read, and nothing else does', () => {
-  for (const [s, u, want] of [[`12' - 6"`, 'm', `Read as 3.81 m, 12' 6"`], [`12' - 6"`, 'ft', `Read as 12' 6"`], [`12'-6`, 'ft', `Read as 12' 6"`], [`6-1/2"`, 'mm', `Read as 165.1 mm, 0' 6.5"`], [`12-6"`, 'ft', `Read as 11' 6"`], ['3,600', 'mm', 'Read as 3600 mm'], ['3,600', 'm', 'Read as 3.60 m'], ['3,6', 'mm', 'Read as 3.6 mm'], ['3,600 x 4,200', 'mm', 'Read as 3600 mm × 4200 mm']]) assert.equal(readAs(s, doc(u)), want, s);
+  for (const [s, u, want] of [[`12' - 6"`, 'm', `Read as 3.81 m, 12' 6"`], [`12' - 6"`, 'ft', `Read as 12' 6"`], [`12'-6`, 'ft', `Read as 12' 6"`], [`6-1/2"`, 'mm', `Read as 165.1 mm, 0' 6 1/2"`], [`12-6"`, 'ft', `Read as 11' 6"`], ['3,600', 'mm', 'Read as 3600 mm'], ['3,600', 'm', 'Read as 3.60 m'], ['3,6', 'mm', 'Read as 3.6 mm'], ['3,600 x 4,200', 'mm', 'Read as 3600 mm × 4200 mm']]) assert.equal(readAs(s, doc(u)), want, s);
   for (const s of [`12'-6"`, `12'6"`, `10' - 18"`, `1/2"`, '3.2', '3,6', 'bay-0.5', '4 x 3', '12,345,678', 'nonsense', '']) assert.equal(readAs(s, doc()), '', s);
 });
 test('parameters, and what the model is told of the sizes in a request', () => {

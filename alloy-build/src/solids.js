@@ -22,10 +22,11 @@ export function createSolids(wasm) {
         live.add(p.key); const sig = strip(p.features); let c = cache.get(p.key);
         if (!c || c.sig !== sig) {
           c?.res.dispose(); const res = build({ params: [], features: p.features, assets: p.assets || {}, bodies: {}, settings: { detail: 32 } }, wasm); built++;
-          const bad = Object.values(res.status).find((s) => !s.ok); c = { sig, res, error: bad?.error }; cache.set(p.key, c);
+          const main = p.features.find((f) => f.body !== 'Sketches')?.body, bad = Object.values(res.status).filter((s) => !s.ok), gone = bad.some((s) => /leaves nothing of (\w+)/.exec(String(s.error))?.[1] === main); // cut away whole: that is no fault, the part is just not there
+          c = { sig, res, gone, error: bad.find((s) => !gone || !String(s.error).includes('leaves nothing of'))?.error }; cache.set(p.key, c);
         } else kept++;
         if (c.error) errors.push({ id: o.id, message: c.error });
-        const b = c.res.bodies[0]; if (b) bodies.push({ ...p, features: undefined, mesh: b.mesh, bbox: b.bbox, volume: b.volume, manifold: b.manifold, sig });
+        const b = c.gone ? null : c.res.bodies[0]; if (b) bodies.push({ ...p, features: undefined, mesh: b.mesh, bbox: b.bbox, volume: b.volume, manifold: b.manifold, sig });
       }
     }
     for (const [k, c] of cache) if (!live.has(k)) { c.res.dispose(); cache.delete(k); }

@@ -29,3 +29,14 @@ test('what a lock does not hold back: the levels it does not touch, a floor abov
   const d = run(emptyDoc(), { op: 'set_param', name: 'thick', expr: '230' }, box, { op: 'add', type: 'slab' }, { op: 'add_level' }, { op: 'lock', id: 'w1', locked: true }); assert.equal(run(d, { op: 'set_param', name: 'thick', expr: '300' }).params[0].expr, '300'); assert.equal(run(d, { op: 'copy_level', from: 'L0' }).levels.length, 2); assert.equal(run(d, { op: 'set_level', id: 'L1', height: 4000 }).levels[1].height, 4000);
   assert.equal(run(d, { op: 'lock', id: 'w1', locked: false }, { op: 'set_level', id: 'L0', height: 3500 }).levels[0].height, 3500); const up = run(d, { op: 'lock', id: 'w1', locked: false }, { op: 'copy_level', from: 'L0' }), w = up.elements.find((e) => e.type === 'wall' && e.level === 'L1').id; refuse(run(up, { op: 'lock', id: w, locked: true }), { op: 'set_level', id: 'L0', height: 3500 }, new RegExp(`${w} is locked`)); assert.ok(sample('house'));
 });
+test('raising the lowest level takes the building along, and a level never passes another', () => {
+  const d = run(emptyDoc(), box, { op: 'add_level' }, { op: 'copy_level', from: 'L0', to: 'L1' }), up = run(d, { op: 'set_level', id: 'L0', elev: 450 }); assert.deepEqual(H(up), [['L0', 450, 3000], ['L1', 3450, 3000]]); assert.deepEqual(make(up).model.levels.map((l) => l.walls.map((w) => w.h)), make(d).model.levels.map((l) => l.walls.map((w) => w.h)), 'nothing in it is squashed');
+  refuse(d, { op: 'set_level', id: 'L1', elev: -300 }, /First is above Ground, which is at 0 mm/); const three = run(d, { op: 'add_level' }); refuse(three, { op: 'set_level', id: 'L1', elev: 6500 }, /Move .+ first, or make Ground taller/); assert.deepEqual(H(run(three, { op: 'set_level', id: 'L1', elev: 3300 })), [['L0', 0, 3300], ['L1', 3300, 2700], ['L2', 6000, 3000]]);
+});
+test('a copied level has groups of its own', () => {
+  const d = run(emptyDoc(), box, { op: 'group', ids: ['w1', 'w2'], name: 'Bay' }, { op: 'copy_level', from: 'L0' }), g = d.elements.filter((e) => e.group), of = (l) => new Set(g.filter((e) => e.level === l).map((e) => e.group)); assert.equal(g.length, 4); assert.equal(of('L0').size, 1); assert.equal(of('L1').size, 1); assert.notDeepEqual([...of('L0')], [...of('L1')]);
+  const m = run(d, { op: 'move', ids: ['Bay'], by: [0, -500] }); assert.deepEqual(m.elements.filter((e) => e.level === 'L1').map((e) => e.a), d.elements.filter((e) => e.level === 'L1').map((e) => e.a), 'the floor above stays where it is');
+});
+test('a traced drawing outlives the level it was on', () => {
+  const d = run(emptyDoc(), box, { op: 'add_level' }, { op: 'add_underlay', asset: 'a1', name: 'Survey', level: 'L1' }), r = applyOps(d, [{ op: 'remove_level', id: 'L1' }], { actor: 'user' }); assert.deepEqual(r.doc.underlays.map((u) => u.level), ['L0']); assert.match(r.log.join(), /Survey, traced there, is now on Ground/);
+});

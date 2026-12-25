@@ -3,6 +3,7 @@
 import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copiesOf } from './doc.js';
 import { pathOf } from './path.js';
 import { ENCLOSES, matchNames, wallsOf } from './names.js';
+import { topAt } from './parts.js';
 import { crossesItself, unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const PLINTH = 1500; // a floor raised by more than this stands on something else: columns, or a level that is not drawn yet
@@ -14,6 +15,17 @@ const PLINTH = 1500; // a floor raised by more than this stands on something els
 export function joinWalls(walls, dz = 0) {
   const ends = [], T = (w) => w.t / 2, side = (e, k) => along(e.P, left(e.u), k * T(e.w));
   for (const w of walls) { w.path = w.path || pathOf(w.a, w.b, w.bow || 0); for (const k of ['a', 'b']) { const q = w.path.at(k === 'a' ? 0 : w.path.len), sh = w.lean ? Math.tan(w.lean * Math.PI / 180) * dz : 0; ends.push({ w, k, p: w[k], P: along(w[k], q.n, sh), sh, u: k === 'a' ? q.u : mul(q.u, -1), L: null, R: null, node: null }); } }
+  /** The joint of the walls that end at one point: a Map from each end to its corners, L on its left and R on its right. */
+  const corner = (list, dz) => {
+    const g = [...list].sort((x, y) => Math.atan2(x.u[1], x.u[0]) - Math.atan2(y.u[1], y.u[0])), J = new Map(g.map((x) => [x, { L: null, R: null, node: null }]));
+    let node = g[0].p; if (dz && g.some((x) => x.sh)) { const o = g.find((x) => Math.abs(cross(x.u, g[0].u)) > 0.09); node = (o && meet(g[0].P, g[0].u, o.P, o.u)) || g[0].P; }
+    g.forEach((x, i) => { // the left side of each wall meets the right side of the next one round
+      const y = g[(i + 1) % g.length], a = side(x, 1), b = side(y, -1);
+      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = (dot(x.u, y.u) < -0.9 ? 1 : 4) * Math.max(x.w.t, y.w.t) + Math.abs(x.sh) + Math.abs(y.sh); // walls that nearly run on into each other step, without a long taper
+      if (q && dist(q, x.P) < far) { J.get(x).L = q; J.get(y).R = q; } else { J.get(x).L = a; J.get(y).R = b; }
+      if (g.length > 2) J.get(x).node = node;
+    }); return J;
+  };
   const shift = (h) => (h.lean ? Math.tan(h.lean * Math.PI / 180) * dz : 0);
   for (const e of ends) { // a tee: this end lands inside another wall that runs on past it
     const same = ends.filter((x) => x !== e && dist(x.p, e.p) < 2); let hit = null;
@@ -28,14 +40,11 @@ export function joinWalls(walls, dz = 0) {
     if (seen.has(e) || e.tee) continue;
     const g = ends.filter((x) => !x.tee && dist(x.p, e.p) < 2); g.forEach((x) => seen.add(x));
     if (g.length === 1) continue;
-    g.sort((x, y) => Math.atan2(x.u[1], x.u[0]) - Math.atan2(y.u[1], y.u[0]));
-    let node = e.p; if (dz && g.some((x) => x.sh)) { const o = g.find((x) => Math.abs(cross(x.u, g[0].u)) > 0.09); node = (o && meet(g[0].P, g[0].u, o.P, o.u)) || g[0].P; }
-    g.forEach((x, i) => { // the left side of each wall meets the right side of the next one round
-      const y = g[(i + 1) % g.length], a = side(x, 1), b = side(y, -1);
-      const q = Math.abs(cross(x.u, y.u)) > 0.09 ? meet(a, x.u, b, y.u) : null, far = (dot(x.u, y.u) < -0.9 ? 1 : 4) * Math.max(x.w.t, y.w.t) + Math.abs(x.sh) + Math.abs(y.sh); // walls that nearly run on into each other step, without a long taper
-      if (q && dist(q, x.P) < far) { x.L = q; y.R = q; } else { x.L = a; y.R = b; }
-      if (g.length > 2) x.node = node;
-    });
+    const J = corner(g, dz); for (const [x, j] of J) Object.assign(x, j); if (dz || g.some((x) => x.sh)) continue;
+    // where walls of different heights meet, each is joined only to those that are there at that height, and cut square above or below them
+    const span = (x) => { const w = x.w; return [w.z0 ?? 0, w.tall ? Infinity : (w.z0 ?? 0) + (x.k === 'b' ? w.h2 ?? w.h ?? 0 : w.h ?? 0)]; }, at = [...new Set(g.flatMap(span).map((z) => Math.round(z)))].sort((a, b) => a - b); if (at.length < 3) continue;
+    for (let i = 0; i + 1 < at.length; i++) { const m = (at[i] + Math.min(at[i + 1], at[i] + 1e6)) / 2, here = g.filter((x) => { const [lo, hi] = span(x); return lo < m && hi > m; }); if (here.length === g.length || !here.length) continue; const K = here.length > 1 ? corner(here, 0) : null;
+      for (const x of here) { const out = Math.min(Math.max(0, ...[J.get(x).L, J.get(x).R].map((p) => dot(sub(p, x.P), x.u) * -1)), Math.max(...g.filter((y) => !here.includes(y)).map((y) => y.w.t))), sq = (k) => along(side(x, k), x.u, -out); (x.bands = x.bands || []).push({ lo: at[i], hi: at[i + 1], ...(K ? K.get(x) : { L: sq(1), R: sq(-1), node: null }) }); } }
   }
   for (const w of walls) {
     const A = ends.find((x) => x.w === w && x.k === 'a'), B = ends.find((x) => x.w === w && x.k === 'b'), h = T(w), mk = (r, n, l) => [[-h, r], ...(n ? [[0, n]] : []), [h, l]];
@@ -43,6 +52,9 @@ export function joinWalls(walls, dz = 0) {
     if (dz) { w.endsUp = E; continue; }
     w.ends = E; w.poly = tidy(ringOf(w, -h, h), 0.2); if (area(w.poly) <= 0 || crossesItself(w.poly)) { // too short for the joints at its ends: they are cut square
        w.ends = { A: mk(side(A, -1), null, side(A, 1)), B: mk(side(B, 1), null, side(B, -1)) }; w.poly = ringOf(w, -h, h); }
+    w.bands = null; const cuts = [...new Set([...(A.bands || []), ...(B.bands || [])].flatMap((b) => [b.lo, b.hi]))].sort((x, y) => x - y); // heights between which this wall ends another way: [{ lo, hi, ends }]
+    if (cuts.length && !w.lean) w.bands = cuts.slice(1).map((hi, i) => { const lo = cuts[i], of = (e) => e.bands?.find((b) => b.lo <= lo && b.hi >= hi) || e, a = of(A), b = of(B); return a === A && b === B ? null : { lo, hi, ends: { A: mk(a.R || side(A, -1), a.node, a.L || side(A, 1)), B: mk(b.L || side(B, 1), b.node, b.R || side(B, -1)) } }; }).filter((b) => { if (!b) return false; const p = tidy(ringOf(w, -h, h, b.ends), 0.2); return area(p) > 0 && !crossesItself(p); });
+    if (w.bands && !w.bands.length) w.bands = null;
     w.free = { start: ends.filter((x) => dist(x.p, w.a) < 2).length === 1 && !A.tee, end: ends.filter((x) => dist(x.p, w.b) < 2).length === 1 && !B.tee };
   }
   return walls;
@@ -91,15 +103,28 @@ export function regions(polys, wasm) {
   return { outer: outer.sort((a, b) => area(b) - area(a)), holes };
 }
 
+/** Outlines with others taken out of them, or [] when nothing worth a roof is left, or when one of the others would leave a hole. */
+function without(polys, others, wasm) {
+  const made = [], keep = (c) => { made.push(c); return c; }, cs = (l) => keep(new wasm.CrossSection(l.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero')), rest = keep(keep(keep(cs(polys).subtract(cs(others))).offset(-100, 'Miter', 4)).offset(100, 'Miter', 4)), out = rest.toPolygons().map((c) => tidy(c.map((q) => [q[0], q[1]]), 3));
+  made.forEach((c) => c.delete()); return out.some((p) => area(p) < -1e4) ? [] : out.filter((p) => area(p) > 5e5).sort((a, b) => area(b) - area(a));
+}
+/** Where a roof has no overhang: a strip along each side that stands against the taller part, on past its free ends. */
+function flush(poly, over, by) {
+  return poly.flatMap((a, i) => { const n = poly.length, b = poly[(i + 1) % n], u = unit(sub(b, a)), c = mid(a, b); if (dist(a, b) < 50 || !over.some((o) => o.some((p, k) => { const q = o[(k + 1) % o.length]; return Math.abs(cross(unit(sub(q, p)), u)) < 0.01 && onSegment(c, p, q).d < 5; }))) return [];
+    const out = mul(left(u), -1), turn = (p, q, r) => cross(sub(q, p), sub(r, q)) > 0, s = along(a, u, turn(poly[(i + n - 1) % n], a, b) ? -by : 0), e = along(b, u, turn(a, b, poly[(i + 2) % n]) ? by : 0); return [[along(s, out, by), along(e, out, by), e, s]]; });
+}
+/** How much two sets of outlines share, in mm². */
+function sharedArea(a, b, wasm) { const cs = (l) => new wasm.CrossSection(l.map((p) => p.map((q) => [q[0], q[1]])), 'NonZero'), A = cs(a), B = cs(b), C = A.intersect(B), v = C.area(); [A, B, C].forEach((c) => c.delete()); return v; }
+
 export function resolve(doc, wasm) {
   const sc = scopeOf(doc), levels = sortedLevels(doc).map((l, i) => ({ ...l, index: i, walls: [], rooms: [], outline: null, outlines: [], tops: [], blocks: [] })), L = new Map(levels.map((l) => [l.id, l]));
   const items = [], byId = new Map(), notes = [], about = new Map(), note = (text, ids) => { notes.push(text); about.set(text, ids); };
   const base = (e) => { const o = { id: e.id, type: e.type, name: e.name || '', locked: !!e.locked, mat: e.mat, src: e }; for (const [k, f] of Object.entries(TYPES[e.type].fields)) o[k] = f.kind === 'num' ? val(doc, e, k, sc) : e[k]; items.push(o); byId.set(e.id, o); return o; };
-  const all = [...doc.elements], copies = []; for (const x of doc.elements) if (x.type === 'repeat') { const c = copiesOf(doc, x, sc, copies); copies.push(...c.map((y) => y.e)); if (!c.length) notes.push(`${x.id} makes no copies that fit`); else if (c.left) notes.push(`${x.id} leaves out ${c.left} ${c.left > 1 ? 'copies that do' : 'copy that does'} not fit`); } all.push(...copies);
+  const roofed = new Set(doc.elements.filter((e) => e.type === 'roof' && e.kind !== 'flat').map((e) => e.level)), all = [...doc.elements], copies = []; for (const x of doc.elements) if (x.type === 'repeat') { const c = copiesOf(doc, x, sc, copies); copies.push(...c.map((y) => y.e)); if (!c.length) notes.push(`${x.id} makes no copies that fit`); else if (c.left) notes.push(`${x.id} leaves out ${c.left} ${c.left > 1 ? 'copies that do' : 'copy that does'} not fit`); } all.push(...copies);
   for (const e of all) if (e.type === 'wall') { // u and n are those of the line from a to b; along a curve they turn, so ask w.path
     const w = base(e), l = L.get(e.level), b = buildOf(doc, e); w.path = pathOf(w.a, w.b, w.bow); w.len = w.path.len; w.u = unit(sub(w.b, w.a)); w.n = left(w.u); w.lv = l; w.of = e.of;
     if (b) { w.layers = b.layers; w.t = b.layers.reduce((s, x) => s + x.t, 0); w.mat = b.layers.filter((x) => x.mat !== 'air').sort((x, y) => y.t - x.t)[0].mat; w.build = b; } else w.build = null; if (w.kind === 'curtain' && w.mat === 'plaster') w.mat = 'metal';
-    w.h = w.h ?? wallHeight(doc, e, sc); w.hMax = Math.max(w.h, w.h2 ?? 0); w.z0 = l.elev + (w.base || 0); w.z1 = w.z0 + w.hMax; w.openings = []; l.walls.push(w);
+    w.h = w.h ?? wallHeight(doc, e, sc); w.hMax = Math.max(w.h, w.h2 ?? 0); w.z0 = l.elev + (w.base || 0); w.z1 = w.z0 + w.hMax; w.openings = []; w.tall = !e.h && e.h !== 0 && w.h2 == null && roofed.has(e.level); l.walls.push(w); // tall: it rises to a pitched roof
   }
   for (const l of levels) {
     joinWalls(l.walls); if (l.walls.some((w) => w.lean)) joinWalls(l.walls, 1000);
@@ -118,7 +143,6 @@ export function resolve(doc, wasm) {
     if (e.type === 'wall' || e.type === 'dormer') continue; const o = base(e), T = TYPES[e.type]; o.of = e.of; if (e.type === 'repeat') continue;
     if (T.host) {
       const w = byId.get(e.wall); o.host = w; o.lv = w.lv; o.sill = o.sill || 0; { const q = w.path.at(o.at); o.c = q.p; o.u = q.u; o.n = q.n; } o.z0 = w.lv.elev + o.sill; o.z1 = o.z0 + o.h; w.openings.push(o);
-      if (o.z1 > w.z1 + 1) notes.push(`${o.id} is taller than its wall ${w.id}`);
       const S = stretches(w, o.at - o.w / 2, o.at + o.w / 2), most = (k) => { const m = new Map(); for (const x of S) if (x[k] && x[k] !== WALL) m.set(x[k], (m.get(x[k]) || 0) + x.s1 - x.s0); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0] || null; }, wide = (d) => o.lit.reduce((t, x) => t + (x.out === d ? x.s1 - x.s0 : 0), 0);
       o.rooms = [most('left'), most('right')]; o.lit = S.flatMap((x) => { const out = x.left && x.left !== WALL && !x.right ? -1 : x.right && x.right !== WALL && !x.left ? 1 : 0; return out ? [{ room: out < 0 ? x.left : x.right, out, s0: x.s0 - o.at, s1: x.s1 - o.at }] : []; }); // lit: the stretches with a room on one side and the open air on the other, measured from its middle
       o.out = o.lit.length ? (wide(1) > wide(-1) ? 1 : -1) : 0; // which way is outdoors: +1 = the wall's left
@@ -130,12 +154,19 @@ export function resolve(doc, wasm) {
     if (e.type === 'slab') { o.auto = !o.pts; o.all = o.pts ? [o.pts] : outlinesFor(l); o.pts = o.all[0] || null; o.z1 = l.elev - o.drop; o.z0 = o.z1 - o.t; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } }
     if (e.type === 'roof') {
       o.auto = !o.pts; o.all = o.pts ? [o.pts] : l.blocks.map((p) => unjog(p)); o.pts = o.all[0] || null; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
-      const ws = l.walls.filter((w) => w.h >= ENCLOSES), up = levels[l.index + 1]; o.z0 = ws.length ? Math.max(...ws.map((w) => w.z1)) : l.elev + l.height; if (up && up.walls.length) notes.push(`${o.id} is on ${l.name}, but ${up.name} stands above it`);
+      const up = levels[l.index + 1], over = up?.tops || [], floored = !!up && doc.elements.some((x) => x.type === 'slab' && x.level === up.id); // a flat roof under a level without a floor is that floor
+      if (over.length && o.all.length) { if (o.auto && (o.kind !== 'flat' || floored)) { const rest = without(o.all, over, wasm); if (rest.length) { o.all = rest; o.pts = rest[0]; o.part = over; o.stop = rest.flatMap((q) => flush(q, over, o.overhang + 50)); } } else if (!o.auto && o.kind !== 'flat' && sharedArea(o.all.map((p) => offset(p, o.overhang)), over, wasm) > 1) { o.part = over; o.stop = flush(ccw(o.pts), over, o.overhang + 50); } } // it covers what no other level stands on, and stops at the walls above
+      const all_ = l.walls.filter((w) => w.h >= ENCLOSES), near = o.part ? all_.filter((w) => [0.1, 0.3, 0.5, 0.7, 0.9].some((k) => { const p = w.path.at(w.len * k).p; return o.all.some((q) => inside(p, offset(q, w.t))); })) : [], ws = near.length ? near : all_; o.z0 = ws.length ? Math.max(...ws.map((w) => w.z1)) : l.elev + l.height;
+      if (over.length && o.all.length && (o.kind !== 'flat' || floored) && sharedArea(o.all, over, wasm) > 1e5) notes.push(`${o.id} is on ${l.name}, but ${up.name} stands above it`);
       l.roof = l.roof || o;
     }
     if (e.type === 'column') { o.h = o.h ?? wallHeight(doc, e, sc); o.z0 = l.elev; o.z1 = o.z0 + o.h; }
     if (e.type === 'volume') { o.z0 = l.elev + o.z; o.z1 = o.z0 + o.h; }
     if (e.type === 'stair') stairs.push(o);
+  }
+  for (const l of levels) for (const w of l.walls) for (const o of w.openings) { // after the roofs, since a wall may rise to one
+    const tops = [-1, 1].map((k) => topAt(w, o.at + k * (o.w / 2 - 1))), low = Math.min(...tops); if (o.z1 > low + 1) note(Math.abs(tops[0] - tops[1]) > 1 || low < w.z1 - 1 ? `${o.id} reaches past the sloping top of ${w.id}, which is ${Math.round(low - w.z0)} mm high there` : `${o.id} is taller than its wall ${w.id}`, [o.id, w.id]);
+    if (o.z0 < w.z0 - 1) note(`${o.id} starts ${Math.round(w.z0 - o.z0)} mm below its wall ${w.id}`, [o.id, w.id]);
   }
   for (const o of stairs) { // after the roofs, since a stair with no level above can climb to a flat one
     const l = o.lv, up = nextLevel(doc, l.id), flat = !up && items.find((x) => x.type === 'roof' && x.kind === 'flat' && x.level === l.id && !x.empty) || null; o.toRoof = flat;
@@ -151,7 +182,7 @@ export function resolve(doc, wasm) {
     o.lines = []; let run = null; for (let i = 0; i + 1 < path.length; i++) { const near = [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => { const c = add(mul(path[i], 1 - k), mul(path[i + 1], k)); return l.walls.some((w) => { const s = w.path.near(c); return s.d < w.t / 2 + 200; }); }).length; if (near >= 4 && !t.toRoof) { run = null; continue; } if (run) run.push(path[i + 1]); else o.lines.push(run = [path[i], path[i + 1]]); } // no railing where a wall closes the side
     if (!t.to && !t.toRoof) { o.empty = true; notes.push(`${o.id}: its stair has no level above`); }
   }
-  for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), net = w.len * w.h - w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), A = beyond(w, q, 1), B = beyond(w, q, -1); if (A && B || !A && !B) continue; const r = A || B; if (r === WALL) continue; r.glass += net / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
+  for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), holes = w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), A = beyond(w, q, 1), B = beyond(w, q, -1); if (A && B || !A && !B) continue; const r = A || B; if (r === WALL) continue; r.glass += Math.max(0, (topAt(w, (i + 0.5) * w.len / N) - w.z0) * w.len - holes) / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
   for (const w of levels.flatMap((l) => l.walls)) {
     const q = w.path.at(w.len / 2); w.mid = q.p; const open = (s, x) => !w.lv.tops.some((o) => inside(along(x.p, x.n, s * (w.t / 2 + 30)), o)); w.outer = w.lv.outline ? [1, -1].filter((s) => open(s, q)) : [];
@@ -175,7 +206,7 @@ export function stairWay(o, n) {
   const run = (x, y, d, k, from) => { const p = q(x, y), end = along(p, d, (k - 1) * T); runs.push({ p, u: d, deg: ang(d), n: k, from, end }); }, land = (x0, x1, y0, y1, z) => lands.push({ pts: ccw([q(x0, y0), q(x1, y0), q(x1, y1), q(x0, y1)]), z }), back = mul(u, -1); let rim, way;
   run(0, 0, u, a, 0);
   if (o.kind === 'straight') { rim = [q(R1, h), q(0, h), q(0, -h), q(R1, -h)]; way = [q(0, 0), q(R1, 0)]; }
-  if (o.kind === 'dogleg') { const Y = W + gap, R2 = (c - 1) * T; land(R1, R1 + W, -h, Y + h, a); run(R1, Y, back, c, a); rim = [q(0, Y - h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y + h), q(0, Y + h)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y), q(R1 - R2, Y)]; }
+  if (o.kind === 'dogleg') { const Y = W + gap, R2 = (c - 1) * T; land(R1, R1 + W, -h, Y + h, a); run(R1, Y, back, c, a); const X = Math.min(0, R1 - R2); rim = [q(X, Y - h), q(0, Y - h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y + h), q(X, Y + h)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y), q(R1 - R2, Y)]; }
   if (o.kind === 'corner') { const R2 = (c - 1) * T, Y = h + R2; land(R1, R1 + W, -h, h, a); run(R1 + h, h, v, c, a); rim = [q(R1, Y), q(R1, h), q(0, h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y)]; }
   if (o.kind === 'well') { const R2 = (m - 1) * T, R3 = (c - 1) * T, Y = R2 + W, X = R1 - R3; land(R1, R1 + W, -h, h, a); run(R1 + h, h, v, m, a); land(R1, R1 + W, Y - h, Y + h, a + m); run(R1, Y, back, c, a + m); rim = [q(X, Y - h), q(0, Y - h), q(0, -h), q(R1 + W, -h), q(R1 + W, Y + h), q(X, Y + h)]; way = [q(0, 0), q(R1 + h, 0), q(R1 + h, Y), q(X, Y)]; }
   return { u, v, gap, runs, lands, way, rim: rim.filter((p, i) => !i || dist(p, rim[i - 1]) > 1), foot: tidy(ccw(rim.filter((p, i) => !i || dist(p, rim[i - 1]) > 1))) };
