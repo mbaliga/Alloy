@@ -50,6 +50,7 @@ import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
 import { mountApp, askTapWith, sheet } from './app-ui.js';
 import { createWork } from './work.js';
+import { hasWork } from './replace.js';
 import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
 import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
@@ -1013,7 +1014,7 @@ async function offerAside() {
   const file = `${(p.name || 'part').replace(/[^\w-]+/g, '_')}.alloy.json`;
   const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
   if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
-  if (pick === 'open') { startGuard.begin(); commit(migrate(p)); await rebuildDone(); await keep.dropAside(); }
+  if (pick === 'open' && (!hasWork(S.project) || await confirmReplace('Open the project set aside'))) { startGuard.begin(); commit(migrate(p)); await rebuildDone(); await keep.dropAside(); }
 }
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -1040,6 +1041,7 @@ function loadExample() {
 // What a person gives the app to start from: a STEP is read as a board with parts, an STL or OBJ as one model, a .json as a project.
 function uploadFile(file) {
   if (!file) return;
+  S.asmReplace = null; // a new file, not the same board read again for its preview
   const k = uploadKind(file.name);
   if (!k) { say('Not a file Forge reads. Use STEP, STL or OBJ (or an Alloy .json project).'); return; }
   return k === 'step' ? doImportAssembly(file) : doImport(file);
@@ -1207,9 +1209,9 @@ function doExport(kind, body) {
 async function doImportAssembly(file) {
   if (!file) return;
   if (reviewUi) reviewUi.cancel(true); // a new import cancels a review still running
-  // A board starts its own design. The untouched starter (nothing edited yet) or an empty project is replaced silently; anything else asks first.
-  const starter = !S.undo.length || (!S.project.features.length && !Object.keys(S.project.assets || {}).length);
-  if (!starter && !(await confirmReplace('Import PCB assembly', [`The current design "${S.project.name || 'Untitled'}" is replaced by a new one built around ${file.name}`, 'Undo brings it back']))) return;
+  // A board starts its own design: a project with anything in it asks first (src/replace.js). Reading the same board again for its preview replaces nothing.
+  const again = !!(S.asmReplace && S.project.assets[S.asmReplace]);
+  if (!again && hasWork(S.project) && !(await confirmReplace('Import PCB assembly', [`The current design "${S.project.name || 'Untitled'}" is replaced by a new one built around ${file.name}`, 'Undo brings it back']))) return;
   say(`Reading ${file.name} (${file.size > 1e6 ? (file.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(file.size / 1024)) + ' KB'})…`);
   const tick = () => new Promise((r) => setTimeout(r, 0)); // let the message paint between the steps
   try {
@@ -1527,8 +1529,7 @@ async function boot() {
     },
     onIdf: async (data) => {
       const previous = S.project;
-      const starter = !S.undo.length || (!previous.features.length && !Object.keys(previous.assets || {}).length);
-      if (!starter && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
+      if (hasWork(previous) && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
       const id = 'asm-idf-' + Date.now().toString(36);
       const { project, asset, preview } = await buildIdfProject(data, wasm, id);
       if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
@@ -1578,7 +1579,7 @@ async function boot() {
   document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.onclick = () => { showSheet(b.dataset.sec); blip(740); }); // the phone's panel strip: Inspect (More has its own menu)
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile, send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile: (kind, again = null) => { S.asmReplace = again; pickFile(kind); }, send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
     chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, home: () => { view.setView('iso'); blip(620); } });
     chrome = mountChrome(chromeEnv);
     statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
@@ -1705,7 +1706,7 @@ async function boot() {
     extName: (f) => projectEntry(S.project, f.ext)?.name || f.ext || 'extension', renderPcb: (box) => renderPcbSection(box, { h, S, commit, blip, say, view, tip: tipToggle, syncAssemblies, renderPanes, nextStrip, undo, updateGizmo, showSheet,
       design: (id, opts) => { const go = () => { try { const r = applyOps(S.project, [{ op: 'design_enclosure', asset: id, ...opts }], { actor: 'user' }); S.fitted = false; commit(r.project); blip(980); say('Designed a fitted enclosure. The first build loads the B-rep kernel (once).', h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l.replace(/^~ /, ''))), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo'), nextStrip())); designGuard(); } catch (e) { say('✕ ' + e.message); blip(200, 0.08); } };
         if (matchMedia('(max-width:899px)').matches) { showSheet('none'); requestAnimationFrame(() => setTimeout(go, 0)); } else go(); /* on a phone the sheet would hide the result and the next steps: it closes at the press, the work starts after the next paint, however long it takes */ },
-      reimport: (id) => { S.asmReplace = id; chromeEnv.pickFile ? chromeEnv.pickFile('assembly') : null; }, review: (kind) => reviewUi && reviewUi.start({ kind }) }) });
+      reimport: (id) => { chromeEnv.pickFile ? chromeEnv.pickFile('assembly', id) : null; }, review: (kind) => reviewUi && reviewUi.start({ kind }) }) });
   askFocus = mountAskFocus({ S, $, say, blip, fold: () => { if (chromeEnv && chromeEnv.foldAsk) chromeEnv.foldAsk(); }, mark: (pts) => view.setMarks(pts), run: (t) => { if (S.busy) return; S.focusChip = true; $('#ask').value = t; sendPrompt(); } });
   replyCard = mountReplyCard({ S, h, $, gate: buildGate, send: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); sendPrompt(); }, pickPart: () => { chromeEnv.openAsk && chromeEnv.openAsk(); const pk = $('#pf-pick'); if (pk && pk.getAttribute('aria-pressed') !== 'true') pk.click(); }, undo, more: () => openPicker(), after: () => afterEditStrip({ h, act: nextAct, hasEnclosure: S.project.features.some((f) => f.type === 'enclosure') }) });
   // a new reply takes the bottom row over the selection that is current NOW: the next selection that differs from it (even one made again after a deselect

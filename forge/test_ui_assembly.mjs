@@ -165,6 +165,16 @@ await page.evaluate((id) => { const p = JSON.parse(localStorage.getItem('af.proj
 await page.reload(); await page.waitForSelector('#asm-reimport', { timeout: 30000 });
 assert.match(await page.textContent('#p-layers .asmmiss'), /No preview/);
 assert.equal(await page.locator('#p-layers .asmrow').count(), 4, 'tags survive');
+// right after a reload undo is empty: importing over the design still asks, and Cancel leaves it as it was. Reading the same board again for its preview does not ask
+{
+  const saved = () => page.evaluate(() => JSON.stringify(window.__af.S.project)), before = await saved(); assert.equal(await page.evaluate(() => window.__af.S.undo.length), 0);
+  await page.evaluate(() => { window.__af.S.asmPending = true; }); await page.setInputFiles('#file', { name: 'other-board.step', mimeType: 'application/step', buffer: step });
+  await page.waitForSelector('dialog.confirm[open]', { timeout: 10000 }); assert.match(await page.textContent('dialog.confirm'), /other-board\.step/);
+  await page.click('dialog.confirm [data-act=cancel]'); await page.waitForTimeout(300); assert.equal(await saved(), before, 'Cancel keeps the design');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#asm-reimport')]); await chooser.setFiles({ name: FILE, mimeType: 'application/step', buffer: step });
+  await page.waitForFunction(() => window.__af.view.asmInfo().length === 1, null, { timeout: 30000 }); assert.equal(await page.locator('dialog.confirm').count(), 0, 'the same board again: nothing is replaced, nothing is asked');
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.__af.S.project.assets)), [id], 'the design keeps its board');
+}
 
 // performance: 200 parts, ~500k triangles (generated here: grid blocks). One fill and one line draw call, and hover / tag / pick are
 // writes into a vertex range or a box test, not a rebuild. Bounds are generous (software GL on CI); the numbers are printed.
