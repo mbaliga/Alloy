@@ -57,7 +57,7 @@ jobs:
           retention-days: 5
           path: ${{ runner.temp }}/shots
       - name: Everyday jobs, counted (and the same on another commit, when one is given)
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         env:
           BASE: ${{ inputs.base }}
           SHOTS: ${{ inputs.shots && '--log-shots' || '' }}

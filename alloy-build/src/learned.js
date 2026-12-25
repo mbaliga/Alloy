@@ -8,7 +8,7 @@ const lookName = (t, f, v) => LOOKS[t]?.find((l) => l.field === f)?.opts.find((o
 export function sayLine(l, { len, name }) {
   const m = MANY[l.about] || l.about, v = l.value; if (l.about === 'offer') return { id: l.id, text: `${SAID[l.field] || l.field} ${DOES[v] || v}` }; if (l.about === 'next') return { id: l.id, text: `After "${name(l.field)}" you often use "${name(v)}"` };
   if (typeof v === 'number' && l.field === 'pitch') return { id: l.id, text: `New roofs slope ${v}°` }; if (l.field === 'inner' || l.field === 'outer') return { id: l.id, text: `New ${l.field} walls are ${len(v)} thick`, edit: 'size' }; if (l.field === 'build') return { id: l.id, text: `New walls are ${BUILDS[v]?.name.toLowerCase() || v || 'one material'}` };
-  if (typeof v === 'number') return { id: l.id, text: `New ${m} are ${len(v)} ${{ w: 'wide', h: 'high', sill: 'above the floor', t: 'thick', d: 'deep', tread: 'to a tread', overhang: 'past the walls' }[l.field] || l.field}`, edit: 'size' }; return { id: l.id, text: `New ${m} are ${lookName(l.about, l.field, v) || (l.field === 'turn' ? `turning ${v}` : v)}` };
+  if (typeof v === 'number') return { id: l.id, text: `New ${m} are ${len(v)} ${{ w: 'wide', h: 'high', sill: 'above the floor', t: 'thick', d: 'deep', tread: 'to a tread', overhang: 'past the walls' }[l.field] || l.field}`, edit: 'size' }; return { id: l.id, text: `New ${m}: ${lookName(l.about, l.field, v) || v}${l.field === 'turn' ? ' turn' : ''}` };
 }
 /** The values worth learning from a part once somebody has moved on from it. */
 export function valuesOf(o) {

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyDoc, applyOps } from '../src/doc.js';
+import { createHabits } from '../src/kit/habits.js';
+import { offerAfter } from '../src/nudge.js';
+import { wallLine, openingLine, boxLine } from '../src/lineup.js';
+import { gripsOf, ofRoom } from '../src/grips.js';
+import { keyOf, showKey } from '../src/keys.js';
+import { createActions } from '../src/actions.js';
+import { make } from './helpers.mjs';
+
+const go = (d, ops) => applyOps(d, ops, { actor: 'user' }).doc, rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], room = (pts, more = {}) => ({ op: 'add_walls', closed: true, pts, t: 200, ...more }), one = (d, t) => d.elements.filter((e) => e.type === t);
+
+test('habits: three of the last five, one-offs do not count, and everything can be seen, set, forgotten and switched off', () => {
+  let kept = null; const store = { get: () => kept, set: (v) => { kept = JSON.parse(JSON.stringify(v)); } }, h = createHabits(store); h.settled('door', { w: 800 }); h.settled('door', { w: 800 }); assert.equal(h.usual('door', 'w'), undefined, 'two are not a habit'); h.settled('door', { w: 800 }); assert.equal(h.usual('door', 'w'), 800);
+  h.settled('door', { w: 1200 }); assert.equal(h.usual('door', 'w'), 800, 'a one-off changes nothing'); for (let i = 0; i < 3; i++) h.settled('door', { w: 900 }); assert.equal(h.usual('door', 'w'), 900, 'and it follows when the person changes'); assert.equal(createHabits(store).usual('door', 'w'), 900, 'kept on the device');
+  h.fix('door.w', 1000); h.settled('door', { w: 900 }); assert.equal(h.usual('door', 'w'), 1000, 'what is set by hand stays'); assert.ok(h.lines().some((l) => l.id === 'door.w' && l.fixed)); h.on = false; assert.equal(h.usual('door', 'w'), undefined); h.on = true; h.forget('door.w'); assert.equal(h.usual('door', 'w'), undefined);
+  for (let i = 0; i < 4; i++) h.did('window', 'door'); assert.deepEqual(h.rank(['wall', 'window', 'stair'], 'door'), ['window', 'wall', 'stair']); assert.deepEqual(h.rank(['a', 'b', 'c'], 'z'), ['a', 'b', 'c'], 'nothing known, nothing moves'); for (let i = 0; i < 3; i++) h.chose('overlap', 'join'); assert.equal(h.likes('overlap'), 'join'); h.clear(); assert.deepEqual(h.lines(), []); assert.equal(h.on, true);
+  assert.equal(createHabits({ get: () => 'broken', set() { throw new Error('full'); } }).usual('door', 'w'), undefined); createHabits({ get: () => null, set() { throw new Error('full'); } }).settled('door', { w: 1 });
+});
+test('offers: only where there is something to fix, and each choice does what it says', () => {
+  const after = (d, ops) => { const r = applyOps(d, ops, { actor: 'user' }), m = make(r.doc).model; return { doc: r.doc, o: offerAfter({ before: make(d).model, doc: r.doc, model: m, level: 'L0', ids: r.ids }) }; }, pick = (x, id) => go(x.doc, x.o.choices.find((c) => c.id === id).ops), d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000))]);
+  assert.equal(after(d, [{ op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }]).o, null, 'a wall that fits asks nothing'); const gap = after(d, [{ op: 'add', type: 'wall', a: [3000, 0], b: [3000, 4500], t: 100 }]); assert.equal(gap.o.id, 'gap'); assert.equal(make(pick(gap, 'close')).model.levels[0].rooms.length, 2);
+  const two = go(d, [{ op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }]), cross = after(two, [{ op: 'add', type: 'wall', a: [1500, 2500], b: [5000, 2500], t: 100 }]); assert.equal(cross.o.id, 'cross'); assert.ok(one(pick(cross, 'cut'), 'wall').length >= 8);
+  const stair = after(d, [{ op: 'add', type: 'stair', at: [2500, 2500] }]); assert.equal(stair.o.id, 'stair'); assert.equal(pick(stair, 'copy').levels.length, 2); const tight = after(d, [{ op: 'add', type: 'door', wall: 'w1', at: 560 }]); assert.equal(tight.o.id, 'tight'); assert.ok(one(pick(tight, 'clear'), 'door')[0].at > 560); assert.equal(after(d, [{ op: 'add', type: 'door', wall: 'w1', at: 3000 }]).o, null);
+});
+test('a dragged part catches on what is there: in line, in the middle, the same on both sides', () => {
+  const m = make(go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'wall', a: [3000, 0], b: [3000, 5000], t: 100 }, { op: 'add', type: 'window', wall: 'w1', at: 2000 }, { op: 'add', type: 'window', wall: 'w3', at: 2000 }])).model, w = m.byId.get('w5'), sign = w.n[0] > 0 ? 1 : -1, mid = wallLine(w, sign * 960, m.levels[0].walls, 100); assert.equal(mid.word, 'in the middle'); assert.equal(mid.by, sign * 1000); assert.equal(wallLine(w, sign * 700, m.levels[0].walls, 100), null);
+  const n = m.byId.get('n1'), o = openingLine(n, 5950, [100, 7900], [n, m.byId.get('n2')], 100); assert.equal(o.at, 6000); assert.match(o.word, /in line with n2/); assert.equal(openingLine(n, 4050, [100, 7900], [], 100).at, 4000);
+  assert.deepEqual(boxLine({ min: [0, 0], max: [300, 300] }, [980, 500], [{ id: 'c2', min: [1000, 3000], max: [1300, 3300] }], 50).by, [1000, 500]);
+});
+test('handles and sizes: each size typed on the thing is the size it gets', () => {
+  const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'door', wall: 'w1', at: 3000 }, { op: 'add', type: 'stair', at: [2500, 2500] }, { op: 'add', type: 'column', at: [6000, 3000] }]), m = make(d).model, L = m.levels[0], r = ofRoom(L.rooms[0], L, { plan: true }); assert.ok(r.sizes.length >= 2 && r.grips.length >= 4); for (const s of r.sizes.filter((x) => x.set)) { const e = make(go(d, [s.set(s.value + 1000, s.ends?.[0][0])].flat().filter(Boolean))).model.levels[0].rooms[0]; assert.ok(Math.abs(e.area - L.rooms[0].area) > 1, s.label); }
+  for (const id of ['w1', 'd1', 't1', 'c1']) { const g = gripsOf(m.byId.get(id), { plan: true }); assert.ok(g.grips.length + g.sizes.length, id); for (const s of [...g.sizes].filter((x) => x.set)) { const v = Math.round(s.value * 1.1), ops = [s.set(v, s.ends?.[0][0])].flat().filter(Boolean); assert.ok(ops.length, id + ' ' + s.label); const o = make(go(d, ops)).model.byId.get(id), after = gripsOf(o, { plan: true }).sizes.find((x) => x.id === s.id); assert.ok(Math.abs(after.value - v) < 1.5, `${id} ${s.label}: ${after.value} for ${v}`); } }
+});
+test('shortcuts: one meaning each for whatever is picked, and written the way each computer writes them', () => {
+  const ev = (key, o = {}) => ({ key, code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o }); assert.equal(keyOf(ev('G', { ctrlKey: true, shiftKey: true })), 'mod+shift+g'); assert.equal(keyOf(ev('?', { shiftKey: true })), '?'); assert.equal(keyOf(ev('!', { shiftKey: true, code: 'Digit1' })), 'shift+1'); assert.equal(showKey('mod+shift+g', true), '⌘⇧G'); assert.equal(showKey('mod+shift+g', false), 'Ctrl+Shift+G');
+  const d = go(emptyDoc(), [room(rect(0, 0, 4000, 4000)), room(rect(4000, 0, 4000, 4000)), { op: 'add', type: 'door', wall: 'w1', at: 2000 }, { op: 'add', type: 'stair', at: [1500, 2000] }, { op: 'add', type: 'column', at: [6000, 2000] }]), model = make(d).model, A = createActions({ model: () => model, innerWall: () => 115, hasClip: () => true, plan: () => true, grid: () => 50 }), lv = model.levels[0], T = [...['w1', 'w2', 'd1', 't1', 'c1'].map((i) => { const o = model.byId.get(i); return { kind: 'part', o, list: [o], ids: [i], lv }; }), { kind: 'room', room: lv.rooms[0], lv, list: [], ids: [] }, { kind: 'parts', list: [model.byId.get('w1'), model.byId.get('w2')], ids: ['w1', 'w2'], lv }, { kind: 'empty', list: [], ids: [], lv }];
+  for (const c of T) { const n = new Map(); for (const a of A.all) if (a.key && (a.any || A.fits(a, c))) { assert.ok(!n.has(a.key), `${a.key} is both ${n.get(a.key)} and ${a.id} for ${c.o?.id || c.kind}`); n.set(a.key, a.id); } assert.ok(A.for(c).every((a) => A.label(a, c))); }
+});
+test('turned and mirrored where it stands: the same parts, names, openings and locks', () => {
+  const d = go(emptyDoc(), [room(rect(0, 0, 8000, 5000)), { op: 'add', type: 'door', wall: 'w1', at: 2000 }, { op: 'add', type: 'stair', at: [2500, 2500], kind: 'corner', turn: 'left' }]), ids = ['w1', 'w2', 'w3', 'w4', 't1'], e = go(d, [{ op: 'turn', ids, mirror: 'x', about: [4000, 2500] }]), m = make(e); assert.deepEqual(m.errors, []); assert.deepEqual(e.elements.map((x) => x.id), d.elements.map((x) => x.id)); assert.equal(m.model.levels[0].rooms.length, 1); assert.equal(Math.round(m.model.byId.get('d1').c[0]), 6000); assert.equal(one(e, 'stair')[0].turn, 'right');
+  const back = go(e, [{ op: 'turn', ids, mirror: 'x', about: [4000, 2500] }]); assert.deepEqual(make(back).model.byId.get('d1').c.map(Math.round), make(d).model.byId.get('d1').c.map(Math.round)); const t = make(go(d, [{ op: 'turn', ids, turn: 90, about: [4000, 2500] }])).model.levels[0].rooms[0]; assert.ok(Math.abs(t.area - 7.8 * 4.8) < 1e-6); assert.throws(() => go(go(d, [{ op: 'lock', id: 'w1', locked: true }]), [{ op: 'turn', ids: ['w1'], turn: 90 }]), /locked/);
+});
