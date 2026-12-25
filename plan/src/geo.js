@@ -81,6 +81,13 @@ export function nearest(p, x, y) {
   }
   return best;
 }
+/** Metres between a ring and a line, and how far along the line: { d, s }. 0 when the line runs through the ring. */
+export function apart(ring, line) {
+  let best = { d: Infinity, s: 0 }, acc = 0; const n = ring.length, take = (d, s) => { if (d < best.d) best = { d, s }; }, out = [...ring, ring[0]];
+  for (const q of ring) { const h = nearest(line, q[0], q[1]); take(h.d, h.s); }
+  for (let i = 0; i < line.length; i++) { if (i) acc += hyp(line[i - 1], line[i]); if (inRing(line[i], ring)) return { d: 0, s: acc }; take(nearest(out, line[i][0], line[i][1]).d, acc); if (i) { const L = hyp(line[i - 1], line[i]); for (let k = 0; k < n; k++) { const h = cross(line[i - 1], line[i], ring[k], ring[(k + 1) % n]); if (h) return { d: 0, s: acc - L + h[0] * L }; } } }
+  return best;
+}
 /** Where two segments cross, as fractions [t, u], or null. */
 export function cross(a, b, c, d) {
   const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1], k = rx * sy - ry * sx;

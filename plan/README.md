@@ -22,9 +22,9 @@ npm run validate     # drivers against published figures, about 40 seconds
 | Path | What |
 | --- | --- |
 | `src/osm.js` | Reads OpenStreetMap streets, buildings, land and places, and fills in what the map does not say |
-| `src/where.js` | Which side traffic keeps, anywhere, and reading a place from a link or two numbers |
+| `src/where.js` | Which side traffic keeps, anywhere, which drivers an area opens with, and reading a place from a link or two numbers |
 | `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
-| `src/vet.js` | Checks a plan file before it is opened |
+| `src/vet.js` | Checks a plan file before it is opened, and the plan after every change |
 | `src/keep.js` | The plan saved on this device, with several tabs open too |
 | `src/street.js`, `src/find.js` | A street made of many pieces, and the list of all there is to choose |
 | `src/network.js` | Lanes, turns, junction paths, signals |
@@ -35,7 +35,9 @@ npm run validate     # drivers against published figures, about 40 seconds
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |
 | `src/study.js` | Runs options with the same drivers and says whether the difference is real, street by street too |
 | `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |
-| `src/ask.js` | The prompt: read by rules, or by a model on the user's own key |
+| `src/ask.js` | The prompt: read by rules, or by a model on the user's own key. `test/words.test.mjs` lists what each sentence comes to |
+| `src/place.js` | Streets, plots and stops typed into a form instead of drawn |
+| `src/history.js` | Undo steps |
 | `src/output.js` | GeoJSON and CSV |
 | `src/ui/` | Map, 3D view, panels |
 | `validation/` | What the drivers were checked against: [`RESULTS.md`](validation/RESULTS.md) |

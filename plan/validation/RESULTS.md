@@ -52,7 +52,7 @@ What to read from it:
 
 `validation/sumo/export.mjs` writes Plan's network, trips, routes and signal times out for [SUMO](https://eclipse.dev/sumo/) 1.29, and `compare.py` runs it and compares. Both sides get the same trips on the same routes, so this tests how the drivers move, not how many there are or where they go. SUMO's own default drivers are used. GEH is the usual measure of how far two flows differ. Traffic models are commonly accepted when it is under 5 on 85 % of links.
 
-Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the change to roundabouts of 25 Dec 2026, and not made again since.
+Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the changes of 25 Dec 2026 to roundabouts and to how trips are balanced, and not made again since.
 
 | Traffic | Trips finished an hour | Seconds a trip | Average km/h | Links with GEH under 5 |
 | --- | --- | --- | --- | --- |
@@ -86,15 +86,15 @@ Plan can be tuned to a count made at one junction. `node validation/recover.mjs`
 
 | Junction | Turns that fit before | after | Pace found (true: 0.85) | Queues, m: true / tuned |
 | --- | --- | --- | --- | --- |
-| Sample: Old Mill Road / Station Road | 92 % | 100 % | 0.91 | 39 / 37, 113 / 67, 24 / 27, 54 / 59 |
-| Sample: Stadium Road / Temple Street | 67 % | 100 % | 1.03 | 12 / 13, 36 / 35, 33 / 38, 23 / 28 |
-| Sample: Stadium Road / Station Road | 92 % | 100 % | 1.01 | 24 / 26, 40 / 41, 13 / 20, 36 / 44 |
+| Sample: Old Mill Road / Station Road | 83 % | 100 % | 0.91 | 25 / 26, 34 / 53, 28 / 29, 39 / 42 |
+| Sample: Stadium Road / Temple Street | 92 % | 100 % | 1.01 | 19 / 17, 20 / 20, 26 / 38, 18 / 31 |
+| Sample: Stadium Road / Station Road | 67 % | 92 % | 1.01 | 18 / 25, 35 / 40, 15 / 20, 37 / 45 |
 | Helsinki: Bulevardi / Annankatu | 100 % | 100 % | 0.93 | 2 / 1, 5 / 6, 13 / 13, 1 / 3 |
 | Helsinki: Uudenmaankatu / Yrjönkatu | 89 % | 100 % | 0.89 | 0 / 1, 0 / 0, 5 / 3, 0 / 0 |
 | Helsinki: Fabianinkatu / Eteläesplanadi | 100 % | 100 % | 0.89 | 1 / 2, 3 / 1, 4 / 4 |
 | Helsinki: Unioninkatu / Eteläinen Makasiinikatu | 100 % | 100 % | 0.91 | 0 / 1, 7 / 7, 1 / 2 |
 
-A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 24 Dec 2026, with trips from the buildings: its streets are now about three times as busy, and there tuning does less well: most queues come out within 8 m, but the longest is 46 m short, and how closely drivers follow is found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
+A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 25 Dec 2026, with trips from the buildings and with trips balanced to what goes out as well as to what comes in: its streets are about three times as busy, and there tuning does less well: most queues come out within 9 m, but three are 12 to 19 m too long, and how closely drivers follow is found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
 
 ## 4. Not checked
 

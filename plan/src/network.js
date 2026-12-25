@@ -44,19 +44,13 @@ function segments(roads) {
 function rev(s) { s.pts = [...s.pts].reverse(); s.ids = [...s.ids].reverse(); [s.a, s.b] = [s.b, s.a]; [s.edge0, s.edge1] = [s.edge1, s.edge0]; s.flip = !s.flip; }
 const f = (s) => (s.flip ? s.road.b : s.road.f), b = (s) => (s.flip ? s.road.f : s.road.b);
 
-/**
- * roads: [{ id, cls, name, f, b, speed, laneW, nodes, pts, round, closed }]
- * opt: { left, signals: [node ids], control: { junctionKey: {...} }, box }
- */
-export function buildNetwork(roads, opt = {}) {
-  const left = !!opt.left, side = left ? 1 : -1;
-  const segs = segments(roads.filter((r) => !r.closed && r.f + r.b > 0 && r.pts.length > 1));
+/** Junction clusters: corners a few metres apart (two carriageways crossing) act as one junction. */
+function clusters(segs, signals = []) {
   const pos = new Map(); for (const s of segs) { pos.set(s.a, s.pts[0]); pos.set(s.b, s.pts[s.pts.length - 1]); }
-  // ── junction clusters: corners a few metres apart (two carriageways crossing) act as one junction
   const par = new Map(); for (const n of pos.keys()) par.set(n, n);
   const find = (n) => { while (par.get(n) !== n) { par.set(n, par.get(par.get(n))); n = par.get(n); } return n; };
   const degree = new Map(); for (const s of segs) { degree.set(s.a, (degree.get(s.a) || 0) + 1); degree.set(s.b, (degree.get(s.b) || 0) + 1); }
-  const sigSet = new Set(opt.signals || []), nearSig = new Set();
+  const sigSet = new Set(signals), nearSig = new Set();
   for (const s of segs) { const c = cumLength(s.pts); s.ids.forEach((n, i) => { if (!sigSet.has(n)) return; if (c[i] <= 40) nearSig.add(s.a); if (s.len - c[i] <= 40) nearSig.add(s.b); }); }
   const box = new Map(); for (const [n, p] of pos) box.set(n, [p[0], p[1], p[0], p[1]]);
   for (const s of [...segs].sort((x, y) => x.len - y.len)) {
@@ -69,10 +63,26 @@ export function buildNetwork(roads, opt = {}) {
     if (Math.hypot(U[2] - U[0], U[3] - U[1]) > 48) continue;
     par.set(q, a); box.set(a, U);
   }
+  return { pos, find, nearSig };
+}
+
+/**
+ * roads: [{ id, cls, name, f, b, speed, laneW, nodes, pts, round, closed }]
+ * opt: { left, signals: [node ids], control: { junctionKey: {...} }, turns: [{ kind, from, via, to }], box }
+ */
+export function buildNetwork(roads, opt = {}) {
+  const left = !!opt.left, side = left ? 1 : -1, real = roads.filter((r) => r.f + r.b > 0 && r.pts.length > 1), ctl = opt.control || {};
+  const segs = segments(real.filter((r) => !r.closed)), { pos, find, nearSig } = clusters(segs, opt.signals);
   const J = new Map();
   for (const n of pos.keys()) { const r = find(n); let j = J.get(r); if (!j) J.set(r, j = { key: '', nodes: [], ins: [], outs: [], x: 0, y: 0, ways: 0, conns: [], gate: false, control: 'priority' }); j.nodes.push(n); }
   for (const j of J.values()) { j.nodes.sort(); j.key = j.nodes[0]; for (const n of j.nodes) { const p = pos.get(n); j.x += p[0] / j.nodes.length; j.y += p[1] / j.nodes.length; } }
   const jOf = (n) => J.get(find(n));
+  // closing one arm can take away the very corner a junction is known by: what was set there still holds for the corners that are left
+  const kin = new Map(), lost = new Map();
+  if (real.some((r) => r.closed)) {
+    const full = clusters(segments(real), opt.signals), groups = new Map(); for (const n of full.pos.keys()) { const r = full.find(n), g = groups.get(r); if (g) g.push(n); else groups.set(r, [n]); }
+    for (const g of groups.values()) { g.sort(); const here = [...new Set(g.filter((n) => pos.has(n)).map(jOf))]; for (const j of here) kin.set(j, [...(kin.get(j) || []), ...g]); if (here.length) for (const n of g) if (!pos.has(n)) lost.set(n, here[0]); for (const n of g) if (full.nearSig.has(n)) for (const j of here) j.lit = true; }
+  }
   const ext = segs.filter((s) => jOf(s.a) !== jOf(s.b) || s.len > 48); // pieces inside one junction are part of it
   for (const s of ext) { jOf(s.a).ways++; jOf(s.b).ways++; }
   const B = opt.box, nearEdge = (n) => { if (!B) return false; const p = pos.get(n); return p[0] < B[0] + 35 || p[1] < B[1] + 35 || p[0] > B[2] - 35 || p[1] > B[3] - 35; };
@@ -88,7 +98,7 @@ export function buildNetwork(roads, opt = {}) {
     const ja = jOf(s.a), jb = jOf(s.b); let ta = Math.min(trimAt(s, ja), s.len * 0.38), tb = Math.min(trimAt(s, jb), s.len * 0.38);
     const pts = slice(s.pts, ta, s.len - tb), C = CLASSES[s.road.cls], W = width(s), one = tight.has(s) && f(s) + b(s) > 1 && !(f(s) && b(s)), n1 = one ? +!!f(s) : f(s), n2 = one ? +!!b(s) : b(s), laneW = one ? W : s.road.laneW;
     const mk = (p, from, to, lanes, back) => {
-      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, pts: p, cum: c, len: c[c.length - 1], lanes, laneW, W: lanes * laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, bus: s.road.bus || 0 };
+      const c = cumLength(p), l = { i: links.length, id: `${s.road.id}${s.a === s.ids[0] ? '' : ''}@${s.a}${back ? '<' : '>'}${s.b}`, road: s.road.id, alias: s.alias || null, name: s.road.name, cls: s.road.cls, rank: C.rank + (s.road.round ? 100 : 0) + (s.road.slip ? -0.5 : 0), from, to, n0: back ? s.b : s.a, n1: back ? s.a : s.b, pts: p, cum: c, len: c[c.length - 1], lanes, laneW, W: lanes * laneW, edge: W / 2, speed: s.road.speed / 3.6, conns: [], twin: -1, round: !!s.road.round, bus: s.road.bus || 0 };
       links.push(l); from.outs.push(l); to.ins.push(l); return l;
     };
     const F = n1 > 0 ? mk(pts, ja, jb, n1, false) : null, R = n2 > 0 ? mk([...pts].reverse(), jb, ja, n2, true) : null;
@@ -97,9 +107,9 @@ export function buildNetwork(roads, opt = {}) {
   // ── turns
   const conns = [], junctions = [...J.values()].filter((j) => j.ins.length || j.outs.length);
   junctions.forEach((j, i) => { j.i = i; });
-  const ctl = opt.control || {};
+  const banned = turnBans(opt.turns || [], segs, ext, jOf);
   for (const j of junctions) {
-    const ov = j.nodes.map((n) => ctl[n]).find(Boolean) || null; j.override = ov;
+    j.setAt = [...j.nodes, ...(kin.get(j) || [])].find((n) => Object.hasOwn(ctl, n)) ?? null; const ov = j.setAt == null ? null : ctl[j.setAt]; j.override = ov; const ban = banned(j);
     if (j.gate) continue;
     for (const l of j.ins) {
       const e = along(l.pts, l.cum, l.len), ha = angleOf(e.ux, e.uy); let list = [];
@@ -107,7 +117,7 @@ export function buildNetwork(roads, opt = {}) {
         if (o.i === l.twin) continue;
         const q = along(o.pts, o.cum, 0), turn = wrap(angleOf(q.ux, q.uy) - ha);
         if (Math.abs(turn) > 150 && j.ways > 2) continue;
-        if (ov?.ban && ov.ban.some((t) => t.from === l.road && t.to === o.road)) continue;
+        if (ban?.(l, o)) continue;
         list.push({ l, o, turn });
       }
       if (!list.length && l.twin >= 0) list = [{ l, o: links[l.twin], turn: 180 }];
@@ -144,11 +154,28 @@ export function buildNetwork(roads, opt = {}) {
   }
   markRings(links, conns);
   function ov(j) { return j.override; }
-  function signalled(j) { return j.nodes.some((n) => nearSig.has(n)); }
+  function signalled(j) { return j.lit || j.nodes.some((n) => nearSig.has(n)); }
   const net = { links, conns, junctions, side, left, gates: junctions.filter((j) => j.gate), byKey: new Map() };
-  for (const j of junctions) for (const n of j.nodes) net.byKey.set(n, j);
+  for (const [n, j] of lost) net.byKey.set(n, j); for (const j of junctions) for (const n of j.nodes) net.byKey.set(n, j);
   markReach(net);
   return net;
+}
+
+/** The turns that signs forbid here, by street and by the node where the sign holds. Between the corners of one junction a turn is followed the way it is driven. */
+function turnBans(turns, segs, ext, jOf) {
+  if (!turns.length) return () => null;
+  const at = new Map(), out = new Set(ext), inner = new Map(), isOf = (s, way) => [s.road.id ?? s.road, ...(s.alias || [])].some((id) => id === way || id.startsWith(way + '.')); for (const t of turns) { const l = at.get(t.via); if (l) l.push(t); else at.set(t.via, [t]); }
+  for (const s of segs) if (!out.has(s)) { const j = jOf(s.a), l = inner.get(j); if (l) l.push(s); else inner.set(j, [s]); }
+  return (j) => {
+    const signs = j.nodes.flatMap((n) => at.get(n) || []); j.signs = []; if (!signs.length) return null; const mid = inner.get(j) || [], near = (e, n) => (e.a === n && f(e) > 0 ? e.b : e.b === n && b(e) > 0 ? e.a : null);
+    const goes = (t) => j.outs.some((o) => o.n0 === t.via && isOf(o, t.to)) || mid.some((e) => near(e, t.via) != null && isOf(e, t.to)), live = signs.filter((t) => goes(t) && (j.ins.some((l) => l.n1 === t.via && isOf(l, t.from)) || mid.some((e) => (e.a === t.via || e.b === t.via) && isOf(e, t.from)))); if (!live.length) return null;
+    const called = (way) => [...j.ins, ...j.outs, ...mid.map((e) => ({ road: e.road.id, alias: e.alias, name: e.road.name }))].find((l) => isOf(l, way))?.name || ''; j.signs = live.map((t) => ({ id: t.id, kind: t.kind, from: called(t.from), to: called(t.to) }));
+    return (l, o) => { // the pieces from l to o, and the corners between them
+      const via = new Map([[l.n1, null]]), q = [l.n1]; for (let k = 0; k < q.length && !via.has(o.n0); k++) for (const e of mid) { const n = near(e, q[k]); if (n != null && !via.has(n)) { via.set(n, [q[k], e]); q.push(n); } } if (!via.has(o.n0)) return false;
+      const E = [o], V = [o.n0]; for (let w = via.get(o.n0); w; w = via.get(w[0])) { E.unshift(w[1]); V.unshift(w[0]); } E.unshift(l);
+      return V.some((n, k) => live.some((t) => t.via === n && isOf(E[k], t.from) && isOf(E[k + 1], t.to) === t.kind.startsWith('no_')));
+    };
+  };
 }
 
 /** Where a vehicle is: s metres along a link, y metres from the kerb. */
@@ -209,7 +236,7 @@ export function defaultPlan(j, ov, opt = {}) {
   let green = ov?.green && ov.green.length === groups.length ? ov.green.map(Number) : null;
   if (!green) { const g = cycle - lost * groups.length, s = want.reduce((p, q) => p + q, 0); green = want.map((w) => Math.max(7, Math.round((g * w) / s))); }
   const c = green.reduce((p, q) => p + q + lost, 0);
-  return { style, cycle: c, offset: ov?.offset || 0, phases: groups.map((g, i) => ({ links: g.map((l) => l.i), green: green[i] })), amber: 3, red: 2, assumed: !ov?.green };
+  return { style, stale: !!ov?.green && ov.green.length !== groups.length, cycle: c, offset: ov?.offset || 0, phases: groups.map((g, i) => ({ links: g.map((l) => l.i), green: green[i] })), amber: 3, red: 2, assumed: !(ov?.green?.length === groups.length) };
 }
 /** 'g' | 'y' | 'r' for each approach link at time t. */
 export function lightsAt(j, t) {
@@ -227,12 +254,16 @@ function markRings(links, conns) {
   for (const l of links) if (l.round) { const t = top(l), r = (t.ring = t.ring || { parts: [], room: 0 }); l.ring = r; r.parts.push(l); r.room += l.len * l.lanes; } for (const c of on) { const r = c.from.ring; r.parts.push(c); r.room += c.len * Math.min(c.from.lanes, c.to.lanes); }
 }
 
-/** Marks the links a trip can start from and still get somewhere, and the ones it can end on. */
+/** Can a home, a shop or a plot send its trips out onto this link? */
+export const placeable = (l) => l.rank <= 7 && l.len >= 14 && !l.round;
+/**
+ * Marks where trips can start and end. loop: in the largest set of links that can all reach each other. core: can be driven to from outside
+ * or from that set, and left again; a crossroads has no loop at all and is still all core. net.reach(i): what link i leads to.
+ */
 function markReach(net) {
   const n = net.links.length, fw = Array.from({ length: n }, () => []), bw = Array.from({ length: n }, () => []);
   for (const c of net.conns) { fw[c.from.i].push(c.to.i); bw[c.to.i].push(c.from.i); }
   const walk = (g, s) => { const seen = new Uint8Array(n), st = [s]; seen[s] = 1; let k = 0; while (st.length) { const v = st.pop(); k++; for (const w of g[v]) if (!seen[w]) { seen[w] = 1; st.push(w); } } return [seen, k]; };
-  // the core: the largest set of links that can all reach each other
   let best = null, tried = new Uint8Array(n);
   for (let k = 0; k < 40; k++) {
     let s = -1; for (const l of net.links) if (!tried[l.i] && (s < 0 || l.rank * 1000 + l.len > net.links[s].rank * 1000 + net.links[s].len)) s = l.i;
@@ -241,7 +272,10 @@ function markReach(net) {
     if (!best || size > best.size) best = { core, size, a, b: b1 };
     if (size > n / 2) break;
   }
-  for (const l of net.links) { l.core = !!best?.core[l.i]; l.canEnd = !!best?.a[l.i]; l.canStart = !!best?.b[l.i]; }
+  const all = (g, from) => { const seen = new Uint8Array(n), st = [...from]; for (const s of st) seen[s] = 1; while (st.length) for (const w of g[st.pop()]) if (!seen[w]) { seen[w] = 1; st.push(w); } return seen; };
+  const loop = best?.size > 1 ? net.links.filter((l) => best.core[l.i]).map((l) => l.i) : [], ends = all(fw, [...net.gates.flatMap((j) => j.outs.map((l) => l.i)), ...loop]), starts = all(bw, [...net.gates.flatMap((j) => j.ins.map((l) => l.i)), ...loop]), on = new Set(loop);
+  for (const l of net.links) { l.loop = on.has(l.i); l.canEnd = !!ends[l.i]; l.canStart = !!starts[l.i]; l.core = l.canStart && l.canEnd; }
+  const memo = new Map(); net.reach = (i) => { let s = memo.get(i); if (!s) memo.set(i, s = walk(fw, i)[0]); return s; };
 }
 export const roadLength = (net) => net.links.reduce((s, l) => s + l.len, 0);
 export { hyp };

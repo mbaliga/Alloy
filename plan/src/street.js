@@ -15,7 +15,8 @@ export function inLine(pieces) {
 const steps = (list) => { const by = new Map(); for (const [id, set] of list) { const k = JSON.stringify(set), e = by.get(k); if (e) e.ids.push(id); else by.set(k, { op: 'set_street', ids: [id], set }); } return [...by.values()]; };
 /** Every piece one-way: `along` true for the way the first piece is drawn, false for the other. */
 export function oneWay(pieces, along = true) { const s = inLine(pieces); return steps(pieces.map((r) => { const k = Math.max(1, r.f, r.b); return [r.id, (s.get(r.id) > 0) === along ? { f: k, b: 0 } : { f: 0, b: k }]; })); }
-export function twoWay(pieces) { const s = inLine(pieces); return steps(pieces.map((r) => { const k = r.f + r.b, up = Math.max(1, Math.ceil(k / 2)), down = Math.max(1, Math.floor(k / 2)); return [r.id, s.get(r.id) > 0 ? { f: up, b: down } : { f: down, b: up }]; })); }
+/** Both ways again: the lanes a piece had before it was made one-way in this plan, else what it has shared out. */
+export function twoWay(pieces) { const s = inLine(pieces); return steps(pieces.map((r) => { if (r.two && !(r.f && r.b)) return [r.id, { f: r.two[0], b: r.two[1] }]; const k = r.f + r.b, up = Math.max(1, Math.ceil(k / 2)), down = Math.max(1, Math.floor(k / 2)); return [r.id, s.get(r.id) > 0 ? { f: up, b: down } : { f: down, b: up }]; })); }
 /** `by` lanes more (or fewer) on every piece, on the side that is `k` ('f' or 'b') of the first. Each keeps its own count; pieces that differ from the first in having that side at all are left as they are. */
 export function moreLanes(pieces, k, by) {
   const s = inLine(pieces), r0 = pieces[0], out = [];

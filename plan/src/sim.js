@@ -33,7 +33,7 @@ export const idmBlock = (v, gap, vl, a, b, T, s0) => { if (gap < 0.1) gap = 0.1;
 function reach(d, v, vm, a) { if (d <= 0) return 0; if (v >= vm) return d / Math.max(0.5, vm); const da = (vm * vm - v * v) / (2 * a); return d <= da ? (Math.sqrt(v * v + 2 * a * d) - v) / a : (vm - v) / a + (d - da) / vm; }
 
 const hash = (k) => { let h = 2166136261; for (const c of String(k)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
-const pick = (o, r) => { let s = 0; for (const k in o) s += o[k]; r *= s || 1; let last = null; for (const k in o) { if (!o[k]) continue; last = k; r -= o[k]; if (r < 0) return k; } return last; };
+const pick = (o, r) => { let s = 0; for (const k in o) s += o[k]; r *= s || 1; let last = null; for (const k in o) { if (!o[k]) continue; last = k; r -= o[k]; if (r < 0) return k; } return last ?? Object.keys(o)[0]; };
 
 export class Sim {
   /**
@@ -90,7 +90,7 @@ export class Sim {
   }
   /** Each way in has its own dice, so a change on one side of the plan does not reshuffle the drivers on the other. */
   make(o, to) {
-    const type = pick(this.d.mix, o.r()), Y = TYPES[type], M = MOODS[pick(this.d.moods, o.r())], z = 1 + 0.08 * Math.max(-2, Math.min(2, o.r.normal()));
+    const type = pick(this.d.mix, o.r()) ?? 'car', Y = TYPES[type], M = MOODS[pick(this.d.moods, o.r()) ?? 'usual'], z = 1 + 0.08 * Math.max(-2, Math.min(2, o.r.normal()));
     const informed = o.r() < this.d.informed;
     return {
       id: ++this.id, type, len: Y.len, w: Y.w, a: Y.a * M.a * z, b: Y.b, T: M.T * z * (type === 'two' ? 0.75 : 1) * (this.d.pace || 1), s0: type === 'two' ? M.s0 * 0.5 : M.s0, vf: M.v * (2 - z), vmax: Y.vmax, gap: M.gap, polite: M.polite,

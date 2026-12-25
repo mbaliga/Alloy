@@ -26,6 +26,22 @@ const ISLES = [
   [17.6, -78.5, 18.6, -76], [19.2, -81.5, 19.8, -79.6], [17.6, -65.12, 18.8, -64.2], [18.14, -63.5, 18.65, -62.9], [16.65, -62.87, 17.43, -62.1], [16.9, -62, 17.75, -61.6], [15.2, -61.5, 15.65, -61.2], [11.95, -61.85, 14.12, -59.4], [10.03, -61.95, 11.4, -60.45], [32.1, -65, 32.5, -64.5], [-52.6, -61.6, -50.9, -57.5], // Jamaica to Trinidad, Bermuda, the Falklands
   [-3, 172.5, 4, 177], [-0.7, 166.7, -0.3, 167.1], [-11, 176, -5, 180], [-21.5, 176.5, -12, 180], [-21, -180, -15.5, -178], [-23, -176.5, -15.5, -173.5], [-14.1, -172.9, -13.3, -171.4], [-9.7, -172.7, -8.4, -171], [-19.3, -170.1, -18.8, -169.7], [-22.2, -166, -8.8, -157.2], [1.5, -160.6, 5, -157], [-25.2, -130.9, -23.8, -124.6], [-44.6, -177.2, -43.5, -175.7], // the Pacific
 ];
+
+const inBox = (la, lo) => ([s, w, n, e]) => la >= s && la <= n && lo >= w && lo <= e, of = (s) => ({ preset: 'lanes', fits: true, place: s }), near = (preset, place, why) => ({ preset, fits: false, place, why });
+/** Which of Plan's two sets of drivers to start with, the first line that holds the place. fits: made for traffic like that; if not, why says what is missing. Boxes are [south, west, north, east], a number is an outline of LAND. */
+const DRIVERS = [
+  [[2], { preset: 'mixed', fits: true, place: 'South Asia' }],
+  [[0, 1, [49, -11, 61, 1.8]], of('Britain and Ireland')], [[6], of('Japan')], [[[-44, 112, -10.5, 154], [-48, 165.5, -34, 179.5]], of('Australia and New Zealand')], [[[1.15, 103.55, 1.48, 104.1]], of('Singapore')], [[[22.1, 113.5, 22.56, 114.5]], of('Hong Kong and Macau')],
+  [[[-35.2, 16.4, -22, 33]], near('lanes', 'southern Africa', 'it has no minibus taxis')],
+  [[3, [5.5, 92, 24.5, 109.5], [4.5, 116.8, 19.5, 127], [21.8, 119.9, 25.4, 122.1]], near('mixed', 'South-East Asia', 'it has more auto-rickshaws and fewer two-wheelers than most cities there')],
+  [[[33, 124.5, 38.7, 131.9]], of('Korea')], [[[18, 73, 54, 135.1]], near('lanes', 'China and its neighbours', 'it has no electric two-wheelers')],
+  [[[19, -17.5, 35.95, 34], [35.9, -2.2, 37.6, 11.6], [-35, -18, 19, 52]], near('lanes', 'Africa', 'it has few minibuses and motorcycles')],
+  [[[34, -25, 72, 45], [62, -25, 67, -13]], of('Europe')], [[[32.6, -170, 84, -52], [24.4, -106.5, 32.6, -79.5], [18.8, -161, 22.3, -154]], of('the United States and Canada')],
+  [[[-56, -118, 32.6, -34]], near('lanes', 'Latin America and the Caribbean', 'it has few buses and motorcycles')], [[[12, 34, 42, 63]], near('lanes', 'western Asia', 'it was made for European and North American streets')],
+];
+/** One line on the drivers an area opens with; says so when neither set is made for the place. */
+export function driversNote(lat, lon) { const d = driversFor(lat, lon), nm = d.preset === 'mixed' ? 'Mixed, Indian city' : 'Keeps lanes', set = 'You can change it under Traffic.'; return d.fits ? `Drivers are set to “${nm}”, as in ${d.place}. ${set}` : `Plan has no set of drivers made for ${d.place || 'this part of the world'}. It uses “${nm}”: ${d.why}. ${set}`; }
+export const driversFor = (lat, lon) => (DRIVERS.find(([where]) => where.some((w) => (typeof w === 'number' ? inRing([lat, lon], LAND[w]) : inBox(lat, lon)(w)))) || [0, near('lanes', '', 'it was made for European and North American streets')])[1];
 export const keepsLeft = (lat, lon) => ISLES.some(([s, w, n, e]) => lat >= s && lat <= n && lon >= w && lon <= e) || LAND.some((r) => inRing([lat, lon], r));
 
 /** A map link or two numbers to { at: [latitude, longitude], swapped }, or null. Links give latitude first. Of two bare numbers the first is the latitude unless only the other order fits. */

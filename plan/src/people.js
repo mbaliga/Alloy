@@ -16,9 +16,9 @@ export function livingIn(buildings) {
   const t = { homes: 0, people: 0, jobs: 0 }; for (const b of buildings) { const r = living(b); for (const k in t) t[k] += r[k]; } return t;
 }
 
-/** The share of a car town's vehicle trips that is made here. In 72 Indian cities 34 % of trips to work were by two-wheeler, car or auto (2011 census: pmc.ncbi.nlm.nih.gov/articles/PMC7197754). The figure for places that keep right is a middle with no study behind it. */
-export const DRIVE = { left: 0.35, right: 0.6 };
-export const driveOf = (p) => p.traffic.drive ?? ((p.settings?.left ?? p.base.left) ? DRIVE.left : DRIVE.right);
+/** The share of a car town's vehicle trips that is made here. In 72 Indian cities 34 % of trips to work were by two-wheeler, car or auto (2011 census: pmc.ncbi.nlm.nih.gov/articles/PMC7197754). The figure for everywhere else is a middle with no study behind it. */
+export const DRIVE = { mixed: 0.35, lanes: 0.6 };
+export const driveOf = (p) => p.traffic.drive ?? ((p.settings?.like ?? ((p.settings?.left ?? p.base.left) ? 'mixed' : 'lanes')) === 'mixed' ? DRIVE.mixed : DRIVE.lanes);
 
 /**
  * Their trips, gathered into about a hundred blocks. A block keeps its place and its name in every option, worked out from today's

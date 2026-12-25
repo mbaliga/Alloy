@@ -1,5 +1,5 @@
 // What a plot can hold: floor space, homes, jobs, parking and the traffic it makes, from the rules set on it.
-import { area, inset, centroid } from './geo.js';
+import { area, inset, centroid, simple } from './geo.js';
 import { tripsOf } from './demand.js';
 
 /** Uses, with a hatch so they read without colour. Floor space per home and per job in m² of gross floor. */
@@ -20,7 +20,7 @@ export function footprintRing(ring, from, want) {
 export function plotFacts(plot, peak = 'pm', drive = 1) {
   const p = { ...PLOT_DEFAULTS, ...plot }, A = Math.abs(area(p.ring)), c = centroid(p.ring);
   if (p.use === 'park') return { area: A, park: A, footprint: 0, floors: 0, height: 0, gfa: 0, homes: 0, people: 0, jobs: 0, spaces: 0, out: 0, in: 0, x: c[0], y: c[1], open: A, far: 0, cover: 0, notes: [] };
-  const inner = inset(p.ring, p.setback), can = inner ? area(inner) : 0, notes = [];
+  const inner = inset(p.ring, p.setback), can = inner ? area(inner) : 0, notes = []; if (!simple(p.ring)) notes.push('Its outline crosses itself, so its area is wrong. Drag a corner back.'); // from an older plan
   if (!inner) notes.push(`A ${p.setback} m setback leaves nothing to build on.`);
   const foot = Math.min(can, p.cover * A); if (inner && can < p.cover * A) notes.push('The setback, not the coverage limit, sets the footprint.');
   const want = p.far * A; let floors = foot > 0 ? Math.max(1, Math.ceil(want / foot - 1e-6)) : 0;
