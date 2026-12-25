@@ -275,7 +275,13 @@ function buildCap(k, pcb, enc, ref, st, warn, bound) {
   }
   // rear connectors: an opening flagged cap goes through the cap too, the part's cross-section plus the pad (the shell side is cut by cavityShapes)
   for (const co of pcb.cutouts || []) if (co.cap && co.shape !== 'cylinder' && co.box) tools.push(k.box(...throughBox(co, pcb, bound, co.box.map((v) => coord(v, ref)))));
-  return k.cutMany(body, tools);
+  return offcutsGone(k, k.cutMany(body, tools));
+}
+/** An opening that runs out past the plate's rim can leave a crumb behind it (0.15 mm of plastic joined to nothing). A crumb (under 2 % of the piece and under 10 mm³) is left out; anything bigger stays and the check names it. */
+export function offcutsGone(k, s) {
+  const list = (s && s.solids) || []; if (list.length < 2) return s;
+  const vol = list.map((x) => k.volume(x)), top = Math.max(...vol); if (list.some((_, i) => vol[i] !== top && (vol[i] > 10 || vol[i] > 0.02 * top))) return s;
+  return list[vol.indexOf(top)];
 }
 
 /**

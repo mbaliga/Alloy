@@ -13,7 +13,7 @@
 // enc.clamshell (from the enclosure's spec.clamshell, written by design_enclosure): { holes: [{ x, z, d, name }], lipH, lipGap, bossR, screwL }.
 // Every number past `holes` is optional; lipGap, bossR and screwL exist so a deliberately bad value can be tried, and the checks catch it.
 // widen ({ mm, side, ends, by }, CC-4b) records that sizeClamshell made the case wider so the case screws fit beside an opening through an end wall.
-import { FASTENERS, CLEARANCE_CLASS, coord, componentBox, frameOf, stationsFor, keepoutShapes, cellPrism } from './generate.js';
+import { FASTENERS, CLEARANCE_CLASS, coord, componentBox, frameOf, stationsFor, keepoutShapes, cellPrism, offcutsGone } from './generate.js';
 import { cellLayout } from './voronoi.js';
 import { partExtra } from '../../src/part-overrides.js';
 
@@ -175,7 +175,9 @@ export function clamshellPlan(pcb, enc, st, ref) {
     const d = NOMINAL[fastener], bossR = Number.isFinite(cs.bossR) ? cs.bossR : r2(1.2 * d), plinthR = r2(FASTENERS[fastener].headR + CLAM.plinthWall);
     margin = r2(2 * bossR + 1);
     const boxes = (pcb.components || []).map((c) => [componentBox(c), ccOf(pcb, enc, c)]);
-    const cavFront = Math.min(...boxes.map(([b, cc2]) => b[0] - cc2)), cavRear = Math.max(...boxes.map(([b, cc2]) => b[1] + cc2));
+    // a part that goes out through an end wall does not push that end's screws out with it: they stand beside its opening (clear, below)
+    const goes = (c, d) => c.opening === d && (pcb.cutouts || []).some((q) => q.name === `port: ${c.name}`), ends = (d) => { const l = (pcb.components || []).map((c, i) => [c, boxes[i]]).filter(([c]) => !goes(c, d)).map(([, q]) => q); return l.length ? l : boxes; };
+    const cavFront = Math.min(...ends('-x').map(([b, cc2]) => b[0] - cc2)), cavRear = Math.max(...ends('+x').map(([b, cc2]) => b[1] + cc2));
     const cuts = cutoutList(pcb, ref), xa = st[0].x, xb = st[st.length - 1].x;
     const yLow = stationAt(st, 0, 'yb') + HEAD_H[fastener] + CLAM.headGap + 0.8; // the plinth (head counterbore) stays under this
     // a screw position is clear of an opening when the boss misses it, and the plinth too where the opening reaches that low
@@ -213,15 +215,15 @@ export function clamshellPlan(pcb, enc, st, ref) {
 /** Section values of one station, shrunk by d (the closed inset, without the sleeve's move of the end stations). */
 export const shrink = (s, d) => ({ x: s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4), zc: s.zc || 0 });
 
-/** Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
-export function clamCavities(k, pcb, enc, ref) {
+/** `top`: the space over a part ends there (the underside of a lid that slides). Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
+export function clamCavities(k, pcb, enc, ref, top = Infinity) {
   const c = enc.clearance, yB = enc.yBottom, out = [];
   for (const comp of pcb.components || []) {
     const cc = c * (CLEARANCE_CLASS[comp.clearance || 'normal'] ?? 1) + partExtra(pcb, comp), b = componentBox(comp);
     if (comp.kind === 'cylinder') { const cy = comp.cyl; out.push(k.cyl(cy.axis || 'x', cy.r + cc, cy.a0 - cc, cy.a1 + cc, cy.c[0], cy.c[1])); continue; }
     let [x0, x1, y0, y1, z0, z1] = b;
     x0 -= cc; x1 += cc; z0 -= cc; z1 += cc;
-    if (comp.role !== 'board') { y0 -= cc; y1 += cc; }
+    if (comp.role !== 'board') { y0 -= cc; y1 = Math.max(y1, Math.min(y1 + cc, top)); }
     if (comp.insert === 'bottom') y0 = yB - 1;
     out.push(k.box(x0, x1, y0, y1, z0, z1));
     if (comp.edgeSlot) { const es = comp.edgeSlot; out.push(k.box(x0, x1, es.y[0], es.y[1], b[4] - cc - es.depth, b[5] + cc + es.depth)); }
@@ -238,9 +240,9 @@ export function clamCavities(k, pcb, enc, ref) {
 
 /**
  * The closed body the two-part architectures are cut from (E3, shared by E4): the outer loft, minus the inner void and every cavity (parts,
- * openings), with any keep regions and the cell texture. The halves are taken from it. The operations run in the clamshell's own order.
+ * openings), with any keep regions and the cell texture. `plain`: [y0, y1], a band of the walls without cells. The halves are taken from it. The operations run in the clamshell's own order.
  */
-export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {} }) {
+export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {}, plain = null, top = Infinity }) {
   const style = enc.style || 'monolith', w = enc.wall;
   const outer = stage('outer body', () => k.loftStations(st));
   const ob = k.bounds(outer), X0 = ob.min[0] - 5, X1 = ob.max[0] + 5, Y0 = ob.min[1] - 5, Y1 = ob.max[1] + 5, Z0 = ob.min[2] - 5, Z1 = ob.max[2] + 5;
@@ -258,7 +260,7 @@ export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {} }) {
     }
   }
   whole = stage('subtract void', () => whole.cut(voidS));
-  const cavity = stage('cavity shapes', () => k.fuseAll(clamCavities(k, pcb, enc, ref)));
+  const cavity = stage('cavity shapes', () => k.fuseAll(clamCavities(k, pcb, enc, ref, top)));
   whole = stage('subtract cavity', () => whole.cut(cavity));
   if (style === 'cell') { // the cell texture of the sleeve, on the whole body before the split
     const tx = enc.texture || {};
@@ -269,7 +271,8 @@ export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {} }) {
     for (const cell of cells) { try { prisms.push(zc ? cellPrism(k, cell, 40).translate(0, 0, zc) : cellPrism(k, cell, 40)); } catch (e) { warn('a texture cell was skipped: ' + (e.message || e)); } }
     if (prisms.length) {
       const keepClear = tx.keepClearHalfWidth ?? 10.2, [x0, x1, y0, y1] = win;
-      const band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
+      let band = k.box(x0, x1, y0, y1, zc - 40, zc + 40).cut(k.box(x0, x1, y0, y1, zc - keepClear, zc + keepClear));
+      if (plain) band = band.cut(k.box(X0, X1, plain[0], plain[1], Z0, Z1));
       let rec = band.intersect(k.R.makeCompound(prisms));
       rec = rec.cut(k.loftStations(st.map((s) => shrink(s, depth)))).intersect(outer);
       whole = stage('texture', () => whole.cut(rec));
@@ -292,7 +295,9 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   if (plan.need.dyTop > 0.01) warn(`the top is ${plan.need.dyTop} mm too low for the screws to reach two diameters into the lid; run design_enclosure with architecture clamshell to size it`);
   if (plan.need.dyBottom > 0.01) warn(`the floor is ${plan.need.dyBottom} mm too high for the screw heads; run design_enclosure with architecture clamshell to size it`);
   const { yp, lip } = plan;
-  const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx }); // the closed body, with every cavity and the texture cut
+  // the lid is only half a wall thick beside the lip: a cell there would cut through it, so the pattern leaves that band plain
+  const skin = w / 2 - lip.g / 2 - ((enc.texture || {}).depth ?? 0.7), plain = skin < 0.6 ? [yp - 0.2, yp + lip.h + lip.g + 0.4] : null;
+  const body = closedBody(k, pcb, enc, st, ref, { stage, warn, ctx, plain }); // the closed body, with every cavity and the texture cut
   const { outer, ob, X0, X1, Y0, Y1, Z0, Z1, closed, voidS, cavity } = body;
   const whole = body.whole;
   // supports: screw columns and corner clamps, clipped to the outer body; the cavities (parts, openings) are taken out of them
@@ -318,7 +323,7 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   const slab = (y0, y1) => k.box(X0, X1, y0, y1, Z0, Z1);
   let lipRing = stage('lip', () => closed(w / 2 + lip.g / 2).cut(voidS).intersect(slab(yp, yp + lip.h)).cut(cavity));
   if (lidKeep.length) lipRing = stage('lip clear of the lid supports', () => lipRing.cut(k.fuseAll(lidKeep)));
-  let groove = stage('groove', () => closed(w / 2 - lip.g / 2).cut(voidS).intersect(slab(yp - 0.001, yp + lip.h + lip.g)));
+  let groove = stage('groove', () => closed(w / 2 - lip.g / 2).intersect(slab(yp - 0.001, yp + lip.h + lip.g))); // the void is not taken out of it first: the lid has none of it left, and two cuts along one slanted face can leave a film between them
   // a boss or clamp pad that reaches into the wall keeps its full section: the groove stops at it (the lip stops g short of it)
   if (lidSup.length) groove = stage('groove clear of the lid supports', () => groove.cut(k.fuseAll(lidSup)));
   lid = stage('cut groove', () => lid.cut(groove));
@@ -332,5 +337,6 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   }
   if (baseTools.length) base = stage('screw holes', () => k.cutMany(base, baseTools));
   if (lidTools.length) lid = stage('screw pilots', () => k.cutMany(lid, lidTools));
+  base = offcutsGone(k, base); lid = offcutsGone(k, lid);
   return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
 }

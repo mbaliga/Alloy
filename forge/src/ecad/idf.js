@@ -1,5 +1,7 @@
 // IDF 3 board and library input. IDF XY coordinates are millimetres after parsing,
 // with height on Z. Forge uses Y for height, so the solid conversion is (x, z, -y).
+import { IDF_AXES } from '../../../packages/core/src/export-frame.js';
+import { isGeneric } from '../../../packages/core/src/device.js';
 import { assemblyFromMeshes, IDENTITY } from '../../../packages/core/src/assembly.js';
 import { toSTEP } from '../../../packages/core/src/io.js';
 import { emptyProject } from '../../../packages/core/src/model.js';
@@ -247,6 +249,7 @@ export function readIdf(emn, emp) {
   return { name, thickness, outline, cutouts, holes, keepouts: regions, placements: parts, omitted: [...omitted] };
 }
 
+export const isIdfFile = (file) => /\.(emn|emp)$/i.test(file.name);
 export async function readIdfFiles(files) {
   const find = (ext) => files.find((file) => file.name.toLowerCase().endsWith(ext));
   const board = find('.emn'), library = find('.emp');
@@ -282,7 +285,7 @@ export async function buildIdfProject(data, { CrossSection }, id) {
     }
     return shape;
   };
-  const add = (name, tag, shape, base, height) => {
+  const add = (name, tag, shape, base, height, what) => {
     const body = own(shape.extrude(height));
     if (body.isEmpty() || body.status() !== 'NoError') throw new Error(`IDF could not build a valid solid for ${name}.`);
     const raw = body.getMesh(), position = raw.vertProperties, stride = raw.numProp;
@@ -293,7 +296,7 @@ export async function buildIdfProject(data, { CrossSection }, id) {
       pos[j + 2] = -position[i + 1];
     }
     if (!pos.every(Number.isFinite)) throw new Error(`IDF coordinates are outside the geometry range for ${name}.`);
-    parts.push({ name, tag, mesh: { pos, idx: new Uint32Array(raw.triVerts) } });
+    parts.push({ name, tag, what, mesh: { pos, idx: new Uint32Array(raw.triVerts) } });
   };
   try {
     let board = region([data.outline, ...data.cutouts], 'board');
@@ -316,7 +319,7 @@ export async function buildIdfProject(data, { CrossSection }, id) {
         return [x0 + u * cos - y * sin, y0 + u * sin + y * cos];
       }));
       const base = bottom ? -part.offset - part.height : data.thickness + part.offset;
-      add(part.refdes, 'component', region(profile, part.refdes), base, part.height);
+      add(part.refdes, 'component', region(profile, part.refdes), base, part.height, isGeneric(part.geometry) && !isGeneric(part.part) ? part.part : part.geometry || part.part);
     }
     for (const [index, item] of data.keepouts.entries()) {
       const shape = region(item.profile, `keep-out ${index + 1}`);
@@ -333,8 +336,8 @@ export async function buildIdfProject(data, { CrossSection }, id) {
   const bytes = new Uint8Array(await toSTEP(parts, 'IDF board').arrayBuffer());
   const meshes = parts.map(({ name, mesh: { pos, idx } }) => ({ name, attributes: { position: { array: pos } }, index: { array: idx } }));
   const { asset, preview } = assemblyFromMeshes(meshes, bytes, data.name || 'IDF board');
-  asset.orient = [...IDENTITY];
-  asset.parts.forEach((part, index) => { part.tag = parts[index].tag; });
+  asset.orient = [...IDENTITY]; asset.axes = [...IDF_AXES];
+  asset.parts.forEach((part, index) => { part.tag = parts[index].tag; if (parts[index].what) part.what = String(parts[index].what).slice(0, 64); delete part.holes; }); // what: the library name, which says what J1 is; the drill table says which holes are for screws
 
   const project = emptyProject();
   project.name = asset.name;
@@ -363,7 +366,7 @@ export function mountBoardImport(input, { onFile, onIdf, onError, hint, accepts 
     input.value = '';
     if (!files.length) return;
     try {
-      if (selectedKind === 'assembly' && files.some((file) => /\.(emn|emp)$/i.test(file.name))) {
+      if ((selectedKind === 'assembly' || selectedKind === 'start') && files.some(isIdfFile)) {
         await onIdf(await readIdfFiles(files));
       } else {
         if (files.length !== 1) throw new Error('Select one file, or select the matching IDF .emn and .emp pair.');
@@ -373,7 +376,7 @@ export function mountBoardImport(input, { onFile, onIdf, onError, hint, accepts 
   });
   return (selection) => {
     kind = selection;
-    input.multiple = kind === 'assembly';
+    input.multiple = kind === 'assembly' || kind === 'start'; // an IDF board is a pair of files
     input.accept = accepts[kind] || (kind === 'assembly' ? '.stp,.step,.emn,.emp' : kind === 'model' ? '.stp,.step,.stl,.obj' : '.json');
     input.click();
   };

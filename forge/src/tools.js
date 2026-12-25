@@ -7,6 +7,7 @@
 // On touch the first tap shows the ghost, a second tap on it (or Place) commits. Modify opens a menu of what applies to the selection.
 import { iconSvg } from './icons.js';
 import { closePops, placePop } from './chrome.js';
+import { sideOf, frameOfProject } from '../../packages/core/src/sides.js';
 import { TYPES, extTypes } from '../../packages/core/src/model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
 import { enabledIn } from '../../packages/core/src/ext/registry.js';
@@ -36,17 +37,44 @@ export function rotInv(v, e) { return rotVec(rotVec(rotVec(v, [0, 0, -e[2]]), [0
 // ── what each tool offers. make(hit) returns the feature a click would add, hit = { point, axis ('+z'...), body }.
 const at = (hit, along, k = 1) => { const p = [...hit.point], i = AXI[hit.axis[1]]; p[i] += sgn(hit.axis) * along * k; return p; };
 const tang = (axis) => { const o = [0, 1, 2].filter((i) => i !== AXI[axis[1]]); return { ai: AXI[axis[1]], li: o[0], ri: o[1], s: sgn(axis) }; };
+/**
+ * The wall under a spot on a body: { wall, gap } in mm, how thick the plastic is straight in from it and how far the next plastic is behind that (Infinity when there is none).
+ * null when the spot is not on the mesh. A slit thinner than 0.6 mm counts as plastic.
+ */
+export function wallUnder(mesh, point, axis) {
+  if (!mesh || !mesh.idx || !mesh.idx.length) return null;
+  const a = AXI[axis[1]], [u, v] = [0, 1, 2].filter((i) => i !== a), s = -sgn(axis), M = mesh;
+  const cast = (du, dv) => {
+    const o = point.slice(); o[u] += du; o[v] += dv; const hits = [];
+    for (let t = 0; t < M.idx.length; t += 3) {
+      const [i, j, k] = [M.idx[t] * 3, M.idx[t + 1] * 3, M.idx[t + 2] * 3], P = M.pos;
+      const e1u = P[j + u] - P[i + u], e1v = P[j + v] - P[i + v], e2u = P[k + u] - P[i + u], e2v = P[k + v] - P[i + v], n = e1u * e2v - e1v * e2u; if (Math.abs(n) < 1e-9) continue;
+      const x = o[u] - P[i + u], y = o[v] - P[i + v], b = (x * e2v - y * e2u) / n, c = (e1u * y - e1v * x) / n; if (b < -1e-7 || c < -1e-7 || b + c > 1 + 1e-7) continue;
+      hits.push({ t: (P[i + a] + b * (P[j + a] - P[i + a]) + c * (P[k + a] - P[i + a]) - o[a]) * s, out: n * s * (a === 1 ? -1 : 1) > 0 }); // out: the face looks the way the ray goes, so the ray leaves the plastic there
+    }
+    hits.sort((p, q) => p.t - q.t); let depth = null, next = Infinity;
+    for (const h of hits) { if (h.t < 0.02) continue; if (depth == null || !(next < Infinity)) { if (h.out) depth = h.t; else if (depth != null) { if (h.t - depth < 0.6) continue; next = h.t; break; } } }
+    return depth == null ? null : { wall: depth, gap: next - depth };
+  };
+  const c = cast(0.013, 0.017); if (!c) return null;
+  for (const [x, y] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) { const q = cast(x + 0.013, y + 0.017); if (q && q.wall > c.wall && q.wall < c.wall + Math.min(3, c.gap / 2)) c.wall = q.wall; } // a sloped or stepped inside
+  return c;
+}
+/** How deep a new hole goes: through the wall under it, and never on into the wall on the other side. '0' (through everything) when nothing is behind the wall. */
+const holeDepth = (hit) => (hit.under && Number.isFinite(hit.under.gap) ? S2(hit.under.wall + Math.min(3, hit.under.gap / 2)) : '0');
+/** The hit with the wall under it, for the tools that cut. */
+export const withWall = (hit, bodies) => { const b = (bodies || []).find((x) => x.name === hit.body), under = b && b.mesh && wallUnder(b.mesh, hit.point, hit.axis); return under ? { ...hit, under } : hit; };
 const into = (hit, f) => ({ pos: hit.point.map(S2), dir: flip(hit.axis), body: hit.body, op: 'cut', ...f });
 const BOXMAKE = (hit, name, size, along, op, extra = {}) => { // an axis-aligned box standing on / sunk into the face; along = the distance of its centre from the face along the normal
   const { ai, s } = tang(hit.axis), c = [...hit.point]; c[ai] += s * along;
   return { type: 'box', name, body: hit.body, op, size: size.map(S2), anchor: 'center', pos: c.map(S2), ...extra };
 };
 export const FEATURE_ITEMS = [
-  { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: '0' }) }) },
-  { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: '0' }) }) },
-  { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: '0' }) }) },
-  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: '0', cboreD: '6.5', cboreDepth: '3' }) }) },
-  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: '0', cskD: '6.5' }) }) },
+  { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: holeDepth(h) }) }) },
+  { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: holeDepth(h) }) }) },
+  { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: holeDepth(h) }) }) },
+  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: holeDepth(h), cboreD: '6.5', cboreDepth: '3' }) }) },
+  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: holeDepth(h), cskD: '6.5' }) }) },
   { id: 'standoff', label: 'Boss', icon: 'cone', tip: 'Cylindrical boss standing on the face, with a pilot hole.', make: (h) => ({ type: 'standoff', name: 'Boss', body: h.body, op: 'add', d: '6', h: '4.4', holeD: '2.5', holeDepth: '4', dir: h.axis, pos: at(h, 0.4, -1).map(S2) }) },
   { id: 'rib', label: 'Rib', icon: 'rib', tip: 'A thin wall standing on the face.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 4.4; sz[li] = 16; sz[ri] = 1.6; return BOXMAKE(h, 'Rib', sz, 1.8, 'add'); } },
   { id: 'vents', label: 'Vent row', icon: 'vents', tip: 'A row of slots cut through the face.', make: (h) => {
@@ -121,22 +149,22 @@ const ghostRadius = (g) => Math.max(2, ...g.parts.map((q) => Math.max(q.d || 0, 
 
 /**
  * Where a tool puts its step without a pointer: { point, axis, body } or null when there is no body to add to. A picked point comes first, then the middle of
- * the selected (or first free) body, on the surface seen from above; a drawn shape with nothing selected stands on the bed at the origin.
+ * the selected (or first free) body, on the surface seen from above (up is +y for a case, `frame`); a drawn shape with nothing selected stands on the bed at the origin.
  */
-export function centreHit(kind, { pick = null, body = null, bodies = [], free = () => true }) {
+export function centreHit(kind, { pick = null, body = null, bodies = [], free = () => true, frame = 'part' }) {
   const b = bodies.find((x) => x.name === body && (kind === 'draw' || free(x.name))) || (kind === 'draw' || body ? null : bodies.find((x) => free(x.name)));
   if (pick && (kind === 'draw' || free(pick.body))) return { point: pick.point.slice(), axis: axisOf(pick.normal), body: pick.body };
   if (!b) return kind === 'draw' ? { point: [0, 0, 0], axis: '+z', body: null } : null;
-  const { min, max } = b.bbox, c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]], M = b.mesh; if (!M || !M.idx) return { point: c, axis: '+z', body: b.name };
+  const { min, max } = b.bbox, up = sideOf('top', frame), k = AXI[up[1]], [i0, i1] = k === 1 ? [2, 0] : [0, 1], c = [0, 1, 2].map((i) => (i === k ? max[i] : (min[i] + max[i]) / 2)), M = b.mesh; if (!M || !M.idx) return { point: c, axis: up, body: b.name };
   let under = null, near = null, best = Infinity;
   for (let t = 0; t < M.idx.length; t += 3) {
-    const [p, q, r] = [0, 1, 2].map((k) => [0, 1, 2].map((i) => M.pos[M.idx[t + k] * 3 + i])), u = q.map((v, i) => v - p[i]), w = r.map((v, i) => v - p[i]);
-    const nz = u[0] * w[1] - u[1] * w[0], len = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], nz); if (!(nz > 0.9 * len)) continue; // faces that look up
-    const x = c[0] - p[0], y = c[1] - p[1], s = (x * w[1] - y * w[0]) / nz, v = (u[0] * y - u[1] * x) / nz, z = p[2] + s * u[2] + v * w[2];
-    if (s >= -1e-9 && v >= -1e-9 && s + v <= 1 + 1e-9) { if (!under || z > under[2]) under = [c[0], c[1], z]; continue; }
-    const m = [0, 1, 2].map((i) => (p[i] + q[i] + r[i]) / 3), d = Math.hypot(m[0] - c[0], m[1] - c[1]); if (d < best) { best = d; near = m; }
+    const [p, q, r] = [0, 1, 2].map((n) => [0, 1, 2].map((i) => M.pos[M.idx[t + n] * 3 + i])), u = q.map((v, i) => v - p[i]), w = r.map((v, i) => v - p[i]);
+    const nz = u[i0] * w[i1] - u[i1] * w[i0], len = Math.hypot(u[i1] * w[k] - u[k] * w[i1], u[k] * w[i0] - u[i0] * w[k], nz); if (!(nz > 0.9 * len)) continue; // faces that look up
+    const x = c[i0] - p[i0], y = c[i1] - p[i1], s = (x * w[i1] - y * w[i0]) / nz, v = (u[i0] * y - u[i1] * x) / nz, z = p[k] + s * u[k] + v * w[k];
+    if (s >= -1e-9 && v >= -1e-9 && s + v <= 1 + 1e-9) { if (!under || z > under[k]) under = c.map((q0, i) => (i === k ? z : q0)); continue; }
+    const m = [0, 1, 2].map((i) => (p[i] + q[i] + r[i]) / 3), d = Math.hypot(m[i0] - c[i0], m[i1] - c[i1]); if (d < best) { best = d; near = m; }
   }
-  return { point: under || near || c, axis: '+z', body: b.name };
+  return { point: under || near || c, axis: up, body: b.name };
 }
 
 export function mountTools(env) {
@@ -260,7 +288,7 @@ export function mountTools(env) {
     return true;
   }
   function setGhostAt(t, e) {
-    const draft = armed.it.make(t.hit), g = ghostOf(draft);
+    const hit = armed.kind === 'feature' ? withWall(t.hit, S.result && S.result.bodies) : t.hit, draft = armed.it.make(hit), g = ghostOf(draft);
     ghost = { draft, g, at: g.at, hit: t.hit };
     view.setGhost({ ...g, tone: armed.kind === 'feature' && draft.op === 'cut' ? 'cut' : 'add' });
     if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: hexNum(pal('mint')), opacity: 0.22 } : null); } else view.setHighlight(null);
@@ -282,7 +310,7 @@ export function mountTools(env) {
   function placeCentre() {
     if (!armed) return;
     if (!ghost) {
-      const c = ctx(), hit = centreHit(armed.kind, { pick: S.pick, body: c.body, bodies: (S.result ? S.result.bodies : []).filter((b) => !b.ghost), free: (n) => !env.bodyLocked(S.project, n) });
+      const c = ctx(), hit = centreHit(armed.kind, { pick: S.pick, body: c.body, bodies: (S.result ? S.result.bodies : []).filter((b) => !b.ghost), free: (n) => !env.bodyLocked(S.project, n), frame: frameOfProject(S.project) });
       if (!hit) { say(c.body ? `${c.body} is locked. Unlock it or select another body.` : 'There is no body to add to. Draw a shape first.'); blip(150, 0.1); return; }
       setGhostAt({ hit: armed.kind === 'draw' ? { ...hit, body: newBody(armed.it.label), on: hit.body } : hit });
     }

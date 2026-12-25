@@ -196,7 +196,7 @@ function fillList(list, host, id, a) {
   const ui = S.partUi && S.partUi.id === id ? S.partUi : null;
   a.parts.forEach((p, i) => {
     if (p.deleted) return;
-    if (q && !p.name.toLowerCase().includes(q)) return;
+    if (q && !`${p.name} ${p.what || ''}`.toLowerCase().includes(q)) return;
     if (v.onlyUntagged && p.tag) return;
     shown++;
     if (shown > LIMIT) { hidden++; return; }
@@ -216,7 +216,7 @@ function fillList(list, host, id, a) {
         host.renderPanes();
       } },
       h('i', { class: 'sw t-' + (p.tag || 'none'), 'aria-hidden': 'true' }),
-      h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
+      h('span', { class: 'nm', title: p.name }, h('span', { class: 'nt' }, p.name), p.what ? h('span', { class: 'tag', title: `${p.what}: its name in the board file's library` }, p.what) : null, moved ? h('span', { class: 'tag', title: 'Moved from the file position' }, 'moved') : null, p.locked ? h('span', { class: 'tag' }, 'locked') : null),
       h('span', { class: 'tag dims', title: 'Size (x, y, z)' }, dims(p)));
     // line 2 is the same on every row: the role select, then the optional "x N" chip, then the action cluster at the right edge
     const l2 = h('div', { class: 'arl2' }, sel);

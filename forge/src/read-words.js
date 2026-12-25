@@ -30,6 +30,11 @@ export const nameWords = (phrase) => flat(phrase).split(' ').filter((w) => w && 
  * Exact name first, then every word a whole word of the name, then the same without the words that only say what kind of thing it is, then inside a word.
  */
 export function findNamed(items, phrase) {
+  const f = byName(items, phrase); if (!f.none || !items.some((x) => x.what)) return f;
+  const said = items.filter((x) => x.what), g = byName(said.map((x) => ({ name: x.what, x })), phrase); // J3 is the HDMI plug: what the board file says it is
+  return g.one ? { one: g.one.x, how: 'word' } : g.many ? { many: g.many.map((q) => q.x) } : g;
+}
+function byName(items, phrase) {
   const want = flat(phrase).split(' ').filter((w) => !/^(?:the|a|an|my|this|that)$/.test(w)).join(''), words = nameWords(phrase); if (!words.length && !want) return { none: true };
   const answer = (m, how) => (m.length === 1 ? { one: m[0], how } : m.length ? { many: m } : null);
   const exact = answer(items.filter((x) => { const n = flat(x.name).replace(/ /g, ''), b = bare(x.name).replace(/ /g, ''); return want && (n === want || b === want); }), 'exact'); if (exact) return exact;

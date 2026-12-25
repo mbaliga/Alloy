@@ -325,7 +325,7 @@ test('CC-4b: S09 with its rear opening through the rear face gets rear case scre
   for (const label of CLAMSHELL_CHECKS) assert.ok(row(sc, label), label);
   assert.match(row(sc, 'screw engagement').detail, /^4 screws/); assert.match(row(sc, 'screw engagement').detail, /case screw rear 1 .*case screw rear 2/);
   assert.ok(Math.abs(sc.metrics.envelope_mm[2] - 2 * (halfOf(P) - 1.9) - 3.8) < 0.05, 'the built case is 3.8 mm wider than the unwidened section');
-  assert.match(row(sc, 'fits A1 mini build volume (180³)').detail, /45\.9 × 11\.3 × 28 mm/, 'bed fit is measured on the wider case');
+  assert.match(row(sc, 'fits A1 mini build volume (180³)').detail, /45\.4 × 11\.3 × 28 mm/, 'bed fit is measured on the wider case');
 });
 
 test('CC-4b: the rule is general: two rear openings, openings through both ends; a side opening still reaches through the moved wall', () => {

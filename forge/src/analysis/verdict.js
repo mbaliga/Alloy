@@ -74,7 +74,7 @@ function heatRead(kind, { result: r, setup, limits }) {
   else if (outOver) { text = `${parts.join(' and ')}: the outside is too hot to hold comfortably. It needs more surface, a heat path out, or less power.`; level = 'bad'; }
   else if (hotS === 'close' || outS === 'close') {
     const bits = [hotS === 'close' ? `the part ${num(hot)} of ${num(hotLim)} °C` : null, outS === 'close' ? `the outside ${num(out)} of ${num(outLim)} °C` : null].filter(Boolean).join(', ');
-    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would make it safe.`; level = 'warn';
+    text = `${parts.join(' and ')}: close to the limit (${bits}). That is inside the model's own margin of about ${unc} K, so it is not a clear pass; a little less power or a bit more venting would bring it clear of the limit.`; level = 'warn';
   } else {
     const room = setup && setup.conditions && setup.conditions.ambient && setup.conditions.ambient.temperature_K, amb = (Number.isFinite(room) ? room : 298.15) - 273.15, spot = est && out !== null ? amb + HEAT_SPOT * (out - amb) : null;
     if (spot !== null && spot > outLim - unc) { text = `${parts.join(' and ')}: fine inside. The outside is not settled: this estimate has one temperature per wall, and a warm spot can reach about ${deg(spot)}. Run Heat 3D before you call it safe to touch.`; level = 'info'; }
@@ -189,8 +189,9 @@ function strengthVerdict({ result: r, setup, settings, limits, bbox, frame }) {
   else if (sf < sfLim) { level = 'warn'; text = `Strength: at risk${place ? ` ${place}` : ''}. It may crack or deform in ${event}: the margin is thin (safety factor ${sig(sf, 2)}, wanted at least ${sfLim}).`; }
   else {
     const wide = sf >= 5 * sfLim, margin = wide ? 'a wide margin' : sf >= 2.5 * sfLim ? 'a good margin' : 'a small margin';
-    text = `Strength: it survives ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}.`;
-    if (!wide && sf < 2.5 * sfLim) level = 'ok';
+    // a drop is a steady push here: a wide margin compares designs, and says nothing about a real landing
+    if (preset === 'drop') { level = 'info'; text = `Strength: the plastic takes ${sf >= 99 ? 'over 99' : sig(sf, 2)} times the stress worked out for ${event}. That is a steady push on the whole side, so it does not show that it survives a real drop.`; }
+    else text = `Strength: it holds under ${event} with ${margin}${wide ? '' : ` (safety factor ${sig(sf, 2)})`}, by this estimate.`;
   }
   const peak = rowOf(r, 'peak_on_boundary') === 1 ? ' The peak sits on a voxel edge, so it may be overstated.' : '';
   const flat = preset === 'drop' ? ' A flat landing is the gentlest case. Corner and edge hits are harder and not modelled.' : '';
@@ -213,7 +214,7 @@ function fatigueVerdict({ result: r }) {
     const w = risks[0], what = `${w.mechanism.replace(/_/g, ' ')}${w.body ? ' in ' + w.body : ''}`;
     if (w.severity === 'high') { level = 'bad'; head = `At risk: ${what}, margin ${sig(w.margin, 2)} (below 1 is a failure).`; }
     else if (w.severity === 'medium') { level = 'warn'; head = `At risk: ${what}, a thin margin of ${sig(w.margin, 2)}.`; }
-    else { level = 'ok'; head = `Likely to last the target life${target !== null ? ` of ${sig(target)} years` : ''} (smallest margin ${w.margin >= 1000 ? 'over 1000' : sig(w.margin, 2)}, ${what}).`; }
+    else { level = 'ok'; head = `Likely to last the target life${target !== null ? ` of ${sig(target)} years` : ''} (smallest margin ${w.margin >= 1000 ? 'over 1000' : sig(w.margin, 2)}, ${what}), by this estimate.`; }
   }
   return { level, label: 'Fatigue', headline: head, text: `${head}${conf}${tail ? ' ' + tail + '.' : ''}`, notes, assumed: null };
 }

@@ -60,7 +60,7 @@ await page.click('#an-cancel'); await page.waitForSelector('#an-run'); assert.eq
   await page.waitForSelector('#an-remaining', { timeout: 20000 }); const left = await page.textContent('#an-remaining'); assert.match(left, /^(.+ · )?(about \d+ (s|min|h) left|~\d+ (s|min|h) left|working…|almost done)$/, left);
   await page.waitForFunction(() => !!document.querySelector('#an-result #an-verdict') || !!document.querySelector('#an-error'), null, { timeout: 300000, polling: 250 });
   const wall = (Date.now() - t0) / 1000, v = await verdict();
-  assert.match(v.text, /^Strength: it survives a 1 m drop onto its bottom with (a wide|a good|a small) margin\.$/, v.text); assert.ok(!/MPa|voxel|screening/.test(v.text), 'no technical words in the sentence');
+  assert.match(v.text, /^Strength: the plastic takes .* times the stress worked out for a 1 m drop onto its bottom\. That is a steady push on the whole side, so it does not show that it survives a real drop\.$/, v.text); assert.ok(!/MPa|voxel|screening/.test(v.text), 'no technical words in the sentence');
   assert.ok(wall < 60, `strength took ${wall.toFixed(0)} s`); console.log(`  strength: ${wall.toFixed(1)} s, ${v.text}`);
   await page.click('#an-verdict button.i'); const tip = await page.locator('.averdict-wrap .tip').textContent(); assert.match(tip, /not a drop test/); assert.match(tip, /MPa against/);
   assert.match(await page.textContent('#an-result'), /Resolution is automatic: draft/);

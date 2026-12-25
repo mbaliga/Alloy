@@ -155,6 +155,7 @@ function followMove(P, id, i, p, delta, log) {
   const c = compOf(P, id, i), k = keepOf(P, id, i);
   if (c && Array.isArray(c.box) && !c.members) {
     c.box = shiftBox(c.box, delta); if (c.set && c.set.box) c.set.box = c.box.slice();
+    if (Array.isArray(c.outline)) c.outline = c.outline.map(([y, z]) => [r3(y + delta[1]), r3(z + delta[2])]); // its (y, z) shadow goes with the box, or the checks would measure the place it left
     for (const cu of (P.pcb.cutouts || [])) if (cu.name === 'port: ' + c.name && Array.isArray(cu.box)) cu.box = shiftBox(cu.box, delta);
     log.push(`~ keep-out "${c.name}" moved with the part`);
   }

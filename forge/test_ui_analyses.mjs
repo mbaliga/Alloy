@@ -113,7 +113,7 @@ async function allFour(page, T, { airflowRefused }) { // eslint-disable-line no-
   }
   // Strength: a screening estimate with the board's weight
   const st = await runChip(page, 'structural', T + ' strength');
-  assert.match(st.text, /^Strength: (it survives a 1 m drop onto its bottom with (a wide|a good|a small) margin|at risk)/, T + ': ' + st.text); assert.ok(await page.locator('#an-verdict button.i').count() > 0, T + ': the technical caveats sit behind an i tip'); assert.ok(st.wall < 45, T + ': strength under 45 s here, took ' + st.wall);
+  assert.match(st.text, /^Strength: (the plastic takes .* times the stress worked out for a 1 m drop onto its bottom|at risk)/, T + ': ' + st.text); assert.ok(await page.locator('#an-verdict button.i').count() > 0, T + ': the technical caveats sit behind an i tip'); assert.ok(st.wall < 45, T + ': strength under 45 s here, took ' + st.wall);
   assert.ok(await metric(page, 'board_mass') > 1, T + ': the board weighs on the case'); assert.match(await page.textContent('#an-result'), /Resolution is automatic: draft/);
 }
 

@@ -10,11 +10,12 @@ import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } fro
 import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../../../core/src/checks.js';
 import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
-import { edgeConnectors } from '../../../core/src/port-edges.js';
+import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors } from '../../../core/src/device.js';
 import { plainMsg } from '../../../core/src/plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
 import { snapChecks } from './snap-checks.js'; // E4
 import { slideChecks } from './slide-checks.js'; // E4
+import { SLIDE } from '../../../core/templates/pcb-enclosure/slide.js';
 import { bedSize, BED_NAME, DENSITY } from '../../../core/src/tokens.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -62,7 +63,7 @@ export function throughWallPart(k, part, dir, outer, need) {
   const over = outer.intersect(k.box(...col));
   if (!over.solids.length) return part; // no skin over the part on that side
   const ob = k.bounds(over), face = hi ? ob.max[a] : ob.min[a], cut = col.slice(), at = hi ? face - need : face + need;
-  if (hi) { cut[2 * a] = at; cut[2 * a + 1] = face + 1; } else { cut[2 * a] = face - 1; cut[2 * a + 1] = at; }
+  if (hi) { cut[2 * a] = at; cut[2 * a + 1] = Math.max(face, bb.max[a]) + 1; } else { cut[2 * a] = Math.min(face, bb.min[a]) - 1; cut[2 * a + 1] = at; } // all of it that stands outside, however far
   if (hi ? bb.max[a] <= at : bb.min[a] >= at) return part; // the part stops short of the aperture: measured whole
   const rest = part.cut(k.box(...cut));
   if (rest.solids.length) return rest;
@@ -176,7 +177,16 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       d = skinDistance(k, tp, outer, tb ? [tb.min[0], tb.max[0], tb.min[1], tb.max[1], tb.min[2], tb.max[2]] : tp === ko || tp === meas ? [x0, x1, y0, y1, z0, z1] : [x0, x1, minY, Math.max(y1, minY + 1e-3), z0, z1]);
     } catch (e) { R.timings.skin = (R.timings.skin || 0) + Date.now() - ts; chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, false, unmeasured(e), tag); continue; }
     R.timings.skin = (R.timings.skin || 0) + Date.now() - ts;
-    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, d >= need - 1e-3, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})`, tag);
+    // a sliding lid comes down to maxLift over the tallest part, however much room is asked for: over the parts the lid's own rule holds, and below that band the full one
+    let ok = d >= need - 1e-3, over = '';
+    if (!ok && enc.architecture === 'slide' && d >= need - Math.max(0, enc.clearance - SLIDE.maxLift) - 0.031) {
+      try {
+        const top = k.bounds(outer).max[1] - need, lo = Math.max(y0, minY), below = part.cut(k.box(x0 - 1, x1 + 1, top, Math.max(y1, top) + 1, z0 - 1, z1 + 1));
+        const e = !below.solids.length ? Infinity : skinDistance(k, below, outer, [x0, x1, lo, Math.max(Math.min(y1, top), lo + 1e-3), z0, z1]);
+        if (e >= need - 1e-3) { ok = true; over = `, up to the lid, which is kept close so the board can't lift${Number.isFinite(e) ? `; ${r2(e)} mm to the walls` : ''}`; }
+      } catch (_) { /* judged on the plain distance */ }
+    }
+    chk(`wall around ${c.name} >= ${need.toFixed(1)} mm`, ok, `min ${r2(d)} mm (${how}${rs ? `; ${said.slice(2, -1)}` : ''})${over}`, tag);
   }
 
   // a body of its own next to the case (a clip, a half the shell was split into) may not run through a part either
@@ -191,8 +201,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   // contains it), run from the part's tip straight out past the far side of all body material (the shell and the cap, however deep the body is
   // there), must meet no material. A channel that stops short of the outer surface fails and says how far in the part's tip is.
   // A port closed on request (set_port remove) is reported as closed, not as a fault.
-  const edges = edgeConnectors(pcb);
-  if (edges.length) {
+  const edges = edgeConnectors(pcb), sealed = sealedConnectors(pcb).filter((s) => !edges.some((e) => e.comp.name === s.name)).map((s) => (staysInside(pcb, comps.find((c) => c.name === s.name)) ? { ...s, why: 'kept inside' } : s)), missed = sealed.filter((s) => !s.why), chosen = sealed.filter((s) => s.why);
+  if (edges.length || sealed.length) {
     const shut = [], asked = [], unm = [];
     const far = (() => { const bs = [shell, cap].filter(Boolean).map((s) => k.bounds(s)); return bs.length ? { min: [0, 1, 2].map((q) => Math.min(...bs.map((b) => b.min[q])) - 1), max: [0, 1, 2].map((q) => Math.max(...bs.map((b) => b.max[q])) + 1) } : null; })();
     for (const { comp, dir } of edges) {
@@ -203,8 +213,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
       try { const v = hit(k.box(...b)); if (v > OVERLAP_TOL) shut.push(`${comp.name} (${dir}, ${r2(v)} mm³ of body between its tip and the outside)`); } catch (e) { unm.push(`${comp.name} (${unmeasured(e)})`); }
     }
     const open = edges.length - shut.length - asked.length - unm.length;
-    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0,
-      shut.length || unm.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''} (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})`);
+    chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0 && !missed.length,
+      shut.length || unm.length || missed.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', missed.length ? `no opening: ${missed.map((s) => `${s.name} at the board's edge ${s.side}`).join(', ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''}${edges.length ? ` (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})` : ''}${chosen.length ? `; no opening, as it was marked Inside: ${chosen.map((s) => s.name).join(', ')}` : ''}`);
     // an opening that exits is not enough: a Sticks-out contact whose tip sits behind the outer surface does not stick out (round 19 Q9: pogo pins 1.6 mm
     // below the surface, behind holes, cannot reach a charger). Measured on the body: the outermost material in a column around the part's
     // cross-section (its opening plus the wall around it) against the tip. More than 0.5 mm below it fails, with the depth and what holds the face out.
@@ -304,7 +314,8 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const plate = dims.filter((_, i) => i !== ua).sort((a, b) => b - a), bedPlate = [bed[0], bed[1]].sort((a, b) => b - a);
   const fits = dims[ua] < bed[2] - margin && plate[0] < bedPlate[0] - margin && plate[1] < bedPlate[1] - margin;
   const bedLabel = bed[0] === bed[1] && bed[1] === bed[2] ? `${bed[0]}³` : bed.join('×');
-  chk(`fits ${opts.bedName || enc.bedName || BED_NAME} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
+  const stock = bedSize().every((v, i) => v === bed[i]), whose = opts.bedName || (stock ? enc.bedName || BED_NAME : 'your printer\'s'); // a bed someone set is not the default machine's, whatever its name was
+  chk(`fits ${whose} build volume (${bedLabel})`, fits, `assembled envelope ${dims.map(r1).join(' × ')} mm`);
 
   lap('volume');
   // metrics

@@ -1,5 +1,6 @@
 // E5: the station tables design_enclosure gives in box mode for the synthetic boards and the starter, as JSON on stdout. The fixture
 // fixtures/e5-box-plans.json was made with this script from origin/main before E5 (`node tools/e5-box-plans.mjs <forge dir of that tree>`);
+// The two boards with a connector at an edge that had no opening then (the HDMI, the ones that hang over) were made again when they got theirs.
 // test_shapes.mjs checks that the plans are still the same, number for number, when no part has an outline.
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';

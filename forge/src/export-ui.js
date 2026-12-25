@@ -1,6 +1,7 @@
 // Export menu items that need the live app: Report (.html) and 3MF (print plate), plus the per-body print orientation field.
 // The pure parts are src/report-html.js and src/export-3mf.js; this file gathers what they need from the project, the build, the
 // checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
+import { frameText } from '../../packages/core/src/export-frame.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { buildReportHtml } from './report-html.js';
 import { ORIENTS } from '../../packages/core/src/print-orient.js';
@@ -102,7 +103,7 @@ export function mountExports(env) {
       const sz = sizeFacts(S, S.card);
       const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed, ...(normUse(useOfHeat(S.project.analysis.conditions, x)) ? { use: useWords(useOfHeat(S.project.analysis.conditions, x)), useAssumed: !!(useOfHeat(S.project.analysis.conditions, x) || {}).assumed } : {}) }));
       let analyses = await analysisSections(S, env.runner); if (extra.analyses) analyses = analyses.filter((a) => extra.analyses.includes(a.id));
-      return { html: buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses, warnings, space: extra.space, subject: extra.subject, edition: env.edition ? env.edition() : null }), card }; // edition: Student and Personal reports say so (src/licence.js)
+      return { html: buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses, warnings, space: extra.space, subject: extra.subject, edition: env.edition ? env.edition() : null, frame: frameText(S.project) }), card }; // edition: Student and Personal reports say so (src/licence.js)
   }
   async function report() {
     if (!await built()) return;

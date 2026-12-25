@@ -16,7 +16,7 @@ import { orientOf, orientBox, turn, IDENTITY, previewCache } from './assembly.js
 import { shapesMode, outlineOfVerts, partVerts } from './part-shapes.js'; // E5: keep-outs that follow the part's shadow
 import { effAsset, live, offOf } from './part-ops.js';
 import { putSetup, stashSetup, setupOf, forgetShapes } from './yours.js'; // what a person set on a part goes over to the keep-out made in its place
-import { MAX_COMPONENTS, clusterBoxes, kindOfPart, NO_AUTO_OPENING } from './device.js';
+import { MAX_COMPONENTS, clusterBoxes, kindOfPart, reachOf, NO_AUTO_OPENING } from './device.js';
 
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -70,7 +70,10 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   const comps = [], keeps = (pcb.keep || []).filter((k) => k.source !== assetId), kept = [];
   const M = orientOf(a);
   const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
-  const flags = (p) => ({ ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }), ...(p.face ? { openDir: p.face } : {}) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
+  const bi = a.parts.findIndex((p) => live(p) && p.tag === 'board'), bb = bi >= 0 ? orientBox(ea.parts[bi].bbox, M) : null, mouthOf = (p) => { const m = reachOf(p, bb).mouth; return m ? { mouth: m } : {}; };
+  // a role nobody chose follows what the name and the place say now, so a part tagged by hand and a design from before a connector was known get their opening too
+  a.parts.forEach((p, i) => { if (live(p) && p.tag === 'component' && !p.roleSet && p.role !== 'sticks') p.role = reachOf({ ...p, bbox: orientBox(ea.parts[i].bbox, M) }, bb).sticks ? 'sticks' : 'inside'; });
+  const flags = (p) => ({ ...(p.what ? { what: p.what } : {}), ...mouthOf(p), ...(p.role === 'sticks' ? { stick: true, ...(p.roleSet ? {} : { stickAuto: true }), ...(p.face ? { openDir: p.face } : {}) } : {}), ...((p.role === 'inside' && p.roleSet) || (p.role !== 'sticks' && NO_AUTO_OPENING.has(kindOfPart(p))) ? { noOpen: true } : {}) });
   const wrapped = []; // components made from tag "component": the ones that may be merged
   // E5: with real part shapes (pcb.partShapes 'real') and the preview mesh in memory, a part's box is the true box of its vertices as drawn
   // (a turned part no longer gets the box of its turned box) and it gets an outline: its y-z shadow. No mesh: boxes, as before.

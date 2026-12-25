@@ -562,7 +562,10 @@ export function applyOps(project, ops, opts = {}) {
         P.pcb.components.splice(i, 1); log.push(`− pcb component "${op.name}"`); break;
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
-      case 'set_part_clearance': { log.push(...setPartClearance(P, op)); break; } // extra room around one part (pcb.partClearance)
+      case 'set_part_clearance': { // extra room around one part (pcb.partClearance). A case made round an imported board is fitted again as it was designed: its screws, snaps, rails and size level are worked out with the room in
+        const cp = ((P.pcb || {}).components || []).find((c) => c.name === op.part), ef = P.features.find((f) => f.type === 'enclosure'), id = ef && cp && P.assets && P.assets[cp.source] && P.assets[cp.source].kind === 'assembly' ? cp.source : null;
+        const did = setPartClearance(P, op, { refit: !id }); log.push(...did); if (id && did.length) { const d = designEnclosure(P, id, {}); P = d.project; log.push(...refitLog(d)); } break;
+      }
       case 'set_part_shapes': {
         // E5: keep-outs from the parts' boxes (the fast default) or from their real shapes (outline keep-outs, exact checks on the parts' own solids).
         // The keep-outs are made again from the tags; an enclosure is fitted again with the same settings (as a button cap does).

@@ -268,7 +268,8 @@ test('set_part_clearance: the room is stored per part, the shell steps out aroun
   const r = apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]);
   assert.deepEqual(r.project.pcb.partClearance, { USB_DATA: 0.5 }); assert.match(r.log[0], /room around "USB_DATA": \+0\.5 mm \(was \+0\)/);
   const st = (p) => p.features.find((f) => f.type === 'enclosure').spec.stations.monolith[1];
-  assert.ok(st(r.project)[1] > st(P)[1] + 0.2 && st(r.project)[7] > 0.2, 'the shell is wider where the part is wider, centred on the new span: ' + st(P) + ' -> ' + st(r.project));
+  assert.deepEqual(st(r.project), st(P), 'a plug that goes through its opening has the room in the wall that is there');
+  const head = P.pcb.components.find((c) => /^GPIO/.test(c.name)).name, g = apply(P, [{ op: 'set_part_clearance', part: head, mm: 0.5 }]).project; assert.ok(Math.abs(st(g)[4] - st(P)[4] - 0.5) < 0.02, 'the shell steps out over the tallest part: ' + st(P) + ' -> ' + st(g));
   assert.deepEqual(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0.5 }]).log, [], 'the same value again: nothing logged, so "Nothing changed"');
   assert.equal(apply(r.project, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 0 }]).project.pcb.partClearance, undefined);
   assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'USB_DATA', mm: 6 }]), /between 0 and 5/); assert.throws(() => apply(P, [{ op: 'set_part_clearance', part: 'zz', mm: 1 }]), /no part/);

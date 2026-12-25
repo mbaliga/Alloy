@@ -70,19 +70,23 @@ const COLOUR = `(?:(light|pale|dark|deep)\\s+)?\\b(${Object.keys(COLOURS).join('
 const shade = (hex, how) => (!how ? hex : [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16), to = /light|pale/.test(how) ? 255 : 0; return Math.round(v + (to - v) * 0.4).toString(16).padStart(2, '0'); }).join(''));
 const LINK = '(?:is|are|be|to be|in|to|as|should be|must be|a|an|nice|matte?|glossy|bright|plain|solid|all|completely)';
 /**
- * The colours in a sentence and what each is said of: [{ word, hex, noun, index, end }]. `noun` is the words it belongs to ('' when it names nothing: "make it red", "red").
- * bodyRe: the words that name a body here. "black case, white lid", "the lid blue", "black with a white lid", "paint the usb port red".
+ * The words of one kind in a sentence (colours, materials) and what each is said of: [{ m, noun, index, end }]. `noun` is the words it belongs to ('' when it names nothing: "make it red", "red").
+ * bodyRe: the words that name a body here. "black case, white lid", "the lid blue", "black with a white lid", "paint the usb port red", "PETG for the case and PLA for the lid".
  */
-export function coloursIn(t, bodyRe) {
-  const re = new RegExp(COLOUR, 'g'), out = []; let m;
+export function saidOf(t, bodyRe, word, link = LINK) {
+  const re = new RegExp(word, 'g'), out = []; let m;
   while ((m = re.exec(t)) && out.length < 6) {
     const end = m.index + m[0].length, after = t.slice(end), before = t.slice(0, m.index);
     let noun = null, q;
-    if ((q = new RegExp(`^\\s+((?:(?!(?:and|with|but|for|on|in|to|the|a)\\b|[,;])[\\w-]+\\s+){0,4}?)(${bodyRe})(?![\\w-])`).exec(after))) noun = q[2]; // "a red snap fit case", "white lid"
-    else if ((q = new RegExp(`(?:^|[^\\w-])(${bodyRe})\\s+(?:${LINK}\\s+)*$`).exec(before))) noun = q[1]; // "the lid is to be blue"
-    else if ((q = /(?:^\s*|[,;]\s*|\b(?:and|but|then|keep|make|paint|colou?r|print|turn|dye|have|want|leave)\s+)(?:the |my |its |a |an )?((?:(?!(?:and|with|but|make|paint|colou?r|print|turn|dye|have|want|keep|leave|it|this|that|everything|all|both|the)\b)[\w-]+\s+){1,3})$/.exec(before.replace(new RegExp(`\\s(?:${LINK}\\s+)+$`), ' ')))) noun = q[1].trim(); // "paint the usb port red": not a body, and named so
+    if ((q = /^\s+(screws?|bolts?|nuts?|inserts?|washers?|feet|foot|gaskets?|seals?)\b/.exec(after))) noun = q[1]; // "a PETG case with nylon screws"
+    else if ((q = new RegExp(`^\\s+((?:(?!(?:and|with|but|for|on|in|to|the|a)\\b|[,;])[\\w-]+\\s+){0,4}?)(${bodyRe})(?![\\w-])`).exec(after))) noun = q[2]; // "a red snap fit case", "white lid"
+    else if ((q = new RegExp(`(?:^|[^\\w-])(${bodyRe})\\s+(?:${link}\\s+)*$`).exec(before))) noun = q[1]; // "the lid is to be blue"
+    else if ((q = new RegExp(`^\\s+(?:for|on)\\s+(?:the |my |its |a )?(${bodyRe})(?![\\w-])`).exec(after))) noun = q[1]; // "petg for the case"
+    else if ((q = /(?:^\s*|[,;]\s*|\b(?:and|but|then|keep|make|paint|colou?r|print|turn|dye|have|want|leave)\s+)(?:the |my |its |a |an )?((?:(?!(?:and|with|but|make|paint|colou?r|print|turn|dye|have|want|keep|leave|it|this|that|everything|all|both|the)\b)[\w-]+\s+){1,3})$/.exec(before.replace(new RegExp(`\\s(?:${link}\\s+)+$`), ' ')))) noun = q[1].trim(); // "paint the usb port red": not a body, and named so
     else if ((q = /^\s+(?!(?:and|with|but|for|on|in|to|please|now|again|colou?r|plastic|filament|too|or|then|run|power)\b)([\w-]+)/.exec(after)) && !new RegExp(`\\b(?:${LINK})\\s*$`).test(before)) noun = q[1];
-    out.push({ word: m[0].trim(), hex: '#' + (m[3] || shade(COLOURS[m[2]], m[1])), noun: noun || '', index: m.index, end });
+    out.push({ m, noun: noun || '', index: m.index, end });
   }
   return out;
 }
+/** The colours in a sentence and what each is said of: [{ word, hex, noun, index, end }]. */
+export const coloursIn = (t, bodyRe) => saidOf(t, bodyRe, COLOUR).map(({ m, ...o }) => ({ word: m[0].trim(), hex: '#' + (m[3] || shade(COLOURS[m[2]], m[1])), ...o }));

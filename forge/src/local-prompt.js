@@ -21,6 +21,7 @@ import { withoutTallest, assumedTallText, nice } from './compact-lever.js';
 import { readUse } from './use-words.js'; // how the device is used over time (heat analyses)
 import { planMeaning } from './meaning-words.js'; // E7: part types, button caps, light pipes, labels
 import { planTemplates, hasTemplates } from '../../packages/core/src/ext/templates.js'; // E8: mounts and style packs from installed extensions
+import { askedAway } from './negated-words.js'; // "don't use screws": a no to something that is there
 import { readSentence, planDirect, unreadWords, bodyCalled, caseBodies } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
 import { planFocus } from './local-focus.js';
 const has = (t, re) => re.test(t);
@@ -83,6 +84,12 @@ function archNote(project, asm, o) {
     const pick = o.architecture === 'snap' ? log.filter((l) => /^snaps:/.test(l)) : log.filter((l) => /^slide lid: (?:the front wall|prints without support)/.test(l));
     return pick.map((l) => cap(l.replace(/^(?:snaps|slide lid):\s*/, '')) + '.').join(' ');
   } catch (e) { return ''; }
+}
+
+/** The project with the materials a sentence says already set: a snap is sized for its plastic. */
+function inPlastic(P, dr) {
+  const m = ((dr && dr.ops) || []).filter((o) => o.op === 'set_body_material'); if (!P || !m.length) return null;
+  try { return applyOps(P, m, { actor: 'user' }).project; } catch (e) { return null; }
 }
 
 /** What the clamshell holds the board with, read from the design itself (so the reply says edge clamps exactly when the build has them). */
@@ -148,10 +155,13 @@ const SHAPED = /\b(?:bullet|tapered|snout|streamlin\w*|aerodynamic|organic|smoot
 const PART_OP = /^(?:delete_part|set_part_role|rename_part|move_part|restore_part)$/;
 
 function basePlan(text, project, ctx = {}) {
-  const sen = readSentence(text);
-  if (sen.dropped.length && !sen.text) return { ops: [], run: null, say: `Nothing changed, as you asked.${RULED}`, understood: true };
-  const tail = sen.dropped.length ? ` Not used: ${quoted(sen.dropped)}: rules only read what to change.` : '';
-  const body = sen.dropped.length ? sen.text : String(text || ''), list = sen.question || !project ? [] : requests(body.replace(/^\s+|[\s.!]+$/g, ''));
+  const no = new Map(), away = (c) => { if (!no.has(c)) no.set(c, project ? askedAway(c, project) : null); return no.get(c); };
+  const sen = readSentence(text, (c) => !!away(c)), read = sen.dropped.map((c) => [c, away(c.trim())]);
+  const asks = read.map(([, x]) => (x ? x.ask || (sen.text && x.design) : null)).filter(Boolean), hints = read.map(([, x]) => x && x.note).filter(Boolean), dropped = read.filter(([, x]) => !x || !x.ask && !x.note && !(sen.text && x.design)).map(([c]) => c); // "don't use screws" on a case that has them asks for them to go
+  if (sen.dropped.length && !sen.text && !asks.length) return { ops: [], run: null, say: `Nothing changed${hints.length ? `. ${hints.join(' ')}` : ', as you asked.'}${RULED}`, understood: true };
+  const tail = (dropped.length ? ` Not used: ${quoted(dropped)}: rules only read what to change.` : '') + hints.map((x) => ` ${x}`).join('');
+  const body = sen.dropped.length ? [sen.text, ...asks].filter(Boolean).join(', ') : String(text || ''), list = sen.question || !project ? [] : requests(body.replace(/^\s+|[\s.!]+$/g, ''));
+  if (asks.length) sen.text = body;
   const r = list.length > 1 ? readSeveral(list, body, project, sen, ctx) : readPlan(body, project, sen, ctx);
   if (tail) r.say = r.say.includes(RULED) ? r.say.replace(RULED, tail + RULED) : r.say + tail;
   return r;
@@ -301,7 +311,7 @@ function readPlan(text, project, sen, ctx) {
     if (negOnly && !pre.length && Object.keys(o).length === 2) { floorMsg = notes.join(' ') || floorMsg; notes.length = 0; } // only a negation that maps to nothing: no redesign, just the reason
     if (o.clearance != null && o.clearance < 0.2) notes.push(`${o.clearance} mm of clearance leaves no room for print tolerance, so the parts may not slide in; the exact check still has to pass, and Undo brings the other back.`);
     if (o.architecture === 'clamshell') notes.push(clamshellNote(project, asm, o));
-    else if (o.architecture === 'snap' || o.architecture === 'slide') { const n = archNote(project, asm, o); if (n) notes.push(n); }
+    else if (o.architecture === 'snap' || o.architecture === 'slide') { const n = archNote(inPlastic(base, dr) || project, asm, o); if (n) notes.push(n); }
     { const b = builtAs(project, asm, o); if (o.wall != null && b.wall != null && Math.abs(b.wall - o.wall) > 1e-9) { const i = said.indexOf(`wall ${o.wall} mm`); if (i >= 0) said[i] = `wall ${b.wall} mm`; } notes.push(...b.notes.filter((n) => !notes.includes(n) && (o.wall != null || !/^Wall raised/.test(n)))); }
     if (blocked) { if (!pre.length && Object.keys(o).length === 2 && !rc.words) floorMsg = blocked; else notes.push(blocked); }
     if (cs && !pre.length) { const k = keptNote(project, asm, o, typed); if (k) notes.push(k); }
@@ -350,7 +360,10 @@ function readPlan(text, project, sen, ctx) {
     const heat = !cs && d && dr.ops.find((o) => o.op === 'set_condition' && o.item.id === 'board'); if (heat) d.power_W = heat.item.power_W; // the watts of the board go in with its first case
     const old = new Set((project.features || []).map((f) => f.id)), direct = dr.ops.filter((o) => o.op !== 'design_enclosure' && o !== heat), fresh = direct.filter((o) => /_feature$/.test(o.op) && o.id && !old.has(o.id));
     if (fresh.length) notes.push('A step this sentence makes cannot be changed in the same sentence: say that part again.');
-    ops.push(...direct.filter((o) => !fresh.includes(o))); said.unshift(...dr.said);
+    const made = d || ops.find((o) => o.op === 'design_enclosure'), stuff = made && cs ? direct.filter((o) => o.op === 'set_body_material') : []; // the material first: a snap or a wall is sized for the plastic the case is said to be in
+    if (stuff.length) ops.splice(ops.indexOf(made), 0, ...stuff);
+    ops.push(...direct.filter((o) => !fresh.includes(o) && !stuff.includes(o))); said.unshift(...dr.said);
+    if (made && !cs && made.architecture === 'snap' && direct.some((o) => o.op === 'set_body_material')) ops.push({ op: 'design_enclosure', asset: asm }); // the first case has no body to be of a plastic: made again, its snaps are sized for the one that was said
     if (own.length && !d && asm) { const k = keptNote(project, asm, ops.find((o) => o.op === 'design_enclosure')); if (k) notes.push(k); }
   }
   ops.push(...later);

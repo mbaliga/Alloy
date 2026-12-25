@@ -63,8 +63,8 @@ export function setPort(P, op) {
   return [`~ opening "${comp.name}": ${bits.join(', ') || 'changed'}`];
 }
 
-/** { op:'set_part_clearance', part, mm }: extra room around one part, 0 to 5 mm, on top of the enclosure's clearance. The shell steps out to keep its wall. */
-export function setPartClearance(P, op) {
+/** { op:'set_part_clearance', part, mm }: extra room around one part, 0 to 5 mm, on top of the enclosure's clearance. The shell steps out to keep its wall. `refit`: false = the caller designs the case again (model.js). */
+export function setPartClearance(P, op, { refit = true } = {}) {
   const { f, comp } = need(P, op);
   const n = Number(op.mm);
   if (!Number.isFinite(n) || n < 0 || n > PART_CLEARANCE_MAX) throw new Error(`mm must be between 0 and ${PART_CLEARANCE_MAX}`);
@@ -73,6 +73,6 @@ export function setPartClearance(P, op) {
   const all = { ...(P.pcb.partClearance || {}) };
   if (n > 0) all[comp.name] = rnd(n); else delete all[comp.name];
   if (Object.keys(all).length) P.pcb.partClearance = all; else delete P.pcb.partClearance;
-  if (f) { const { wall, clearance } = wallClr(P, f); f.spec = { ...(f.spec || {}), ...autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall, clearance }) }; refreshOpenings(P, f); }
+  if (f && refit) { const { wall, clearance } = wallClr(P, f); f.spec = { ...(f.spec || {}), ...autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall, clearance }) }; refreshOpenings(P, f); }
   return [`~ room around "${comp.name}": +${rnd(n)} mm (was +${rnd(cur)})`];
 }

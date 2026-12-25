@@ -4,7 +4,7 @@
 //   const S = createSession(k);
 //   const r = S.build(project)        -> { id, bodies, refs, status, params, warnings, fatal? }   (meshes are plain arrays)
 //   S.check(r.id, opts)               -> { passed, failed, checks, metrics, scorecard? }
-//   S.stepBytes(r.id, names?)         -> Uint8Array  (true B-rep STEP)
+//   S.stepBytes(r.id, names?, turn?)         -> Uint8Array  (true B-rep STEP)
 //   S.dispose(r.id)
 import { makeScope } from '../../../core/src/expr.js';
 import { TYPES } from '../../../core/src/model.js';
@@ -22,7 +22,7 @@ import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { bedDetail, bedState } from '../../../core/src/bed.js';
 import { closedRow } from '../../../core/src/box-lid.js';
-import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../../../core/src/assembly.js';
+import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3, mul3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
 import { effAsset, offOf, rotOf } from '../../../core/src/part-ops.js';
@@ -44,7 +44,9 @@ const b64ToBytes = (b64) => (typeof atob === 'function' ? Uint8Array.from(atob(b
 /** Turn a solid read from an assembly's STEP into the enclosure frame with the asset's orientation (the one the keep-out boxes and the preview use). */
 export function orientShape(shape, asset) {
   const m = orientOf(asset);
-  if (isIdentity(m)) return shape;
+  return isIdentity(m) ? shape : turnShape(shape, m);
+}
+function turnShape(shape, m) {
   const { angle, axis } = axisAngle(m);
   return shape.clone().rotate(angle, [0, 0, 0], axis);
 }
@@ -341,6 +343,28 @@ export function createSession(k, { log = () => {} } = {}) {
     (enc.grown = enc.grown || []).push(box);
   }
 
+  /**
+   * Where a move, a turn or an align has put a half of the case since it was made round the board (extra.enclosure.pose: { body: { R, t } }). The rows of the scorecard are measured
+   * on the bodies as they stand, but the sleeve's compare with the walls as they were made, so a half that was moved is a row of its own.
+   */
+  function notePose(f, before, bodies, extra, vec) {
+    const enc = extra.enclosure; if (!enc || !['transform', 'align'].includes(f.type)) return;
+    for (const n of [enc.feature.body || 'Shell', enc.feature.capBody || 'Cap']) {
+      const was = before.get(n), now = bodies.get(n); if (!was || !now || was === now) continue;
+      const p = (enc.pose ||= {})[n] ||= { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+      if (f.type === 'transform' && f.mode === 'rotate') { const c = vec(f.center || ['0', '0', '0']), R = eulerZYX(vec(f.angles)); p.R = mul3(R, p.R); p.t = apply3(R, p.t.map((v, i) => v - c[i])).map((v, i) => v + c[i]); }
+      else { const a = k.bounds(was), b = k.bounds(now); p.t = p.t.map((v, i) => v + (b.min[i] + b.max[i] - a.min[i] - a.max[i]) / 2); }
+    }
+  }
+  /** The halves that do not stand where they were made: [{ body, mm, turned }], mm = the furthest any corner went. */
+  function displaced(enc) {
+    return Object.entries((enc && enc.pose) || {}).map(([body, p]) => {
+      const made = body === (enc.feature.capBody || 'Cap') ? enc.gen.cap : enc.gen.shell; if (!made) return null;
+      const b = k.bounds(made); let mm = 0; for (let i = 0; i < 8; i++) { const q = [0, 1, 2].map((j) => (i >> j & 1 ? b.max[j] : b.min[j])); mm = Math.max(mm, Math.hypot(...apply3(p.R, q).map((v, j) => v + p.t[j] - q[j]))); }
+      return mm > 0.05 ? { body, mm, turned: Math.abs(p.R[0] + p.R[4] + p.R[8] - 3) > 1e-6 } : null;
+    }).filter(Boolean);
+  }
+
   async function build(project, { tol = 0.03, ang = 0.2 } = {}) {
     const id = nextId++;
     const sc = makeScope(project.params);
@@ -409,7 +433,7 @@ export function createSession(k, { log = () => {} } = {}) {
           else bodies.set(t, f.op === 'cut' ? cur.cut(m) : cur.intersect(m));
         }
        })();
-       noteGrown(f, before, bodies, extra, added);
+       noteGrown(f, before, bodies, extra, added); notePose(f, before, bodies, extra, vec);
        guardValid(f, before, bodies); // the enclosure's shell and cap too: a generated body is held to the same rule as a modelled one
       } catch (e) {
         bodies.clear(); for (const [n, sh] of before) bodies.set(n, sh); // a failed feature leaves every body as it was
@@ -470,6 +494,8 @@ export function createSession(k, { log = () => {} } = {}) {
       if (real) scorecard.metrics.part_shapes = real.summary;
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
+      const away = displaced(enc);
+      if (away.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, { check: 'the case stands round the board', pass: false, detail: away.map((m) => `${m.body} was ${m.turned ? 'turned' : 'moved'} after it was made round the board: up to ${Math.round(m.mm * 10) / 10} mm away from where it fits`).join('; ') }); scorecard.pass = false; }
       // CR-1 (11a): a body printed as one part must be one solid. A thick wall or a later cut can leave a loose piece inside or beside it that
       // every other row passes; checked on the bodies as built (after every feature), before "solid bodies are valid" so that row keeps its place.
       const stray = strayRow(k, [[fb, gen.shell], [fc, gen.cap]]);
@@ -500,11 +526,12 @@ export function createSession(k, { log = () => {} } = {}) {
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };
   }
 
-  function stepBytes(id, names) {
+  /** `turn`: 9 integers, the turn the file is written with (packages/core/src/export-frame.js). */
+  function stepBytes(id, names, turn = null) {
     const rec = builds.get(id); if (!rec) throw new Error('build was disposed');
-    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape, name }));
+    const list = [...rec.bodies].filter(([n]) => !names || names.includes(n)).map(([name, shape]) => ({ shape: turn ? turnShape(shape, turn) : shape, name }));
     if (!list.length) throw new Error('nothing to export');
-    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b));
+    return k.stepBlob(list).arrayBuffer().then((b) => new Uint8Array(b)).finally(() => { if (turn) k.dispose(...list.map((x) => x.shape)); });
   }
   function dispose(id) {
     const rec = builds.get(id); if (!rec) return;

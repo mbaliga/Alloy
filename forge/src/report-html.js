@@ -158,6 +158,7 @@ export function buildReportHtml(d) {
     out.push(`<p class="dim sub">Mass is the printed plastic only (volume × density: ${esc(sizeNow.density_text || `${sizeNow.density} g/cm³, the project setting`)}). It is an estimate and ignores infill and walls the slicer will choose.${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
   }
   if ((sizeNow.bodies || []).length) out.push(table(['Body', `Size (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
+  if (d.frame) out.push(`<p class="dim sub" id="r-frame">${esc(d.frame)}</p>`);
   out.push('</section>');
 
   // 4 analyses

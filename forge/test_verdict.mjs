@@ -84,18 +84,19 @@ test('fatigue: the headline starts with a verdict sentence (likely to last, or a
   assert.match(verdictFor({ id: 'fatigue', result: res([flag({ confidence: 'low' })]), setup: setup() }).text, /Low confidence: typical or assumed data\./);
 });
 
-test('strength: one plain sentence (survives ... with a wide margin / at risk at the ...), the technical caveats behind a tip', () => {
+test('strength: one plain sentence (how far the stress stays below / at risk at the ...), the technical caveats behind a tip', () => {
   const body = { name: 'Shell', material: { name: 'PLA', props: { yield_strength: 45e6 } } }, bbox = { min: [0, 0, 0], max: [60, 20, 30] };
   const r = { summary: rows({ max_von_mises: 0.58, min_safety_factor: 44.3, peak_on_boundary: 1 }), warnings: [], fields: [], validity: 'estimate' };
   let v = verdictFor({ id: 'structural', result: r, setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM });
-  assert.equal(v.level, 'ok'); assert.equal(v.text, 'Strength: it survives a 1 m drop onto its bottom with a wide margin.');
+  assert.equal(v.level, 'info', 'a drop is never a pass'); assert.equal(v.text, 'Strength: the plastic takes 44 times the stress worked out for a 1 m drop onto its bottom. That is a steady push on the whole side, so it does not show that it survives a real drop.');
+  for (const m of [1, 3, 10]) assert.doesNotMatch(verdictFor({ id: 'structural', result: r, setup: setup([], [body]), settings: { preset: 'drop', drop_m: m }, limits: LIM }).text, /it survives (?!a real drop\.$)|it holds|margin/);
   assert.match(v.tip, /not a drop test/); assert.match(v.tip, /0\.58 MPa against 45 MPa yield/); assert.match(v.tip, /safety factor 44/); assert.match(v.tip, /voxel edge/); assert.ok(!/MPa/.test(v.text) && !/voxel/.test(v.text), 'no technical words in the sentence');
   const at = (where) => ({ summary: rows({ max_von_mises: 40, min_safety_factor: 1.1 }).map((x) => (x.metric === 'min_safety_factor' ? { ...x, where } : x)), warnings: [], fields: [], validity: 'estimate' });
   v = verdictFor({ id: 'structural', result: at([55, 10, 15]), setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM, bbox }); assert.equal(v.level, 'warn'); assert.match(v.text, /^Strength: at risk at the right end\. It may crack or deform in a 1 m drop onto its bottom: the margin is thin \(safety factor 1\.1/);
   v = verdictFor({ id: 'structural', result: at([30, 10, 29]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk at the top/);
   v = verdictFor({ id: 'structural', result: at([30, 10, 15]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk in the middle/);
   v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 90, min_safety_factor: 0.5 }) }, setup: setup([], [body]), settings: {}, limits: LIM }); assert.equal(v.level, 'bad'); assert.match(v.text, /would likely break/); assert.match(v.text, /the loads you set/);
-  v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 10, min_safety_factor: 6 }) }, setup: setup([], [body]), settings: { preset: 'drop' }, limits: LIM }); assert.match(v.text, /with a good margin/); assert.match(v.text, /safety factor 6/);
+  v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 10, min_safety_factor: 6 }) }, setup: setup([], [body]), settings: {}, limits: LIM }); assert.match(v.text, /^Strength: it holds under the loads you set with a good margin \(safety factor 6\), by this estimate\.$/); assert.equal(v.level, 'ok');
   v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 3408, max_displacement: 1324 }), noStrength: ['Shell'] }, setup: setup([], [{ name: 'Shell', material: { name: 'Mine', props: {} } }]), settings: {}, limits: LIM });
   assert.equal(v.level, 'warn'); assert.match(v.text, /cannot say whether it holds\. The material of Shell has no strength/); assert.doesNotMatch(v.text, /survives|margin/);
 });

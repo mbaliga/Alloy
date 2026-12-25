@@ -2,17 +2,27 @@
 // checks pass by construction and the log says what was done. Pure functions over the document (Node-testable); the geometry is built by
 // templates/pcb-enclosure/clamshell.js from what this writes into the enclosure's spec (spec.clamshell, the station table, the frame).
 //
-// Mounting holes come from two places:
+// Mounting holes come from three places, the first that is there:
 //   asset.holes      [{ center: [x, y, z], diameter, axis?: [0, 0, 1], name? }] in the file's own frame (a STEP or mesh import that knows them)
 //   pcb.board.holes  the IDF drill table (src/ecad/idf.js): { center: [x, z], diameter, mounting, panel } on the board plane; mounting holes only
-// Both are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
-import { orientOf, orientBox, apply3 } from './assembly.js';
+//   part.holes       what the board's own solid shows (board-holes.js): every STEP board
+// All are turned into the enclosure frame with the asset's orientation (and a moved board's offset), the same transform as the keep-outs.
+import { orientOf, orientBox, apply3, previewCache } from './assembly.js';
+import { plateHoles } from './board-holes.js';
 import { effAsset, live } from './part-ops.js';
 import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 import { clamshellPlan, CLAM, fastenerForHole } from '../templates/pcb-enclosure/clamshell.js';
 
 export const ARCHITECTURES = ['sleeve', 'clamshell', 'snap', 'slide']; // E4 adds snap (snap-fit halves) and slide (sliding lid)
 const r2 = (v) => Math.round(v * 100) / 100;
+
+/** The holes the board's own solid shows; for a board read before they were kept, from its preview when that is in memory. */
+function solidHoles(a, id, i) {
+  if (Array.isArray(a.parts[i].holes)) return a.parts[i].holes;
+  const pv = previewCache.get(id, a), r = pv && pv.parts[i]; if (!r) return [];
+  const pos = pv.pos.slice(r.v0 * 3, (r.v0 + r.vn) * 3), idx = pv.idx.slice(r.t0 * 3, (r.t0 + r.tn) * 3).map((v) => v - r.v0);
+  return plateHoles(pos, idx);
+}
 
 /** The board's mounting holes in the enclosure frame: { holes: [{ x, z, d, name }], skipped: [reason] }. */
 export function mountingHoles(project, assetId) {
@@ -33,7 +43,7 @@ export function mountingHoles(project, assetId) {
   else if (project.pcb && project.pcb.board && Array.isArray(project.pcb.board.holes)) {
     // IDF: the board plane is the file's x-z plane (idf.js maps the drill table's (x, y) to (x, -y) there), the hole axis is the file's y
     project.pcb.board.holes.filter((h) => h.mounting && !h.panel).forEach((h, i) => add([h.center[0], 0, h.center[1]], [0, 1, 0], +h.diameter, h.refdes || `hole ${i + 1}`));
-  }
+  } else if (bi >= 0) solidHoles(a, assetId, bi).forEach((h, i) => add(h.center, h.axis, +h.diameter, `hole ${i + 1}`));
   return out;
 }
 

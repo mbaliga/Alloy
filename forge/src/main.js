@@ -15,11 +15,12 @@ import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
 import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
-import { frameOfProject, sideWord } from '../../packages/core/src/sides.js';
+import { frameOfProject, sideWord, sideOf } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
-import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
+import { buildIdfProject, mountBoardImport, readIdfFiles, isIdfFile } from './ecad/idf.js';
+import { replaceWithIdf } from './ecad/idf-diff.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
 import { readAgain, guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
 import { summaryOf, wrapSentence, recessText, sizeHint } from '../../packages/core/src/device.js';
@@ -46,7 +47,10 @@ import { runChecks } from '../../packages/core/src/checks.js';
 import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
 import { setCaseField, refitNotes } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
-import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
+import { exportFrame, inFrame, frameText } from '../../packages/core/src/export-frame.js';
+import { nameFields } from './field-names.js'; // what a screen reader calls each field of the Inspector
+import { addTurn, turnFrom } from './turns.js';
+import { mountTools, FEATURE_ITEMS, centreHit, withWall } from './tools.js'; // the three creation tools: Feature, Draw, Modify
 import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
 import { createOcctClient } from '../../packages/kernel/src/occt/client.js';
 import { createToolRegistry } from './tools/registry.js';
@@ -572,7 +576,8 @@ function tipToggle(text) {
   return [btn, tip];
 }
 
-function renderInspector() {
+function renderInspector() { drawInspector(); nameFields($('#insp')); }
+function drawInspector() {
   const box = $('#insp'); box.textContent = '';
   const f = selFeature();
   $('#inspsec').classList.toggle('slim', !f && !S.selBody);
@@ -666,8 +671,8 @@ function renderBodyInspector(box) {
       ib(ic, tip, () => addF('transform', { name: md[0].toUpperCase() + md.slice(1) + ' ' + name, mode: md, center: ctr.map(String), ...(md === 'twist' ? { amount: '45' } : md === 'taper' ? { amount: '0.7' } : md === 'bend' ? { amount: '30', axis: sz[0] >= sz[1] ? 'x' : 'y' } : {}) }), m.locked, { 'data-tf': md }, `${tip} ${name}`))));
     box.append(h('div', { class: 'sub' }, 'Add to body'));
     box.append(h('div', { class: 'chips ichips' },
-      ib('circle-dot', 'Hole', () => addF('hole', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.max[2]))], dir: '-z', op: 'cut' }), m.locked, { 'data-add': 'hole' }, 'Hole: cut a hole at the top centre'),
-      ib('cone', 'Boss', () => addF('standoff', { pos: [String(ctr[0]), String(ctr[1]), String(r3(b.bbox.min[2]))], op: 'add' }), m.locked, { 'data-add': 'boss' }, 'Boss: add a standoff at the bottom centre'),
+      ib('circle-dot', 'Hole', () => { const { type, ...f } = FEATURE_ITEMS.find((x) => x.id === 'hole').make(withWall(centreHit('feature', { body: name, bodies: [b], frame: frameOfProject(S.project) }), [b])); addF(type, f); }, m.locked, { 'data-add': 'hole' }, 'Hole: cut a hole at the top centre'),
+      ib('cone', 'Boss', () => { const up = sideOf('top', frameOfProject(S.project)), k = 'xyz'.indexOf(up[1]); addF('standoff', { pos: ctr.map((v, i) => String(i === k ? r3(b.bbox.min[i]) : v)), dir: up, op: 'add' }); }, m.locked, { 'data-add': 'boss' }, 'Boss: add a standoff at the bottom centre'),
       ib('split', 'Split', () => addF('split', { axis: 'z', offset: String(ctr[2]), other: name + 'Top' }), m.locked, { 'data-add': 'split' }, 'Split the body in two at its middle'),
       ib('upload', 'Export STL', () => doExport('stl', name), false, { 'data-add': 'export' }, `Export ${name} as STL`)));
   }
@@ -838,7 +843,7 @@ function transformGizmo(f) {
   let ctr, ang0; try { ctr = f.center.map(sc.ev); ang0 = f.angles.map(sc.ev); } catch (_) { return { why: 'The centre or angles are expressions that cannot be read' }; }
   view.attachGizmo(ctr, ang0, 'rotate', snapOpts(), gizmoCbs((v, p) => {
     p.features.find((x) => x.id === f.id).angles = f.angles.map((e, i) => writeDelta(e, ang0[i], v.rot[i])); return p;
-  }, null, (v) => view.setBodyPreview(f.body, { rot: sub3(v.rot, ang0), centre: ctr })));
+  }, null, (v) => view.setBodyPreview(f.body, { rot: turnFrom(ang0, v.rot), centre: ctr })));
   return null;
 }
 const noBody = (name) => ({ why: buildGate.isBuilding() ? 'Building…' : `${name || 'This'} has no solid yet: nothing to ${gzVerb()}` });
@@ -866,7 +871,7 @@ function bodyGizmo(name, note) {
       p.features.push(defaultFeature('transform', { id: newId, name: 'Move ' + name, body: name, mode: 'move', offset: d.map((x) => String(r3(x))) }));
     } else {
       if (last && last.type === 'transform' && last.mode === 'rotate' && !last.locked && sameCentre(last)) {
-        try { last.angles = last.angles.map((e, i) => { const x = sc.ev(e); return writeDelta(e, x, x + v.rot[i]); }); return p; } catch (_) {}
+        try { const sum = addTurn(last.angles, last.angles.map(sc.ev), v.rot, writeDelta); if (sum) { last.angles = sum; return p; } } catch (_) {}
       }
       p.features.push(defaultFeature('transform', { id: newId, name: 'Rotate ' + name, body: name, mode: 'rotate', center: c0.map(String), angles: v.rot.map((x) => String(r3(x))) }));
     }
@@ -1062,13 +1067,32 @@ function loadExample() {
   S.project = keepUnits(starterProject()); S.undo = []; S.undoL = []; S.redo = []; S.redoL = []; S.fitted = false; S.solo = null; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false;
   scheduleRebuild(); renderTop(); starterHint(); blip(980);
 }
-// What a person gives the app to start from: a STEP is read as a board with parts, an STL or OBJ as one model, a .json as a project.
-function uploadFile(file) {
-  if (!file) return;
+// What a person gives the app to start from: a STEP or an IDF pair is read as a board with parts, an STL or OBJ as one model, a .json as a project.
+function uploadFiles(files) {
+  const list = [...(files || [])]; if (!list.length) return;
   S.asmReplace = null; // a new file, not the same board read again for its preview
-  const k = uploadKind(file.name);
-  if (!k) { say('Not a file Forge reads. Use STEP, STL or OBJ (or an Alloy .json project).'); return; }
-  return k === 'step' ? doImportAssembly(file) : doImport(file);
+  if (list.some(isIdfFile)) return readIdfFiles(list).then(openIdf).catch((e) => say(String(e.message || e)));
+  const k = uploadKind(list[0].name);
+  if (!k) { say('Not a file Forge reads. Use STEP, an IDF .emn and .emp pair, STL or OBJ (or an Alloy .json project).'); return; }
+  if (list.length > 1) { say(`Drop one file at a time: ${list.length} came at once, so none was opened. Only an IDF board is two files, .emn and .emp.`); return; }
+  return k === 'step' ? doImportAssembly(list[0]) : doImport(list[0]);
+}
+// An IDF pair: a new design round the board, or the board of this design replaced by a newer one (Replace board file).
+async function openIdf(data) {
+  const previous = S.project, re = S.asmReplace && previous.assets[S.asmReplace] ? S.asmReplace : null;
+  if (!re && hasWork(previous) && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
+  const id = re || 'asm-idf-' + Date.now().toString(36);
+  const { project, asset, preview, said } = re ? await replaceWithIdf(previous, id, data, wasm) : await buildIdfProject(data, wasm, id);
+  if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
+  if (reviewUi) reviewUi.cancel(true); delete S.asmPrev[id];
+  S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.solo = null;
+  previewCache.put(id, asset, preview);
+  commit(project);
+  const mounts = data.holes.filter((hole) => hole.mounting && !hole.panel).length;
+  const routing = data.keepouts.some(({ kind }) => kind !== 'PLACE_KEEPOUT') ? ' Routing and via keep-outs are saved as board data.' : '';
+  const notes = data.omitted.length ? ` Skipped IDF sections: ${data.omitted.join(', ')}.` : '';
+  say(re ? said + notes : `Read IDF board ${asset.name} with ${mounts} mounting ${mounts === 1 ? 'hole' : 'holes'}. Ask for an enclosure, or press design.${routing}${notes}`);
+  showSheet('layers');
 }
 function openWizard() {
   const d = $('#wizard'), body = $('#wbody'); body.textContent = '';
@@ -1245,14 +1269,15 @@ async function doExport(kind, body) {
   if (!await built()) return;
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
-  if (kind === 'stl') download(toSTL(bodies), `${slug()}${body ? '_' + body : ''}.stl`);
-  if (kind === 'obj') download(toOBJ(bodies), `${slug()}.obj`);
+  const frame = exportFrame(S.project), placed = inFrame(bodies, frame); // next to the board, as its own file has it
+  if (kind === 'stl') download(toSTL(placed), `${slug()}${body ? '_' + body : ''}.stl`);
+  if (kind === 'obj') download(toOBJ(placed), `${slug()}.obj`);
   if (kind === 'step') {
     if (S.result.kernel === 'occt') { // true B-rep STEP from the OCCT kernel (not the faceted writer)
-      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
+      ux2 && ux2.toast(`Preparing ${slug()}.stp…`, 9000); S.result.stepBlob(body ? [body] : undefined, frame && frame.m).then((b) => download(b, `${slug()}.stp`)).catch((e) => say('✕ STEP export: ' + e.message));
       return;
     }
-    download(toSTEP(bodies, slug()), `${slug()}.stp`);
+    download(toSTEP(placed, slug()), `${slug()}.stp`);
   }
 }
 async function doImportAssembly(file) {
@@ -1305,7 +1330,7 @@ async function doImportAssembly(file) {
 }
 async function doImport(file) {
   if (!file) return;
-  if (S.startPick) { S.startPick = false; return uploadFile(file); }
+  if (S.startPick) { S.startPick = false; return uploadFiles([file]); }
   if (S.asmPending) { S.asmPending = false; return doImportAssembly(file); }
   if (file.name.endsWith('.json')) {
     try { const p = JSON.parse(await file.text()); if (!p.features) throw new Error('not an Alloy Forge project'); if (!isEmptyProject(S.project) && !await confirmReplace('Open project', [`It is replaced by "${p.name || 'Untitled'}" from ${file.name}`])) return; S.fitted = false; S.solo = null; commit(openUnits(migrate(p))); S.sel = null; } catch (e) { say('Could not open: ' + e.message); }
@@ -1576,26 +1601,12 @@ async function boot() {
   };
   const pickFile = mountBoardImport($('#file'), {
     hint: $('#impasm small'),
-    accepts: { start: START_ACCEPT }, // the start card's Upload a PCB takes a STEP, STL or OBJ
+    accepts: { start: START_ACCEPT }, // the start card's Upload a PCB takes a STEP, an IDF pair, an STL or OBJ
     onFile: (file, kind) => {
       if (kind) { S.asmPending = kind === 'assembly'; S.startPick = kind === 'start'; }
       return doImport(file);
     },
-    onIdf: async (data) => {
-      const previous = S.project;
-      if (hasWork(previous) && !(await confirmReplace('Import PCB assembly', [`Open the IDF board ${data.name}`]))) return;
-      const id = 'asm-idf-' + Date.now().toString(36);
-      const { project, asset, preview } = await buildIdfProject(data, wasm, id);
-      if (S.project !== previous) throw new Error('The project changed during import. Select the IDF pair again.');
-      S.asmReplace = null; S.asmSel = null; S.sel = null; S.selBody = null; S.fitted = false; S.solo = null;
-      previewCache.put(id, asset, preview);
-      commit(project);
-      const mounts = data.holes.filter((hole) => hole.mounting && !hole.panel).length;
-      const routing = data.keepouts.some(({ kind }) => kind !== 'PLACE_KEEPOUT') ? ' Routing and via keep-outs are saved as board data.' : '';
-      const notes = data.omitted.length ? ` Skipped IDF sections: ${data.omitted.join(', ')}.` : '';
-      say(`Read IDF board ${asset.name} with ${mounts} mounting ${mounts === 1 ? 'hole' : 'holes'}. Ask for an enclosure, or press design.${routing}${notes}`);
-      showSheet('layers');
-    },
+    onIdf: openIdf,
     onError: (error) => say(String(error.message || error)),
   });
   const openKernel = () => { renderKState(); $('#kerneldlg').showModal(); }; $('#kclose').onclick = () => $('#kerneldlg').close();
@@ -1617,6 +1628,7 @@ async function boot() {
     item('STEP', () => doExport('step')); item('STL (all bodies)', () => doExport('stl'));
     S.result.bodies.forEach((b) => item(`STL — ${b.name}`, () => doExport('stl', b.name)));
     item('OBJ', () => doExport('obj')); item('3MF (print plate)', () => exportsFor().threeMF()); item('Report (.html)', () => exportsFor().report()); item('Project (.json)', () => doExport('json'));
+    const stands = frameText(S.project); if (stands) exp.append(h('div', { class: 'mh', id: 'exp-frame' }, stands));
     const lic = licence(); if (lic.state.mode !== 'licensed') exp.append(h('div', { class: 'mh', id: 'exp-lic', 'data-mode': lic.state.mode }, lic.line())); // the trial days left, quietly, under the list
     if (matchMedia('(max-width:899px)').matches) { $('#hsec').classList.remove('open'); togglePop(exp, $('#hmore'), 'below'); return; } // phone: the "..." menu closes first and the list opens under its button, never on top of it
     const open = exp.hidden; closePops(); exp.hidden = !open;
@@ -1782,7 +1794,7 @@ async function boot() {
   addEventListener('drop', (e) => {
     if (!hasFile(e)) return; e.preventDefault();
     if ([...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'))) return; // a dialog is open: the file is not for the project
-    uploadFile(e.dataTransfer.files[0]);
+    uploadFiles(e.dataTransfer.files);
   });
   openFilePickers(); // phones grey out .step and .stl in a filtered picker
   appUi = mountApp({ $, h, tip: tipToggle, blip, keep, whole: () => work.whole, native: nativePlatform(), saveProject: saveProjectFile, hasProject: () => !isEmptyProject(S.project), hasLicence: () => licence().state.mode === 'licensed' });

@@ -538,7 +538,7 @@
 ["case","make the hdmi opening 2 mm wider and 1 mm taller",[{"op":"set_port","part":"MINI_HDMI","pad_w":1.3,"pad_h":0.8}],"",""],
 ["case","set the hdmi opening to 14 x 6",[{"op":"set_port","part":"MINI_HDMI","pad_w":1.4,"pad_h":1.4}],"",""],
 ["board","Make an enclosure out of PETG 2 mm thick",[{"op":"design_enclosure","asset":"asm-starter","wall":2},{"op":"set_body_material","body":"Shell","material":"petg"},{"op":"set_body_material","body":"Cap","material":"petg"}],"",""],
-["case","make it out of aluminium 2 mm thick",[{"op":"design_enclosure","asset":"asm-starter","wall":2},{"op":"set_body_material","body":"Shell","material":"al6061"},{"op":"set_body_material","body":"Cap","material":"al6061"}],"",""],
+["case","make it out of aluminium 2 mm thick",[{"op":"set_body_material","body":"Shell","material":"al6061"},{"op":"set_body_material","body":"Cap","material":"al6061"},{"op":"design_enclosure","asset":"asm-starter","wall":2}],"",""],
 ["board","A black case with a sliding lid",[{"op":"design_enclosure","asset":"asm-starter","architecture":"slide"},{"op":"set_body_color","body":"Shell","color":"#1d1f21"},{"op":"set_body_color","body":"Cap","color":"#1d1f21"}],"","sliding lid"],
 ["board","red case with a black sliding lid",[{"op":"design_enclosure","asset":"asm-starter","architecture":"slide"},{"op":"set_body_color","body":"Shell","color":"#c0392b"},{"op":"set_body_color","body":"Cap","color":"#1d1f21"}],"",""],
 ["clamshell","walls 1.2 mm",[{"op":"design_enclosure","asset":"asm-starter","wall":1.2}],"","(wall 1.6 mm). Wall raised to 1.6 mm"],

@@ -6,17 +6,17 @@ export const YOURS = {
   // pcb.components[]: the room kept free for a part, made from the tagged parts (pcb-tags.js)
   component: {
     yours: list('mass_g stiffness shock_limit_g locked clearance sensitive emitter edgeSlot', 'exposed paddle set'),
-    made: list('name kind role box cyl outline source part', 'members insert cradle wall opening openDir stick stickAuto', 'noOpen flushTip tipRecess recessBy recessGap recessN recessParts recessBoard'),
+    made: list('name kind role box cyl outline source part', 'members insert cradle wall opening openDir stick stickAuto', 'what mouth noOpen flushTip tipRecess recessBy recessGap recessN recessParts recessBoard'),
   },
   // assets[].parts[]: a solid of an imported assembly (part-ops.js); made is what the file says
   part: {
     yours: list('name tag role roleSet face hidden deleted offset', 'rot locked setup raw comp ncomp'),
-    made: list('i key tris bbox vol'),
+    made: list('i key tris bbox vol holes what'),
   },
   // assets[]: the imported assembly itself
   assembly: {
     yours: list('name orient guess power_W starter holes parts'),
-    made: list('kind tris bbox stepB64 sig stepDropped'),
+    made: list('kind tris bbox stepB64 sig stepDropped axes'),
   },
   // the enclosure step (assembly-design.js); spec is the table below
   enclosure: {
@@ -100,7 +100,7 @@ export function carryAssembly(old, fresh) {
   const a = JSON.parse(JSON.stringify(old)), was = solidsOf(old.parts), now = fresh.parts.map((p, i) => keyOf(p, i, fresh.parts));
   const same = was.length === now.length && was.every((s, i) => s.key == null || s.key === now[i]), split = old.parts.some((p) => p.raw != null);
   const out = { ...Object.fromEntries(Object.entries(fresh).filter(([k]) => YOURS.assembly.made.includes(k))), added: [], gone: [] };
-  const over = (p, f) => { const q = { ...p }; for (const k of FILE) if (f[k] !== undefined) q[k] = JSON.parse(JSON.stringify(f[k])); return q; };
+  const over = (p, f) => { const q = { ...p }; for (const k of FILE) if (f[k] !== undefined) q[k] = JSON.parse(JSON.stringify(f[k])); for (const k of ['holes', 'what']) if (f[k] === undefined) delete q[k]; return q; };
   const { added, gone, ...file } = out, map = new Map(); for (const k of YOURS.assembly.made) if (!(k in file)) delete a[k];
   if (same && split) { // the pieces are found again in the solids by the same rule, so the list stays as it is
     a.parts = a.parts.map((p, i) => { map.set(i, i); return p.comp == null ? { ...over(p, fresh.parts[p.raw ?? i]), i } : p; });

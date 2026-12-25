@@ -12,7 +12,7 @@ export const partSelection = { cur: null };
 
 /** The last assembly of a design: { id, a } | null. */
 const assemblyOf = (project) => { const id = Object.keys((project && project.assets) || {}).filter((k) => project.assets[k] && project.assets[k].kind === 'assembly').pop(); return id ? { id, a: project.assets[id] } : null; };
-const itemsOf = (a) => a.parts.map((p, i) => ({ name: p.name, i })).filter(({ i }) => live(a.parts[i]));
+const itemsOf = (a) => a.parts.map((p, i) => ({ name: p.name, what: p.what, i })).filter(({ i }) => live(a.parts[i]));
 /** The names of the parts that are there, for the reader that sets names aside before it looks for numbers. */
 export const partNames = (project) => { const x = assemblyOf(project); return x ? itemsOf(x.a).map((p) => p.name) : []; };
 
@@ -69,6 +69,7 @@ function plan(text, project, sel) {
     return reply([{ op: 'rename_part', asset: id, part: target, name: nn }], `Renaming "${a.parts[target].name}" to "${nn}".`);
   }
   if (/^(?:move|nudge|shift|raise|lower)$/.test(verb)) {
+    if (/\b(?:openings?|cut-?outs?)\b/.test(rest) && ((project.pcb || {}).components || []).some((c) => c.opening)) return NONE; // the hole in the wall, not the part behind it (direct-words.js)
     const mm = amountIn(rest), dir = moveIn(partNames(project).reduce((q, n) => (n.length > 1 ? q.split(n.toLowerCase()).join(' ') : q), t.toLowerCase()), 'case'); // the parts of a board stand the way its case does // a part called LEFT_BTN does not say left
     if (!mm || !dir) return NONE;
     const amount = Math.abs(mm.mm);

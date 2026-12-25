@@ -1,5 +1,5 @@
 // The empty start: a new project has nothing in it, so the first screen is the grid with ONE card that asks for the board.
-//   - primary: Upload a PCB (STEP; an STL or OBJ is taken too, and a file dropped anywhere on the window does the same);
+//   - primary: Upload a PCB (STEP or an IDF .emn and .emp pair; an STL or OBJ is taken too, and a file dropped anywhere on the window does the same);
 //   - secondary: the Pi Zero 2 W example (the old first screen, its assumed values still labelled).
 // The card exists only while the project is empty (the middle of the view is canvas once a model is loaded). It disappears as soon as there is
 // anything in the project and does not come back by itself: only "New project" asks for it again. Pure helpers are exported for tests.
@@ -13,21 +13,22 @@ export const startEmpty = () => (typeof window !== 'undefined' && typeof window.
 /** True when the project has nothing in it: no steps and no imported board or model. */
 export const isEmptyProject = (P) => !!P && !(P.features || []).length && !Object.keys(P.assets || {}).length;
 
-/** The kind of a dropped or chosen file, by name: 'step' (a board or assembly), 'mesh' (STL, OBJ), 'project' (.json) or '' (not taken). */
+/** The kind of a dropped or chosen file, by name: 'step' (a board or assembly), 'idf' (half of an IDF pair), 'mesh' (STL, OBJ), 'project' (.json) or '' (not taken). */
 export function uploadKind(name) {
   const ext = String(name || '').toLowerCase().split('.').pop();
   if (ext === 'stp' || ext === 'step') return 'step';
   if (ext === 'stl' || ext === 'obj') return 'mesh';
+  if (ext === 'emn' || ext === 'emp') return 'idf';
   if (ext === 'json') return 'project';
   return '';
 }
 
-export const START_ACCEPT = '.stp,.step,.stl,.obj';
+export const START_ACCEPT = '.stp,.step,.emn,.emp,.stl,.obj';
 export const START_COPY = {
   label: 'New project',
   line: 'The enclosure is designed around your board.',
   upload: 'Upload a PCB',
-  formats: 'STEP, STL or OBJ. Or drop a file here.',
+  formats: 'STEP, an IDF pair, STL or OBJ. Or drop it here.',
   recent: 'Recent projects',
   example: 'Try the Pi Zero 2 W example',
   exampleTip: 'Outline and ports are from the official drawing. Heights, chip and power are assumed.',

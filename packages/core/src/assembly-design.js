@@ -142,7 +142,7 @@ export function guessTags(asset) {
   if (bi >= 0) { tags[bi] = 'board'; roles[bi] = 'board'; }
   const caseIdx = findCase(parts, bi); for (const i of caseIdx) { tags[i] = 'case'; roles[i] = 'case'; }
   let n = 0;
-  parts.forEach((p, i) => { if (tags[i]) return; tags[i] = 'component'; roles[i] = autoRoleOf(p); n++; });
+  parts.forEach((p, i) => { if (tags[i]) return; tags[i] = 'component'; roles[i] = autoRoleOf(p, bi >= 0 ? parts[bi].bbox : null); n++; });
   return back({ tags, roles, board: bi, components: n, cases: caseIdx.length, ignored: 0, device: bi < 0, why: bi0.why });
 }
 /** Write a guess onto the assembly's parts (tags, roles) and say what it decided in `asset.guess`. */
@@ -160,9 +160,12 @@ export function readAgain(project, id, fresh) {
   const P = clone(project), c = carryAssembly(P.assets[id], fresh), n = (k, one, more) => `${k} ${k === 1 ? one : more}`;
   if (!c.kept) { fresh = clone(fresh); fresh.orient = guessOrient(fresh); applyGuess(fresh, guessTags(fresh)); c.asset = fresh; }
   P.assets[id] = c.asset;
+  // a STEP in the place of an IDF pair, or the other way round: each has its own axes, so the turn is worked out again; the drill table and the placements of an IDF board go with its file
+  const other = !!project.assets[id].axes !== !!fresh.axes;
+  if (other) { c.asset.orient = fresh.axes ? fresh.orient : guessOrient(c.asset); forgetShapes(P, id); } if (!fresh.axes && P.pcb && P.pcb.board && P.pcb.board.placements) delete P.pcb.board;
   const old = new Set(c.map.values()), before = project.assets[id].parts, off = (p, q) => ['min', 'max'].some((k) => p.bbox[k].some((v, i) => Math.abs(v - q.bbox[k][i]) > 0.05));
   const moved = [...c.map].filter(([i, n2]) => off(before[i], c.asset.parts[n2])).map(([, n2]) => c.asset.parts[n2].name);
-  if (c.same && !moved.length) return { project: P, said: `Read ${c.asset.name} again. What you set on it is as it was.` };
+  if (c.same && !moved.length && !other) return { project: P, said: `Read ${c.asset.name} again. What you set on it is as it was.` };
   if (c.kept && !c.same) { const g = guessTags(c.asset), hasBoard = c.asset.parts.some((p, i) => old.has(i) && p.tag === 'board' && !p.deleted); c.asset.parts.forEach((p, i) => { if (old.has(i)) return; p.tag = g.tags[i] === 'board' && hasBoard ? 'component' : g.tags[i] || ''; if (g.roles[i] === 'sticks' || g.roles[i] === 'inside') p.role = g.roles[i]; }); }
   const pcb = P.pcb || {}, used = (pcb.components || []).some((x) => x.source === id), cased = used && P.features.some((f) => f.type === 'enclosure'); renumber(pcb, id, c.map);
   const Q = used ? pcbFromTags(P, id, { addFeature: false }).project : P, names = [...c.gone, ...c.added, ...moved]; if (cased) Q.pcb.stale = { parts: names.slice(0, 12), why: 'changed', board: false };
@@ -333,6 +336,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     }
   }
   const dirs0 = openingDirs(P.pcb);
+  if (style === 'bullet') for (const n of Object.keys(dirs0)) if (dirs0[n] === '-x') delete dirs0[n]; // the snout is in front of the straight body, so what reaches out in front is wrapped whole: a tip inside the taper has too little wall round it
   const orgOf = (pcb) => organicStations(pcb, { wall: w, clearance: c, kappa: level > 0 ? 0.65 : 0.85, eMax: level > 0 ? 0.9 : 1.5 });
   const tableFor = (inset) => {
     const bp = bodyPcb(P.pcb, dirs0, inset), sp = autoSpec(withTypeRoom(withPartClearance(bp.pcb)), { wall: w, clearance: c, level, screws, fastener });
