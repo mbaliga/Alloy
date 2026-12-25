@@ -2,10 +2,11 @@
 // chose. Either way the answer is a list of typed ops for applyOps, never a change to the map itself.
 import { CLASSES, TURNS } from './osm.js';
 import { USES } from './zoning.js';
-import { PLACES } from './doc.js';
+import { PLACES, cornersOf } from './doc.js';
 import { needsWidth as widthOf } from './checks.js';
 import { plotFacts, PLOT_DEFAULTS } from './zoning.js';
-import { oneWay, twoWay, inLine, streetKeys } from './street.js';
+import { oneWay, twoWay, inLine, streetKeys, headingOf } from './street.js';
+import { WAYS, wayOf } from './place.js';
 
 const norm = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** The same, with the point kept inside a number: "2.5 m" stays 2.5. */
@@ -54,7 +55,7 @@ export function refusal(text, view, sel = null) {
   if (/ (trucks?|lorr(y|ies)|heavy vehicles?|goods vehicles?|autos?|rickshaws?|two wheelers?|motorbikes?|motorcycles?|buses|taxis) /.test(strip)) return 'Plan opens or closes a street for all vehicles, not for one kind.' + NONE;
   if (/ (part|section|stretch|half|piece|between|end of) /.test(strip) && st) return 'Named streets are changed over their whole length. Tap the piece you mean on the map, then ask again.' + NONE;
   if (/ traffic /.test(strip) && / (\d+ (percent )?(more|less|extra|fewer)|(more|less|double|halve|increase|reduce)) /.test(strip) && st) return 'Traffic is set for the whole area or at its edges, not for one street.' + NONE;
-  if (st && st.names.length > 1 && !/ and | but | meets? | cross(?:es)? |[,;&+]/.test(String(text).toLowerCase())) return 'That names more than one street. Name the ones to change with “and” between them.' + NONE;
+  if (st && st.names.length > 1 && !/ and | but | meets? | cross(?:es)? | gives? way to | (?:priority|right of way) over |[,;&+]/.test(String(text).toLowerCase())) return 'That names more than one street. Name the ones to change with “and” between them.' + NONE;
   return null;
 }
 /** Lanes and footpaths that make a street this wide in all. Cycle tracks and parking stay as they are; what is left over after whole lanes goes to the footpaths. */
@@ -75,8 +76,10 @@ const STREET = [
   [rx('(?:keep|leave|stay)s? open'), (m, P, nm) => (P.some((r) => r.closed) ? all(P, { closed: false }) : { had: `${nm} stays open to cars.` })],
   [rx(`(?:re ?open|open|open up)(?: up)?(?: again)?${CARS}?(?: again)?`), (m, P, nm) => (P.some((r) => r.closed) ? all(P, { closed: false }) : { had: `${nm} is open to cars already.` })],
   [rx(`(?:${TURN} )?one way(?: street| road)?( (?:in )?(?:other|opposite) (?:way|direction)(?: round)?| reversed| back)?|(?:reverse|flip|swap|turn round|turn around)(?: direction)?(?: of)?(?: one way)?(?: direction| round| around)?`), (m, P, nm) => { const r = P[0], now = r.b === 0 || r.f === 0 ? r.b === 0 : null, back = !!m[1] || /^(reverse|flip|swap|turn (round|around))|one way (round|around)$/.test(m[0]); if (back && now === null) return { no: `${nm} is not one-way, so there is no direction to turn round.` }; if (!back && P.every((q) => q.f === 0 || q.b === 0)) return { had: `${nm} is one-way already.` }; return { ops: oneWay(P, back ? now === false : now !== false) }; }],
+  [rx(`(?:${TURN} )?one way(?: street| road)?(?: to| towards?| heading| going| in| direction)* ?(north|south|east|west)(?: ?(east|west))?(?: ?(?:bound|wards?|direction|only))?`), (m, P, nm) => { const to = m[2] ? `${m[1]}-${m[2]}` : m[1], h = headingOf(P), w = WAYS[to], L = Math.hypot(...h); if (!w) return null; const k = L > 1 ? (h[0] * w[0] + h[1] * w[1]) / (L * Math.hypot(...w)) : 0; if (Math.abs(k) < 0.35) return { no: `${nm} runs ${wayOf(-h[0], -h[1])} to ${wayOf(...h)}, so it cannot be one-way to the ${to}.` }; const ops = oneWay(P, k > 0).filter((o) => o.ids.some((id) => { const q = P.find((x) => x.id === id); return !!q.f !== !!o.set.f || !!q.b !== !!o.set.b; })); return ops.length ? { ops, say: `${nm}: one-way, towards the ${wayOf(h[0] * Math.sign(k), h[1] * Math.sign(k))}` } : { had: `${nm} is one-way towards the ${to} already.` }; }],
+  [rx(`(?:(?:${TURN}|reclassify|class|classify)(?: as)? )(motorway|trunk|primary|secondary|tertiary|minor|residential|living|service)(?: (?:road|street))?`), (m, P, nm) => { const cls = { minor: 'unclassified', living: 'living_street' }[m[1]] || m[1]; return P.every((r) => r.cls === cls) ? { had: `${nm} is a ${CLASSES[cls].label.toLowerCase()} already.` } : all(P, { cls }); }],
   [rx(`(?:${TURN} )?two way(?: street| road| traffic)?(?: again)?|${OUT} one way(?: system| rule| restriction| street| traffic)?`), (m, P, nm) => (P.every((q) => q.f && q.b) ? { had: `${nm} is two-way already.` } : { ops: twoWay(P).filter((o) => o.ids.some((id) => { const q = P.find((x) => x.id === id); return !(q.f && q.b); })) })],
-  [rx(`(?:add|put in|put|build|give|create)(?: an?| another| some)? ?(\\d+)?(?: more| extra| additional| new| another)* ?lanes?(${EACH})?|(?:another|an extra|extra|more|(\\d+) (?:more|extra|additional)) lanes?(${EACH})?`), (m, P, nm) => lanesBy(P, +(m[1] || m[3] || 1), !!(m[2] || m[4]) || /^(?:add |more )(?:more |some )?lanes/.test(m[0]), nm)],
+  [rx(`(?:add|put in|put|build|create)(?: an?| another| some)? ?(\\d+)?(?: more| extra| additional| new| another)* ?lanes?(${EACH})?|(?:(?:give|have|get|make) )?(?:another|an extra|extra|more|(\\d+) (?:more|extra|additional|another)) lanes?(${EACH})?|give a lane(?: more)?(${EACH})?`), (m, P, nm) => lanesBy(P, +(m[1] || m[3] || 1), !!(m[2] || m[4] || m[5]) || /^(?:add |give |have )?(?:more |some )+lanes|^add lanes/.test(m[0]), nm)], // “give it 2 lanes” says how many there should be, and is read below
   [rx(`(?:close|shut|remove|take away|take out|take|drop|cut|lose|delete|get rid of)(?: off| out)?(?: an?)? ?(\\d+)?(?: of)? ?lanes?(${EACH})?|(?:(\\d+) )?(?:fewer|less) lanes?(${EACH})?`), (m, P, nm) => (/s$/.test(m[0].replace(new RegExp(EACH + '$'), '')) && !m[1] && !/fewer|less/.test(m[0]) ? { no: 'Say how many lanes to take away.' } : lanesBy(P, -(m[1] || m[3] || 1), !!(m[2] || m[4]) || (!m[3] && /^(fewer|less)/.test(m[0])), nm))],
   [rx(`(?:(?:${WANT}|change|go|reduce|cut|narrow|widen|increase|expand)(?: down| up)?(?: to| into)?(?: a)? )?(?:from \\d+(?: lanes?)? to )?(\\d+) lanes?(?: wide| road| street| in all| in total)?(${EACH})?`), (m, P, nm) => lanesTo(P, +m[1], !!m[2], nm)],
   [rx('(?:increase|reduce|cut|raise|change|set|bring) (?:number of )?lanes(?: up| down)? to (\\d+)'), (m, P, nm) => lanesTo(P, +m[1], false, nm)],
@@ -130,6 +133,7 @@ const JUNCTION = [
   [rx(`(?:(?:set|make|change|put)(?: a)? )?(?:signal )?cycle(?: time| length)?(?: of| to| at| is)? ${N}(?: s| sec| secs| seconds?)?|${N} (?:s|sec|seconds?) (?:signal )?cycle`), (m) => ({ cycle: +(m[1] || m[2]) })],
   [rx('(?:(?:put|set|turn) )?back(?: as| how| to way)?(?: was)?(?: before)?|restore|reset'), () => ({ type: null })],
 ];
+const MAINROAD = rx('(?:(?:make|set|give|let|have|turn into|keep) )?(?:as )?(?:a )?(?:(?:main|major|priority|through) (?:road|street|one)|main|priority|right of way|go(?:es)? first|has priority|has right of way)');
 const KIND = { truck: 'trucks?|lorr(?:y|ies)|heavy vehicles', bus: 'bus(?:es)?', two: 'two wheelers?|motorbikes?|motorcycles?|scooters?', auto: 'autos?|auto rickshaws?|rickshaws?' }, MORE = 'more|extra|additional|higher', LESS = 'less|fewer|lower';
 /** What holds for the whole area. */
 const AREA = [
@@ -148,9 +152,9 @@ const AREA = [
 const level = (v) => (v > 5 ? { no: 'Plan goes up to 500 % of the traffic.' } : { ops: [{ op: 'set_traffic', level: Math.max(0, v) }] });
 const SMALL = new Set('a an the to of on in at for with and me my us please it is be this that here there'.split(' ')), KNOWN = new Set([...STREET, ...JUNCTION, ...AREA].flatMap(([re]) => re.source.match(/[a-z]{2,}/g)).concat([...SPEAK], 'km mph kmh percent street road junction plot'.split(' ')));
 /** What to say about words that were not understood; null when none of them mean anything to Plan. */
-function lostOn(r, named) {
+function lostOn(r, named, known = false) {
   const w = r.replace(/ ?§\d+/g, '').split(' ').filter((q) => q && !SMALL.has(q)), odd = w.filter((q) => !KNOWN.has(q) && !/^\d/.test(q)); if (!named && odd.length === w.filter((q) => !/^\d/.test(q)).length) return null;
-  const street = r.match(/(?:^| )(\p{L}+) (?:road|street|marg|avenue|lane)(?: |$)/u); if (street && !/^(new|a|an|to|of|on|one|two|each|every|main|side|whole|bus|cycle|bike|bicycle|extra|another|add|close|remove|more)$/.test(street[1])) return 'No street on this map has that name. Tap the street you mean, then ask again.';
+  const street = !known && r.match(/(?:^| )(\p{L}+) (?:road|street|marg|avenue|lane)(?: |$)/u); if (street && !/^(new|a|an|to|of|on|one|two|each|every|main|side|whole|bus|cycle|bike|bicycle|extra|another|add|close|remove|more)$/.test(street[1])) return 'No street on this map has that name. Tap the street you mean, then ask again.';
   if (/(?:^| )(?:add|put|build|place|new|make|open)(?: |$).*(?:^| )(?:stops?|stations?|schools?|hospitals?|clinics?|shops?|markets?)(?: |$)/.test(r)) return 'Plan cannot place that from words. Pick the pin among the tools and tap the spot, or type it in from the List.'; if (/(?:^| )(?:add|build|draw|new|make)(?: |$).*(?:^| )(?:street|road)(?: |$)/.test(r)) return 'Draw a new street with the street tool, or type it in from the List.';
   if (/ (?:one|1|left|right|north|south|east|west) side(?: |$)/.test(' ' + r)) return 'Plan keeps both sides of a street alike.'; return `Plan did not understand “${(odd.length ? odd : [r]).join(' ')}”.`;
 }
@@ -165,10 +169,11 @@ export function readByRules(text, view, sel = null) {
   text = plainNames(text, view); const no0 = refusal(text, view, sel); if (no0) return { ops: [], no: no0 }; const fail = (why) => ({ ops: [], no: `${why}${NONE}` });
   // plain words, with the streets, the junctions and the numbers marked
   const raw = String(text).replace(/%/g, ' percent ').replace(/([\s(])[-−](?=\d)/g, '$1 minus ').replace(/[;!?&+]|,(?!\d)|(?<=\p{L}{4})\.\s+(?=\p{L})/gu, ' and '), names = [...new Set(view.source.map((r) => r.name).filter(Boolean))], hits = findStreets(view, text)?.names || [];
-  let t = ` ${words(raw)} `.replace(LEAD, ' ').replace(/ with (?:an? )?(?=(?:signal )?cycle (?:time |length )?(?:of |to )?\d)/, ' and ').replace(/ (?:should|must|needs? to|has to|ought to) (be|become|have|get) /g, (_, w) => (w[0] === 'b' ? ' make ' : ' add ')); hits.forEach((nm) => { const i = names.indexOf(nm); t = t.replaceAll(` ${norm(nm)} `, ` §${i} `); }); t = t.replace(/ both (?=§)/g, ' ').replace(/(§\d+) s /g, '$1 ');
+  let t = ` ${words(raw)} `.replace(LEAD, ' ').replace(/ with (?:an? )?(?=(?:signal )?cycle (?:time |length )?(?:of |to )?\d)/, ' and ').replace(/ (?:should|must|needs? to|has to|ought to) (be|become|have|get) /g, (_, w) => (w[0] === 'b' ? ' make ' : ' have ')); hits.forEach((nm) => { const i = names.indexOf(nm); t = t.replaceAll(` ${norm(nm)} `, ` §${i} `); }); t = t.replace(/ both (?=§)/g, ' ').replace(/(§\d+) s /g, '$1 ');
+  t = t.replace(/ (?:make |let )?§(\d+) (?:(?:should|must|has to|needs to|to) )?gives? way to (?:the )?§(\d+) /, ' §$2 main road at junction of §$1 and §$2 ').replace(/ (?:make |let |give )?§(\d+) (?:(?:should|must|to) )?(?:(?:has|have|gets?|with) )?(?:priority|right of way) over (?:the )?§(\d+) /, ' §$1 main road at junction of §$1 and §$2 '); // who goes first, said of two streets
   const cross = [], mark = (m, a, b) => ` ¶${cross.push([names[a], names[b]]) - 1} `; t = t.replace(new RegExp(` (?:(?:at|on|to|of|into|for|in|from) )?(?:the )?${JWORD} (?:of |at |between |where |on )?§(\\d+) (?:and|with|meets|crosses) §(\\d+)(?: meet| cross)? `), mark).replace(new RegExp(` (?:(?:at|on|to|of|for|where|from) )?§(\\d+) (?:and|with|meets|crosses) §(\\d+) (?:meet|cross|${JWORD}) `), mark);
   if (new RegExp(` (?:${LIGHTS}|roundabout|give way|stop signs|cycle(?: time)?) `).test(t)) t = t.replace(/ (?:at|where) (?:the )?§(\d+) (?:and|with|meets|crosses) §(\d+)(?: meet| cross)? /, mark);
-  const segs = [], carry = { names: [], cross: null }; let verb = '';
+  const segs = [], carry = { names: [], cross: null, verb: '' }, HALF = /^(?:make|set|change|turn|convert|reduce|lower|raise|increase|cut|limit|cap|give|keep|put)(?: speed(?: limit)?)?(?: down| up)?$/; let verb = '';
   for (const part of t.split(/ (?:and then|and also|and|then|also|plus|but) /)) {
     const g = { names: [], cross: null, sel: false, it: false }; let s = ` ${part.trim()} `;
     for (let m; (m = s.match(/ (?:(on|along|of|in|for|to|at|from) )?(?:the )?(?:whole |entire |whole of |all of )?([§¶])(\d+) /)); ) { if (m[2] === '§') g.names.push(names[+m[3]]); else g.cross = cross[+m[3]]; const lone = (m[1] === 'to' && !/^ (?:please )?(?:add|give|bring|put|apply|build|make)/.test(s)) || (m[1] === 'from' && !verb && !/^ (?:remove|take|delete|drop|clear)/.test(s)); s = s.replace(m[0], lone ? ` ${m[1]} ` : ' '); }
@@ -176,10 +181,14 @@ export function readByRules(text, view, sel = null) {
     s = s.replace(/ (?:(?:on|along|of|in|for|to|at|from) )?(?:(?:this|that|the selected|selected) (?:street|road|lane|piece|stretch|junction|crossing|intersection|corner|plot|building|site|one)|the (?:street|road|junction|crossing|intersection|plot|building|site)) /g, () => ((g.sel = true), ' ')).replace(/ here /g, () => ((g.sel = true), ' ')).replace(/ (?:it|this|that) /g, () => ((g.it = true), ' '));
     s = tidy(s.replace(/ (?:the|please|just|now|kindly|again please) /g, ' ').replace(/ the /g, ' ').replace(/ (?:1|one|single) ?way /g, ' one way ').replace(/ oneway /g, ' one way ').replace(/ (?:2|both) way /g, ' two way ').replace(/ twoway /g, ' two way ').replace(/ (one|two|three|four|five|six|seven|eight|nine|ten)(?= (?!way))/g, (_, w) => ` ${COUNT[w]}`)).replace(/ kmph/g, ' kmh');
     if (!s) { if (segs.length && !carry.names.length) { const p = segs[segs.length - 1]; if (p.names.length && g.names.length) p.names.push(...g.names); else if (g.names.length) p.names = g.names; else if (g.cross) p.cross = g.cross; } else { carry.names.push(...g.names); carry.cross = carry.cross || g.cross; } continue; }
+    if (g.names.length && !g.cross && HALF.test(s)) { carry.names.push(...g.names); carry.verb = s; continue; } // “make A and B one way”: the verb waits for the end of the sentence
+    const last = segs[segs.length - 1]; if (g.names.length && last?.names.length && /^(?:widen|broaden|narrow|speed(?: limit)?)$/.test(last.r) && /^(?:to|by|at) /.test(s)) { segs.pop(); carry.names.push(...last.names); carry.verb = last.r; }
+    if (carry.verb) { if (!new RegExp(`^${WANT}(?: |$)`).test(s)) s = `${carry.verb} ${s}`; carry.verb = ''; }
     if (carry.names.length || carry.cross) { g.names.unshift(...carry.names); g.cross = g.cross || carry.cross; carry.names = []; carry.cross = null; }
     const v = s.match(new RegExp(`^${OUT} `)); if (v) verb = v[0]; else if (verb && new RegExp(`^(?:(?:${Object.values(NOUN).map(([w]) => w).join('|')}|${LIGHTS}|roundabout)$|one way|\\d* ?lanes?$)`).test(s)) s = verb + s; else verb = ''; // "remove the parking and the cycle tracks"
     segs.push({ ...g, r: s });
   }
+  if (carry.verb && carry.names.length) segs.push({ ...carry, names: carry.names, sel: false, it: false, r: carry.verb });
   if (!segs.length) return hits.length ? fail('Say what should change there.') : null;
   // each part with what it is about: what it names, else what the part before was about, else what is selected
   const live = new Map(view.source.map((r) => [r.id, r])), ops = [], says = [], had = [], push = (l) => { for (const o of l) { ops.push(o); if (o.op === 'set_street') for (const id of o.ids || [o.id]) live.set(id, { ...live.get(id), ...o.set }); } }; let run = null, about = null; const plot = [];
@@ -191,14 +200,18 @@ export function readByRules(text, view, sel = null) {
     if (!mine && (sel?.kind === 'building' || sel?.kind === 'place') && /^(remove|delete|demolish|take out|take away)$/.test(g.r)) { push([{ op: sel.kind === 'building' ? 'remove_building' : 'remove_place', id: sel.ids[0] }]); continue; }
     const pick = mine?.names ? named(view, mine.names, sel) : null; if (pick?.no) return fail(pick.no); const ids = pick ? pick.ids : !mine && sel?.kind === 'street' ? sel.ids : null, P = ids?.map((id) => live.get(id)).filter(Boolean), nm = mine?.names ? mine.names.join(' and ') : P?.[0]?.name || 'The street';
     const st = STREET.map(([re, f]) => [g.r.match(re), f]).find(([m]) => m), jn = JUNCTION.map(([re, f]) => [g.r.match(re), f]).find(([m]) => m);
+    if (g.names.length === 1 && MAINROAD.test(g.r)) { // the street that goes first where two meet
+      const at = g.cross ? meeting(view, ...g.cross) : sel?.kind === 'junction' ? { at: sel.at } : null; if (!at) return fail('Tap the junction where it should go first, or name the street it meets there.'); if (at.no) return fail(at.no);
+      const near = new Set(cornersOf(view, view.net, at.at)), r = view.source.find((q) => q.name === g.names[0] && q.nodes.some((n) => near.has(n))); if (!r) return fail(`${g.names[0]} does not come to that junction.`); push([{ op: 'set_junction', at: at.at, main: r.id }]); continue;
+    }
     if (P?.length) {
-      const a = (st && !(jn && !mine && sel?.kind === 'junction') ? st[1](st[0], P, nm) : null) || speedTo(g.r, P, nm); if (!a) return jn ? fail('Tap the junction you mean, or name the two streets that meet there.') : wrong(g.r, true); if (a.no) return fail(a.no); if (a.had) had.push(a.had); else { push(a.ops); if (a.say) says.push(a.say); } continue;
+      const a = (st && !(jn && !mine && sel?.kind === 'junction') ? st[1](st[0], P, nm) : null) || speedTo(g.r, P, nm); if (!a) return jn ? fail('Tap the junction you mean, or name the two streets that meet there.') : wrong(g.r, true, g.names.length > 0); if (a.no) return fail(a.no); if (a.had) had.push(a.had); else { push(a.ops); if (a.say) says.push(a.say); } continue;
     }
     const at = mine?.cross ? meeting(view, ...mine.cross) : sel?.kind === 'junction' ? { at: sel.at } : null; if (at?.no) return fail(at.no);
     if (at && jn) { const c = { type: view.control?.[at.at]?.type, now: view.net?.byKey.get(at.at)?.control }, a = jn[1](jn[0], c); if (a.no) return fail(a.no); push([{ op: 'set_junction', at: at.at, ...a }]); continue; }
     if (jn) return fail('Tap the junction you mean, or name the two streets that meet there.'); if (st || speedTo(g.r, [{ speed: 30 }], '')) return fail('Tap the street you mean, or name it.'); return wrong(g.r, hits.length > 0);
   }
-  function wrong(r, named) { const w = lostOn(r, named); return w ? fail(w) : null; }
+  function wrong(r, named, known) { const w = lostOn(r, named, known); return w ? fail(w) : null; }
   if (plot.length) { const a = readPlot(plot, view, sel); if (!a) return wrong(plot.join(' '), true); if (a.no) return fail(a.no); push(a.ops); if (a.say) says.push(a.say); }
   if (!ops.length && !run) return fail(had.join(' ')); const one = []; for (const o of ops) { const p = one[one.length - 1]; if (p?.op === 'set_street' && o.op === 'set_street' && p.ids && p.ids.join() === o.ids?.join()) one[one.length - 1] = { ...p, set: { ...p.set, ...o.set } }; else one.push(o); }
   const say = [...says, ...had].join('. ').replace(/\.\./g, '.'); return { ops: one, ...(run ? { run } : {}), ...(say && (run || ops.length === 1 || had.length || says.length) ? { say } : {}) };
@@ -231,7 +244,7 @@ OPS:
 {"op":"set_street","ids":["w1"],"set":{"f":1,"b":1,"speed":30,"closed":false,"laneW":3.25,"foot":2.5,"cycle":2,"park":0,"cls":"residential"}}  f and b are lanes along and against the drawn direction; one of them 0 = one-way. foot, cycle and park are metres on each side. Any subset of keys. Pieces of one street can be drawn in opposite directions: see "against" in the state.
 {"op":"add_street","pts":[[x,y],[x,y]],"cls":"${Object.keys(CLASSES).join('|')}","name":"","f":1,"b":1,"speed":40,"over":false}  ends join streets they touch; crossings become junctions unless over is true.
 {"op":"remove_street","id":"s1"}  only streets added in this plan. To take cars off an existing street set closed.
-{"op":"set_junction","at":"<junction id>","type":"signal|priority|allway|roundabout|null","cycle":90,"phasing":"paired|split","green":[..]}
+{"op":"set_junction","at":"<junction id>","type":"signal|priority|allway|roundabout|null","main":"<street id>|null","cycle":90,"phasing":"paired|split","green":[..]}  main = the street that goes first where there is give way; null lets Plan choose. A divided road and what crosses it are one junction, whichever corner is named. How drivers behave at allway has not been checked against real streets: say so when you use it.
 {"op":"add_plot","ring":[[x,y],...],"use":"${Object.keys(USES).join('|')}","far":2,"cover":0.4,"setback":4,"maxH":0,"name":""}  far = floor space ratio (FSI). cover = share of the plot built on. Buildings already standing inside the ring are taken as removed.
 {"op":"update_plot","id":"p1","set":{...}} {"op":"remove_plot","id":"p1"} {"op":"remove_building","id":"b1"}
 {"op":"add_place","kind":"${Object.keys(PLACES).join('|')}","x":0,"y":0,"name":""} {"op":"remove_place","id":"k1"}
@@ -246,6 +259,6 @@ export function planState(project, view, net, sel, results) {
   const by = new Map(), keys = streetKeys(view.source); for (const r of view.source) { const k = (r.name && (keys.get(r.id) || r.name)) || (sel?.ids?.includes(r.id) ? r.id : null); if (!k) continue; const e = by.get(k) || { name: r.name, ids: [], cls: r.cls, m: 0, lanes: [r.f, r.b], speed: r.speed, closed: r.closed || undefined, from: r.pts[0].map(Math.round), to: null }; e.ids.push(r.id); e.m += len(r); e.to = r.pts[r.pts.length - 1].map(Math.round); by.set(k, e); }
   for (const e of by.values()) if (e.ids.length > 1) { const s = inLine(e.ids.map((id) => view.source.find((r) => r.id === id))), l = e.ids.filter((id) => s.get(id) < 0); if (l.length) e.against = l; } // drawn the other way round than the first piece
   const streets = [...by.values()].sort((a, b) => CLASSES[b.cls].rank - CLASSES[a.cls].rank || b.m - a.m).slice(0, 90);
-  const junctions = net.junctions.filter((j) => j.control === 'signal' || (sel?.at && j.nodes.includes(sel.at))).slice(0, 60).map((j) => ({ at: j.key, control: j.control, x: Math.round(j.x), y: Math.round(j.y), streets: [...new Set(j.ins.concat(j.outs).map((l) => l.name).filter(Boolean))].slice(0, 4), cycle: j.plan?.cycle, ...(j.signs?.length ? { turn_signs: j.signs.map((q) => `${TURNS[q.kind]}${q.from ? ` from ${q.from}` : ''}${q.to ? ` into ${q.to}` : ''}`) } : {}) }));
+  const junctions = net.junctions.filter((j) => j.control === 'signal' || (sel?.at && j.nodes.includes(sel.at))).slice(0, 60).map((j) => ({ at: j.key, control: j.control, x: Math.round(j.x), y: Math.round(j.y), streets: [...new Set(j.ins.concat(j.outs).map((l) => l.name).filter(Boolean))].slice(0, 4), cycle: j.plan?.cycle, ...(j.main ? { main_road: j.main.name || j.main.id } : {}), ...(j.signs?.length ? { turn_signs: j.signs.map((q) => `${TURNS[q.kind]}${q.from ? ` from ${q.from}` : ''}${q.to ? ` into ${q.to}` : ''}`) } : {}) }));
   return { area: project.name, half_size_m: [Math.round(view.box[2]), Math.round(view.box[3])], keeps_left: view.left, option: project.options.find((o) => o.id === project.active)?.name, options: project.options.map((o) => ({ id: o.id, name: o.name, changes: o.ops.length })), traffic: { level: project.traffic.level, peak: project.traffic.peak }, drivers: { mix: project.drivers.mix, moods: project.drivers.moods }, streets, junctions, plots: view.plots.map((p) => ({ id: p.id, name: p.name, use: p.use, far: p.far, cover: p.cover, setback: p.setback, at: p.ring[0].map(Math.round) })), places: view.places.filter((p) => p.added).slice(0, 20), selected: sel, locked: project.locks, results: results || null };
 }

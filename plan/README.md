@@ -27,9 +27,9 @@ npm run validate     # drivers against published figures, about 40 seconds
 | `src/vet.js` | Checks a plan file before it is opened, and the plan after every change |
 | `src/keep.js` | The plan saved on this device, with several tabs open too |
 | `src/street.js`, `src/find.js` | Which pieces are one street, and the list of all there is to choose |
-| `src/network.js` | Lanes, turns, junction paths, signals |
+| `src/network.js` | Lanes, turns, junction paths, signals, which corners are one crossing and who gives way |
 | `src/sim.js`, `src/demand.js` | The drivers, and who drives where |
-| `src/count.js`, `src/tune.js` | A count made at a junction, and tuning the drivers and trips to it |
+| `src/count.js`, `src/tune.js` | Counts made at junctions, and tuning the drivers and trips to all of them together |
 | `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/people.js` | Who lives and works in the buildings that stand today, and their trips |
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |

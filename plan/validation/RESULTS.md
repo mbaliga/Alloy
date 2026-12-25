@@ -2,6 +2,16 @@
 
 **In short:** on small test roads the simulated drivers behave as published traffic engineering figures say they should, and on a real street map they agree closely with SUMO, a long-established open traffic simulator, given the same trips. **Nothing here has been checked against counts or speeds measured on a real street.** Until it is, use Plan to compare options, not to predict a queue length on a given road.
 
+**Which kinds of junction have been checked:**
+
+| Kind | Checked? | Against what |
+| --- | --- | --- |
+| Signals | Yes | FHWA and HCM figures for a queue leaving and for delay, and SUMO at one busy crossroads |
+| Give way, one street smaller or of the same kind | Set to the figure | The HCM gap formula, so section 1 no longer tests it from outside. SUMO at one crossing, where Plan is a little hopeful. One side road at a time, drivers who keep lanes |
+| Roundabout, one lane round | Yes | The HCM 2010 and HCM 6 entry curves |
+| **All give way** | **No** | Nothing. No published figure for it is in this repository, and none was made up. The app says so on the card and in the comparison |
+| A divided road crossed at two or four corners | Not on its own | It runs on the same rules as the kinds above. That it does not lock up is tested, how much it carries is not |
+
 ## 1. Against published figures
 
 `npm run validate` runs these small made-up roads with three seeds each and fails if a figure leaves its band. The bands are wide because the published figures vary.
@@ -21,6 +31,10 @@
 | Side road crossing, 400 cars/h on the main road | 582 ± 216 | cars/h | 541 from a stop line (HCM gap acceptance formula) | 379 to 866 | in |
 | Side road joining the near lane, 800 cars/h on the main road | 712 ± 41 | cars/h | 654 from a stop line (HCM gap acceptance formula) | 458 to 1047 | in |
 | Side road crossing, 800 cars/h on the main road | 317 ± 141 | cars/h | 320 from a stop line (HCM gap acceptance formula) | 224 to 513 | in |
+| The same where both streets are of one kind, joining the near lane, 400 cars/h | 857 ± 74 | cars/h | 846 from a stop line (as above) | 592 to 1354 | in |
+| The same where both streets are of one kind, crossing, 400 cars/h | 582 ± 216 | cars/h | 541 from a stop line (as above) | 379 to 866 | in |
+| The same where both streets are of one kind, joining the near lane, 800 cars/h | 712 ± 41 | cars/h | 654 from a stop line (as above) | 458 to 1047 | in |
+| The same where both streets are of one kind, crossing, 800 cars/h | 317 ± 141 | cars/h | 320 from a stop line (as above) | 224 to 513 | in |
 | Turning off the main road across 400 cars/h | 975 ± 7 | cars/h | 1170 (HCM gap acceptance formula) | 760 to 1637 | in |
 | Turning off the main road across 800 cars/h | 803 ± 58 | cars/h | 832 (HCM gap acceptance formula) | 541 to 1165 | in |
 | Most one open lane carries, 50 km/h | 1692 ± 32 | cars/h | 1,700 (3,200 both ways) (HCM 2000, two-lane roads) | 1450 to 1950 | in |
@@ -42,6 +56,8 @@ Where the published side comes from:
 What to read from it:
 
 - Drivers at **give-way junctions** now carry about what the formula says. Before 23 Dec 2026 they crossed a third bolder. Joining the far lane from a side road is still up to a quarter too generous, and crossing varies a lot from run to run.
+- **Where two streets of one kind meet**, one goes first and the other waits, as at a real give-way line. The rows for it come out the same as for a smaller side road, as they should: once one street goes first the two cases are the same. Until 25 Dec 2026 nobody yielded there and drivers went in the order they came, so taking signals away between equal streets read as 20 to 39 % less time. Plan picks the street that goes first by a rule and the user can change it.
+- **All give way** is measured and printed by the same command, but there is nothing here to hold it against. With 3,000 cars an hour from four sides about 1,900 get through on one lane each way and about 2,900 on two. Since 25 Dec 2026 every driver stops there first; before that they only slowed down, and an option with it read as 24 % less time on the sample district. Treat what it saves as unknown.
 - **Roundabouts** carry a little less than the curves say, about a tenth under the older one. The gap grows with the traffic coming round: at 300 and 600 cars an hour Plan is on the older curve, and near 850 it lets in about a quarter fewer. Until 25 Dec 2026 they locked up at ordinary traffic: with 1,400 cars an hour on four arms of two lanes, one run in two came to a stop. Drivers now look round the ring before they join, wait while it is nearly full or their own way out is blocked, and those already on it keep moving. In the runs behind these rows nobody had to be taken off the road.
 - **Plan draws one lane round**, whatever the arms, so wide arms gain nothing. A mapped ring under about 70 m across is also driven as one wide lane, since it is too short to change lanes on. A real roundabout with two lanes round carries more.
 - A vehicle that stands still for four minutes with nothing but traffic in its way is taken off the road. The app counts them, says how many in the comparison, and calls an option where they pass 1 % of the trips locked up.
@@ -53,7 +69,7 @@ What to read from it:
 
 `validation/sumo/export.mjs` writes Plan's network, trips, routes and signal times out for [SUMO](https://eclipse.dev/sumo/) 1.29, and `compare.py` runs it and compares. Both sides get the same trips on the same routes, so this tests how the drivers move, not how many there are or where they go. SUMO's own default drivers are used. GEH is the usual measure of how far two flows differ. Traffic models are commonly accepted when it is under 5 on 85 % of links.
 
-Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the changes of 25 Dec 2026 to roundabouts, to how trips are balanced and to which junction a signal on the map belongs to, and not made again since.
+Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the changes of 25 Dec 2026 to roundabouts, to how trips are balanced to which junction a signal on the map belongs to, to who goes first between equal streets and to crossings of divided roads, and not made again since.
 
 | Traffic | Trips finished an hour | Seconds a trip | Average km/h | Links with GEH under 5 |
 | --- | --- | --- | --- | --- |
@@ -87,18 +103,20 @@ Plan can be tuned to a count made at one junction. `node validation/recover.mjs`
 
 | Junction | Turns that fit before | after | Pace found (true: 0.85) | Queues, m: true / tuned |
 | --- | --- | --- | --- | --- |
-| Sample: Old Mill Road / Station Road | 75 % | 100 % | 0.89 | 30 / 25, 46 / 32, 29 / 22, 38 / 39 |
-| Sample: Stadium Road / Temple Street | 92 % | 100 % | 0.93 | 19 / 19, 19 / 23, 31 / 26, 21 / 29 |
-| Sample: Stadium Road / Station Road | 83 % | 92 % | 0.87 | 22 / 29, 34 / 35, 12 / 21, 35 / 36 |
+| Sample: Old Mill Road / Station Road | 75 % | 100 % | 0.89 | 27 / 24, 36 / 29, 22 / 21, 40 / 42 |
+| Sample: Stadium Road / Temple Street | 83 % | 100 % | 0.73 | 18 / 17, 18 / 19, 24 / 33, 19 / 27 |
+| Sample: Stadium Road / Station Road | 67 % | 100 % | 1.06 | 24 / 26, 33 / 32, 12 / 20, 42 / 58 |
 | Helsinki: Bulevardi / Annankatu | 100 % | 100 % | 0.93 | 2 / 1, 5 / 6, 13 / 13, 1 / 3 |
 | Helsinki: Uudenmaankatu / Yrjönkatu | 89 % | 100 % | 0.89 | 0 / 1, 0 / 0, 5 / 3, 0 / 0 |
 | Helsinki: Fabianinkatu / Eteläesplanadi | 100 % | 100 % | 0.89 | 1 / 2, 3 / 1, 4 / 4 |
 | Helsinki: Unioninkatu / Eteläinen Makasiinikatu | 100 % | 100 % | 0.91 | 0 / 1, 7 / 7, 1 / 2 |
 
-A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 25 Dec 2026, with trips from the buildings and with trips balanced to what goes out as well as to what comes in: its streets are about three times as busy. They were made once more the same day, after two-wheelers were made to stop at the line: eleven of twelve queues come out within 9 m and one is 14 m too short. Before that three were 12 to 19 m too long, and how closely drivers follow was found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
+A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 25 Dec 2026, with trips from the buildings and with trips balanced to what goes out as well as to what comes in: its streets are about three times as busy. They were made twice more the same day. The rows above are the last ones, made after equal streets were given one that goes first: eleven of twelve queues come out within 9 m and one is 16 m too long. **How closely drivers follow is found worse than before**: 0.73 to 1.06 where the truth is 0.85, against 0.87 to 0.93 in the run before that, whose worst queue was 14 m too short. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found much less well than the rest, so do not read it as a fact about the drivers. With counts at several junctions Plan tunes to all of them together. That is tested to fit, but not in this table. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
 
 ## 4. Not checked
 
 - Any street with real counts, speeds or queue lengths. **This is the check that matters most**: one junction, one peak hour of counts by turn, and the signal times. The [counting sheet](../docs/counting-sheet.html) says how.
 - How many trips there are and where they go. Traffic at the edges is a guess from the kind of road until a count is typed in. Trips from homes and jobs use one rate each, and who lives and works in existing buildings is a guess from their size, floors and use. **Speeds are likely too high**: on 2.25 km² of Tolichowki in Hyderabad the drivers average about 30 km/h, against [15 km/h in the city's evening rush](https://www.tomtom.com/traffic-index/city/hyderabad).
+- **Junctions where all give way**, at any size. See the table at the top.
+- How many a divided crossing lets through at give way. Where a bus has no room to wait between the two sides, about 12 m, Plan has drivers cross both at once; where it has, they wait in between.
 - Buses with timetables, people walking across the road, on-street parking, and how people change to walking or transit when driving gets slow.

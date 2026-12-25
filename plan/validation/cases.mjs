@@ -18,10 +18,14 @@ export function signalDelay(q, { seed = 1, green = 40, cycle = 90, hours = 1 } =
 /** HCM 2000 control delay for a pre-timed signal, random arrivals, one hour. */
 export function hcmDelay(q, s, g, C, T = 1) { const c = (s * g) / C, X = q / c, d1 = (0.5 * C * (1 - g / C) ** 2) / (1 - Math.min(1, X) * (g / C)), d2 = 900 * T * (X - 1 + Math.sqrt((X - 1) ** 2 + (8 * 0.5 * X) / (c * T))); return d1 + d2; }
 /** Most a side road can put across a main road carrying `vc` vehicles an hour (both directions together). */
-export function minorCapacity(vc, move = 'cross', { seed = 1, hours = 0.75 } = {}) {
-  const net = crossroads({ arm: 500, main: { cls: 'primary', f: 1, b: 1 }, side: { cls: 'residential', speed: 50 }, ctl: { type: 'priority' } });
+export function minorCapacity(vc, move = 'cross', { seed = 1, hours = 0.75, equal = false } = {}) { // equal: two streets of one kind, one of them told to go first
+  const net = crossroads({ arm: 500, main: { cls: 'primary', f: 1, b: 1 }, side: { cls: equal ? 'primary' : 'residential', speed: 50 }, ctl: { type: 'priority', ...(equal ? { main: 'main' } : {}) } });
   const s = new Sim(net, od(net, [['W', vc / 2, { E: 1 }], ['E', vc / 2, { W: 1 }], ['S', 1500, move === 'cross' ? { N: 1 } : move === 'near' ? { E: 1 } : { W: 1 }]]), CARS, { seed, warm: 300 }); s.run(300 + hours * 3600);
   return inFrom(net, 'S').st.out / hours;
+}
+/** What one kind of junction lets through with the same traffic from four sides, two thirds of it straight on: [vehicles an hour that arrive, seconds a trip]. No figure to hold it against. */
+export function fourSides(total, type, { seed = 1, hours = 0.5, lanes = 1 } = {}) {
+  const net = crossroads({ arm: 500, main: { f: lanes, b: lanes }, side: { f: lanes, b: lanes }, ctl: { type } }), on = { W: 'E', E: 'W', N: 'S', S: 'N' }, s = new Sim(net, od(net, Object.keys(on).map((a) => [a, total / 4, Object.fromEntries(Object.keys(on).filter((b) => b !== a).map((b) => [b, b === on[a] ? 4 : 1]))])), CARS, { seed, warm: 600 }); s.run(600 + hours * 3600); const r = s.result(); return [r.arrived, r.door];
 }
 /** Most that can turn off a main road across `vo` oncoming vehicles an hour, from a lane of their own. */
 export function turnCapacity(vo, { seed = 1, hours = 0.75 } = {}) {

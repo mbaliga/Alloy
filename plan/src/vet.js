@@ -23,7 +23,7 @@ const op = (o) => { if (!OPS.has(o?.op)) bad('an option has a step Plan does not
 const shares = (o, of, what) => { for (const [k, v] of Object.entries(obj(o, what))) { one(k, of, what); if (num(v, what) < 0) bad(`${what} has a number under nought`); } };
 const drivers = (d) => { obj(d, 'the drivers'); delete d.label; if (d.preset !== 'own') one(d.preset, PRESETS, 'the drivers'); for (const [k, of] of [['mix', TYPES], ['moods', MOODS]]) { shares(d[k], of, 'the drivers'); if (!Object.values(d[k]).some((v) => v > 0)) d[k] = { ...(PRESETS[d.preset] || PRESETS.lanes)[k] }; /* nobody at all on the road: older versions could save that */ } for (const k of ['free', 'informed']) num(d[k], 'the drivers'); if (d.pace != null) num(d.pace, 'the drivers'); };
 /** Inside a tuning: numbers, with ids only where Plan puts them. */
-const tuned = (v, k) => { if (v == null || typeof v === 'boolean') return; if (typeof v === 'number') return void num(v, 'the tuning'); if (typeof v === 'string') return void (['at', 'id', 'road', 'node', 'key', 'from', 'ways'].includes(k) ? id(v, 'the tuning', LINK) : bad('the tuning has a wrong value')); for (const [q, w] of Object.entries(v)) { if (!Array.isArray(v)) id(q, 'the tuning', LINK); tuned(w, Array.isArray(v) ? k : q); } };
+const tuned = (v, k) => { if (v == null || typeof v === 'boolean') return; if (typeof v === 'number') return void num(v, 'the tuning'); if (typeof v === 'string') return void (['at', 'ats', 'id', 'road', 'node', 'key', 'from', 'ways'].includes(k) ? id(v, 'the tuning', LINK) : bad('the tuning has a wrong value')); for (const [q, w] of Object.entries(v)) { if (!Array.isArray(v)) id(q, 'the tuning', LINK); tuned(w, Array.isArray(v) ? k : q); } };
 
 /** Returns the plan with what older files lack filled in, or throws saying what is wrong with it. */
 export function vet(p) {
@@ -31,6 +31,7 @@ export function vet(p) {
   for (const r of b.roads) { record(r, 'a street', ['id', 'cls', 'f', 'b', 'speed', 'laneW', 'nodes', 'pts']); if (r.nodes.length !== r.pts.length) bad('a street has a wrong point'); } b.rails = b.rails || []; b.signals = b.signals || [];
   for (const [k, what, must] of [['walks', 'a path', ['nodes', 'pts']], ['buildings', 'a building', ['id', 'ring', 'levels', 'h']], ['areas', 'an area', ['id', 'kind']], ['places', 'a place', ['id', 'kind', 'x', 'y']], ['rails', 'a railway', ['pts']]]) for (const r of list(b[k], what)) record(r, what, must); for (const a of b.areas) if (!a.ring && !a.line) bad('an area has no outline'); ids(b.signals, 'the map');
   if (b.turns) for (const t of list(b.turns, 'the turns')) { record(t, 'a turn', ['id', 'kind', 'from', 'via', 'to']); one(t.kind, SIGNS, 'a turn'); }
+  if (b.signs) for (const t of list(b.signs, 'the signs')) { record(t, 'a sign', ['at', 'kind']); one(t.kind, { stop: 1, give_way: 1 }, 'a sign'); if (t.dir != null) one(t.dir, { forward: 1, backward: 1 }, 'a sign'); }
   const s = obj(b.source, 'the source of the map'); for (const k of ['from', 'credit', 'licence', 'date']) if (s[k] != null) text(s[k], 'the source of the map'); if (s.more) ids(s.more, 'the source of the map'); for (const v of Object.values(obj(b.quality, 'the map'))) if (v != null) num(v, 'the map'); if (b.earth != null) id(b.earth, 'the map');
   return vetSteps(p);
 }

@@ -1,7 +1,7 @@
 // What is within a walk: times along the footways and streets to the nearest place of each kind.
 import { hyp, centroid, Grid, nearest } from './geo.js';
 import { heap } from './sim.js';
-import { living } from './people.js';
+import { living, EMPTY } from './people.js';
 
 export const WALK = 1.33; // m/s, about 4.8 km/h
 const PART = 300; // metres of ways that make a part worth keeping
@@ -28,7 +28,7 @@ export function walkTimes(g, places) {
 /** For each kind of place: the share of the people living here who are within 5, 10 and 15 minutes' walk, and each building's time. */
 export function walkReport(view, facts = []) {
   const g = walkGraph(view), homes = [];
-  for (const b of view.buildings) { if (b.use === 'minor') continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: living(b).people }); }
+  for (const b of view.buildings) { if (EMPTY.has(b.use)) continue; const c = centroid(b.ring), s = snap(g, c[0], c[1]); homes.push({ id: b.id, s, w: living(b).people }); }
   for (const [p, f] of facts) if (f.homes || f.jobs) { const s = snap(g, f.x, f.y); homes.push({ id: p.id, s, w: f.people }); }
   const kinds = {};
   for (const kind of ['transit', 'food', 'school', 'health', 'park']) {

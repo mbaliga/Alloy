@@ -14,9 +14,9 @@ export function away([x, y], way, m) { const w = WAYS[way]; if (!w) throw new Er
 export const spots = (list) => list.filter((e) => ['Junction', 'Street', 'Way in', 'Plot'].includes(e.group)).map((e) => ({ key: e.key, name: e.name, note: e.note, group: e.group, at: e.group === 'Way in' && e.sel ? [e.sel.x, e.sel.y] : e.at }));
 
 /** add_street from a form: { from, to } are spots' places; without `to`, a length and a direction. */
-export function streetOp({ from, to = null, way, length, cls, name = '' }) {
+export function streetOp({ from, to = null, way, length, cls, name = '', over = false }) {
   if (!from) throw new Error('Pick where the street starts.'); if (to && Math.hypot(to[0] - from[0], to[1] - from[1]) < 8) throw new Error('The street has to start and end in different places.');
-  return { op: 'add_street', pts: [from.map(round), to ? to.map(round) : away(from, way, size(length, 8, 5000, 'The length'))], cls, name: String(name).trim() };
+  return { op: 'add_street', pts: [from.map(round), to ? to.map(round) : away(from, way, size(length, 8, 5000, 'The length'))], cls, name: String(name).trim(), ...(over ? { over: true } : {}) };
 }
 /** The two sides of a street by compass, as [{ id: 'left' | 'right' of the way it is drawn, name }]. */
 export function sidesOf(road) { const c = cumLength(road.pts), p = along(road.pts, c, c[c.length - 1] / 2); return [{ id: 'left', name: wayOf(-p.uy, p.ux) }, { id: 'right', name: wayOf(p.uy, -p.ux) }]; }

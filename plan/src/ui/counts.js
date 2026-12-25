@@ -1,6 +1,7 @@
 // The form for a count made at a junction, and what tuning to it came to.
 import { TYPES } from '../sim.js';
 import { sumOf } from '../count.js';
+import { tunedAt } from '../doc.js';
 
 const nf = (v) => Math.round(v).toLocaleString('en'), up = (s) => s[0].toUpperCase() + s.slice(1), SHORT = { car: 'Cars', two: 'Two-w.', auto: 'Autos', bus: 'Buses', truck: 'Trucks' };
 const tip = (t, esc) => `<button type="button" class="i" data-tip="${esc(t)}" aria-label="What is this?">i</button>`;
@@ -23,13 +24,16 @@ export function readForm(form, strict) {
   const s = form.querySelector('[data-act=cphase]'); if (s) c.phasing = s.getAttribute('aria-checked') === 'true' ? 'split' : 'paired'; if (!c.flow?.n || !c.flow.sec) delete c.flow; if (!c.green.length) delete c.green; else if (c.green.includes(undefined) || Object.keys(c.green).length !== c.green.length) throw new Error('Put in the green time of every phase, or of none.'); return c;
 }
 
+/** What the tuning came to at one of the junctions it was made to. */
+function own(r, at, ats) { if (ats.length < 2) return r; const turns = r.turns.filter((t) => t.at === at), paced = r.paces?.find((q) => q.at === at) || null; return { ...r, turns, paced, queue: r.queue.filter((q) => q.at === at), share: turns.filter((t) => t.geh < 5).length / (turns.length || 1) }; }
 /** The part of the junction card that is about the count. */
 export function countCard(S, at, arms, esc) {
-  const c = S.project.counts?.[at], fit = S.project.traffic.fit, r = fit?.at === at ? fit.report : null, busy = S.tuning?.at === at;
+  const c = S.project.counts?.[at], fit = S.project.traffic.fit, ats = tunedAt(S.project), r = ats.includes(at) ? own(fit.report, at, ats) : null, busy = S.tuning?.at === at, others = Object.keys(S.project.counts || {}).length - 1;
   if (!c) return arms.length ? `<div class="sec"><button class="chip" data-act="count">Put in a count</button></div>` : '';
   const turn = (k) => { for (const a of arms) { const t = a.turns.find((q) => q.key === k); if (t) return esc(`${up(a.side)}, ${t.say}`); } return 'A turn'; }, arm = (id) => arms.find((a) => a.id === id), total = Object.values(c.turns).reduce((s, t) => s + sumOf(t), 0) * (60 / c.minutes);
   return `<div class="sec" id="counted"><span class="mono">Your count${c.when ? ` / ${esc(c.when)}` : ''}</span>${busy ? `<p>Tuning the drivers</p><div class="prog" id="tprog"><i style="width:${Math.round(S.tuning.f * 100)}%"></i></div>` : r ? `<div class="facts"><div><b>${Math.round(r.share * 100)} %</b><span>of turns fit ${tip('A turn fits when the simulated and counted flows are close by the usual measure (GEH under 5). 85 % or more is the usual mark for a good model. The trips were tuned to these turns, so this shows the drivers can carry them. The queues below were not used, and are the real test.', esc)}</span></div>${r.paced ? `<div><b>${nf(r.paced.got)}</b><span>leave a queue in an hour of green, ${nf(r.paced.want)} counted</span></div>` : ''}<div><b>${nf(total)}</b><span>counted an hour</span></div></div>
 ${r.queue.length ? `<table class="ct"><thead><tr><th>Queue</th><th>Counted</th><th>Drivers</th></tr></thead><tbody>${r.queue.map((q) => `<tr><td>${arm(q.from) ? up(arm(q.from).side) : ''}</td><td>${nf(q.counted)} m</td><td>${nf(q.drivers)} m</td></tr>`).join('')}</tbody></table>` : ''}
 <details><summary>Every turn, an hour</summary><table class="ct"><thead><tr><th>From</th><th>Counted</th><th>Drivers</th></tr></thead><tbody>${r.turns.map((t) => `<tr class="${t.geh < 5 ? '' : 'miss'}"><td>${turn(t.key)}</td><td>${nf(t.counted)}</td><td>${nf(t.drivers)}</td></tr>`).join('')}</tbody></table></details>` : `<p class="sub">${nf(total)} vehicles an hour</p>`}
-${busy ? '' : `<div class="chips" style="margin-top:12px"><button class="chip" data-act="tune">${r ? 'Tune again' : 'Tune the drivers to it'}</button><button class="chip" data-act="count">Change the count</button>${r ? '<button class="chip" data-act="untune">Back to the guess</button>' : ''}</div>`}</div>`;
+${r && ats.length > 1 ? `<p class="sub">Tuned to this count and ${ats.length - 1} other${ats.length > 2 ? 's' : ''} together.</p>` : ''}${r?.gone?.ats?.includes(at) ? '<p class="warnline">Some of the turns counted here are gone since the streets were corrected, and are left out.</p>' : r?.gone ? '<p class="warnline">A count at another junction no longer fits its streets, and is left out in part or in whole.</p>' : ''}
+${busy ? '' : `<div class="chips" style="margin-top:12px"><button class="chip" data-act="tune">${r ? 'Tune again' : others > 0 ? `Tune the drivers to all ${others + 1} counts` : 'Tune the drivers to it'}</button><button class="chip" data-act="count">Change the count</button>${r ? '<button class="chip" data-act="untune">Back to the guess</button>' : ''}</div>`}</div>`;
 }

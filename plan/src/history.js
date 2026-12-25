@@ -7,11 +7,11 @@ const LISTS = ['roads', 'walks', 'buildings', 'areas', 'places', 'rails'], made 
 const OWN = /^(plan\.json|counts\.json|options\/[^/]+\.json|map\/(map|roads|walks|buildings|areas|places|rails)\.json|map\/LICENCE\.txt)$/;
 const freeId = (pre, ...maps) => { let i = 1; while (maps.some((m) => m?.has(pre + i))) i++; return pre + i; };
 /** Steps with the ids of the things they add changed, wherever later steps name them. */
-function renamedOps(ops, map) { if (!map.size) return ops; const f = (s) => { if (typeof s !== 'string') return s; if (map.has(s)) return map.get(s); const m = /^(j?)([a-z]+\d+)([:x~].*)$/.exec(s); return m && map.has(m[2]) ? m[1] + map.get(m[2]) + m[3] : s; }; return ops.map((o) => ({ ...o, ...(o.id ? { id: f(o.id) } : {}), ...(o.ids ? { ids: o.ids.map(f) } : {}), ...(o.at ? { at: f(o.at) } : {}) })); }
+function renamedOps(ops, map) { if (!map.size) return ops; const f = (s) => { if (typeof s !== 'string') return s; if (map.has(s)) return map.get(s); const m = /^(j?)([a-z]+\d+)([:x~].*)$/.exec(s); return m && map.has(m[2]) ? m[1] + map.get(m[2]) + m[3] : s; }; return ops.map((o) => ({ ...o, ...(o.id ? { id: f(o.id) } : {}), ...(o.ids ? { ids: o.ids.map(f) } : {}), ...(o.at ? { at: f(o.at) } : {}), ...(o.main ? { main: f(o.main) } : {}) })); }
 /** What a run of steps leaves set: thing and field, with the last value. What is taken out counts as set to nothing. */
 function sets(ops) {
   const m = new Map(), put = (kind, id, o) => { for (const [k, v] of Object.entries(o)) m.set(`${kind} ${id} ${k}`, { kind, id, k, v }); };
-  for (const o of ops) { if (o.op === 'set_street') for (const id of o.ids) put('street', id, o.set); else if (o.op === 'set_junction') put('junction', o.at, Object.fromEntries(['type', 'green', 'cycle', 'phasing', 'offset'].filter((k) => k in o).map((k) => [k, o[k]]))); else if (o.op === 'update_plot') put('plot', o.id, o.set); else if (/^remove_/.test(o.op)) put(o.op.slice(7), o.id, { gone: true }); }
+  for (const o of ops) { if (o.op === 'set_street') for (const id of o.ids) put('street', id, o.set); else if (o.op === 'set_junction') put('junction', o.at, Object.fromEntries(['type', 'main', 'green', 'cycle', 'phasing', 'offset'].filter((k) => k in o).map((k) => [k, o[k]]))); else if (o.op === 'update_plot') put('plot', o.id, o.set); else if (/^remove_/.test(o.op)) put(o.op.slice(7), o.id, { gone: true }); }
   return m;
 }
 /** The first thing two runs of steps leave in two different states, in words, or ''. */

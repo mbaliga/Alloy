@@ -5,10 +5,12 @@ import { PLOT_DEFAULTS } from './zoning.js';
 import { tripsOf } from './demand.js';
 
 const OTHER = { school: 40, civic: 40, industry: 60 }; // m² of floor for each job where the use is not homes, offices or shops
+/** Buildings that hold nobody: outbuildings, car parks, and what is being built or falling down. */
+export const EMPTY = new Set(['minor', 'parking', 'empty']);
 /** What one building holds. A building the map gives no use for is taken as homes: most of them are. A shop building has its shops on the ground floor and homes above. */
 export function living(b) {
   const gfa = Math.abs(area(b.ring)) * Math.max(1, b.levels || 1), P = PLOT_DEFAULTS, r = { gfa, homes: 0, people: 0, jobs: 0, shop: 0 };
-  if (b.use === 'minor' || gfa < 20) return r;
+  if (EMPTY.has(b.use) || gfa < 20) return r;
   if (b.use === 'homes' || b.use === 'unknown' || !b.use) { r.homes = gfa / P.homeSize; r.people = r.homes * P.perHome; } else if (b.use === 'shops') { r.shop = gfa / Math.max(1, b.levels || 1); r.jobs = r.shop / P.shopJob; r.homes = (gfa - r.shop) / P.homeSize; r.people = r.homes * P.perHome; } else if (b.use === 'offices') r.jobs = gfa / P.officeJob; else r.jobs = gfa / (OTHER[b.use] || 40);
   return r;
 }

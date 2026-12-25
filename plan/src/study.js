@@ -1,9 +1,9 @@
 // One place that turns a plan into something measurable: network, demand, runs and the comparison of options. No page code, so it runs
 // in the worker, in tests and on a command line alike.
-import { buildNetwork } from './network.js';
+import { buildNetwork, CHECKED } from './network.js';
 import { buildDemand } from './demand.js';
 import { Sim } from './sim.js';
-import { resolve, optionOf } from './doc.js';
+import { resolve, optionOf, netOpts } from './doc.js';
 import { plotFacts } from './zoning.js';
 import { blocks, livingIn, driveOf } from './people.js';
 import { countOnce } from './land.js';
@@ -12,7 +12,7 @@ import { streetKeys } from './street.js';
 
 const TODAY = new WeakMap(); // today's network, kept while the same map is open: every option gets today's traffic
 export function setUp(project, id = project.active, view = resolve(project, id)) {
-  const make = (v) => buildNetwork(v.roads, { left: v.left, signals: v.signals, control: v.control, phasing: v.phasing, turns: v.turns, box: v.box }), net = make(view);
+  const make = (v) => buildNetwork(v.roads, netOpts(v)), net = make(view);
   let today = null; if (id !== 'today') { const k = JSON.stringify([view.left, view.phasing, project.counts, optionOf(project, 'today').ops]), was = TODAY.get(project.base); today = was?.k === k ? was.net : make(resolve(project, 'today')); TODAY.set(project.base, { k, net: today }); }
   const peak = project.traffic.peak, drive = driveOf(project), facts = countOnce(view.plots.map((p) => [p, plotFacts(p, peak, drive)])), homes = (which, list) => (project.blocks?.[which] || blocks(project.base, list, peak)).map((b) => ({ ...b, out: b.out * drive, in: b.in * drive })), here = homes(id, view.buildings);
   const demand = buildDemand(net, project.traffic, [...facts.map(([p, f]) => ({ key: 'plot:' + p.id, x: f.x, y: f.y, ring: p.ring, out: f.out, in: f.in, name: p.name })), ...here], today && { net: today, gen: homes('today', project.base.buildings) }), living = livingIn(view.buildings); for (const [, f] of facts) for (const k in living) living[k] += f[k];
@@ -73,6 +73,8 @@ export function compare(runs, ref = 'today') {
   }
   // where traffic locks up, the few trips that do arrive say nothing about the rest: nothing there may read as better
   for (const id in out) if (out[id].locked || out[ref]?.locked) for (const k in MEASURES) if (out[id].locked ? out[id][k].verdict === 'better' || out[id][k].verdict === 'no clear change' : out[id][k].verdict === 'worse') out[id][k].verdict = 'traffic locks up';
+  // where the streets are full, only the lucky trips arrive: the ones still waiting are in no mean, so a shorter time is no gain unless more get through
+  for (const id in out) if (id !== ref && (out[id].full || out[ref]?.full)) for (const k of ['door', 'speed']) if (out[id][k].verdict === 'better' && out[id].served.verdict !== 'better') out[id][k].verdict = 'streets are full';
   return out;
 }
 /**
@@ -104,8 +106,14 @@ export function headline(T, name) {
   if (m.locked) return out('locked', T.today.locked ? 'Traffic locks up today and in every option' : `Traffic locks up in ${name(id)}`);
   if (d.verdict === 'too few runs') return out('few', 'Too few runs to tell'); if (T.today.locked) return out('better', `Traffic locks up today, and gets through in ${name(id)}`);
   if (s.verdict === 'worse') return out('worse', `Fewer trips get through in ${name(id)}: ${pc(s.mean)} % against ${pc(T.today.served.mean)} % today`);
+  if (d.verdict === 'streets are full') return out('full', `The streets are full in this test, and ${name(id)} gets no more trips through`);
   if (d.verdict === 'better') return out('better', `Trips take ${by} % less time in ${name(id)}`); if (d.verdict === 'worse') return out('worse', `Trips take ${by} % more time in ${name(id)}`);
   return s.verdict === 'better' ? out('better', `More trips get through in ${name(id)}: ${pc(s.mean)} % against ${pc(T.today.served.mean)} % today`) : out('none', `${name(id)} makes no clear difference to trip times`);
+}
+/** Says it when an option has a kind of junction that nobody has checked Plan's drivers at: what it saves there may not be real. nets: { optionId: net }. */
+export function uncheckedNote(nets, name) {
+  const at = (net) => new Set((net?.junctions || []).filter((j) => j.ways > 2 && CHECKED[j.control]?.ok === false).map((j) => j.key)), was = at(nets.today), l = Object.keys(nets).filter((id) => id !== 'today' && [...at(nets[id])].some((k) => !was.has(k)));
+  return l.length ? `${l.map(name).join(' and ')} ${l.length > 1 ? 'have' : 'has'} junctions where all give way. How drivers behave there has not been checked against real streets, so do not count on the time ${l.length > 1 ? 'they save' : 'it saves'}.` : '';
 }
 /** Says it when vehicles had to be taken off the road, for every option where that happened. Empty when it did not. */
 export function stuckNote(T, name) { const l = Object.keys(T).filter((id) => T[id].stuck > 0).map((id) => { const v = T[id].stuck, k = v < 1 ? 'less than one' : `about ${Math.round(v)}`; return `${k} a run ${id === 'today' ? 'today' : `in ${name(id)}`}`; }); return l.length ? `Vehicles that stood stuck for four minutes were taken off the road: ${l.join(', ')}.` : ''; }

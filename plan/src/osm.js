@@ -71,16 +71,25 @@ const carTag = (t) => t.motorcar ?? t.motor_vehicle ?? t.vehicle ?? t.access;
 const landKind = (t) => (/park|garden|playground|pitch/.test(t.leisure || '') || /grass|forest|cemetery|recreation_ground/.test(t.landuse || '') || t.natural === 'wood' ? 'green' : t.natural === 'water' || /^(reservoir|basin)$/.test(t.landuse || '') || /^(riverbank|dock)$/.test(t.waterway || '') ? 'water' : null), isPark = (t) => (/park|garden|playground/.test(t.leisure || '') ? { park: true } : {});
 const NO = new Set(['no', 'private', 'delivery', 'customers', 'agricultural', 'forestry', 'emergency', 'military', 'permit', 'destination_no']);
 
-function useOf(b, t) {
-  if (/^(apartments|residential|house|detached|terrace|dormitory|semidetached_house|bungalow)$/.test(b)) return 'homes';
-  if (/^(retail|supermarket|kiosk|mall|commercial_retail)$/.test(b) || t.shop) return 'shops';
-  if (/^(office|commercial)$/.test(b)) return 'offices';
-  if (/^(school|kindergarten|university|college)$/.test(b)) return 'school';
-  if (/^(industrial|warehouse|manufacture)$/.test(b)) return 'industry';
-  if (/^(hospital|public|civic|government|church|temple|mosque|cathedral|train_station|hotel)$/.test(b)) return 'civic';
-  if (/^(garage|garages|shed|roof|carport|greenhouse|service|hut)$/.test(b)) return 'minor';
-  return 'unknown';
-}
+const USE_TAGS = [ // what the building tag itself says comes first, then what else is written on it
+  ['empty', (b, t) => /^(construction|ruins|ruin|abandoned|collapsed|proposed)$/.test(b) || [t.ruins, t.abandoned, t.disused].includes('yes')],
+  ['parking', (b, t) => /^(parking|multi-?storey|carpark)$/.test(b) || /^(parking|bicycle_parking|motorcycle_parking)$/.test(t.amenity || '')],
+  ['homes', (b) => /^(apartments|residential|house|detached|terrace|dormitory|semidetached_house|bungalow|cabin|farm|annexe|houseboat|static_caravan)$/.test(b)],
+  ['shops', (b, t) => /^(retail|supermarket|kiosk|mall|commercial_retail)$/.test(b) || t.shop],
+  ['offices', (b) => /^(office|commercial)$/.test(b)],
+  ['school', (b) => /^(school|kindergarten|university|college)$/.test(b)],
+  ['industry', (b) => /^(industrial|warehouse|manufacture|factory)$/.test(b)],
+  ['civic', (b) => /^(hospital|public|civic|government|church|temple|mosque|cathedral|chapel|synagogue|shrine|monastery|religious|train_station|transportation|hotel|stadium|grandstand|sports_hall|sports_centre|pavilion|museum|fire_station)$/.test(b)],
+  ['minor', (b) => /^(garage|garages|shed|roof|carport|greenhouse|service|hut|barn|stable|cowshed|sty|farm_auxiliary|toilets|bunker|transformer_tower|water_tower|storage_tank|silo|container|tent|guardhouse|gatehouse)$/.test(b)],
+  ['school', (b, t) => /^(school|kindergarten|university|college|language_school|music_school|childcare)$/.test(t.amenity || '')],
+  ['civic', (b, t) => /^(hospital|clinic|doctors|place_of_worship|monastery|townhall|courthouse|police|fire_station|library|community_centre|social_facility|theatre|cinema|arts_centre|events_venue|conference_centre|bus_station|public_building|prison|crematorium)$/.test(t.amenity || '') || /^(hotel|hostel|guest_house|motel|museum|gallery|attraction)$/.test(t.tourism || '') || /^(station|halt)$/.test(t.railway || '') || /^(stadium|sports_centre|sports_hall|fitness_centre)$/.test(t.leisure || '') || t.government || t.healthcare],
+  ['industry', (b, t) => t.amenity === 'fuel' || t.industrial || /^(works|wastewater_plant|water_works)$/.test(t.man_made || '') || /^(substation|plant|generator)$/.test(t.power || '')],
+  ['shops', (b, t) => /^(restaurant|cafe|fast_food|food_court|bar|pub|ice_cream|pharmacy|marketplace)$/.test(t.amenity || '')],
+  ['offices', (b, t) => t.office || /^(bank|post_office|bureau_de_change)$/.test(t.amenity || '')],
+  ['minor', (b, t) => /^(toilets|shelter|waste_disposal|recycling)$/.test(t.amenity || '') || /^(water_tower|storage_tank|silo|tower|chimney|pumping_station)$/.test(t.man_made || '')],
+  ['homes', (b, t) => t.tourism === 'apartment'],
+];
+const useOf = (b, t) => (USE_TAGS.find(([, f]) => f(b, t)) || ['unknown'])[0];
 const PLACE = [
   ['transit', (t) => is.railway.test(t.railway || '') || t.highway === 'bus_stop' || t.amenity === 'bus_station'],
   ['school', (t) => /^(school|kindergarten)$/.test(t.amenity || '')],
@@ -105,7 +114,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   const inside = (p, m = 0) => p[0] >= B[0] - m && p[0] <= B[2] + m && p[1] >= B[1] - m && p[1] <= B[3] + m;
   const pos = new Map(), at = (id) => { let p = pos.get(id); if (!p) { const n = nodes.get(id); if (!n) return null; const q = P.to(n.lat, n.lon); pos.set(id, p = [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]); } return p; };
   const said = { lanes: 0, speed: 0, height: 0 }, tot = { road: 0, buildings: 0 };
-  const roads = [], walks = [], buildings = [], areas = [], places = [], rails = [];
+  const roads = [], walks = [], buildings = [], areas = [], places = [], rails = [], grounds = [];
 
   // the runs of a way that are inside the box (one point past the edge is kept, so a road ends at the edge and not before it)
   const runs = (ids) => {
@@ -132,6 +141,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
     return (t1 - t0) * Math.hypot(dx, dy) < 2 ? null : [['a', t0], ['b', t1]].map(([s, t]) => ['e' + i + ':' + k + ':' + s, [a[0] + dx * t, a[1] + dy * t], true]);
   };
 
+  const turned = new Set(); // points of streets that are drawn against their one way, and turned round here
   for (const w of ways.values()) {
     const t = w.tags || {}; let h = t.highway;
     if (h && t.area !== 'yes') {
@@ -141,6 +151,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
         const one = t.oneway === 'yes' || t.oneway === '1' || t.oneway === 'true' || round || (h === 'motorway' && t.oneway !== 'no'), back = t.oneway === '-1';
         const whole = (v) => { const n = num(v); return n == null || n <= 0 ? null : Math.max(1, Math.round(n)); }, L1 = whole(t.lanes), F = whole(t['lanes:forward']), K = whole(t['lanes:backward']), L = L1 ?? (F && K ? F + K : null); let f, b, shared = false; // one side given: the other is what is left
         if (one || back) { f = L || F || K || (isLink ? 1 : C.lanes); b = 0; } else if (L === 1 && !F && !K) { f = b = 1; shared = true; } else if (L) { f = F ?? Math.max(1, K ? L - K : Math.ceil(L / 2)); b = K ?? Math.max(1, F ? L - F : Math.floor(L / 2)); } else { f = b = C.lanes; }
+        if (back) for (const id of w.nodes) turned.add(id);
         const sp = speedOf(t.maxspeed); let ids = back ? [...w.nodes].reverse() : w.nodes;
         for (const r of runs(ids)) {
           const pts = r.map((q) => q[1]); let len = 0; for (let i = 1; i < pts.length; i++) len += hyp(pts[i - 1], pts[i]);
@@ -148,11 +159,11 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
           tot.road += len; if (L && !shared) said.lanes += len; if (sp) said.speed += len;
           roads.push({ id: 'w' + w.id + (roads.some((q) => q.id === 'w' + w.id) ? '.' + roads.length : ''), cls: h, name: t.name || '', f: Math.min(6, Math.max(1, f)), b: Math.max(0, Math.min(6, b)), speed: Math.min(200, Math.max(5, sp || C.speed)), laneW: shared ? 2.2 : C.laneW, nodes: r.map((q) => String(q[0])), pts, ...(round ? { round: true } : {}), ...(isLink ? { slip: true } : {}), ...(t.bridge && t.bridge !== 'no' ? { bridge: true } : {}), ...(t.tunnel && t.tunnel !== 'no' ? { tunnel: true } : {}), ...(r[0][2] ? { edge0: true } : {}), ...(r[r.length - 1][2] ? { edge1: true } : {}), ...(L && !shared ? {} : { gl: 1 }), ...(shared ? { shared: 1 } : {}), ...(t.foot === 'no' || t.motorroad === 'yes' ? { nowalk: 1 } : {}), ...(sp ? {} : { gs: 1 }) });
         }
-      } else if (t.highway && (WALKS.has(t.highway) || CLASSES[h]) && t.foot !== 'no' && !(NO.has(t.access) && !/yes|designated|permissive/.test(t.foot || ''))) for (const r of runs(w.nodes)) walks.push({ nodes: r.map((q) => String(q[0])), pts: r.map((q) => q[1]), kind: t.highway });
+      } else if (t.highway && (WALKS.has(t.highway) || CLASSES[h]) && t.foot !== 'no' && !(NO.has(t.access) && !/yes|designated|permissive/.test(t.foot || ''))) for (const r of runs(w.nodes)) walks.push({ nodes: r.map((q) => String(q[0])), pts: r.map((q) => q[1]), kind: t.highway, ...((t.bridge && t.bridge !== 'no') || (t.tunnel && t.tunnel !== 'no') ? { over: 1 } : {}) });
     }
     const ring = w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] ? dedupe(w.nodes.map(at).filter(Boolean)) : null;
     if (t.building && t.building !== 'no' && ring && ring.length > 2) addBuilding('b' + w.id, ring, t);
-    else if (ring && ring.length > 2) { const k = landKind(t); if (k && inside(centroid(ring), 300)) areas.push({ id: 'a' + w.id, kind: k, ring, name: t.name || '', ...isPark(t) }); }
+    else if (ring && ring.length > 2) { if (/^(school|kindergarten|university|college|hospital|place_of_worship)$/.test(t.amenity || '')) grounds.push({ ring, b: bounds(ring), use: useOf('yes', t) }); const k = landKind(t); if (k && inside(centroid(ring), 300)) areas.push({ id: 'a' + w.id, kind: k, ring, name: t.name || '', ...isPark(t) }); }
     else if (t.natural === 'coastline') { for (const r of runs(w.nodes)) areas.push({ id: 'a' + w.id + (areas.some((a) => a.id === 'a' + w.id) ? '.' + areas.length : ''), kind: 'coast', line: r.map((q) => q[1]), name: '' }); } // the sea is to the right of the line, as drawn
     else if (/^(river|canal|stream)$/.test(t.waterway || '')) for (const r of runs(w.nodes)) areas.push({ id: 'a' + w.id, kind: 'stream', line: r.map((q) => q[1]), name: t.name || '' });
     if (/^(rail|subway|light_rail|tram)$/.test(t.railway || '') && t.tunnel !== 'yes') for (const r of runs(w.nodes)) rails.push({ pts: r.map((q) => q[1]), kind: t.railway });
@@ -174,10 +185,15 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
     }
     if (n) for (const m of of(false)) { const i = areas.findIndex((a) => a.id === 'a' + m.ref && a.kind === k); if (i >= 0) areas.splice(i, 1); } // the same land drawn once more on its outer way
   }
-  const signals = [];
+  for (const b of buildings) if (b.use === 'unknown' && grounds.length) { const c = centroid(b.ring), g = grounds.find((q) => c[0] > q.b[0] && c[0] < q.b[2] && c[1] > q.b[1] && c[1] < q.b[3] && inRing(c, q.ring)); if (g) b.use = g.use; } // what stands in the grounds of a school or a hospital is part of it
+  const signals = [], signs = [], onRoads = new Map(); let signsUnread = 0; for (const r of roads) r.nodes.forEach((n, i) => onRoads.set(n, (onRoads.get(n) || 0) + (i === 0 || i === r.nodes.length - 1 ? 1 : 2)));
   for (const n of nodes.values()) {
     const t = n.tags; if (!t) continue;
     if (t.highway === 'traffic_signals') signals.push(String(n.id));
+    if (/^(stop|give_way)$/.test(t.highway || '') && onRoads.has(String(n.id))) { // which approach has to stop or give way
+      const all = /^(all|[34]way)$/.test(t.stop || '') || t.all_way === 'yes', dir = /^(forward|backward)$/.test(t.direction || '') ? (turned.has(n.id) ? { forward: 'backward', backward: 'forward' }[t.direction] : t.direction) : null;
+      if (onRoads.get(String(n.id)) > 2 && !all && t.stop !== 'minor') signsUnread++; else if (t.stop !== 'minor' || all) signs.push({ at: String(n.id), kind: t.highway, ...(all ? { all: true } : {}), ...(dir ? { dir } : {}) });
+    }
     const k = placeKind(t); if (k) { const p = at(n.id); if (inside(p)) places.push({ id: 'n' + n.id, kind: k, name: t.name || '', x: p[0], y: p[1] }); }
   }
   const spot = (id, k, t, pts) => { // a place drawn as an area: people get to it from its edge; one that is a point on the map as well is not put in twice
@@ -196,9 +212,9 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   for (const a of areas) if (a.park) { const p = centroid(a.ring); if (inside(p)) places.push({ id: 'pk' + a.id, kind: 'park', name: a.name, x: p[0], y: p[1], ring: a.ring }); }
   if (!roads.length) throw new Error('This area has no streets that cars can use.');
   return {
-    name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, turns, left: keepsLeft(la0, lo0),
+    name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, signs, turns, left: keepsLeft(la0, lo0),
     source: { from: sample ? 'invented' : 'OpenStreetMap', credit: sample ? '' : ATTRIBUTION, licence: sample ? '' : 'ODbL 1.0', date: json.osm3s?.timestamp_osm_base || '' },
-    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread },
+    quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings, turnsUnread: unread, signs: signs.length, signsUnread },
   };
 }
 /** Joins the member ways of a multipolygon into closed rings. */

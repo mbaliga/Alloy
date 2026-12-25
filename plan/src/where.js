@@ -46,9 +46,14 @@ export const keepsLeft = (lat, lon) => ISLES.some(([s, w, n, e]) => lat >= s && 
 
 /** A map link or two numbers to { at: [latitude, longitude], swapped }, or null. Links give latitude first. Of two bare numbers the first is the latitude unless only the other order fits. */
 export function readPlace(text) {
-  const t = String(text).trim(), fits = (la, lo) => Math.abs(la) <= 84 && Math.abs(lo) <= 180;
+  let t = String(text).trim(); if (/%[0-9a-f]{2}/i.test(t)) try { t = decodeURIComponent(t); } catch { /* not an address after all */ } const fits = (la, lo) => Math.abs(la) <= 84 && Math.abs(lo) <= 180;
   const link = t.match(/#map=\d+(?:\.\d+)?\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/) || t.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/); if (link) return fits(+link[1], +link[2]) ? { at: [+link[1], +link[2]], swapped: false } : null;
+  const pin = t.match(/[?&]mlat=(-?\d+(?:\.\d+)?)&(?:amp;)?mlon=(-?\d+(?:\.\d+)?)/); if (pin) return fits(+pin[1], +pin[2]) ? { at: [+pin[1], +pin[2]], swapped: false } : null;
+  const D = '(\\d{1,3})\\s*[°º]\\s*(\\d{1,2}(?:\\.\\d+)?)\\s*[\'′’]\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*(?:["″”]|\'\'|’’))?\\s*([NSEW])', dms = t.match(new RegExp(`${D}[\\s,;/+]*${D}`, 'i')); // 17°25'26.0"N 78°26'53.9"E, as maps write it under a pin
+  if (dms) { const deg = (k) => (+dms[k] + dms[k + 1] / 60 + (dms[k + 2] || 0) / 3600) * (/[SW]/i.test(dms[k + 3]) ? -1 : 1), a = [deg(1), dms[4].toUpperCase()], b = [deg(5), dms[8].toUpperCase()], ns = [a, b].filter((q) => /[NS]/.test(q[1])), ew = [a, b].filter((q) => /[EW]/.test(q[1])); return ns.length === 1 && ew.length === 1 && dms[2] < 60 && dms[6] < 60 && fits(ns[0][0], ew[0][0]) ? { at: [ns[0][0], ew[0][0]].map((v) => Math.round(v * 1e6) / 1e6), swapped: false } : null; }
   const N = '(-?\\d{1,3}(?:\\.\\d+)?)\\s*°?\\s*([NSEW]?)', all = t.match(new RegExp(`^\\(?${N}[\\s,;/]+${N}\\)?$`, 'i')), m = all || t.match(/(?<![\d.])(-?\d{1,3}\.\d+)()\s*[, ]\s*(-?\d{1,3}\.\d+)()(?![\d.])/); if (!m) return null;
   const [p, q] = [m[2].toUpperCase(), m[4].toUpperCase()], a = +m[1] * (/[SW]/.test(p) ? -1 : 1), b = +m[3] * (/[SW]/.test(q) ? -1 : 1), told = /[EW]/.test(p) || /[NS]/.test(q);
   if (!told && fits(a, b)) return { at: [a, b], swapped: false }; return !/[NS]/.test(p) && !/[EW]/.test(q) && fits(b, a) ? { at: [b, a], swapped: !told } : null;
 }
+/** What to say when no place could be read from what was typed. */
+export const placeHelp = (text) => (/(maps\.app\.goo\.gl|goo\.gl\/maps|\bosm\.org\/go\/|openstreetmap\.org\/go\/)/i.test(String(text)) ? 'That is a short link, and Plan cannot follow it. Open it, then copy the full address from the browser, or the two numbers of the place.' : 'Paste a map link or coordinates, like 17.4239, 78.4483.');

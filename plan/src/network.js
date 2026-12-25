@@ -44,8 +44,14 @@ function segments(roads) {
 function rev(s) { s.pts = [...s.pts].reverse(); s.ids = [...s.ids].reverse(); [s.a, s.b] = [s.b, s.a]; [s.edge0, s.edge1] = [s.edge1, s.edge0]; s.flip = !s.flip; }
 const f = (s) => (s.flip ? s.road.b : s.road.f), b = (s) => (s.flip ? s.road.f : s.road.b);
 
-/** Junction clusters: corners a few metres apart (two carriageways crossing) act as one junction. */
-function clusters(segs, signals = []) {
+/** Controls that work a whole crossing at once, whichever of its corners they are set at. */
+const WHOLE = new Set(['signal', 'allway']), WIDE = 30, HOLD = 12; // metres between the two sides of a divided road that is still one crossing; and the room a bus needs to wait between them
+/**
+ * Junction clusters: corners a few metres apart act as one junction. A divided road is crossed at two corners or four, up to 30 m apart:
+ * those are one crossing (`group`), and one junction too as soon as signals or an all-way stop work it, on the map or set by the user, or
+ * where a bus has no room to wait between the two sides. Else each side is a junction of its own, and drivers wait in between. all: the same with the closed streets still in.
+ */
+function clusters(segs, signals = [], ctl = {}, all = null) {
   const pos = new Map(); for (const s of segs) { pos.set(s.a, s.pts[0]); pos.set(s.b, s.pts[s.pts.length - 1]); }
   const par = new Map(); for (const n of pos.keys()) par.set(n, n);
   const find = (n) => { while (par.get(n) !== n) { par.set(n, par.get(par.get(n))); n = par.get(n); } return n; };
@@ -57,37 +63,58 @@ function clusters(segs, signals = []) {
     if ((i === 0 || i === s.ids.length - 1) && degree.get(s.ids[i]) >= 3) return [s.ids[i]]; const q = [], seen = new Map(), go = (t, n, d) => { if (d <= 40 && !(seen.get(n) <= d)) { seen.set(n, d); q.push([d, n, t]); } }; if (b(s) || !f(s)) go(s, s.a, c[i]); if (f(s) || !b(s)) go(s, s.b, s.len - c[i]);
     while (q.length) { q.sort((x, y) => x[0] - y[0]); const [d, n, from] = q.shift(); if (degree.get(n) >= 3) return [n]; for (const t of ends.get(n)) if (t !== from) { if (t.a === n && f(t)) go(t, t.b, d + t.len); if (t.b === n && b(t)) go(t, t.a, d + t.len); } } return [];
   }
-  const box = new Map(); for (const [n, p] of pos) box.set(n, [p[0], p[1], p[0], p[1]]);
-  for (const s of [...segs].sort((x, y) => x.len - y.len)) {
-    if (s.road.round || s.a === s.b || s.len > 30) continue;
-    if (degree.get(s.a) < 3 && degree.get(s.b) < 3) continue;
-    if (degree.get(s.a) < 2 || degree.get(s.b) < 2) continue;
-    if (s.len > 13 && !(s.len < 30 && reach.has(s.a) && reach.has(s.b) && ((nearSig.has(s.a) && nearSig.has(s.b)) || (oneWay.has(s.a) && oneWay.has(s.b))))) continue; // the corners of a divided road with signals
-    const a = find(s.a), q = find(s.b); if (a === q) continue;
-    const A = box.get(a), Q = box.get(q), U = [Math.min(A[0], Q[0]), Math.min(A[1], Q[1]), Math.max(A[2], Q[2]), Math.max(A[3], Q[3])];
-    if (Math.hypot(U[2] - U[0], U[3] - U[1]) > 48) continue;
-    par.set(q, a); box.set(a, U);
-  }
-  return { pos, find, nearSig };
+  /** Which way traffic goes on the one-way pieces that cross s at one of its ends. */
+  const over = (s, n) => { const u = dirAt(s, n); return ends.get(n).filter((t) => t !== s && t.a !== t.b && !(f(t) && b(t))).map((t) => { const d = dirAt(t, n), k = (t.a === n) === f(t) > 0 ? 1 : -1; return [d[0] * k, d[1] * k]; }).filter((d) => Math.abs(d[0] * u[1] - d[1] * u[0]) > 0.7); };
+  /** Does this short piece lead from one side of a divided road to the other? Then its two ends are corners of one crossing. */
+  const pairs = new Set(), divided = (s) => s.len < WIDE && (all?.pairs.has(s.a + '|' + s.b) || all?.pairs.has(s.b + '|' + s.a) || over(s, s.a).some((p) => over(s, s.b).some((q) => p[0] * q[0] + p[1] * q[1] < -0.7)));
+  const short = segs.filter((s) => !s.road.round && s.a !== s.b && s.len <= WIDE && !(degree.get(s.a) < 3 && degree.get(s.b) < 3) && degree.get(s.a) >= 2 && degree.get(s.b) >= 2).sort((x, y) => x.len - y.len), wide = new Set(short.filter(divided)); for (const s of wide) pairs.add(s.a + '|' + s.b);
+  const near = (s) => s.len <= 13 || (s.len < WIDE && reach.has(s.a) && reach.has(s.b) && ((nearSig.has(s.a) && nearSig.has(s.b)) || (oneWay.has(s.a) && oneWay.has(s.b)))); // the corners of a divided road with signals
+  const unite = (par, find, ok) => {
+    const box = new Map(); for (const [n, p] of pos) box.set(n, [p[0], p[1], p[0], p[1]]);
+    for (const s of short) {
+      if (!ok(s)) continue; const a = find(s.a), q = find(s.b); if (a === q) continue;
+      const A = box.get(a), Q = box.get(q), U = [Math.min(A[0], Q[0]), Math.min(A[1], Q[1]), Math.max(A[2], Q[2]), Math.max(A[3], Q[3])]; if (Math.hypot(U[2] - U[0], U[3] - U[1]) > 48) continue;
+      par.set(q, a); box.set(a, U);
+    }
+  };
+  const up = new Map([...pos.keys()].map((n) => [n, n])), group = (n) => { while (up.get(n) !== n) { up.set(n, up.get(up.get(n))); n = up.get(n); } return n; }; unite(up, group, (s) => near(s) || wide.has(s));
+  const held = new Set(all?.held || []), on = new Set(); for (const n of pos.keys()) if (held.has(n) || nearSig.has(n) || (Object.hasOwn(ctl, n) && WHOLE.has(ctl[n].type))) on.add(group(n)); for (const n of pos.keys()) if (on.has(group(n))) held.add(n);
+  const width = (t) => (t.road.f + t.road.b) * t.road.laneW, gap = (s) => s.len - [s.a, s.b].reduce((m, n) => m + Math.max(0, ...ends.get(n).filter((t) => t !== s && !(f(t) && b(t))).map(width)) / 2, 0); // free road between the two sides
+  unite(par, find, (s) => near(s) || (wide.has(s) && (held.has(s.a) || gap(s) < HOLD)));
+  return { pos, find, nearSig, group, held, pairs };
 }
+/** The direction of a piece where it leaves one of its ends. */
+function dirAt(s, n) { const P = s.pts, k = P.length - 1, [p, q] = s.a === n ? [P[0], P[1]] : [P[k], P[k - 1]], l = hyp(p, q) || 1; return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; }
+
+/** What each kind of junction has been checked against, for the card and the comparison. validation/RESULTS.md says the same at length. */
+export const CHECKED = {
+  signal: { ok: true, text: 'Checked against published figures: how fast a queue leaves a green light, and the delay at a signal.' },
+  priority: { ok: true, text: 'Set to the published figures for how many get across or join from a side road. The figures are for one side road at a time and drivers who keep lanes.' },
+  roundabout: { ok: true, text: 'Checked against the published curves for one lane round.' },
+  allway: { ok: false, text: 'Not checked against anything. Plan’s drivers slow down and go in the order they came, which is likely quicker than on a real street, so do not choose an option for the time it saves here.' },
+};
 
 /**
  * roads: [{ id, cls, name, f, b, speed, laneW, nodes, pts, round, closed }]
- * opt: { left, signals: [node ids], control: { junctionKey: {...} }, turns: [{ kind, from, via, to }], box }
+ * opt: { left, signals: [node ids], signs: [{ at, kind, all, dir }], control: { corner: {...} }, turns: [{ kind, from, via, to }], box }
+ * A junction has `key`, its lowest corner; `nodes`, its corners; `crossing`, the corners of the whole crossing it is part of, which for a
+ * divided road with give way is more than its own; and `setAt`, the corner of that crossing its control is kept under.
  */
 export function buildNetwork(roads, opt = {}) {
   const left = !!opt.left, side = left ? 1 : -1, real = roads.filter((r) => r.f + r.b > 0 && r.pts.length > 1), ctl = opt.control || {};
-  const segs = segments(real.filter((r) => !r.closed)), { pos, find, nearSig } = clusters(segs, opt.signals);
+  const shut = real.some((r) => r.closed), segs = segments(shut ? real.filter((r) => !r.closed) : real), whole = shut ? clusters(segments(real), opt.signals, ctl) : null, { pos, find, nearSig, group } = clusters(segs, opt.signals, ctl, whole);
   const J = new Map();
   for (const n of pos.keys()) { const r = find(n); let j = J.get(r); if (!j) J.set(r, j = { key: '', nodes: [], ins: [], outs: [], x: 0, y: 0, ways: 0, conns: [], gate: false, control: 'priority' }); j.nodes.push(n); }
   for (const j of J.values()) { j.nodes.sort(); j.key = j.nodes[0]; for (const n of j.nodes) { const p = pos.get(n); j.x += p[0] / j.nodes.length; j.y += p[1] / j.nodes.length; } }
   const jOf = (n) => J.get(find(n));
   // closing one arm can take away the very corner a junction is known by: what was set there still holds for the corners that are left
   const kin = new Map(), lost = new Map();
-  if (real.some((r) => r.closed)) {
-    const full = clusters(segments(real), opt.signals), groups = new Map(); for (const n of full.pos.keys()) { const r = full.find(n), g = groups.get(r); if (g) g.push(n); else groups.set(r, [n]); }
+  if (whole) {
+    const full = whole, groups = new Map(); for (const n of full.pos.keys()) { const r = full.find(n), g = groups.get(r); if (g) g.push(n); else groups.set(r, [n]); }
     for (const g of groups.values()) { g.sort(); const here = [...new Set(g.filter((n) => pos.has(n)).map(jOf))]; for (const j of here) kin.set(j, [...(kin.get(j) || []), ...g]); if (here.length) for (const n of g) if (!pos.has(n)) lost.set(n, here[0]); for (const n of g) if (full.nearSig.has(n)) for (const j of here) j.lit = true; }
   }
+  const C0 = whole || { pos, group }, sets = new Map(); for (const n of C0.pos.keys()) { const g = C0.group(n), l = sets.get(g); if (l) l.push(n); else sets.set(g, [n]); }
+  for (const j of J.values()) { j.crossing = [...new Set(j.nodes.flatMap((n) => sets.get(C0.group(n)) || [n]))].sort(); j.corners = j.crossing.map((n) => C0.pos.get(n) || pos.get(n)); }
   const ext = segs.filter((s) => jOf(s.a) !== jOf(s.b) || s.len > 48); // pieces inside one junction are part of it
   for (const s of ext) { jOf(s.a).ways++; jOf(s.b).ways++; }
   const B = opt.box, nearEdge = (n) => { if (!B) return false; const p = pos.get(n); return p[0] < B[0] + 35 || p[1] < B[1] + 35 || p[0] > B[2] - 35 || p[1] > B[3] - 35; };
@@ -109,12 +136,13 @@ export function buildNetwork(roads, opt = {}) {
     const F = n1 > 0 ? mk(pts, ja, jb, n1, false) : null, R = n2 > 0 ? mk([...pts].reverse(), jb, ja, n2, true) : null;
     if (F && R) { F.twin = R.i; R.twin = F.i; }
   }
+  for (const l of links) l.pocket = l.from !== l.to && l.from.crossing.some((n) => l.to.nodes.includes(n)); // the bit of road between the two sides of a divided one
   // ── turns
   const conns = [], junctions = [...J.values()].filter((j) => j.ins.length || j.outs.length);
   junctions.forEach((j, i) => { j.i = i; });
   const banned = turnBans(opt.turns || [], segs, ext, jOf);
   for (const j of junctions) {
-    j.setAt = [...j.nodes, ...(kin.get(j) || [])].find((n) => Object.hasOwn(ctl, n)) ?? null; const ov = j.setAt == null ? null : ctl[j.setAt]; j.override = ov; const ban = banned(j);
+    j.setAt = [...j.nodes, ...(kin.get(j) || []), ...j.crossing].find((n) => Object.hasOwn(ctl, n)) ?? null; const ov = j.setAt == null ? null : ctl[j.setAt]; j.override = ov; const ban = banned(j);
     if (j.gate) continue;
     for (const l of j.ins) {
       const e = along(l.pts, l.cum, l.len), ha = angleOf(e.ux, e.uy); let list = [];
@@ -146,12 +174,14 @@ export function buildNetwork(roads, opt = {}) {
       }
     }
   }
+  const signed = signsAt(opt.signs || [], segs, real);
   for (const j of junctions) {
-    for (const l of j.ins) l.hasThrough = l.conns.some((c) => c.kind === 'through');
-    const isSig = ov(j)?.type ? ov(j).type === 'signal' : j.ways > 2 && signalled(j);
-    j.control = j.ways <= 2 || j.conns.length < 2 ? 'none' : isSig ? 'signal' : ov(j)?.type || 'priority';
+    for (const l of j.ins) { l.hasThrough = l.conns.some((c) => c.kind === 'through'); l.sign = signed.at.get(l.n1 + '|' + l.road) || null; }
+    const isSig = ov(j)?.type ? ov(j).type === 'signal' : j.ways > 2 && signalled(j), all = j.nodes.some((n) => signed.all.has(n)) || (j.ins.length > 2 && j.ins.every((l) => l.sign === 'stop'));
+    j.control = j.ways <= 2 || j.conns.length < 2 ? 'none' : isSig ? 'signal' : ov(j)?.type || (all ? 'allway' : 'priority');
     if (j.ins.some((l) => l.round) || j.outs.some((l) => l.round)) j.control = 'roundabout';
-    for (const c of j.conns) c.rank = (j.control === 'signal' || j.control === 'allway' ? 0 : Math.floor(c.from.rank) * 4 + (c.from.hasThrough ? 2 : 0)) + (c.kind === 'far' || c.kind === 'back' ? 0 : 1);
+    for (const l of j.ins) l.prio = Math.floor(l.rank) * 8 + (l.hasThrough ? 4 : 0); if (j.control === 'priority') mainRoad(j, ov(j), roads);
+    for (const c of j.conns) c.rank = (j.control === 'signal' || j.control === 'allway' ? 0 : c.from.prio) + (c.kind === 'far' || c.kind === 'back' ? 0 : 1);
     findConflicts(j);
     if (j.control === 'roundabout') for (const c of j.conns) if (c.kind !== 'back') c.v = Math.max(c.v, Math.min(RING_V, Math.max(c.from.speed, c.to.speed))); // the way in and out is flared, so it is wider than the drawn corner
     for (const c of j.conns) c.yields = (j.control === 'priority' || j.control === 'roundabout' || j.control === 'allway') && c.conf.some((f) => f.c.rank > c.rank || j.control === 'allway');
@@ -164,6 +194,47 @@ export function buildNetwork(roads, opt = {}) {
   for (const [n, j] of lost) net.byKey.set(n, j); for (const j of junctions) for (const n of j.nodes) net.byKey.set(n, j);
   markReach(net);
   return net;
+}
+
+/** The stop and give-way signs on the map: which approach each one stands on, as "corner|street", and the corners where everyone stops. */
+function signsAt(signs, segs, roads) {
+  const at = new Map(), all = new Set(); if (!signs.length) return { at, all }; const by = new Map(signs.map((q) => { const r = q.dir && roads.find((x) => x.nodes.includes(q.at)), i = r ? r.nodes.indexOf(q.at) : 0; return [q.at, { ...q, next: r ? r.nodes[q.dir === 'forward' ? i + 1 : i - 1] : null }]; })), deg3 = new Map(); for (const s of segs) for (const n of [s.a, s.b]) deg3.set(n, (deg3.get(n) || 0) + 1);
+  for (const s of segs) { let c = null; s.ids.forEach((n, i) => {
+    const q = by.get(n); if (!q) return; const end = i === 0 || i === s.ids.length - 1; if (end && deg3.get(n) > 2) { if (q.all) all.add(n); return; } // on the crossing itself it says nothing of who gives way, unless all do
+    c = c || cumLength(s.pts); const back = c[i], on = s.len - c[i], to = q.next != null && s.ids[i + 1] === q.next ? s.b : q.next != null && s.ids[i - 1] === q.next ? s.a : !b(s) ? s.b : !f(s) ? s.a : on <= back ? s.b : s.a, d = to === s.b ? on : back; if (d > 40 || deg3.get(to) < 3) return;
+    at.set(to + '|' + s.road.id, q.kind); if (q.all) all.add(to);
+  }); }
+  return { at, all };
+}
+const axis = (a, c) => { const d = Math.abs(wrap(a - c)); return Math.min(d, 180 - d); };
+/** The streets that meet at a junction, each with the ways in that belong to it: what goes straight on through, both sides of a divided road, and what keeps its name or number round a bend. */
+function streetsAt(j) {
+  const L = [...new Set([...j.ins, ...j.outs])], up = new Map(L.map((l) => [l, l])), top = (l) => { while (up.get(l) !== l) l = up.get(l); return l; }, unite = (a, c) => { const p = top(a), q = top(c); if (p !== q) up.set(q, p); };
+  const from = new Map(L.map((l) => { const e = l.to === j ? along(l.pts, l.cum, l.len) : along(l.pts, l.cum, 0); return [l, l.to === j ? angleOf(-e.ux, -e.uy) : angleOf(e.ux, e.uy)]; })), best = (list) => list.filter((c) => Math.abs(c.turn) < 50).sort((p, q) => Math.abs(p.turn) - Math.abs(q.turn))[0], kin = (a, c) => a.road === c.road || a.alias?.includes(c.road) || c.alias?.includes(a.road) || (!!a.name && a.name === c.name);
+  for (const l of j.ins) { const t = j.outs.find((o) => o.i === l.twin); if (t) unite(l, t); }
+  for (const l of j.ins) { const c = best(l.conns); if (c && best(j.conns.filter((q) => q.to === c.to)) === c) unite(l, c.to); }
+  L.forEach((a, i) => { for (const c of L.slice(i + 1)) if (kin(a, c) && axis(from.get(a), from.get(c)) < 45) unite(a, c); });
+  if (!j.ins.some((l) => l.hasThrough)) L.forEach((a, i) => { for (const c of L.slice(i + 1)) if (kin(a, c)) unite(a, c); });
+  const G = new Map(); for (const l of j.ins) if (l.conns.length) { const k = top(l), g = G.get(k); if (g) g.ins.push(l); else G.set(k, { ins: [l] }); }
+  return [...G.values()].map((g) => ({ ...g, id: g.ins.map((l) => l.road).sort()[0], roads: [...new Set(L.filter((l) => top(l) === top(g.ins[0])).flatMap((l) => [l.road, ...(l.alias || [])]))], name: g.ins.find((l) => l.name)?.name || '' }));
+}
+/** Why one street is the main road, in words for the card. */
+export const MAIN = { you: 'you chose it', signs: 'the signs on the map say so', class: 'it is the larger kind of street', straight: 'it goes straight on', lanes: 'it has more lanes', speed: 'it has the higher speed limit', pick: 'nothing on the map tells the two apart, so this is Plan’s pick' };
+/**
+ * Who has to give way. The street of the larger kind goes first, and of one kind the one that goes straight on. Where that leaves two level, one of
+ * them still has to yield: the one with more lanes goes first, then the higher speed limit, then the divided road, then the first by name.
+ * Signs on the map come before all that, and the street the user chose before the signs.
+ */
+function mainRoad(j, ov, roads) {
+  const S = (j.streets = streetsAt(j)); if (S.length < 2) { j.main = null; return; } const lead = (g) => Math.max(...g.ins.map((l) => l.prio)), most = (g, k) => Math.max(...g.ins.map((l) => l[k])), lift = (list, v) => { for (const l of list) l.prio += v; };
+  if (ov?.main != null) { const nm = roads.find((r) => r.id === ov.main)?.name, g = S.find((q) => q.roads.includes(ov.main)) || (nm && S.find((q) => q.name === nm)); if (g) { lift(g.ins, 1000); j.main = { ...g, by: 'you' }; return; } }
+  const free = j.ins.filter((l) => l.conns.length && !l.sign), told = free.length > 0 && j.ins.some((l) => l.conns.length && l.sign); if (told) lift(free, 1000);
+  const T = Math.max(...S.map(lead)), level = S.filter((g) => lead(g) === T); let main = level[0], by = told ? 'signs' : S.some((g) => g !== main && Math.floor(most(g, 'prio') / 8) === Math.floor(T / 8)) ? 'straight' : 'class';
+  if (level.length > 1) {
+    const one = (g) => +(j.crossing.length > j.nodes.length && g.ins.every((l) => l.twin < 0)), tell = [['lanes', (g) => most(g, 'lanes')], ['speed', (g) => Math.round(most(g, 'speed') * 36)], ['pick', one]], nm = (g) => (g.name ? '0' + g.name : '1') + '|' + g.id;
+    main = [...level].sort((p, q) => { for (const [, v] of tell) if (v(p) !== v(q)) return v(q) - v(p); return nm(p) < nm(q) ? -1 : 1; })[0]; const next = level.filter((g) => g !== main); if (!told) by = (tell.find(([, v]) => next.every((g) => v(g) < v(main))) || ['pick'])[0]; lift(main.ins.filter((l) => l.prio === T), 2);
+  }
+  j.main = { ...main, by };
 }
 
 /** The turns that signs forbid here, by street and by the node where the sign holds. Between the corners of one junction a turn is followed the way it is driven. */
@@ -230,7 +301,6 @@ export function defaultPlan(j, ov, opt = {}) {
   if (style === 'split') { // approaches from nearly the same direction (two carriageways of one road) go together
     groups = []; for (const l of inl) { const g = groups.find((q) => Math.abs(wrap(h(q[0]) - h(l))) < 40); if (g) g.push(l); else groups.push([l]); }
   } else {
-    const axis = (a, c) => { const d = Math.abs(wrap(a - c)); return Math.min(d, 180 - d); };
     const main = inl.reduce((m, l) => (l.rank * 10 + l.lanes > m.rank * 10 + m.lanes ? l : m), inl[0]), g0 = inl.filter((l) => axis(h(l), h(main)) < 45), g1 = inl.filter((l) => !g0.includes(l));
     groups = [g0, g1].filter((g) => g.length);
   }
@@ -282,5 +352,7 @@ function markReach(net) {
   for (const l of net.links) { l.loop = on.has(l.i); l.canEnd = !!ends[l.i]; l.canStart = !!starts[l.i]; l.core = l.canStart && l.canEnd; }
   const memo = new Map(); net.reach = (i) => { let s = memo.get(i); if (!s) memo.set(i, s = walk(fw, i)[0]); return s; };
 }
+/** The circle that takes in a whole crossing, all its corners, for the map. */
+export function spanOf(j) { const P = j.corners?.length ? j.corners : [[j.x, j.y]], x = P.reduce((s, p) => s + p[0], 0) / P.length, y = P.reduce((s, p) => s + p[1], 0) / P.length; return { x, y, r: Math.max(13, ...P.map((p) => Math.hypot(p[0] - x, p[1] - y) + 8)) }; }
 export const roadLength = (net) => net.links.reduce((s, l) => s + l.len, 0);
 export { hyp };

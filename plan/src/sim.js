@@ -137,6 +137,7 @@ export class Sim {
       v.why = 'lane'; if (v.wait < 6 || dist > 4) return false;
       for (const q of l.conns) if (q !== c && lane >= q.lo && lane <= q.hi && this.tree(v.dest, v.k)[q.to.i] >= 0) { v.nc = q; return false; } // missed the turn: go on and find another way
     }
+    if (j.control === 'allway' && !(v.wait > 0 && dist < 8)) { v.why = 'stop'; return false; } // everyone stops here, whoever is about
     if (j.control === 'signal') {
       if (l.light === 'r') { const k = j.sneak.get(l.i) || 0; if (!(c.rank === 0 && c.kind === 'far' && dist < 2.5 && l.redFor < 1.2 && k < 2 && v.since < this.t - 3)) { v.why = 'red'; return false; } v.sneak = true; }
       else if (l.light === 'y' && dist > (v.v * v.v) / 5.5) { v.why = 'red'; return false; }
@@ -146,7 +147,7 @@ export class Sim {
     const o = c.to, yb = this.landing(v, c), joins = o.round && !l.round && o.ring; if (joins && !this.roomOn(joins, v, c, yb)) { v.why = 'full'; return false; } let back = Infinity, vb = 99;
     for (let k = o.veh.length - 1; k >= 0; k--) { const u = o.veh[k]; if (Math.abs(u.y - yb) < (u.w + v.w) / 2 + 0.2) { back = u.s - u.len; vb = u.v; break; } }
     let due = 0; for (const q of o.from.conns) if (q.to === o) { for (const u of q.veh) if (Math.abs(u.yb - yb) < (u.w + v.w) / 2 + 0.2) due += u.len + u.s0; if (q !== c) for (const u of q.pend) if (u !== v) due += u.len + u.s0; }
-    if (!(l.round && o.round) && vb < 2.5 && back - due < Math.min(v.len + 1.5, o.len * 0.8) && v.wait < 60) { v.why = 'full'; return false; }
+    if (!(l.round && o.round) && vb < 2.5 && back - due < Math.min(v.len + 1.5, o.len * 0.8) && (v.wait < 60 || o.pocket)) { v.why = 'full'; return false; }
     // the paths that cross this one
     const tl = c.v, patience = Math.max(GIVE.floor, 1 - v.wait / GIVE.ease);
     for (const f of c.conf) {
@@ -161,7 +162,7 @@ export class Sim {
       if (joins && d.from.round) { const need = v.gap * patience * GIVE.round; for (const [u, du] of this.coming(d)) { if (u.commit || (u.v < 0.5 && u.denied)) continue; if (tin + need > (du + f.it - 1.5) / Math.max(u.v, u.v < 2 ? 3 : 0.1)) { v.why = 'yield'; return false; } } continue; }
       if (v.sneak || d.rank < c.rank || !d.from.veh.length) continue;
       if (j.control === 'signal' && d.from.light !== 'g') continue;
-      const need = v.gap * patience * (j.control === 'signal' ? GIVE.light : Math.floor(d.from.rank) <= Math.floor(l.rank) ? GIVE.turn : !f.merge ? GIVE.cross : c.kind === 'far' ? GIVE.far : GIVE.near); let seen = 0, walls = null;
+      const need = v.gap * patience * (j.control === 'signal' ? GIVE.light : d.from.prio <= l.prio ? GIVE.turn : !f.merge ? GIVE.cross : c.kind === 'far' ? GIVE.far : GIVE.near); let seen = 0, walls = null;
       for (const u of d.from.veh) {
         const du = d.from.len - u.s, sp = Math.max(u.v, 0.1), eta = (du + f.it - 1.5) / Math.max(sp, u.v < 2 ? 3 : 0); if (eta > 14 || ++seen > 6) break;
         if (walls && walls.some((q) => Math.abs(q.y - u.y) < (q.w + u.w) / 2 + 0.2)) continue; // stuck behind someone who is waiting

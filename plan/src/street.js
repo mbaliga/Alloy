@@ -26,6 +26,8 @@ export function inLine(pieces) {
   for (const r of pieces) if (!sign.has(r.id)) { const part = spread(r, 1); if (dot(run(part), way) < 0) for (const q of part) sign.set(q.id, -sign.get(q.id)); } // a part that does not touch the rest goes the same way overall
   return sign;
 }
+/** Which way the whole street runs, as [x, y], the way its first piece is drawn. */
+export function headingOf(pieces) { const s = inLine(pieces); return pieces.reduce((v, r) => { const a = r.pts[0], b = r.pts[r.pts.length - 1], k = s.get(r.id); return [v[0] + k * (b[0] - a[0]), v[1] + k * (b[1] - a[1])]; }, [0, 0]); }
 const steps = (list) => { const by = new Map(); for (const [id, set] of list) { const k = JSON.stringify(set), e = by.get(k); if (e) e.ids.push(id); else by.set(k, { op: 'set_street', ids: [id], set }); } return [...by.values()]; };
 /** Every piece one-way, on all the lanes it has: `along` true for the way the first piece is drawn, false for the other. */
 export function oneWay(pieces, along = true) { const s = inLine(pieces); return steps(pieces.map((r) => { const k = r.shared ? 1 : Math.max(1, Math.min(6, r.f + r.b)); return [r.id, (s.get(r.id) > 0) === along ? { f: k, b: 0 } : { f: 0, b: k }]; })); }
