@@ -1,7 +1,7 @@
 // The night in the 3D view: moonlight with its shadows, the glow of the sky, the stars and the moon. It only draws what skylight.js and packages/sky worked out.
 import * as THREE from 'three';
 const FAR = 480;
-/** on: { scene, hemi, sun, fill }. Returns set(sky) and follow(camera). */
+/** on: { scene, hemi, sun, fill }. Returns set(sky), follow(camera) and the floor it lays, which the view hides where a survey or its shading draws the ground. */
 export function createSkyView({ scene, hemi, sun, fill }) {
   const g = new THREE.Group(); g.visible = false; scene.add(g);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(FAR, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, uniforms: { top: { value: new THREE.Color() }, low: { value: new THREE.Color() }, town: { value: new THREE.Vector3() }, warm: { value: new THREE.Color() } },
@@ -14,7 +14,7 @@ export function createSkyView({ scene, hemi, sun, fill }) {
   const land = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshStandardMaterial({ color: 0x6a716c, roughness: 1, transparent: true, depthWrite: false })); land.material.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vR;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvR = length(position.xy);'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vR;').replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a *= 1.0 - smoothstep(0.25, 1.0, vR);'); }; land.receiveShadow = true; land.renderOrder = -2; g.add(land);
   const day = { fill: fill.intensity, sky: hemi.color.clone(), low: hemi.groundColor.clone(), sun: sun.color.clone() }, set3 = (c, a) => c.setRGB(a[0], a[1], a[2], THREE.SRGBColorSpace); let bg = null;
   /**
-   * sky: null for day and studio light, or { straight, sky (light levels for the view), moon (colour of the light: moon or sun), top, low (colours), town: { dir [x, y], k }, stars: [{ dir, size, tint }], face: { dir, bright } or null, at: { x, y, z, r }, or null where a survey draws the ground }.
+   * sky: null for day and studio light, or { straight, sky (light levels for the view), moon (colour of the light: moon or sun), top, low (colours), town: { dir [x, y], k }, stars: [{ dir, size, tint }], face: { dir, bright } or null, at: { x, y, z, r } }.
    * Directions are in the building's axes. The light's own direction is set with the sun's, by the view.
    */
   function set(sky) {
@@ -24,9 +24,9 @@ export function createSkyView({ scene, hemi, sun, fill }) {
     const n = sky.stars.length, pos = new Float32Array(n * 3), size = new Float32Array(n), tint = new Float32Array(n * 3); sky.stars.forEach((s, i) => { for (let k = 0; k < 3; k++) { pos[i * 3 + k] = s.dir[k] * FAR * 0.98; tint[i * 3 + k] = s.tint[k]; } size[i] = s.size; });
     dots.geometry.dispose(); dots.geometry = new THREE.BufferGeometry(); dots.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3)); dots.geometry.setAttribute('size', new THREE.BufferAttribute(size, 1)); dots.geometry.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
     face.visible = !!sky.face; if (sky.face) { const d = new THREE.Vector3(...sky.face.dir), up = new THREE.Vector3(0, 0, 1), x = Math.abs(d.z) > 0.9999 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(d, up).normalize(), y = new THREE.Vector3().crossVectors(x, d).normalize(), z = d.clone().negate(); face.position.copy(d).multiplyScalar(FAR * 0.97); face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); const s = new THREE.Vector3(...sky.face.bright); face.material.uniforms.bright.value.set(s.dot(x), s.dot(y), s.dot(z)); }
-    land.visible = !!sky.at; if (!sky.at) return; land.position.set(sky.at.x, sky.at.y, sky.at.z - 0.003); land.scale.setScalar(sky.at.r);
+    land.position.set(sky.at.x, sky.at.y, sky.at.z - 0.003); land.scale.setScalar(sky.at.r);
   }
   /** The sky stays as far off as it is, wherever the view goes. */
   const follow = (cam) => { if (g.visible) for (const o of [dome, dots]) o.position.copy(cam.position); if (g.visible && face.visible) face.position.copy(cam.position).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(face.quaternion).negate(), FAR * 0.97); };
-  return { set, follow };
+  return { set, follow, floor: land };
 }
