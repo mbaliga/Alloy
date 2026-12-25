@@ -6,6 +6,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 2:** frames with presets (paper, icons, screens and social), frames inside frames, groups, a layers panel (nesting, rename, reorder by drag, show and hide, lock, solo, colour tag), the Select, Frame and Hand tools, picking by tap, Shift and marquee, moving with smart guides and equal gaps, sizing by eight handles, holding Alt to measure, a card to type position and size, layout grids per frame and guides that belong to a frame. It works like Alloy Build's tools: one Select tool, other tools go back to it after one use (tap twice to keep one), the size shows on the canvas and opens the card when tapped, a row of choices sits beside the selection, right-click or press and hold opens a menu at the pointer, every action has a key (`?` lists them), double tap goes inside, two-finger tap undoes and three-finger tap redoes. A tap with the Frame tool places a frame the size you used last.
 
+**Item 3:** rectangles (with round corners), ellipses, lines, the pen (tap for corners, drag for curves, tap the first point to close), the pencil (a stroke becomes a few smooth curves) and text typed straight onto the canvas; a fill and a stroke on every shape (colour, opacity, width, dashes in the file), text size, font, weight and alignment. Double-click a path to drag its points and handles, or text to retype it. Each kind of shape starts in the style you last gave it, remembered on this device.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -19,6 +21,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/view.js` | The camera (pan, zoom about a point, fit, 100 %), ruler marks, grid lines, guide picking. No DOM. |
 | `src/doc.js` | The drawing and its ops on `packages/doc`: units, grid, pages, guides, frames, groups and their layer settings. Locks hold for every actor; only a person unlocks. |
 | `src/presets.js` | Frame sizes: paper, icons, screens and social. |
+| `src/shapes.js` | Shapes: exact curve boxes, what a tap hits, moving and scaling, pencil smoothing, text measuring. No DOM. |
 | `src/scene.js` | Finding layers, their boxes, what a tap or a marquee picks. No DOM. |
 | `src/geom.js` | Smart guides, equal gaps, measuring and resizing by a handle. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |

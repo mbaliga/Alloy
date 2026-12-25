@@ -12,6 +12,7 @@ import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, rulerTicks, gridLines, sho
 import { find, walk, boxOf, boxesOf, isEmpty, isLocked, isHidden, hitTest, marquee, scopeList, frameAt, ancestors } from '../scene.js';
 import { smartSnap, measure, resize, HANDLES, handlePoint, shift } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
+import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS } from '../shapes.js';
 import { makeActions, keyOf } from './actions.js';
 import { renderLayers } from './layers.js';
 import { createHistory } from '../../../packages/doc/src/index.js';
@@ -25,6 +26,7 @@ const S = {
   doc: newDoc(), page: null, cam: { x: -20, y: -20, z: Z_100 }, view: { w: 1, h: 1 }, hover: null, hoverNode: null, cursor: null, guide: null, drag: null,
   sound: store.get('sound', true), tool: 'select', keepTool: false, sel: new Set(), scope: null, solo: null, layers: store.get('layers', matchMedia('(min-width:900px)').matches),
   snapLines: [], gaps: [], measuring: false, space: false, recent: store.get('recent', []), preview: null, menuAt: 0,
+  styles: store.get('styles', {}), sizes: store.get('sizes', {}), pen: null, edit: null, anchor: null, dpr: 1,
 };
 S.page = S.doc.pages[0].id;
 const H = createHistory({ cap: 200 }), keep = createKeep({ name: 'alloy-draft' }), ACTIONS = makeActions();
@@ -66,6 +68,7 @@ function tidy() {
   for (const id of [...S.sel]) if (!find(page(), id)) S.sel.delete(id);
   if (S.scope && !find(page(), S.scope)) S.scope = null;
   if (S.solo && !find(page(), S.solo)) S.solo = null;
+  if (S.edit && !find(page(), S.edit)) { S.edit = null; S.anchor = null; }
   if (S.guide && !page().guides.some((g) => g.id === S.guide)) closeGuide();
 }
 let saveT = 0;
@@ -79,7 +82,7 @@ const TAG_RGB = { red: '232,92,92', orange: '240,150,60', yellow: '226,196,60', 
 function size(c, ctx) {
   const r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3), w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { w: r.width, h: r.height };
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); if (c === cv) S.dpr = dpr; return { w: r.width, h: r.height };
 }
 const crisp = (v) => Math.round(v) + 0.5;
 let frame = 0;
@@ -102,7 +105,7 @@ function drawNow() {
     if (!visibleNode(n)) return;
     if (n.type === 'frame') {
       const b = sbox(boxOf(n)), ww = b.x1 - b.x0, hh = b.y1 - b.y0;
-      cx.fillStyle = colours.light ? 'rgba(255,255,255,0.92)' : `rgba(${ink},0.045)`; cx.fillRect(b.x0, b.y0, ww, hh);
+      cx.fillStyle = n.fill ? rgba(n.fill.color, n.fill.opacity) : colours.light ? 'rgba(255,255,255,0.92)' : `rgba(${ink},0.045)`; cx.fillRect(b.x0, b.y0, ww, hh);
       cx.strokeStyle = `rgba(${ink},${depth ? 0.22 : 0.3})`; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(ww), Math.round(hh));
       for (const lg of n.grids || []) drawLayoutGrid(n, lg, b);
       if (depth === 0 || S.scope) { const t = n.name + (n.locked ? ' · locked' : ''); cx.fillStyle = S.sel.has(n.id) ? colours.acc : `rgba(${ink},0.62)`; const tw = Math.min(cx.measureText(t).width, Math.max(ww, 24)); cx.save(); cx.beginPath(); cx.rect(b.x0, b.y0 - 18, Math.max(ww, 24), 16); cx.clip(); cx.fillText(t, b.x0, b.y0 - 6); cx.restore();
@@ -110,20 +113,23 @@ function drawNow() {
       if (n.tag) { cx.fillStyle = `rgb(${TAG_RGB[n.tag]})`; cx.fillRect(b.x0, b.y0 - 2, Math.min(ww, 18), 2); }
       cx.save(); cx.beginPath(); cx.rect(b.x0, b.y0, ww, hh); cx.clip(); for (const k of n.children || []) drawNode(k, depth + 1);
       for (const gd of page().guides) if (gd.frame === n.id) drawGuide(gd, b); cx.restore();
-    } else for (const k of n.children || []) drawNode(k, depth + 1);
+    } else if (n.type === 'group') for (const k of n.children || []) drawNode(k, depth + 1);
+    else drawShape(n);
   };
   for (const n of page().nodes) drawNode(n, 0);
   for (const gd of page().guides) if (!gd.frame) drawGuide(gd, null);
   if (S.drag && S.drag.kind === 'guide' && S.drag.pos != null) { cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; line(S.drag.axis, S.drag.axis === 'x' ? (S.drag.pos - c.x) * c.z : (S.drag.pos - c.y) * c.z); }
+  drawToolPreview();
   // hover and selection
-  if (S.hoverNode && !S.sel.has(S.hoverNode) && find(page(), S.hoverNode)) { const b = sbox(boxOf(find(page(), S.hoverNode).node)); cx.strokeStyle = colours.acc; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
+  if (S.hoverNode && !S.sel.has(S.hoverNode) && find(page(), S.hoverNode)) outline(find(page(), S.hoverNode).node);
   if (S.scope && find(page(), S.scope)) { const b = sbox(boxOf(find(page(), S.scope).node)); cx.setLineDash([2, 3]); cx.strokeStyle = `rgba(${colours.accRgb},0.6)`; cx.strokeRect(crisp(b.x0) - 3, crisp(b.y0) - 3, Math.round(b.x1 - b.x0) + 6, Math.round(b.y1 - b.y0) + 6); cx.setLineDash([]); }
   const nodes = selNodes();
   if (nodes.length) {
     for (const n of nodes) { const b = sbox(boxOf(n)); cx.strokeStyle = colours.acc; cx.lineWidth = 1; cx.setLineDash(n.type === 'group' ? [4, 3] : []); cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); cx.setLineDash([]); }
     const b = sbox(selBox()), locked = nodes.some((n) => isLocked(page(), n.id));
     if (nodes.length > 1) { cx.strokeStyle = colours.acc; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
-    if (!locked && !(S.drag && S.drag.kind === 'move')) for (const hd of HANDLES) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
+    if (S.edit) drawEditPoints();
+    else if (!locked && !(S.drag && S.drag.kind === 'move')) for (const hd of HANDLES) { const [x, y] = handlePoint(b, hd); cx.fillStyle = colours.ground; cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.fillRect(x - 4, y - 4, 8, 8); cx.strokeRect(x - 4, y - 4, 8, 8); }
     const wb = selBox(), t = `${fmt(wb.x1 - wb.x0, false)} × ${fmt(wb.y1 - wb.y0)}`; cx.font = '10.5px ' + colours.mono; const tw = cx.measureText(t).width + 12, lx = (b.x0 + b.x1) / 2 - tw / 2, ly = b.y1 + 10;
     cx.fillStyle = colours.acc; roundRect(lx, ly, tw, 18, 6); cx.fill(); cx.fillStyle = colours.ground; cx.fillText(t, lx + 6, ly + 13); S.sizeLabel = { x0: lx, y0: ly, x1: lx + tw, y1: ly + 18 };
   } else S.sizeLabel = null;
@@ -136,6 +142,67 @@ function drawNow() {
   if (S.drag && S.drag.kind === 'draw' && S.drag.box) { const b = sbox(S.drag.box); cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); }
   drawRuler(rx, rxc, 'x'); drawRuler(ry, ryc, 'y');
   $('#zoomv').textContent = zoomPercent(c); placeRow();
+}
+const rgba = (hex, a = 1) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+/** A shape's outline as a Path2D in millimetres (draw it under worldOn()). */
+function pathOf(n) {
+  const p = new Path2D();
+  if (n.type === 'rect') { const r = Math.min(n.radius || 0, n.w / 2, n.h / 2); if (r > 0 && p.roundRect) p.roundRect(n.x, n.y, n.w, n.h, r); else p.rect(n.x, n.y, n.w, n.h); }
+  else if (n.type === 'ellipse') p.ellipse(n.x + n.w / 2, n.y + n.h / 2, n.w / 2, n.h / 2, 0, 0, Math.PI * 2);
+  else if (n.type === 'path') { const a = n.anchors; if (a.length) { p.moveTo(a[0].x, a[0].y); for (const [, c1, c2, q] of segments(a, n.closed)) p.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], q[0], q[1]); if (n.closed) p.closePath(); } }
+  else if (n.type === 'text') p.rect(n.x, n.y, n.w, n.h);
+  return p;
+}
+const worldOn = () => { const c = S.cam, k = S.dpr; cx.setTransform(k * c.z, 0, 0, k * c.z, -k * c.x * c.z, -k * c.y * c.z); };
+const screenOn = () => cx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+function drawShape(n) {
+  if (n.type === 'text') { drawText(n); return; }
+  const p = pathOf(n); cx.save(); worldOn();
+  if (n.fill && n.type !== 'path' || (n.fill && n.closed)) { cx.fillStyle = rgba(n.fill.color, n.fill.opacity); cx.fill(p); }
+  if (n.stroke) { const st = n.stroke; cx.strokeStyle = rgba(st.color, st.opacity); cx.lineWidth = Math.max(st.width, 0.8 / S.cam.z); cx.lineCap = st.cap; cx.lineJoin = st.join; cx.setLineDash(st.dash || []); cx.stroke(p); }
+  cx.restore();
+}
+let mctx = null;
+/** How wide a line of text is, in millimetres, at the node's size and font. */
+const measureMm = (n) => (line) => { mctx = mctx || document.createElement('canvas').getContext('2d'); mctx.font = cssFont(n, 100); return (mctx.measureText(line).width / 100) * n.size; };
+function drawText(n) {
+  if (S.editingText === n.id) return; const z = S.cam.z, lines = String(n.text).split('\n'), px = n.size * z; if (px < 0.5) return;
+  cx.save(); cx.font = cssFont(n, px); cx.fillStyle = rgba(n.fill.color, n.fill.opacity); cx.textBaseline = 'alphabetic'; cx.textAlign = n.align;
+  const [sx, sy] = toScreen(S.cam, [n.x, n.y]), w = n.w * z, ox = n.align === 'center' ? w / 2 : n.align === 'right' ? w : 0;
+  lines.forEach((l, i) => cx.fillText(l, sx + ox, sy + (i * LINE_HEIGHT + 0.5 * (LINE_HEIGHT - 1) + 0.8) * px));
+  cx.restore();
+}
+/** The hover or selection outline that follows a shape's own line. */
+function outline(n, colour = colours.acc) {
+  if (n.type === 'frame' || n.type === 'group' || n.type === 'text') { const b = sbox(boxOf(n)); cx.strokeStyle = colour; cx.lineWidth = 1; cx.strokeRect(crisp(b.x0), crisp(b.y0), Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)); return; }
+  cx.save(); worldOn(); cx.strokeStyle = colour; cx.lineWidth = 1.5 / S.cam.z; cx.stroke(pathOf(n)); cx.restore();
+}
+/** What a tool is in the middle of making: a box, an ellipse, a line, the pencil's stroke or the pen's path so far. */
+function drawToolPreview() {
+  const d = S.drag, c = S.cam;
+  cx.save(); cx.strokeStyle = colours.acc; cx.lineWidth = 1.5;
+  if (d && d.kind === 'draw' && d.box && d.shape === 'ellipse') { const b = sbox(d.box); cx.beginPath(); cx.ellipse((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.x1 - b.x0) / 2, (b.y1 - b.y0) / 2, 0, 0, Math.PI * 2); cx.stroke(); }
+  if (d && d.kind === 'line' && d.end) { const a = toScreen(c, d.start), b = toScreen(c, d.end); cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); }
+  if (d && d.kind === 'pencil') { cx.beginPath(); d.pts.forEach((q, i) => { const s = toScreen(c, q); if (i) cx.lineTo(...s); else cx.moveTo(...s); }); cx.stroke(); }
+  if (S.pen && S.pen.anchors.length) {
+    const a = S.pen.anchors; cx.save(); worldOn(); const p = new Path2D(); p.moveTo(a[0].x, a[0].y); for (const [, c1, c2, q] of segments(a, false)) p.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], q[0], q[1]);
+    if (S.cursor && !(d && d.kind === 'pen')) { const w = toWorld(c, S.cursor), l = a.at(-1); p.bezierCurveTo(l.ox ?? l.x, l.oy ?? l.y, w[0], w[1], w[0], w[1]); }
+    cx.lineWidth = 1.5 / c.z; cx.stroke(p); cx.restore();
+    for (const [i, q] of a.entries()) { const s = toScreen(c, [q.x, q.y]); cx.fillStyle = i === 0 && a.length > 2 ? colours.acc : colours.ground; cx.fillRect(s[0] - 4, s[1] - 4, 8, 8); cx.strokeRect(s[0] - 4, s[1] - 4, 8, 8); }
+    const l = a.at(-1); if (l.ox !== undefined) { const s = toScreen(c, [l.x, l.y]), o = toScreen(c, [l.ox, l.oy]), i = toScreen(c, [l.ix ?? l.x, l.iy ?? l.y]); cx.beginPath(); cx.moveTo(...i); cx.lineTo(...o); cx.stroke(); for (const q of [i, o]) { cx.beginPath(); cx.arc(q[0], q[1], 3.5, 0, Math.PI * 2); cx.fillStyle = colours.ground; cx.fill(); cx.stroke(); } void s; }
+  }
+  cx.restore();
+}
+/** A path being edited: its points (the picked one filled) and the handles of every curve. */
+function drawEditPoints() {
+  const f = find(page(), S.edit); if (!f || f.node.type !== 'path') return; const c = S.cam; outline(f.node);
+  cx.save(); cx.strokeStyle = colours.acc; cx.lineWidth = 1;
+  for (const [i, a] of f.node.anchors.entries()) {
+    const s = toScreen(c, [a.x, a.y]);
+    for (const [hx, hy] of [[a.ix, a.iy], [a.ox, a.oy]]) if (hx !== undefined) { const h = toScreen(c, [hx, hy]); cx.beginPath(); cx.moveTo(...s); cx.lineTo(...h); cx.stroke(); cx.beginPath(); cx.arc(h[0], h[1], 3.5, 0, Math.PI * 2); cx.fillStyle = colours.ground; cx.fill(); cx.stroke(); }
+    cx.fillStyle = S.anchor === i ? colours.acc : colours.ground; cx.beginPath(); cx.arc(s[0], s[1], 4.5, 0, Math.PI * 2); cx.fill(); cx.stroke();
+  }
+  cx.restore();
 }
 function roundRect(x, y, w, h, r) { cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
 /** A red distance with its number: from `a` to `b` along `axis`, drawn at `at` across it (all in mm). */
@@ -220,6 +287,7 @@ function ctx() {
     remove: () => { if (change([{ op: 'remove_nodes', page: S.page, ids: [...S.sel] }])) { S.sel.clear(); paintChrome(); draw(); } },
     zoomSel: () => { const b = selBox(); if (!isEmpty(b)) { S.cam = fit(b, S.view, 80); viewChanged(); } },
     zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
+    edit: () => startEdit([...S.sel][0]),
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
     showKeys,
   };
@@ -255,7 +323,7 @@ function showKeys() {
 }
 
 // ───────── tools
-function setTool(t, keepIt = false) { S.keepTool = t !== 'select' && (keepIt || (S.tool === t && t !== 'select' && !S.keepTool && S.lastToolTap && performance.now() - S.lastToolTap < 600)); S.tool = t; S.lastToolTap = performance.now(); cv.style.cursor = t === 'hand' ? 'grab' : t === 'frame' ? 'crosshair' : ''; paintChrome(); }
+function setTool(t, keepIt = false) { if (S.pen && t !== 'pen') finishPen(false); if (S.edit) { S.edit = null; S.anchor = null; } closeText(); S.keepTool = t !== 'select' && (keepIt || (S.tool === t && t !== 'select' && !S.keepTool && S.lastToolTap && performance.now() - S.lastToolTap < 600)); S.tool = t; S.lastToolTap = performance.now(); cv.style.cursor = t === 'hand' ? 'grab' : t === 'text' ? 'text' : t === 'select' ? '' : 'crosshair'; paintChrome(); }
 const toolDone = () => { if (!S.keepTool) setTool('select'); };
 /** The frame size people use most: the last one they made, then A4. It is remembered on this device. */
 const lastSize = () => { const r = S.recent[0]; return r && PRESET[r] ? PRESET[r] : r && r.w ? r : PRESET.a4; };
@@ -300,6 +368,28 @@ function paintBox() {
   $('#bx-gnum').hidden = !lg || lg.kind === 'square'; $('#bx-gsq').hidden = !lg || lg.kind !== 'square';
   if (lg && lg.kind !== 'square') for (const [k, v] of [['count', String(lg.count)], ['gutter', fmt(lg.gutter, false)], ['margin', fmt(lg.margin, false)]]) { const f = $('#bx-g' + k); if (document.activeElement !== f) f.value = v; }
   if (lg && lg.kind === 'square' && document.activeElement !== $('#bx-gsize')) $('#bx-gsize').value = fmt(lg.size, false);
+  // fill and stroke (a frame takes a fill only), corners for a rectangle, letters for text
+  const shape = KINDS.includes(n.type), st = $('#bx-style'); st.hidden = n.type === 'group';
+  const set = (id, v) => { const f = $(id); if (document.activeElement !== f) f.value = v; };
+  $('#bx-fillon').textContent = n.fill ? 'None' : 'Add'; $('#bx-fill').disabled = $('#bx-fillop').disabled = !n.fill || locked; $('#bx-fillon').disabled = locked || n.type === 'text';
+  set('#bx-fill', n.fill ? n.fill.color : '#c9ced4'); set('#bx-fillop', n.fill ? String(Math.round(n.fill.opacity * 100)) : '');
+  $('#bx-strokerow').hidden = !shape || n.type === 'text'; $('#bx-strokeon').textContent = n.stroke ? 'None' : 'Add'; $('#bx-stroke').disabled = $('#bx-sw').disabled = !n.stroke || locked; $('#bx-strokeon').disabled = locked;
+  set('#bx-stroke', n.stroke ? n.stroke.color : '#5b6570'); set('#bx-sw', n.stroke ? fmt(n.stroke.width) : '');
+  $('#bx-radrow').hidden = n.type !== 'rect'; set('#bx-rad', fmt(n.radius || 0, false)); $('#bx-rad').disabled = locked;
+  $('#bx-text').hidden = n.type !== 'text';
+  if (n.type === 'text') { set('#bx-tsize', formatLength(n.size, 'pt', { withUnit: true })); set('#bx-font', n.font); set('#bx-align', n.align); $('#bx-bold').classList.toggle('on', n.weight === 700); $('#bx-bold').setAttribute('aria-pressed', String(n.weight === 700)); }
+}
+/** Change the picked layer's style, and remember it as how this person likes that kind of shape. */
+function restyle(ops) { const n = selNodes()[0]; if (!n) return; if (change(ops.map((o) => ({ page: S.page, id: n.id, ids: [n.id], ...o })), { quiet: true })) { const m = selNodes()[0]; if (m) learnStyle(m); blip(880); } }
+function styleField(which) {
+  const n = selNodes()[0]; if (!n) return;
+  if (which === 'fill') { const op = Number($('#bx-fillop').value); if (!(op >= 0 && op <= 100)) return note('Opacity goes from 0 to 100%.'); return restyle([{ op: 'set_style', fill: { color: $('#bx-fill').value, opacity: op / 100 } }]); }
+  if (which === 'stroke') { const r = parseLength($('#bx-sw').value, unit()); if (r.error || !(r.mm > 0)) return note(r.error || 'A stroke width has to be above zero.'); return restyle([{ op: 'set_style', stroke: { ...(n.stroke || DEFAULT_STYLE.path.stroke), color: $('#bx-stroke').value, width: r.mm } }]); }
+  if (which === 'radius') { const r = parseLength($('#bx-rad').value, unit()); if (r.error || r.mm < 0) return note(r.error || 'Corners cannot be negative.'); return restyle([{ op: 'set_style', radius: r.mm }]); }
+  if (n.type !== 'text') return;
+  const sz = parseLength($('#bx-tsize').value, 'pt'); if (sz.error) return note(sz.error);
+  const t = { ...n, size: sz.mm, font: $('#bx-font').value, align: $('#bx-align').value, weight: which === 'bold' ? (n.weight === 700 ? 400 : 700) : n.weight }, b = textBox(n.text, t.size, measureMm(t));
+  restyle([{ op: 'set_text', size: t.size, font: t.font, align: t.align, weight: t.weight, w: b.w, h: b.h }]);
 }
 function boxField(k) {
   const n = selNodes()[0]; if (!n) return; const f = $('#bx-' + k), r = parseLength(f.value, unit()), b = boxOf(n);
@@ -361,6 +451,7 @@ for (const [el, axis] of [[rx, 'y'], [ry, 'x']]) { // the top ruler gives a hori
 
 cv.addEventListener('contextmenu', (e) => { e.preventDefault(); const p = canvasPt(e), w = toWorld(S.cam, p), n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels }); if (n && !S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); draw(); } else if (!n && S.sel.size) { S.sel.clear(); paintChrome(); draw(); } cursorMenu([e.clientX, e.clientY]); });
 cv.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); const fe = document.activeElement; if (fe && fe !== document.body && fe.blur) fe.blur(); // a tap on the canvas finishes typing anywhere, and no mouse events follow a touch
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { at: canvasPt(e), t: performance.now(), moved: false }); closeMenus();
   if (pts.size >= 2) { // two fingers pinch and pan; a tap with two or three fingers undoes or redoes
     S.preview = null; S.drag = null; clearTimeout(press);
@@ -370,7 +461,12 @@ cv.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   const p = canvasPt(e), w = toWorld(S.cam, p), tol = touchTol(e);
   if (e.pointerType === 'touch' && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); S.preview = null; S.drag = null; paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
-  if (S.tool === 'frame') { const s = [snapPos(w[0], e), snapPos(w[1], e)]; S.drag = { kind: 'draw', start: s, box: null, at: p, moved: false }; return; }
+  if (S.edit && editDown(e, p, w, tol)) return;
+  if (['frame', 'rect', 'ellipse'].includes(S.tool)) { const s = [snapPos(w[0], e), snapPos(w[1], e)]; S.drag = { kind: 'draw', shape: S.tool, start: s, box: null, at: p, moved: false }; return; }
+  if (S.tool === 'line') { S.drag = { kind: 'line', start: [snapPos(w[0], e), snapPos(w[1], e)], end: null, at: p, moved: false }; return; }
+  if (S.tool === 'pencil') { S.drag = { kind: 'pencil', pts: [w], last: p, at: p, moved: false }; return; }
+  if (S.tool === 'pen') { penDown(e, p, w, tol); return; }
+  if (S.tool === 'text') { S.drag = { kind: 'textplace', at: p, w0: [snapPos(w[0], e), snapPos(w[1], e)], moved: false }; return; }
   // the selection's handles first, then guides, then layers
   const nodes = selNodes();
   if (nodes.length && !nodes.some((n) => isLocked(page(), n.id))) {
@@ -379,7 +475,7 @@ cv.addEventListener('pointerdown', (e) => {
   }
   const g = guideAt(S.cam, page().guides.filter((q) => !q.frame || (find(page(), q.frame) && !isHidden(page(), q.frame))), p, e.pointerType === 'touch' ? 10 : 4);
   if (g && !e.shiftKey) { if (!g.locked) S.drag = { kind: 'gmove', id: g.id, axis: g.axis, start: g.pos, pos: g.pos, at: p, moved: false }; else S.drag = { kind: 'gpick', id: g.id, at: p, moved: false }; return; }
-  const n = hitTest(page(), w, { scope: S.scope, labels });
+  const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) / 2, labels });
   if (n) {
     if (e.shiftKey) { if (S.sel.has(n.id)) S.sel.delete(n.id); else S.sel.add(n.id); paintChrome(); draw(); S.drag = { kind: 'none', at: p, moved: false }; return; }
     if (!S.sel.has(n.id)) { S.sel = new Set([n.id]); paintChrome(); }
@@ -395,7 +491,7 @@ cv.addEventListener('pointermove', (e) => {
   if (!d) { // hover
     const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g ? null : hitTest(page(), w, { scope: S.scope, labels });
     S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey;
-    let cur = S.tool === 'hand' || S.space ? 'grab' : S.tool === 'frame' ? 'crosshair' : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
+    let cur = S.tool === 'hand' || S.space ? 'grab' : S.tool === 'text' ? 'text' : S.tool !== 'select' ? 'crosshair' : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (!cur && S.sel.size && !selNodes().some((q) => isLocked(page(), q.id))) { const b = sbox(selBox()); for (const hd of HANDLES) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
     cv.style.cursor = cur; draw(); return;
   }
@@ -420,8 +516,84 @@ cv.addEventListener('pointermove', (e) => {
   } else if (d.kind === 'draw') {
     let a = d.start, b = [snapPos(w[0], e), snapPos(w[1], e)]; if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s]; }
     d.box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) }; draw();
-  }
+  } else if (d.kind === 'line') { d.end = e.shiftKey ? angleSnap(d.start, w) : [snapPos(w[0], e), snapPos(w[1], e)]; draw(); }
+  else if (d.kind === 'pencil') { if (Math.hypot(p[0] - d.last[0], p[1] - d.last[1]) >= 1.5) { d.pts.push(w); d.last = p; draw(); } }
+  else if (d.kind === 'pen') { const a = S.pen.anchors.at(-1); a.ox = w[0]; a.oy = w[1]; a.ix = 2 * a.x - w[0]; a.iy = 2 * a.y - w[1]; draw(); }
+  else if (d.kind === 'anchor' || d.kind === 'handle') { preview([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(S.doc.pages.find((q) => q.id === S.page), S.edit).node.closed }]); draw(); }
 });
+/** Snap a line's end to the nearest 45 degrees (Shift). */
+function angleSnap(a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], r = Math.hypot(dx, dy), t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); return [a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]; }
+
+// ───────── making shapes
+/** The style a new shape of this kind starts with: the last one the person gave that kind, on this device, or the default. */
+const styleFor = (kind) => ({ ...DEFAULT_STYLE[kind], ...(S.styles[kind] || {}) });
+function learnStyle(n) { // remember how this person styles each kind of shape, so the next one starts that way
+  if (!KINDS.includes(n.type)) return; const keep = { fill: n.fill, stroke: n.stroke }; if (n.type === 'text') Object.assign(keep, { size: n.size, font: n.font, weight: n.weight, align: n.align }); if (n.type === 'rect' && n.radius) keep.radius = n.radius;
+  S.styles = { ...S.styles, [n.type]: keep }; store.set('styles', S.styles);
+}
+const parentAt = (pt) => { const f = frameAt(page(), pt); return f && !isLocked(page(), f.id) && !isHidden(page(), f.id) ? f.id : undefined; };
+function made(r) { if (!r) return; const op = r.steps[0].op; S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); }
+/** A rectangle or an ellipse from a dragged box, or, for a tap, the size this person last used for that shape (40 mm to start). */
+function addShape(kind, box, at) {
+  const sz = S.sizes[kind] || { w: 40, h: 40 }, b = box || { x0: at[0], y0: at[1], x1: at[0] + sz.w, y1: at[1] + sz.h }, st = styleFor(kind);
+  if (box) { S.sizes = { ...S.sizes, [kind]: { w: b.x1 - b.x0, h: b.y1 - b.y0 } }; store.set('sizes', S.sizes); }
+  made(change([{ op: 'add_shape', page: S.page, kind, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, fill: st.fill, stroke: st.stroke, radius: kind === 'rect' ? st.radius : undefined, parent: parentAt([b.x0, b.y0]) }], { quiet: true }));
+}
+function addPath(anchors, closed, at) { const st = styleFor('path'); made(change([{ op: 'add_shape', page: S.page, kind: 'path', anchors, closed, fill: closed ? st.fill : null, stroke: st.stroke || DEFAULT_STYLE.path.stroke, parent: parentAt(at) }], { quiet: true })); }
+// The pen: a tap adds a corner, a drag pulls out a curve; tap the first point to close, the last point, Enter or Esc to finish.
+function penDown(e, p, w, tol) {
+  if (!S.pen) S.pen = { anchors: [] }; const a = S.pen.anchors, near = (q) => { const s = toScreen(S.cam, [q.x, q.y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
+  if (a.length > 2 && near(a[0])) { finishPen(true); return; }
+  if (a.length >= 2 && near(a.at(-1))) { finishPen(false); return; }
+  let q = [snapPos(w[0], e), snapPos(w[1], e)]; if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
+  a.push({ x: q[0], y: q[1] }); S.drag = { kind: 'pen', at: p, moved: false }; draw();
+}
+function finishPen(closed) {
+  const a = S.pen ? S.pen.anchors : []; S.pen = null;
+  if (a.length >= 2) addPath(a.map((q) => ({ ...q })), closed, [a[0].x, a[0].y]); else draw();
+}
+// Editing a path's points: drag a point or a handle; a picked point goes with Delete. Esc, or a tap away from the path, finishes.
+function editDown(e, p, w, tol) {
+  const f = find(page(), S.edit); if (!f || f.node.type !== 'path' || isLocked(page(), S.edit)) { S.edit = null; return false; }
+  const near = (x, y) => { const s = toScreen(S.cam, [x, y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
+  for (const [i, a] of f.node.anchors.entries()) for (const side of ['i', 'o']) if (a[side + 'x'] !== undefined && near(a[side + 'x'], a[side + 'y'])) { S.drag = { kind: 'handle', i, side, at: p, moved: false }; return true; }
+  for (const [i, a] of f.node.anchors.entries()) if (near(a.x, a.y)) { S.anchor = i; S.drag = { kind: 'anchor', i, w0: w, at: p, moved: false }; draw(); return true; }
+  if (hitTest(page(), w, { scope: S.scope, tol: tolMm(e) })?.id === S.edit) { S.drag = { kind: 'none', at: p, moved: false }; return true; }
+  S.edit = null; S.anchor = null; paintChrome(); return false;
+}
+/** The edited path's points with the dragged point (its handles go with it) or handle (the other handle mirrors it, unless Alt) moved to `w`. */
+function editAnchors(d, w, e) {
+  const n = find(S.doc.pages.find((q) => q.id === S.page), S.edit).node, list = n.anchors.map((a) => ({ ...a })), a = list[d.i];
+  if (d.kind === 'anchor') { const x = snapPos(w[0], e), y = snapPos(w[1], e), dx = x - a.x, dy = y - a.y; a.x = x; a.y = y; if (a.ix !== undefined) { a.ix += dx; a.iy += dy; } if (a.ox !== undefined) { a.ox += dx; a.oy += dy; } }
+  else { const o = d.side === 'i' ? 'o' : 'i'; a[d.side + 'x'] = w[0]; a[d.side + 'y'] = w[1]; if (!e.altKey && a[o + 'x'] !== undefined) { const len = Math.hypot(a[o + 'x'] - a.x, a[o + 'y'] - a.y), dl = Math.hypot(w[0] - a.x, w[1] - a.y) || 1; a[o + 'x'] = a.x - ((w[0] - a.x) / dl) * len; a[o + 'y'] = a.y - ((w[1] - a.y) / dl) * len; } }
+  return list;
+}
+function removeAnchor() {
+  const n = find(page(), S.edit)?.node; if (!n || S.anchor === null) return;
+  if (n.anchors.length <= 2) { note('A path keeps at least two points. Delete the path to remove it.'); return; }
+  change([{ op: 'set_path', page: S.page, id: n.id, anchors: n.anchors.filter((_, i) => i !== S.anchor), closed: n.closed && n.anchors.length > 3 }], { quiet: true }); S.anchor = null;
+}
+function startEdit(id) {
+  const n = find(page(), id)?.node; if (!n || isLocked(page(), id)) return;
+  if (n.type === 'text') { openText(id); return; }
+  if (n.type === 'path') { S.edit = id; S.anchor = null; S.sel = new Set([id]); note('Drag a point or a handle. Delete removes the picked point; Esc finishes.'); paintChrome(); draw(); }
+}
+// Text: typed straight onto the canvas in a box laid over it; it becomes a layer, or changes one, when you finish.
+function openText(id, at) {
+  const ted = $('#ted'), n = id ? find(page(), id).node : { ...styleFor('text'), fill: styleFor('text').fill, size: styleFor('text').size || 12 * PT, font: styleFor('text').font || 'sans', weight: styleFor('text').weight || 400, align: 'left', x: at[0], y: at[1], text: '' };
+  S.editingText = id || 'new'; S.textAt = { id, n }; const [sx, sy] = toScreen(S.cam, [n.x, n.y]), r = cv.getBoundingClientRect(), px = n.size * S.cam.z;
+  Object.assign(ted.style, { left: r.left + sx + 'px', top: r.top + sy + 'px', font: cssFont(n, px), lineHeight: String(LINE_HEIGHT), color: rgba(n.fill.color, n.fill.opacity), textAlign: n.align });
+  ted.value = n.text; ted.hidden = false; sizeText(); ted.focus(); ted.select(); draw();
+}
+function sizeText() { const ted = $('#ted'), n = S.textAt.n, px = n.size * S.cam.z, t = textBox(ted.value || ' ', n.size, measureMm(n)); ted.style.width = Math.max(24, t.w * S.cam.z + px) + 'px'; ted.style.height = t.lines.length * LINE_HEIGHT * px + 4 + 'px'; }
+function closeText() {
+  const ted = $('#ted'); if (ted.hidden || !S.textAt) return; const { id, n } = S.textAt, v = ted.value.replace(/\s+$/, ''); ted.hidden = true; S.editingText = null; S.textAt = null;
+  if (!v.trim()) { if (id) change([{ op: 'remove_nodes', page: S.page, ids: [id] }]); draw(); return; } // emptied text goes, as in Figma
+  const t = textBox(v, n.size, measureMm(n));
+  if (id) { if (v !== n.text) change([{ op: 'set_text', page: S.page, id, text: v, w: t.w, h: t.h }], { quiet: true }); draw(); return; }
+  made(change([{ op: 'add_shape', page: S.page, kind: 'text', x: n.x, y: n.y, w: t.w, h: t.h, text: v, size: n.size, font: n.font, weight: n.weight, align: n.align, fill: n.fill, parent: parentAt([n.x, n.y]) }], { quiet: true }));
+}
+
 /** The set_box steps that take the selection from box `b` to box `nb`, each layer keeping its place and share of the whole. */
 function boxOps(b, nb) {
   const sx = (nb.x1 - nb.x0) / Math.max(b.x1 - b.x0, 1e-12), sy = (nb.y1 - nb.y0) / Math.max(b.y1 - b.y0, 1e-12);
@@ -432,7 +604,7 @@ function endPointer(e) {
   const rec = pts.get(e.pointerId); pts.delete(e.pointerId); clearTimeout(press);
   if (pinch) { if (!pts.size) { if (!pinch.moved && performance.now() - pinch.t < 350) { if (pinch.fingers === 2) undo(); else if (pinch.fingers >= 3) redo(); } pinch = null; } return; }
   const d = S.drag; S.drag = null; S.snapLines = []; S.gaps = []; if (!d) return;
-  cv.style.cursor = S.tool === 'hand' ? 'grab' : S.tool === 'frame' ? 'crosshair' : '';
+  cv.style.cursor = S.tool === 'hand' ? 'grab' : S.tool === 'text' ? 'text' : S.tool === 'select' ? '' : 'crosshair';
   const p = canvasPt(e), w = toWorld(S.cam, p);
   if (d.kind === 'gmove') {
     S.preview = null;
@@ -454,14 +626,20 @@ function endPointer(e) {
     let b = d.box; const tapped = !d.moved || !b || b.x1 - b.x0 < 1 / S.cam.z * 4 || b.y1 - b.y0 < 1 / S.cam.z * 4, ls = lastSize();
     if (tapped) b = { x0: d.start[0], y0: d.start[1], x1: d.start[0] + ls.w, y1: d.start[1] + ls.h };
     const parent = frameAt(page(), [b.x0, b.y0]);
-    const r = change([{ op: 'add_frame', page: S.page, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, preset: tapped && ls.id ? ls.id : undefined, parent: parent && !isLocked(page(), parent.id) ? parent.id : undefined }], { quiet: true });
-    if (r) { const op = r.steps[0].op; remember(op.preset || { w: op.w, h: op.h }); S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); }
-  }
+    if (d.shape !== 'frame') addShape(d.shape, tapped ? null : b, d.start);
+    else { const r = change([{ op: 'add_frame', page: S.page, x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, preset: tapped && ls.id ? ls.id : undefined, parent: parent && !isLocked(page(), parent.id) ? parent.id : undefined }], { quiet: true });
+      if (r) { const op = r.steps[0].op; remember(op.preset || { w: op.w, h: op.h }); S.sel = new Set([op.id]); blip(900); note(r.log[0] + '.', true); toolDone(); paintChrome(); } }
+  } else if (d.kind === 'line') { if (d.moved && d.end && Math.hypot(d.end[0] - d.start[0], d.end[1] - d.start[1]) > 0) addPath([{ x: d.start[0], y: d.start[1] }, { x: d.end[0], y: d.end[1] }], false, d.start); }
+  else if (d.kind === 'pencil') {
+    if (d.pts.length > 2) { const a = d.pts[0], z = d.pts.at(-1), shut = d.pts.length > 8 && Math.hypot(a[0] - z[0], a[1] - z[1]) * S.cam.z < 10; addPath(smoothStroke(shut ? d.pts.slice(0, -1) : d.pts, 1.2 / S.cam.z, { closed: shut }), shut, a); }
+  } else if (d.kind === 'anchor' || d.kind === 'handle') { S.preview = null; if (d.moved) { change([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(page(), S.edit).node.closed }], { quiet: true }); blip(820); } }
+  else if (d.kind === 'textplace') { if (!d.moved) openText(null, d.w0); }
   draw(); paintRow();
 }
 function tapNode(id, at, e) { // a second tap on the same thing goes inside it
   const now = performance.now(), n = find(page(), id)?.node;
   if (lastTap.id === id && now - lastTap.t < 400 && n && (n.children || []).length) { S.scope = id; const w = toWorld(S.cam, at), k = hitTest(page(), w, { scope: id }); S.sel = new Set(k ? [k.id] : []); lastTap = { t: 0, id: null }; paintChrome(); draw(); blip(900); return; }
+  if (lastTap.id === id && now - lastTap.t < 400 && n && ['path', 'text'].includes(n.type)) { lastTap = { t: 0, id: null }; startEdit(id); return; }
   lastTap = { t: now, id }; if (!(e && e.shiftKey)) S.sel = new Set([id]); paintChrome();
 }
 function tapGuide(id, at) { const now = performance.now(), r = cv.getBoundingClientRect(), sp = [at[0] + r.left, at[1] + r.top]; if (lastTap.id === id && now - lastTap.t < 400) { openGuide(id, sp); lastTap = { t: 0, id: null }; return; } lastTap = { t: now, id }; }
@@ -502,6 +680,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'layers') runAction('layers');
   else if (a === 'leave') { S.scope = null; S.sel.clear(); paintChrome(); draw(); }
   else if (a === 'bx-close') closeBoxCard();
+  else if (a === 'bx-fill') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', fill: n.fill ? null : (styleFor(n.type === 'frame' ? 'rect' : n.type).fill || DEFAULT_STYLE.rect.fill) }]); }
+  else if (a === 'bx-stroke') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', stroke: n.stroke ? null : (styleFor(n.type).stroke || DEFAULT_STYLE.path.stroke) }]); }
+  else if (a === 'bx-bold') styleField('bold');
   else if (a === 'keys-close') $('#keys').hidden = true;
 });
 $('#page').addEventListener('change', (e) => { S.page = e.target.value; S.sel.clear(); S.scope = null; S.solo = null; closeGuide(); viewChanged(); paintChrome(); });
@@ -515,9 +696,16 @@ $('#gp-pos').addEventListener('keydown', (e) => { if (e.key === 'Enter') setGuid
 for (const k of ['x', 'y', 'w', 'h']) { const f = $('#bx-' + k); f.addEventListener('change', () => boxField(k)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { boxField(k); f.select(); } if (e.key === 'Escape') closeBoxCard(); }); }
 $('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
 for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) $(id).addEventListener('change', gridFields);
+for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
+$('#ted').addEventListener('input', sizeText);
+$('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
+$('#ted').addEventListener('blur', closeText);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Alt') { S.measuring = true; draw(); }
   if (e.target.matches('input,select,textarea')) return;
+  if (S.pen && (e.key === 'Enter' || e.key === 'Escape')) { e.preventDefault(); finishPen(false); return; }
+  if (S.edit && e.key === 'Escape') { S.edit = null; S.anchor = null; paintChrome(); draw(); return; }
+  if (S.edit && S.anchor !== null && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeAnchor(); return; }
   if (e.key === ' ' && !e.repeat) { S.space = true; cv.style.cursor = 'grab'; e.preventDefault(); return; }
   const mod = e.ctrlKey || e.metaKey, k = e.key;
   if (mod && k.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
