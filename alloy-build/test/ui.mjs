@@ -1,6 +1,6 @@
 // The app in a real browser engine: draws, types sizes, pushes, asks a model (its replies are canned), exports, and does the same by touch.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { reliefTests } from './ui.relief.mjs';
 const dist = new URL('../dist/', import.meta.url).pathname, shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
 let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (e) { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
 const srv = http.createServer((q, r) => { const f = path.join(dist, q.url === '/' ? 'index.html' : path.normalize(q.url.split('?')[0])); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript' }[path.extname(f)] || 'image/png' }); r.end(fs.readFileSync(f)); });
@@ -16,6 +16,7 @@ async function open(o = {}, cfg) {
 }
 
 const TESTS = {
+  ...reliefTests({ open }),
   async 'desktop: a room, a wall, openings, a push and undo, with typed sizes'() {
     const { p, mv, click, els, bad, out, shot, c } = await open(); await p.click('button:has-text("Draw a room")'); await mv(0, 0); await click(); await mv(3000, 2000); await p.keyboard.type('6x4'); await p.keyboard.press('Enter'); assert.deepEqual((await els()).map((e) => e.b), [[6115, -115], [6115, 4115], [-115, 4115], [-115, -115]], 'the walls stand round a clear 6 x 4 m'); assert.equal(await p.evaluate(() => window.__build.S.model.levels[0].rooms[0].area), 24);
     await p.keyboard.press('d'); await mv(3000, -100); await click(); await p.keyboard.press('n'); await p.keyboard.type('2'); await p.keyboard.press('Enter'); await mv(-115, 2000); await click(); let e = await els(); assert.deepEqual(e.slice(4).map((x) => [x.type, x.wall, x.at, x.w ?? null]), [['door', 'w1', 3115, null], ['window', 'w4', 2115, 2000]].map((x, i) => (i ? x : [x[0], x[1], x[2], e[4].w])));

@@ -47,6 +47,7 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 | `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
 | `src/ifc.js`, `src/meshfile.js`, `src/schedule.js`, `src/sun.js` | IFC4, OBJ and STL, lists, sun |
 | `src/ai.js` | What the model is told, and the retry when a change is refused. The model only sends typed steps |
+| `src/relief.js` | Contours and ground shading in the 3D and plan view: the survey's own, or free satellite heights as surroundings ([notes](../docs/PLAN_GROUND.md)). Fetched only when switched on |
 | `src/view.js`, `src/tools.js`, `src/room.js`, `src/snap.js`, `src/panels.js`, `src/app.js` | The 3D view, the drawing tools, snapping, panels and the interface |
 
 ## Test it
