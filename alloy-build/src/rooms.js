@@ -1,0 +1,48 @@
+// A room is found from the walls round it. This reads it back: which wall makes each side, its clear width and depth, the outline of the
+// centre lines, and the steps that join it with the next room, divide it or copy it. Pure.
+import { sub, dot, cross, dist, unit, left, along, mid, meet, area, bounds, inside, offset, onSegment } from './geom.js';
+
+/** The sides of a room, in order: [{ a, b (inner corners), u, n (outwards), wall (or null), face, s0, s1 (along the wall), len }]. */
+export function sidesOf(room, walls) {
+  return room.poly.map((a, i) => {
+    const b = room.poly[(i + 1) % room.poly.length], u = unit(sub(b, a)), n = [u[1], -u[0]], m = mid(a, b); let best = null; // counter-clockwise: outwards is to the right
+    for (const w of walls) { const q = w.path.near(m), off = Math.abs(q.d - w.t / 2); if (off > 4 || Math.abs(cross(q.u, u)) > 0.02 || dot(sub(q.p, m), n) < 0 || q.s < -1 || q.s > w.len + 1) continue; if (!best || off < best.off) best = { off, w }; }
+    const w = best?.w, s = w ? [w.path.near(a).s, w.path.near(b).s].sort((x, y) => x - y) : [0, 0]; return { a, b, u, n, wall: w || null, face: w ? (dot(w.n, n) < 0 ? 'left' : 'right') : null, s0: s[0], s1: s[1], len: dist(a, b) };
+  });
+}
+/** Its outline along the centre lines of its walls. */
+export function centreLoop(room, walls) {
+  const S = sidesOf(room, walls); if (S.some((s) => !s.wall || s.wall.path.arc)) return offset(room.poly, Math.max(...S.map((s) => (s.wall ? s.wall.t / 2 : 0)), 40));
+  return S.map((s, i) => { const r = S[(i + S.length - 1) % S.length], p = along(r.a, r.n, r.wall.t / 2), q = along(s.a, s.n, s.wall.t / 2); return meet(p, r.u, q, s.u) || q; });
+}
+/** Clear width and depth, for a room with square corners: { u, v (its directions), w: { size, lo, hi }, d: { ... } } where lo and hi are the sides at either end. Null for any other shape. */
+export function spanOf(room, walls) {
+  const S = sidesOf(room, walls); if (S.length < 4 || S.some((s, i) => Math.abs(dot(s.u, S[(i + 1) % S.length].u)) > 0.01)) return null; const long = S[0].u, u = Math.abs(long[0]) >= Math.abs(long[1]) ? long : left(long), U = u[0] < 0 ? [-u[0], -u[1]] : u, V = left(U), along2 = (d) => { const f = S.filter((s) => Math.abs(dot(s.n, d)) > 0.9).map((s) => ({ s, k: dot(s.a, d) })).sort((a, b) => a.k - b.k || b.s.len - a.s.len), lo = f[0], hi = f.filter((x) => Math.abs(x.k - f.at(-1).k) < 1).sort((a, b) => b.s.len - a.s.len)[0]; return { size: hi.k - lo.k, lo: lo.s, hi: hi.s }; };
+  return { u: U, v: V, w: along2(U), d: along2(V) };
+}
+/** The step that gives a room a clear size across one of its spans, by moving the side at `end` ('hi' or 'lo'). */
+export const sizeOp = (span, size, end = 'hi', stack = false) => { const s = span[end]; return s.wall ? { op: 'push', id: s.wall.of || s.wall.id, face: s.face === 'left' ? 'right' : 'left', by: Math.round((size - span.size) * 100) / 100, stack } : null; };
+/** Rooms on the other side of a room's walls: [{ room, parts: [{ wall, from, to }] }], the stretches of wall between the two. */
+export function neighbours(room, lv) {
+  const mine = sidesOf(room, lv.walls), out = []; for (const r of lv.rooms) { if (r === room || r.id === room.id) continue; const parts = []; for (const s of sidesOf(r, lv.walls)) for (const m of mine) if (s.wall && s.wall === m.wall && s.face !== m.face) { const from = Math.max(s.s0, m.s0), to = Math.min(s.s1, m.s1); if (to - from > 100) parts.push({ wall: m.wall, from, to }); } if (parts.length) out.push({ room: r, parts }); } return out.sort((a, b) => b.parts.reduce((t, p) => t + p.to - p.from, 0) - a.parts.reduce((t, p) => t + p.to - p.from, 0));
+}
+/** The steps that make one room of two: the wall between them goes, with its doors. Where the whole of a wall stood between them, its corners go too. */
+export function joinOps(between) {
+  const by = new Map(); for (const p of between.parts) by.set(p.wall, [...(by.get(p.wall) || []), p]); return [...by].flatMap(([w, l]) => l.sort((a, b) => b.from - a.from).map((p) => { const slack = Math.max(260, w.t * 1.5); return { op: 'cut_wall', id: w.of || w.id, from: p.from < slack ? 0 : p.from, to: p.to > w.len - slack ? w.len : p.to }; }));
+}
+/** A wall that divides a room in two through a point, straight across its shorter side unless `along` says otherwise. Null where it does not fit. */
+export function divideOp(room, lv, at, t, dir) {
+  const S = sidesOf(room, lv.walls), span = spanOf(room, lv.walls), u = dir || (span ? (span.w.size >= span.d.size ? span.v : span.u) : unit(sub(S[0].b, S[0].a))), reach = (d) => { let best = null; for (const s of S) { const k = cross(d, sub(s.b, s.a)); if (Math.abs(k) < 1e-6) continue; const x = meet(at, d, s.a, sub(s.b, s.a)), f = dot(sub(x, at), d); if (f > 1 && onSegment(x, s.a, s.b).d < 1 && (!best || f < best.f)) best = { f, s, x }; } if (!best) return null; const w = best.s.wall; if (!w) return best.x; return w.path.meet(at, d) || best.x; };
+  const a = reach([-u[0], -u[1]]), b = reach(u); if (!a || !b || dist(a, b) < 300) return null; return { op: 'add_walls', level: room.level, pts: [a, b], t };
+}
+/** The walls round a room, each once. */
+export const wallsOf = (room, lv) => [...new Set(sidesOf(room, lv.walls).map((s) => s.wall).filter(Boolean))];
+/** How far to move a copy of a room so that it stands beside it and shares its wall, on a side with nothing there. */
+export function besideStep(room, lv) {
+  const loop = centreLoop(room, lv.walls), span = spanOf(room, lv.walls), b = bounds(loop), size = [b.max[0] - b.min[0], b.max[1] - b.min[1]], steps = span && Math.abs(span.u[1]) < 1e-6 ? [[size[0], 0], [-size[0], 0], [0, size[1]], [0, -size[1]]] : [[size[0] + 300, 0]], c = room.at;
+  return steps.find((d) => !lv.rooms.some((r) => inside([c[0] + d[0], c[1] + d[1]], r.poly))) || steps[0];
+}
+/** The part of an outline inside a convex one: its area in mm². */
+export function overlapOf(poly, box) {
+  let p = poly; const c = area(box) < 0 ? [...box].reverse() : box; for (let i = 0; i < c.length && p.length; i++) { const a = c[i], u = sub(c[(i + 1) % c.length], a), out = [], side = (q) => cross(u, sub(q, a)); p.forEach((q, j) => { const r = p[(j + 1) % p.length], x = side(q), y = side(r); if (x >= 0) out.push(q); if (x * y < 0) out.push(along(q, sub(r, q), x / (x - y))); }); p = out; } return p.length > 2 ? Math.abs(area(p)) : 0;
+}

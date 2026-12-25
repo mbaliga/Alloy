@@ -3,6 +3,7 @@
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { ccw, tidy, area, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
 import { pathOf } from './path.js';
+import { splitWall, cutWall, trimWalls, healWalls, joinWalls as joinTwo, slice } from './edits.js';
 import { landOp, LAND_OPS } from './land.js';
 import { readSite } from '../../packages/site/src/index.js';
 
@@ -352,6 +353,8 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
   };
   const level = (ref) => d.levels.find((l) => l.id === ref || l.name === ref) || fail(`There is no level "${ref}"`);
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
+  const said = { gone: [], moved: [] }, tell = (s) => { say(s + (said.gone.length ? `. ${said.gone.join(', ')} went with it` : '') + (said.moved.length ? `. ${said.moved.join(', ')} moved clear` : '')); said.gone = []; said.moved = []; };
+  const kit = { d, put, drop, touch, fail, clone, said, val: (e, k) => val(d, e, k), path: (e) => wallPath(d, e), settle: (m) => settleOpenings(d, m) }, wallOf = (id) => { const w = need(id); if (w.type !== 'wall') fail(`${w.id} is not a wall`); return w; }, ring = (v) => outline(v, 'pts');
   for (const op of ops) {
     if (!op || typeof op !== 'object') fail('An op must be an object');
     switch (op.op) {
@@ -393,6 +396,12 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
         if (!done.size) fail('No wall ends at that point'); for (const w of done.keys()) if (dist(w.a, w.b) < 50) fail(`That would close ${w.id} up`);
         settleOpenings(d, done); say('Moved a corner'); break;
       }
+      case 'split_wall': { const w = wallOf(op.id), n = splitWall(kit, w, mm(op.at, 'at')); say(`Cut ${w.name || w.id} in two. The new part is ${n.id}`); break; }
+      case 'cut_wall': { const w = wallOf(op.id), name = w.name || w.id; cutWall(kit, w, mm(op.from, 'from'), mm(op.to, 'to')); tell(`Took a stretch out of ${name}`); break; }
+      case 'trim_walls': { const l = level(op.level ?? sortedLevels(d)[0].id), n = trimWalls(kit, l.id, ring(op.pts), { only: op.only, not: op.not }); if (n) tell('Trimmed the walls inside an outline'); break; }
+      case 'heal_walls': { const l = level(op.level ?? sortedLevels(d)[0].id); healWalls(kit, op.ids || d.elements.filter((e) => e.type === 'wall' && e.level === l.id).map((e) => e.id)); break; }
+      case 'join_walls': { const [x, y] = [].concat(op.ids || []).map(wallOf); if (!y || x === y) fail('Joining takes two walls'); joinTwo(kit, x, y); say(`Joined ${x.name || x.id} and ${y.name || y.id}`); break; }
+      case 'slice': { const l = level(op.level ?? sortedLevels(d)[0].id), made = slice(kit, l.id, P(op.a, 'a'), P(op.b, 'b')); say(`Sliced. The new parts are ${made.join(', ')}`); break; }
       case 'push': { const e = need(op.id); touch(e); push(d, e, String(op.face), mm(op.by, 'by'), touch, op.stack === true); if (TYPES[e.type].host) checkHosted(d, e); say(`Pushed ${e.name || e.id} ${op.face} by ${Math.round(op.by)} mm`); break; }
       case 'lock': { if (actor !== 'user') fail('Only the person can lock or unlock'); const e = need(op.id); if (op.locked) e.locked = true; else delete e.locked; say(`${op.locked ? 'Locked' : 'Unlocked'} ${e.name || e.id}`); break; }
       case 'group': { const list = pick(op); if (list.length < 2) fail('A group needs two or more elements'); let n = 1; while (d.elements.some((e) => e.group === 'Group ' + n)) n++; const name = String(op.name || 'Group ' + n).trim().slice(0, 60); if (byId(d, name)) fail(`"${name}" is the id of an element`); for (const e of list) { touch(e); e.group = name; } say(`Grouped ${list.length} parts as ${name}`); break; }
