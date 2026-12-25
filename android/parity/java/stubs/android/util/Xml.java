@@ -35,6 +35,7 @@ public final class Xml {
             } catch (XMLStreamException error) { throw new IOException(error); }
         }
         @Override public String getName() { return reader.hasName() ? reader.getLocalName() : null; }
+        @Override public String getText() { return reader.getText(); }
         @Override public int getAttributeCount() { return reader.getAttributeCount(); }
         @Override public String getAttributeName(int index) { return reader.getAttributeLocalName(index); }
         @Override public String getAttributeValue(int index) { return reader.getAttributeValue(index); }

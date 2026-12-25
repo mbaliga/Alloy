@@ -57,6 +57,9 @@ public final class PrinterJobService extends Service {
     private volatile BambuLanTransport transport;
     private volatile String workerJobId;
     private volatile String workerId;
+    /** The newest command, so that a service with another one on its way is not stopped under it. */
+    private volatile int lastStartId;
+    private volatile String shownTitle = "Printer job", shownDetail = "";
 
     /** True only while a service instance in this app process owns the job. */
     public static boolean ownsJob(String jobId) {
@@ -109,9 +112,12 @@ public final class PrinterJobService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        startForegroundCompat("Printer job", "Preparing secure LAN connection");
+        lastStartId = startId;
+        // Every command has to show the notification again. One for a print that is being watched leaves its words alone.
+        if (workerJobId == null) startForegroundCompat("Printer job", "Preparing secure LAN connection");
+        else startForegroundCompat(shownTitle, shownDetail);
         if (intent == null) {
-            stopSelfResult(startId);
+            stopWhenIdle();
             return START_NOT_STICKY;
         }
         String action = intent.getAction();
@@ -120,7 +126,7 @@ public final class PrinterJobService extends Service {
                 && !ACTION_RESUME.equals(action) && !ACTION_CANCEL.equals(action))
                 || jobId == null || !jobId.matches("[0-9a-fA-F-]{36}")) {
             publish(jobId, PrinterTransport.State.FAILED, "Invalid printer service request", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle();
             return START_NOT_STICKY;
         }
 
@@ -132,42 +138,48 @@ public final class PrinterJobService extends Service {
             executor.execute(() -> controlJob(jobId, ACTION_PAUSE.equals(action)));
             return START_NOT_STICKY;
         }
+        PrinterJobStore.Job known = jobStore.load();
+        // An upload that is done gives the job up a moment after it has said so.
+        if (ownsJob(jobId) && ACTION_START.equals(action) && known != null && known.state == PrinterTransport.State.UPLOADED)
+            finishWorker(jobId, workerId);
         if (ownsJob(jobId)) return START_NOT_STICKY;
 
         String claimedWorker;
         try {
             claimedWorker = jobStore.claim(jobId);
         } catch (Exception error) {
-            failWithoutWorker(jobId, "Could not claim printer job: " + safeMessage(error));
-            stopSelfResult(startId);
+            recordFailure(jobId, "Could not claim printer job: " + safeMessage(error));
+            stopWhenIdle();
             return START_NOT_STICKY;
         }
         if (claimedWorker == null) {
             PrinterJobStore.Job current = jobStore.load();
             if (current != null) publish(current.jobId, current.state, current.detail, -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle();
             return START_NOT_STICKY;
         }
-        workerJobId = jobId;
-        workerId = claimedWorker;
-        activeJobId = jobId;
-        activeWorkerId = claimedWorker;
+        synchronized (this) {
+            workerJobId = jobId;
+            workerId = claimedWorker;
+            activeJobId = jobId;
+            activeWorkerId = claimedWorker;
+        }
         handler.removeCallbacks(heartbeat);
         handler.postDelayed(heartbeat, HEARTBEAT_MS);
-        executor.execute(() -> run(action, jobId));
+        executor.execute(() -> run(action, jobId, claimedWorker));
         return START_NOT_STICKY;
     }
 
-    private void run(String action, String jobId) {
-        if (ACTION_UPLOAD.equals(action)) uploadJob(jobId);
-        else if (ACTION_START.equals(action)) startJob(jobId);
-        else failJob(jobId, "Unsupported printer operation");
+    private void run(String action, String jobId, String lease) {
+        if (ACTION_UPLOAD.equals(action)) uploadJob(jobId, lease);
+        else if (ACTION_START.equals(action)) startJob(jobId, lease);
+        else failJob(jobId, lease, "Unsupported printer operation");
     }
 
-    private void uploadJob(String jobId) {
+    private void uploadJob(String jobId, String lease) {
         PrinterJobStore.Job job = jobStore.load();
         if (!matchesWorker(jobId, job)) {
-            finishWorker(jobId);
+            finishWorker(jobId, lease);
             return;
         }
         try {
@@ -178,17 +190,17 @@ public final class PrinterJobService extends Service {
             transport = active;
             active.upload(target, artifact,
                     (percent, phase) -> publish(jobId, PrinterTransport.State.UPLOADING, phase, percent, phase),
-                    (state, detail) -> onTransportState(jobId, target, artifact, state, detail,
+                    (state, detail) -> onTransportState(jobId, lease, target, artifact, state, detail,
                             state == PrinterTransport.State.UPLOADED ? "/" + artifact.displayName : null));
         } catch (Exception error) {
-            failJob(jobId, "Printer upload failed: " + safeMessage(error));
+            failJob(jobId, lease, "Printer upload failed: " + safeMessage(error));
         }
     }
 
-    private void startJob(String jobId) {
+    private void startJob(String jobId, String lease) {
         PrinterJobStore.Job job = jobStore.load();
         if (!matchesWorker(jobId, job)) {
-            finishWorker(jobId);
+            finishWorker(jobId, lease);
             return;
         }
         try {
@@ -214,7 +226,7 @@ public final class PrinterJobService extends Service {
                         + safeMessage(verificationError);
                 jobStore.update(PrinterTransport.State.RECOVERY_REQUIRED, detail, remotePath);
                 publish(jobId, PrinterTransport.State.RECOVERY_REQUIRED, detail, -1, "");
-                finishWorker(jobId);
+                finishWorker(jobId, lease);
                 return;
             }
             jobStore.update(PrinterTransport.State.START_REQUESTED, "Start command requested", remotePath);
@@ -224,14 +236,15 @@ public final class PrinterJobService extends Service {
             transport = active;
             active.startPrint(target, remotePath,
                     new PrinterTransport.PrintOptions(false, true, false, true),
-                    (state, detail) -> onTransportState(jobId, target, artifact, state, detail, remotePath));
+                    (state, detail) -> onTransportState(jobId, lease, target, artifact, state, detail, remotePath));
         } catch (Exception error) {
-            failJob(jobId, "Print start failed: " + safeMessage(error));
+            failJob(jobId, lease, "Print start failed: " + safeMessage(error));
         }
     }
 
     private void cancelJob(String jobId) {
         BambuLanTransport active = transport;
+        String lease = workerId;
         PrinterJobStore.Job job = jobStore.load();
         if (!ownsJob(jobId) || active == null || !matchesWorker(jobId, job)) {
             if (job != null && job.jobId.equals(jobId) && job.requiresRecovery()
@@ -241,8 +254,8 @@ public final class PrinterJobService extends Service {
                         job.remotePath);
                 publish(jobId, PrinterTransport.State.RECOVERY_REQUIRED,
                         "Cancellation could not be verified", -1, "");
-            }
-            stopSelf();
+            } else refused(jobId, "There is no connection to the printer to stop this print over");
+            stopWhenIdle();
             return;
         }
         try {
@@ -256,13 +269,13 @@ public final class PrinterJobService extends Service {
             PrinterTransport.Artifact artifact = artifact(job);
             jobStore.update(PrinterTransport.State.CANCEL_REQUESTED, "Stop command requested", job.remotePath);
             active.cancel(target, (state, detail) -> {
-                if (state == PrinterTransport.State.FAILED) failJob(jobId, "The print could not be stopped from here: " + detail);
-                else onTransportState(jobId, target, artifact, state, detail, null);
+                if (state == PrinterTransport.State.FAILED) failJob(jobId, lease, "The print could not be stopped from here: " + detail);
+                else onTransportState(jobId, lease, target, artifact, state, detail, null);
             });
         } catch (Exception error) {
             PrinterJobStore.Job now = jobStore.load();
             if (now != null && now.state == PrinterTransport.State.CANCEL_REQUESTED)
-                failJob(jobId, "Print cancellation failed: " + safeMessage(error));
+                failJob(jobId, lease, "Print cancellation failed: " + safeMessage(error));
             else refused(jobId, "Print cancellation failed: " + safeMessage(error));
         }
     }
@@ -277,6 +290,7 @@ public final class PrinterJobService extends Service {
 
     private void controlJob(String jobId, boolean pause) {
         BambuLanTransport active = transport;
+        String lease = workerId;
         PrinterJobStore.Job job = jobStore.load();
         if (!ownsJob(jobId) || active == null || !matchesWorker(jobId, job)) {
             if (job != null && job.jobId.equals(jobId) && job.requiresRecovery()
@@ -286,10 +300,8 @@ public final class PrinterJobService extends Service {
                         job.remotePath);
                 publish(jobId, PrinterTransport.State.RECOVERY_REQUIRED,
                         "Pause/resume could not be verified", -1, "");
-            } else {
-                publish(jobId, PrinterTransport.State.FAILED, "No active printer session is available", -1, "");
-            }
-            stopSelf();
+            } else refused(jobId, "There is no connection to the printer to " + (pause ? "pause" : "go on with") + " this print over");
+            stopWhenIdle();
             return;
         }
         try {
@@ -297,7 +309,7 @@ public final class PrinterJobService extends Service {
             PrinterTransport.Artifact artifact = artifact(job);
             PrinterTransport.Callback answer = (state, detail) -> {
                 if (state == PrinterTransport.State.FAILED) refused(jobId, detail);
-                else onTransportState(jobId, target, artifact, state, detail, job.remotePath);
+                else onTransportState(jobId, lease, target, artifact, state, detail, job.remotePath);
             };
             if (pause) active.pause(target, answer);
             else active.resume(target, answer);
@@ -306,11 +318,11 @@ public final class PrinterJobService extends Service {
         }
     }
 
-    private void onTransportState(String jobId, PrinterTransport.PrinterTarget target,
+    private void onTransportState(String jobId, String lease, PrinterTransport.PrinterTarget target,
                                   PrinterTransport.Artifact artifact, PrinterTransport.State state,
                                   String detail, String remotePath) {
         if (state == null) return;
-        boolean applied = jobStore.updateIfMatches(jobId, workerId, target, artifact, state, detail, remotePath);
+        boolean applied = jobStore.updateIfMatches(jobId, lease, target, artifact, state, detail, remotePath);
         PrinterJobStore.Job current = jobStore.load();
         if (applied && current != null) publish(jobId, current.state, current.detail, -1, "");
         else if (current != null && jobId.equals(current.jobId)) publish(jobId, current.state, current.detail, -1, "");
@@ -328,7 +340,7 @@ public final class PrinterJobService extends Service {
         if (state == PrinterTransport.State.UPLOADED || state == PrinterTransport.State.FAILED
                 || state == PrinterTransport.State.COMPLETED || state == PrinterTransport.State.CANCELLED
                 || state == PrinterTransport.State.RECOVERY_REQUIRED) {
-            finishWorker(jobId);
+            finishWorker(jobId, lease);
         }
     }
 
@@ -338,7 +350,13 @@ public final class PrinterJobService extends Service {
         if (current != null && jobId.equals(current.jobId)) publish(jobId, current.state, detail, -1, "", true);
     }
 
-    private void failJob(String jobId, String detail) {
+    private void failJob(String jobId, String lease, String detail) {
+        recordFailure(jobId, detail);
+        finishWorker(jobId, lease);
+    }
+
+    /** A job that has ended keeps its end, and one that may be printing is for the user to look at. */
+    private void recordFailure(String jobId, String detail) {
         PrinterJobStore.Job current = jobStore.load();
         if (current != null && jobId.equals(current.jobId) && current.state != PrinterTransport.State.RECOVERY_REQUIRED
                 && current.state != PrinterTransport.State.FAILED && current.state != PrinterTransport.State.COMPLETED
@@ -347,17 +365,6 @@ public final class PrinterJobService extends Service {
             jobStore.update(now, detail, current.remotePath);
             publish(jobId, now, detail, -1, "");
         } else publish(jobId, PrinterTransport.State.FAILED, detail, -1, "");
-        finishWorker(jobId);
-    }
-
-    private void failWithoutWorker(String jobId, String detail) {
-        PrinterJobStore.Job current = jobStore.load();
-        if (current != null && jobId != null && jobId.equals(current.jobId)
-                && current.state != PrinterTransport.State.RECOVERY_REQUIRED
-                && current.state != PrinterTransport.State.FAILED) {
-            jobStore.update(PrinterTransport.State.FAILED, detail, current.remotePath);
-        }
-        publish(jobId, PrinterTransport.State.FAILED, detail, -1, "");
     }
 
     private boolean matchesWorker(String jobId, PrinterJobStore.Job job) {
@@ -396,7 +403,7 @@ public final class PrinterJobService extends Service {
     }
 
     private void publish(String jobId, PrinterTransport.State state, String detail, int progress, String phase, boolean refused) {
-        if (state != null) updateNotification(state.name(), detail == null ? "" : detail);
+        if (state != null) updateNotification(JobNotice.printer(state), detail == null ? "" : detail);
         Intent event = new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra(EXTRA_JOB_ID, jobId == null ? "" : jobId)
                 .putExtra(EXTRA_STATE, state == null ? PrinterTransport.State.FAILED.name() : state.name())
@@ -407,36 +414,50 @@ public final class PrinterJobService extends Service {
         sendBroadcast(event);
     }
 
-    private void finishWorker(String jobId) {
-        if (jobId == null || !jobId.equals(workerJobId)) return;
-        handler.removeCallbacks(heartbeat);
-        String lease = workerId;
-        workerJobId = null;
-        workerId = null;
-        jobStore.release(jobId, lease);
-        if (jobId.equals(activeJobId)) {
-            activeJobId = null;
-            activeWorkerId = null;
+    /** Gives up a job, unless someone else has it by now: an upload and the start after it are the same job. */
+    private void finishWorker(String jobId, String lease) {
+        BambuLanTransport active;
+        synchronized (this) {
+            if (jobId == null || lease == null || !jobId.equals(workerJobId) || !lease.equals(workerId)) return;
+            workerJobId = null;
+            workerId = null;
+            if (lease.equals(activeWorkerId)) {
+                activeJobId = null;
+                activeWorkerId = null;
+            }
+            active = transport;
+            transport = null;
+            jobStore.release(jobId, lease);
         }
-        BambuLanTransport active = transport;
-        transport = null;
         if (active != null) active.close();
-        stopForeground(true);
-        stopSelf();
+        stopWhenIdle();
+    }
+
+    /** Ends the service, but never under a print it is watching or a command that is on its way. */
+    private void stopWhenIdle() {
+        handler.post(() -> {
+            if (workerJobId != null) return;
+            handler.removeCallbacks(heartbeat);
+            // Android takes the notification away with the service. It says no when it has another command for it.
+            if (stopSelfResult(lastStartId)) stopForeground(true);
+        });
     }
 
     private void startForegroundCompat(String title, String detail) {
+        shownTitle = title;
+        shownDetail = detail;
         Notification notification = notification(title, detail);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                            | ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            // Not also as a data transfer: Android 15 ends those after six hours, and many prints take longer.
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
     }
 
     private void updateNotification(String title, String detail) {
+        shownTitle = title;
+        shownDetail = detail;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.notify(NOTIFICATION_ID, notification(title, detail));
     }

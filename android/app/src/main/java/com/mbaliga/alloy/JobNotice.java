@@ -22,6 +22,36 @@ final class JobNotice {
         return (batch ? "Prepare  ·  batch slice failed" : "Prepare  ·  slice failed") + (why.length() == 0 ? "" : ": " + why);
     }
 
+    /** Where a job with the printer stands, in words. */
+    static String printer(PrinterTransport.State state) {
+        switch (state == null ? PrinterTransport.State.FAILED : state) {
+            case IDLE: return "Nothing sent";
+            case RECOVERY_REQUIRED: return "Check the printer";
+            case CONNECTING: return "Connecting";
+            case READY: return "Ready";
+            case STATUS_UNCONFIRMED: return "Not known what the printer is doing";
+            case UPLOADING: return "Sending the file";
+            case UPLOADED: return "File sent";
+            case START_REQUESTED: return "Asked to start";
+            case RUNNING: return "Printing";
+            case PAUSE_REQUESTED: return "Asked to pause";
+            case PAUSED: return "Paused";
+            case RESUME_REQUESTED: return "Asked to go on";
+            case CANCEL_REQUESTED: return "Asked to stop";
+            case COMPLETED: return "Print finished";
+            case CANCELLED: return "Print stopped";
+            default: return "Failed";
+        }
+    }
+
+    /** The notification of a slice while it runs and at the moment it ends. */
+    static String slicing(String state, boolean batch) {
+        if ("RUNNING".equals(state) || "QUEUED".equals(state)) return batch ? "Slicing plates" : "Slicing model";
+        if ("CANCELLED".equals(state)) return "Slicing cancelled";
+        JobNotice end = of(state, "", batch);
+        return end == null ? "Slicing" : end.title;
+    }
+
     private static String reason(String detail) {
         return detail == null ? "" : detail.trim().replaceFirst("^(?:Batch slice|Slice) failed: ", "");
     }

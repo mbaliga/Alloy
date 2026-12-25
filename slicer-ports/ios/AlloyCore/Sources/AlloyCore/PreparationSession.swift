@@ -80,6 +80,12 @@ public struct PreparationSession: Equatable {
         return straight || turned ? nil : "\(m.name) is larger than the \(Int(volume.bedX)) x \(Int(volume.bedY)) mm build plate"
     }
 
+    /// What the model is called on the plate drawing: its number in the list, and whether it was turned.
+    public static func plateLabel(_ sourceIndex: Int, turned: Bool) -> String { "\(sourceIndex + 1)\(turned ? " (90\u{00B0})" : "")" }
+
+    /// The model in the list, with the same number before its name.
+    public func listTitle(_ sourceIndex: Int) -> String { "\(Self.plateLabel(sourceIndex, turned: false)). \(models[sourceIndex].name)" }
+
     /// Footprint check against the plate. Never changes tilt/upright orientation.
     public func review() -> PlateReview {
         guard !models.isEmpty else { return PlateReview(placements: [], error: "No models imported") }

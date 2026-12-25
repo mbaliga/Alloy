@@ -327,7 +327,7 @@ class ProfileSnapshotTests(unittest.TestCase):
             self.assertEqual(report["projected_field_count"], 26)
             self.assertEqual(
                 report["native_projected_field_count"],
-                len(verify_profile_snapshot.NATIVE_PROJECTIONS)
+                len(verify_profile_snapshot.NATIVE_PROJECTIONS) - len(verify_profile_snapshot.LEFT_OUT_WHEN_EMPTY)
                 + len(verify_profile_snapshot.NATIVE_ENGINE_DEFAULTS),
             )
 

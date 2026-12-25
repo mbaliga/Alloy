@@ -190,6 +190,11 @@ static void sessionTests() {
     CHECK(b.ok);
     auto rv = s.review();
     CHECK(rv.ok() && rv.placements.size() == 2);
+    // The list has the numbers that the plate drawing shows.
+    for (auto& p : rv.placements)
+        CHECK_EQ(s.listTitle(p.sourceIndex), PreparationSession::plateLabel(p.sourceIndex, false) + ". " + s.models()[p.sourceIndex].name);
+    CHECK_EQ(s.listTitle(1), std::string("2. B.STL"));
+    CHECK_EQ(PreparationSession::plateLabel(1, true), std::string("2 (90\xC2\xB0)"));
     s.remove(b.id);
     CHECK_EQ(s.models().size(), std::size_t(1));
 

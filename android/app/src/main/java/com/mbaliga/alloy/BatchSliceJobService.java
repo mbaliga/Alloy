@@ -17,7 +17,6 @@ import java.io.File;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 /** Runs an immutable multi-plate slice independently of the foreground Activity. */
 public final class BatchSliceJobService extends Service {
@@ -39,7 +38,9 @@ public final class BatchSliceJobService extends Service {
 
     private BatchSliceJobStore store;
     private ExecutorService executor;
-    private Future<?> active;
+    private volatile Thread worker;
+    /** The newest command, so that a service with another one on its way is not stopped under it. */
+    private volatile int lastStartId;
     private volatile SlicerEngine engine;
     private volatile boolean cancelRequested;
     private volatile boolean watchdogTriggered;
@@ -82,31 +83,29 @@ public final class BatchSliceJobService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         startForegroundCompat("Alloy batch slice", "Preparing plate processing");
-        if (intent == null) { stopSelfResult(startId); return START_NOT_STICKY; }
+        if (intent == null) { stopWhenIdle(null); return START_NOT_STICKY; }
         String action = intent.getAction();
         String jobId = intent.getStringExtra(EXTRA_JOB_ID);
         if ((!ACTION_START.equals(action) && !ACTION_CANCEL.equals(action)) || !validJobId(jobId)) {
             publish(jobId, BatchSliceJobStore.State.FAILED, "Invalid batch slice service request", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (ACTION_CANCEL.equals(action)) {
-            cancelRequested = true;
-            SlicerEngine currentEngine = engine;
-            if (currentEngine != null) currentEngine.cancel();
-            Future<?> current = active;
-            if (current != null) current.cancel(true);
-            if (activeJobId == null || !jobId.equals(activeJobId)) {
-                BatchSliceJobStore.Job checkpoint = store.load();
-                if (checkpoint != null && jobId.equals(checkpoint.jobId)
-                        && (checkpoint.state == BatchSliceJobStore.State.QUEUED || checkpoint.state == BatchSliceJobStore.State.RUNNING)) {
-                    store.cancel(jobId, "Batch slice cancelled");
-                    publish(jobId, BatchSliceJobStore.State.CANCELLED, "Batch slice cancelled", checkpoint.progress, "Cancelled");
-                }
-                stopForeground(true);
-                stopSelfResult(startId);
+            // One that comes late, for a job that has ended, leaves the one that runs by then alone.
+            if (ownsJob(jobId)) {
+                stopEngine();
+                return START_NOT_STICKY;
             }
+            BatchSliceJobStore.Job checkpoint = store.load();
+            if (checkpoint != null && jobId.equals(checkpoint.jobId)
+                    && (checkpoint.state == BatchSliceJobStore.State.QUEUED || checkpoint.state == BatchSliceJobStore.State.RUNNING)) {
+                store.cancel(jobId, "Batch slice cancelled");
+                publish(jobId, BatchSliceJobStore.State.CANCELLED, "Batch slice cancelled", checkpoint.progress, "Cancelled");
+            }
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (ownsJob(jobId)) return START_NOT_STICKY;
@@ -117,12 +116,12 @@ public final class BatchSliceJobService extends Service {
         BatchSliceJobStore.Job checkpoint = store.load();
         if (checkpoint == null || !jobId.equals(checkpoint.jobId)) {
             publish(jobId, BatchSliceJobStore.State.FAILED, "Batch slice request checkpoint is unavailable", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (checkpoint.state != BatchSliceJobStore.State.QUEUED) {
             publish(jobId, checkpoint.state, checkpoint.detail, checkpoint.progress, checkpoint.phase);
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         try {
@@ -130,14 +129,14 @@ public final class BatchSliceJobService extends Service {
         } catch (Exception error) {
             store.fail(jobId, "Could not start batch slice: " + JobFailure.reason(error));
             publish(jobId, BatchSliceJobStore.State.FAILED, "Could not start batch slice", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         activeJobId = jobId;
         cancelRequested = false;
         watchdogTriggered = false;
         lastProgressAt = System.currentTimeMillis();
-        active = executor.submit(() -> run(jobId));
+        executor.execute(() -> run(jobId));
         return START_NOT_STICKY;
     }
 
@@ -145,25 +144,54 @@ public final class BatchSliceJobService extends Service {
         String jobId = activeJobId;
         if (jobId == null || store == null) return;
         if (hasStalled(System.currentTimeMillis(), lastProgressAt)) {
-            watchdogTriggered = true;
-            cancelRequested = true;
-            SlicerEngine currentEngine = engine;
-            if (currentEngine != null) currentEngine.cancel();
-            Future<?> current = active;
-            if (current != null) current.cancel(true);
-            BatchSliceJobStore.Job recovered = store.recoverAfterRestart(false);
-            String detail = "Batch slicing stopped reporting progress; review the job and start again.";
-            if (recovered != null && recovered.state == BatchSliceJobStore.State.RECOVERY_REQUIRED)
-                detail = recovered.detail;
-            publish(jobId, BatchSliceJobStore.State.RECOVERY_REQUIRED, detail,
-                    recovered == null ? -1 : recovered.progress, "Recovery review");
+            giveUp(jobId);
             return;
         }
         handler.postDelayed(watchdog, 30_000L);
     }
 
+    private void stopEngine() {
+        cancelRequested = true;
+        SlicerEngine currentEngine = engine;
+        if (currentEngine != null) currentEngine.cancel();
+        // Only a job that has begun can be interrupted. One that has not finds the request when it begins, and says how it ended.
+        Thread current = worker;
+        if (current != null) current.interrupt();
+    }
+
+    /** Ends a job that nobody cancelled, in a way that says so. */
+    private void giveUp(String jobId) {
+        watchdogTriggered = true;
+        stopEngine();
+        BatchSliceJobStore.Job recovered = store.recoverAfterRestart(false);
+        String detail = "Batch slicing stopped reporting progress; review the job and start again.";
+        if (recovered != null && recovered.state == BatchSliceJobStore.State.RECOVERY_REQUIRED)
+            detail = recovered.detail;
+        publish(jobId, BatchSliceJobStore.State.RECOVERY_REQUIRED, detail,
+                recovered == null ? -1 : recovered.progress, "Recovery review");
+    }
+
+    /** Android 15 lets work like this run for six hours a day while the app is out of sight, and closes the app if it goes on. */
+    @Override public void onTimeout(int startId, int foregroundServiceType) {
+        String jobId = activeJobId;
+        if (jobId != null) giveUp(jobId);
+        stopForeground(true);
+        stopSelf();
+    }
+
+    /** Ends the service, but never under a job that runs or a command that is on its way. A job that has ended leaves word first. */
+    private void stopWhenIdle(String ended) {
+        handler.post(() -> {
+            if (activeJobId == null) stopForeground(true);
+            if (ended != null) leaveWord(ended);
+            if (activeJobId == null) stopSelfResult(lastStartId);
+        });
+    }
+
     private void run(String jobId) {
+        worker = Thread.currentThread();
         try {
+            if (cancelRequested) throw new CancellationException("Cancelled");
             File filesDir = getFilesDir();
             BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(filesDir, jobId);
             File batchDir = BatchSliceRequestStore.jobDirectory(filesDir, jobId);
@@ -210,16 +238,14 @@ public final class BatchSliceJobService extends Service {
             publish(jobId, BatchSliceJobStore.State.FAILED, "Batch slice failed: " + JobFailure.reason(error), -1, "Failed");
         } finally {
             handler.removeCallbacks(watchdog);
+            worker = null;
             if (jobId.equals(activeJobId)) activeJobId = null;
-            active = null;
-            stopForeground(true);
-            leaveWord(jobId);
-            stopSelf();
+            stopWhenIdle(jobId);
         }
     }
 
     private void publish(String jobId, BatchSliceJobStore.State state, String detail, int progress, String phase) {
-        updateNotification(state == BatchSliceJobStore.State.RUNNING ? "Slicing plates" : "Batch " + state,
+        updateNotification(JobNotice.slicing(state == null ? "" : state.name(), true),
                 detail == null ? "" : detail);
         Intent event = new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra(EXTRA_JOB_ID, jobId == null ? "" : jobId)

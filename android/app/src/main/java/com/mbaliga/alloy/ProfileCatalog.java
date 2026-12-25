@@ -310,6 +310,12 @@ public final class ProfileCatalog {
         int topLayers = ofProcess.integer("top layers", processFrom.topLayers, "top_shell_layers", "top_solid_layers", "top_layers");
         int bottomLayers = ofProcess.integer("bottom layers", processFrom.bottomLayers, "bottom_shell_layers", "bottom_solid_layers", "bottom_layers");
         boolean supports = ofProcess.bool("supports", processFrom.supports, "enable_support", "support_material", "supports");
+        // "Manual" is support where somebody painted it or put an enforcer, and nowhere else. Neither can be read here.
+        if (supports && (text(process, all, "support_type").toLowerCase(Locale.US).endsWith("(manual)") || "0".equals(text(process, all, "support_material_auto")))) {
+            supports = false;
+            notes.add("Its supports are manual: only where they were painted. Alloy cannot read those places, so supports are off. "
+                    + "Turn them on in the recipe to have them placed automatically.");
+        }
         double threshold = ofProcess.number("support angle", processFrom.supportThresholdDegrees,
                 "support_threshold_angle", "support_material_threshold", "support_threshold_degrees");
         // In Bambu Studio, OrcaSlicer and PrusaSlicer 0 is no angle but leaves it to the program.
@@ -836,6 +842,16 @@ public final class ProfileCatalog {
         }
     }
 
+    /** What a recipe holds as a value of its own, by its name in Bambu's files. */
+    private static final java.util.Set<String> TYPED = new java.util.HashSet<>(java.util.Arrays.asList("layer_height", "initial_layer_print_height", "sparse_infill_density",
+            "wall_loops", "top_shell_layers", "bottom_shell_layers", "enable_support", "support_type", "support_style", "support_threshold_angle", "travel_speed",
+            "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "initial_layer_speed", "enable_arc_fitting"));
+
+    /** Whether a print setting of a Bambu or Orca project has a place in a recipe here. */
+    static boolean takes(String key) {
+        return TYPED.contains(key) || NativeSettings.isApprovedKey(key) || NativeSettings.isApprovedKey(RENAMED.get(key));
+    }
+
     private static String importedNativeValue(String nativeKey, String sourceKey,
                                               Object raw, Map<String, Object> all) {
         String value = arrayText(raw);
@@ -989,23 +1005,21 @@ public final class ProfileCatalog {
         return defaultValue;
     }
 
-    private static double[] printableArea(Values given, double defaultX, double defaultY) {
+    private static double[] printableArea(Values given, double defaultX, double defaultY) throws IOException {
         Object raw = given.own.get("printable_area");
         if (raw == null) raw = given.all.get("printable_area");
-        double maxX = 0d, maxY = 0d;
-        if (raw instanceof JSONArray) {
-            JSONArray values = (JSONArray) raw;
-            for (int index = 0; index < values.length(); index++) {
-                double[] point = point(values.opt(index));
-                if (point != null) { maxX = Math.max(maxX, point[0]); maxY = Math.max(maxY, point[1]); }
-            }
-        } else {
-            String[] values = scalar(raw).split(",");
-            for (String value : values) {
-                double[] point = point(value);
-                if (point != null) { maxX = Math.max(maxX, point[0]); maxY = Math.max(maxY, point[1]); }
-            }
+        double minX = 0d, minY = 0d, maxX = 0d, maxY = 0d;
+        for (String value : arrayText(raw).split(",")) {
+            double[] point = point(value);
+            if (point == null) continue;
+            minX = Math.min(minX, point[0]); maxX = Math.max(maxX, point[0]);
+            minY = Math.min(minY, point[1]); maxY = Math.max(maxY, point[1]);
         }
+        // Some beds reach a few millimetres past zero. One that starts far behind it is counted from its middle, and every position
+        // that Alloy writes would be in the wrong place there.
+        if (minX < -0.1d * (maxX - minX) || minY < -0.1d * (maxY - minY))
+            throw new IOException("This printer counts from the middle of its bed, and Alloy counts from the front left corner. "
+                    + "Its prints would come out in the wrong place, so Alloy cannot be used with it.");
         if (!(maxX > 1d) || !(maxY > 1d)) given.missing("bed size");
         return new double[]{maxX > 1d ? maxX : defaultX, maxY > 1d ? maxY : defaultY};
     }
@@ -1014,7 +1028,7 @@ public final class ProfileCatalog {
         String text = scalar(value).toLowerCase(Locale.US).trim();
         int split = text.indexOf('x');
         if (split <= 0) return null;
-        try { return new double[]{Math.abs(Double.parseDouble(text.substring(0, split))), Math.abs(Double.parseDouble(text.substring(split + 1)))}; }
+        try { return new double[]{Double.parseDouble(text.substring(0, split)), Double.parseDouble(text.substring(split + 1))}; }
         catch (Exception ignored) { return null; }
     }
 

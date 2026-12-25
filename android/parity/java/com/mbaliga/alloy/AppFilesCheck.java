@@ -138,7 +138,7 @@ public final class AppFilesCheck {
 
     static void requestsReopenWithSharedCorners() throws Exception {
         for (MeshModel model : new MeshModel[]{ModelWorkbench.create(ModelWorkbench.Primitive.CYLINDER, "peg", 20f, 20f, 12f), twoBoxes(),
-                ModelWorkbench.createShowcaseBoxAssembly()}) {
+                ModelWorkbench.createShowcase()}) {
             String job = SliceRequestStore.newJobId();
             String hash = SliceRequestStore.write(folder, job, model, new Slicer.Config(), "model");
             SliceRequestStore.Request request = SliceRequestStore.read(folder, job);
@@ -333,6 +333,26 @@ public final class AppFilesCheck {
         ArrayList<PlateStore.Plate> plates = new ArrayList<>();
         plates.add(plate(0, new ArrayList<>(), false, file, file));
         require(archived(plates, null).plates.get(0).uris.size() == 2, "both copies come back");
+    }
+
+    static void aProjectThatWasUnpackedAndPackedAgainOpens() throws Exception {
+        ArrayList<PlateStore.Plate> plates = new ArrayList<>();
+        plates.add(plate(0, new ArrayList<>(), false, modelFile("box.stl", 20f)));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(), again = new ByteArrayOutputStream();
+        ProjectArchive.write(bytes, 0, plates, new Slicer.Config(), files(), null, null, null);
+        try (java.util.zip.ZipInputStream from = new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes.toByteArray())); ZipOutputStream to = new ZipOutputStream(again)) {
+            for (String extra : new String[]{"models/", "alloy/", ".DS_Store", "__MACOSX/", "__MACOSX/models/._0001.stl"}) {
+                to.putNextEntry(new ZipEntry(extra));
+                if (!extra.endsWith("/")) to.write(7);
+                to.closeEntry();
+            }
+            byte[] buffer = new byte[4096];
+            for (ZipEntry entry; (entry = from.getNextEntry()) != null; to.closeEntry()) {
+                to.putNextEntry(new ZipEntry(entry.getName()));
+                for (int read; (read = from.read(buffer)) > 0; ) to.write(buffer, 0, read);
+            }
+        }
+        require(ProjectArchive.read(new ByteArrayInputStream(again.toByteArray()), new File(folder, "opened")).plates.size() == 1, "one plate");
     }
 
     static void repairReachesEveryPlate() throws Exception {

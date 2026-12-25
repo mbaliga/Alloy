@@ -50,6 +50,14 @@ void PreparationSession::remove(int id) {
                   models_.end());
 }
 
+std::string PreparationSession::plateLabel(int sourceIndex, bool turned) {
+    return std::to_string(sourceIndex + 1) + (turned ? " (90\xC2\xB0)" : "");
+}
+
+std::string PreparationSession::listTitle(int sourceIndex) const {
+    return plateLabel(sourceIndex, false) + ". " + models_.at(static_cast<std::size_t>(sourceIndex)).name;
+}
+
 PlateReview PreparationSession::review() const {
     PlateReview out;
     if (models_.empty()) { out.error = "No models imported"; return out; }

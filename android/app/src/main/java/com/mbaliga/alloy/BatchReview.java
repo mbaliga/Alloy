@@ -13,7 +13,7 @@ final class BatchReview {
 
     static PreparationValidator.Report check(ArrayList<PlateStore.Plate> plates, Slicer.Config config,
                                              ProfileCatalog.Profile profile, Loader loader) {
-        LinkedHashMap<String, ArrayList<Integer>> errors = new LinkedHashMap<>(), warnings = new LinkedHashMap<>();
+        LinkedHashMap<String, ArrayList<Integer>> errors = new LinkedHashMap<>(), warnings = new LinkedHashMap<>(), notes = new LinkedHashMap<>();
         int checked = 0;
         for (PlateStore.Plate plate : plates) {
             if (plate == null || plate.uris.isEmpty()) continue;
@@ -24,13 +24,14 @@ final class BatchReview {
                 PreparationValidator.Report report = PreparationValidator.validate(loader.load(plate), config, profile);
                 for (String message : report.errors) note(errors, message, number);
                 for (String message : report.warnings) note(warnings, message, number);
+                for (String message : report.notes) note(notes, message, number);
             } catch (CancellationException cancelled) {
                 throw cancelled;
             } catch (Exception error) {
                 note(errors, "The model could not be opened: " + error.getMessage(), number);
             }
         }
-        return new PreparationValidator.Report(lines(errors, checked), lines(warnings, checked));
+        return new PreparationValidator.Report(lines(errors, checked), lines(warnings, checked), lines(notes, checked));
     }
 
     private static void note(LinkedHashMap<String, ArrayList<Integer>> messages, String message, int plate) {

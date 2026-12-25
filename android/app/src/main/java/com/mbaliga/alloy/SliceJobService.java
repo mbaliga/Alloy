@@ -17,7 +17,6 @@ import java.io.File;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 /** Runs one immutable slice request independently of the foreground Activity. */
 public final class SliceJobService extends Service {
@@ -42,7 +41,9 @@ public final class SliceJobService extends Service {
 
     private SliceJobStore store;
     private ExecutorService executor;
-    private Future<?> active;
+    private volatile Thread worker;
+    /** The newest command, so that a service with another one on its way is not stopped under it. */
+    private volatile int lastStartId;
     private volatile SlicerEngine engine;
     private volatile boolean cancelRequested;
     private volatile boolean watchdogTriggered;
@@ -90,32 +91,30 @@ public final class SliceJobService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         startForegroundCompat("Alloy slice", "Preparing foreground model processing");
-        if (intent == null) { stopSelfResult(startId); return START_NOT_STICKY; }
+        if (intent == null) { stopWhenIdle(null); return START_NOT_STICKY; }
         String action = intent.getAction();
         String jobId = intent.getStringExtra(EXTRA_JOB_ID);
         if ((!ACTION_START.equals(action) && !ACTION_CANCEL.equals(action))
                 || jobId == null || !jobId.matches("[0-9a-fA-F-]{36}")) {
             publish(jobId, SliceJobStore.State.FAILED, "Invalid slice service request", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (ACTION_CANCEL.equals(action)) {
-            cancelRequested = true;
-            SlicerEngine currentEngine = engine;
-            if (currentEngine != null) currentEngine.cancel();
-            Future<?> current = active;
-            if (current != null) current.cancel(true);
-            if (activeJobId == null || !jobId.equals(activeJobId)) {
-                SliceJobStore.Job checkpoint = store.load();
-                if (checkpoint != null && jobId.equals(checkpoint.jobId)
-                        && (checkpoint.state == SliceJobStore.State.QUEUED || checkpoint.state == SliceJobStore.State.RUNNING)) {
-                    store.cancel(jobId, "Slice cancelled");
-                    publish(jobId, SliceJobStore.State.CANCELLED, "Slice cancelled", checkpoint.progress, "Cancelled");
-                }
-                stopForeground(true);
-                stopSelfResult(startId);
+            // One that comes late, for a job that has ended, leaves the one that runs by then alone.
+            if (ownsJob(jobId)) {
+                stopEngine();
+                return START_NOT_STICKY;
             }
+            SliceJobStore.Job checkpoint = store.load();
+            if (checkpoint != null && jobId.equals(checkpoint.jobId)
+                    && (checkpoint.state == SliceJobStore.State.QUEUED || checkpoint.state == SliceJobStore.State.RUNNING)) {
+                store.cancel(jobId, "Slice cancelled");
+                publish(jobId, SliceJobStore.State.CANCELLED, "Slice cancelled", checkpoint.progress, "Cancelled");
+            }
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (ownsJob(jobId)) return START_NOT_STICKY;
@@ -126,12 +125,12 @@ public final class SliceJobService extends Service {
         SliceJobStore.Job checkpoint = store.load();
         if (checkpoint == null || !jobId.equals(checkpoint.jobId)) {
             publish(jobId, SliceJobStore.State.FAILED, "Slice request checkpoint is unavailable", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         if (checkpoint.state != SliceJobStore.State.QUEUED) {
             publish(jobId, checkpoint.state, checkpoint.detail, checkpoint.progress, checkpoint.phase);
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         try {
@@ -139,14 +138,14 @@ public final class SliceJobService extends Service {
         } catch (Exception error) {
             store.fail(jobId, "Could not start slice: " + JobFailure.reason(error));
             publish(jobId, SliceJobStore.State.FAILED, "Could not start slice", -1, "");
-            stopSelfResult(startId);
+            stopWhenIdle(null);
             return START_NOT_STICKY;
         }
         activeJobId = jobId;
         cancelRequested = false;
         watchdogTriggered = false;
         lastProgressAt = System.currentTimeMillis();
-        active = executor.submit(() -> run(jobId));
+        executor.execute(() -> run(jobId));
         return START_NOT_STICKY;
     }
 
@@ -155,25 +154,54 @@ public final class SliceJobService extends Service {
         if (jobId == null || store == null) return;
         long elapsed = System.currentTimeMillis() - lastProgressAt;
         if (hasStalled(System.currentTimeMillis(), lastProgressAt)) {
-            watchdogTriggered = true;
-            cancelRequested = true;
-            SlicerEngine currentEngine = engine;
-            if (currentEngine != null) currentEngine.cancel();
-            Future<?> current = active;
-            if (current != null) current.cancel(true);
-            SliceJobStore.Job recovered = store.recoverAfterRestart(false);
-            String detail = "Slicing stopped reporting progress; review the job and start again.";
-            if (recovered != null && recovered.state == SliceJobStore.State.RECOVERY_REQUIRED)
-                detail = recovered.detail;
-            publish(jobId, SliceJobStore.State.RECOVERY_REQUIRED, detail,
-                    recovered == null ? -1 : recovered.progress, "Recovery review");
+            giveUp(jobId);
             return;
         }
         handler.postDelayed(watchdog, WATCHDOG_INTERVAL_MS);
     }
 
+    private void stopEngine() {
+        cancelRequested = true;
+        SlicerEngine currentEngine = engine;
+        if (currentEngine != null) currentEngine.cancel();
+        // Only a job that has begun can be interrupted. One that has not finds the request when it begins, and says how it ended.
+        Thread current = worker;
+        if (current != null) current.interrupt();
+    }
+
+    /** Ends a job that nobody cancelled, in a way that says so. */
+    private void giveUp(String jobId) {
+        watchdogTriggered = true;
+        stopEngine();
+        SliceJobStore.Job recovered = store.recoverAfterRestart(false);
+        String detail = "Slicing stopped reporting progress; review the job and start again.";
+        if (recovered != null && recovered.state == SliceJobStore.State.RECOVERY_REQUIRED)
+            detail = recovered.detail;
+        publish(jobId, SliceJobStore.State.RECOVERY_REQUIRED, detail,
+                recovered == null ? -1 : recovered.progress, "Recovery review");
+    }
+
+    /** Android 15 lets work like this run for six hours a day while the app is out of sight, and closes the app if it goes on. */
+    @Override public void onTimeout(int startId, int foregroundServiceType) {
+        String jobId = activeJobId;
+        if (jobId != null) giveUp(jobId);
+        stopForeground(true);
+        stopSelf();
+    }
+
+    /** Ends the service, but never under a job that runs or a command that is on its way. A job that has ended leaves word first. */
+    private void stopWhenIdle(String ended) {
+        handler.post(() -> {
+            if (activeJobId == null) stopForeground(true);
+            if (ended != null) leaveWord(ended);
+            if (activeJobId == null) stopSelfResult(lastStartId);
+        });
+    }
+
     private void run(String jobId) {
+        worker = Thread.currentThread();
         try {
+            if (cancelRequested) throw new CancellationException("Cancelled");
             File filesDir = getFilesDir();
             SliceRequestStore.Request request = SliceRequestStore.read(filesDir, jobId);
             handler.removeCallbacks(watchdog);
@@ -212,16 +240,14 @@ public final class SliceJobService extends Service {
             publish(jobId, SliceJobStore.State.FAILED, "Slice failed: " + JobFailure.reason(error), -1, "Failed");
         } finally {
             handler.removeCallbacks(watchdog);
+            worker = null;
             if (jobId.equals(activeJobId)) activeJobId = null;
-            active = null;
-            stopForeground(true);
-            leaveWord(jobId);
-            stopSelf();
+            stopWhenIdle(jobId);
         }
     }
 
     private void publish(String jobId, SliceJobStore.State state, String detail, int progress, String phase) {
-        updateNotification(state == SliceJobStore.State.RUNNING ? "Slicing model" : "Slice " + state,
+        updateNotification(JobNotice.slicing(state == null ? "" : state.name(), false),
                 detail == null ? "" : detail);
         Intent event = new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra(EXTRA_JOB_ID, jobId == null ? "" : jobId)

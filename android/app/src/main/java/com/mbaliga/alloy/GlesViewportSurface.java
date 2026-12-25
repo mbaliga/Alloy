@@ -119,7 +119,6 @@ final class GlesViewportSurface extends GLSurfaceView {
         bedX = Math.min(2_000f, x);
         bedY = Math.min(2_000f, y);
         buildZ = Math.min(2_000f, z);
-        renderer.invalidateMeshUpload();
         requestRender();
     }
 
@@ -332,6 +331,8 @@ final class GlesViewportSurface extends GLSurfaceView {
             downX = lastX = event.getX();
             downY = lastY = event.getY();
             moved = false;
+            // Turning the model is not scrolling the page that it is on.
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
             return true;
         }
         if (action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -670,16 +671,20 @@ final class GlesViewportSurface extends GLSurfaceView {
         return (depth[triangles[offset]] + depth[triangles[offset + 1]] + depth[triangles[offset + 2]]) / 3f;
     }
 
+    /** The middle of the fingers that stay: one that is lifted is still in the event that says so. */
     private static float focusX(MotionEvent event) {
+        int lifted = event.getActionMasked() == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
         float value = 0f;
-        for (int index = 0; index < event.getPointerCount(); index++) value += event.getX(index);
-        return value / Math.max(1, event.getPointerCount());
+        for (int index = 0; index < event.getPointerCount(); index++) if (index != lifted) value += event.getX(index);
+        return value / Math.max(1, event.getPointerCount() - (lifted < 0 ? 0 : 1));
     }
 
+    /** The middle of the fingers that stay: one that is lifted is still in the event that says so. */
     private static float focusY(MotionEvent event) {
+        int lifted = event.getActionMasked() == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
         float value = 0f;
-        for (int index = 0; index < event.getPointerCount(); index++) value += event.getY(index);
-        return value / Math.max(1, event.getPointerCount());
+        for (int index = 0; index < event.getPointerCount(); index++) if (index != lifted) value += event.getY(index);
+        return value / Math.max(1, event.getPointerCount() - (lifted < 0 ? 0 : 1));
     }
 
     private static boolean inside(float x, float y, float ax, float ay, float bx, float by, float cx, float cy) {
@@ -912,6 +917,8 @@ final class GlesViewportSurface extends GLSurfaceView {
         private int machineSolidVertexCount;
         private float machineAnchorX = Float.NaN;
         private float machineAnchorY = Float.NaN;
+        private float machineBedX;
+        private float machineBedY;
         private boolean machinePresentationMode;
         private boolean machineCleanPresentation;
         private MeshModel machineModel;
@@ -1006,10 +1013,13 @@ final class GlesViewportSurface extends GLSurfaceView {
             float anchorY = sceneCenterY(machineFrame);
             if (!finite(machineAnchorX) || Math.abs(anchorX - machineAnchorX) > 0.01f
                     || Math.abs(anchorY - machineAnchorY) > 0.01f
+                    || machineBedX != bedX || machineBedY != bedY
                     || machinePresentationMode != presentationMode
                     || machineCleanPresentation != cleanPresentation || machineModel != current) {
                 machineAnchorX = anchorX;
                 machineAnchorY = anchorY;
+                machineBedX = bedX;
+                machineBedY = bedY;
                 machinePresentationMode = presentationMode;
                 machineCleanPresentation = cleanPresentation;
                 machineModel = current;

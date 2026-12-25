@@ -33,9 +33,9 @@ struct ModelsView: View {
                 if !vm.importErrors.isEmpty {
                     Section("Not opened") { ForEach(Array(vm.importErrors.enumerated()), id: \.offset) { Text($0.element).foregroundColor(.red) } }
                 }
-                ForEach(vm.session.models) { m in
+                ForEach(Array(vm.session.models.enumerated()), id: \.element.id) { slot, m in
                     VStack(alignment: .leading) {
-                        Text(m.name).font(.headline)
+                        Text(vm.session.listTitle(slot)).font(.headline)
                         Text(String(format: "%.1f x %.1f x %.1f mm, %d triangles", m.bounds.width, m.bounds.depth, m.bounds.height, m.mesh.triangleCount))
                             .font(.caption)
                     }
@@ -65,7 +65,7 @@ struct PlateView: View {
                         let r = CGRect(x: CGFloat(p.x) * scale, y: frame.height - CGFloat(p.maxY) * scale,
                                        width: CGFloat(p.width) * scale, height: CGFloat(p.depth) * scale)
                         ctx.stroke(Path(r), with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, dash: p.rotationDegrees == 90 ? [6, 3] : []))
-                        ctx.draw(Text("\(p.sourceIndex + 1)\(p.rotationDegrees == 90 ? " (90\u{00B0})" : "")"), at: CGPoint(x: r.midX, y: r.midY))
+                        ctx.draw(Text(PreparationSession.plateLabel(p.sourceIndex, turned: p.rotationDegrees == 90)), at: CGPoint(x: r.midX, y: r.midY))
                     }
                 }.aspectRatio(1, contentMode: .fit).padding()
                 Text("Packing is a footprint check. It never tilts or stands a part up.").font(.footnote).padding(.horizontal)

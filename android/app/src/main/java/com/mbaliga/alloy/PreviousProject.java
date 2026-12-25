@@ -15,7 +15,9 @@ public final class PreviousProject {
     private static final String INVENTORY = "previous_inventory";
 
     /** The model a first start shows. Until it is changed there is nothing of anyone's to lose. */
-    static final String STARTER = "Alloy showcase box";
+    static final String STARTER = "Alloy showcase";
+    /** What earlier versions called theirs. */
+    private static final String EARLIER_STARTER = "Alloy showcase box";
 
     private final SharedPreferences preferences;
     private final PlateStore plates;
@@ -30,7 +32,7 @@ public final class PreviousProject {
     /** Whether replacing this plate would take something away. */
     static boolean isWork(PlateStore.Plate plate, ModelHistoryStore history) {
         if (plate == null || plate.uris.isEmpty()) return false;
-        boolean starter = plate.names.size() == 1 && STARTER.equals(plate.names.get(0));
+        boolean starter = plate.names.size() == 1 && (STARTER.equals(plate.names.get(0)) || EARLIER_STARTER.equals(plate.names.get(0)));
         return !starter || history != null && history.canUndo(plate.index);
     }
 

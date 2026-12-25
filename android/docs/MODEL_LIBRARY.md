@@ -28,9 +28,10 @@ in ordinary/public releases.
 The parts dialog reports each solid's X/Y/Z dimensions. Support generation is
 available as an explicit recipe setting for the native engine boundary; the
 offline fallback reports a warning and must not be used as a physical-print
-approval. The same inspector reports bounded geometry health (watertight,
-open-edge, non-manifold, or degenerate-facet status); very large meshes defer
-full edge topology to avoid exhausting phone memory.
+approval. The same inspector says whether the surface is closed: no holes, open
+edges, edges where more than two surfaces meet, or triangles without an area. A
+model of more than 100,000 triangles is too detailed to check for holes on a
+phone, and the app says so without calling it a fault.
 STL and OBJ do not carry a reliable unit declaration; if a downloaded design
 arrives at an implausible size, use **Prepare → Scale to known dimension** and
 anchor one measured width, depth or height before slicing. Alloy keeps that
@@ -39,8 +40,8 @@ build volume.
 
 The bundled showcase assembly is loaded on a fresh install, so the 3D viewport
 is useful before a user has downloaded or copied a design to the phone. The
-showcase is an Alloy-authored seven-part study model: body, inner rim, lid,
-hinge barrels, front clasp, front badge, and lid inlay. The **Examples** action
+showcase is an Alloy-authored stand for a phone and a clip for its cable, laid
+side by side so that they slice as they are, without supports. The **Examples** action
 can reopen the box, assembly, or mounting block at any time. Bundled examples
 are copied into the same content-addressed
 offline cache as imported sources, so they can be included in a portable

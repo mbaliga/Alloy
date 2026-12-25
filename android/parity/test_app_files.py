@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,16 +36,29 @@ class AppJavaTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.out.cleanup()
 
-    def run_check(self, name, check):
+    def run_check(self, name, check, *options):
         env = {k: v for k, v in os.environ.items() if k != "JAVA_TOOL_OPTIONS"}
         with tempfile.TemporaryDirectory() as folder:
             # 256 MB is what a phone app commonly gets.
-            done = subprocess.run(["java", "-Xmx256m", f"-Dprofile={PROFILE}", "-cp", self.out.name, f"com.mbaliga.alloy.{name}", check, folder],
+            done = subprocess.run(["java", "-Xmx256m", *options, f"-Dprofile={PROFILE}", "-cp", self.out.name, f"com.mbaliga.alloy.{name}", check, folder],
                                   capture_output=True, text=True, env=env, cwd=ROOT)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
+    def test_archives_are_read_on_android_8_to_13_too(self):
+        # Their ZipFile takes names in another way than the one of a desktop, which is also that of Android 14.
+        with tempfile.TemporaryDirectory() as old:
+            done = subprocess.run(["javac", "-nowarn", "-d", old, "--patch-module", f"java.base={ROOT / 'parity/android8'}",
+                                   str(ROOT / "parity/android8/java/util/zip/ZipFile.java")], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            checks = [("AppProjectCheck", check) for check in java_checks("AppProjectCheck")]
+            checks += [("AppFilesCheck", check) for check in ("unplacedObjectKeepsItsHeight", "extraFilesInThePackageAreLeftAlone", "objectNumbersMayRepeatInOtherFiles",
+                                                              "unsafeNamesAreStillRefused", "macCompanionFilesAreSkipped", "savedProjectsWithLongHistoryOpenAgain")]
+            with ThreadPoolExecutor(4) as workers:
+                for result in [workers.submit(self.run_check, name, check, "--patch-module", f"java.base={old}") for name, check in checks]:
+                    result.result()
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck", "AppWaitCheck", "AppRoundTripCheck"):
+
+for _name in ("AppFilesCheck", "AppFacesCheck", "AppProjectCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck", "AppWaitCheck", "AppRoundTripCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -143,6 +157,16 @@ class SourceRulesTest(unittest.TestCase):
         self.assertIn("partsApart() ? presentationExplodeOffsets(", surface["hitTest"])
         self.assertIn("partsApart() ? presentationExplodeOffsets(", (JAVA / "GlesViewportSurface.java").read_text(encoding="utf-8").split("void uploadMesh(")[1])
 
+    def test_every_view_with_paths_has_the_plate_they_were_made_for(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        shown = [name for name, body in methods.items() if re.search(r"\bscene\.setResult\(", body)]
+        self.assertEqual(shown, ["showImmersiveView"])
+        for name in shown:
+            self.assertIn("scene.setBuildVolume(config.bedX, config.bedY, config.bedZ)", methods[name], name)
+        self.assertIn("viewport.setBuildVolume(config.bedX, config.bedY, config.bedZ)", methods["updateRecipeMarkers"])
+        # The plate is drawn anew when only its size has changed.
+        self.assertIn("machineBedX != bedX || machineBedY != bedY", (JAVA / "GlesViewportSurface.java").read_text(encoding="utf-8"))
+
     def test_the_picture_in_a_file_is_painted_from_the_back_to_the_front(self):
         drawing = dict(java_methods(JAVA / "GlesViewportSurface.java"))["drawThumbnail"]
         self.assertEqual(drawing.count("ViewCamera.seenFrom(yaw, pitch,"), 2)
@@ -212,8 +236,9 @@ class SourceRulesTest(unittest.TestCase):
     def test_a_job_that_ends_out_of_sight_leaves_a_notification(self):
         for name in ("SliceJobService", "BatchSliceJobService"):
             text = (JAVA / f"{name}.java").read_text(encoding="utf-8")
-            ends = text[text.index("} finally {"):]
-            self.assertLess(ends.index("stopForeground(true)"), ends.index("leaveWord(jobId)"), name)
+            self.assertIn("stopWhenIdle(jobId)", text[text.index("} finally {"):])
+            ends = dict(java_methods(JAVA / f"{name}.java"))["stopWhenIdle"]
+            self.assertLess(ends.index("stopForeground(true)"), ends.index("leaveWord(ended)"), name)
             word = text[text.index("private void leaveWord("):]
             word = word[:word.index("\n    }")]
             self.assertIn("setAutoCancel(true)", word)
@@ -532,12 +557,22 @@ class SourceRulesTest(unittest.TestCase):
 
     def test_a_request_the_printer_never_got_does_not_end_the_print(self):
         methods = dict(java_methods(JAVA / "PrinterJobService.java"))
-        self.assertIn("mayBePrinting() ? PrinterTransport.State.RECOVERY_REQUIRED", methods["failJob"])
+        self.assertIn("mayBePrinting() ? PrinterTransport.State.RECOVERY_REQUIRED", methods["recordFailure"])
         self.assertNotIn("failJob(", methods["controlJob"])
         self.assertIn("if (state == PrinterTransport.State.FAILED) refused(", methods["controlJob"])
         self.assertIn("if (state == PrinterTransport.State.FAILED) failJob(", methods["cancelJob"])
         self.assertNotIn("finishWorker(", methods["refused"])
         self.assertIn("EXTRA_REFUSED", (JAVA / "MainActivity.java").read_text(encoding="utf-8"))
+
+    def test_no_job_is_a_kind_that_android_closes_the_app_for(self):
+        # Android 15 ends data transfers after six hours, and closes an app that has no answer to that.
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        services = re.findall(r'<service\s+android:name="\.(\w+)".*?foregroundServiceType="([\w|]+)"', manifest, re.S)
+        self.assertEqual(len(services), 3)
+        for name, kind in services:
+            text = (JAVA / f"{name}.java").read_text(encoding="utf-8")
+            self.assertEqual("dataSync" in kind, "@Override public void onTimeout(int startId, int foregroundServiceType)" in text, name)
+            self.assertEqual("dataSync" in kind, "FOREGROUND_SERVICE_TYPE_DATA_SYNC" in text, name)
 
     def test_jobs_say_so_when_memory_runs_out(self):
         for name in ("SliceJobService", "BatchSliceJobService", "SliceJobController", "BatchSliceJobController"):

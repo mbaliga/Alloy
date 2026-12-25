@@ -1,0 +1,199 @@
+package com.mbaliga.alloy;
+
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.res.Resources;
+import android.os.Handler;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * Opens every page of the app without a phone, lays it out for small, large and sideways screens and for large letters, and says what is
+ * cut off, squeezed or out of reach. parity/test_screens.py runs it. Usage: ScreensCheck folder assets width,height,letters ...
+ */
+public final class ScreensCheck {
+    private static final TreeMap<String, LinkedHashSet<String>> FAULTS = new TreeMap<>();
+    private static MainActivity activity;
+    private static String page, screen;
+
+    public static void main(String[] args) throws Exception {
+        Context.assets = new File(args[1]);
+        int pages = 0;
+        for (int index = 2; index < args.length; index++) {
+            String[] size = args[index].split(",");
+            Resources.widthDp = Integer.parseInt(size[0]);
+            Resources.heightDp = Integer.parseInt(size[1]);
+            Resources.fontScale = Float.parseFloat(size[2]);
+            screen = args[index];
+            Context.folder = new File(args[0], "" + index);
+            HashMap<String, MemoryPreferences> settings = new HashMap<>();
+            Context.settings = name -> settings.computeIfAbsent(name, ignored -> new MemoryPreferences());
+            try { pages = Math.max(pages, open()); }
+            catch (Throwable error) { error.printStackTrace(); System.exit(1); }
+        }
+        for (Map.Entry<String, LinkedHashSet<String>> fault : FAULTS.entrySet()) System.out.println(fault.getKey() + "  [" + String.join(" ", fault.getValue()) + "]");
+        System.out.println(pages + " pages");
+        System.exit(0);
+    }
+
+    /** Lets everything run that the app put off or gave to another thread. */
+    private static void settle() throws Exception {
+        // Some of it puts itself off again and again, like a clock.
+        for (int quiet = 0, ran = 0; quiet < 15 && ran < 60; ) {
+            if (Handler.next()) { quiet = 0; ran++; }
+            else { quiet++; Thread.sleep(2); }
+        }
+    }
+
+    private static int open() throws Exception {
+        activity = new MainActivity();
+        activity.onCreate(null);
+        for (int wait = 0; wait < 400 && field("model") == null; wait++) settle();
+        if (field("model") == null) throw new AssertionError("no model was opened: " + Toast.last);
+        settle();
+        Dialog.OPENED.clear();
+        LinkedHashMap<String, Runnable> pages = new LinkedHashMap<>();
+        for (Method method : MainActivity.class.getDeclaredMethods())
+            if (method.getName().matches("show[A-Z]\\w*") && method.getParameterCount() == 0 && !method.getName().equals("showEmptyPlate")) pages.put(method.getName(), () -> call(method.getName(), new Class<?>[0]));
+        // Pages that belong to something.
+        for (int step = 0; step < 3; step++) { final int at = step; pages.put("showFirstRunOnboarding " + step, () -> call("showFirstRunOnboarding", new Class<?>[]{int.class}, at)); }
+        pages.put("showPartTransform", () -> call("showPartTransform", new Class<?>[]{int.class}, 0));
+        for (ModelWorkbench.Primitive primitive : ModelWorkbench.Primitive.values())
+            pages.put("showPrimitiveDimensions " + primitive.name(), () -> call("showPrimitiveDimensions", new Class<?>[]{ModelWorkbench.Primitive.class}, primitive));
+        pages.put("showImportFailure", () -> call("showImportFailure", new Class<?>[]{Throwable.class}, new java.io.IOException(ModelFormats.NO_STEP)));
+        pages.put("showSliceProgressLoader", () -> call("showSliceProgressLoader", new Class<?>[]{int.class, String.class}, 40, "Drawing the walls of layer 40"));
+        pages.put("explainUnsupported", () -> call("explainUnsupported", new Class<?>[]{String.class}, "Tree supports"));
+        int opened = 0;
+        for (int round = 0; round < 2; round++) {
+            for (Map.Entry<String, Runnable> each : pages.entrySet()) {
+                page = each.getKey() + (round == 0 ? "" : " after slicing");
+                int before = Dialog.OPENED.size();
+                each.getValue().run();
+                settle();
+                for (Dialog dialog : new ArrayList<>(Dialog.OPENED.subList(before, Dialog.OPENED.size()))) { look(dialog); opened++; }
+                for (Dialog dialog : new ArrayList<>(Dialog.OPENED)) dialog.dismiss();
+                Dialog.OPENED.clear();
+            }
+            page = "main screen" + (round == 0 ? "" : " after slicing");
+            fill(activity.content, dp(Resources.widthDp), dp(Resources.heightDp - 48));
+            opened++;
+            if (round > 0) {
+                page = "empty plate";
+                call("showEmptyPlate", new Class<?>[0]);
+                fill(activity.content, dp(Resources.widthDp), dp(Resources.heightDp - 48));
+                break;
+            }
+            Slicer.Config recipe = (Slicer.Config) field("config");
+            set("slice", new LegacyOfflineEngine().slice((MeshModel) field("model"), recipe, null));
+            call("refreshActions", new Class<?>[0]);
+        }
+        return opened;
+    }
+
+    private static Object field(String name) throws Exception {
+        java.lang.reflect.Field field = MainActivity.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(activity);
+    }
+
+    private static void set(String name, Object value) throws Exception {
+        java.lang.reflect.Field field = MainActivity.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(activity, value);
+    }
+
+    private static void call(String name, Class<?>[] types, Object... values) {
+        try {
+            Method method = MainActivity.class.getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            method.invoke(activity, values);
+        } catch (InvocationTargetException error) {
+            java.io.StringWriter trace = new java.io.StringWriter();
+            error.getCause().printStackTrace(new java.io.PrintWriter(trace));
+            fault(null, "does not open: " + error.getCause() + trace.toString().split("\n")[1].trim());
+        } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
+    }
+
+    private static int dp(float value) { return Math.round(value * Resources.density); }
+
+    private static void look(Dialog dialog) {
+        if (dialog.content() == null) return;
+        if (dialog.getWindow().full) { fill(dialog.content(), dp(Resources.widthDp), dp(Resources.heightDp - 48)); return; }
+        boolean upright = Resources.widthDp < Resources.heightDp;
+        int width = dp(Resources.widthDp * (upright ? 0.95f : 0.65f) - 32), height = dp(Resources.heightDp - (upright ? 48 : 24) - 32);
+        View bar = dialog instanceof AlertDialog ? ((AlertDialog) dialog).bar : null;
+        dialog.content().measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height - (bar == null ? 0 : dp(52)), View.MeasureSpec.AT_MOST));
+        dialog.content().layout(0, 0, width, dialog.content().getMeasuredHeight());
+        walk(dialog.content(), false, false);
+    }
+
+    private static void fill(View view, int width, int height) {
+        // The main screen looks at its size once and then arranges itself.
+        for (int round = 0; round < 5; round++) {
+            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            view.layout(0, 0, width, height);
+            for (int ran = 0; ran < 60 && Handler.next(); ran++) { }
+        }
+        walk(view, false, false);
+    }
+
+    private static void fault(View view, String what) {
+        String name = view == null ? "" : " · " + named(view);
+        String where = page + name + ": " + what;
+        // The same after slicing is said once.
+        if (FAULTS.containsKey(where.replace(" after slicing", ""))) where = where.replace(" after slicing", "");
+        FAULTS.computeIfAbsent(where, ignored -> new LinkedHashSet<>()).add(screen);
+    }
+
+    private static String named(View view) {
+        return view instanceof TextView && ((TextView) view).getText().length() > 0
+                ? "“" + ((TextView) view).getText().toString().replace('\n', '/').replaceAll("^(.{40}).+", "$1…") + "”"
+                : view.getClass().getSimpleName() + (view.getContentDescription() == null ? "" : " (" + view.getContentDescription() + ")");
+    }
+
+    /** @param aside whether what is too wide can be reached by scrolling; {@code down} the same for what is too high. */
+    private static void walk(View view, boolean aside, boolean down) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (view instanceof TextView && ((TextView) view).fault != null) fault(view, ((TextView) view).fault.replaceAll("\\d+", "#"));
+        if (view.hasOnClickListeners() && (view.getMeasuredWidth() < dp(40) || view.getMeasuredHeight() < dp(36)))
+            fault(view, "is too small to tap, " + (view.getMeasuredWidth() < dp(40) ? "across" : "in height"));
+        if (view instanceof ViewportView && view.getMeasuredHeight() < dp(110)) fault(view, "the 3D view is too low");
+        if (!(view instanceof ViewGroup) || view instanceof ViewportView || view instanceof ArcNavigationBar) return;
+        ViewGroup group = (ViewGroup) view;
+        boolean sideways = group instanceof HorizontalScrollView, scrolls = group instanceof ScrollView || group instanceof ListView;
+        for (int index = 0; index < group.getChildCount(); index++) {
+            View child = group.getChildAt(index);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (!sideways && (child.left < -1 || child.left + child.getMeasuredWidth() > group.getMeasuredWidth() + 1)) fault(child, "goes over the side");
+            if (!scrolls && (child.top < -1 || child.top + child.getMeasuredHeight() > group.getMeasuredHeight() + 1)) fault(child, "goes over the lower edge");
+            walk(child, aside || sideways, down || scrolls);
+        }
+        // What stands on a stage does not cover anything else there.
+        if (group instanceof FrameLayout && !sideways && !scrolls) for (int index = 0; index < group.getChildCount(); index++) for (int other = 0; other < index; other++) {
+            View one = group.getChildAt(index), under = group.getChildAt(other);
+            if (one.getVisibility() != View.VISIBLE || under.getVisibility() != View.VISIBLE) continue;
+            // The ground of the whole stage.
+            if (under.getMeasuredWidth() >= group.getMeasuredWidth() && under.getMeasuredHeight() >= group.getMeasuredHeight()) continue;
+            if (one.left < under.left + under.getMeasuredWidth() - 1 && under.left < one.left + one.getMeasuredWidth() - 1
+                    && one.top < under.top + under.getMeasuredHeight() - 1 && under.top < one.top + one.getMeasuredHeight() - 1) fault(one, "covers " + named(under));
+        }
+    }
+}

@@ -57,6 +57,8 @@ public final class MeshModel {
     private volatile GeometryReport cachedGeometryReport;
     /** What the file holds that is not part of the print, by name; set when the file is read. */
     List<String> leftOut = Collections.emptyList();
+    /** What is painted on the surface of the file for another program, in words. It is not used here. */
+    List<String> painted = Collections.emptyList();
 
     private MeshModel(float[] vertices, int[] triangles, String displayName, Part[] parts) {
         this(vertices, triangles, displayName, parts, null);
@@ -177,7 +179,7 @@ public final class MeshModel {
         Floats vertices = new Floats();
         Ints triangles = new Ints();
         ArrayList<Part> parts = new ArrayList<>();
-        ArrayList<String> leftOut = new ArrayList<>();
+        ArrayList<String> leftOut = new ArrayList<>(), painted = new ArrayList<>();
         float cursorX = 0f, cursorY = 0f, rowDepth = 0f;
         for (int sourceIndex = 0; sourceIndex < sources.size(); sourceIndex++) {
             MeshModel source = sources.get(sourceIndex);
@@ -214,11 +216,13 @@ public final class MeshModel {
                 parts.add(new Part(partName, triangleBase + part.triangleStart, part.triangleCount));
             }
             for (String item : source.leftOut) if (!leftOut.contains(item)) leftOut.add(item);
+            for (String item : source.painted) if (!painted.contains(item)) painted.add(item);
             cursorX += width + 5f;
             rowDepth = Math.max(rowDepth, depth);
         }
         MeshModel combined = create(name, vertices.toArray(), triangles.toArray(), parts, null);
         combined.leftOut = leftOut;
+        combined.painted = painted;
         return combined;
     }
 
@@ -344,13 +348,11 @@ public final class MeshModel {
                     int[] face = new int[fields.length];
                     for (int index = 0; index < fields.length; index++)
                         face[index] = objVertexIndex(fields[index], vertices.size() / 3, lineNumber);
-                    for (int index = 1; index + 1 < fields.length; index++) {
-                        if (triangles.size() / 3 >= MAX_TRIANGLES)
-                            throw new IOException("OBJ exceeds the supported triangle count");
-                        triangles.add(face[0]);
-                        triangles.add(face[index]);
-                        triangles.add(face[index + 1]);
-                    }
+                    if (triangles.size() / 3 + fields.length - 2 > MAX_TRIANGLES)
+                        throw new IOException("OBJ exceeds the supported triangle count");
+                    float[] outline = new float[face.length * 3];
+                    for (int index = 0; index < outline.length; index++) outline[index] = vertices.get(face[index / 3] * 3 + index % 3);
+                    FaceTriangles.cut(outline, (a, b, c) -> { triangles.add(face[a]); triangles.add(face[b]); triangles.add(face[c]); });
                 }
             }
         } catch (IOException error) {
@@ -597,7 +599,9 @@ public final class MeshModel {
         Map<Integer, ArrayList<VolumeRange>> volumeRanges = new HashMap<>();
         /** For each object of the root file, the parts of it that only steer a slicer, by object number. */
         Map<Integer, Map<Integer, String>> helpers = new HashMap<>();
-        final LinkedHashSet<String> leftOut = new LinkedHashSet<>();
+        /** For each object of the root file, what the settings beside it call it. */
+        final Map<Integer, String> names = new HashMap<>();
+        final LinkedHashSet<String> leftOut = new LinkedHashSet<>(), painted = new LinkedHashSet<>();
         String root;
 
         /** The objects of one model file, read the first time something in it is asked for. */
@@ -631,7 +635,7 @@ public final class MeshModel {
         byte[] modelConfig = contents.files.get("Metadata/Slic3r_PE_model.config");
         if (modelConfig != null) contents.volumeRanges = readVolumeRanges(modelConfig);
         byte[] partConfig = contents.files.get(BAMBU_MODEL_CONFIG);
-        if (partConfig != null) contents.helpers = readHelpers(partConfig);
+        if (partConfig != null) contents.helpers = readHelpers(partConfig, contents.names);
         Map<Integer, RawObject> objects = contents.objects(contents.root);
         if (contents.buildItems.isEmpty()) {
             // Without a build list, take what the root file holds, but not twice: a part of an assembly comes with the assembly.
@@ -655,6 +659,7 @@ public final class MeshModel {
         float[] corners = vs.toArray();
         MeshModel model = create(name, corners, withoutStrayFacets(corners, ts.toArray(), parts), parts, null);
         model.leftOut = new ArrayList<>(contents.leftOut);
+        model.painted = new ArrayList<>(contents.painted);
         return model;
     }
 
@@ -682,7 +687,7 @@ public final class MeshModel {
     }
 
     /** Bambu Studio and OrcaSlicer list the parts of each object here, with what each is for. */
-    private static Map<Integer, Map<Integer, String>> readHelpers(byte[] data) throws IOException {
+    private static Map<Integer, Map<Integer, String>> readHelpers(byte[] data, Map<Integer, String> names) throws IOException {
         Map<Integer, Map<Integer, String>> result = new HashMap<>();
         XmlPullParser parser = Xml.newPullParser();
         int object = -1, part = -1;
@@ -701,6 +706,9 @@ public final class MeshModel {
                     if (kind == null) continue;
                     part = integerAttribute(parser, "id", "model settings part");
                     result.computeIfAbsent(object, ignored -> new HashMap<>()).put(part, kind);
+                } else if ("metadata".equals(tag) && part < 0 && object >= 0 && !names.containsKey(object) && "name".equals(parser.getAttributeValue(null, "key"))) {
+                    String value = parser.getAttributeValue(null, "value");
+                    if (value != null && value.trim().length() > 0) names.put(object, value.trim());
                 } else if ("metadata".equals(tag) && part >= 0 && "name".equals(parser.getAttributeValue(null, "key"))) {
                     String value = parser.getAttributeValue(null, "value");
                     String kind = result.get(object).get(part);
@@ -724,7 +732,7 @@ public final class MeshModel {
             try (java.io.FileOutputStream output = new java.io.FileOutputStream(packageFile)) {
                 output.write(data);
             }
-            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packageFile, ZipNames.LENIENT)) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packageFile, ZipNames.lenient())) {
                 java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
                 int entryCount = 0;
                 while (entries.hasMoreElements()) {
@@ -852,6 +860,10 @@ public final class MeshModel {
                         current.triangles.add(Integer.parseInt(parser.getAttributeValue(null, "v2")));
                         current.triangles.add(Integer.parseInt(parser.getAttributeValue(null, "v3")));
                         if (current.triangles.size() / 3 > MAX_TRIANGLES) throw new IOException("3MF exceeds the supported triangle count");
+                        for (int index = 0, count = parser.getAttributeCount(); count > 3 && index < count; index++) {
+                            String kind = paintKind(parser.getAttributeName(index));
+                            if (kind != null && !current.painted.contains(kind) && !parser.getAttributeValue(index).trim().isEmpty()) current.painted.add(kind);
+                        }
                     } else if ("component".equals(tag) && current != null) {
                         int id = integerAttribute(parser, "objectid", "component");
                         String file = pathAttribute(parser);
@@ -1014,6 +1026,10 @@ public final class MeshModel {
             vertices.add(parent[4] * x + parent[5] * y + parent[6] * z + parent[7]);
             vertices.add(parent[8] * x + parent[9] * y + parent[10] * z + parent[11]);
         }
+        for (String kind : object.painted) {
+            String known = name(contents, path, id, instanceName);
+            contents.painted.add(kind + (known == null ? "" : " on “" + known + "”"));
+        }
         if (!object.triangles.isEmpty()) {
             String label = object.name.equals(instanceName) ? object.name : instanceName + " · " + object.name;
             ArrayList<VolumeRange> ranges = path.equals(contents.root) ? contents.volumeRanges.get(id) : null;
@@ -1049,6 +1065,23 @@ public final class MeshModel {
         stack.remove(path + "#" + id);
     }
 
+    /** What somebody called the object that was placed, or null when it only has a number. */
+    private static String name(Package3mf contents, String path, int id, String instanceName) {
+        String placed = instanceName.contains(" / object-") ? instanceName.substring(0, instanceName.indexOf(" / object-")) : instanceName;
+        if (!placed.matches("object-\\d+")) return placed;
+        return contents.names.get(Integer.parseInt(placed.substring(7)));
+    }
+
+    /** What a program painted on single triangles, by the name of the attribute; null for one that is no paint. */
+    private static String paintKind(String attribute) {
+        if (attribute == null) return null;
+        if (attribute.endsWith("paint_supports") || attribute.endsWith("custom_supports")) return "painted supports";
+        if (attribute.endsWith("paint_seam") || attribute.endsWith("custom_seam")) return "a painted seam";
+        if (attribute.endsWith("paint_color") || attribute.endsWith("mmu_segmentation")) return "painted colours";
+        if (attribute.endsWith("paint_fuzzy_skin") || attribute.endsWith("fuzzy_skin")) return "painted fuzzy skin";
+        return null;
+    }
+
     private static void addTriangles(RawObject object, int from, int to, float[] placed, int base, String label,
                                      Ints triangles, ArrayList<Part> parts) throws IOException {
         // A mirrored copy turns inside out unless its corners go the other way round.
@@ -1071,6 +1104,8 @@ public final class MeshModel {
         final Floats vertices = new Floats();
         final Ints triangles = new Ints();
         final ArrayList<ComponentRef> components = new ArrayList<>();
+        /** The kinds of paint on its triangles. */
+        final ArrayList<String> painted = new ArrayList<>(0);
 
         RawObject(int id) { this.id = id; this.name = "object-" + id; }
     }
@@ -2161,6 +2196,8 @@ public final class MeshModel {
     }
 
     public static final class GeometryReport {
+        /** Said on its own where nothing else is wrong. */
+        static final String NOT_CHECKED = "This model is too detailed to check for holes.";
         public final int triangleCount;
         public final int degenerateTriangles;
         public final int boundaryEdges;
@@ -2175,16 +2212,23 @@ public final class MeshModel {
             this.topologyChecked = topologyChecked;
         }
 
+        /** Whether something was found, which is not the same as not having looked. */
+        public boolean hasFaults() {
+            return degenerateTriangles > 0 || topologyChecked && (boundaryEdges > 0 || nonManifoldEdges > 0);
+        }
+
+        private static String count(int number, String what) { return number + " " + what + (number == 1 ? "" : "s"); }
+
         public boolean isWatertight() {
             return topologyChecked && degenerateTriangles == 0 && boundaryEdges == 0 && nonManifoldEdges == 0;
         }
 
         public String summary() {
-            if (!topologyChecked) return degenerateTriangles == 0 ? "health checked · topology deferred" : degenerateTriangles + " degenerate facet(s)";
-            if (isWatertight()) return "watertight mesh";
-            if (degenerateTriangles > 0) return degenerateTriangles + " degenerate facet(s)";
-            if (nonManifoldEdges > 0) return nonManifoldEdges + " non-manifold edge(s)";
-            return boundaryEdges + " open edge(s)";
+            if (isWatertight()) return "no holes";
+            if (degenerateTriangles > 0) return count(degenerateTriangles, "triangle") + " without an area";
+            if (!topologyChecked) return "too detailed to check for holes";
+            if (nonManifoldEdges > 0) return count(nonManifoldEdges, "edge") + " where more than two surfaces meet";
+            return count(boundaryEdges, "open edge");
         }
     }
 

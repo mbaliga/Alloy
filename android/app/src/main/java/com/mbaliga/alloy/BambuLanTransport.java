@@ -78,6 +78,8 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
     });
     private volatile MqttSession activeSession;
     private volatile PrinterTransport.PrinterTarget activeTarget;
+    /** The printer that is about to be told to print, until it has been. */
+    private PrinterTransport.PrinterTarget starting;
     private volatile boolean closed;
     private volatile ControlRequest controlRequest = ControlRequest.NONE;
     private volatile long controlRequestedAt;
@@ -213,6 +215,11 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
 
     @Override
     public void startPrint(PrinterTarget target, String remotePath, PrintOptions options, Callback callback) {
+        // From here on a stop request counts, also while there is no connection to send one over.
+        synchronized (this) {
+            starting = target;
+            cancelRequested = false;
+        }
         execute(() -> {
             MqttSession session = null;
             // A successful write does not prove that the printer accepted the
@@ -232,7 +239,6 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                 synchronized (this) {
                     activeSession = session;
                     activeTarget = target;
-                    cancelRequested = false;
                     controlRequest = ControlRequest.NONE;
                     controlRequestedAt = 0L;
                 }
@@ -243,19 +249,31 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                 // until the next report interval.
                 session.publish(requestTopic(target.serial), fullReportPayload());
                 String known = "";
-                try {
-                    long deadline = System.currentTimeMillis() + PREFLIGHT_TIMEOUT_MS;
-                    while (!telemetryNamesState(known) && System.currentTimeMillis() < deadline) {
+                long deadline = System.currentTimeMillis() + PREFLIGHT_TIMEOUT_MS;
+                while (!closed && !cancelRequested && !telemetryNamesState(known) && System.currentTimeMillis() < deadline) {
+                    try {
                         MqttPacket preflight = session.readPacket();
                         if (preflight.type == 3) known = mergedTelemetry(known, preflight.publishPayload());
+                    } catch (SocketTimeoutException ignored) {
+                        // One read waits a second at most, and a busy printer may need longer to say so.
+                        // No answer at all is not proof of a busy printer.
                     }
-                } catch (SocketTimeoutException ignored) {
-                    // No immediate snapshot is not proof of a busy printer.
                 }
                 if (telemetryBlocksNewStart(known))
                     throw new IOException("Printer is already busy; review its current job before starting another");
-                startCommandAttempted = true;
-                session.publish(requestTopic(target.serial), projectFilePayload(remoteName, options));
+                // Under the lock of close() and cancel(): whoever stopped this before now has stopped it for good.
+                synchronized (this) {
+                    starting = null;
+                    if (closed) return;
+                    if (!cancelRequested) {
+                        startCommandAttempted = true;
+                        session.publish(requestTopic(target.serial), projectFilePayload(remoteName, options));
+                    }
+                }
+                if (!startCommandAttempted) {
+                    state(callback, State.CANCELLED, "Stopped before the printer was told to start");
+                    return;
+                }
                 state(callback, State.START_REQUESTED, "Start command sent; waiting for printer telemetry");
                 monitorPrint(session, target, remoteName, known, callback);
             } catch (Exception error) {
@@ -271,6 +289,7 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
                     sessionToClose = activeSession;
                     activeSession = null;
                     activeTarget = null;
+                    starting = null;
                     controlRequest = ControlRequest.NONE;
                     controlRequestedAt = 0L;
                 }
@@ -317,6 +336,12 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
             state(callback, State.FAILED, safeMessage(error));
             return;
         }
+        if (starting != null && sameTarget(starting, target)) {
+            // Nothing has been sent that would have to be stopped at the printer.
+            cancelRequested = true;
+            state(callback, State.CANCEL_REQUESTED, "Stopping before the printer is told to start");
+            return;
+        }
         MqttSession session = activeSession;
         if (session == null || activeTarget == null || !sameTarget(activeTarget, target)) {
             state(callback, State.FAILED, "No active printer job is connected");
@@ -361,6 +386,10 @@ public final class BambuLanTransport implements PrinterTransport, Closeable {
         MqttSession session = activeSession;
         if (session == null || activeTarget == null || !sameTarget(activeTarget, target)) {
             state(callback, State.FAILED, "No active printer job is connected");
+            return;
+        }
+        if (starting != null) {
+            state(callback, State.FAILED, "The printer has not been told to start yet");
             return;
         }
         if (cancelRequested || controlRequest != ControlRequest.NONE) {

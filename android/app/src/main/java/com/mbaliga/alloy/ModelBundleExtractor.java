@@ -49,7 +49,7 @@ public final class ModelBundleExtractor {
     /** Whether a ZIP is itself a 3MF, by what is in it: shared files often arrive without a name or type that says so. The caller owns the stream. */
     static boolean isPackage3mf(InputStream input) throws IOException {
         boolean relations = false, model = false;
-        ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT);
+        ZipInputStream zip = new ZipInputStream(input, ZipNames.lenient());
         byte[] buffer = new byte[32 * 1024];
         long left = MAX_TOTAL_BYTES;
         for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
@@ -96,7 +96,7 @@ public final class ModelBundleExtractor {
         ArrayList<Extracted> result = new ArrayList<>();
         long[] totalBytes = {0L};
         int entries = 0;
-        try (ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT)) {
+        try (ZipInputStream zip = new ZipInputStream(input, ZipNames.lenient())) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
@@ -190,7 +190,7 @@ public final class ModelBundleExtractor {
     }
 
     /** A Mac adds a "._part.stl" beside every "part.stl", in a folder of its own; it has the name of a model and none of its geometry. */
-    private static boolean isMacCompanion(String path) {
+    static boolean isMacCompanion(String path) {
         return path.equals("__MACOSX") || path.startsWith("__MACOSX/") || path.contains("/__MACOSX/")
                 || path.substring(path.lastIndexOf('/') + 1).startsWith("._");
     }

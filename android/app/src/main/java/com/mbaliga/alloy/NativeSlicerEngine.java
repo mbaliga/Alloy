@@ -51,6 +51,8 @@ public final class NativeSlicerEngine implements SlicerEngine {
     private final boolean engineVerified;
     private final Object nativeHandleLock = new Object();
     private final AtomicLong activeModelPtr = new AtomicLong();
+    /** Asked for while the model is still being written out, when there is nothing native to cancel yet. */
+    private boolean cancelled;
 
     public NativeSlicerEngine(File workRoot) {
         this(workRoot, false);
@@ -69,6 +71,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
 
     @Override
     public Slicer.Result slice(MeshModel mesh, Slicer.Config config, Slicer.ProgressListener listener) {
+        synchronized (nativeHandleLock) { cancelled = false; }
         validate(mesh, config);
         if (PrinterTransport.isSymbolicLink(workRoot))
             throw new IllegalStateException("Native slice workspace must not be a symbolic link");
@@ -89,7 +92,10 @@ public final class NativeSlicerEngine implements SlicerEngine {
             try {
                 modelPtr = Native.model_read_from_file(modelFile.getAbsolutePath(), safeBaseName(mesh.displayName), 0);
                 if (modelPtr == 0L) throw new IllegalStateException("Native engine returned an empty model handle");
-                synchronized (nativeHandleLock) { activeModelPtr.set(modelPtr); }
+                synchronized (nativeHandleLock) {
+                    activeModelPtr.set(modelPtr);
+                    if (cancelled) throw new java.util.concurrent.CancellationException("Slice cancelled");
+                }
                 resultPtr = Native.model_slice(modelPtr, configFile.getAbsolutePath(), gcodeFile.getAbsolutePath(),
                         progressBridge(listener), 1, new int[]{0xFFFFFF}, 0, 0.0, 0.0, 0.0);
             } catch (Slic3rRuntimeError error) {
@@ -121,6 +127,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
 
     @Override public void cancel() {
         synchronized (nativeHandleLock) {
+            cancelled = true;
             long handle = activeModelPtr.get();
             if (handle != 0L) Native.model_cancel(handle);
         }

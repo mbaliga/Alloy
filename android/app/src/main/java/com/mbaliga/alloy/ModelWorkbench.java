@@ -181,47 +181,48 @@ public final class ModelWorkbench {
     }
 
     /**
-     * Create the owned, immediately inspectable showroom model used on a
-     * fresh install. It is a printable two-part chamfered box/lid assembly,
-     * not a placeholder vendor asset, and it still flows through the normal
-     * import, repair, preparation and slicer gates.
+     * The model of a fresh install: a stand for a phone and a clip for its cable, lying side by side as they are printed. Both have the
+     * same outline all the way up. So nothing hangs over, nothing needs support, no flat place lies below the top, and it goes through the
+     * same checks as a file from outside without a word.
      */
-    public static MeshModel createShowcaseBoxAssembly() throws IOException {
+    public static MeshModel createShowcase() throws IOException {
         ArrayList<Float> vertices = new ArrayList<>();
         ArrayList<Integer> triangles = new ArrayList<>();
         ArrayList<MeshModel.Part> parts = new ArrayList<>();
-        int bodyStart = triangles.size() / 3;
-        addChamferedBoxAt(vertices, triangles, 54f, 42f, 26f, 4f, 0f, 29f, 23f);
-        parts.add(new MeshModel.Part("Showcase body", bodyStart,
-                triangles.size() / 3 - bodyStart));
-        int rimStart = triangles.size() / 3;
-        addChamferedBoxAt(vertices, triangles, 49f, 37f, 1.4f, 2.4f, 26.3f, 29f, 23f);
-        parts.add(new MeshModel.Part("Inner rim", rimStart,
-                triangles.size() / 3 - rimStart));
-        int lidStart = triangles.size() / 3;
-        addChamferedBoxAt(vertices, triangles, 58f, 46f, 6f, 3.5f, 29f, 29f, 23f);
-        parts.add(new MeshModel.Part("Showcase lid", lidStart,
-                triangles.size() / 3 - lidStart));
-        int hingeStart = triangles.size() / 3;
-        addCylinderXAt(vertices, triangles, 10f, 12f, 44.6f, 27.7f, 2.1f, 2.1f, 18);
-        addCylinderXAt(vertices, triangles, 36f, 12f, 44.6f, 27.7f, 2.1f, 2.1f, 18);
-        parts.add(new MeshModel.Part("Hinge barrels", hingeStart,
-                triangles.size() / 3 - hingeStart));
-        int claspStart = triangles.size() / 3;
-        // Keep the rounded clasp inside the 180 mm plate after its radius is
-        // applied; the front edge of the body is at Y=2 mm.
-        addCylinderAt(vertices, triangles, 2.8f, 2.8f, 3.2f, 29f, 3.0f, 26.0f, 24);
-        parts.add(new MeshModel.Part("Front clasp", claspStart,
-                triangles.size() / 3 - claspStart));
-        int badgeStart = triangles.size() / 3;
-        addChamferedBoxAt(vertices, triangles, 22f, 0.9f, 7f, 0.35f, 9.5f, 29f, 1.65f);
-        parts.add(new MeshModel.Part("Front badge", badgeStart,
-                triangles.size() / 3 - badgeStart));
-        int inlayStart = triangles.size() / 3;
-        addChamferedBoxAt(vertices, triangles, 34f, 2.2f, 0.75f, 0.45f, 35.2f, 29f, 23f);
-        parts.add(new MeshModel.Part("Lid inlay", inlayStart,
-                triangles.size() / 3 - inlayStart));
-        return MeshModel.generated("Alloy showcase box", vertices, triangles, parts);
+        // From the side: the foot, the rest that leans back, and the edge that keeps the phone from sliding off.
+        addPrism(vertices, triangles, parts, "Phone stand", 30f, new float[][]{{0f, 0f}, {80f, 0f}, {80f, 5f}, {23.8f, 5f}, {45.8f, 70f}, {40f, 70f},
+                {18f, 5f}, {5f, 5f}, {5f, 14f}, {0f, 14f}});
+        // A ring with a gap that a cable goes in through.
+        float[][] ring = new float[50][];
+        for (int step = 0; step < 25; step++) {
+            double angle = Math.toRadians(35 + 290d * step / 24);
+            ring[step] = new float[]{99f + 9f * (float) Math.cos(angle), 9f + 9f * (float) Math.sin(angle)};
+            ring[49 - step] = new float[]{99f + 5.5f * (float) Math.cos(angle), 9f + 5.5f * (float) Math.sin(angle)};
+        }
+        addPrism(vertices, triangles, parts, "Cable clip", 30f, ring);
+        return MeshModel.generated("Alloy showcase", vertices, triangles, parts);
+    }
+
+    /** The outline, which goes round to the left and may turn inwards, pulled up from the bed. */
+    private static void addPrism(ArrayList<Float> v, ArrayList<Integer> t, ArrayList<MeshModel.Part> parts, String name, float height, float[][] outline) {
+        int start = t.size() / 3, count = outline.length;
+        int[] bottom = new int[count], top = new int[count];
+        float[] face = new float[count * 3];
+        for (int corner = 0; corner < count; corner++) {
+            face[corner * 3] = outline[corner][0];
+            face[corner * 3 + 1] = outline[corner][1];
+            bottom[corner] = vertex(v, outline[corner][0], outline[corner][1], 0f);
+            top[corner] = vertex(v, outline[corner][0], outline[corner][1], height);
+        }
+        FaceTriangles.cut(face, (a, b, c) -> {
+            triangle(t, bottom[a], bottom[c], bottom[b]);
+            triangle(t, top[a], top[b], top[c]);
+        });
+        for (int corner = 0; corner < count; corner++) {
+            int next = (corner + 1) % count;
+            quad(t, bottom[corner], bottom[next], top[next], top[corner]);
+        }
+        parts.add(new MeshModel.Part(name, start, t.size() / 3 - start));
     }
 
     /**
@@ -474,49 +475,6 @@ public final class ModelWorkbench {
         for (int i = 0; i < ring.length; i++) {
             int next = (i + 1) % ring.length;
             quad(t, bottom[i], bottom[next], top[next], top[i]);
-        }
-    }
-
-    /** Add a bounded vertical cylinder translated to a world-space location. */
-    private static void addCylinderAt(ArrayList<Float> v, ArrayList<Integer> t,
-                                      float rx, float ry, float height,
-                                      float centerX, float centerY, float z,
-                                      int segments) {
-        int[] bottom = new int[segments], top = new int[segments];
-        for (int i = 0; i < segments; i++) {
-            double angle = Math.PI * 2d * i / segments;
-            float x = (float) Math.cos(angle), y = (float) Math.sin(angle);
-            bottom[i] = vertex(v, centerX + x * rx, centerY + y * ry, z);
-            top[i] = vertex(v, centerX + x * rx, centerY + y * ry, z + height);
-        }
-        int bottomCenter = vertex(v, centerX, centerY, z);
-        int topCenter = vertex(v, centerX, centerY, z + height);
-        for (int i = 0; i < segments; i++) {
-            int next = (i + 1) % segments;
-            quad(t, bottom[i], bottom[next], top[next], top[i]);
-            triangle(t, bottomCenter, bottom[next], bottom[i]);
-            triangle(t, topCenter, top[i], top[next]);
-        }
-    }
-
-    /** Add a bounded cylinder whose axis is X, useful for hinge barrels. */
-    private static void addCylinderXAt(ArrayList<Float> v, ArrayList<Integer> t,
-                                       float x, float length, float centerY, float centerZ,
-                                       float radiusY, float radiusZ, int segments) {
-        int[] left = new int[segments], right = new int[segments];
-        for (int i = 0; i < segments; i++) {
-            double angle = Math.PI * 2d * i / segments;
-            float y = (float) Math.cos(angle), z = (float) Math.sin(angle);
-            left[i] = vertex(v, x, centerY + y * radiusY, centerZ + z * radiusZ);
-            right[i] = vertex(v, x + length, centerY + y * radiusY, centerZ + z * radiusZ);
-        }
-        int leftCenter = vertex(v, x, centerY, centerZ);
-        int rightCenter = vertex(v, x + length, centerY, centerZ);
-        for (int i = 0; i < segments; i++) {
-            int next = (i + 1) % segments;
-            quad(t, left[i], left[next], right[next], right[i]);
-            triangle(t, leftCenter, left[next], left[i]);
-            triangle(t, rightCenter, right[i], right[next]);
         }
     }
 

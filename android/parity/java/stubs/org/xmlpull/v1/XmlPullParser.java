@@ -8,6 +8,7 @@ public interface XmlPullParser {
     String getAttributeValue(int index);
     String getAttributeValue(String namespace, String name);
     String getName();
+    String getText();
     int next() throws java.io.IOException;
     void setFeature(String name, boolean value);
     void setInput(java.io.InputStream input, String encoding) throws java.io.IOException;

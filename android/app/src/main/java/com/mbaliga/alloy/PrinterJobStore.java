@@ -373,7 +373,7 @@ public final class PrinterJobStore {
         }
 
         public String summary() {
-            return printerName + " · " + artifactName + " · " + state.name();
+            return printerName + " · " + artifactName + " · " + JobNotice.printer(state);
         }
     }
 }

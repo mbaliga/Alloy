@@ -570,7 +570,7 @@ public final class AndroidPipelineTest {
     @Test
     public void sliceRequestReopensModelsWithSharedCorners() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        MeshModel mesh = ModelWorkbench.createShowcaseBoxAssembly();
+        MeshModel mesh = ModelWorkbench.createShowcase();
         String jobId = SliceRequestStore.newJobId();
         String hash = SliceRequestStore.write(context.getFilesDir(), jobId, mesh, new Slicer.Config(), "Showcase");
         SliceRequestStore.Request request = SliceRequestStore.read(context.getFilesDir(), jobId);
@@ -2734,7 +2734,7 @@ public final class AndroidPipelineTest {
 
     @Test
     public void mirrorPreservesFootprintPartsAndWatertightness() throws Exception {
-        MeshModel source = ModelWorkbench.createShowcaseBoxAssembly();
+        MeshModel source = ModelWorkbench.createShowcase();
         MeshModel mirroredX = ModelWorkbench.mirror("mirror-x", source, true);
         MeshModel mirroredY = ModelWorkbench.mirror("mirror-y", source, false);
         for (MeshModel mirrored : new MeshModel[]{mirroredX, mirroredY}) {
@@ -2750,9 +2750,9 @@ public final class AndroidPipelineTest {
 
     @Test
     public void showcaseAssemblyProvidesInspectablePresentationParts() throws Exception {
-        MeshModel showcase = ModelWorkbench.createShowcaseBoxAssembly();
-        Assert.assertEquals("Alloy showcase box", showcase.displayName);
-        Assert.assertEquals("showcase should expose the authored assembly details", 7, showcase.parts.length);
+        MeshModel showcase = ModelWorkbench.createShowcase();
+        Assert.assertEquals("Alloy showcase", showcase.displayName);
+        Assert.assertEquals("a stand and a clip", 2, showcase.parts.length);
         Assert.assertTrue("showcase should be more than a two-solid placeholder", showcase.triangles.length / 3 > 100);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.minX >= -0.001f);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.minY >= -0.001f);
@@ -2761,9 +2761,8 @@ public final class AndroidPipelineTest {
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.maxY <= 180.001f);
         Assert.assertTrue("showcase must stay inside the A1 Mini volume", showcase.maxZ <= 180.001f);
         Assert.assertTrue(showcase.geometryReport().isWatertight());
-        Assert.assertEquals("Showcase body", showcase.parts[0].name);
-        Assert.assertEquals("Showcase lid", showcase.parts[2].name);
-        Assert.assertEquals("Hinge barrels", showcase.parts[3].name);
+        Assert.assertEquals("Phone stand", showcase.parts[0].name);
+        Assert.assertEquals("Cable clip", showcase.parts[1].name);
     }
 
     @Test

@@ -242,11 +242,13 @@ public final class ProjectArchive {
         long totalBytes = 0L;
         int entries = 0;
         BoundedInputStream boundedInput = new BoundedInputStream(input, MAX_ARCHIVE_BYTES);
-        try (ZipInputStream zip = new ZipInputStream(boundedInput, ZipNames.LENIENT)) {
+        try (ZipInputStream zip = new ZipInputStream(boundedInput, ZipNames.lenient())) {
             ZipEntry entry;
             byte[] buffer = new byte[32 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
-                if (++entries > MAX_ENTRIES || entry.isDirectory()) throw new IOException("Project archive has too many entries");
+                if (++entries > MAX_ENTRIES) throw new IOException("Project archive has too many entries");
+                // A computer that unpacks a project and packs it again adds its folders, and a Mac some files of its own.
+                if (entry.isDirectory() || ModelBundleExtractor.isMacCompanion(entry.getName()) || entry.getName().endsWith(".DS_Store")) continue;
                 String path = safePath(entry.getName());
                 if (MANIFEST.equals(path)) {
                     if (manifest != null) throw new IOException("Project archive has duplicate manifest");

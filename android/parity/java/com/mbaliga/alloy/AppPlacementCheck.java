@@ -50,7 +50,7 @@ public final class AppPlacementCheck {
     }
 
     static void arrangedPartsAllStandOnTheBed() throws Exception {
-        for (MeshModel source : new MeshModel[]{parts(new float[]{0, 40, 0, 40, 0, 20}, new float[]{0, 40, 0, 40, 20.2f, 23.2f}), ModelWorkbench.createShowcaseBoxAssembly()}) {
+        for (MeshModel source : new MeshModel[]{parts(new float[]{0, 40, 0, 40, 0, 20}, new float[]{0, 40, 0, 40, 20.2f, 23.2f}), ModelWorkbench.createShowcase()}) {
             MeshModel arranged = place(source, UPRIGHT, PartPlacement.arranged(source, UPRIGHT, new ArrayList<>(), 180f, 180f, 2f));
             for (int part = 0; part < arranged.parts.length; part++) onBed(arranged, part);
             require(!review(arranged).contains("nothing under it"), review(arranged));
@@ -77,7 +77,26 @@ public final class AppPlacementCheck {
         AppFilesCheck.near(30f, place(floating, UPRIGHT, new ArrayList<>()).partBounds(1).minZ, 0.001f, "an untouched part");
         require(review(floating).contains("Part 2 starts 30.0 mm above the bed with nothing under it"), review(floating));
         require(!review(box).contains("nothing under it"), review(box));
-        require(!review(ModelWorkbench.createShowcaseBoxAssembly()).contains("nothing under it"), "the starter model is closed");
+    }
+
+    /** What a new user sees first has nothing to explain: it lies on the bed, its parts are apart, and it is laid as it is. */
+    static void theFirstModelSlicesWithoutAWord() throws Exception {
+        MeshModel starter = ModelWorkbench.createShowcase();
+        require(starter.geometryReport().isWatertight(), starter.geometryReport().summary());
+        for (int part = 0; part < starter.parts.length; part++) onBed(starter, part);
+        for (String asset : ProfileCatalog.assetNames()) {
+            ProfileCatalog.Profile profile = AppRecipeCheck.bundled(new java.io.File(asset).getName());
+            Slicer.Config recipe = new Slicer.Config();
+            profile.applyTo(recipe);
+            recipe.supports = false;
+            PreparationValidator.Report report = PreparationValidator.validate(starter, recipe, profile);
+            // What is left is about the recipe and the version, and is the same for a plain cube.
+            java.util.HashSet<String> ofTheRecipe = new java.util.HashSet<>(PreparationValidator.validate(AppFilesCheck.box20(), recipe, profile).warnings);
+            for (String warning : report.warnings) require(ofTheRecipe.contains(warning), asset + ": " + warning);
+            require(report.errors.isEmpty() && report.notes.isEmpty(), asset + ": " + report.message());
+        }
+        Slicer.Result result = AppFilesCheck.slice(starter, new Slicer.Config());
+        require(result.warnings == 0 && result.layers.size() == 150, result.warnings + " warnings, " + result.layers.size() + " layers");
     }
 
     static void aRowStaysARowWhenThePlateTurnsOrGrows() throws Exception {
@@ -130,7 +149,7 @@ public final class AppPlacementCheck {
     }
 
     static void aModelMadeHereOpensAgainWithTheSameParts() throws Exception {
-        MeshModel starter = ModelWorkbench.createShowcaseBoxAssembly();
+        MeshModel starter = ModelWorkbench.createShowcase();
         for (int copy = 0; copy < 2; copy++) {
             MeshModel read = MeshModel.read("starter.stl", new ByteArrayInputStream(ModelWorkbench.toStoredStl(starter)));
             require(read.parts.length == starter.parts.length, read.parts.length + " parts");

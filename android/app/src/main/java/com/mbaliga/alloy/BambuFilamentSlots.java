@@ -99,7 +99,7 @@ final class BambuFilamentSlots {
     /** The filaments that the parts are printed with, in the order of the file. The first one where it does not say. */
     private static List<Integer> used(File packageFile) throws IOException {
         LinkedHashSet<Integer> slots = new LinkedHashSet<>();
-        try (ZipFile zip = new ZipFile(packageFile, ZipNames.LENIENT)) {
+        try (ZipFile zip = new ZipFile(packageFile, ZipNames.lenient())) {
             ZipEntry entry = zip.getEntry(ENTRY);
             if (entry != null) try (InputStream input = zip.getInputStream(entry)) {
                 XmlPullParser parser = Xml.newPullParser();

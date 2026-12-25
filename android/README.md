@@ -234,8 +234,12 @@ The Android build is verified in CI because this workspace does not include an A
 The app's file handling, stores and offline engine also run on a desktop JDK 17 or later, without an Android SDK:
 
 ```sh
-python3 -m unittest -v parity/test_app_files.py parity/test_offline_slice.py
+python3 -m unittest -v parity/test_app_files.py parity/test_offline_slice.py parity/test_screens.py
 ```
+
+`test_screens.py` lays out every page of the app on small, large and sideways screens and with large letters, on stand-ins for the Android
+classes in `parity/screens`, and names what is cut off, covered or too small to tap. Archives are also read with a stand-in for the `ZipFile`
+of Android 8 to 13 (`parity/android8`), which looks for names in another way than newer versions.
 
 The Android workflow also runs `AndroidPipelineTest` on an API-35 emulator. It
 covers the bundled multi-part model, offline slice, staged-package validator,

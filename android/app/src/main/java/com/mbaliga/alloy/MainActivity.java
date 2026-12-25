@@ -862,7 +862,7 @@ public final class MainActivity extends Activity {
             printActive = false;
             printerBusy = false;
             recoverUploadedArtifact(current);
-            status.setText("Printer  ·  artifact uploaded  ·  ready to start");
+            status.setText("Printer  ·  file sent  ·  ready to start");
         } else if (state == PrinterTransport.State.CONNECTING || state == PrinterTransport.State.START_REQUESTED
                 || state == PrinterTransport.State.RUNNING || state == PrinterTransport.State.PAUSE_REQUESTED
                 || state == PrinterTransport.State.PAUSED || state == PrinterTransport.State.RESUME_REQUESTED
@@ -874,7 +874,7 @@ public final class MainActivity extends Activity {
                     || state == PrinterTransport.State.PAUSED || state == PrinterTransport.State.RESUME_REQUESTED
                     || state == PrinterTransport.State.CANCEL_REQUESTED;
             printerBusy = true;
-            status.setText("Printer  ·  " + state.name());
+            status.setText("Printer  ·  " + JobNotice.printer(state));
             // The print goes on, so the state alone would not say that the tap did nothing.
             if (intent.getBooleanExtra(PrinterJobService.EXTRA_REFUSED, false) && detail != null && detail.length() > 0)
                 Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
@@ -892,7 +892,7 @@ public final class MainActivity extends Activity {
             activePrinterTarget = null;
             activePrinterJobId = null;
             if (state == PrinterTransport.State.COMPLETED) updateInventorySummary();
-            status.setText("Printer  ·  " + state.name());
+            status.setText("Printer  ·  " + JobNotice.printer(state));
             if (state == PrinterTransport.State.FAILED && detail != null && detail.length() > 0)
                 Toast.makeText(this, "Printer job failed: " + detail, Toast.LENGTH_LONG).show();
         }
@@ -916,13 +916,13 @@ public final class MainActivity extends Activity {
                     || job.state == PrinterTransport.State.PAUSED || job.state == PrinterTransport.State.RESUME_REQUESTED
                     || job.state == PrinterTransport.State.CANCEL_REQUESTED;
             printerBusy = true;
-            status.setText("Printer  ·  " + job.state.name());
+            status.setText("Printer  ·  " + JobNotice.printer(job.state));
         } else if (job.state == PrinterTransport.State.UPLOADED) {
             activePrinterJobId = job.jobId;
             activePrinterTarget = printerTarget(job);
             printActive = false;
             printerBusy = false;
-            status.setText("Printer  ·  artifact uploaded  ·  ready to start");
+            status.setText("Printer  ·  file sent  ·  ready to start");
         } else if (job.state == PrinterTransport.State.RECOVERY_REQUIRED) {
             activePrinterTarget = null;
             activePrinterJobId = null;
@@ -984,8 +984,10 @@ public final class MainActivity extends Activity {
         clearOfBars(root, false);
         root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             float density = getResources().getDisplayMetrics().density;
+            // The rows above the view grow with large letters. Beside the view they are not laid out.
+            int above = screenLayout == null || screenLayout.beside ? 0 : Math.round((headerView.getHeight() + status.getHeight()) / density);
             ScreenLayout next = ScreenLayout.of(Math.round((right - left - view.getPaddingLeft() - view.getPaddingRight()) / density),
-                    Math.round((bottom - top - view.getPaddingTop() - view.getPaddingBottom()) / density));
+                    Math.round((bottom - top - view.getPaddingTop() - view.getPaddingBottom()) / density), above);
             // Rows cannot move while they are being laid out.
             if (!next.same(screenLayout)) view.post(() -> arrangeScreen(next));
         });
@@ -1012,9 +1014,11 @@ public final class MainActivity extends Activity {
         modelMeta = label("NEW PROJECT\n" + profileShortLabel(), 10, MUTED);
         modelMeta.setLetterSpacing(0.12f);
         modelMeta.setLineSpacing(2, 1.0f);
-        modelMeta.setMaxWidth(dp(150));
-        modelMeta.setMaxLines(3);
-        FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(dp(132), -2, Gravity.TOP | Gravity.START);
+        final float letters = getResources().getConfiguration().fontScale;
+        modelMeta.setMaxLines(letters > 1.5f ? 2 : 3);
+        modelMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        FrameLayout.LayoutParams metaLp = new FrameLayout.LayoutParams(
+                dp(Math.min(Math.round(132 * Math.min(1.5f, letters)), getResources().getConfiguration().screenWidthDp - 178)), -2, Gravity.TOP | Gravity.START);
         metaLp.setMargins(dp(16), dp(16), 0, 0);
         modelMeta.setPadding(dp(12), dp(9), dp(12), dp(9));
         modelMeta.setBackground(round(Color.argb(236, 255, 255, 255), Color.rgb(226, 222, 213), 1, 14));
@@ -1031,18 +1035,27 @@ public final class MainActivity extends Activity {
         orbitLp.setMargins(0, dp(70), dp(16), 0);
         workspace.addView(orbit, orbitLp);
 
-        // Keep the subject unobstructed: these tags sit in the same orbit as
-        // the reference configurator instead of becoming a second toolbar on
-        // top of the model.
-        // The header already owns the study shortcut. Reserve the left and
-        // right lanes beside the subject for context pills so they do not
-        // collide with the metadata card or the fit/reset controls.
-        workspace.addView(marker("▣", "Printer", profilePrinterLabel(), v -> showPrinterStatus(), Gravity.TOP | Gravity.START, dp(16), dp(150)));
-        workspace.addView(marker("M", "Material", profileMaterialLabel(), v -> showRecipe(), Gravity.TOP | Gravity.END, dp(16), dp(150)));
-        workspace.addView(marker(Integer.toString(activePlateIndex + 1), "Plate", currentPlateLabel(), v -> showPlates(), Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(16)));
-        workspace.addView(marker(String.format(Locale.US, "%.2f", config.layerHeight), "Quality", "Layer height", v -> showRecipe(), Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(70)));
-        workspace.addView(marker("⌁", "Supports", config.supports ? "Auto supports" : "Off", v -> showRecipe(), Gravity.BOTTOM | Gravity.END, dp(22), dp(22)));
-        workspace.addView(marker("↗", "Arrange", "Scale / tilt / pack", v -> showPrepare(), Gravity.BOTTOM | Gravity.START, dp(22), dp(22)));
+        // One above the other, and side by side where the row of pills needs the height.
+        workspace.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            boolean low = bottom - top < dp(130 + Math.max(59, Math.round(26 + 25 * letters)));
+            if (low == (orbitLp.topMargin == dp(16))) return;
+            orbitLp.setMargins(0, dp(low ? 16 : 70), dp(low ? 70 : 16), 0);
+            view.post(orbit::requestLayout);
+        });
+
+        // Keep the subject unobstructed: these pills stand around the model, clear of the name card on the left and of the fit and reset
+        // controls on the right. Plate and quality sit in the lane between those two, which is not the middle of the stage.
+        View plate = marker(Integer.toString(activePlateIndex + 1), "Plate", currentPlateLabel(), v -> showPlates(), Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(16));
+        View quality = marker(String.format(Locale.US, "%.2f", config.layerHeight), "Quality", "Layer height", v -> showRecipe(), Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(70));
+        ((FrameLayout.LayoutParams) plate.getLayoutParams()).leftMargin = dp(42);
+        ((FrameLayout.LayoutParams) quality.getLayoutParams()).leftMargin = dp(42);
+        new StagePills(this, workspace, new View[]{modelMeta, fit, orbit},
+                marker("▣", "Printer", profilePrinterLabel(), v -> showPrinterStatus(), Gravity.TOP | Gravity.START, dp(16), dp(150)),
+                marker("M", "Material", profileMaterialLabel(), v -> showRecipe(), Gravity.TOP | Gravity.END, dp(16), dp(150)),
+                quality,
+                marker("⌁", "Supports", config.supports ? "Auto supports" : "Off", v -> showRecipe(), Gravity.BOTTOM | Gravity.END, dp(22), dp(22)),
+                marker("↗", "Arrange", "Scale / tilt / pack", v -> showPrepare(), Gravity.BOTTOM | Gravity.START, dp(22), dp(22)),
+                plate);
 
         inventoryView = buildInventoryStrip();
 
@@ -1110,7 +1123,7 @@ public final class MainActivity extends Activity {
         root.addView(workspace);
         root.addView(lowerColumn);
         android.content.res.Configuration screen = getResources().getConfiguration();
-        arrangeScreen(ScreenLayout.of(screen.screenWidthDp - 36, screen.screenHeightDp - 12));
+        arrangeScreen(ScreenLayout.of(screen.screenWidthDp - 36, screen.screenHeightDp - 12, 0));
         setContentView(root);
         root.requestApplyInsets();
         updateRecipeMarkers();
@@ -1124,8 +1137,8 @@ public final class MainActivity extends Activity {
         topRows.removeAllViews();
         rows.removeAllViews();
         LinearLayout upper = next.beside ? rows : topRows;
-        upper.addView(headerView, atLeast(headerView, -1, 76));
-        upper.addView(status, atLeast(status, -1, 42));
+        upper.addView(headerView, atLeast(headerView, -1, 86));
+        (next.tight ? rows : upper).addView(status, atLeast(status, -1, 42));
         LinearLayout.LayoutParams inspectorLp = new LinearLayout.LayoutParams(-1, -2);
         inspectorLp.topMargin = dp(next.beside ? 8 : 0);
         inspectorLp.bottomMargin = dp(8);
@@ -1191,6 +1204,8 @@ public final class MainActivity extends Activity {
         // contextual printer envelope; this view is for inspecting the part.
         scene.setPresentationMode(false);
         scene.setCleanPresentation(true);
+        // The file counts from a corner of this printer's plate, so paths land on the model only on a plate of the same size.
+        scene.setBuildVolume(config.bedX, config.bedY, config.bedZ);
         scene.setModel(model);
         scene.setResult(slice);
         scene.setSelectedPart(viewport == null ? -1 : viewport.getSelectedPart());
@@ -1203,8 +1218,10 @@ public final class MainActivity extends Activity {
         // Keep the plate badge in its own visual lane on narrow phones; the
         // supplied configurator reference has generous desktop whitespace,
         // while Android presentation surfaces can be only 360dp wide.
-        title.setMaxWidth(dp(185));
+        android.content.res.Configuration screen = getResources().getConfiguration();
+        title.setMaxWidth(Math.min(dp(Math.round(185 * screen.fontScale)), dp(screen.screenWidthDp - 84)));
         title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(16), dp(12), dp(16), dp(12));
         title.setBackground(round(Color.argb(248, 255, 255, 255), Color.rgb(231, 228, 221), 1, 18));
         FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
@@ -1224,7 +1241,7 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         fitLp.setMargins(0, dp(68), dp(14), 0);
         stage.addView(fit, fitLp);
-        addPresentationAppearanceControls(stage, scene, dp(122));
+        View[] looks = addPresentationAppearanceControls(stage, scene, dp(122));
 
         TextView hint = label("DRAG TO ORBIT  ·  PINCH TO ZOOM  ·  TAP A PART TO FOCUS", 10, MUTED);
         hint.setGravity(Gravity.CENTER);
@@ -1249,36 +1266,39 @@ public final class MainActivity extends Activity {
                 sceneTag("▣", "PRINTER", profilePrinterLabel().toUpperCase(Locale.US), Gravity.BOTTOM | Gravity.START, dp(22), dp(62))
         };
         for (View name : names) stage.addView(name);
-        stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            int visible = ScreenLayout.roomForNames(Math.round((bottom - top) / getResources().getDisplayMetrics().density))
-                    ? View.VISIBLE : View.INVISIBLE;
-            for (View name : names) if (name.getVisibility() != visible) name.setVisibility(visible);
-        });
+        StagePills.keepClear(stage, new View[]{close, fit, looks[0], looks[1], title}, new View[]{logo}, names[0], names[1], names[2], names[3], hint);
         page.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout footer = new LinearLayout(this);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setPadding(dp(14), dp(10), dp(14), dp(14));
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setPadding(dp(14), dp(4), dp(14), dp(12));
         footer.setBackgroundColor(Color.WHITE);
         TextView meta = label(currentPlateLabel() + "  ·  " + profileShortLabel(), 11, MUTED);
         meta.setGravity(Gravity.CENTER_VERTICAL);
         meta.setSingleLine(true);
         meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        meta.setMinWidth(dp(110));
-        footer.addView(meta, atLeast(meta, 0, 50, 1f));
+        footer.addView(meta, atLeast(meta, -1, 26));
+        // The ways to look at the model scroll beside "Done", which always stays in reach.
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout views = new LinearLayout(this);
+        HorizontalScrollView viewsScroll = new HorizontalScrollView(this);
+        viewsScroll.setHorizontalScrollBarEnabled(false);
+        viewsScroll.addView(views, new HorizontalScrollView.LayoutParams(-2, -2));
+        buttons.addView(viewsScroll, new LinearLayout.LayoutParams(0, -2, 1));
         Button study = dialogButton("A1 study", v -> {
             dialog.dismiss();
             showPrinterStudy();
         });
         study.setContentDescription("Open A1 Mini visual study");
-        footer.addView(study, atLeast(study, -2, 50));
+        views.addView(study, atLeast(study, -2, 50));
         if (slice != null) {
             Button path = dialogButton("Path view", null);
             path.setOnClickListener(v -> {
                 scene.setToolpathOnly(!scene.isToolpathOnly());
                 path.setText(scene.isToolpathOnly() ? "Model view" : "Path view");
             });
-            footer.addView(path, atLeast(path, -2, 50));
+            views.addView(path, atLeast(path, -2, 50));
         }
         if (model.parts != null && model.parts.length > 1) {
             Button assembly = dialogButton("Explode", null);
@@ -1289,7 +1309,7 @@ public final class MainActivity extends Activity {
                 assembly.setText(exploded ? "Assemble" : "Explode");
                 Toast.makeText(this, exploded ? "Exploded inspection view" : "Assembled inspection view", Toast.LENGTH_SHORT).show();
             });
-            footer.addView(assembly, atLeast(assembly, -2, 50));
+            views.addView(assembly, atLeast(assembly, -2, 50));
         }
         Button framing = dialogButton("Machine view", null);
         framing.setOnClickListener(v -> {
@@ -1298,14 +1318,15 @@ public final class MainActivity extends Activity {
             scene.setCleanPresentation(!machine);
             framing.setText(machine ? "Hero view" : "Machine view");
         });
-        footer.addView(framing, atLeast(framing, -2, 50));
+        views.addView(framing, atLeast(framing, -2, 50));
         Button done = dialogButton("Done", v -> dialog.dismiss());
         done.setTextSize(13);
         done.setTypeface(null, android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(-2, -2);
         doneLp.leftMargin = dp(8);
-        footer.addView(done, doneLp);
-        page.addView(footer, atLeast(footer, -1, 78));
+        buttons.addView(done, doneLp);
+        footer.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
         dialog.setContentView(page);
         dialog.setOnDismissListener(ignored -> scene.onHostPause());
@@ -1365,7 +1386,7 @@ public final class MainActivity extends Activity {
      * visual treatment is discoverable. They only change renderer uniforms;
      * geometry, recipes, slices and printer commands remain untouched.
      */
-    private void addPresentationAppearanceControls(FrameLayout stage, ViewportView scene, int topMargin) {
+    private View[] addPresentationAppearanceControls(FrameLayout stage, ViewportView scene, int topMargin) {
         Button finish = dialogButton(STUDIO_FINISHES[scene.getFinishMode()], null);
         finish.setTextSize(10);
         finish.setMinWidth(dp(112));
@@ -1393,6 +1414,16 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams themeLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         themeLp.setMargins(0, topMargin + dp(52), dp(14), 0);
         stage.addView(theme, themeLp);
+        // Under the round buttons on a tall stage, beside them on a low one.
+        if (topMargin > dp(100)) stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            boolean low = bottom - top < topMargin + dp(170);
+            int start = low ? dp(14) : topMargin, side = low ? dp(14 + TOUCH + 8) : dp(14);
+            if (finishLp.topMargin == start) return;
+            finishLp.setMargins(0, start, side, 0);
+            themeLp.setMargins(0, start + dp(52), side, 0);
+            view.post(() -> { finish.requestLayout(); theme.requestLayout(); });
+        });
+        return new View[]{finish, theme};
     }
 
     private View sceneTag(String glyph, String eyebrow, String value, int gravity,
@@ -1418,12 +1449,7 @@ public final class MainActivity extends Activity {
         copy.addView(small);
         copy.addView(main);
         tag.addView(copy);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
-        if ((gravity & Gravity.START) != 0) lp.leftMargin = horizontalMargin;
-        if ((gravity & Gravity.END) != 0) lp.rightMargin = horizontalMargin;
-        if ((gravity & Gravity.TOP) != 0) lp.topMargin = verticalMargin;
-        if ((gravity & Gravity.BOTTOM) != 0) lp.bottomMargin = verticalMargin;
-        tag.setLayoutParams(lp);
+        tag.setLayoutParams(StagePills.place(gravity, horizontalMargin, verticalMargin));
         return tag;
     }
 
@@ -1436,6 +1462,7 @@ public final class MainActivity extends Activity {
         tag.setPadding(dp(3), dp(2), dp(7), dp(2));
         tag.setBackground(round(Color.argb(238, 255, 255, 255), Color.rgb(226, 222, 213), 1, 18));
         tag.setElevation(dp(3));
+        tag.setMinimumHeight(dp(40));
         TextView icon = label(glyph, 10, INK);
         icon.setGravity(Gravity.CENTER);
         icon.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1451,12 +1478,7 @@ public final class MainActivity extends Activity {
         copy.addView(small);
         copy.addView(main);
         tag.addView(copy);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
-        if ((gravity & Gravity.START) != 0) lp.leftMargin = horizontalMargin;
-        if ((gravity & Gravity.END) != 0) lp.rightMargin = horizontalMargin;
-        if ((gravity & Gravity.TOP) != 0) lp.topMargin = verticalMargin;
-        if ((gravity & Gravity.BOTTOM) != 0) lp.bottomMargin = verticalMargin;
-        tag.setLayoutParams(lp);
+        tag.setLayoutParams(StagePills.place(gravity, horizontalMargin, verticalMargin));
         return tag;
     }
 
@@ -1478,6 +1500,8 @@ public final class MainActivity extends Activity {
         header.addView(context, contextLp);
         context.setContentDescription("Open Learn: beginner guide, materials and troubleshooting");
         context.setOnClickListener(v -> showLearnHub());
+        context.setGravity(Gravity.BOTTOM);
+        context.setMinHeight(dp(36));
 
         // The real mark owns the visual centre of the header. It is clipped
         // to a circle, rather than being scaled down inside one, so the black
@@ -1547,7 +1571,7 @@ public final class MainActivity extends Activity {
         title.setLineSpacing(3, 1.0f);
         title.setPadding(dp(2), dp(2), dp(2), dp(2));
         title.setBackgroundColor(Color.TRANSPARENT);
-        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(dp(215), -2, Gravity.TOP | Gravity.START);
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         titleLp.setMargins(dp(20), dp(18), 0, 0);
         stage.addView(title, titleLp);
         ImageView logo = alloyLogo();
@@ -1589,7 +1613,6 @@ public final class MainActivity extends Activity {
             scene.fitModel();
             Toast.makeText(this, "A1 Mini volume · 180 × 180 × 180 mm", Toast.LENGTH_SHORT).show();
         });
-        stage.addView(sizeTag);
         View materialTag = compactSceneTag("◌", "MATERIAL", "NATURAL PLA",
                 Gravity.TOP | Gravity.START, dp(8), calloutTop);
         materialTag.setOnClickListener(v -> {
@@ -1598,15 +1621,12 @@ public final class MainActivity extends Activity {
             String[] finishes = {"Natural PLA", "Matte black", "Silk white", "Signal orange", "Steel blue"};
             Toast.makeText(this, "Preview finish · " + finishes[next], Toast.LENGTH_SHORT).show();
         });
-        stage.addView(materialTag);
         View nozzleTag = compactSceneTag("⌁", "NOZZLE", "0.4 MM",
                 Gravity.TOP | Gravity.END, dp(8), calloutTop);
         nozzleTag.setOnClickListener(v -> showProfileReview());
-        stage.addView(nozzleTag);
         View printerTag = compactSceneTag("A1", "PRINTER", "A1 MINI",
                 Gravity.BOTTOM | Gravity.START, dp(12), dp(18));
         printerTag.setOnClickListener(v -> showPrinterStatus());
-        stage.addView(printerTag);
         View scaleTag = compactSceneTag("≈", "SCALE", "CAN  ·  BALL  ·  KEY",
                 Gravity.BOTTOM | Gravity.END, dp(12), dp(18));
         scaleTag.setOnClickListener(v -> {
@@ -1616,7 +1636,8 @@ public final class MainActivity extends Activity {
                 showScaleToKnownDimension(null);
             }
         });
-        stage.addView(scaleTag);
+        new StagePills(this, stage, new View[]{title, close, fit}, sizeTag, materialTag, nozzleTag, printerTag, scaleTag);
+        StagePills.keepClear(stage, new View[]{title, close}, new View[]{logo});
         page.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout footer = new LinearLayout(this);
@@ -1672,7 +1693,7 @@ public final class MainActivity extends Activity {
         TextView open = label("VIEW", 10, GOLD);
         open.setTypeface(null, android.graphics.Typeface.BOLD);
         open.setGravity(Gravity.CENTER);
-        open.setOnClickListener(v -> showInventory());
+        card.setOnClickListener(v -> showInventory());
         card.addView(open, new LinearLayout.LayoutParams(dp(58), -1));
         updateInventorySummary();
         return card;
@@ -1738,7 +1759,7 @@ public final class MainActivity extends Activity {
     private String viewportDisplayName(String value) {
         String name = value == null ? "MODEL" : value.trim();
         if (name.length() == 0) name = "MODEL";
-        if ("ALLOY SHOWCASE BOX".equalsIgnoreCase(name)) name = "SHOWCASE BOX";
+        if ("ALLOY SHOWCASE".equalsIgnoreCase(name)) name = "SHOWCASE";
         name = name.toUpperCase(Locale.US);
         return name.length() > 24 ? name.substring(0, 24).trim() + "…" : name;
     }
@@ -1749,7 +1770,7 @@ public final class MainActivity extends Activity {
         if (name.contains("redmagic") && name.contains("assembly")) return "REDMAGIC ASSEMBLY";
         if (name.contains("redmagic") && name.contains("chassis")) return "REDMAGIC CHASSIS";
         if (name.contains("redmagic") && name.contains("bezel")) return "REDMAGIC BEZEL";
-        if (name.contains("showcase")) return "SHOWCASE BOX";
+        if (name.contains("showcase")) return "SHOWCASE";
         String compact = viewportDisplayName(value);
         return compact.length() > 18 ? compact.substring(0, 18).trim() + "…" : compact;
     }
@@ -1843,7 +1864,10 @@ public final class MainActivity extends Activity {
         badge.setGravity(Gravity.CENTER);
         badge.setTypeface(null, android.graphics.Typeface.BOLD);
         badge.setBackground(round(Color.rgb(247, 244, 237), Color.rgb(191, 184, 171), 1, 17));
-        pill.addView(badge, new LinearLayout.LayoutParams(dp(33), dp(33)));
+        badge.setMinWidth(dp(33));
+        badge.setMinHeight(dp(33));
+        badge.setPadding(dp(3), 0, dp(3), 0);
+        pill.addView(badge, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(6), 0, 0, 0);
@@ -1861,12 +1885,7 @@ public final class MainActivity extends Activity {
         pill.addView(copy);
         pill.setContentDescription(eyebrow + ": " + value);
         pill.setOnClickListener(listener);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
-        if ((gravity & Gravity.START) != 0) lp.leftMargin = margin;
-        if ((gravity & Gravity.END) != 0) lp.rightMargin = margin;
-        if ((gravity & Gravity.TOP) != 0) lp.topMargin = verticalMargin;
-        if ((gravity & Gravity.BOTTOM) != 0) lp.bottomMargin = verticalMargin;
-        pill.setLayoutParams(lp);
+        pill.setLayoutParams(StagePills.place(gravity, margin, verticalMargin));
         return pill;
     }
 
@@ -2097,7 +2116,7 @@ public final class MainActivity extends Activity {
             PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(credentials.name, credentials.host, credentials.serial);
             status.setText("Printer  ·  probing LAN services…");
             printerTransport.probe(target, (state, detail) -> runOnUiThread(() -> {
-                status.setText(state == PrinterTransport.State.READY ? "Printer  ·  LAN services ready" : "Printer  ·  " + state);
+                status.setText(state == PrinterTransport.State.READY ? "Printer  ·  LAN services ready" : "Printer  ·  " + JobNotice.printer(state));
                 if (state == PrinterTransport.State.FAILED) Toast.makeText(this, "Printer probe failed: " + detail, Toast.LENGTH_LONG).show();
             }));
         });
@@ -2284,7 +2303,6 @@ public final class MainActivity extends Activity {
                 + (usage.length() == 0 ? "" : "  ·  " + usage), 11, MUTED);
         TextView schedule = label(item.serviceLabel(), 10, item.needsServiceAttention() ? statusColor : MUTED);
         TextView care = label(item.care, 10, MUTED);
-        care.setMaxLines(2);
         // A compact stock gauge makes the reorder state legible without
         // opening the item. The scale is intentionally relative to four
         // minimum-stock units, so a full spool or spare does not disappear
@@ -2304,13 +2322,17 @@ public final class MainActivity extends Activity {
         copy.addView(care);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
 
+        // With large letters the status stands under the text, which needs the width.
+        boolean large = getResources().getConfiguration().fontScale > 1.4f;
         TextView status = label(item.statusLabel(), 10, statusColor);
         status.setGravity(Gravity.CENTER);
         status.setTypeface(null, android.graphics.Typeface.BOLD);
         status.setLetterSpacing(0.08f);
         status.setBackground(round(Color.WHITE, statusColor, 1, 14));
         status.setPadding(dp(8), dp(6), dp(8), dp(6));
-        row.addView(status, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-2, -2);
+        statusLp.topMargin = dp(large ? 6 : 0);
+        (large ? copy : row).addView(status, statusLp);
         row.setOnClickListener(v -> showInventoryItem(item));
         row.setContentDescription(item.name + " inventory status: " + item.statusLabel());
         row.setLayoutParams(rowLp);
@@ -3844,7 +3866,7 @@ public final class MainActivity extends Activity {
             combined.geometryReport();
             final ArrayList<Uri> importedUris = new ArrayList<>(loadedUris);
             final ArrayList<String> importedNames = new ArrayList<>(names);
-            final ImportReview review = fileRecipe.review(importProfileBaseline, combined.leftOut);
+            final ImportReview review = fileRecipe.review(importProfileBaseline, combined.leftOut, combined.painted);
             mainHandler.post(() -> {
                 synchronized (MainActivity.this) {
                     if (importId != activeImportId || !importing || isFinishing()) return;
@@ -4404,15 +4426,18 @@ public final class MainActivity extends Activity {
             page.setOrientation(LinearLayout.VERTICAL);
             page.setBackgroundColor(BG);
             page.setPadding(dp(14), dp(12), dp(14), dp(12));
+            // Everything above the buttons scrolls when it does not fit; on a tall screen the 3D view takes what is left.
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
 
             TextView eyebrow = label("LIBRARY", 11, MUTED);
             eyebrow.setLetterSpacing(0.16f);
-            page.addView(eyebrow, atLeast(eyebrow, -1, 28));
+            content.addView(eyebrow, atLeast(eyebrow, -1, 28));
             TextView title = label("Library", 24, TEXT);
             title.setTypeface(null, android.graphics.Typeface.BOLD);
-            page.addView(title, atLeast(title, -1, 42));
+            content.addView(title, atLeast(title, -1, 42));
             TextView subtitle = label("Saved models  /  Recently opened", 13, MUTED);
-            page.addView(subtitle, atLeast(subtitle, -1, 34));
+            content.addView(subtitle, atLeast(subtitle, -1, 34));
 
             // Make the supplied/user-owned geometry path obvious at the point
             // where a person is looking for models. The catalog remains
@@ -4441,13 +4466,20 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams printerLp = new LinearLayout.LayoutParams(-2, -2);
             printerLp.leftMargin = dp(8);
             quickActions.addView(printer3d, printerLp);
+            Button community = dialogButton("Community sources", v -> {
+                dialog.dismiss();
+                showCommunityModelSources();
+            });
+            LinearLayout.LayoutParams communityLp = new LinearLayout.LayoutParams(-2, -2);
+            communityLp.leftMargin = dp(8);
+            quickActions.addView(community, communityLp);
             quickActionsScroll.addView(quickActions, new HorizontalScrollView.LayoutParams(-2, -2));
-            page.addView(quickActionsScroll, atLeast(quickActionsScroll, -1, 54));
+            content.addView(quickActionsScroll, atLeast(quickActionsScroll, -1, 54));
 
             TextView recentTitle = label("RECENT ON THIS PHONE", 10, MUTED);
             recentTitle.setLetterSpacing(0.12f);
             recentTitle.setPadding(dp(2), dp(8), 0, 0);
-            page.addView(recentTitle, atLeast(recentTitle, -1, 30));
+            content.addView(recentTitle, atLeast(recentTitle, -1, 30));
             HorizontalScrollView recentScroll = new HorizontalScrollView(this);
             recentScroll.setHorizontalScrollBarEnabled(false);
             LinearLayout recent = new LinearLayout(this);
@@ -4488,7 +4520,7 @@ public final class MainActivity extends Activity {
                 }
             }
             recentScroll.addView(recent, new HorizontalScrollView.LayoutParams(-2, -2));
-            page.addView(recentScroll, atLeast(recentScroll, -1, 52));
+            content.addView(recentScroll, atLeast(recentScroll, -1, 52));
 
             HorizontalScrollView chooserScroll = new HorizontalScrollView(this);
             chooserScroll.setHorizontalScrollBarEnabled(false);
@@ -4496,7 +4528,7 @@ public final class MainActivity extends Activity {
             chooser.setOrientation(LinearLayout.HORIZONTAL);
             chooser.setPadding(0, dp(2), dp(4), dp(8));
             chooserScroll.addView(chooser, new HorizontalScrollView.LayoutParams(-2, -2));
-            page.addView(chooserScroll, atLeast(chooserScroll, -1, 58));
+            content.addView(chooserScroll, atLeast(chooserScroll, -1, 58));
 
             FrameLayout stage = new FrameLayout(this);
             stage.setBackground(round(SURFACE, Color.rgb(226, 222, 213), 2, 28));
@@ -4505,10 +4537,13 @@ public final class MainActivity extends Activity {
             preview.setPresentationMode(false);
             preview.setCleanPresentation(true);
             stage.addView(preview, new FrameLayout.LayoutParams(-1, -1));
-            addPresentationAppearanceControls(stage, preview, dp(14));
-            stage.addView(sceneTag("◇", "STUDY", "LIVE MODEL", Gravity.TOP | Gravity.START, dp(16), dp(18)));
-            stage.addView(sceneTag("01", "PLATE", "EXAMPLE", Gravity.BOTTOM | Gravity.START, dp(22), dp(18)));
-            page.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
+            View[] looks = addPresentationAppearanceControls(stage, preview, dp(14));
+            View[] tags = {sceneTag("◇", "STUDY", "LIVE MODEL", Gravity.TOP | Gravity.START, dp(16), dp(18)),
+                    sceneTag("01", "PLATE", "EXAMPLE", Gravity.BOTTOM | Gravity.START, dp(22), dp(18))};
+            for (View tag : tags) stage.addView(tag);
+            StagePills.keepClear(stage, looks, tags);
+            LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, dp(220));
+            content.addView(stage, stageLp);
 
             TextView selectedName = label("", 16, TEXT);
             selectedName.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -4519,11 +4554,12 @@ public final class MainActivity extends Activity {
             TextView favouriteToggle = label("♡", 26, INK);
             favouriteToggle.setGravity(Gravity.CENTER);
             favouriteToggle.setContentDescription("Add to favourites");
-            selectedHeader.addView(favouriteToggle, new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH)));
-            page.addView(selectedHeader, atLeast(selectedHeader, -1, TOUCH));
+            favouriteToggle.setMinWidth(dp(TOUCH));
+            selectedHeader.addView(favouriteToggle, atLeast(favouriteToggle, -2, TOUCH));
+            content.addView(selectedHeader, atLeast(selectedHeader, -1, TOUCH));
             TextView selectedProvenance = label("", 11, MUTED);
             selectedProvenance.setLineSpacing(1, 1.0f);
-            page.addView(selectedProvenance, atLeast(selectedProvenance, -1, 46));
+            content.addView(selectedProvenance, atLeast(selectedProvenance, -1, 46));
 
             int initialIndex = 0;
             for (int index = 0; index < entries.size(); index++) {
@@ -4598,7 +4634,7 @@ public final class MainActivity extends Activity {
             filterRow.setGravity(Gravity.CENTER_VERTICAL);
             filterRow.addView(modelSearch, atLeast(modelSearch, dp(98), 38));
             filterScroll.addView(filterRow, new HorizontalScrollView.LayoutParams(-2, -2));
-            page.addView(filterScroll, atLeast(filterScroll, -1, 42));
+            content.addView(filterScroll, atLeast(filterScroll, -1, 42));
             String[] filterLabels = {"All " + libraryItems.size(), "Favourites " + favCount, "Recent " + recentEntries.size()};
             for (String filterLabel : filterLabels) {
                 Button filter = dialogButton(filterLabel, null);
@@ -4660,24 +4696,27 @@ public final class MainActivity extends Activity {
                     chooser.addView(item, itemLp);
                 }
             });
-            page.removeView(filterScroll);
-            page.addView(filterScroll, 3);
+            content.removeView(filterScroll);
+            content.addView(filterScroll, 3);
+
+            ScrollView contentScroll = new ScrollView(this);
+            contentScroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+            contentScroll.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                // On a low screen just enough to show the row of models and the model together.
+                int leftOver = bottom - top - (content.getHeight() - stage.getHeight()), least = dp(bottom - top < dp(290) ? 166 : 220);
+                int next = Math.max(least, leftOver);
+                if (next != stageLp.height) view.post(() -> { stageLp.height = next; stage.setLayoutParams(stageLp); });
+            });
+            page.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
             LinearLayout footer = new LinearLayout(this);
             footer.setGravity(Gravity.CENTER_VERTICAL);
             footer.setPadding(0, dp(8), 0, 0);
-            Button community = dialogButton("Community sources", v -> {
-                dialog.dismiss();
-                showCommunityModelSources();
-            });
-            footer.addView(community, atLeast(community, 0, 50, 1f));
             Button open = dialogButton("Use & open 3D", v -> {
                 dialog.dismiss();
                 loadAssetModel(selected[0].assetPath, selected[0].name);
             });
-            LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(-2, -2);
-            openLp.leftMargin = dp(8);
-            footer.addView(open, openLp);
+            footer.addView(open, atLeast(open, 0, 50, 1f));
             Button close = dialogButton("Done", v -> dialog.dismiss());
             LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(-2, -2);
             closeLp.leftMargin = dp(8);
@@ -4698,6 +4737,12 @@ public final class MainActivity extends Activity {
                 @Override public void onMore() { dialog.dismiss(); showMoreActions(); }
             });
             page.addView(libraryNavigation, new LinearLayout.LayoutParams(-1, dp(116)));
+            // A phone held sideways has no height for the bar; the main screen, one tap away, has the same one.
+            page.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                boolean low = bottom - top < dp(480);
+                if (low == (libraryNavigation.getVisibility() == View.GONE)) return;
+                view.post(() -> libraryNavigation.setVisibility(low ? View.GONE : View.VISIBLE));
+            });
 
             // Load only the first preview up front; the remaining surfaces are
             // parsed when selected, keeping the phone's initial memory cost
@@ -5463,7 +5508,7 @@ public final class MainActivity extends Activity {
             return;
         }
         try {
-            MeshModel showcase = ModelWorkbench.createShowcaseBoxAssembly();
+            MeshModel showcase = ModelWorkbench.createShowcase();
             byte[] stl = ModelWorkbench.toStoredStl(showcase);
             ModelStore.Materialized materialized = ModelStore.materializeGenerated(getFilesDir(), stl);
             ArrayList<Uri> uris = new ArrayList<>(); uris.add(materialized.uri);

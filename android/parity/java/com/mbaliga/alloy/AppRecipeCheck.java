@@ -438,17 +438,19 @@ public final class AppRecipeCheck {
         // Width and height of common phones and tablets, upright and sideways, less the system bars.
         int[][] screens = {{324, 556}, {375, 760}, {412, 850}, {568, 300}, {640, 320}, {760, 340}, {880, 390}, {800, 1200}, {1240, 740}, {380, 380}, {560, 560}};
         for (int[] screen : screens) {
-            ScreenLayout layout = ScreenLayout.of(screen[0], screen[1]);
+            ScreenLayout layout = ScreenLayout.of(screen[0], screen[1], 0);
             String name = screen[0] + " x " + screen[1];
             if (layout.beside) {
                 require(screen[0] > screen[1] && screen[0] - layout.columnWidth - 12 >= 200 && layout.columnWidth >= 240, name + ": the view beside the column");
                 require(screen[1] - 116 >= 56 + 76, name + ": rows above the bar");
             } else {
                 require(layout.rowsHeight >= 56, name + ": the rows can be reached");
-                if (screen[1] >= 540) require(screen[1] - 266 - layout.rowsHeight >= 200, name + ": the view above the rows");
+                if (screen[1] >= 540) require(screen[1] - 276 - layout.rowsHeight >= 200, name + ": the view above the rows");
             }
         }
-        require(ScreenLayout.of(760, 340).beside && !ScreenLayout.of(412, 850).beside && !ScreenLayout.of(1240, 740).beside, "which is which");
+        require(ScreenLayout.of(760, 340, 0).beside && !ScreenLayout.of(412, 850, 0).beside && !ScreenLayout.of(1240, 740, 0).beside, "which is which");
+        require(ScreenLayout.of(412, 850, 178).rowsHeight == ScreenLayout.of(412, 850, 0).rowsHeight - 50, "rows above that grew with the letters");
+        require(ScreenLayout.of(284, 420, 0).tight && !ScreenLayout.of(284, 540, 0).tight, "the status line scrolls on the lowest screens");
         require(!ScreenLayout.roomForNames(300) && ScreenLayout.roomForNames(700), "names");
     }
 

@@ -18,7 +18,7 @@
         android:label="@string/app_name"
         android:largeHeap="true"
         android:roundIcon="@drawable/ic_alloy_launcher"
-        android:supportsRtl="true"
+        android:supportsRtl="false"
         android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
         <activity
@@ -89,7 +89,7 @@
         <service
             android:name=".PrinterJobService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|connectedDevice" />
+            android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".SliceJobService"
             android:exported="false"

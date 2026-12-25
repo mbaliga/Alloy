@@ -17,7 +17,7 @@ public final class PreparationValidator {
 
     public static Report validate(MeshModel mesh, Slicer.Config config, ProfileCatalog.Profile profile) {
         ArrayList<String> errors = new ArrayList<>();
-        ArrayList<String> warnings = new ArrayList<>();
+        ArrayList<String> warnings = new ArrayList<>(), notes = new ArrayList<>();
         if (mesh == null) {
             errors.add("Import a model before slicing");
             return new Report(errors, warnings);
@@ -65,7 +65,8 @@ public final class PreparationValidator {
         }
         if (mesh.vertices.length > 0 && mesh.triangles.length > 0) {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
-            if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
+            if (geometry.hasFaults()) warnings.add("The surface of the model has " + geometry.summary() + ".");
+            if (!geometry.topologyChecked) notes.add(MeshModel.GeometryReport.NOT_CHECKED);
             addPartCollisionWarnings(mesh, warnings);
             int floating = addFloatingPartWarnings(mesh, config.supports, warnings);
             if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) warnings.addAll(Slicer.review(mesh, config, floating));
@@ -81,7 +82,7 @@ public final class PreparationValidator {
             if (supportWarning.length() > 0) warnings.add(supportWarning);
         }
         if (config.layerHeight > config.nozzle) warnings.add("Layer height is larger than the nozzle diameter");
-        return new Report(errors, warnings);
+        return new Report(errors, warnings, notes);
     }
 
     /**
@@ -145,9 +146,15 @@ public final class PreparationValidator {
         public final ArrayList<String> errors;
         public final ArrayList<String> warnings;
 
-        Report(ArrayList<String> errors, ArrayList<String> warnings) {
+        /** Good to know, and nothing to decide. */
+        public final ArrayList<String> notes;
+
+        Report(ArrayList<String> errors, ArrayList<String> warnings) { this(errors, warnings, new ArrayList<>()); }
+
+        Report(ArrayList<String> errors, ArrayList<String> warnings, ArrayList<String> notes) {
             this.errors = errors;
             this.warnings = warnings;
+            this.notes = notes;
         }
 
         public boolean isReady() { return errors.isEmpty(); }
@@ -162,6 +169,10 @@ public final class PreparationValidator {
                 if (output.length() > 0) output.append('\n');
                 output.append("REVIEW\n");
                 for (String warning : warnings) output.append("• ").append(warning).append('\n');
+            }
+            if (!notes.isEmpty()) {
+                output.append(output.length() == 0 ? "NOTE\n" : "\nNOTE\n");
+                for (String note : notes) output.append("• ").append(note).append('\n');
             }
             return output.length() == 0 ? "Setup passed preflight" : output.toString().trim();
         }

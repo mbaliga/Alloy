@@ -89,6 +89,115 @@ public final class AppPrinterCheck {
         require(asked == subscribed && asked == 3, asked + " requests after " + subscribed + " subscriptions");
     }
 
+    // ---- starting a print
+
+    /** A printer on this computer, without encryption: it takes the connection and writes down what it is told to do. */
+    private static final class Printer extends javax.net.ssl.SSLSocketFactory implements java.io.Closeable {
+        final java.net.ServerSocket door = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
+        final java.util.List<String> told = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        final java.util.concurrent.CountDownLatch asked = new java.util.concurrent.CountDownLatch(1);
+
+        /** @param answer what it reports of itself once it was asked, {@code after} that long, or null for nothing */
+        Printer(String answer, long after) throws Exception {
+            Thread thread = new Thread(() -> {
+                try (java.net.Socket line = door.accept()) {
+                    java.io.DataInputStream in = new java.io.DataInputStream(line.getInputStream());
+                    java.io.OutputStream out = line.getOutputStream();
+                    while (true) {
+                        int type = in.readUnsignedByte() >> 4, length = 0, digit, shift = 0;
+                        do { digit = in.readUnsignedByte(); length |= (digit & 127) << shift; shift += 7; } while (digit > 127);
+                        byte[] body = new byte[length];
+                        in.readFully(body);
+                        if (type == 1) out.write(new byte[]{0x20, 2, 0, 0});
+                        if (type == 8) out.write(new byte[]{(byte) 0x90, 3, body[0], body[1], 0});
+                        if (type != 3) continue;
+                        String payload = new String(body, "UTF-8");
+                        if (!payload.contains("pushall")) { told.add(payload); continue; }
+                        asked.countDown();
+                        if (answer == null) continue;
+                        Thread.sleep(after);
+                        byte[] report = ("\0\1r" + answer.replace('\'', '"')).getBytes("UTF-8");
+                        out.write(new byte[]{0x30, (byte) report.length});
+                        out.write(report);
+                    }
+                } catch (Exception over) { }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        @Override public void close() throws java.io.IOException { door.close(); }
+        @Override public String[] getDefaultCipherSuites() { return new String[0]; }
+        @Override public String[] getSupportedCipherSuites() { return new String[0]; }
+        @Override public java.net.Socket createSocket() { return new Open(); }
+        @Override public java.net.Socket createSocket(String host, int port) { throw new IllegalStateException(); }
+        @Override public java.net.Socket createSocket(String host, int port, java.net.InetAddress from, int own) { throw new IllegalStateException(); }
+        @Override public java.net.Socket createSocket(java.net.InetAddress host, int port) { throw new IllegalStateException(); }
+        @Override public java.net.Socket createSocket(java.net.InetAddress host, int port, java.net.InetAddress from, int own) { throw new IllegalStateException(); }
+        @Override public java.net.Socket createSocket(java.net.Socket line, String host, int port, boolean close) { throw new IllegalStateException(); }
+    }
+
+    /** A connection that calls itself secure and is not. */
+    private static final class Open extends javax.net.ssl.SSLSocket {
+        @Override public String[] getSupportedCipherSuites() { return new String[0]; }
+        @Override public String[] getEnabledCipherSuites() { return new String[0]; }
+        @Override public void setEnabledCipherSuites(String[] suites) { }
+        @Override public String[] getSupportedProtocols() { return new String[0]; }
+        @Override public String[] getEnabledProtocols() { return new String[0]; }
+        @Override public void setEnabledProtocols(String[] protocols) { }
+        @Override public javax.net.ssl.SSLSession getSession() { return null; }
+        @Override public void addHandshakeCompletedListener(javax.net.ssl.HandshakeCompletedListener listener) { }
+        @Override public void removeHandshakeCompletedListener(javax.net.ssl.HandshakeCompletedListener listener) { }
+        @Override public void startHandshake() { }
+        @Override public void setUseClientMode(boolean mode) { }
+        @Override public boolean getUseClientMode() { return true; }
+        @Override public void setNeedClientAuth(boolean need) { }
+        @Override public boolean getNeedClientAuth() { return false; }
+        @Override public void setWantClientAuth(boolean want) { }
+        @Override public boolean getWantClientAuth() { return false; }
+        @Override public void setEnableSessionCreation(boolean flag) { }
+        @Override public boolean getEnableSessionCreation() { return true; }
+    }
+
+    /** What a print ends as, and what the printer was told, when this is done as soon as the printer has been asked how it is. */
+    private static String started(Printer printer, java.util.function.Consumer<BambuLanTransport> meanwhile) throws Exception {
+        PrinterCredentialStore.Credentials pairing = new PrinterCredentialStore.Credentials("A1 mini", "127.0.0.1", "01S00TEST", "12345678");
+        PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget(pairing.name, pairing.host, pairing.serial);
+        java.util.concurrent.LinkedBlockingQueue<PrinterTransport.State> heard = new java.util.concurrent.LinkedBlockingQueue<>();
+        try (Printer open = printer; BambuLanTransport transport = new BambuLanTransport(pairing, printer, 1, printer.door.getLocalPort(), false)) {
+            transport.startPrint(target, "/" + JOB, new PrinterTransport.PrintOptions(false, true, false, true), (state, detail) -> heard.add(state));
+            require(printer.asked.await(5, java.util.concurrent.TimeUnit.SECONDS), "the printer was not asked how it is");
+            meanwhile.accept(transport);
+            PrinterTransport.State last = null, next;
+            while ((next = heard.poll(6, java.util.concurrent.TimeUnit.SECONDS)) != null) {
+                last = next;
+                if (next == PrinterTransport.State.START_REQUESTED || next == PrinterTransport.State.CANCELLED || next == PrinterTransport.State.FAILED) break;
+            }
+            Thread.sleep(200);
+            return last + " " + (printer.told.isEmpty() ? "nothing" : printer.told.get(0).contains("project_file") ? "print" : printer.told.get(0));
+        }
+    }
+
+    static void aPrinterThatSaysLateThatItIsBusyIsNotToldToPrint() throws Exception {
+        String busy = "{'print':{'gcode_state':'RUNNING','subtask_name':'another'}}";
+        require(started(new Printer(busy, 0), transport -> { }).equals("FAILED nothing"), "busy at once");
+        String late = started(new Printer(busy, 1_600), transport -> { });
+        require(late.equals("FAILED nothing"), "busy after a second and a half: " + late);
+        String quiet = started(new Printer(null, 0), transport -> { });
+        require(quiet.equals("START_REQUESTED print"), "one that says nothing: " + quiet);
+    }
+
+    static void aPrintStoppedBeforeItIsStartedNeverStarts() throws Exception {
+        PrinterTransport.PrinterTarget target = new PrinterTransport.PrinterTarget("A1 mini", "127.0.0.1", "01S00TEST");
+        java.util.ArrayList<PrinterTransport.State> answers = new java.util.ArrayList<>();
+        String stopped = started(new Printer(null, 0), transport -> transport.cancel(target, (state, detail) -> answers.add(state)));
+        require(stopped.equals("CANCELLED nothing") && answers.toString().equals("[CANCEL_REQUESTED]"), "stopped: " + stopped + " " + answers);
+        String closed = started(new Printer("{'print':{'gcode_state':'IDLE'}}", 700), transport -> transport.close());
+        require(closed.endsWith(" nothing"), "closed: " + closed);
+        String paused = started(new Printer(null, 0), transport -> transport.pause(target, (state, detail) -> answers.add(state)));
+        require(paused.equals("START_REQUESTED print") && answers.get(1) == PrinterTransport.State.FAILED, "paused: " + paused + " " + answers);
+    }
+
     // ---- finding a printer
 
     private static BambuPrinterDiscovery.Printer heard(String... lines) throws Exception {

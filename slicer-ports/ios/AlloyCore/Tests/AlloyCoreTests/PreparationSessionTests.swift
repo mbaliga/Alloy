@@ -13,6 +13,12 @@ final class PreparationSessionTests: XCTestCase {
         let b = try s.importModel(name: "B.STL", data: cube(60))
         let r = s.review()
         XCTAssertNil(r.error); XCTAssertEqual(r.placements.count, 2)
+        // The list has the numbers that the plate drawing shows.
+        for p in r.placements {
+            XCTAssertEqual(s.listTitle(p.sourceIndex), PreparationSession.plateLabel(p.sourceIndex, turned: false) + ". " + s.models[p.sourceIndex].name)
+        }
+        XCTAssertEqual(s.listTitle(1), "2. B.STL")
+        XCTAssertEqual(PreparationSession.plateLabel(1, turned: true), "2 (90\u{00B0})")
         s.remove(id: b.id)
         XCTAssertEqual(s.models.count, 1)
     }

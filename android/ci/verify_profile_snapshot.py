@@ -91,6 +91,8 @@ KINDS = {"machine": "machine", "process": "process", "filament": "filament"}
 # These are the source-backed compatibility settings that are projected into
 # SliceBeam's Prusa vocabulary. G-code templates and typed fields remain
 # Alloy-owned and are therefore not included here.
+# A preset that has no such area gives an empty list, and then the asset leaves the field out.
+LEFT_OUT_WHEN_EMPTY = {"bed_exclude_area"}
 NATIVE_PROJECTIONS = {
     "printer_variant": ("machine", "printer_variant"),
     "deretract_speed": ("machine", "deretraction_speed"),
@@ -127,6 +129,7 @@ NATIVE_PROJECTIONS = {
     "machine_min_extruding_rate": ("machine", "machine_min_extruding_rate"),
     "machine_min_travel_rate": ("machine", "machine_min_travel_rate"),
     "printer_model": ("machine", "printer_model"),
+    "bed_exclude_area": ("machine", "bed_exclude_area"),
     "retract_lift_above": ("machine", "retract_lift_above"),
     "retract_lift_below": ("machine", "retract_lift_below"),
     "bridge_speed": ("process", "bridge_speed"),
@@ -269,7 +272,7 @@ MOTION_NATIVE_PROJECTIONS = {
         "retract_layer_change", "retract_before_wipe", "deretract_speed",
     },
     "bambu.p1s.0.4.pla-basic": {
-        "printer_model", "printer_variant",
+        "printer_model", "printer_variant", "bed_exclude_area",
         "machine_max_acceleration_e", "machine_max_acceleration_extruding",
         "machine_max_acceleration_retracting", "machine_max_acceleration_x",
         "machine_max_acceleration_y", "machine_max_acceleration_z",
@@ -433,9 +436,11 @@ def verify_native_projection(asset: dict, resolved: dict[str, dict], require_com
         # A1 and P1S have a deliberately narrow planning projection. Verify
         # every emitted scalar without pretending their absent native fields
         # were resolved or that they have passed the A1 Mini native gate.
-        targets = {target: NATIVE_PROJECTIONS[target] for target in native}
+        targets = {target: NATIVE_PROJECTIONS[target] for target in {**dict.fromkeys(native), **dict.fromkeys(sorted(LEFT_OUT_WHEN_EMPTY))}}
     checks: list[dict[str, str]] = []
     for target, (kind, source_key) in targets.items():
+        if target in LEFT_OUT_WHEN_EMPTY and target not in native and not resolved[kind].get(source_key):
+            continue
         expected = native_string(resolved[kind], source_key)
         expected = normalize_native_projection(target, kind, source_key, expected, resolved)
         expected = NATIVE_VALUE_ALIASES.get((kind, source_key), {}).get(expected, expected)

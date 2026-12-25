@@ -38,6 +38,7 @@ QVariantList AlloyBackend::models() const {
         QVariantMap row;
         row["id"] = m.id;
         row["name"] = QString::fromStdString(m.name);
+        row["title"] = QString::fromStdString(session_.listTitle(static_cast<int>(out.size())));
         row["width"] = m.bounds.width();
         row["depth"] = m.bounds.depth();
         row["height"] = m.bounds.height();
@@ -53,7 +54,7 @@ QVariantList AlloyBackend::placements() const {
     for (const auto& p : review_.placements) {
         QVariantMap row;
         row["index"] = p.sourceIndex;
-        row["label"] = QString::number(p.sourceIndex + 1) + (p.rotationDegrees == 90.0f ? QString::fromUtf8(" (90\xC2\xB0)") : QString());
+        row["label"] = QString::fromStdString(alloy::PreparationSession::plateLabel(p.sourceIndex, p.rotationDegrees == 90.0f));
         row["name"] = p.sourceIndex < static_cast<int>(ms.size()) ? QString::fromStdString(ms[p.sourceIndex].name) : QString();
         row["x"] = p.x;
         row["y"] = p.y;

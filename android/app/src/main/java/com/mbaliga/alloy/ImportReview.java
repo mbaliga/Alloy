@@ -13,6 +13,10 @@ final class ImportReview {
     private final String filaments;
     /** What of the recipe is not from the file. */
     private final List<String> notes;
+    /** What the file asks for that no recipe here can hold: other settings for one object or height, and paint. */
+    final List<String> notUsed = new java.util.ArrayList<>();
+
+    private static final int MOST = 8;
 
     ImportReview(ProfileCatalog.Profile profile, String recipeProblem, List<String> leftOut) { this(profile, recipeProblem, leftOut, null); }
 
@@ -28,13 +32,18 @@ final class ImportReview {
         this.leftOut = leftOut;
     }
 
-    ImportReview withoutProfile() { return new ImportReview(null, recipeProblem, leftOut, filaments); }
+    ImportReview withoutProfile() {
+        ImportReview rest = new ImportReview(null, recipeProblem, leftOut, filaments);
+        rest.notUsed.addAll(notUsed);
+        return rest;
+    }
 
-    boolean isEmpty() { return profile == null && recipeProblem == null && filaments == null && leftOut.isEmpty(); }
+    boolean isEmpty() { return notUsed.isEmpty() && profile == null && recipeProblem == null && filaments == null && leftOut.isEmpty(); }
 
     String title() {
         if (profile != null) return "Whose recipe?";
-        if (filaments != null && leftOut.isEmpty() && recipeProblem == null) return "One filament";
+        if (filaments != null && leftOut.isEmpty() && notUsed.isEmpty() && recipeProblem == null) return "One filament";
+        if (leftOut.isEmpty() && !notUsed.isEmpty()) return "Not everything is used";
         return leftOut.isEmpty() ? "Your recipe stays" : "Not everything was opened";
     }
 
@@ -42,6 +51,13 @@ final class ImportReview {
         StringBuilder text = new StringBuilder();
         if (!leftOut.isEmpty())
             text.append("Left out of this file: ").append(MeshModel.leftOutText(leftOut)).append(". Alloy opens only what is printed as a solid.\n\n");
+        if (!notUsed.isEmpty()) {
+            text.append("This file also asks for");
+            int shown = notUsed.size() > MOST + 1 ? MOST : notUsed.size();
+            for (String item : notUsed.subList(0, shown)) text.append("\n• ").append(item);
+            if (shown < notUsed.size()) text.append("\n• ").append(notUsed.size() - shown).append(" more");
+            text.append("\nAlloy prints a whole plate with one recipe and cannot read paint, so the print will be without ").append(notUsed.size() == 1 ? "this" : "these").append(".\n\n");
+        }
         if (filaments != null) text.append(filaments).append("\n\n");
         if (recipeProblem != null)
             text.append("The printer settings in this file could not be read, so yours stay. ").append(recipeProblem).append("\n\n");

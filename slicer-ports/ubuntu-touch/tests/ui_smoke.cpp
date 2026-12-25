@@ -111,6 +111,12 @@ private slots:
         QVERIFY(backend_.plateError().isEmpty());
         QCOMPARE(backend_.placements().size(), 2);
         QCOMPARE(find("modelList")->property("count").toInt(), 2);
+        // The plate drawing shows numbers, so the list has the same ones.
+        for (const QVariant& each : backend_.placements()) {
+            QVariantMap placed = each.toMap(), listed = backend_.models().at(placed["index"].toInt()).toMap();
+            QString number = placed["label"].toString().section(' ', 0, 0);
+            QCOMPARE(listed["title"].toString(), number + ". " + listed["name"].toString());
+        }
         snapshot("2-models-two");
     }
 

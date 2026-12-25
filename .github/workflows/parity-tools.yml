@@ -118,6 +118,9 @@ jobs:
       - name: Run app file and screen checks
         run: python3 -m unittest -v parity/test_app_files.py
 
+      - name: Open every page of the app on small, large and sideways screens
+        run: python3 -m unittest -v parity/test_screens.py
+
       - name: Generate deterministic geometry fixtures
         run: |
           rm -rf parity/generated-fixtures
