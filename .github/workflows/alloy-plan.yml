@@ -89,6 +89,11 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           SHOTS_IN_LOG: '1'
+      - name: One region from the real servers
+        if: github.event_name == 'workflow_dispatch' && matrix.browser == 'chromium' && (success() || failure()) # by hand only: free servers are not for test runs
+        run: npm run test:start -- --shots "$RUNNER_TEMP/shots" --live
+        env:
+          SHOTS_IN_LOG: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
