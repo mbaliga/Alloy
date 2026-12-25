@@ -80,6 +80,27 @@ Because parts are Alloy modelling steps, the exact kernel Forge uses can build t
 
 **Limits.** Curved walls cannot lean or slope. A gable or shed roof needs a right-angled or convex outline. DWG has to be saved as DXF first. Lines in a DXF are traced, not turned into walls by themselves.
 
+## Ten faults fixed after an architects' review (24 Dec 2026)
+
+Build was tried on a house on a plot and on a 9,500 m² block, one role at a time. What an office would have sent back is fixed, each with its own test in `alloy-build/test/practice.test.mjs`:
+
+| Was | Is |
+| --- | --- |
+| The ground line sat at the lowest floor | The ground has its own height. A raised floor stands on a plinth, a basement stays under the ground, and the porch columns reach it |
+| A stair to a flat roof ran into the slab | It comes out through an opening, at the top of the roof |
+| Door and window marks were counted again on each change | A mark belongs to its size for good, and the plans show it |
+| A new project name changed every IFC id | Ids come from the building and the part. They last as long as the part does |
+| Openings under a pitched roof were not joined to their walls in IFC | Every opening is |
+| Every door in IFC was left-handed | Left or right, as drawn |
+| Names in other scripts printed as question marks | They print in any script the device has a font for, in PDF and DXF |
+| The number of a removed part was given to the next one | A number is used once |
+| A room typed as 6 × 4 was 5.77 × 3.77 inside | It is 6 × 4 inside |
+| Sheets could come out at 1:75, and plans did not say where the sections are cut | Scales are 1:20, 50, 100, 200, 500 and 1000. Plans carry the section marks |
+
+A drawing set of a large building is also drawn a step at a time, so the page no longer freezes while it is made.
+
+**Limits.** The filling under a raised floor is not drawn, and there are no steps up to it yet. PDF writing in other scripts is a one-colour picture that can be searched and copied, not a font. In a DXF, the program that opens it needs a font with that script.
+
 ## Stages after that
 
 | Stage | What it adds | Done when |

@@ -135,7 +135,13 @@ function carve(model, body, bb, self) {
 }
 const box3 = (pts, z0, z1) => { const b = bounds(pts); return { min: [...b.min, z0], max: [...b.max, z1] }; };
 
+/** The solids of an element. The outside walls of a raised lowest floor, and columns out in the open, also stand on the ground (`down`). */
 export function partsOf(model, o) {
+  const list = shapesOf(model, o); if (!o.down) return list; const z = o.z0 - o.down;
+  if (o.type === 'column') return shapesOf(model, { ...o, z0: z, h: o.h + o.down }).map((p) => ({ ...p, el: o }));
+  return [...list, { key: o.id + '/plinth', id: o.id, el: o, mat: o.kind === 'curtain' ? 'concrete' : o.mat, role: 'plinth', features: [...prism('K', o.poly, z, o.z0), ...carve(model, 'K', box3(o.poly, z, o.z0), o.id)] }];
+}
+function shapesOf(model, o) {
   if (o.empty) return [];
   const P = (role, features, mat = o.mat, key = o.id) => ({ key, id: o.id, el: o, mat, role, features });
   switch (o.type) {
@@ -185,6 +191,7 @@ export function partsOf(model, o) {
       if (o.kind === 'flat') {
         const pts = o.overhang ? offset(o.pts, o.overhang) : o.pts, f = prism('R', pts, o.z0, o.z0 + o.t), out = [P('roof', f)];
         if (o.parapet > 0) { const pw = 115; out.push(P('parapet', [...prism('Q', pts, o.z0 + o.t, o.z0 + o.t + o.parapet), ...prism('Q', offset(pts, -pw), o.z0 + o.t - 1, o.z0 + o.t + o.parapet + 1, 'cut')], 'plaster', o.id + '/parapet')); }
+        for (const s of model.items) if (s.type === 'stair' && s.lv === o.lv) f.push(...prism('R', s.foot, o.z0 - 1, o.z0 + o.t + 1, 'cut')); // a stair on this level comes up through it
         for (const p of out) p.features.push(...carve(model, p.role === 'roof' ? 'R' : 'Q', box3(pts, o.z0, o.z1 ?? o.z0 + 5e3), o.id)); return out;
       }
       const r = falls(o), t = o.t / cos(o.pitch), zb = o.z0 - o.overhang * tan(o.pitch), holes = (o.dormers || []).flatMap((d, i) => { try { return [...dormerInside(d, dormerFit(d), 'N' + i), join('R', 'N' + i, 'subtract')]; } catch (_) { return []; /* the dormer says so itself */ } });
