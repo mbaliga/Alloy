@@ -1,7 +1,7 @@
 // The three connections, against Git's own server program, a stand-in for GitHub and a real folder.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { open, tmp, git, out } from './toy.mjs'; import { bare, gitServer, hub, handle } from './hosts.mjs'; import { server, github, folder, repoName, rebuilt } from '../src/remotes.js';
-const M = 'refs/heads/main', design = async () => { const h = open(); await h.s.open(); h.put({ id: 'n1', at: 1, text: 'é' }); await h.s.save('First idea'); await h.s.name(h.s.tip, 'Issue A'); await h.s.start('Low roof'); h.put({ id: 'n2', at: 2 }); await h.s.save('Lower'); await h.s.go(M); return h; };
+const M = 'refs/heads/main', design = async (title = 'Sketch') => { const h = open(undefined, { title, scale: 1, notes: [] }); await h.s.open(); h.put({ id: 'n1', at: 1, text: 'é' }); await h.s.save('First idea'); await h.s.name(h.s.tip, 'Issue A'); await h.s.start('Low roof'); h.put({ id: 'n2', at: 2 }); await h.s.save('Lower'); await h.s.go(M); return h; };
 /** Someone else's work, with ordinary Git: a clone, a change, a push. */
 const other = (url, f, msg = 'By hand') => { const d = tmp(); git(d, ['clone', '-q', url, 'c']); const c = d + '/c'; git(c, ['checkout', '-q', 'main']); f(c); git(c, ['add', '.']); git(c, ['commit', '-q', '-m', msg]); git(c, ['push', '-q', 'origin', 'HEAD']); return c; };
 const edit = (from, to) => (c) => fs.writeFileSync(c + '/notes.json', fs.readFileSync(c + '/notes.json', 'utf8').replace(from, to));
@@ -17,7 +17,7 @@ async function round(h, port, bareDir, url) {
 test('a Git server: first send, their work, both at once, a clone', async () => {
   const root = bare(), g = await gitServer(root, 'secret'), port = server({ url: g.url + '/r.git', token: 'secret' }); try {
     await round(await design(), port, root + '/r.git', root + '/r.git'); await assert.rejects(server({ url: g.url + '/r.git', token: 'wrong' }).list(), /did not accept the token/); await assert.rejects(server({ url: g.url + '/r.git' }).list(), /Add a token/); await assert.rejects(server({ url: g.url + '/nothing.git', token: 'secret' }).list(), /no repository/i);
-    const x = await design(); await assert.rejects(x.s.sync(port), /holds something else already/); assert.throws(() => server({ url: 'http://git.example.com/r.git', token: 'x' }), /https/); await assert.rejects(server({ url: 'http://127.0.0.1:1/r' }).list(), /did not answer this page/);
+    const x = await design('Another'); /* a title of its own: two equal designs begun in one second have the same first version */ await assert.rejects(x.s.sync(port), /holds something else already/); assert.throws(() => server({ url: 'http://git.example.com/r.git', token: 'x' }), /https/); await assert.rejects(server({ url: 'http://127.0.0.1:1/r' }).list(), /did not answer this page/);
   } finally { await g.close(); }
 });
 test('a push that races another is refused by the server and nothing there is written over', async () => {
