@@ -234,7 +234,7 @@ export function mountAnalyze(env) {
     if (f.kind === 'surface') {
       const b = S.result && S.result.bodies.find((x) => x.name === f.body); if (!b) return null;
       const m = b.mesh || b.view;
-      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: f.range || null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null, brief: f.brief || null };
+      return { kind: 'surface', label: f.label || f.name, unit: f.unit, body: f.body, values: f.data, per: f.per || 'vertex', mesh: { pos: m.pos, idx: m.idx }, validity: st.result.validity, range: f.range || null, group: f.group || null, note: [f.note, f.grid ? gridText(f.grid) : null].filter(Boolean).join(' · ') || null, brief: f.brief || null };
     }
     if (f.kind === 'voxel') {
       const n = f.grid.dims['xyz'.indexOf(st.slice.axis)];
@@ -367,7 +367,7 @@ export function mountAnalyze(env) {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
       const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
       if (/^dead_zone_/.test(c.metric) && (r.summary.find((x) => x.metric === 'converged') || {}).value === 0) return h('div', { class: 'verdict', 'data-verdict': c.id }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'n/a (not settled)'));
-      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtRow(m, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
+      return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtRow(m, c.unit || m.unit)} ${/^>/.test(c.op) ? (ok ? 'over' : 'under') : ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));
     const nums = h('details', { class: 'xlog an-numbers', id: 'an-numbers' }, h('summary', { title: 'Every number, assumption and note' }, 'All numbers'));
@@ -388,7 +388,7 @@ export function mountAnalyze(env) {
         const on = st.shown.has(f.name), drawable = true;
         wrap.append(h('div', { class: 'row frow' + (on ? ' sel' : ''), 'data-frow': f.name }, // the name keeps its room; the grid line wraps under it (r15: a long grid line squeezed the name to nothing)
           h('span', { class: 'ico' }, f.kind === 'surface' ? '▦' : f.kind === 'voxel' ? '▤' : '➚'), h('span', { class: 'nm', title: f.name }, fieldLabel(f.name)),
-          h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} vertices${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
+          h('span', { class: 'tag' }, f.kind === 'voxel' ? gridText(f.grid) : f.kind === 'surface' ? `${f.data.length} ${f.per === 'triangle' ? 'triangles' : 'vertices'}${f.grid ? ' · ' + gridText(f.grid) : ''}` : 'vectors, drawn as arrows'),
           h('button', { class: 'g' + (on ? ' on' : ''), disabled: !drawable, title: on ? 'Hide in viewport' : 'Show in viewport', 'data-field': f.name, onclick: () => { on ? st.shown.delete(f.name) : st.shown.add(f.name); refreshOverlays(); render(); blip(on ? 360 : 700); } }, on ? '●' : '○')));
       }
     }

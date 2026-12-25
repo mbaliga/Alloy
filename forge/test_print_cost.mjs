@@ -14,7 +14,7 @@ import { createAnalysisRunner } from './src/analysis/runner.js';
 import { createResultCache, memoryStore as memResults } from './src/analysis/cache.js';
 import { verdictFor } from './src/analysis/verdict.js';
 import { localPlan } from './src/local-prompt.js';
-import { metricLabel } from '../packages/core/src/labels.js';
+import { metricLabel, fmtValue } from '../packages/core/src/labels.js';
 import { planPlate } from './src/export-3mf.js';
 import { makeKernel } from './tools/benchmark/run.mjs';
 import { syntheticBoards } from './tools/benchmark/boards.mjs';
@@ -109,7 +109,7 @@ test('package: a designed case gives cost, time and filament that add up, an ove
     const sum = ['cost_filament', 'cost_power', 'cost_machine', 'cost_failed'].reduce((a, k) => a + get(r, k), 0); assert.ok(Math.abs(sum - get(r, 'print_cost')) < 1e-9);
     assert.ok(Math.abs(get(r, 'cost_filament') - get(r, 'filament_g') * 0.03) < 1e-9); assert.ok(Math.abs(get(r, 'cost_machine') - 2 * get(r, 'print_time')) < 1e-9); assert.ok(Math.abs(get(r, 'cost_failed') / get(r, 'print_cost') - 0.1) < 1e-9);
     assert.ok(Math.abs(r.summary.filter((x) => /^filament_(?!g$|m$)/.test(x.metric)).reduce((a, x) => a + x.value, 0) - get(r, 'filament_g')) < 1e-9, 'the bodies add up to the total');
-    assert.ok(r.fields.length && r.fields.every((f) => f.kind === 'surface' && f.unit === '°')); assert.ok(r.fields.some((f) => f.data.some((v) => v > 45)), 'the port openings hang over air');
+    assert.ok(r.fields.length && r.fields.every((f) => f.kind === 'surface' && f.per === 'triangle' && f.unit === '°' && f.data.length === s.b.bodies.find((b) => b.name === f.body).mesh.idx.length / 3)); assert.ok(r.fields.some((f) => f.data.some((v) => v > 45)), 'the port openings hang over air');
     const v = verdictFor({ id: 'print-cost', result: r, limits: {} }); assert.equal(v.level, 'info'); assert.match(v.text, /^About \d+\.\d\d GBP and [\d.]+ (h|min) to print: [\d.]+ g of filament, [\d.]+ g of it supports\.$/);
     assert.equal(verdictFor({ id: 'print-cost', result: r, limits: { 'print-time': 0.1 } }).level, 'bad'); assert.match(verdictFor({ id: 'print-cost', result: r, limits: { 'print-time': 0.1 } }).text, /longer than your limit of 0\.1 h/);
     assert.match(r.warnings.join('\n'), /Your slicer has the last word/);
@@ -120,5 +120,5 @@ test('words: the rules reader runs it for a question about cost, time or filamen
   const P = syntheticBoards()[0].build();
   for (const t of ['how much will it cost to print?', 'print time', 'how long does it take to print', 'how much filament']) assert.equal(localPlan(t, P).run, 'cost', t);
   for (const t of ['the thinnest that prints', 'design a case that is easy to print']) assert.equal(localPlan(t, P).run, null, t);
-  assert.equal(localPlan('run the heat analysis', P).run, 'thermal'); assert.equal(metricLabel('filament_Shell'), 'Filament (Shell)'); assert.equal(metricLabel('print_cost'), 'Cost to print');
+  assert.equal(localPlan('run the heat analysis', P).run, 'thermal'); assert.equal(metricLabel('filament_Shell'), 'Filament (Shell)'); assert.equal(metricLabel('print_cost'), 'Cost to print'); assert.equal(fmtValue('print_cost', 0.5, 'EUR'), '0.50 EUR');
 });

@@ -4,7 +4,7 @@
 import { loadPackage } from '../../../packages/core/src/ext/loader.js';
 import { describeInstall } from '../../../packages/core/src/ext/manifest.js';
 import { enabledIn, projectEntry } from '../../../packages/core/src/ext/registry.js';
-import { rangeOf, legendTicks, cssGradient, gridText, sliceCount, vectorScale } from '../../../packages/core/src/ext/overlay.js';
+import { rangeOf, shareRanges, legendTicks, cssGradient, gridText, sliceCount, vectorScale } from '../../../packages/core/src/ext/overlay.js';
 import { adapterLine } from '../analysis/runner-client.js';
 import { CATALOGUE, iconUrl } from './catalogue.js';
 import { createLayerStore, groupLayers, layerReadout } from './layers.js';
@@ -174,6 +174,7 @@ export function mountExtensions(env) {
   }
   function clearOverlaysOf(extId) { for (const k of [...overlays.keys()]) if (overlays.get(k).extId === extId) overlays.delete(k); applyOverlays(); }
   function applyOverlays(keepSheet) {
+    shareRanges([...overlays.values()]);
     const shown = [...overlays.values()].filter((o) => layers.isOn(o.key)).map((o) => ({ ...o, opacity: layers.opacity(o.key) }));
     view.setOverlays(shown);
     const lg = $('#legend'); lg.textContent = ''; lg.hidden = !overlays.size;
@@ -190,7 +191,7 @@ export function mountExtensions(env) {
       if (ov.brief) row.append(h('div', { class: 'lgbrief' }, ov.brief)); // the note in one line, under the title: shown where the note itself is hidden (the phone legend)
       if (ov.kind === 'points' || ov.kind === 'vectors' || ov.kind === 'surface' || ov.kind === 'slice') {
         row.append(h('div', { class: 'lgbar', style: `background:${cssGradient()}` }), h('div', { class: 'lgt' }, legendTicks(o.range).map((t) => h('span', {}, String(t)))));
-        const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? `one value per vertex on ${ov.body} · tap the surface to read it` : `${gridText(ov.field.grid)} · tap the slice to read it`;
+        const what = ov.kind === 'points' ? `${ov.values.length} points · tap a point to read it` : ov.kind === 'vectors' ? `${ov.values.length} samples drawn as ${ov.lines ? 'streamlines' : `arrows, longest ${+vectorScale(ov).maxLen.toFixed(1)} mm for the top of the range`} · colour is the speed · tap one to read it` : ov.kind === 'surface' ? `one value per ${ov.per === 'triangle' ? 'face' : 'vertex'} on ${ov.body} · tap the surface to read it` : `${gridText(ov.field.grid)} · tap the slice to read it`;
         row.append(h('div', { class: 'tag' }, `${ov.unit ? 'unit ' + ov.unit + ' · ' : ''}${what}${gk && grouped.get(gk) > 1 ? ` · all ${grouped.get(gk)} bodies` : ''}${ov.note ? ' · ' + ov.note : ''}`));
         if (ov.kind === 'slice' && ov.onSlice) {
           const n = sliceCount(ov.field, ov.axis);

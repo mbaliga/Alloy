@@ -321,9 +321,9 @@ async function printCost(input, override, ctx) {
   return { settings: s, warnings: [...warnings, ...notes], bodies, grams, support, metres: bodies.reduce((a, b) => a + b.metres, 0), hours, cooled: plate.layers ? plate.cooled / plate.layers : 0, filament, power, machine, failed: total - filament - power - machine, total };
 }
 
-/** Angle past upright of each face that hangs over open air, per vertex, in degrees (0 = upright or facing up, 90 = a level ceiling); faces on the bed are 0. */
+/** Angle past upright of each face that hangs over open air, one per triangle, in degrees (0 = upright or facing up, 90 = a level ceiling); faces on the bed are 0. */
 function overhangField(body, project) {
-  const p = body.positions, idx = body.indices, o = resolveOrient(project, { name: body.name }, { pos: p, idx }), d = o.down, out = new Float32Array(p.length / 3);
+  const p = body.positions, idx = body.indices, o = resolveOrient(project, { name: body.name }, { pos: p, idx }), d = o.down, out = new Float32Array(idx.length / 3);
   let bed = -Infinity; const along = (i) => p[i] * d[0] + p[i + 1] * d[1] + p[i + 2] * d[2];
   for (let i = 0; i < p.length; i += 3) bed = Math.max(bed, along(i));
   let flip = 1; if (signedVolume(p, idx) < 0) flip = -1;
@@ -333,7 +333,7 @@ function overhangField(body, project) {
     const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz); if (l < 1e-12) continue;
     const ang = Math.asin(pcClamp(flip * (nx * d[0] + ny * d[1] + nz * d[2]) / l, -1, 1)) * 180 / Math.PI;
-    if (ang > 0) for (const i of [idx[t], idx[t + 1], idx[t + 2]]) out[i] = Math.max(out[i], ang);
+    if (ang > 0) out[t / 3] = ang;
   }
   return out;
 }
@@ -357,7 +357,7 @@ forge.analysis.register('print-cost', {
       ...(r.cooled > 0.3 ? [`${Math.round(r.cooled * 100)} % of the layers are so small that the printer waits for them to cool. Printing several at once costs little extra time.`] : []),
       'Your slicer has the last word: it knows your printer. Heating up, purging and colour changes are not counted.',
     ];
-    const fields = s.supports || r.support ? input.bodies.filter((b) => r.bodies.some((x) => x.name === b.name)).slice(0, 16).map((b) => ({ name: `overhang:${b.name}`, unit: '°', kind: 'surface', body: b.name, group: 'overhang', data: overhangField(b, input.project), range: [0, 90], brief: 'Past 45° prints on supports', note: 'How far each face leans out over open air as it is printed. Past 45° it needs supports.' })) : [];
+    const fields = s.supports || r.support ? input.bodies.filter((b) => r.bodies.some((x) => x.name === b.name)).slice(0, 16).map((b) => ({ name: `overhang:${b.name}`, unit: '°', kind: 'surface', per: 'triangle', body: b.name, group: 'overhang', data: overhangField(b, input.project), range: [0, 90], brief: 'Past 45° prints on supports', note: 'Lean over open air' })) : [];
     ctx.progress(1);
     return { summary: rows, fields, warnings: [...r.warnings, ...say], validity: 'estimate' };
   },

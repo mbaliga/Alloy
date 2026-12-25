@@ -7,7 +7,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { VIEW_DIRS, classifyView, dirAngles } from './viewnav.js';
 import { orientBox, tintFor, rotInFile } from '../../packages/core/src/assembly.js';
 import { num, VIEWPORT, bedSize } from '../../packages/core/src/tokens.js';
-import { colorsFor, nearestPoint, interpolateSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from '../../packages/core/src/ext/overlay.js';
+import { colorsFor, nearestPoint, interpolateSurface, flatSurface, sampleVoxel, sliceImage, slicePlane, vectorSegments } from '../../packages/core/src/ext/overlay.js';
 
 // viewport tokens (packages/tokens/theme.json): the two themes and the fixed viewport colours
 const vpTheme = (t) => ({ bg: num(t.bg), line: t.line_rgb, glow: t.glow_rgb, edge: num(t.edge), vol: num(t.vol), grey: t.grey });
@@ -570,9 +570,10 @@ export function createView(el, cb) {
         l.computeLineDistances(); l.position.set(...c); l.renderOrder = 8; overlayGroup.add(l);
       } else if (ov.kind === 'surface') {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(ov.mesh.pos), 3));
-        g.setIndex(new THREE.BufferAttribute(Uint32Array.from(ov.mesh.idx), 1));
-        g.setAttribute('color', new THREE.BufferAttribute(colorsFor({ values: ov.values }, range), 3));
+        const flat = ov.per === 'triangle' ? flatSurface(ov.mesh.pos, ov.mesh.idx, ov.values) : null; // one colour per triangle: no blending across an edge
+        g.setAttribute('position', new THREE.BufferAttribute(flat ? flat.positions : Float32Array.from(ov.mesh.pos), 3));
+        if (!flat) g.setIndex(new THREE.BufferAttribute(Uint32Array.from(ov.mesh.idx), 1));
+        g.setAttribute('color', new THREE.BufferAttribute(colorsFor({ values: flat ? flat.values : ov.values }, range), 3));
         const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
         m.renderOrder = 7; m.userData.overlay = ov; overlayGroup.add(m);
       } else if (ov.kind === 'slice') {
@@ -604,7 +605,7 @@ export function createView(el, cb) {
     for (const hit of ray.intersectObjects(meshes, false)) {
       const ov = hit.object.userData.overlay; if (!ov) continue;
       const p = hit.point.toArray();
-      const value = ov.kind === 'surface' ? interpolateSurface(ov.mesh.pos, ov.mesh.idx, ov.values, hit.faceIndex, p) : sampleVoxel(ov.field, p[0], p[1], p[2]);
+      const value = ov.kind === 'surface' && ov.per === 'triangle' ? ov.values[hit.faceIndex] : ov.kind === 'surface' ? interpolateSurface(ov.mesh.pos, ov.mesh.idx, ov.values, hit.faceIndex, p) : sampleVoxel(ov.field, p[0], p[1], p[2]);
       if (value == null || !Number.isFinite(value)) continue;
       return { value, position: p, label: ov.label, unit: ov.unit, validity: ov.validity, range: ov.range, distance: 0 };
     }

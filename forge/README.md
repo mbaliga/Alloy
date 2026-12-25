@@ -206,6 +206,12 @@ Forge has one package format (`.alloyext`) and one host. **What a package asks f
 Removing a package never breaks a project. Its features stay in the file untouched, marked "needs <name>" and skipped in builds with a visible warning; its checks show as "needs <name>" rows that do not gate; reinstalling restores everything. Check rows with `validity: "experimental"` are shown but never decide the verdict.
 
 - Authors: [docs/EXTENSION_API.md](../docs/EXTENSION_API.md) (generated from `src/ext/api-spec.js`, so it cannot drift), manifest schema in `src/ext/manifest.js`, two samples in `examples/ext/` (`sample-rib`: a plugin, `sample-probe`: an extension), `node tools/pack-ext.mjs <dir> <out.alloyext>`.
+- **The packages that come with Forge** (`examples/ext/`, listed in Settings > Extensions with an icon, a line on what each is for, and one tap to add). Nothing is installed for you, and each one asks before it is added.
+  - *Fitting it somewhere*: Desk stand, Wall mount, DIN rail clip, **Strain relief** (a tongue with a slot, so a cable tie holds the cable and not the plug), **Battery bay** (a holder for AA, AAA or 18650 cells on the outside of the case).
+  - *Knowing before you print*: **Print cost**, Heat (estimate), Heat 3D, Airflow, Strength, Fatigue, Joint and creep, Modes and vibration, Shock, Alloy Runner.
+  - *Parts and looks*: Component library, and the styles Workshop, **Lichen** and **Kiln**.
+- **Print cost** (`examples/ext/print-cost`, source `analysis/print-cost/package-main.js`, a plugin) estimates filament, supports, time and money from the exact mesh, without slicing. Compared with PrusaSlicer 2.7.2 on cases it was not tuned on, filament is within 5.2 % (mean 1.6 %) and supports within 13.8 %; time is the weak part, up to 36 % off at the worst. The prices, the material and the printer profile are settings. Its picture shows how far each face leans over open air.
+- A field on a mesh may carry **one value per triangle** (`per: 'triangle'`) as well as one per vertex, so a flat face keeps one flat color.
 - Design and scope: [docs/EXTENSIONS_SPEC.md](../docs/EXTENSIONS_SPEC.md) (this is milestone X0).
 - Integrity is tamper-evidence (a SHA-256 over the files and the manifest), not a signature. The Worker sandbox is defence in depth, not a hard boundary; see "Security model" in EXTENSION_API.md.
 

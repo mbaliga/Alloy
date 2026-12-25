@@ -163,6 +163,7 @@ export function fmtValue(metric, value, unit) {
   if (/^use_(?:period|settle_time|cool_time)$/i.test(String(metric))) return fmtDur(value); // a time in the words a person uses: 10 min, 1.5 h
   if (YESNO.has(String(metric).toLowerCase()) && (value === 0 || value === 1)) return value ? 'yes' : 'no'; // a flag reads as a word, never as 1 or 0
   if (/(error|residual)/i.test(String(metric)) && Math.abs(value) < 1e-3) return 'about 0' + u;
+  if (/^(print_cost|cost_\w+)$/.test(String(metric))) return value.toFixed(2) + u; // money, always with its cents
   const d = unit in DEC ? DEC[unit] : null;
   let s;
   if (d != null) s = value.toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');

@@ -2,6 +2,7 @@
 // (invalid, na) through the result model and the check rows. Pure, headless.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { shareRanges } from '../packages/core/src/ext/overlay.js';
 import { verdictFor, analysisKind, assumedPower } from './src/analysis/verdict.js';
 import { etaSeconds, etaText, autoQuality, loadHistory, remember } from './src/analysis/eta.js';
 import { finalizeResult, validateResult } from './src/analysis/result.js';
@@ -89,6 +90,7 @@ test('strength: one plain sentence (survives ... with a wide margin / at risk at
   assert.match(v.tip, /not a drop test/); assert.match(v.tip, /0\.58 MPa against 45 MPa yield/); assert.match(v.tip, /safety factor 44/); assert.match(v.tip, /voxel edge/); assert.ok(!/MPa/.test(v.text) && !/voxel/.test(v.text), 'no technical words in the sentence');
   const at = (where) => ({ summary: rows({ max_von_mises: 40, min_safety_factor: 1.1 }).map((x) => (x.metric === 'min_safety_factor' ? { ...x, where } : x)), warnings: [], fields: [], validity: 'estimate' });
   v = verdictFor({ id: 'structural', result: at([55, 10, 15]), setup: setup([], [body]), settings: { preset: 'drop', drop_m: 1 }, limits: LIM, bbox }); assert.equal(v.level, 'warn'); assert.match(v.text, /^Strength: at risk at the right end\. It may crack or deform in a 1 m drop onto its flat side: the margin is thin \(safety factor 1\.1/);
+  for (const [dir, words] of [['-y', 'its flat side'], ['-z', 'a long edge'], ['+x', 'its end']]) assert.match(verdictFor({ id: 'structural', result: r, setup: setup([], [body]), settings: { preset: 'drop', drop_m: 2, preset_dir: dir }, limits: LIM, bbox }).text, new RegExp(`survives a 2 m drop onto ${words} with`), 'the sentence names the side it falls on');
   v = verdictFor({ id: 'structural', result: at([30, 10, 29]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk at the top/);
   v = verdictFor({ id: 'structural', result: at([30, 10, 15]), setup: setup([], [body]), settings: {}, limits: LIM, bbox }); assert.match(v.text, /at risk in the middle/);
   v = verdictFor({ id: 'structural', result: { ...r, summary: rows({ max_von_mises: 90, min_safety_factor: 0.5 }) }, setup: setup([], [body]), settings: {}, limits: LIM }); assert.equal(v.level, 'bad'); assert.match(v.text, /would likely break/); assert.match(v.text, /the loads you set/);
@@ -161,4 +163,25 @@ test('heat: the assumed-power words follow its basis (an imported file, the temp
   assert.match(v('file'), /\(the imported file has no power information\)/);
   assert.match(v('template'), /\(the template's board power is assumed\)/); assert.ok(!/file/.test(v('template')));
   assert.match(v(null), /\(nothing sets the board power\)/);
+});
+
+test('screws, frequencies and shock: a sentence from the numbers, never a list of metric names', () => {
+  const val = (o, flags = []) => ({ summary: rows(o), flags, warnings: [], fields: [], validity: 'estimate' }), F = (o) => ({ id: 'x', mechanism: 'creep', severity: 'low', margin: 5, why: 'why.', ...o });
+  const j = (left, flags, id = 'CAP1') => ({ [`${id}.preload_end_of_life_min`]: left, [`${id}.required_clamp`]: 125 });
+  const joints = (r) => verdictFor({ id: 'joint-creep', result: r }), modes = (r) => verdictFor({ id: 'modal', result: r }), shock = (r) => verdictFor({ id: 'shock', result: r, limits: LIM });
+  assert.deepEqual([joints(val({ ...j(145), ...j(150, [], 'CAP2') })).level, joints(val({ ...j(145), ...j(150, [], 'CAP2') })).text], ['ok', 'All 2 joints keep the grip they need to the end of its life.']);
+  assert.equal(joints(val({ ...j(38), ...j(0, [], 'CAP2') })).text, 'At risk: CAP2 loses all its grip by the end of its life and needs 125 N, and 1 more joint falls short.');
+  let v = joints(val(j(145), [F({ severity: 'high', why: 'The head bears on PLA at 90 MPa.' })])); assert.equal(v.level, 'bad'); assert.match(v.text, /keeps the grip it needs, but look at this: The head bears on PLA/);
+  assert.match(joints(val({}, [F({ id: 'joints:none', mechanism: 'data_gap', margin: null })])).text, /^No screws to check yet/);
+  v = modes(val({ lowest_frequency: 3880.7 }, [F({ id: 'gap:component-mass', mechanism: 'data_gap', margin: null })])); assert.equal(v.text, 'It rings lowest at about 3881 Hz. Some parts have no weight yet, so the real one is lower.'); assert.equal(v.level, 'info');
+  assert.equal(shock(val({ shock_drop_safety_factor: 18, shock_recoil_safety_factor: 1000 })).text, 'The case survives the drop with a wide margin (safety factor 18).');
+  v = shock(val({ shock_drop_safety_factor: 18 }, [F({ id: 'shock:accel:drop:SOC', mechanism: 'shock', metric: 'part_acceleration_margin', value: 1304, limit: 1000, margin: 0.767, severity: 'high' })])); assert.equal(v.level, 'bad'); assert.equal(v.text, 'At risk: SOC takes about 1304 g in the drop and is rated for 1000 g.');
+  assert.match(shock(val({ shock_drop_safety_factor: 1.4 })).text, /^At risk: the case may crack or deform in the drop \(safety factor 1\.4\)/);
+  for (const r of [joints(val(j(145))), modes(val({ lowest_frequency: 900 })), shock(val({ shock_drop_safety_factor: 3 }))]) assert.ok(!/_|Result:/.test(r.text), r.text);
+});
+
+test('overlays of one group share one color scale, others keep their own', () => {
+  const o = (values, group, extId = 'a') => ({ extId, ov: { kind: 'surface', values: Float32Array.from(values), group } });
+  const [shell, cap, alone, other] = shareRanges([o([0, 0.98], 'm1'), o([0.01, 0.03], 'm1'), o([5, 9], null), o([2, 3], 'm1', 'b')]);
+  assert.deepEqual(shell.range, cap.range); assert.ok(Math.abs(cap.range[1] - 0.98) < 1e-6 && cap.range[0] === 0); assert.deepEqual(alone.range, [5, 9]); assert.deepEqual(other.range, [2, 3]);
 });

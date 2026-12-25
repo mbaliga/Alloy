@@ -26,8 +26,7 @@ for (const [name, vp, touch] of [['desktop', { width: 1280, height: 860 }, false
   assert.ok(await page.$eval('#extc-body img.xicon', (i) => i.src.startsWith('data:image/svg+xml')), 'the permission prompt shows whose package it is'); if (shots) await page.screenshot({ path: path.join(shots, `consent-${name}.png`) });
   await page.click('#extc-ok'); await page.waitForSelector('.xpkg[data-ext="xyz.mdhv.print-cost"].on img.xicon'); assert.equal(await page.textContent(btn), '✓ installed'); await page.click('#extclose');
   // the tap: one plain sentence, and the faces that need supports drawn on the model
-  await page.evaluate(() => document.querySelector('[data-an="cost"]')?.click()); if (!(await page.isVisible('#an-run'))) await page.evaluate(() => document.querySelector('#t-analyze,#n-analyze')?.click());
-  await page.waitForSelector('#an-run', { timeout: 10000 }); await page.click('#an-run');
+  await page.evaluate(() => window.__af.openAnalysis('cost', { run: true }));
   await page.waitForFunction(() => /About [\d.]+ EUR and [\d.]+ (h|min) to print/.test(document.querySelector('#p-analyze')?.textContent || ''), null, { timeout: 60000 });
   if (shots) await page.screenshot({ path: path.join(shots, `cost-${name}.png`) });
   await ctx.close(); console.log(`ok ${name}`);
