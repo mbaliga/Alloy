@@ -18,7 +18,7 @@ async function open(o = {}, c0 = null) {
 const ok = async ({ bad, out }) => { assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); };
 const st = (p, f) => p.evaluate(f);
 const guides = (p) => st(p, () => window.__draft.S.doc.pages.find((q) => q.id === window.__draft.S.page).guides);
-async function screenOf(p, axis, pos) { return st(p, ([a, v]) => { const { S } = window.__draft, r = document.querySelector('#cv').getBoundingClientRect(); return a === 'x' ? r.left + (v - S.cam.x) * S.cam.z : r.top + (v - S.cam.y) * S.cam.z; }, [axis, pos]); }
+async function screenOf(p, axis, pos) { return p.evaluate(([a, v]) => { const { S } = window.__draft, r = document.querySelector('#cv').getBoundingClientRect(); return a === 'x' ? r.left + (v - S.cam.x) * S.cam.z : r.top + (v - S.cam.y) * S.cam.z; }, [axis, pos]); }
 
 const TESTS = {
   async 'desktop: a guide is pulled from the ruler, snapped, typed in another unit, locked, removed and undone'() {
@@ -48,10 +48,10 @@ const TESTS = {
     await p.click('#zoomv'); await p.click('[data-zoom="Zoom to 100%"]'); await p.waitForFunction(() => document.querySelector('#zoomv').textContent === '100%');
     const cvb = await p.locator('#cv').boundingBox(); await p.mouse.move(cvb.x + 400, cvb.y + 300); const z0 = await st(p, () => window.__draft.S.cam.z); await p.keyboard.down('Control'); await p.mouse.wheel(0, -300); await p.keyboard.up('Control');
     assert.ok(await st(p, () => window.__draft.S.cam.z) > z0, 'Ctrl+wheel zooms in'); await p.keyboard.press('Shift+Digit1'); await shot('inches');
-    const dark = await st(p, () => getComputedStyle(document.body).backgroundColor); await p.click('#theme'); assert.equal(await st(p, () => document.body.classList.contains('light')), true); assert.notEqual(await st(p, () => getComputedStyle(document.body).backgroundColor), dark); await shot('light');
+    const dark = await st(p, () => getComputedStyle(document.body).backgroundColor); const was = await st(p, () => document.body.classList.contains('light')); await p.click('#theme'); assert.equal(await st(p, () => document.body.classList.contains('light')), !was); assert.notEqual(await st(p, () => getComputedStyle(document.body).backgroundColor), dark); await shot('light');
     await st(p, () => { const d = window.__draft; d.change([{ op: 'add_guide', page: d.S.page, axis: 'x', pos: 42 }]); });
     await p.waitForTimeout(700); const t2 = await open({}, c); const back = await st(t2.p, () => window.__draft.S.doc);
-    assert.equal(back.units, 'in'); assert.equal(back.grid.size, 5); assert.equal(back.pages[0].guides.at(-1).pos, 42); assert.equal(await st(t2.p, () => document.body.classList.contains('light')), true);
+    assert.equal(back.units, 'in'); assert.equal(back.grid.size, 5); assert.equal(back.pages[0].guides.at(-1).pos, 42); assert.equal(await st(t2.p, () => document.body.classList.contains('light')), !was, 'the theme picked survives a reload');
     await ok(t); await ok(t2); await c.close();
   },
   async 'phone: nothing spills off the screen, every control is a 44 px target, one finger pans and pages can be added'() {
@@ -64,7 +64,9 @@ const TESTS = {
     const cdp = await t.c.newCDPSession(p); const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
     await tp('touchStart', cvb.x + 200, cvb.y + 300); for (let i = 1; i <= 6; i++) await tp('touchMove', cvb.x + 200 - i * 15, cvb.y + 300); await tp('touchEnd');
     assert.ok(await st(p, () => window.__draft.S.cam.x) > x0, 'a one-finger drag pans');
-    await p.tap('[data-act=addpage]'); assert.equal(await st(p, () => window.__draft.S.doc.pages.length), 2); await p.tap('#set'); await p.waitForSelector('#sheet:not([hidden])'); await shot('phone-settings');
+    await p.waitForTimeout(100); const at = await st(p, () => { const r = document.querySelector('[data-act=addpage]').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && e.closest('[data-act]') ? e.closest('[data-act]').dataset.act : e && e.outerHTML.slice(0, 80); });
+    assert.equal(at, 'addpage', 'nothing covers Add a page');
+    await p.tap('[data-act=addpage]'); assert.equal(await st(p, () => window.__draft.S.doc.pages.length), 2, `page not added; page errors: ${t.bad.join(' | ')}; note: ${await p.textContent('#note')}`); await p.tap('#set'); await p.waitForSelector('#sheet:not([hidden])'); await shot('phone-settings');
     const sh = await p.locator('#sheet').boundingBox(); assert.ok(sh.x >= 0 && sh.x + sh.width <= 390); await ok(t); await t.c.close();
   },
 };
