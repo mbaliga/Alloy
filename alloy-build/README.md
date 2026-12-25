@@ -22,16 +22,19 @@ npm run serve      # then open http://localhost:8766
 | Draw a room | **Room**, press at one corner, then the other, or type `6x4`: the clear size inside its walls |
 | Raise the floor above the ground | Tap the level twice and set its height, or Settings, **Ground outside** |
 | Push or pull | **Push**, drag any face, then type the distance to correct it |
-| Type a size | Type while drawing. `3.2`, `3200mm`, `12'6"` and `1+2.5` all work |
+| Type a size | Type while drawing. `3.2`, `3200mm`, `12'6"` and `1+2.5` all work. After a push it corrects that push, until something else changes |
 | Set a room's width | **Push** in plan view, point at the wall from inside the room, press, type the clear size |
 | Draw a curve | **Wall**, choose Curved: two ends, then where its middle goes |
 | Trace a drawing | File, **Trace a drawing**: a DXF, PNG or JPEG. Tap both ends of a length you know and type it |
 | Repeat or copy | Select, then Copy, Repeat, Mirror or Group. A repeat follows its original |
+| Work without a pointer | **L** lists every part, level by level. Choose one, then push a face or add a door or window by typing. A typed room goes beside the others |
 | Move the view | Drag empty space, or right-drag while drawing. Scroll to zoom. On touch, two fingers. With a pen, fingers move the view |
 | Change it in words | Settings, pick a provider and add your own key, then use the prompt bar |
-| Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ, STL |
+| Get drawings out | Export: PDF set, IFC4, DXF, SVG, CSV, OBJ with its materials, STL. Parts that cannot be built are named first, and in the file |
 
-A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in a formula.
+A named size (Settings, Parameters: `bay = 3600` in mm, or `bay = 3.6m`) works in any size box and while drawing, also in a formula. A bare number in a formula is in the building's unit where it is a length: in metres `bay-0.5` is half a metre less, and `bay*2` is twice. The box shows what it comes to. A parameter under 10 counts as a plain number. In the file, formulas are in mm.
+
+Open in two tabs, Build saves from one of them: the other asks which building stays, and sets the other one aside.
 
 ## Code
 
@@ -40,6 +43,10 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/path.js` | Straight and curved wall lines |
+| `src/names.js` | Which room a name belongs to when walls move |
+| `src/size.js` | Typed sizes and formulas |
+| `src/place.js`, `src/bynumber.js` | Openings, rooms and faces by number, and the list of parts |
+| `src/keep.js`, `src/provider.js` | The saved building, two tabs, and a key for each provider |
 | `src/dxf-in.js`, `src/trace.js` | Reading a DXF, and drawings under the model |
 | `src/project.js`, `src/drawings.js`, `src/paper.js`, `src/ink.js` | Cuts and hidden-line removal, drawings, then SVG, PDF and DXF. Writing in any script for the PDF |
 | `src/ifc.js`, `src/meshfile.js`, `src/schedule.js`, `src/sun.js` | IFC4, OBJ and STL, lists, sun |
@@ -64,6 +71,7 @@ What has and has not been checked:
 | DXF in | One file written by `ezdxf`, compared with its own extents |
 | A real house from its printed plan | The Honor, 1921, 198 m²: see the product plan |
 | Sun | A published worked example, within 0.05° |
+| Typed sizes, keys, two tabs, room names, locks, missing parts | `npm test`; their steps in `test/ui.mjs` have not been run in a browser yet |
 | Drawing, typing, pushing, touch, export, light and dark | Headless Chromium with software graphics and simulated touch |
 | A building of 1,500 parts on 14 floors | Timed by hand in a simulated browser: a window change 0.2 s, an A1 drawing set 10 s |
 | **Not checked** | A real phone, tablet or pen; Safari and Firefox; Revit, Archicad or Solibri; a live model with a real key; DXF files from AutoCAD, Revit or Archicad |

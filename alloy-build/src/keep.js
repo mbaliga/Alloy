@@ -2,12 +2,20 @@
 import { emptyDoc, migrate, OpError } from './doc.js';
 import { SAMPLES, sample } from './samples.js';
 
-const flat = (d) => JSON.stringify({ ...d, uid: '' }, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((n) => [n, v[n]])) : v));
+const flat = (d) => JSON.stringify({ ...d, uid: '', ...(Array.isArray(d?.rooms) ? { rooms: d.rooms.map(({ walls, ...r }) => r) } : {}) }, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((n) => [n, v[n]])) : v));
 /** True when the building holds something a person would miss: anything but an empty page or a sample as it comes. Undo says nothing: it is empty after a reload. */
 export function hasWork(doc) { if (!doc) return false; const it = flat(migrate(doc)); return ![emptyDoc(), ...Object.keys(SAMPLES).map((k) => sample(k))].some((d) => flat(migrate(d)) === it); }
 
-/** Moves a saved building that cannot be opened aside, with the drawings it traces, next to any that are there. store: { get(k, d), set(k, v) true when kept }. */
-export function setAside(store, doc) { const assets = {}; for (const u of Array.isArray(doc?.underlays) ? doc.underlays : []) { const a = store.get('asset.' + u?.asset, null); if (a) assets[u.asset] = a; } const one = Object.keys(assets).length ? { ...doc, assets } : doc, old = store.get('aside', null) || []; return old.some((x) => JSON.stringify(x) === JSON.stringify(one)) || store.set('aside', [...old, one]); }
+/** Moves a saved building that cannot be opened aside, with the drawings it traces, next to any that are there. store: { get(k, d), set(k, v) true when kept }; own: the drawings this page holds itself, as Map(id -> drawing). */
+export function setAside(store, doc, own = new Map()) { const assets = {}; for (const u of Array.isArray(doc?.underlays) ? doc.underlays : []) { const a = own.get(u?.asset) || store.get('asset.' + u?.asset, null); if (a) assets[u.asset] = a; } const one = Object.keys(assets).length ? { ...doc, assets } : doc, old = store.get('aside', null) || []; return old.some((x) => JSON.stringify(x) === JSON.stringify(one)) || store.set('aside', [...old, one]); }
+// Two tabs with a building each and one place to save (packages/pwa/src/tabs.js finds out). Whichever one stays, the other is set aside first. Both give false when there is no room for that: then nothing has changed.
+/** The building saved by the other tab stays: this tab's goes aside, if there is work in it. */
+export function giveWay(store, doc, own) { return flat(store.get('doc', null)) === flat(doc) || !hasWork(doc) || setAside(store, doc, own); }
+/** This tab's building stays: the saved one goes aside, and the drawings this one traces go back to where a reload looks for them. */
+export function takeOver(store, doc, own) {
+  const old = store.get('doc', null); let work = !!old; try { work = work && flat(old) !== flat(doc) && hasWork(old); } catch (_) { /* one this Build cannot read is kept too */ }
+  if (work && !setAside(store, old)) return false; for (const [k, a] of own) store.set('asset.' + k, a); return true;
+}
 /** What to open at the start: { doc or null, aside: buildings set aside, why, hold }. hold: it could not be moved aside, so nothing may be saved until the person has it. */
 export function firstDoc(store, opens = () => {}) {
   const old = store.get('doc', null); let doc = null, why = '', hold = false;

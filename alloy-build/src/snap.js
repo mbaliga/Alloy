@@ -35,7 +35,7 @@ export function snap(q, { walls = [], points = [], ghosts = [], from = null, tol
   return { p, kind, guides: guides.map(([c]) => [c, p]), d: 0 };
 }
 
-const UNIT = { mm: 1, cm: 10, m: 1000, ft: 304.8, "'": 304.8, in: 25.4, '"': 25.4 };
+export const UNIT = { mm: 1, cm: 10, m: 1000, ft: 304.8, "'": 304.8, in: 25.4, '"': 25.4 };
 /** Typed size to mm. "3.2" is in the document's unit; 3200mm, 3.2m, 12'6", 5ft 3in, 10+2.5 all work. NaN when it is not a size. */
 export function parseLen(s, units = 'm') {
   s = String(s).trim().toLowerCase().replace(/,/g, '.').replace(/[’′]/g, "'").replace(/[”″]/g, '"'); if (!s) return NaN;
@@ -43,8 +43,10 @@ export function parseLen(s, units = 'm') {
   const neg = s[0] === '-'; let t = 0, r = neg ? s.slice(1) : s, last = null; while (r) { const m = /^\s*(\d*\.?\d+)\s*(mm|cm|m|ft|in|'|")?/.exec(r); if (!m) return NaN; const u = m[2] || (last && UNIT[last] === 304.8 ? 'in' : null); if (!u) return NaN; t += Number(m[1]) * UNIT[u]; last = u; r = r.slice(m[0].length).trim(); } return neg ? -t : t;
 }
 function calc(s) { let i = 0; const ws = () => { while (s[i] === ' ') i++; }, atom = () => { ws(); if (s[i] === '-') { i++; return -atom(); } if (s[i] === '+') { i++; return atom(); } if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') throw 0; return v; } const m = /^\d*\.?\d+/.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return Number(m[0]); }, prod = () => { let v = atom(); for (ws(); s[i] === '*' || s[i] === '/'; ws()) v = s[i++] === '*' ? v * atom() : v / atom(); return v; }, sum = () => { let v = prod(); for (ws(); s[i] === '+' || s[i] === '-'; ws()) v = s[i++] === '+' ? v + prod() : v - prod(); return v; }; const v = sum(); ws(); if (i < s.length) throw 0; return v; }
-/** Two sizes, for a rectangle: "4 x 3", "4; 3", "4 3". */
-export function parsePair(s, units) { const p = String(s).split(/\s*[x×;]\s*|\s+(?=\d)/i).map((v) => parseLen(v, units)); return p.length === 2 && p.every((v) => v > 0) ? p : null; }
+/** The two halves of "4 x 3", "4; 3", "4 3" or "bay x 3". An x inside a name is not a break. */
+export const splitPair = (s) => { s = String(s).trim(); const a = /^[\s\d.,;x×*+/()'"-]*(?:(?:mm|cm|m|ft|in)\b[\s\d.,;x×*+/()'"-]*)*$/i.test(s) ? s.split(/\s*[x×;]\s*|\s+(?=\d)/i) : s.split(/\s*[×;]\s*|\s+x\s+|(?<=\d)x(?=[\d(])/i); return a; };
+/** Two sizes, for a rectangle. */
+export function parsePair(s, units) { const p = splitPair(s).map((v) => parseLen(v, units)); return p.length === 2 && p.every((v) => v > 0) ? p : null; }
 
 /** Which semantic face of an element a surface normal is. Used by push and pull. */
 export function faceOf(o, normal, point) {
@@ -58,7 +60,7 @@ export function faceOf(o, normal, point) {
     case 'column': { const a = (o.dir || 0) * Math.PI / 180, u = [Math.cos(a), Math.sin(a)]; return flat ? (z > 0 ? 'top' : null) : o.shape === 'round' ? 'x' : Math.abs(x * u[0] + y * u[1]) > 0.7 ? 'x' : 'y'; }
     case 'stair': return flat ? null : by(o.v, 'left', 'right');
     case 'roof': return z > 0.1 ? 'top' : 'eave';
-    case 'slab': case 'volume': { if (flat) return z > 0 ? 'top' : 'bottom'; let b = -1, bd = 60; o.pts.forEach((p, i) => { const q = o.pts[(i + 1) % o.pts.length], n = left(unit(sub(q, p))), d = onSegment(point, p, q).d; if (-(n[0] * x + n[1] * y) > 0.7 && d < bd) { bd = d; b = i; } }); return b >= 0 ? 'edge:' + b : null; }
+    case 'slab': case 'volume': { if (flat) return z > 0 ? 'top' : 'bottom'; let b = -1, bd = 60; for (const P of o.all?.length > 1 ? o.all : [o.pts]) P.forEach((p, i) => { const q = P[(i + 1) % P.length], n = left(unit(sub(q, p))), d = onSegment(point, p, q).d; if (-(n[0] * x + n[1] * y) > 0.7 && d < bd) { bd = d; b = i; } }); return b >= 0 ? 'edge:' + b : null; }
   }
   return null;
 }

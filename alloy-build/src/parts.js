@@ -58,6 +58,8 @@ function gableWings(M, r) {
     if (Math.abs(s.q[k] - m.q[k]) < 2 && s.q[k + 2] > m.q[k + 2] + 2) { s.q[k] = c; s.clip[k] = 1; } else if (Math.abs(s.q[k + 2] - m.q[k + 2]) < 2 && s.q[k] < m.q[k] - 2) { s.q[k + 2] = c; s.clip[k + 2] = 1; } } });
   return W;
 }
+/** The roof piece over a point, for a roof on more than one block. */
+const pieceOf = (r, p) => { const q = r.all?.length > 1 && (r.all.find((o) => inside(p, offset(o, 5))) || r.all.find((o) => inside(p, offset(o, r.overhang)))); return q ? { ...r, pts: q } : r; };
 const falls = (r) => (r.dir != null ? r : { ...r, dir: r.kind === 'shed' ? shedDir(r) : undefined });
 /** The sloping planes of a pitched roof, wing by wing: [{ has(p), planes: [{ p, in, z }] }], z = the height at p, rising along `in` by tan(pitch). */
 export function roofPlanes(r0, lift = 0) {
@@ -114,7 +116,7 @@ function gabled(body, c, deg, w, len, z0, zs, rise) {
 }
 /** Where a dormer sits: worked out from the roof it is on. Throws in plain words when it does not fit. */
 export function dormerFit(o) {
-  const r = o.onRoof; if (!r || r.empty) throw new Error('A dormer needs a roof with walls under it'); if (r.kind === 'flat') throw new Error('A dormer needs a pitched roof'); const lift = r.t / cos(r.pitch), P = roofPlanes(r, lift), q = roofAt(P, o.at, r.pitch); if (!q) throw new Error('This dormer is off its roof');
+  const r = o.onRoof && pieceOf(o.onRoof, o.at); if (!r || r.empty) throw new Error('A dormer needs a roof with walls under it'); if (r.kind === 'flat') throw new Error('A dormer needs a pitched roof'); const lift = r.t / cos(r.pitch), P = roofPlanes(r, lift), q = roofAt(P, o.at, r.pitch); if (!q) throw new Error('This dormer is off its roof');
   const k = tan(r.pitch), rise = o.kind === 'gable' ? o.w / 2 * tan(o.pitch) : 0, inn = q.in, deep = (o.h + rise + 150) / k, back = roofAt(P, along(o.at, inn, deep), r.pitch); if (!back || Math.abs(back.z - (q.z + deep * k)) > 60) throw new Error('This dormer reaches past the ridge. Make it lower, or move it down the slope');
   const v = left(mul(inn, -1)); for (const s of [-1, 1]) { const e = roofAt(P, along(o.at, v, s * o.w / 2), r.pitch); if (!e || Math.abs(e.z - q.z) > 60) throw new Error('This dormer runs off the side of its slope. Move it or make it narrower'); }
   return { z: q.z, in: inn, out: mul(inn, -1), v, k, rise, deep, lift, zs: q.z + o.h, under: q.z - lift - 50 };
@@ -144,9 +146,10 @@ export function partsOf(model, o) {
 function shapesOf(model, o) {
   if (o.empty) return [];
   const P = (role, features, mat = o.mat, key = o.id) => ({ key, id: o.id, el: o, mat, role, features });
+  if (o.all?.length > 1) return o.all.flatMap((pts, i) => { const key = (k) => (i ? k + '/' + (i + 1) : k); try { return shapesOf(model, { ...o, pts, all: null, dormers: o.dormers?.filter((d) => pieceOf(o, d.at).pts === pts) }).map((p) => ({ ...p, el: o, key: key(p.key) })); } catch (e) { return [{ key: key(o.id), id: o.id, error: String(e.message || e) }]; } }); // one body over each block; one that cannot be made does not take the others along
   switch (o.type) {
     case 'wall': {
-      const r = o.lv.roof, pitched = r && !r.empty && r.kind !== 'flat' && !o.src.h && o.h2 == null && o.h >= 1800, h = o.t / 2, assets = {}, top = pitched ? Math.max(o.z1, r.z0) + roofRise(falls(r)) : o.z1; let under = null;
+      const r = o.lv.roof && pieceOf(o.lv.roof, o.mid), pitched = r && !r.empty && r.kind !== 'flat' && !o.src.h && o.h2 == null && o.h >= 1800 && inside(o.mid, offset(r.pts, Math.max(r.overhang, o.t))), h = o.t / 2, assets = {}, top = pitched ? Math.max(o.z1, r.z0) + roofRise(falls(r)) : o.z1; let under = null;
       if (pitched) try { under = () => underRoof(falls(r), 'U', 0, o.z0 - 1, 20, 'U'); under(); } catch (_) { under = null; /* the roof says so itself */ }
       const z1 = under ? top : o.z1, bb = box3(o.poly, o.z0, z1 + 1e4), tl = o.lean ? tan(Math.abs(o.lean)) * (z1 - o.z0) : 0; if (tl) for (const k of [0, 1]) { bb.min[k] -= tl; bb.max[k] += tl; }
       const solid = (b, d0, d1) => { // between two offsets across the wall, joined, cut to its roof or sloping top, with its openings
@@ -221,7 +224,7 @@ function shapesOf(model, o) {
     }
     case 'railing': { const { f, g } = railing(o.lines.map((l) => l.map((p) => [...p, o.z0])), o.h, o.kind); return f.length ? [P('railing', f), ...(g.length ? [P('glass', g, 'glass', o.id + '/glass')] : [])] : []; }
     case 'dormer': {
-      const d = dormerFit(o), r = falls(o.onRoof), deg = angle(d.in) - 90, len = d.deep + 200, c = along(o.at, d.in, len / 2), low = d.z - d.lift - 1400, zEave = r.z0 - r.overhang * tan(r.pitch), solid = (b) => underRoof(r, b, d.lift, Math.min(zEave, low) - 2000, 0, b), f = gabled('D', c, deg, o.w, len, low, d.zs, d.rise), out = [];
+      const d = dormerFit(o), r = falls(pieceOf(o.onRoof, o.at)), deg = angle(d.in) - 90, len = d.deep + 200, c = along(o.at, d.in, len / 2), low = d.z - d.lift - 1400, zEave = r.z0 - r.overhang * tan(r.pitch), solid = (b) => underRoof(r, b, d.lift, Math.min(zEave, low) - 2000, 0, b), f = gabled('D', c, deg, o.w, len, low, d.zs, d.rise), out = [];
       f.push(...dormerInside(o, d, 'I'), join('D', 'I', 'subtract')); const F = 45, ww = o.w - 2 * TW - 160, z = d.z + 180, wh = o.h - 330, q = { c: along(o.at, d.in, TW / 2), u: d.v, n: d.out }, flat = { z0: 0 }, box = (b, size, x, zz, op) => onWall(b, flat, q, size, x, 0, zz, op), win = o.win === 'yes' && ww > 200 && wh > 200; if (win) f.push(box('D', [ww, TW * 3, wh], 0, z, 'cut'));
       f.push(...solid('A'), join('D', 'A', 'subtract')); out.push(P('dormer', f));
       const ov = 200, k = d.rise ? tan(o.pitch) : 0, th = TW / (d.rise ? cos(o.pitch) : 1), rw = o.w + 2 * ov, rl = len + ov, rc = along(o.at, d.in, rl / 2 - ov), rise = rw / 2 * k, e = d.zs - ov * k; out.push(P('dormer-roof', [...gabled('E', rc, deg, rw, rl, e, e + th, rise), ...(d.rise ? [...gabled('H', rc, deg, rw * 2, rl + 100, e - 3000, e - rw / 2 * k, rw * k), join('E', 'H', 'subtract')] : []), ...solid('A'), join('E', 'A', 'subtract')], r.mat, o.id + '/roof'));

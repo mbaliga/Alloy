@@ -1,7 +1,14 @@
 // Builds parts with the shared kernel (packages/kernel) and remembers them: a change rebuilds only the parts whose steps changed.
 import { build } from '../../packages/kernel/src/kernel.js';
 import { partsOf } from './parts.js';
+import { TYPES } from './doc.js';
 
+const LABEL = (o, part) => `${part ? 'Part of ' : ''}${o.name || `${part ? TYPES[o.type].label.toLowerCase() : TYPES[o.type].label} ${o.id}`}`;
+/** Parts that are in the building but have no shape: [{ id, label, why }]. Every file that leaves Build names them (missing in resolve.js). */
+function unbuilt(model, bodies, errors) {
+  const out = new Map(); for (const e of errors) if (!out.has(e.id)) { const o = model.byId.get(e.id); out.set(e.id, { id: e.id, label: LABEL(o, bodies.some((b) => b.id === e.id)), why: e.message }); }
+  for (const o of model.items) if (o.empty && !out.has(o.id)) out.set(o.id, { id: o.id, label: LABEL(o), why: o.type === 'railing' ? 'Its stair has no level above' : 'It has no walls to follow yet' }); return [...out.values()];
+}
 const strip = (f) => JSON.stringify(f, (k, v) => (k === 'id' || k === 'name' || k === 'profile' ? undefined : v));
 export function createSolids(wasm) {
   const cache = new Map(); // key -> { sig, res, part }
@@ -11,6 +18,7 @@ export function createSolids(wasm) {
     for (const o of model.items) {
       let parts; try { parts = partsOf(model, o); } catch (e) { errors.push({ id: o.id, message: String(e.message || e) }); continue; }
       for (const p of parts) {
+        if (p.error) { errors.push({ id: o.id, message: p.error }); continue; }
         live.add(p.key); const sig = strip(p.features); let c = cache.get(p.key);
         if (!c || c.sig !== sig) {
           c?.res.dispose(); const res = build({ params: [], features: p.features, assets: p.assets || {}, bodies: {}, settings: { detail: 32 } }, wasm); built++;
@@ -21,7 +29,7 @@ export function createSolids(wasm) {
       }
     }
     for (const [k, c] of cache) if (!live.has(k)) { c.res.dispose(); cache.delete(k); }
-    return { bodies, errors, built, kept };
+    model.unbuilt = unbuilt(model, bodies, errors); return { bodies, errors, built, kept };
   }
   return { update, dispose() { for (const c of cache.values()) c.res.dispose(); cache.clear(); } };
 }

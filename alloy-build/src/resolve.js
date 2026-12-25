@@ -2,10 +2,10 @@
 // rooms found. No solids here. `wasm` is the Manifold module; only its 2D CrossSection is used, to merge wall footprints.
 import { TYPES, scopeOf, val, sortedLevels, nextLevel, wallHeight, buildOf, copiesOf } from './doc.js';
 import { pathOf } from './path.js';
+import { ENCLOSES, matchNames, wallsOf } from './names.js';
 import { unjog, sub, add, mul, dot, cross, len, dist, unit, left, along, mid, meet, area, ccw, tidy, inside, onSegment, bounds, labelPoint, offset, perimeter } from './geom.js';
 
 const PLINTH = 1500; // a floor raised by more than this stands on something else: columns, or a level that is not drawn yet
-const ENCLOSES = 1800; // a wall lower than this (a parapet, a counter) does not make a room
 
 /**
  * Joins the walls of one level: mitred at corners, trimmed at tees. Adds `ends` ({ A, B }, each a list of [offset, point] across the wall
@@ -54,6 +54,17 @@ export function ringOf(w, d0, d1, E = w.ends) {
   return [a[0], ...run(d0, a[0], b[0]), ...b, ...run(d1, a.at(-1), b.at(-1)).reverse(), ...a.slice(1).reverse()];
 }
 
+/**
+ * How much of a wall is clear of the walls at its ends, measured along it: [from, to]. side: 1 = its left face, -1 = its right, 0 = both, which is
+ * where an opening can go.
+ */
+export function clearOf(w, side = 0) {
+  const at = (E, pick) => { const s = E.filter(([o]) => Math.abs(Math.abs(o) - w.t / 2) < 0.01 && (!side || Math.sign(o) === side)).map(([, p]) => (w.path.arc ? w.path.near(p).s : dot(sub(p, w.a), w.u))); return s.length ? pick(...s) : null; };
+  const a = at(w.ends.A, Math.max), b = at(w.ends.B, Math.min); return [a ?? 0, b ?? w.len];
+}
+/** The side of a wall that is indoors, 1 = left, -1 = right, or `other` for a wall with rooms, or no rooms, on both. */
+export const innerSide = (w, other = 1) => (w.outer.length === 1 ? -w.outer[0] : other);
+
 /** Outside outlines and enclosed spaces of a set of footprints. */
 export function regions(polys, wasm) {
   if (!polys.length) return { outer: [], holes: [] };
@@ -68,10 +79,10 @@ export function regions(polys, wasm) {
 }
 
 export function resolve(doc, wasm) {
-  const sc = scopeOf(doc), levels = sortedLevels(doc).map((l, i) => ({ ...l, index: i, walls: [], rooms: [], outline: null, outlines: [] })), L = new Map(levels.map((l) => [l.id, l]));
-  const items = [], byId = new Map(), notes = [];
+  const sc = scopeOf(doc), levels = sortedLevels(doc).map((l, i) => ({ ...l, index: i, walls: [], rooms: [], outline: null, outlines: [], tops: [], blocks: [] })), L = new Map(levels.map((l) => [l.id, l]));
+  const items = [], byId = new Map(), notes = [], about = new Map(), note = (text, ids) => { notes.push(text); about.set(text, ids); };
   const base = (e) => { const o = { id: e.id, type: e.type, name: e.name || '', locked: !!e.locked, mat: e.mat, src: e }; for (const [k, f] of Object.entries(TYPES[e.type].fields)) o[k] = f.kind === 'num' ? val(doc, e, k, sc) : e[k]; items.push(o); byId.set(e.id, o); return o; };
-  const all = [...doc.elements]; for (const x of doc.elements) if (x.type === 'repeat') { const c = copiesOf(doc, x, sc); all.push(...c.map((y) => y.e)); if (!c.length) notes.push(`${x.id} makes no copies that fit`); }
+  const all = [...doc.elements], copies = []; for (const x of doc.elements) if (x.type === 'repeat') { const c = copiesOf(doc, x, sc, copies); copies.push(...c.map((y) => y.e)); if (!c.length) notes.push(`${x.id} makes no copies that fit`); else if (c.left) notes.push(`${x.id} leaves out ${c.left} ${c.left > 1 ? 'copies that do' : 'copy that does'} not fit`); } all.push(...copies);
   for (const e of all) if (e.type === 'wall') { // u and n are those of the line from a to b; along a curve they turn, so ask w.path
     const w = base(e), l = L.get(e.level), b = buildOf(doc, e); w.path = pathOf(w.a, w.b, w.bow); w.len = w.path.len; w.u = unit(sub(w.b, w.a)); w.n = left(w.u); w.lv = l; w.of = e.of;
     if (b) { w.layers = b.layers; w.t = b.layers.reduce((s, x) => s + x.t, 0); w.mat = b.layers.filter((x) => x.mat !== 'air').sort((x, y) => y.t - x.t)[0].mat; w.build = b; } else w.build = null; if (w.kind === 'curtain' && w.mat === 'plaster') w.mat = 'metal';
@@ -81,13 +92,14 @@ export function resolve(doc, wasm) {
     joinWalls(l.walls); if (l.walls.some((w) => w.lean)) joinWalls(l.walls, 1000);
     for (let i = 0; i < l.walls.length; i++) for (let j = i + 1; j < l.walls.length; j++) { const a = l.walls[i], b = l.walls[j], q = a.path.arc || b.path.arc ? null : meet(a.a, a.u, b.a, b.u); if (!q) continue; const s = onSegment(q, a.a, a.b), t = onSegment(q, b.a, b.b), in_ = (x, w) => x.d < 1 && x.t * w.len > w.t && (1 - x.t) * w.len > w.t; if (in_(s, a) && in_(t, b)) notes.push(`${a.id} and ${b.id} cross. Their volumes count twice until one of them stops at the other`); }
     const r = regions(l.walls.filter((w) => w.h >= ENCLOSES).map((w) => w.poly), wasm);
-    l.outlines = r.outer; l.outline = r.outer[0] || null; const tags = doc.rooms.filter((t) => t.level === l.id); const used = new Set();
+    l.outlines = r.outer; l.outline = r.outer[0] || null; l.tops = r.outer.filter((o) => !r.outer.some((x) => x !== o && area(x) > area(o) && inside(o[0], x))); l.blocks = l.tops.filter((o) => o === l.outline || r.holes.some((h) => inside(h[0], o))); // tops: what stands by itself; blocks: those with a space inside, and the main one
     r.holes.sort((a, b) => area(b) - area(a)).forEach((poly, i) => {
-      const isl = r.outer.filter((o) => o !== l.outline && inside(o[0], poly)), at = labelPoint(poly, isl), tag = tags.find((t) => !used.has(t) && inside(t.at, poly)); if (tag) used.add(tag);
-      l.rooms.push({ id: `${l.id}/${i + 1}`, level: l.id, poly, holes: isl, at, tag, name: tag?.name || `Room ${i + 1}`, use: tag?.use || 'other', area: (area(poly) - isl.reduce((s, h) => s + area(h), 0)) / 1e6, perimeter: perimeter(poly) / 1e3, openings: [], glass: 0 });
+      const in_ = r.outer.filter((o) => o !== l.outline && inside(o[0], poly)), isl = in_.filter((o) => !in_.some((x) => x !== o && area(x) > area(o) && inside(o[0], x))), at = labelPoint(poly, isl);
+      l.rooms.push({ id: `${l.id}/${i + 1}`, level: l.id, poly, holes: isl, at, tag: undefined, name: `Room ${i + 1}`, use: 'other', walls: wallsOf(l, poly, isl), area: (area(poly) - isl.reduce((s, h) => s + area(h), 0)) / 1e6, perimeter: perimeter(poly) / 1e3, openings: [], glass: 0 });
     });
+    matchNames(l.rooms, doc.rooms.filter((t) => t.level === l.id)); for (const q of l.rooms) if (q.tag) { q.name = q.tag.name || q.name; q.use = q.tag.use || 'other'; }
   }
-  const below = (l) => levels[l.index - 1] || null, outlineFor = (l) => l.outline || (below(l) ? outlineFor(below(l)) : null);
+  const below = (l) => levels[l.index - 1] || null, outlinesFor = (l) => (l.outline ? l.blocks : below(l) ? outlinesFor(below(l)) : []);
   const stairs = [];
   for (const e of all) {
     if (e.type === 'wall' || e.type === 'dormer') continue; const o = base(e), T = TYPES[e.type]; o.of = e.of; if (e.type === 'repeat') continue;
@@ -100,9 +112,9 @@ export function resolve(doc, wasm) {
       continue;
     }
     const l = o.lv = L.get(e.level);
-    if (e.type === 'slab') { o.auto = !o.pts; o.pts = o.pts || outlineFor(l); o.z1 = l.elev - o.drop; o.z0 = o.z1 - o.t; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } }
+    if (e.type === 'slab') { o.auto = !o.pts; o.all = o.pts ? [o.pts] : outlinesFor(l); o.pts = o.all[0] || null; o.z1 = l.elev - o.drop; o.z0 = o.z1 - o.t; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); } }
     if (e.type === 'roof') {
-      o.auto = !o.pts; o.pts = o.pts || (l.outline && unjog(l.outline)); if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
+      o.auto = !o.pts; o.all = o.pts ? [o.pts] : l.blocks.map((p) => unjog(p)); o.pts = o.all[0] || null; if (!o.pts) { o.empty = true; notes.push(`${o.id} has no walls to follow yet`); }
       const ws = l.walls.filter((w) => w.h >= ENCLOSES), up = levels[l.index + 1]; o.z0 = ws.length ? Math.max(...ws.map((w) => w.z1)) : l.elev + l.height; if (up && up.walls.length) notes.push(`${o.id} is on ${l.name}, but ${up.name} stands above it`);
       l.roof = l.roof || o;
     }
@@ -126,11 +138,15 @@ export function resolve(doc, wasm) {
   }
   for (const w of levels.flatMap((l) => l.walls)) if (w.kind === 'curtain') { const N = Math.max(4, Math.round(w.len / 250)), net = w.len * w.h - w.openings.reduce((s, o) => s + o.w * o.h, 0); w.rooms = new Map(); for (let i = 0; i < N; i++) { const q = w.path.at((i + 0.5) * w.len / N), side = (s) => { const p = along(q.p, q.n, s * (w.t / 2 + 60)); return w.lv.rooms.find((r) => inside(p, r.poly) && !r.holes.some((h) => inside(p, h))) || null; }, A = side(1), B = side(-1); if (A && B || !A && !B) continue; const r = A || B; r.glass += net / N / 1e6; const k = w.rooms.get(r) || { out: A ? -1 : 1, s0: i / N, s1: 0 }; k.s1 = (i + 1) / N; w.rooms.set(r, k); } }
   for (const t of items) if (t.type === 'stair') for (const l of levels) if (l.id === t.level || l.id === t.to) for (const r of l.rooms) if (t.foot.some((p) => inside(p, r.poly))) r.at = labelPoint(r.poly, [...r.holes, offset(t.foot, 500)]);
-  for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !inside(along(q.p, q.n, s * (w.t / 2 + 30)), w.lv.outline)) : []; }
+  for (const w of levels.flatMap((l) => l.walls)) { const q = w.path.at(w.len / 2); w.mid = q.p; w.outer = w.lv.outline ? [1, -1].filter((s) => !w.lv.tops.some((o) => inside(along(q.p, q.n, s * (w.t / 2 + 30)), o))) : []; const [c0, c1] = clearOf(w); for (const o of w.openings) if (o.at - o.w / 2 < c0 - 2 || o.at + o.w / 2 > c1 + 2) note(`${o.id} runs into the wall at the corner of ${w.id}`, [o.id, w.id]); }
   const ground = doc.site.ground || 0, low = levels.find((l) => l.walls.length), rise = low ? low.elev - ground : 0; // the outside walls of a raised floor, and columns outside them, go down to the ground: the plinth
-  if (rise > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = rise; for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = rise; } else if (rise > PLINTH) notes.push(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it`);
-  return { doc, levels, items, byId, notes, ground, level: (id) => L.get(id) };
+  if (rise > 1 && rise <= PLINTH) { for (const w of low.walls) if (w.outer.length && !w.base) w.down = rise; for (const c of items) if (c.type === 'column' && c.lv === low && !low.outlines.some((o) => inside(c.at, o))) c.down = rise; } else if (rise > PLINTH) { const ids = low.walls.filter((w) => w.outer.length && !w.of).map((w) => w.id), more = ids.length - 6; note(`${low.name} stands ${(rise / 1000).toFixed(2)} m above the ground with nothing under it: ${ids.slice(0, 6).join(', ')}${more > 0 ? ` and ${more} more` : ''}`, ids); }
+  return { doc, levels, items, byId, notes, about, ground, level: (id) => L.get(id) };
 }
+/** One line that names the parts that are not in a file or a drawing because they cannot be built, or ''. solids.js finds them. */
+export const missing = (model) => (model.unbuilt?.length ? `Not included, because it cannot be built: ${model.unbuilt.map((u) => `${u.label} (${u.why})`).join('; ')}` : '');
+/** The notes that are about any of these parts. A note on a copy is also one on its original. */
+export const notesOn = (model, ids) => model.notes.filter((n) => { const on = model.about.get(n) || n.split(/[^\w~.-]+/).flatMap((w) => { const x = w.replace(/\.+$/, ''); return [x, x.split('~')[0]]; }); return ids.some((i) => on.includes(i)); });
 /**
  * How a stair with n risers lies on plan: `runs` (each { p: middle of its first riser, u, deg, n: risers, from: risers below it, end }), `lands`
  * (landings: { pts, z in risers }), `foot` (what it covers, also the opening it cuts), `rim` (the foot's edge without the side one steps off) and `way`, the line one walks.

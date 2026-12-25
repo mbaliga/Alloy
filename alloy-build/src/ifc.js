@@ -2,6 +2,7 @@
 // roofs, stairs, columns, volumes as proxies, spaces, materials and base quantities. Millimetres. A part keeps its id for as long as it lives:
 // ids come from the building's own id and the part's, never from a name.
 import { MATERIALS } from './doc.js';
+import { missing } from './resolve.js';
 import { area, along, dot, left, mid, mul, sub } from './geom.js';
 
 const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
@@ -19,7 +20,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   const org = put("IFCORGANIZATION($,'Alloy',$,$,$)"), per = put("IFCPERSON($,'','',$,$,$,$,$)"), po = put(`IFCPERSONANDORGANIZATION(${per},${org},$)`), app = put(`IFCAPPLICATION(${org},'0.1','Alloy Build','alloy-build')`), H = put(`IFCOWNERHISTORY(${po},${app},$,.NOCHANGE.,$,$,$,${Math.floor(Date.parse(stamp + 'Z') / 1000)})`);
   const units = put(`IFCUNITASSIGNMENT((${[put('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)'), put('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), put('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), put('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')].join(',')}))`);
   const ctx = put(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${W0},${ND})`), body = put(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`), refc = put(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Reference','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`), foot = put(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,${ctx},$,.GRAPH_VIEW.,$)`);
-  const proj = put(`IFCPROJECT(${G('project')},${H},${str(doc.name)},$,$,$,$,(${ctx}),${units})`), place = (rel, z = 0) => put(`IFCLOCALPLACEMENT(${rel},${z ? axis(P3([0, 0, z])) : W0})`);
+  const proj = put(`IFCPROJECT(${G('project')},${H},${str(doc.name)},${missing(model) ? str(missing(model)) : '$'},$,$,$,(${ctx}),${units})`), place = (rel, z = 0) => put(`IFCLOCALPLACEMENT(${rel},${z ? axis(P3([0, 0, z])) : W0})`);
   const deg = (v) => { const s = v < 0 ? -1 : 1, a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60); return `(${s * d},${s * m},${s * Math.floor(((a - d) * 60 - m) * 60)})`; };
   const sp = place('$'), site = put(`IFCSITE(${G('site')},${H},${str(doc.site.place || 'Site')},$,$,${sp},$,$,.ELEMENT.,${deg(doc.site.lat)},${deg(doc.site.lon)},$,$,$)`), bp = place(sp), bld = put(`IFCBUILDING(${G('building')},${H},${str(doc.name)},$,$,${bp},$,$,.ELEMENT.,$,${num(model.ground)},$)`);
   const st = model.levels.map((l) => { const p = place(bp, l.elev); return { l, p, id: put(`IFCBUILDINGSTOREY(${G('level' + l.id)},${H},${str(l.name)},$,$,${p},$,$,.ELEMENT.,${num(l.elev)})`), has: [], rooms: [] }; }), S = new Map(st.map((s) => [s.l.id, s]));
@@ -27,7 +28,8 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   const styles = new Map(), mats = new Map(), sets = new Map();
   const style = (m) => { if (!styles.has(m)) { const c = MATERIALS[m].color, v = [1, 3, 5].map((i) => num(parseInt(c.slice(i, i + 2), 16) / 255)); styles.set(m, put(`IFCSURFACESTYLE(${str(MATERIALS[m].label)},.BOTH.,(${put(`IFCSURFACESTYLESHADING(${put(`IFCCOLOURRGB($,${v.join(',')})`)},${m === 'glass' ? '0.6' : '0.'})`)}))`)); } return styles.get(m); };
   const paint = (it, m) => put(`IFCSTYLEDITEM(${it},(${style(m)}),$)`), rep = (items, type, ref) => put(`IFCSHAPEREPRESENTATION(${ref ? `${refc},'Reference'` : `${body},'Body'`},'${type}',(${items.join(',')}))`), shape = (r) => put(`IFCPRODUCTDEFINITIONSHAPE($,$,(${r.join(',')}))`);
-  const prism = (pts, z, h) => { const pl = put(`IFCPOLYLINE((${[...pts, pts[0]].map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`); return put(`IFCEXTRUDEDAREASOLID(${put(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${pl})`)},${z ? axis(P3([0, 0, z])) : W0},${Z},${num(h)})`); };
+  const ring = (pts) => put(`IFCPOLYLINE((${[...pts, pts[0]].map((p) => put(`IFCCARTESIANPOINT((${num(p[0])},${num(p[1])}))`)).join(',')}))`);
+  const prism = (pts, z, h, holes = []) => { const pl = ring(pts), prof = holes.length ? `IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${pl},(${holes.map(ring).join(',')}))` : `IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${pl})`; return put(`IFCEXTRUDEDAREASOLID(${put(prof)},${z ? axis(P3([0, 0, z])) : W0},${Z},${num(h)})`); };
   /** A part's own place: its origin, and the direction on plan its x axis takes. */
   const spot = (rel, p, x) => put(`IFCLOCALPLACEMENT(${rel},${put(`IFCAXIS2PLACEMENT3D(${P3(p)},${Z},${D3([...x, 0])})`)})`);
   const mesh = (b, z, F) => { const own = F ? (p) => { const d = sub(p, F.p); return [dot(d, F.x), dot(d, left(F.x)), p[2] - F.p[2]]; } : (p) => [p[0], p[1], p[2] - z];
@@ -68,7 +70,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
   for (const s of st) {
     for (const r of s.l.rooms) {
       const rk = roomKey(s.l, r);
-      const h = Math.min(...s.l.walls.filter((w) => w.h >= 1800).map((w) => w.h)), it = prism(r.poly, 0, h), e = put(`IFCSPACE(${G(rk)},${H},${str(r.id)},$,$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.INTERNAL.,$)`);
+      const h = Math.min(...s.l.walls.filter((w) => w.h >= 1800).map((w) => w.h)), it = prism(r.poly, 0, h, r.holes), e = put(`IFCSPACE(${G(rk)},${H},${str(r.id)},$,$,${place(s.p)},${shape([rep([it], 'SweptSolid')])},${str(r.name)},.ELEMENT.,.INTERNAL.,$)`);
       rel(rk, e, qty(rk, 'Qto_SpaceBaseQuantities', [['AREA', 'NetFloorArea', r.area], ['LENGTH', 'NetPerimeter', r.perimeter * 1e3], ['LENGTH', 'Height', h]])); s.rooms.push(e);
     }
     if (s.has.length) put(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G('c' + s.l.id)},${H},$,$,(${s.has.join(',')}),${s.id})`); if (s.rooms.length) put(`IFCRELAGGREGATES(${G('rr' + s.l.id)},${H},$,$,${s.id},(${s.rooms.join(',')}))`);

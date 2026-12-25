@@ -1,6 +1,6 @@
 // Lists that come from the model: rooms with their targets, doors and windows by size, materials by volume.
 import { MATERIALS } from './doc.js';
-import { compass } from './resolve.js';
+import { compass, missing } from './resolve.js';
 import { mul } from './geom.js';
 
 export function rooms(model) {
@@ -23,7 +23,7 @@ export function materials(bodies) {
   return [...g].map(([k, v]) => { const [role, m] = k.split('|'); return { role, mat: m, label: MATERIALS[m]?.label || m, volume: v }; }).sort((a, b) => b.volume - a.volume);
 }
 export function totals(model) {
-  const floor = model.levels.reduce((s, l) => s + l.rooms.reduce((t, r) => t + r.area, 0), 0), built = model.levels.reduce((s, l) => s + l.outlines.reduce((t, o) => t + Math.abs(o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2), 0) / 1e6, 0);
+  const floor = model.levels.reduce((s, l) => s + l.rooms.reduce((t, r) => t + r.area, 0), 0), built = model.levels.reduce((s, l) => s + l.tops.reduce((t, o) => t + Math.abs(o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2), 0) / 1e6, 0);
   return { carpet: floor, built, levels: model.levels.length };
 }
 const q = (v) => (/[",\n]/.test(String(v)) || /^[=+\-@]/.test(String(v)) && isNaN(v) ? `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"` : String(v));
@@ -31,6 +31,7 @@ export function csv(model, bodies) {
   const L = [['Rooms'], ['Level', 'Room', 'Use', 'Area m2', 'Perimeter m', 'Window m2', 'Notes'], ...rooms(model).map((r) => [r.levelName, r.name, r.use, r.area.toFixed(2), r.perimeter.toFixed(2), r.glass.toFixed(2), r.flags.join('; ')]), [],
     ['Doors'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.kind, d.ids.join(' ')]), [],
     ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
-    ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)])];
+    ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)]),
+    ...(missing(model) ? [[], [missing(model)]] : [])];
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

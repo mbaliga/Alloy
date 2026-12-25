@@ -1,13 +1,19 @@
 // The building document: typed, versioned JSON in millimetres. Nothing edits geometry directly. The tools, the panels and the model all
 // send the ops in applyOps below, which validate, respect locks and return a new document (so every step can be undone).
-import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
+import { makeScope, checkSyntax, ExprError } from '../../packages/core/src/expr.js';
 import { ccw, tidy, area, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
 import { pathOf } from './path.js';
+import { pinNames, wallMarks, followNames, carryNames, wallsRound } from './names.js';
 
 export const APP = 'alloy-build', VERSION = 3;
 export const clone = (d) => JSON.parse(JSON.stringify(d));
 export class OpError extends Error {}
 const fail = (m) => { throw new OpError(m); };
+/** What is wrong with a formula, in plain words. */
+export function plainExpr(e) {
+  const m = String(e.message), q = /"([^]*)"/.exec(m)?.[1]; if (/^unknown parameter/.test(m)) return `There is no parameter called "${q}"`; if (/cycle/.test(m)) return `"${q}" depends on itself`;
+  if (/^unknown function (.*)/.test(m)) return `There is no function called "${m.slice(17)}"`; if (/finite/.test(m)) return `"${q}" does not come out as a number`; return q ? `"${q}" is not a size or a formula` : 'A size cannot be blank here';
+}
 
 const N = (def, tip, more = {}) => ({ kind: 'num', def, tip, ...more });
 const E = (opts, def, tip) => ({ kind: 'enum', opts, def, tip });
@@ -103,13 +109,17 @@ export function migrate(d) {
   for (const x of out.elements) if (TYPES[x.type].host && !walls.has(x.wall)) fail(`${TYPES[x.type].label} ${x.id} has no wall`);
   for (const x of out.elements) if (x.type === 'dormer' && !out.elements.some((y) => y.id === x.roof && y.type === 'roof')) fail(`Dormer ${x.id} has no roof`);
   out.rooms = out.rooms.map((r) => { if (r.id) retire(out, r.id); return r; }).map((r) => (r.id ? r : { ...r, id: nextRoom(out) })); remark(out);
-  out.v = VERSION; return out;
+  trueHeights(out); out.v = VERSION; return out;
 }
 
 export const byId = (d, id) => d.elements.find((e) => e.id === id);
 export const levelOf = (d, id) => d.levels.find((l) => l.id === id);
 export const sortedLevels = (d) => [...d.levels].sort((a, b) => a.elev - b.elev);
 export const nextLevel = (d, id) => { const s = sortedLevels(d), i = s.findIndex((l) => l.id === id); return s[i + 1] || null; };
+/** Floor to floor: up to the next level when there is one. */
+export const storeyOf = (d, l) => { const up = nextLevel(d, l.id); return up ? Math.round((up.elev - l.elev) * 1e4) / 1e4 : l.height; };
+/** The height a level carries is always the one that is there: only the top level has one of its own. */
+const trueHeights = (d) => { for (const l of d.levels) l.height = storeyOf(d, l); };
 export const scopeOf = (d) => makeScope(d.params);
 /** Numeric value of a field (a formula is evaluated); undefined for a blank optional one. */
 export function val(d, e, k, sc = scopeOf(d)) {
@@ -190,6 +200,8 @@ function normal(d, e, lenient = false) {
   if (e.type === 'wall' && dist(out.a, out.b) < 10) fail('A wall needs two different points');
   return out;
 }
+/** Two openings in one wall that take some of the same place. */
+function overlap(d, e, o, sc) { const z = (x) => { const s = x.type === 'window' ? val(d, x, 'sill', sc) : 0; return [s, s + val(d, x, 'h', sc)]; }, [p, q] = z(e), [r, s] = z(o); return Math.abs(val(d, e, 'at', sc) - val(d, o, 'at', sc)) < (val(d, e, 'w', sc) + val(d, o, 'w', sc)) / 2 - 1 && p < s && r < q; }
 /** Openings must sit inside their wall and clear of each other. */
 function checkHosted(d, e, sc = scopeOf(d)) {
   const w = byId(d, e.wall); if (!w || w.type !== 'wall') fail(`${TYPES[e.type].label} needs a wall: there is no wall "${e.wall}"`);
@@ -197,10 +209,7 @@ function checkHosted(d, e, sc = scopeOf(d)) {
   if (line.arc && W > line.arc.r) fail(`A ${Math.round(W)} mm ${what} is too wide for the curve of ${w.id}. The most is ${Math.floor(line.arc.r)}`);
   if (W > L - 20) fail(`A ${Math.round(W)} mm ${what} does not fit in ${w.id}, which is ${Math.round(L)} mm long`);
   if (at - W / 2 < -1 || at + W / 2 > L + 1) fail(`The ${what} would run off the end of ${w.id} (${Math.round(L)} mm long). Its centre can be ${Math.ceil(W / 2)} to ${Math.floor(L - W / 2)}`);
-  for (const o of d.elements) if (o !== e && o.id !== e.id && o.wall === e.wall && TYPES[o.type].host) {
-    const a2 = val(d, o, 'at', sc), w2 = val(d, o, 'w', sc), z = (x) => { const s = x.type === 'window' ? val(d, x, 'sill', sc) : 0; return [s, s + val(d, x, 'h', sc)]; }, [p, q] = z(e), [r, s] = z(o);
-    if (Math.abs(at - a2) < (W + w2) / 2 - 1 && p < s && r < q) fail(`The ${what} would overlap ${o.id} in ${w.id}`);
-  }
+  for (const o of d.elements) if (o !== e && o.id !== e.id && o.wall === e.wall && TYPES[o.type].host && overlap(d, e, o, sc)) fail(`The ${what} would overlap ${o.id} in ${w.id}`);
 }
 
 /** The stretches of p-q that no wall of the level runs along yet, so a room drawn against another shares its wall. */
@@ -320,11 +329,23 @@ export function wallHeight(d, e, sc = scopeOf(d)) {
   return H - (s ? val(d, s, 't', sc) + val(d, s, 'drop', sc) : r ? val(d, r, 't', sc) : 0) - (e.base ? val(d, e, 'base', sc) : 0);
 }
 
+/** Locks hold against changes from a distance too: a parameter, or the height of a level. */
+function keepLocked(was, d) {
+  const a = scopeOf(was), b = scopeOf(d), lev = (x, e) => levelOf(x, e.level ?? byId(x, e.wall)?.level); let n;
+  for (const e of was.elements) if (e.locked && (n = byId(d, e.id))?.locked) {
+    const p = lev(was, e), q = lev(d, n), tall = e.type === 'stair' || (['wall', 'column'].includes(e.type) && e.h === '' && n.h === ''), off = (x, y) => Math.abs((x ?? 0) - (y ?? 0)) > 1e-6;
+    if (Object.entries(TYPES[e.type].fields).some(([k, f]) => f.kind === 'num' && typeof e[k] === 'string' && e[k] === n[k] && off(val(was, e, k, a), val(d, n, k, b))) || (p && q && p.id === q.id && (off(p.elev, q.elev) || (tall && off(storeyOf(was, p), storeyOf(d, q)))))) fail(`${e.name || e.id} is locked, and this would change it. Unlock it first`);
+  }
+}
+/** Ops that can put walls up, move them or take them away. */
+const WALLS = new Set(['add', 'add_walls', 'set', 'remove', 'move', 'move_corner', 'push', 'copy', 'explode', 'set_param', 'copy_level']), MOVES = new Set(['set', 'move', 'move_corner', 'push', 'set_param']);
+
 /**
  * Apply ops to a copy. Returns { doc, log, ids } (ids = elements added). Throws OpError with a plain message; then nothing has changed.
  * actor 'user' may lock and unlock; anyone else ('ai') may not.
  */
-export function applyOps(doc, ops, { actor = 'ai' } = {}) {
+export function applyOps(doc, ops, more) { try { return runOps(doc, ops, more); } catch (e) { if (e instanceof ExprError) fail(plainExpr(e)); throw e; } }
+function runOps(doc, ops, { actor = 'ai' } = {}) {
   const d = clone(doc), log = [], ids = [];
   if (!Array.isArray(ops)) fail('ops must be a list');
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
@@ -347,10 +368,12 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
     touch(e); for (const o of d.elements.filter((x) => x.wall === e.id || x.roof === e.id || (x.around && x.around === e.id))) { touch(o); retire(d, o.id); d.elements.splice(d.elements.indexOf(o), 1); } retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1);
     for (const x of d.elements.filter((y) => y.type === 'repeat' && y.ids.some((i) => !byId(d, i)))) { x.ids = x.ids.filter((i) => byId(d, i)); if (!x.ids.length) { retire(d, x.id); d.elements.splice(d.elements.indexOf(x), 1); } }
   };
+  /** The name a room at this point has already. */
+  const inRoom = (lv, at) => { const w = wallsRound(d, lv, at)?.join(), all = w ? d.rooms.filter((r) => r.level === lv && wallsRound(d, lv, r.at)?.join() === w) : []; return all.find((r) => r.walls?.join() === w) || all[0]; };
   const level = (ref) => d.levels.find((l) => l.id === ref || l.name === ref) || fail(`There is no level "${ref}"`);
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
   for (const op of ops) {
-    if (!op || typeof op !== 'object') fail('An op must be an object');
+    if (!op || typeof op !== 'object') fail('An op must be an object'); if (WALLS.has(op.op)) pinNames(d); const was = d.rooms.length && MOVES.has(op.op) ? wallMarks(d) : null;
     switch (op.op) {
       case 'add': { const { op: _, ...spec } = op; const e = put(spec); say(`Added ${TYPES[e.type].label.toLowerCase()} ${e.id}`); break; }
       case 'add_walls': { // a chain of walls through points
@@ -382,7 +405,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
           for (const k of ['a', 'b', 'at']) if (Array.isArray(e[k])) e[k] = P(add(e[k], by), k);
           if (e.pts) e.pts = e.pts.map((p) => P(add(p, by), 'pts')); else if ('pts' in e) { if (list.length > 1) continue; fail(e.around ? `${e.id} follows its stair` : `${e.id} follows the walls. Move the walls instead`); }
         }
-        say(`Moved ${list.map((e) => e.name || e.id).join(', ')}`); break;
+        carryNames(d, list.map((e) => e.id), by); say(`Moved ${list.map((e) => e.name || e.id).join(', ')}`); break;
       }
       case 'move_corner': { // every wall end at a point goes to another
         const from = P(op.from, 'from'), to = P(op.to, 'to'), l = level(op.level), done = new Map();
@@ -400,7 +423,7 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
         for (let i = 1; i <= times; i++) { const made = cloneAll(d, list, spin({ by: mul(by, i), deg: deg * i, about, flip: flip && i % 2 ? flip : null }), sc), map = new Map(); let g = null; for (const [src, spec] of made) { if (spec.wallOf) { const h = map.get(spec.wallOf); if (!h) continue; spec.wall = h; delete spec.wallOf; } if (lv && 'level' in spec) spec.level = lv; if (src.group) { if (!g) { let n = 2; const b = src.group.replace(/ \d+$/, ''); while (d.elements.some((e) => e.group === `${b} ${n}`)) n++; g = `${b} ${n}`; } spec.group = g; } if (spec.type === 'wall' && d.elements.some((x) => sameWall(x, spec))) continue; map.set(src.id, put(spec).id); } }
         if (ids.length === at0) fail('There is nothing to copy there'); say(`Copied ${list.length} ${list.length > 1 ? 'parts' : 'part'}${times > 1 ? ` ${times} times` : ''}`); break;
       }
-      case 'explode': { const e = need(op.id); if (e.type !== 'repeat') fail('Only a repeat can be turned into parts'); touch(e); const all = copiesOf(d, e); retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1); const map = new Map(); for (const c of all) { const { id, of, ...spec } = c.e; if (map.has(spec.wall)) spec.wall = map.get(spec.wall); map.set(id, put(spec).id); } say(`Turned ${e.id} into ${all.length} parts`); break; }
+      case 'explode': { const e = need(op.id); if (e.type !== 'repeat') fail('Only a repeat can be turned into parts'); touch(e); const all = copiesOf(d, e); retire(d, e.id); d.elements.splice(d.elements.indexOf(e), 1); const map = new Map(); for (const c of all) { const { id, of, ...spec } = c.e; if (map.has(spec.wall)) spec.wall = map.get(spec.wall); map.set(id, put(spec).id); } for (const t of d.rooms) if (t.walls) t.walls = t.walls.map((i) => map.get(i) || i).sort(); say(`Turned ${e.id} into ${all.length} parts`); break; }
       case 'set_build': { // a wall type: layers from the outside in
         const L = (Array.isArray(op.layers) ? op.layers : fail('A wall type needs layers')).map((l) => { const [mat, t] = Array.isArray(l) ? l : [l.mat, l.t], x = mm(t, 'A layer thickness'); if (!MATERIALS[mat]) fail(`A layer is made of one of ${Object.keys(MATERIALS).join(', ')}`); if (!(x > 0)) fail('A layer needs a thickness'); return { mat, t: x }; }); if (!L.length || L.length > 12) fail('A wall type has 1 to 12 layers'); if (L.every((l) => l.mat === 'air')) fail('A wall cannot be only air');
         const name = String(op.name || 'Wall type').slice(0, 60), old = d.builds.find((b) => b.id === op.id); if (old) { for (const e of d.elements) if (e.build === old.id) touch(e); Object.assign(old, { name: op.name ? name : old.name, layers: L }); } else { let id = op.id || 'b1', n = 1; if (!/^[\w-]{1,40}$/.test(id)) fail('An id is letters, digits, - and _'); while (!op.id && d.builds.some((b) => b.id === id)) id = 'b' + (++n); d.builds.push({ id, name, layers: L }); } say(`${old ? 'Changed' : 'Added'} wall type ${op.name || old?.name || name}`); break; }
@@ -416,36 +439,40 @@ export function applyOps(doc, ops, { actor = 'ai' } = {}) {
       }
       case 'set_level': { // a new height lifts the levels above
         const l = level(op.id); if (op.name) l.name = String(op.name).slice(0, 60);
-        if (op.height != null) { const h = mm(op.height, 'height'); if (!(h > 0)) fail('A level needs a height'); const by = h - l.height; for (const x of d.levels) if (x.elev > l.elev) x.elev += by; l.height = h; }
         if (op.elev != null) { const z = mm(op.elev, 'elev'); if (d.levels.some((x) => x !== l && Math.abs(x.elev - z) < 1)) fail('There is already a level at that height'); l.elev = z; }
+        if (op.height != null) { const h = mm(op.height, 'height'); if (!(h > 0)) fail('A level needs a height'); const by = h - storeyOf(d, l); for (const x of d.levels) if (x.elev > l.elev) x.elev += by; l.height = h; }
         say(`Changed level ${l.name}`); break;
       }
       case 'remove_level': { const l = level(op.id); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); say(`Removed level ${l.name}`); break; }
-      case 'copy_level': { // the walls, openings, floor, columns and stairs of one level onto another (a new one above when `to` is blank)
+      case 'copy_level': { // the walls, openings, floor, columns, stairs and repeats of one level onto another (a new one above when `to` is blank)
         const f = level(op.from); let to;
         if (op.to == null) { const up = nextLevel(d, f.id); if (up) to = up; else { const r = applyOps(d, [{ op: 'add_level', name: op.name }], { actor }); d.levels = r.doc.levels; to = d.levels.at(-1); retire(d, to.id); } } else to = level(op.to);
         const map = new Map(), src = d.elements.filter((e) => e.level === f.id && !['roof', 'railing'].includes(e.type) && !(e.type === 'stair' && !nextLevel(d, to.id)));
         if (d.elements.some((e) => e.level === to.id && e.type === 'wall')) fail(`${to.name} already has walls. Clear it first`);
         for (const e of src) { if (e.type === 'slab' && d.elements.some((x) => x.type === 'slab' && x.level === to.id)) continue; const { id, locked, ...c } = clone(e); map.set(id, put({ ...c, level: to.id }).id); }
-        for (const e of d.elements.filter((x) => TYPES[x.type].host && map.has(x.wall))) { const { id, locked, ...c } = clone(e); put({ ...c, wall: map.get(e.wall) }); }
-        for (const r of d.rooms.filter((x) => x.level === f.id)) d.rooms.push({ ...r, id: nextRoom(d), level: to.id });
+        for (const e of d.elements.filter((x) => TYPES[x.type].host && map.has(x.wall))) { const { id, locked, ...c } = clone(e); map.set(id, put({ ...c, wall: map.get(e.wall) }).id); }
+        for (const e of d.elements.filter((x) => x.type === 'repeat' && x.ids.some((i) => map.has(i)))) { const { id, locked, ...c } = clone(e); map.set(id, put({ ...c, ids: e.ids.filter((i) => map.has(i)).map((i) => map.get(i)) }).id); }
+        const up = (i) => { const [a, b] = i.split('~'), [x, ...n] = (b || '').split('.'); return b ? `${map.get(a)}~${[map.get(x), ...n].join('.')}` : map.get(a) || i; };
+        for (const r of d.rooms.filter((x) => x.level === f.id)) d.rooms.push({ ...r, ...(r.walls ? { walls: r.walls.map(up).sort() } : {}), id: nextRoom(d), level: to.id });
         for (const r of d.elements.filter((x) => x.type === 'roof' && x.level === f.id)) { touch(r); r.level = to.id; } // the roof goes up with the building
         say(`Copied ${f.name} to ${to.name}`); break;
       }
       case 'name_room': {
         const l = level(op.level ?? sortedLevels(d)[0].id), at = P(op.at, 'at'), name = String(op.name || '').trim().slice(0, 60); if (!name) fail('A room needs a name');
         const use = op.use ?? guessUse(name); if (!USES.includes(use)) fail(`A room's use is one of ${USES.join(', ')}`);
-        const old = op.instead && d.rooms.find((r) => r.level === l.id && dist(r.at, op.instead) < 1); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
+        const old = op.instead ? d.rooms.find((r) => r.level === l.id && dist(r.at, op.instead) < 1) : inRoom(l.id, at); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
         d.rooms.push({ id: old?.id || nextRoom(d), level: l.id, at, name, use }); say(`Named a room ${name}`); break;
       }
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
-      case 'remove_param': { d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); makeScope(d.params).values(); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
+      case 'remove_param': { d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); const s = makeScope(d.params); for (const p of d.params) s.get(p.name); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
       case 'set_site': { const s = d.site; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); say('Changed the site'); break; }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
       default: fail(`Unknown op "${op.op}"`);
     }
+    if (was) followNames(d, was);
   }
+  trueHeights(d); keepLocked(doc, d);
   const sc = scopeOf(d); for (const e of d.elements) if (TYPES[e.type].host) checkHosted(d, e, sc);
   if (d.elements.some((e) => e.type === 'dormer' && !d.elements.some((x) => x.id === e.roof))) fail('A dormer lost its roof');
   remark(d, doc);
@@ -477,14 +504,14 @@ export function cloneAll(d, list, T, sc = scopeOf(d)) {
   return out;
 }
 function repeatable(d, e, need) { e.ids = e.ids.map((i) => { const x = need(i); if (x.type === 'repeat') fail('A repeat cannot repeat another one'); if ('pts' in x && !x.pts) fail(`${x.id} follows the walls and cannot be repeated`); return x.id; }); if (d.elements.some((x) => x !== e && x.id !== e.id && x.type === 'repeat' && x.ids.some((i) => e.ids.includes(i)))) fail('One of these is in another repeat already'); }
-/** The live copies a repeat stands for: [{ e: element with its own id and `of`, the source's id }]. Copies that would fall on a wall that is there already, or off their wall, are left out. */
-export function copiesOf(d, rep, sc = scopeOf(d)) {
-  const v = (k) => val(d, rep, k, sc), list = rep.ids.map((i) => byId(d, i)).filter(Boolean), out = [], n = v('n'), n2 = v('n2'), about = rep.about || middleOf(d, list), walls = d.elements.filter((x) => x.type === 'wall');
-  for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) { if (!i && !j) continue; const map = new Map();
+/** The live copies a repeat stands for: [{ e: element with its own id and `of`, the source's id }]. Copies that would fall on a wall that is there already, off their wall or over another opening are left out; `left` on the list says how many openings that took. `more` = copies other repeats made. */
+export function copiesOf(d, rep, sc = scopeOf(d), more = []) {
+  const v = (k) => val(d, rep, k, sc), list = rep.ids.map((i) => byId(d, i)).filter(Boolean), out = [], n = v('n'), n2 = v('n2'), about = rep.about || middleOf(d, list), walls = d.elements.filter((x) => x.type === 'wall'), taken = [...d.elements.filter((x) => TYPES[x.type].host), ...more.filter((x) => TYPES[x.type].host)], loose = list.filter((x) => TYPES[x.type].host && !rep.ids.includes(x.wall)).length; out.left = 0;
+  for (let j = 0; j < n2; j++) for (let i = 0; i < n; i++) { if (!i && !j) continue; const map = new Map(); let made = 0;
     for (const [src, c] of cloneAll(d, list, spin({ by: [v('dx') * i + v('dx2') * j, v('dy') * i + v('dy2') * j], deg: v('turn') * i, about }), sc)) {
       if (c.wallOf) { const h = map.get(c.wallOf); if (!h) continue; c.wall = h; delete c.wallOf; } if (src.type === 'wall') { if (walls.some((x) => sameWall(x, c))) continue; walls.push(c); }
-      const id = `${src.id}~${rep.id}.${j * n + i}`; map.set(src.id, id); const e = { id, of: src.id, ...c }; if (TYPES[c.type].host && !map.has(src.wall)) { const w = byId(d, c.wall), W = val(d, c, 'w', sc), L = wallPath(d, w, sc).len; if (c.at - W / 2 < -1 || c.at + W / 2 > L + 1) continue; } out.push({ e });
-    } }
+      const id = `${src.id}~${rep.id}.${j * n + i}`; map.set(src.id, id); const e = { id, of: src.id, ...c }; if (TYPES[c.type].host && !map.has(src.wall)) { const w = byId(d, c.wall), W = val(d, c, 'w', sc), L = wallPath(d, w, sc).len; if (c.at - W / 2 < -1 || c.at + W / 2 > L + 1 || taken.some((o) => o.wall === c.wall && overlap(d, e, o, sc))) continue; made++; taken.push(e); } out.push({ e });
+    } out.left += loose - made; }
   return out;
 }
 export const USES = ['habitable', 'kitchen', 'wet', 'other'];
