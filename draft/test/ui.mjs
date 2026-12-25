@@ -209,6 +209,30 @@ const TESTS = {
     await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
     await shot('imported'); await ok(t); await t.c.close();
   },
+  async 'desktop: dimensions drive sizes, a parameter drives a dimension, lines are made level, and a clash is refused in words'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await st(p, () => { window.__draft.S.cam = { x: -150, y: -10, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2], esc = () => p.keyboard.press('Escape');
+    const drag = async (a, b) => { await p.mouse.move(...at(...a)); await p.mouse.down(); await p.mouse.move(...at(...b), { steps: 6 }); await p.mouse.up(); };
+    const cons = () => st(p, () => window.__draft.page().constraints || []);
+    await p.keyboard.press('r'); await drag([0, 0], [40, 20]); await p.keyboard.press('Shift+D');
+    await p.waitForSelector('#dpop:not([hidden])'); assert.equal((await cons()).length, 2, 'Shift+D dimensions the width and the height');
+    await p.fill('#dp-val', '60'); await p.press('#dp-val', 'Enter'); assert.equal((await nodes(p))[0].w, 60, 'typing 60 makes it 60 mm wide');
+    await p.press('#dp-val', 'Escape'); await p.keyboard.press('Alt+Digit2'); await p.waitForSelector('#params:not([hidden])'); await p.fill('#pn-new', 'w'); await p.fill('#pe-new', '45'); await p.click('[data-act=p-add]');
+    assert.deepEqual(await st(p, () => window.__draft.S.doc.params), [{ name: 'w', expr: '45' }]);
+    const k = (await cons())[0];
+    await p.evaluate((id) => window.__draft.change([{ op: 'set_constraint', page: window.__draft.S.page, id, expr: 'w' }]), k.id); assert.equal((await nodes(p))[0].w, 45);
+    await p.fill('[data-param=w]', '50'); await p.press('[data-param=w]', 'Enter'); await p.waitForFunction(() => window.__draft.page().nodes[0].w === 50); await shot('dimensions');
+    await esc(); await esc(); await p.mouse.click(...at(25, 3)); await p.keyboard.press('Enter'); await p.waitForSelector('#boxcard:not([hidden])');
+    assert.match(await p.textContent('#bx-clist'), /50 mm distance on Rectangle 1/); await p.fill('#bx-w', '70'); await p.press('#bx-w', 'Enter');
+    assert.equal((await nodes(p))[0].w, 50, 'the width stays with its dimension'); assert.match(await p.textContent('#note'), /cannot hold[\s\S]*Change or delete the constraint first/); await p.press('#bx-w', 'Escape'); await esc(); await esc();
+    await p.keyboard.press('l'); await drag([100, 0], [140, 8]); await p.keyboard.press('Shift+H'); const ln = (await nodes(p))[1].anchors; assert.ok(Math.abs(ln[0].y - ln[1].y) < 1e-9, `Shift+H makes the line level: ${ln[0].y}, ${ln[1].y}`);
+    await esc(); await p.keyboard.press('d'); await p.mouse.click(...at(...[ln[0].x, ln[0].y])); await p.mouse.click(...at(...[ln[1].x, ln[1].y]));
+    const dims = (await cons()).filter((c) => c.type === 'distance'); assert.equal(dims.length, 3, 'the Dimension tool measured the line'); assert.equal(dims[2].axis, 'x', 'a level line gets an across dimension');
+    await p.press('#dp-val', 'Escape'); await p.keyboard.press('Control+z'); assert.equal((await cons()).filter((c) => c.type === 'distance').length, 2, 'undo takes it back');
+    await ok(t); await t.c.close();
+  },
   async 'phone: the file sheet fits the screen and opens from the drawing name'() {
     const t = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), { p, shot } = t;
     await p.tap('#pn'); await p.waitForSelector('#files:not([hidden])'); const r = await p.locator('#files').boundingBox();

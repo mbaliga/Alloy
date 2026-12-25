@@ -26,6 +26,8 @@ import { toSVG } from '../svg.js';
 import { toDXF } from '../dxf.js';
 import { toPDF } from '../pdf.js';
 import { readAny, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
+import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, measure as measureCon, freedomOf, constraintWords, DIM_TYPES } from '../constraints.js';
+import { makeScope } from '../../../packages/core/src/expr.js';
 
 const $ = (q) => document.querySelector(q);
 const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc = rx.getContext('2d'), ryc = ry.getContext('2d');
@@ -128,6 +130,7 @@ function drawNow() {
     else drawShape(n);
   };
   for (const n of page().nodes) drawNode(n, 0);
+  drawConstraints();
   for (const gd of page().guides) if (!gd.frame) drawGuide(gd, null);
   if (S.drag && S.drag.kind === 'guide' && S.drag.pos != null) { cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; line(S.drag.axis, S.drag.axis === 'x' ? (S.drag.pos - c.x) * c.z : (S.drag.pos - c.y) * c.z); }
   drawToolPreview();
@@ -267,7 +270,7 @@ function paintChrome() {
   $('#layersb').classList.toggle('on', S.layers); $('#layersb').setAttribute('aria-pressed', String(S.layers)); $('#layers').hidden = !S.layers;
   if (S.layers) renderLayers($('#ltree'), { page: page(), sel: S.sel, solo: S.solo, tagRgb: (t) => TAG_RGB[t], on: layerHandlers });
   $('#scope').hidden = !S.scope; if (S.scope && find(page(), S.scope)) $('#scope-name').textContent = find(page(), S.scope).node.name;
-  if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox();
+  if (S.guide) paintGuide(); if (!$('#boxcard').hidden) paintBox(); if (!$('#dpop').hidden) paintDim(); $('#params').hidden = !S.params; $('#paramsb').classList.toggle('on', S.params); if (S.params) paintParams();
   paintRow();
 }
 const layerHandlers = {
@@ -306,6 +309,7 @@ function ctx() {
     align: (how) => { const nodes = selNodes(), boxes = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(find(page(), nodes[0].id).parent); moveEach(nodes, alignMoves(boxes, how, ref)); },
     distribute: (axis) => { const nodes = selNodes(); moveEach(nodes, distributeMoves(nodes.map(boxOf), axis)); },
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
+    con: (t) => conOps(t), constrain, toggleParams: () => toggleParams(),
     showKeys, openFile: () => $('#fpick').click(), saveCopy, exportSheet: () => toggleFiles(true, true),
   };
 }
@@ -331,7 +335,7 @@ function placeRow() {
 }
 function cursorMenu(at) {
   closeMenus(); const c = ctx(), m = document.createElement('div'); m.className = 'menu glass'; m.id = 'cmenu'; m.setAttribute('role', 'menu');
-  const groups = S.sel.size ? ['Edit', 'Combine', 'Align', 'Arrange', 'Layer', 'Select', 'View'] : ['Tools', 'Select', 'View'];
+  const groups = S.sel.size ? ['Edit', 'Constrain', 'Combine', 'Align', 'Arrange', 'Layer', 'Select', 'View'] : ['Tools', 'Select', 'View'];
   for (const gname of groups) { const acts = ACTIONS.filter((a) => a.group === gname && a.when(c) && a.id !== 'keys'); if (!acts.length) continue; if (m.childElementCount) { const hr = document.createElement('div'); hr.className = 'msep'; m.append(hr); } for (const a of acts) { const b = document.createElement('button'); b.setAttribute('role', 'menuitem'); b.dataset.action = a.id; b.innerHTML = `<span></span><kbd></kbd>`; b.firstChild.textContent = a.label; b.lastChild.textContent = a.key; if (a.danger) b.classList.add('danger'); m.append(b); } }
   if (S.sel.size) { const sub = document.createElement('div'); sub.className = 'mtags'; sub.setAttribute('aria-label', 'Colour tag'); for (const t of [null, ...TAGS]) { const b = document.createElement('button'); b.dataset.tag = t || ''; b.title = t ? `Tag ${t}` : 'No tag'; b.setAttribute('aria-label', b.title); b.style.background = t ? `rgb(${TAG_RGB[t]})` : 'transparent'; sub.append(b); } m.append(sub); }
   document.body.append(m); const r = m.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(at[0], innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(at[1], innerHeight - r.height - 8)) + 'px'; m.querySelector('button')?.focus(); S.menuAt = performance.now(); blip(740);
@@ -345,7 +349,7 @@ function showKeys() {
 }
 
 // ───────── tools
-function setTool(t, keepIt = false) { if (S.pen && t !== 'pen') finishPen(false); if (S.edit) { S.edit = null; S.anchor = null; } closeText(); S.keepTool = t !== 'select' && (keepIt || (S.tool === t && t !== 'select' && !S.keepTool && S.lastToolTap && performance.now() - S.lastToolTap < 600)); S.tool = t; S.lastToolTap = performance.now(); cv.style.cursor = t === 'hand' ? 'grab' : t === 'text' ? 'text' : t === 'select' ? '' : 'crosshair'; paintChrome(); }
+function setTool(t, keepIt = false) { S.dimPick = null; S.dimHover = null; if (S.pen && t !== 'pen') finishPen(false); if (S.edit) { S.edit = null; S.anchor = null; } closeText(); S.keepTool = t !== 'select' && (keepIt || (S.tool === t && t !== 'select' && !S.keepTool && S.lastToolTap && performance.now() - S.lastToolTap < 600)); S.tool = t; S.lastToolTap = performance.now(); cv.style.cursor = t === 'hand' ? 'grab' : t === 'text' ? 'text' : t === 'select' ? '' : 'crosshair'; paintChrome(); }
 const toolDone = () => { if (!S.keepTool) setTool('select'); };
 /** The frame size people use most: the last one they made, then A4. It is remembered on this device. */
 const lastSize = () => { const r = S.recent[0]; return r && PRESET[r] ? PRESET[r] : r && r.w ? r : PRESET.a4; };
@@ -403,6 +407,7 @@ function paintBox() {
   const fil = S.edit === n.id && S.anchor !== null && S.anchor !== undefined; $('#bx-fil').hidden = !fil; set('#bx-filr', fmt(store.get('fillet', 5), false));
   const ln = isLine(n); $('#bx-line').hidden = !ln;
   if (ln) { const [a, z] = n.anchors; set('#bx-len', fmt(Math.hypot(z.x - a.x, z.y - a.y), false)); set('#bx-ang', String(Math.round(Math.atan2(-(z.y - a.y), z.x - a.x) * 180 / Math.PI * 100) / 100)); $('#bx-len').disabled = $('#bx-ang').disabled = locked; }
+  paintCons(n, locked);
   if (n.type === 'text') { set('#bx-tsize', formatLength(n.size, 'pt', { withUnit: true })); set('#bx-font', n.font); set('#bx-align', n.align); $('#bx-bold').classList.toggle('on', n.weight === 700); $('#bx-bold').setAttribute('aria-pressed', String(n.weight === 700)); }
 }
 /** Change the picked layer's style, and remember it as how this person likes that kind of shape. */
@@ -521,6 +526,8 @@ cv.addEventListener('pointerdown', (e) => {
   if (S.tool === 'pen') { penDown(e, p, w, tol); return; }
   if (S.tool === 'trim') { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) }); if (n && n.type === 'path' && !isLocked(page(), n.id)) { if (change([{ op: 'trim', page: S.page, id: n.id, at: w }], { quiet: true })) blip(500); } else note('Tap the part of a line or path to cut away, where something crosses it.'); S.drag = { kind: 'none', at: p, moved: false }; return; }
   if (S.tool === 'text') { S.drag = { kind: 'textplace', at: p, w0: snapPt(w, e), moved: false }; return; }
+  if (S.tool === 'dim') { dimTap(w, tolMm(e), e); S.drag = { kind: 'none', at: p, moved: false }; return; }
+  { const hit = dimHits.find((q) => p[0] >= q.box.x0 - 4 && p[0] <= q.box.x1 + 4 && p[1] >= q.box.y0 - 4 && p[1] <= q.box.y1 + 4); if (hit) { const k = (page().constraints || []).find((c) => c.id === hit.id); S.drag = { kind: 'dimlabel', id: hit.id, at: p, w0: w, moved: false, off0: (k && k.dim && k.dim.off) || 0 }; return; } }
   // the selection's handles first, then guides, then layers
   const nodes = selNodes();
   if (nodes.length && !nodes.some((n) => isLocked(page(), n.id))) {
@@ -544,7 +551,7 @@ cv.addEventListener('pointermove', (e) => {
   const d = S.drag;
   if (!d) { // hover
     const w = toWorld(S.cam, p), g = guideAt(S.cam, page().guides, p), n = g ? null : hitTest(page(), w, { scope: S.scope, labels });
-    S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey;
+    S.hover = g ? g.id : null; S.hoverNode = n ? n.id : null; S.measuring = e.altKey; S.dimHover = S.tool === 'dim' ? pickTarget(w, (e.pointerType === 'touch' ? 14 : 6) / S.cam.z) : null;
     let cur = S.tool === 'hand' || S.space ? 'grab' : S.tool === 'text' ? 'text' : S.tool !== 'select' ? 'crosshair' : g ? (g.locked ? 'not-allowed' : g.axis === 'x' ? 'col-resize' : 'row-resize') : '';
     if (!cur && S.sel.size && !selNodes().some((q) => isLocked(page(), q.id))) { const b = sbox(selBox()); for (const hd of liveHandles(b)) { const [hx, hy] = handlePoint(b, hd); if (Math.abs(hx - p[0]) <= 6 && Math.abs(hy - p[1]) <= 6) cur = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hd]; } }
     cv.style.cursor = cur; draw(); return;
@@ -554,6 +561,7 @@ cv.addEventListener('pointermove', (e) => {
   const w = toWorld(S.cam, p);
   if (d.kind === 'pan') { S.cam = pan(S.cam, p[0] - d.last[0], p[1] - d.last[1]); d.last = p; viewChanged(); }
   else if (d.kind === 'gmove') { d.pos = snapPos(d.axis === 'x' ? w[0] : w[1], e); d.off = inRuler(d.axis === 'x' ? 'y' : 'x', e) || p[d.axis === 'x' ? 0 : 1] < 0; preview([{ op: 'move_guide', id: d.id, pos: d.pos }]); draw(); }
+  else if (d.kind === 'dimlabel') { const off = dimOffsetAt(d, w); if (off !== null) { d.off = off; preview([{ op: 'set_constraint', page: S.page, id: d.id, off }]); } draw(); }
   else if (d.kind === 'move') {
     let dx = w[0] - d.w0[0], dy = w[1] - d.w0[1]; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift keeps the move straight
     const sel = new Set([...S.sel].flatMap((id) => [...walk([find(page(), id).node])].map(({ node }) => node.id)));
@@ -674,6 +682,7 @@ function endPointer(e) {
     S.preview = null;
     if (d.moved && d.box) { change(boxOps(d.start, d.box), { quiet: true }); blip(820); }
   } else if (d.kind === 'sizelabel') { if (!d.moved) openBox('w'); }
+  else if (d.kind === 'dimlabel') { S.preview = null; if (d.moved && d.off !== undefined) change([{ op: 'set_constraint', page: S.page, id: d.id, off: d.off }], { quiet: true }); else { const r = cv.getBoundingClientRect(); openDim(d.id, [d.at[0] + r.left, d.at[1] + r.top]); } }
   else if (d.kind === 'marquee') { if (!d.moved) { if (S.sel.size || S.scope) { if (!S.sel.size && S.scope) S.scope = null; S.sel.clear(); closeBoxCard(); } } paintChrome(); }
   else if (d.kind === 'pan') { if (!d.moved && d.clear) { S.sel.clear(); closeBoxCard(); paintChrome(); } }
   else if (d.kind === 'draw') {
@@ -741,6 +750,14 @@ document.addEventListener('click', (e) => {
   else if (a === 'bx-fillet') runFillet();
   else if (a === 'keys-close') $('#keys').hidden = true;
   else if (a === 'files') toggleFiles();
+  else if (a === 'params') toggleParams();
+  else if (a === 'p-add') addParam();
+  else if (a === 'p-del') { if (change([{ op: 'remove_param', name: b.dataset.name }], { quiet: true })) { paintParams(); blip(500); } }
+  else if (a === 'dp-set') setDimFromField();
+  else if (a === 'dp-ref') { const k = dimSelected(); if (k) change([{ op: 'set_constraint', page: S.page, id: k.id, driving: k.driving === false }], { quiet: true }); paintDim(); }
+  else if (a === 'dp-del') { if (S.dimSel) change([{ op: 'remove_constraints', page: S.page, ids: [S.dimSel] }]); closeDim(); }
+  else if (a === 'dp-close') closeDim();
+  else if (a === 'bx-conrm') change([{ op: 'remove_constraints', page: S.page, ids: [b.dataset.id] }]);
   else if (a === 'f-new') { replaceDoc(newDoc(), 'New drawing'); toggleFiles(false); }
   else if (a === 'f-open') $('#fpick').click();
   else if (a === 'f-save') saveCopy();
@@ -763,6 +780,10 @@ for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-
 for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
 for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet]]) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } if (e.key === 'Escape') closeBoxCard(); });
 for (const id of ['#bx-len', '#bx-ang']) { const f = $(id); f.addEventListener('change', lineField); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
+$('#dp-val').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setDimFromField(); } if (e.key === 'Escape') closeDim(); e.stopPropagation(); });
+$('#pe-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') addParam(); e.stopPropagation(); }); $('#pn-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pe-new').focus(); e.stopPropagation(); });
+$('#plist').addEventListener('change', (e) => { const f = e.target.closest('[data-param]'); if (!f) return; const v = f.value.trim(), q = (S.doc.params || []).find((x) => x.name === f.dataset.param); if (!q || v === q.expr) return; if (!change([{ op: 'set_param', name: q.name, expr: v }], { quiet: true })) { f.classList.add('bad'); } else blip(880); paintParams(); });
+$('#plist').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-param]')) e.target.blur(); e.stopPropagation(); });
 $('#ted').addEventListener('input', sizeText);
 $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
 $('#ted').addEventListener('blur', closeText);
@@ -782,8 +803,8 @@ document.addEventListener('keydown', (e) => {
   }
   if ((k === 'Delete' || k === 'Backspace') && S.guide && !S.sel.size) { const g = page().guides.find((q) => q.id === S.guide); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); return; }
   if (k === 'Escape') { // the first Esc closes whatever is open on top; the next lets go of the selection, then leaves the group or frame
-    const open = $('#cmenu') || $('#zmenu') || !$('#keys').hidden || !$('#sheet').hidden || !$('#files').hidden || !$('#boxcard').hidden || !$('#gpop').hidden;
-    closeMenus(); closeGuide(); closeBoxCard(); $('#keys').hidden = true; $('#sheet').hidden = true; toggleFiles(false);
+    const open = $('#cmenu') || $('#zmenu') || !$('#keys').hidden || !$('#sheet').hidden || !$('#files').hidden || !$('#dpop').hidden || !!S.dimPick || !$('#boxcard').hidden || !$('#gpop').hidden;
+    closeMenus(); closeGuide(); closeBoxCard(); closeDim(); S.dimPick = null; $('#keys').hidden = true; $('#sheet').hidden = true; toggleFiles(false);
     if (open) { paintChrome(); draw(); return; }
     if (S.sel.size) S.sel.clear(); else if (S.scope) { const f = find(page(), S.scope); S.sel = new Set([S.scope]); S.scope = f && f.parent ? f.parent.id : null; } if (S.tool !== 'select') setTool('select'); paintChrome(); draw(); return; }
   if (!mod && (k === '+' || k === '=')) { zoomBy(1.5); return; }
@@ -795,6 +816,164 @@ document.addEventListener('keyup', (e) => { if (e.key === 'Alt') { S.measuring =
 addEventListener('blur', () => { S.space = false; S.measuring = false; });
 new ResizeObserver(() => draw()).observe(document.body);
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (store.get('theme', null) === null) { document.body.classList.toggle('light', matchMedia('(prefers-color-scheme: light)').matches); readColours(); draw(); } });
+
+// ───────── constraints, dimensions and parameters
+let dimHits = []; // dimension labels and constraint marks on the screen, for picking
+const GLYPH = { horizontal: 'H', vertical: 'V', parallel: '∥', perpendicular: '⊥', equal: '=', tangent: 'T', coincident: '•', fixed: 'F' };
+const round2 = (v) => Math.round(v * 100) / 100;
+const dimText = (k, v) => { const t0 = k.type === 'angle' ? `${round2(Math.abs(v))}°` : (k.type === 'radius' ? (k.diameter ? '⌀' : 'R') : '') + fmt(v), t = k.expr ? `${k.expr} = ${t0}` : t0; return k.driving === false ? `(${t})` : t; };
+/** Constraint marks and dimensions, over the shapes. Hidden layers keep theirs hidden too. */
+function drawConstraints() {
+  dimHits = []; const pg = page(), cons = pg.constraints || [], c = S.cam;
+  if (!cons.length && !S.dimPick && !S.dimHover) return;
+  const geo = pageGeometry(pg), hotIds = new Set([...S.sel].flatMap((id) => { const f = find(pg, id); return f ? [...walk([f.node])].map(({ node }) => node.id) : []; }));
+  cx.save(); screenOn(); cx.lineWidth = 1; cx.font = '10.5px ' + colours.mono; const count = new Map();
+  const pill = (x, y, text, col, id, bold) => { const tw = cx.measureText(text).width + 10, b = { x0: x - tw / 2, y0: y - 9, x1: x + tw / 2, y1: y + 9 }; cx.fillStyle = colours.ground; cx.globalAlpha = 0.88; cx.beginPath(); cx.roundRect ? cx.roundRect(b.x0, b.y0, tw, 18, 6) : cx.rect(b.x0, b.y0, tw, 18); cx.fill(); cx.globalAlpha = 1; if (bold) { cx.strokeStyle = col; cx.stroke(); } cx.fillStyle = col; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(text, x, y + 0.5); cx.textAlign = 'start'; cx.textBaseline = 'alphabetic'; dimHits.push({ id, box: b }); };
+  const markAt = (r) => { if (r in geo.points) return geo.points[r]; if (r in geo.lines) { const [a, b] = geo.lines[r].map((q) => geo.points[q]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; } const ci = geo.circles[r]; const ctr = geo.points[ci.c]; return [ctr[0], ctr[1] - ci.r]; };
+  for (const k of cons) {
+    if (!k.refs.every((r) => kindOfRef(geo, r)) || k.refs.every((r) => !visibleNode(find(pg, nodeOfRef(r)).node))) continue;
+    const hot = k.refs.some((r) => hotIds.has(nodeOfRef(r))) || S.dimSel === k.id;
+    if (DIM_TYPES.includes(k.type)) { drawDim(geo, k, hot, pill); continue; }
+    const seen = new Set();
+    for (const r of k.refs) { const nid = nodeOfRef(r); if (seen.has(nid)) continue; seen.add(nid); const [sx, sy] = toScreen(c, markAt(r)), key = `${Math.round(sx)},${Math.round(sy)}`, nth = count.get(key) || 0; count.set(key, nth + 1); pill(sx + 14 + nth * 22, sy - 12, GLYPH[k.type], hot ? colours.acc : `rgba(${colours.ink},0.5)`, k.id, false); }
+  }
+  for (const t of [S.dimPick, S.dimHover].filter(Boolean)) { // what the Dimension tool would take
+    cx.strokeStyle = colours.acc; cx.lineWidth = t === S.dimPick ? 3 : 2;
+    if (t.kind === 'point') { const [x, y] = toScreen(c, geo.points[t.ref] || [0, 0]); cx.beginPath(); cx.arc(x, y, 6, 0, Math.PI * 2); cx.stroke(); }
+    else if (t.kind === 'line' && geo.lines[t.ref]) { const [a, b] = geo.lines[t.ref].map((q) => toScreen(c, geo.points[q])); cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); }
+    else if (t.kind === 'circle' && geo.circles[t.ref]) { const ci = geo.circles[t.ref], [x, y] = toScreen(c, geo.points[ci.c]); cx.beginPath(); cx.arc(x, y, ci.r * c.z, 0, Math.PI * 2); cx.stroke(); }
+  }
+  cx.restore();
+}
+function drawDim(geo, k, hot, pill) {
+  const lay = dimLayout(geo, k); if (!lay) return; const c = S.cam, sc = (q) => toScreen(c, q), col = k.driving === false ? `rgba(${colours.ink},0.55)` : hot ? colours.acc : `rgba(${colours.accRgb},0.75)`;
+  cx.strokeStyle = col; cx.fillStyle = col; cx.lineWidth = 1; cx.setLineDash([]);
+  const tick = (p, dir) => { const n = Math.hypot(...dir) || 1, u = [dir[0] / n, dir[1] / n], q = [u[0] + u[1], u[1] - u[0]]; cx.moveTo(p[0] - q[0] * 3.5, p[1] - q[1] * 3.5); cx.lineTo(p[0] + q[0] * 3.5, p[1] + q[1] * 3.5); };
+  cx.beginPath();
+  if (lay.kind === 'linear') {
+    const [a, b, a2, b2] = [lay.a, lay.b, lay.a2, lay.b2].map(sc), ext = (p, q) => { const d = [q[0] - p[0], q[1] - p[1]], n = Math.hypot(...d); if (n < 3) return; const u = [d[0] / n, d[1] / n]; cx.moveTo(p[0] + u[0] * 3, p[1] + u[1] * 3); cx.lineTo(q[0] + u[0] * 5, q[1] + u[1] * 5); };
+    ext(a, a2); ext(b, b2); cx.moveTo(...a2); cx.lineTo(...b2); tick(a2, [b2[0] - a2[0], b2[1] - a2[1]]); tick(b2, [b2[0] - a2[0], b2[1] - a2[1]]);
+  } else if (lay.kind === 'radius') { const [s0, e0] = [lay.s, lay.e].map(sc); cx.moveTo(...s0); cx.lineTo(...e0); tick(e0, [e0[0] - s0[0], e0[1] - s0[1]]); if (k.diameter) tick(s0, [e0[0] - s0[0], e0[1] - s0[1]]); }
+  else { const v = sc(lay.v); cx.arc(v[0], v[1], lay.r * c.z, lay.a0, lay.a1, lay.a1 < lay.a0); }
+  cx.stroke(); const [mx, my] = sc(lay.mid); pill(mx, my, dimText(k, measureCon(geo, k)), col, k.id, hot);
+}
+/** The point, side or circle under the pointer: points first, then sides, then circles. */
+function pickTarget(w, tol) {
+  const pg = page(), geo = pageGeometry(pg), seen = (r) => { const f = find(pg, nodeOfRef(r)); return f && visibleNode(f.node) && !isHidden(pg, f.node.id); };
+  let best = null, bd = tol;
+  for (const [r, q] of Object.entries(geo.points)) { const d = Math.hypot(q[0] - w[0], q[1] - w[1]); if (d <= bd && seen(r)) { best = { kind: 'point', ref: r }; bd = d; } }
+  if (best) return best; bd = tol;
+  for (const [r, [i, j]] of Object.entries(geo.lines)) { const a = geo.points[i], b = geo.points[j], d = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((w[0] - a[0]) * d[0] + (w[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1))), dist = Math.hypot(a[0] + t * d[0] - w[0], a[1] + t * d[1] - w[1]); if (dist <= bd && seen(r)) { best = { kind: 'line', ref: r }; bd = dist; } }
+  if (best) return best; bd = tol;
+  for (const [r, ci] of Object.entries(geo.circles)) { const q = geo.points[ci.c], dist = Math.abs(Math.hypot(q[0] - w[0], q[1] - w[1]) - ci.r); if (dist <= bd && seen(r)) { best = { kind: 'circle', ref: r }; bd = dist; } }
+  return best;
+}
+/** The Dimension tool: tap one thing, then another (or empty space to finish with one). */
+function dimTap(w, tol, e) {
+  const geo = pageGeometry(page()), t = pickTarget(w, tol), A = S.dimPick;
+  if (!A) { if (!t) note('Tap a point, a side or a circle to measure it. Then tap a second one, or empty space to finish.'); else S.dimPick = t; draw(); return; }
+  const B = t && t.ref !== A.ref ? t : null, P = (r) => geo.points[r], off = 24 / S.cam.z;
+  const axisOf = (p, q) => (e.shiftKey ? (Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? 'x' : 'y') : Math.abs(q[1] - p[1]) < 1e-7 ? 'x' : Math.abs(q[0] - p[0]) < 1e-7 ? 'y' : undefined);
+  const pp = (r1, r2) => { const ax = axisOf(P(r1), P(r2)); return { type: 'distance', refs: [r1, r2], ...(ax ? { axis: ax } : {}) }; };
+  const centre = (r) => geo.circles[r].c;
+  let op = null;
+  if (A.kind === 'point' && !B) { note('Tap a second point or a side, or Esc to stop.'); return; }
+  if (A.kind === 'point' && B.kind === 'point') op = pp(A.ref, B.ref);
+  else if (A.kind === 'point' && B.kind === 'line' || A.kind === 'line' && B && B.kind === 'point') op = { type: 'distance', refs: [A.ref, B.ref] };
+  else if (A.kind === 'line' && !B) { const [i, j] = geo.lines[A.ref]; op = pp(i, j); }
+  else if (A.kind === 'line' && B.kind === 'line') { const [a, b] = geo.lines[A.ref].map(P), [p, q] = geo.lines[B.ref].map(P), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]); op = Math.abs(cr) < 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) ? { type: 'distance', refs: [geo.lines[B.ref][0], A.ref] } : { type: 'angle', refs: [A.ref, B.ref] }; }
+  else if (A.kind === 'circle' && !B) op = { type: 'radius', refs: [A.ref], diameter: !e.altKey };
+  else if (A.kind === 'circle' && B.kind === 'circle') op = pp(centre(A.ref), centre(B.ref));
+  else if (A.kind === 'circle' || B.kind === 'circle') { const ci = A.kind === 'circle' ? A : B, o = A.kind === 'circle' ? B : A; op = o.kind === 'point' ? pp(centre(ci.ref), o.ref) : { type: 'distance', refs: [centre(ci.ref), o.ref] }; }
+  S.dimPick = null; if (!op) return draw();
+  const r = change([{ op: 'add_constraint', page: S.page, ...op, dim: { off: op.type === 'radius' ? -45 : op.type === 'angle' ? off * 1.5 : off } }], { quiet: true });
+  if (r) { blip(900); toolDone(); const cr = cv.getBoundingClientRect(), sp = toScreen(S.cam, w); openDim(r.steps[0].op.id, [sp[0] + cr.left, sp[1] + cr.top]); } else draw();
+}
+/** Where a dimension's label is dragged to, as its offset. */
+function dimOffsetAt(d, w) {
+  const pg = page(), k = (pg.constraints || []).find((c) => c.id === d.id); if (!k) return null; const geo = pageGeometry(pg), lay = dimLayout(geo, k); if (!lay) return null;
+  if (lay.kind === 'radius') { const ctr = geo.points[geo.circles[k.refs[0]].c]; return (Math.atan2(w[1] - ctr[1], w[0] - ctr[0]) * 180) / Math.PI; }
+  if (lay.kind === 'angle') return Math.max(1, Math.hypot(w[0] - lay.v[0], w[1] - lay.v[1]));
+  const dir = [lay.b2[0] - lay.a2[0], lay.b2[1] - lay.a2[1]], n = Math.hypot(...dir) || 1, nrm = [dir[1] / n, -dir[0] / n];
+  return d.off0 + (w[0] - d.w0[0]) * nrm[0] + (w[1] - d.w0[1]) * nrm[1];
+}
+const dimSelected = () => (page().constraints || []).find((c) => c.id === S.dimSel);
+function openDim(id, at) {
+  S.dimSel = id; const pop = $('#dpop'); pop.hidden = false; paintDim();
+  const r = pop.getBoundingClientRect(), p = at || [innerWidth / 2, innerHeight / 2]; pop.style.left = Math.min(Math.max(8, p[0] + 12), innerWidth - r.width - 8) + 'px'; pop.style.top = Math.min(Math.max(8, p[1] + 12), innerHeight - r.height - 8) + 'px';
+  if (!$('#dp-vrow').hidden) { $('#dp-val').focus(); $('#dp-val').select(); } draw();
+}
+function paintDim() {
+  const k = dimSelected(); if (!k) return closeDim(); const dimmed = DIM_TYPES.includes(k.type), locked = k.refs.some((r) => isLocked(page(), nodeOfRef(r)));
+  $('#dp-t').textContent = constraintWords(page(), k, (v) => fmt(v)).replace(/^./, (x) => x.toUpperCase()) + (locked ? ' · locked' : '');
+  $('#dp-vrow').hidden = !dimmed; $('#dp-ref').hidden = !dimmed; $('#dp-ref').textContent = k.driving === false ? 'Make driving' : 'Reference only';
+  if (dimmed && document.activeElement !== $('#dp-val')) { $('#dp-val').value = k.expr || (k.type === 'angle' ? String(round2(Math.abs(k.value))) : fmt(k.value, false)); $('#dp-val').classList.remove('bad'); }
+  $('#dp-val').disabled = $('#dp-del').disabled = locked;
+}
+function closeDim() { if ($('#dpop').contains(document.activeElement)) document.activeElement.blur(); $('#dpop').hidden = true; S.dimSel = null; draw(); }
+function setDimFromField() {
+  const k = dimSelected(), f = $('#dp-val'); if (!k) return; const v = f.value.trim(); if (!v) return;
+  if (v === (k.expr || '')) return; if (change([{ op: 'set_constraint', page: S.page, id: k.id, expr: v }], { quiet: true })) { f.classList.remove('bad'); blip(880); paintDim(); f.select(); } else f.classList.add('bad');
+}
+// constraints for the picked layers: what fits, as add_constraint steps (null when nothing fits)
+const lineOf = (n) => { if (n.type !== 'path' || n.anchors.length !== 2) return null; const ks = Object.keys(geometryOf(n).lines); return ks.length === 1 ? ks[0] : null; };
+const circleOf = (n) => (n.type === 'ellipse' && Math.abs(n.w - n.h) <= 1e-9 * Math.max(1, n.w) ? n.id : null);
+function conOps(type) {
+  const ns = selNodes(), P = S.page; if (!ns.length || ns.some((n) => isLocked(page(), n.id))) return null;
+  const L = ns.map(lineOf), C = ns.map(circleOf), two = ns.length === 2, add = (o) => ({ op: 'add_constraint', page: P, ...o }), off = 24 / S.cam.z;
+  if (type === 'horizontal' || type === 'vertical') return L.every(Boolean) ? L.map((l) => add({ type, refs: [l] })) : null;
+  if (type === 'parallel' || type === 'perpendicular') return two && L.every(Boolean) ? [add({ type, refs: L })] : null;
+  if (type === 'equal') return two && (L.every(Boolean) || C.every(Boolean)) ? [add({ type, refs: L.every(Boolean) ? L : C })] : null;
+  if (type === 'tangent') { const r = ns.map((n, i) => L[i] || C[i]); return two && r.every(Boolean) && (C[0] || C[1]) ? [add({ type, refs: r })] : null; }
+  if (type === 'concentric') return two && ns.every((n) => n.type === 'ellipse') ? [add({ type: 'coincident', refs: ns.map((n) => `${n.id}:c`) })] : null;
+  if (type === 'join') {
+    if (!two || !ns.every((n) => n.type === 'path' && !n.closed)) return null; const ends = (n) => [0, n.anchors.length - 1].map((i) => ({ r: `${n.id}:${i}`, p: n.anchors[i] }));
+    let best = null; for (const a of ends(ns[0])) for (const b of ends(ns[1])) { const d = Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y); if (!best || d < best.d) best = { d, refs: [a.r, b.r] }; } return [add({ type: 'coincident', refs: best.refs })];
+  }
+  if (type === 'fix') { const refs = ns.flatMap((n) => { const g = geometryOf(n); return [...Object.keys(g.points), ...Object.keys(g.circles)]; }); return refs.length && ns.every((n) => n.type !== 'frame') ? [add({ type: 'fixed', refs })] : null; }
+  if (type === 'clear') { const ids = new Set(ns.flatMap((n) => [...walk([n])].map(({ node }) => node.id))), ks = (page().constraints || []).filter((k) => k.refs.some((r) => ids.has(nodeOfRef(r)))).map((k) => k.id); return ks.length ? [{ op: 'remove_constraints', page: P, ids: ks }] : null; }
+  if (type === 'dims') {
+    if (ns.length === 1) { const n = ns[0];
+      if (L[0]) { const g = geometryOf(n), [i, j] = g.lines[L[0]], [a, b] = [g.points[i], g.points[j]], ax = Math.abs(b[1] - a[1]) < 1e-7 ? 'x' : Math.abs(b[0] - a[0]) < 1e-7 ? 'y' : undefined; return [add({ type: 'distance', refs: [i, j], ...(ax ? { axis: ax } : {}), dim: { off } })]; }
+      if (n.type === 'rect') return [add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:ne`], axis: 'x', dim: { off } }), add({ type: 'distance', refs: [`${n.id}:nw`, `${n.id}:sw`], axis: 'y', dim: { off: -off } })];
+      if (C[0]) return [add({ type: 'radius', refs: [C[0]], diameter: true, dim: { off: -45 } })];
+    }
+    if (two && L.every(Boolean)) { const g0 = geometryOf(ns[0]), g1 = geometryOf(ns[1]), [a, b] = g0.lines[L[0]].map((q) => g0.points[q]), [p, q] = g1.lines[L[1]].map((x) => g1.points[x]), cr = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
+      return [add(Math.abs(cr) < 1e-9 ? { type: 'distance', refs: [g1.lines[L[1]][0], L[0]], dim: { off } } : { type: 'angle', refs: L, dim: { off: off * 1.5 } })]; }
+    return null;
+  }
+  return null;
+}
+function constrain(type) {
+  const ops = conOps(type); if (!ops) return; const r = change(ops, { quiet: type !== 'clear' }); if (!r) return; blip(900);
+  if (type === 'dims') { const b = sbox(selBox()), cr = cv.getBoundingClientRect(); openDim(r.steps[0].op.id, [cr.left + b.x1, cr.top + b.y0]); }
+  else if (type !== 'clear') note(r.log.join('. ') + '.', true);
+}
+/** The constraints on the picked layer, in the card: what holds it, how free it still is, and a way to take each off. */
+function paintCons(n, locked) {
+  const list = $('#bx-clist'), ks = (page().constraints || []).filter((k) => k.refs.some((r) => nodeOfRef(r) === n.id)); list.textContent = ''; $('#bx-cons').hidden = !ks.length; if (!ks.length) return;
+  for (const k of ks) { const row = document.createElement('div'); row.className = 'srow crow'; const t = document.createElement('span'); t.textContent = constraintWords(page(), k, (v) => fmt(v)).replace(/^./, (x) => x.toUpperCase()) + (k.driving === false ? ' (reference)' : ''); const x = document.createElement('button'); x.className = 'chip mono'; x.dataset.act = 'bx-conrm'; x.dataset.id = k.id; x.textContent = 'Remove'; x.disabled = locked; row.append(t, x); list.append(row); }
+  const f = freedomOf(page(), n.id); $('#bx-free').textContent = f === null ? '' : f === 0 ? 'Fully defined' : `Can still move or change ${f} ${f === 1 ? 'way' : 'ways'}`;
+}
+// the parameters panel
+function toggleParams(on = !S.params) { S.params = on; store.set('params', on); paintChrome(); if (on) $('#pn-new').focus(); blip(740); }
+function paintParams() {
+  const list = $('#plist'), ps = S.doc.params || []; let vals = {}; try { vals = makeScope(ps).values(); } catch (_) { /* shown as no value */ }
+  if (list.contains(document.activeElement) && list.dataset.n === String(ps.length)) { for (const q of ps) { const v = list.querySelector(`[data-val="${CSS.escape(q.name)}"]`); if (v) v.textContent = Number.isFinite(vals[q.name]) ? '= ' + round2(vals[q.name]) : ''; } return; }
+  list.textContent = ''; list.dataset.n = String(ps.length);
+  if (!ps.length) { const e = document.createElement('div'); e.className = 'lempty'; e.textContent = 'No parameters yet. Add one, such as width = 40, and type its name in a dimension.'; list.append(e); }
+  for (const q of ps) {
+    const row = document.createElement('div'); row.className = 'prow'; const nm = document.createElement('span'); nm.className = 'mono pname'; nm.textContent = q.name;
+    const ex = document.createElement('input'); ex.value = q.expr; ex.dataset.param = q.name; ex.setAttribute('aria-label', `${q.name} value`); ex.autocomplete = 'off';
+    const v = document.createElement('span'); v.className = 'pval'; v.dataset.val = q.name; v.textContent = Number.isFinite(vals[q.name]) && String(vals[q.name]) !== q.expr ? '= ' + round2(vals[q.name]) : '';
+    const del = document.createElement('button'); del.className = 'ib'; del.dataset.act = 'p-del'; del.dataset.name = q.name; del.setAttribute('aria-label', `Remove ${q.name}`); del.textContent = '×';
+    row.append(nm, ex, v, del); list.append(row);
+  }
+}
+function addParam() {
+  const n = $('#pn-new'), e = $('#pe-new'); if (!n.value.trim()) { n.focus(); return; }
+  if (change([{ op: 'set_param', name: n.value.trim(), expr: e.value.trim() }], { quiet: true })) { n.value = ''; e.value = ''; paintParams(); n.focus(); blip(880); }
+}
 
 // ───────── files: open, bring in, save, export, install
 const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
@@ -906,7 +1085,7 @@ async function boot() {
   document.body.classList.toggle('light', theme === 'light');
   const got = await keep.load({ wait: 3000 }).catch(() => null);
   if (got && got.text) { try { S.doc = fromFile(got.text); } catch (e) { note(`The saved drawing could not be opened, so a new one was started. ${e.message}`); } }
-  const v = store.get('view', null);
+  const v = store.get('view', null); S.params = store.get('params', false);
   S.page = v && S.doc.pages.some((p) => p.id === v.page) ? v.page : S.doc.pages[0].id;
   readColours(); S.view = size(cv, cx);
   if (v && v.cam && [v.cam.x, v.cam.y, v.cam.z].every(Number.isFinite) && v.cam.z > 0) S.cam = v.cam; else zoomFit();
