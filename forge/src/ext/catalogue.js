@@ -22,7 +22,7 @@ export const CATALOGUE = [
   ] },
   { group: 'Parts and looks', items: [
     { dir: 'component-library', v: '0.1.1', name: 'Component library', what: 'Tells Forge what a part on the board is' },
-    { dir: 'style-workshop', v: '0.1.1', name: 'Workshop', what: 'Coarse cells, tight corners, safety orange' },
+    { dir: 'style-workshop', v: '0.1.1', name: 'Workshop', what: 'Deep cells, tight corners, safety orange' },
     { dir: 'style-lichen', v: '0.1.0', name: 'Lichen', what: 'Small shallow cells, soft corners, pale green' },
     { dir: 'style-kiln', v: '0.1.0', name: 'Kiln', what: 'Plain walls, round corners, terracotta' },
   ] },

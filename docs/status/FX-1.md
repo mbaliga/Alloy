@@ -22,6 +22,7 @@ Branch `claude/forge-extensions`, from `main`. Asked for by the owner on 25 Dec 
 3. On small cases Workshop, and any cell style, left no cells or a few stray ones. The pattern now uses fewer, larger cells. A wall that had room is unchanged.
 4. Strength said "onto its flat side" whichever side was set. It now names the side. A minimum that is missed says "under", not "over".
 5. Joints, Modes and Shock answered with a list of metric names. They now answer in a sentence. In Modes, a cap that hardly moves was drawn in the color of the place that moves most, because each body had its own color scale. Bodies of one shape now share a scale.
+6. Asking for a style or a mount before there is a case answered with a sentence that began in lower case. The Workshop description promised a coarse pattern, which can be read as large holes. The demo script said 6 solids where the example board has 10 (already so on `main`, and it failed `test_demo_script.mjs`).
 
 ## Commands
 

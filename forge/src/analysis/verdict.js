@@ -214,7 +214,7 @@ function jointsVerdict({ result: r }) {
   if (!joints.length) return said('Joints', 'warn', /^joints:none/.test((gaps[0] || {}).id || '') ? 'No screws to check yet. Add a joint below, then run this again.' : 'Not enough data to say whether the screws hold.');
   const short = joints.filter((j) => j.need !== null && j.left < j.need).sort((a, b) => a.left / a.need - b.left / b.need);
   if (short.length) { const w = short[0], more = short.length - 1; return said('Joints', 'bad', `At risk: ${w.id} ${w.left > 0 ? `keeps about ${sig(w.left)} N of its grip` : 'loses all its grip'} by the end of its life and needs ${sig(w.need)} N${more ? `, and ${more} more joint${more > 1 ? 's fall' : ' falls'} short` : ''}.`); }
-  const keeps = joints.length === 1 ? 'The joint keeps the grip it needs' : `All ${joints.length} joints keep the grip they need`, w = risks.find((f) => f.severity === 'high' || f.severity === 'medium');
+  const keeps = joints.length === 1 ? 'The joint keeps the grip it needs' : `${joints.length === 2 ? 'Both' : `All ${joints.length}`} joints keep the grip they need`, w = risks.find((f) => f.severity === 'high' || f.severity === 'medium');
   if (w) return said('Joints', w.severity === 'high' ? 'bad' : 'warn', `${keeps}, but look at this: ${w.why}`);
   return said('Joints', gaps.some((f) => f.severity === 'medium' || f.severity === 'high') ? 'info' : 'ok', `${keeps} to the end of its life.`);
 }

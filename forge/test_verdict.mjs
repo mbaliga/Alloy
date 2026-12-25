@@ -169,7 +169,7 @@ test('screws, frequencies and shock: a sentence from the numbers, never a list o
   const val = (o, flags = []) => ({ summary: rows(o), flags, warnings: [], fields: [], validity: 'estimate' }), F = (o) => ({ id: 'x', mechanism: 'creep', severity: 'low', margin: 5, why: 'why.', ...o });
   const j = (left, flags, id = 'CAP1') => ({ [`${id}.preload_end_of_life_min`]: left, [`${id}.required_clamp`]: 125 });
   const joints = (r) => verdictFor({ id: 'joint-creep', result: r }), modes = (r) => verdictFor({ id: 'modal', result: r }), shock = (r) => verdictFor({ id: 'shock', result: r, limits: LIM });
-  assert.deepEqual([joints(val({ ...j(145), ...j(150, [], 'CAP2') })).level, joints(val({ ...j(145), ...j(150, [], 'CAP2') })).text], ['ok', 'All 2 joints keep the grip they need to the end of its life.']);
+  assert.deepEqual([joints(val({ ...j(145), ...j(150, [], 'CAP2') })).level, joints(val({ ...j(145), ...j(150, [], 'CAP2') })).text], ['ok', 'Both joints keep the grip they need to the end of its life.']);
   assert.equal(joints(val({ ...j(38), ...j(0, [], 'CAP2') })).text, 'At risk: CAP2 loses all its grip by the end of its life and needs 125 N, and 1 more joint falls short.');
   let v = joints(val(j(145), [F({ severity: 'high', why: 'The head bears on PLA at 90 MPa.' })])); assert.equal(v.level, 'bad'); assert.match(v.text, /keeps the grip it needs, but look at this: The head bears on PLA/);
   assert.match(joints(val({}, [F({ id: 'joints:none', mechanism: 'data_gap', margin: null })])).text, /^No screws to check yet/);

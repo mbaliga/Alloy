@@ -60,7 +60,7 @@ export function localPlan(text, project) {
   const ops = r.understood ? [...r.ops] : [];
   const needsEnc = pt.ops.some((o) => o.op === 'apply_template' || o.op === 'apply_style');
   if (needsEnc && !enc && !ops.some((o) => o.op === 'design_enclosure')) {
-    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ')} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
+    if (!asm) return { ops: [], run: null, say: `${pt.said.join(', ').replace(/^./, (c) => c.toUpperCase())} goes on an enclosure: import a board first (Import, PCB assembly).${RULED}`, understood: true };
     ops.push({ op: 'design_enclosure', asset: asm });
   }
   ops.push(...pt.ops);
