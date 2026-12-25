@@ -122,7 +122,7 @@ export function compactPlan(pcb, { wall = 1.2, clearance = 0.2, level = 2, screw
   const zmax = Math.max(...parts.map((p) => Math.max(Math.abs(p.box[4]), Math.abs(p.box[5]))));
   const xF = Math.min(...parts.map((p) => p.box[0])) - g;
   const rear = (pcb.components || []).filter((x) => x.insert === 'rear').map((x) => componentBox(x)[1]);
-  const xR = (rear.length ? Math.max(...rear) : 0) + g;
+  const xR = Math.max(...(rear.length ? rear : parts.map((p) => p.box[1]))) + g;
   const pilotR = PILOT_R[fastener] || 0.8;
   // with screws the floor under the board must hold the pilot: its diameter plus 0.6 mm of plastic each side
   let mz = N, mb = screws ? Math.max(N, c + 2 * pilotR + 1.2) : N, mt = N, rb = 2.6, rt = 2.6, fi = 0, ri = 0;

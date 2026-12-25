@@ -11,6 +11,7 @@ import { partTypeOf, setPartType, guessType, libraryEntries, plugDir } from './p
 import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
 import { boardOf } from './port-edges.js';
 import { MEANING_TYPES } from './meaning-fields.js';
+import { frameOf } from '../templates/pcb-enclosure/generate.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const FACES = ['+y', '-y', '+z', '-z', '+x', '-x'];
@@ -35,13 +36,12 @@ export function caseFrame(P, f = enclosureOf(P)) {
   const pick = (i, fn) => fn(...full.map((r) => +r[i]));
   const zc = full.length && full[0][7] != null ? +full[0][7] : 0;
   const wall = fieldValue(P, f.wall, 1.6), clearance = fieldValue(P, f.clearance, 0.3);
-  const comps = (P.pcb && P.pcb.components) || [];
-  const xRear = Math.max(...comps.filter((c) => c.insert === 'rear' && c.box).map((c) => c.box[1]), 0) + clearance + wall;
+  const { xRear, xFront } = frameOf(P.pcb, { wall, clearance, xRear: f.spec.xRear, xFront: f.spec.xFront });
   const numX = full.map((r) => r[0]).filter((x) => typeof x === 'number' || /^-?\d/.test(String(x))).map(Number);
-  const xF = numX.length ? Math.min(...numX) : +f.spec.xFront;
+  const xF = numX.length ? Math.min(...numX) : xFront;
   return {
     arch: archOf(f), zc, hb: pick(1, Math.min), ht: pick(2, Math.min), yb: pick(3, Math.max), yt: pick(4, Math.min), rb: pick(5, Math.max), rt: pick(6, Math.max),
-    x0: xF, x1: f.spec.xRear != null ? +f.spec.xRear : xRear, wall, clearance,
+    x0: xF, x1: xRear, wall, clearance,
   };
 }
 

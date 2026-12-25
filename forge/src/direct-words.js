@@ -14,6 +14,7 @@ import { isBoxLid } from './box-words.js';
 import { N, LEN, TO_MM, clauseAt, MORE, LESS, sizesIn, applyChange, findNamed, flat, CASE, sideOf, sideWord, frameOfProject } from './read-words.js';
 import { coloursIn, saidOf } from './case-words.js';
 import { COMPACT_ANY } from './compact-words.js';
+import { ventCount, ventEdit, joinSizes, sizesRound } from './vent-words.js';
 
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, S = (v) => String(r2(v));
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
@@ -207,22 +208,24 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     }
     t = `${beforeIt} ${t} ${afterIt}`;
     // the vents, thicker or thinner walls: as if the case were pointed at
-    const VENTS = /\b(?:vents?|vent slots?|slots?|ventilation|air holes?)\b/;
-    const first = fresh && /(?:\b(?:and|with|add|put|give it|cut)\s+)*(?:(\d+)\s+)?(?:some |the )?\b(?:vents?|vent slots?|ventilation|air holes?)\b(?:\s+((?:over|above|near|next to|beside|on|in|at)\s+(?:the\s+)?[\w-]+(?:\s+(?:side|sides|only|half|end))*))?/.exec(t);
+    const VENTS = /\b(?:vent slots?|vents?|slots?|ventilation|air holes?)\b/;
+    const first = fresh && /(?:\b(?:and|with|add|put|give it|cut)\s+)*(?:(\d+)\s+)?(?:some |the )?\b(?:vent slots?|vents?|ventilation|air holes?)\b(?:\s+((?:over|above|near|next to|beside|on|in|at)\s+(?:the\s+)?[\w-]+(?:\s+(?:side|sides|only|half|end))*))?/.exec(t);
     if (first && !/\b(?:no|without)\s+(?:any\s+|the\s+)?$/.test(t.slice(0, first.index)) && !new RegExp(`${N}\\s*mm`).test(first[0])) {
       cut(first[0]); if (first[1]) ops.push({ op: 'design_enclosure', vents: +first[1] }); said.push(first[1] ? `${first[1]} vents in each row` : 'vents in the top and the bottom');
+      const sz = sizesRound(t, first.index, first[0]); if (sz) { t = sz.rest; notes.push(`The first design sets the size of its vents, so ${sz.words.map((w) => `"${w}"`).join(' and ')} ${sz.words.length > 1 ? 'were' : 'was'} not used. Once it is there, say "make the vents ${sz.words[0]}".`); }
       if (first[2] && !/\b(?:top|bottom|case|enclosure|box|housing|shell)$/.test(first[2])) notes.push(`Vents were not placed "${first[2]}". The first design puts them in the top and the bottom. Tap the case there and say "add vents here".`);
-    } else if (e && focus && shell && VENTS.test(t)) for (let from = 0, k = 0; k < 4; k++) { // each piece about the vents by itself: "snap fit with vents and 2 mm walls" keeps its other words
+    } else if (e && focus && shell && VENTS.test(t)) for (let from = 0, k = 0, _ = t = joinSizes(t); k < 4; k++) { // each piece about the vents by itself: "snap fit with vents and 2 mm walls" keeps its other words
       const q = VENTS.exec(t.slice(from)); if (!q) break; const i = from + q.index, [a, b] = clauseAt(t, i, i + q[0].length, (p) => /^\s*(?:the |on the |in the )?(?:top|bottom|sides?|front|back|rear|left|right|more|fewer|bigger|larger|wider|smaller|narrower|longer|shorter)\s*$|^\s*\d+(?:\.\d+)?\s*mm\s+wide\s*$/.test(p)), head = t.slice(0, a), tail = t.slice(b); t = t.slice(a, b);
       const side = /\b(?:on|in|through|at|to) (?:the )?(top|bottom|sides?|front|back|rear|left|right|lid|base)\b/.exec(t), cable = !/\b(?:vents?|ventilation|cooling|air ?\w*|heat|breathe)\b/.test(t) && /\bslots?\s+(?:for|to (?:pass|fit|feed|run|let))\b|\b(?:an?|one|another)\s+(?:(?!slot\b)[\w.-]+\s+){0,5}slot\b/.test(t); // "a slot for the ribbon cable" is one opening in a wall, not a row of vents
       if (!cable) {
-      const rows = autoRows(P).map((x) => x.f), w = new RegExp(`${N}\\s*${LEN}\\s*(?:wide\\s+)?vents?\\b|vents?\\b[^.,;]*?${N}\\s*${LEN}\\s*wide\\b`).exec(t);
-      if (w && rows.length) { const mm = TO_MM(w[1] || w[3], w[2] || w[4]), most = Math.min(...rows.map((f) => Math.abs(fieldValue(P, f.patD[0], 4.6)))) - 0.8; if (!(mm >= 0.4 && mm <= most)) no(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. They were not changed.`, true); else { cut(w[0]); t = t.replace(VENTS, ' '); for (const f of rows) ops.push({ op: 'update_feature', id: f.id, set: { width: S(mm) } }); said.push(`vents ${S(mm)} mm wide`); } }
+      const rows = autoRows(P).map((x) => x.f), w = new RegExp(`${N}\\s*${LEN}\\s*(?:wide\\s+)?vents?\\b|vents?\\b[^.,;]*?${N}\\s*${LEN}\\s*wide\\b`).exec(t), edit = ventEdit(t, P, { rows: autoRows(P), focus });
+      if (edit) { hit = true; if (edit.why) no(edit.why, true); else { ops.push(...edit.ops); said.push(...edit.said); notes.push(...edit.notes); t = ` ${edit.rest} `; } }
+      else if (w && rows.length) { const mm = TO_MM(w[1] || w[3], w[2] || w[4]), most = Math.min(...rows.map((f) => Math.abs(fieldValue(P, f.patD[0], 4.6)))) - 0.8; if (!(mm >= 0.4 && mm <= most)) no(`Vents can be 0.4 to ${S(most)} mm wide at this spacing. They were not changed.`, true); else { cut(w[0]); t = t.replace(VENTS, ' '); for (const f of rows) ops.push({ op: 'update_feature', id: f.id, set: { width: S(mm) } }); said.push(`vents ${S(mm)} mm wide`); } }
       else if (/\b(?:move|shift|turn|rotate|swap)\b/.test(t)) no('Vents cannot be moved in words. Tap the face where you want them and say "add vents here", or "remove the vents from the top".', true);
       else if (side && rows.length && /\b(?:bigger|larger|wider|smaller|narrower|more|fewer|less|longer|shorter|slimmer|thinner)\b/.test(t)) no('Vents change on every side together from here. Tap one row and say "make these vents bigger" for that row alone.', true);
       else if (/\b(?:double|twice)\b/.test(t) && rows.length) { cut(/\b(?:double|twice(?: as many)?)\b/); t = t.replace(VENTS, ' '); const n = Math.round(fieldValue(P, rows[0].patN, 5)); ops.push({ op: 'design_enclosure', vents: Math.min(12, 2 * n) }); said.push(`${Math.min(12, 2 * n)} vents in each row`); }
       else if (/\b(?:bigger|larger|wider|smaller|narrower|more|fewer|less|extra|another|longer|shorter|slimmer|thinner)\b/.test(t) && rows.length) { const r = focus(t.trim().replace(/\b(?:slimmer|thinner)\b/, 'narrower'), { kind: 'body', name: shell }, P); if (r && r.ops && r.ops.length) { hit = true; ops.push(...r.ops); notes.push(r.say); t = ' '; } }
-      else if ((/\b(?:add|with|put|give|cut|more)\b/.test(t) || new RegExp(`^\\s*(?:some |the )?${VENTS.source}(?:\\s+(?:on|in|at)\\s+(?:the\\s+)?\\w+)?\\s*$`).test(t)) && !/\b(?:no|without)\b/.test(t)) { if (rows.length) no('It already has vents. Say "more vents" or "wider vents".', true); else { cut(VENTS); t = t.replace(/\b(?:add|with|put|give|cut|some|more)\b/g, ' '); ops.push({ op: 'design_enclosure', vents: true }); said.push('vents added'); if (side && !/^(?:top|bottom)$/.test(side[1])) notes.push('A design puts them in the top and the bottom. For another side, tap it and say "add vents here".'); } }
+      else if ((/\b(?:add|with|put|give|cut|more)\b/.test(t) || new RegExp(`^\\s*(?:some |the )?${VENTS.source}(?:\\s+(?:on|in|at)\\s+(?:the\\s+)?\\w+)?\\s*$`).test(t)) && !/\b(?:no|without)\b/.test(t)) { if (rows.length) no('It already has vents. Say "more vents" or "wider vents".', true); else { const t0 = t; cut(VENTS); t = t.replace(/\b(?:add|with|put|give|cut|some|more)\b/g, ' '); const n = ventCount(t0); ops.push({ op: 'design_enclosure', vents: n || true }); said.push(n ? `${n} vents in each row` : 'vents added'); if (side && !/^(?:top|bottom)$/.test(side[1])) notes.push('A design puts them in the top and the bottom. For another side, tap it and say "add vents here".'); } }
       }
       from = head.length + t.length + 2; t = `${head} ${t} ${tail}`;
     }

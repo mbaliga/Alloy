@@ -17,11 +17,12 @@ import { writeZip } from '../../../packages/core/src/ext/zip.js';
 import { mountDurability } from './durability-ui.js';
 import { frameOfProject } from '../../../packages/core/src/sides.js';
 import { verdictFor } from './verdict.js';
+import { designKey } from '../design-key.js';
 import { etaSeconds, etaText, loadHistory, remember, remainingText } from './eta.js';
 import { partTempTable } from './part-temps.js';
 import { airflowPreflight } from './airflow-plan.js';
 import { seedOps, assumedOf, assumedFor, ASSUMED_FOR } from '../../../packages/core/src/analysis/defaults.js';
-import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, TERMS } from '../../../packages/core/src/labels.js';
+import { detailLabel, metricLabel, rowLabel, ruleLabel, checkLabel, fieldLabel, analysisTitle, resultTiming, fmtValue, fmtRow, fmtWatts, TERMS } from '../../../packages/core/src/labels.js';
 
 const notConverged = (r) => ((r.summary || []).find((x) => x.metric === 'converged') || {}).value === 0; // a run that has not settled says so on its badge, a refused one too (r15: a refusal with Converged no read only "experimental")
 const BADGE = { validated: '▮ validated', estimate: '◆ estimate', experimental: '◇ experimental' };
@@ -42,7 +43,7 @@ export function mountAnalyze(env) {
   const dur = mountDurability(env, { ops: (arr) => ops(arr), nextId: (p, items) => nextId(p, items), rerender: () => render(), repaintRegister: () => paintRegister() });
   // ───────── the risk register (A6e): the flags of every durability result that matches this design (read from the cache; nothing is run for it)
   let regBox = null, regBusy = false;
-  const regKeyNow = () => `${docHash(S.project)}|${S.result ? S.result.bodies.map((b) => b.name + (b.volume || 0)).join(',') : ''}|${st.regTick || 0}`;
+  const regKeyNow = () => `${inputKey()}|${st.regTick || 0}`;
   function paintRegister() { if (!regBox) return; regBox.textContent = ''; try { regBox.append(dur.registerBlock(st.regEntries || [], S.project.risk || null)); } catch (e) { regBox.append(h('div', { class: 'errbox warn' }, `The risk register could not be drawn: ${e.message}`)); } }
   async function refreshRegister(force = false) {
     if (regBusy) { st.regAgain = true; return; }
@@ -74,16 +75,13 @@ export function mountAnalyze(env) {
   /** Write the defaults nothing was set for (analysis/defaults.js) into the project as one step that is not an undo entry: they are shown, editable and marked ASSUMED. */
   function materialize() {
     const d = current(), { ops: o } = seedOps(S.project, S.result, d ? ASSUMED_FOR[d.item.id] || null : null); if (!o.length) return false;
-    const n0 = S.undo ? S.undo.length : 0;
-    if (!env.commitOps(o)) return false;
-    if (env.dropUndo) env.dropUndo(n0);
-    return true;
+    return !!env.commitOps(o, { quiet: true });
   }
   const heatItem = (hs, w) => { const { assumed, ...rest } = hs; return { ...rest, power_W: Math.max(0, w) }; }; // a number a person typed is no longer a guess
   const ICON = { ok: '✓', warn: '△', bad: '✕', invalid: '⚠', info: 'ℹ' };
   function assumeControl(a) {
     const wrap = h('span', { class: 'assume', id: 'an-assume' });
-    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'The board power is assumed' }, `Assuming ${a.watts.toFixed(1)} W: change`);
+    const btn = h('button', { class: 'chip', id: 'an-assume-btn', title: 'The board power is assumed' }, `Assuming ${fmtWatts(a.watts)} W: change`);
     btn.onclick = () => {
       const inp = h('input', { type: 'number', step: 'any', min: '0', value: String(a.watts), id: 'an-assume-w', 'aria-label': 'Board power in watts' });
       const set = async () => { const w = parseFloat(inp.value); if (!(w >= 0)) return say('Power must be zero or more watts.'); const hs = conds().heat.find((x) => x.id === a.heatId); if (!hs) return; if (ops([{ op: 'set_condition', list: 'heat', item: heatItem(hs, w) }])) { await new Promise((r) => setTimeout(r, 120)); run(); } };
@@ -130,10 +128,7 @@ export function mountAnalyze(env) {
     return out;
   }
 
-  const inputKey = () => {
-    const P = S.project, c = P.analysis ? { ...P.analysis.conditions, limits: undefined } : null;
-    return JSON.stringify([(S.result ? S.result.bodies : []).map((b) => [b.name, +(b.volume || 0).toFixed(6)]), c, P.analysis && P.analysis.materials, Object.entries(P.bodies || {}).map(([n, b]) => [n, b.material]), P.ext, P.joints]);
-  };
+  const inputKey = () => designKey(S.project, S.result); // what is on screen belongs to this design and no other (src/design-key.js)
   // the improving actions for a result (add vents, make cooler, ...): shown in the reply card and first in the pane (src/next-steps.js)
   const improveStrip = (r, d) => { try { return env.afterRun ? env.afterRun(r, d || current()) : null; } catch (_) { return null; } };
   const moreKey = 'alloy.an.settings';
@@ -146,6 +141,29 @@ export function mountAnalyze(env) {
     if (!ops([{ op: 'ext_set', id: d.ext, key: 'settings', value: { ...stored, ...fix.settings } }])) return;
     await new Promise((r) => setTimeout(r, 120)); run();
   }
+  const STALE = { code: 'E_STALE' };
+  /** Put a result in the pane: its rows, its fields and the durability block. key: the design it is for. */
+  async function show(d, r, key) {
+    st.result = r; st.key = key; st.held = ''; st.setup = resolveSetup(S.project, S.result);
+    const rows = await runner.rows(S.project, S.result, { run: false }); if (st.result !== r) return; st.rows = rows;
+    st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
+    refreshOverlays(); dur.setResult(r);
+  }
+  /**
+   * The design changed, or is being built (building: the bodies are still the old ones). A result stays on screen only while the design it was worked out on is the one on
+   * screen; otherwise it goes at once, and once the build has landed the stored result of this very design takes its place when there is one (an Undo, a new colour).
+   */
+  async function invalidate(building = false) {
+    if (building) { if (st.result && inputKey() !== st.key) { drop(); render(); } return; }
+    refreshRegister(); if (st.running) return;
+    const key = inputKey(); if (st.result && key === st.key) return; if (st.result) drop();
+    const d = current(), mine = d && `${d.ext}/${d.item.id}`; if (!d || st.held !== mine) return;
+    const r = await runner.current(S.project, S.result, d.ext, d.item.id);
+    if (!r || st.result || st.running || st.held !== mine || inputKey() !== key) return;
+    await show(d, r, key); render();
+  }
+  /** Take the result off the screen, and remember which analysis it was: st.held. */
+  function drop() { const d = current(); st.held = d ? `${d.ext}/${d.item.id}` : ''; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); }
   async function run() {
     if (env.needEnclosure && env.needEnclosure()) return;
     const d = current(); if (!d) return;
@@ -154,22 +172,24 @@ export function mountAnalyze(env) {
     const mine = `${d.ext}/${d.item.id}`, here = () => st.sel === mine; // the person may pick another analysis while this one runs: its result then lands under its own name only (in the reply and the recent list), never in the other one's result box
     st.sel = mine; st.runSel = mine; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
-    const h0 = docHash(S.project);
+    let h0 = docHash(S.project);
     try {
       const chain = (d.item.upstream || []).includes(STR_UP) ? [STR_UP] : null; // Fatigue builds on Strength: use its stored result or run it first, with the same setup and defaults
       if (chain && env.ensureBuiltin) await env.ensureBuiltin('structural');
+      const key = inputKey(); h0 = docHash(S.project); // the design this run is for
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, withUpstream: chain, onStage: () => { st.up = true; }, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
-      const key = inputKey(); st.recent[d.item.id] = { key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds);
-      if (here()) { st.result = r; st.key = key; st.setup = resolveSetup(S.project, S.result); st.rows = await runner.rows(S.project, S.result, { run: false }); }
-      if (here()) { st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
-      refreshOverlays(); dur.setResult(r); } recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
+      if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds);
+      if (inputKey() !== key) { say(`${d.item.label}: done, but the design changed while it ran, so its answer is for the design before that. Run it again.`); blip(440); throw STALE; }
+      st.recent[d.item.id] = { key, result: r };
+      if (here()) await show(d, r, key);
+      recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtRow(m)}`).join(' · ');
       const vd0 = r.invalid ? null : verdictData(r, d), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
       const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
       const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${asm.length ? ` Assumed: ${asm.join(', ')} (change under Analyze).` : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
-    } catch (e) { const msg = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); if (here()) { st.errKey = inputKey(); st.error = msg; } else say(`${d.item.label}: ${msg}`); blip(200, 0.08); }
-    st.running = false; st.userRun = false; st.ac = null; st.runSel = ''; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
+    } catch (e) { if (e !== STALE) { const msg = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); if (here()) { st.errKey = inputKey(); st.error = msg; } else say(`${d.item.label}: ${msg}`); blip(200, 0.08); } }
+    st.running = false; st.userRun = false; st.ac = null; st.runSel = ''; invalidate(); render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
@@ -313,7 +333,7 @@ export function mountAnalyze(env) {
     return sel(opts, cur, (v) => {
       const b = BUILT_IN.find((x) => `${x.ext}/${x.item}` === v);
       if (b && !have.has(v) && env.openAnalysis) { env.openAnalysis(b.kind); return; } // not installed or not on yet: install from our own files, switch on, select
-      st.sel = v; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); render();
+      st.sel = v; st.held = ''; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); render();
     }, 'Analysis');
   }
   function analysisSection(parts) {
@@ -618,9 +638,8 @@ export function mountAnalyze(env) {
   return {
     render, openSettings() { st.moreOpen = true; const m = box && box.querySelector('#an-more'); if (m) m.open = true; }, refreshTabs() { /* always reachable: with nothing installed the pane offers the built-in analyses */ },
     /** Select an analysis by package and item id (the Analyze pane's dropdown). */
-    select(ext, id) { st.sel = `${ext}/${id}`; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
-    // A result stays on screen while the setup behind it is unchanged (a threshold edit rebuilds the document but not the inputs).
-    invalidate() { refreshRegister(); if (st.running) return; const k = inputKey(); if (st.result && k === st.key) return; st.result = null; st.rows = []; extUi.clearOverlaysOf('analysis'); dur.clear(); },
+    select(ext, id) { st.sel = `${ext}/${id}`; st.held = ''; st.result = null; st.rows = []; st.jobs = null; st.jobsError = ''; st.error = ''; refreshOverlays(); },
+    invalidate,
     state: st, run, cancel, requestConsent, refreshJobs,
   };
 }

@@ -9,7 +9,7 @@
 
 import { fromModel, sideWord } from '../../../packages/core/src/sides.js';
 import { unusedText } from './result.js';
-import { rowLabel } from '../../../packages/core/src/labels.js';
+import { rowLabel, fmtWatts } from '../../../packages/core/src/labels.js';
 
 const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', modal: 'modes', shock: 'shock', 'joint-creep': 'joints' };
 export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); const k = s.split('/').pop().split('.').pop(); return BY_ID[s] || BY_ID[k] || BY_ID[s.split('/').pop()] || null; };
@@ -44,7 +44,7 @@ export function assumedPower(setup) {
 }
 /** Why the board power is a guess, from the heat item's basis: an imported file carries none; a template's demo board has none of its own. */
 export const powerWhy = (basis) => (basis === 'file' ? 'the imported file has no power information' : basis === 'board' ? 'a typical figure for this board' : basis === 'template' ? "the template's board power is assumed" : 'nothing sets the board power');
-const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat (${powerWhy(a.basis)}).` : '');
+const assumedText = (a) => (a ? ` Assuming ${fmtWatts(a.watts)} W of board heat (${powerWhy(a.basis)}).` : '');
 
 const HEAT_LABEL = { heat: 'Heat (estimate)', heat3d: 'Heat 3D' };
 /** One heat analysis read on its own numbers: its own hottest part, its own outside, its own model margin. */

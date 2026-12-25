@@ -70,8 +70,11 @@ export function snapPlan(pcb, enc, st, ref) {
   const cavFront = Math.min(...comps.map(([b, cc]) => b[0] - cc), bb[0] - bcc - CLAM.fence), cavRear = Math.max(...comps.map(([b, cc]) => b[1] + cc), bb[1] + bcc + CLAM.fence);
   const n = st.length, xa = st[0].x, xb = st[n - 1].x;
   // the margin each end needs: the beam, with room to the end wall (where the full section starts) and to the parts
-  const fLo = Math.max(xa + w, st[1].x) + SNAP.end, fHi = cavFront - SNAP.end;
-  const rLo = cavRear + SNAP.end, rHi = Math.min(xb - w, st[n - 2].x) - SNAP.end;
+  // A beam stands on the base's floor: where the floor of a tapered end rises past the parting plane it is the lid's, and a beam there would run through it.
+  const onBase = (x) => { const s = sectionAt(st, x), inn = shrink(s, w), v = Math.min(s.hb, s.ht) - w - u - SNAP.g; return Math.max(floorAt(inn, v - t) ?? Infinity, floorAt(inn, v) ?? Infinity) <= yp + 1e-6; };
+  const foot = (x, end, dir) => { for (let i = 0, q = x; dir * (end - q) >= -1e-9; q = x + dir * 0.1 * ++i) if (onBase(q)) return q; return x; }; // nowhere on the way: the plan says what it finds at x
+  const fHi = cavFront - SNAP.end, fLo = foot(Math.max(xa + w, st[1].x) + SNAP.end, Math.max(fHi, st[Math.min(2, n - 1)].x), 1);
+  const rLo = cavRear + SNAP.end, rHi = foot(Math.min(xb - w, st[n - 2].x) - SNAP.end, Math.min(rLo, st[Math.max(n - 3, 0)].x), -1);
   const need = { front: r2(Math.max(0, fLo + SNAP.b - fHi)), rear: r2(Math.max(0, rLo + SNAP.b - rHi)), dyTop: 0 };
   const lipTop = yp + CLAM.lipH + CLAM.lipGap; // the lid's wall is full above this (under it the groove takes half)
   const cuts = cutoutBoxes(pcb, ref);

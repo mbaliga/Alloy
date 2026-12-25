@@ -61,6 +61,8 @@ export function unusedHoles(found, plan) {
 
 /** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
 export const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
+/** Openings that go out through the front wall still do when the front (its first station, the tip of a nose) moves out to `x`. `was`: where it stood. */
+export const openFront = (cutouts, was, x) => (cutouts || []).map((c) => (c.box && typeof c.box[0] === 'number' && c.box[0] <= was && c.box[0] > x - 1 ? { ...c, box: [r2(x - 1), ...c.box.slice(1)] } : c));
 export const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
 /** Widen a station table by d on each side: both half widths (hb, columns 1 and 2) grow by d, nothing else moves. */
 export const widenTable = (tab, d) => shiftCol(shiftCol(tab, 1, d), 2, d);
@@ -92,8 +94,9 @@ export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fa
   const planNow = () => { const e = encOf(), ref = frameOf(pcb, e); return { plan: clamshellPlan(pcb, e, stationsFor(e, ref, style), ref), ref }; };
   let { plan, ref } = planNow();
   if (plan.mode === 'clamps') { // room in front of and behind the parts for the case screws
-    const m = plan.margin, xRear0 = ref.xRear;
+    const m = plan.margin, xRear0 = ref.xRear, tip = stationsFor(encOf(), ref, style)[0].x;
     for (const key of Object.keys(spec.stations)) spec.stations[key] = shiftFront(spec.stations[key], -m);
+    pcb.cutouts = openFront(pcb.cutouts, tip, tip - m);
     spec.xFront = r2(spec.xFront - m); spec.xRear = r2(xRear0 + m);
     if (spec.texture && Array.isArray(spec.texture.window)) spec.texture.window = [r2(spec.texture.window[0] - m), r2(spec.texture.window[1] + m), ...spec.texture.window.slice(2)];
     // an opening through the rear end must now reach through the rear wall where it moved to

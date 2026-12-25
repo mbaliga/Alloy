@@ -2,6 +2,7 @@
 // and its place across the face; when a design or an edit of the section moves the face, or makes the wall thicker, the step goes with it. One that cannot follow is named, never left behind quietly.
 // A project saved before this has no `on`: the side is then read from where the step stands against the case it was made on.
 import { fieldValue } from './expr.js';
+import { frameOf } from '../templates/pcb-enclosure/generate.js';
 
 const AX = { x: 0, y: 1, z: 2 }, r2 = (v) => Math.round(v * 100) / 100, num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed && f.spec && f.spec.stations);
@@ -14,8 +15,7 @@ const place = (f) => (f.type === 'text' ? 'at' : 'pos');
 export function caseFaces(P) {
   const f = encOf(P); if (!f) return null;
   const sp = f.spec, key = f.style === 'bullet' ? 'bullet' : f.style === 'organic' && sp.stations.organic ? 'organic' : 'monolith', wall = fieldValue(P, f.wall, 1.6), clr = fieldValue(P, f.clearance, 0.3);
-  const comps = (P.pcb && P.pcb.components) || [], rear = sp.xRear != null ? num(sp.xRear) : Math.max(0, ...comps.filter((c) => c.insert === 'rear' && c.box).map((c) => c.box[1])) + clr + wall;
-  const front = sp.xFront != null ? num(sp.xFront) : Math.min(0, ...comps.filter((c) => c.box).map((c) => c.box[0])) - clr - wall;
+  const comps = (P.pcb && P.pcb.components) || [], { xRear: rear, xFront: front } = frameOf(P.pcb, { wall, clearance: clr, xRear: sp.xRear, xFront: sp.xFront });
   const xOf = (v) => { if (typeof v === 'number') return v; const m = /^\s*(rear|front)?\s*([+-]?\s*[\d.]+)?\s*$/.exec(String(v)); return m ? (m[1] === 'rear' ? rear : m[1] === 'front' ? front : 0) + num(String(m[2] || '0').replace(/\s/g, '')) : num(v); };
   const st = (sp.stations[key] || sp.stations.monolith || []).map((r) => ({ x: xOf(r[0]), hb: num(r[1]), ht: num(r[2]), yb: num(r[3]), yt: num(r[4]), zc: num(r[7]) })); if (!st.length) return null;
   const arch = f.architecture || 'sleeve', shell = f.body || 'Shell', cap = f.capBody || 'Cap', two = arch !== 'sleeve', x0 = st[0].x, x1 = st[st.length - 1].x, board = comps.find((c) => c.role === 'board' && c.box), seam = board ? board.box[3] : null;

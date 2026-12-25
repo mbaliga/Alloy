@@ -29,6 +29,7 @@ export const CLAM = {
   clampReach: 3, // a corner clamp reaches this far over the board
   fence: 1.2, // the corner fence's thickness
   minClear: 0.1, // the smallest lip gap the lip check accepts
+  slopeClear: 0.115, // the gap kept square to the wall where the wall slopes steeply (a tapered nose): lipGap is measured across the section, and is narrower square to a slope
 };
 export const SCREW_LENGTHS = [3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 25, 30];
 export const NOMINAL = { M2: 2, 'M2.5': 2.5, M3: 3 };
@@ -215,6 +216,20 @@ export function clamshellPlan(pcb, enc, st, ref) {
 /** Section values of one station, shrunk by d (the closed inset, without the sleeve's move of the end stations). */
 export const shrink = (s, d) => ({ x: s.x, hb: s.hb - d, ht: s.ht - d, yb: s.yb + d, yt: s.yt - d, rb: Math.max(s.rb - d, 0.4), rt: Math.max(s.rt - d, 0.4), zc: s.zc || 0 });
 
+/**
+ * How much further, per station, the lip and its groove each stand off the middle of the wall so that the gap between them is still CLAM.slopeClear
+ * square to a wall that slopes along x. Zero on a straight body and on any slope that lipGap already covers. At most a quarter of the wall, so a lip is
+ * always left: a steeper table than that fails the lip check, which is the truth.
+ */
+export function lipSlack(st, wall, gap) {
+  const stretch = (a, b) => { const dx = Math.max(Math.abs(b.x - a.x), 1e-6), d = (key) => Math.abs((b[key] || 0) - (a[key] || 0)); return Math.hypot(1, (Math.max(d('hb'), d('ht')) + d('zc')) / dx, Math.max(d('yb'), d('yt')) / dx); };
+  const of = (k) => Math.min(Math.max((CLAM.slopeClear * k - gap) / 2, 0), wall / 4);
+  // the ends of the lip are square cuts `wall / 2` inside the case, so a chamfer shorter than that is not in it
+  const xa = st[0].x + wall / 2, xb = st[st.length - 1].x - wall / 2;
+  const seg = st.slice(1).map((b, i) => (b.x <= xa || st[i].x >= xb ? 0 : of(stretch(st[i], b))));
+  return st.map((_, i) => Math.max(seg[i - 1] || 0, seg[i] || 0));
+}
+
 /** `top`: the space over a part ends there (the underside of a lid that slides). Cavities as the sleeve's, but closed: nothing runs out of the rear, and the board's cavity has no clearance in y (it rests on the supports). */
 export function clamCavities(k, pcb, enc, ref, top = Infinity) {
   const c = enc.clearance, yB = enc.yBottom, out = [];
@@ -248,7 +263,8 @@ export function closedBody(k, pcb, enc, st, ref, { stage, warn, ctx = {}, plain 
   const ob = k.bounds(outer), X0 = ob.min[0] - 5, X1 = ob.max[0] + 5, Y0 = ob.min[1] - 5, Y1 = ob.max[1] + 5, Z0 = ob.min[2] - 5, Z1 = ob.max[2] + 5;
   const xa = st[0].x, xb = st[st.length - 1].x;
   // a closed inset of the outer body: the section shrunk by d, and the ends moved in by d
-  const closed = (d) => k.loftStations(st.map((s) => shrink(s, d))).intersect(k.box(xa + d, xb - d, Y0, Y1, Z0, Z1));
+  // `slack`: more of it per station, for the lip and the groove (lipSlack)
+  const closed = (d, slack = null) => k.loftStations(st.map((s, i) => shrink(s, d + (slack ? slack[i] : 0)))).intersect(k.box(xa + d, xb - d, Y0, Y1, Z0, Z1));
   const voidS = stage('inner void', () => closed(w));
   let whole = outer;
   for (const keep of pcb.keep || []) { // regions kept from an original part, as in the sleeve
@@ -321,7 +337,8 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   if (lidSup.length) lid = stage('lid supports', () => lid.fuse(k.fuseAll(lidSup).intersect(outer).cut(cavity).intersect(above)));
   // lip on the base (the inner part of the wall, standing above the parting plane) and the groove in the lid that takes it, with the gap g all round
   const slab = (y0, y1) => k.box(X0, X1, y0, y1, Z0, Z1);
-  let lipRing = stage('lip', () => closed(w / 2 + lip.g / 2).cut(voidS).intersect(slab(yp, yp + lip.h)).cut(cavity));
+  const slack = lipSlack(st, w, lip.g);
+  let lipRing = stage('lip', () => closed(w / 2 + lip.g / 2, slack).cut(voidS).intersect(slab(yp, yp + lip.h)).cut(cavity));
   if (lidKeep.length) lipRing = stage('lip clear of the lid supports', () => lipRing.cut(k.fuseAll(lidKeep)));
   base = stage('join lip', () => base.fuse(lipRing));
   // screw holes: a counterbore from below and a clearance hole in the base, a pilot in the lid
@@ -340,7 +357,7 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
     const groove = lidSup.length ? stage('groove clear of the lid supports', () => ring.cut(k.fuseAll(lidSup))) : ring, cut = stage('cut groove', () => half.cut(groove));
     return offcutsGone(k, lidTools.length ? stage('screw pilots', () => k.cutMany(cut, lidTools)) : cut);
   };
-  const ring = stage('groove', () => closed(w / 2 - lip.g / 2).intersect(slab(yp - 0.001, yp + lip.h + lip.g)));
+  const ring = stage('groove', () => closed(w / 2 - lip.g / 2, slack.map((v) => -v)).intersect(slab(yp - 0.001, yp + lip.h + lip.g)));
   let made = null; try { made = grooved(ring); } catch (_) { /* the second way decides */ }
   if (!made || !sound(made)) { const again = grooved(ring.cut(voidS)); if (!made || sound(again)) made = again; }
   lid = made;

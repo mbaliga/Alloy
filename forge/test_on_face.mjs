@@ -55,5 +55,5 @@ test('a step moved, turned or copied by hand is on the face it stands on now, an
   const copy = structuredClone(P); copy.features.push({ ...structuredClone(f(P, 'Cable')), id: 'copy1', name: 'Copy', pos: ['-10', '5', z], dir: '-z' }); refreshFaces(copy, P); assert.equal(f(copy, 'Copy').on.face, '+z'); assert.equal(f(copy, 'Cable').on.face, '+y');
   const away = structuredClone(P); away.features.push({ ...structuredClone(f(P, 'Cable')), id: 'copy2', name: 'Elsewhere', body: 'Shell 2' }); refreshFaces(away, P); assert.equal(f(away, 'Elsewhere').on, undefined, 'on a body that is not the case');
   const grown = apply(P, [{ op: 'design_enclosure', wall: 3 }]), kept = JSON.stringify(grown.features); assert.equal(JSON.stringify(refreshFaces(grown, P).features), kept, 'a design has moved its own steps');
-  assert.match(fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), /function commit\(np\) \{[\s\S]{0,700}refreshFaces\(np, S\.project\)/, 'every edit by hand goes through the one commit');
+  assert.match(fs.readFileSync(new URL('./src/main.js', import.meta.url), 'utf8'), /function commit\(np\b[^\n]*\{[\s\S]{0,700}refreshFaces\(np, S\.project\)/, 'every edit by hand goes through the one commit');
 });

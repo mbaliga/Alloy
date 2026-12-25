@@ -6,7 +6,7 @@
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { fmtLen, LEN } from './units.js';
-import { checkLabel, detailLabel, cardRows } from '../../packages/core/src/labels.js';
+import { checkLabel, detailLabel, cardRows, fmtWatts } from '../../packages/core/src/labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
 const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');
@@ -164,10 +164,10 @@ export function buildReportHtml(d) {
   // 4 analyses
   out.push('<section id="r-analyses"><h2>Analyses</h2>');
   const heat = d.heat || [];
-  if (heat.length) out.push(`<p class="sub"><b>Heat sources:</b> ${heat.map((h) => `${esc(h.target)} ${n1(h.power_W)} W${h.use ? ' while on' : ''} <span class="tag${h.assumed ? ' assumed' : ''}">${h.assumed ? 'assumed' : 'set by you'}</span>${h.use ? `, ${esc(h.use)} <span class="tag${h.useAssumed ? ' assumed' : ''}">${h.useAssumed ? 'assumed' : 'set by you'}</span>` : ''}`).join('; ')}</p>`);
+  if (heat.length) out.push(`<p class="sub"><b>Heat sources:</b> ${heat.map((h) => `${esc(h.target)} ${fmtWatts(h.power_W)} W${h.use ? ' while on' : ''} <span class="tag${h.assumed ? ' assumed' : ''}">${h.assumed ? 'assumed' : 'set by you'}</span>${h.use ? `, ${esc(h.use)} <span class="tag${h.useAssumed ? ' assumed' : ''}">${h.useAssumed ? 'assumed' : 'set by you'}</span>` : ''}`).join('; ')}</p>`);
   if ((d.analyses || []).length) {
     for (const a of d.analyses) {
-      out.push(`<div class="an" data-analysis="${esc(a.id)}"><h3>${esc(a.label)} <span class="tag">${esc(a.validity)}</span>${a.fresh === false ? ' <span class="tag assumed">older than the design: run again</span>' : ''}</h3>`);
+      out.push(`<div class="an" data-analysis="${esc(a.id)}"><h3>${esc(a.label)} <span class="tag">${esc(a.validity)}</span></h3>`);
       if (a.verdict) out.push(`<div class="verdict ${esc(a.level || '')}">${esc(a.verdict)}</div>`);
       out.push(`<p class="dim sub">${esc(VALIDITY_SHORT[a.validity] || a.validity)}</p>`);
       if (a.summary.length) out.push(table(['Result', 'Value'], a.summary.map((s) => tr([td(esc(s.label)), td(esc(s.value), 'num')])), ['', 'num']));
@@ -175,7 +175,7 @@ export function buildReportHtml(d) {
       if (a.warnings.length) out.push(`<div class="sub"><b>Warnings</b></div><ul>${a.warnings.map((t) => `<li>${esc(plainText(t))}</li>`).join('')}</ul>`);
       out.push('</div>');
     }
-  } else out.push('<p class="dim">No analysis has been run on this design yet (Analyze, then Run). Nothing is estimated here without a run.</p>');
+  } else out.push('<p class="dim">No analysis has been run on this design as it is now (Analyze, then Run). A result of an earlier version is left out, and nothing is estimated here without a run.</p>');
   out.push('</section>');
 
   // 5 assumptions (the space report's methods, every assumed input of the analyses)

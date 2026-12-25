@@ -8,6 +8,7 @@
 // asks) the area is measured on the finished bodies instead, so whatever filled an opening, or left a skin over it, counts.
 import { makeScope } from './expr.js';
 import { caseFaces } from './on-face.js';
+import { frameOf, stationsFor } from '../templates/pcb-enclosure/generate.js';
 
 export const TE_ID = 'xyz.mdhv.thermal-estimate';
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -33,14 +34,11 @@ export function shellBox(project, build, bodyName) {
   const enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
   const body = bodyName || (enc && enc.body) || 'Shell';
   if (enc && enc.spec && enc.spec.stations) {
-    const st = (enc.spec.stations[enc.style] || enc.spec.stations.monolith || []).filter((s) => s.slice(0, 5).every(Number.isFinite));
-    if (st.length) {
-      const comps = ((project.pcb && project.pcb.components) || []).map((c) => c.box).filter(Boolean);
-      const sc = makeScope(project.params);
-      const wall = safe(() => sc.ev(enc.wall), 1.6), clr = safe(() => sc.ev(enc.clearance), 0.3);
-      const xMax = comps.length ? Math.max(...comps.map((c) => c[1])) + clr + wall : Math.max(...st.map((s) => s[0])) + 20;
-      const hz = Math.max(...st.map((s) => Math.max(s[1], s[2])));
-      return { lo: [Math.min(enc.spec.xFront, ...st.map((s) => s[0])), Math.min(...st.map((s) => s[3])), -hz], hi: [xMax, Math.max(...st.map((s) => s[4])), hz], body, source: 'spec' };
+    const sc = makeScope(project.params), wall = safe(() => sc.ev(enc.wall), 1.6), clearance = safe(() => sc.ev(enc.clearance), 0.3), ref = frameOf(project.pcb, { wall, clearance, xRear: enc.spec.xRear, xFront: enc.spec.xFront });
+    let st = []; try { st = stationsFor(enc.spec, ref, enc.style).filter((s) => [s.x, s.hb, s.ht, s.yb, s.yt, s.zc].every(Number.isFinite)); } catch (_) { /* no table for this look */ }
+    if (st.length) { // each section stands about its own centre line: a board file with its origin at a corner, or at page coordinates, puts the case far from z = 0
+      const half = (s) => Math.max(s.hb, s.ht), of = (pick, fn) => pick(...st.map(fn));
+      return { lo: [Math.min(ref.xFront, of(Math.min, (s) => s.x)), of(Math.min, (s) => s.yb), of(Math.min, (s) => s.zc - half(s))], hi: [Math.max(ref.xRear, of(Math.max, (s) => s.x)), of(Math.max, (s) => s.yt), of(Math.max, (s) => s.zc + half(s))], body, source: 'spec' };
     }
   }
   const b = build && (build.bodies || []).find((x) => x.name === body); // no enclosure feature: the built body is the shell (the last build; it can lag a commit behind)
@@ -159,6 +157,14 @@ export function cutBoxes(project) {
  * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string], filled: [{ feature, of, shut, by }] }.
  */
 export function ventsFromFeatures(project, build, { final = false } = {}) {
+  if (!final || !build) return measure(project, build, false);
+  // measured on the finished bodies: every analysis asks for the same document and build in turn, so the last answer is kept with the build
+  const key = JSON.stringify([project.features, project.params, project.pcb, (((project.analysis || {}).conditions || {}).ambient || {}).gravity]), had = measured.get(build);
+  if (!had || had.key !== key) measured.set(build, { key, out: JSON.stringify(measure(project, build, true)) });
+  return JSON.parse(measured.get(build).out);
+}
+const measured = new WeakMap();
+function measure(project, build, final) {
   const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [], filled: [] };
   const feats = (project.features || []).filter(cuts);
   if (!feats.length) return out;

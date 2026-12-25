@@ -16,7 +16,7 @@ import { asUsed } from '../../packages/core/src/box-lid.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
-import { assumedFor } from '../../packages/core/src/analysis/defaults.js';
+import { assumedFor, withDefaults, ASSUMED_FOR } from '../../packages/core/src/analysis/defaults.js';
 import { useWords, useOfHeat, normUse } from '../../packages/core/src/analysis/conditions.js';
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
 import { bedSize } from '../../packages/core/src/tokens.js';
@@ -57,15 +57,15 @@ export function sizeFacts(S, card) {
     bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: massOf(S.project, b.name, b.volume), density_text: densityText(S.project, [b.name]) })) };
 }
 
-/** Analyses that have a result: label, validity, the sentence, the numbers, the assumptions. Results older than the design are marked. */
+/** Analyses that have a result for the design as it is now: label, validity, the sentence, the numbers, the assumptions. A result of an earlier version or of another project is left out (analysis/runner.js current). */
 export async function analysisSections(S, runner) {
   const out = [], P = S.project;
   if (!runner || !S.result) return out;
-  let setup; try { setup = resolveSetup(P, S.result); } catch (_) { return out; }
-  let fresh = new Set(); try { fresh = new Set((await runner.summaries(P, S.result)).map((s) => s.id)); } catch (_) { /* no build */ }
+  const now = await runner.currentAll(P, S.result);
   const conds = (P.analysis && P.analysis.conditions) || { limits: {} };
   for (const d of runner.declared(P)) {
-    const r = runner.lastResult(d.ext, d.item.id); if (!r) continue;
+    const r = now.get(`${d.ext}/${d.item.id}`); if (!r) continue;
+    let setup; try { setup = resolveSetup(withDefaults(P, S.result, ASSUMED_FOR[d.item.id] || null).project, S.result); } catch (_) { continue; } // what nothing was set for is what the run assumed, marked as such
     const key = `${d.ext}:${d.item.id}:`, limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, (conds.limits || {})[key + c.id] ?? c.limit]));
     let v = null; try { v = verdictFor({ id: d.item.id, result: r, setup, settings: ((P.ext || {})[d.ext] || {}).settings || {}, limits, frame: frameOfProject(P) }); } catch (_) { /* a result with no sentence */ }
     const c = setup.conditions, assumptions = [];
@@ -75,7 +75,7 @@ export async function analysisSections(S, runner) {
     if (r.use) assumptions.push({ text: `Use: ${r.use.text}. The temperature rows are the peak during use; the average and the left-running figure are listed with them (estimate)`, assumed: !!r.use.assumed });
     for (const a of assumedFor(d.item.id, setup.assumed || [])) if (!(a.kind === 'heat' || a.kind === 'ambient')) assumptions.push({ text: a.text, assumed: true });
     for (const b of setup.bodies) if (b.assumed) assumptions.push({ text: `${b.name}: no material chosen, ${b.material.name} assumed`, assumed: true });
-    out.push({ id: `${d.ext}/${d.item.id}`, label: canonAnalysis(d.item.label || d.item.id), validity: r.validity, fresh: fresh.size ? fresh.has(r.id) : undefined, verdict: v && v.text, level: v && v.level,
+    out.push({ id: `${d.ext}/${d.item.id}`, label: canonAnalysis(d.item.label || d.item.id), validity: r.validity, verdict: v && v.text, level: v && v.level,
       summary: (r.summary || []).filter((s) => Number.isFinite(s.value)).map((s) => ({ label: rowLabel(d.item.id, s.metric, !!r.use), value: fmtRow(s) })), assumptions, warnings: r.warnings || [] });
   }
   return out;
@@ -91,7 +91,7 @@ export function mountExports(env) {
       if (!(S.card && S.card.res)) await runCard(true); // no scorecard yet: run the checks first, the report is empty of them otherwise
       let card = S.card && S.card.res ? S.card.res : null;
       if (card && env.runner) { // a stored analysis result is never reported as NOT RUN (a Heat 3D result fills the heat rows, named)
-        try { const rs = env.runner, P = S.project, fresh = new Set((await rs.summaries(P, S.result)).map((x) => x.id)); card = fillNotRun(card, { declared: rs.declared(P), lastResult: rs.lastResult, fresh, limits: (P.analysis && P.analysis.conditions && P.analysis.conditions.limits) || {} }); } catch (_) { /* keep the card as it was */ }
+        try { const rs = env.runner, P = S.project, now = await rs.currentAll(P, S.result); card = fillNotRun(card, { declared: rs.declared(P), resultOf: (ext, id) => now.get(`${ext}/${id}`) || null, limits: (P.analysis && P.analysis.conditions && P.analysis.conditions.limits) || {} }); } catch (_) { /* keep the card as it was */ }
       }
       let shots = { images: [], ghost: false };
       try { shots = renderViews(view, S); } catch (e) { /* the 3D view could not draw (no GL): the report says so */ }

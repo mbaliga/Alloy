@@ -33,3 +33,7 @@ test('rings stay in step: as many points each, none lost, whichever way round an
   const sq = [[-10, -10, 0], [10, -10, 0], [10, 10, 0], [-10, 10, 0]], tri = [[0, 12, 20], [-10, -8, 20], [10, -8, 20]];
   for (const t of [tri, [...tri].reverse(), [tri[1], tri[2], tri[0]]]) { const r = loftRings([sq, t]); assert.equal(r[0].length, r[1].length); for (const [ring, own] of [[r[0], sq], [r[1], tri]]) for (const p of own) assert.ok(ring.some((q) => Math.hypot(...q.map((v, i) => v - p[i])) < 1e-9)); }
 });
+test('any two kinds of profile make a closed solid, the same size whichever comes first', () => {
+  const kinds = { rect: rect(20, 20), wide: rect(40, 12), circle: { shape: 'circle', w: '10' }, big: { shape: 'circle', w: '40' }, ellipse: { shape: 'ellipse', w: '10', h: '25' }, hex: { shape: 'polygon', w: '20', n: '6' }, tri: { shape: 'polygon', w: '20', n: '3' }, soft: rect(30, 20, { shape: 'rounded_rect', r: '4' }) };
+  for (const [a, A] of Object.entries(kinds)) for (const [b, B] of Object.entries(kinds)) { const u = loft([A, B], 15), v = loft([B, A], 15); assert.ok(u.volume > 100 && Math.abs(u.volume / v.volume - 1) < 0.03, `${a} to ${b}: ${u.volume} and ${v.volume} mm3`); }
+});

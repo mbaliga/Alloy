@@ -25,8 +25,6 @@ function probeVoxel(field, [x, y, z]) {
 const READS_VENTS = new Set(['xyz.mdhv.thermal-3d', 'xyz.mdhv.airflow']);
 
 export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs = 10 * 60 * 1000 }) {
-  const last = new Map(); // `${ext}/${analysis}` -> most recent result in this session
-
   const declared = (P) => registry.contributions('analyses').filter((c) => enabledIn(P, c.ext));
   const find = (P, ext, id) => declared(P).find((c) => c.ext === ext && c.item.id === id);
 
@@ -84,13 +82,13 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     }
     const { pkg, input, hash } = await prepare(P, build, ext, analysisId);
     const key = `${ext}/${analysisId}`;
-    if (!force) { const c = await cache.get(hash); if (c) { last.set(key, c); return { ...c, cached: true, seconds: 0 }; } }
+    if (!force) { const c = await cache.get(hash); if (c) return { ...c, cached: true, seconds: 0 }; }
     const t0 = Date.now();
     const raw = await host.invoke(pkg, 'analysis', analysisId, input, { signal, onProgress, timeoutMs });
     const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, unused: [...(input.setup.unused || []).filter((u) => analysisId !== 'airflow' || ((raw && raw.summary) || []).some((s) => s.metric === 'max_air_temperature_rise')), // forced air reads no heat
       ...Object.values(input.upstream || {}).flatMap((u) => u.unused || [])], warnings: [...assumedFor(analysisId, input.setup.assumed).map((a) => `ASSUMED: ${a.text}`), ...input.setup.warnings] });
     validateResult(res, Object.fromEntries(input.bodies.map((b) => [b.name, b.positions.length / 3])));
-    await cache.put(hash, res); last.set(key, res);
+    await cache.put(hash, res);
     return { ...res, cached: false, seconds: (Date.now() - t0) / 1000 };
   }
 
@@ -160,5 +158,19 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     return out;
   }
 
-  return { run, rows, summaries, flagEntries, declared, lastResult: (ext, id) => last.get(`${ext}/${id}`) || null };
+  /**
+   * The stored result of one analysis for these very inputs, or null. This is the only way to ask what an analysis said about a design: there is no "latest
+   * result", because the latest one may belong to an earlier version of the design or to another project.
+   */
+  async function current(P, build, ext, id) {
+    if (!build || !(build.bodies || []).length || !find(P, ext, id)) return null;
+    try { return (await cache.get((await prepare(P, build, ext, id)).hash)) || null; } catch (_) { return null; }
+  }
+  /** The same for every analysis of the project: Map `<ext>/<analysis>` -> result. */
+  async function currentAll(P, build) {
+    const out = new Map(); for (const { ext, item } of declared(P)) { const r = await current(P, build, ext, item.id); if (r) out.set(`${ext}/${item.id}`, r); }
+    return out;
+  }
+
+  return { run, rows, summaries, flagEntries, declared, current, currentAll };
 }

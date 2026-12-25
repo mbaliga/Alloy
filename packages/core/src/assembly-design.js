@@ -393,8 +393,9 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     log.push(`${list.length === 1 ? partLabel(list[0].name).text : list.length + ' parts that stick out'} on ${d}: the tip${list.length === 1 ? ' sits' : 's sit'} ${r2(r)} mm inside the outer face, because ${why}; the opening${list.length === 1 ? ' stays' : 's stay'} open`);
   }
   // a part that reaches into the wall on its side cannot slide in from the rear: its slot would run through the wall to the rear face (a long open
-  // slot, not the part's own channel). It loses the rear insertion and its cradle sleeve, and the cap has no plug for it.
-  for (const [d, all] of Object.entries(bp.parts)) if (d !== '+x') for (const x of all) if (!(T.rec.per[x.name] >= w + c)) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { delete cp.insert; delete cp.cradle; } }
+  // slot, not the part's own channel). It loses the rear insertion and its cradle sleeve, and the cap has no plug for it. One that ends exactly at the
+  // wall counts as reaching it (0.02 mm, more than rounding), so the answer does not hang on where the board file has its origin.
+  for (const [d, all] of Object.entries(bp.parts)) if (d !== '+x') for (const x of all) if (!(T.rec.per[x.name] >= w + c + 0.02)) { const cp = P.pcb.components.find((q) => q.name === x.name); if (cp) { delete cp.insert; delete cp.cradle; } }
   if (spec.cap && spec.cap.plugComponents) spec.cap.plugComponents = spec.cap.plugComponents.filter((n) => (P.pcb.components.find((q) => q.name === n) || {}).insert === 'rear');
   const org = T.org;
   if (style === 'organic') {
@@ -469,12 +470,21 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     const eb = envelopeBox(bp.pcb), ob = eb ? { min: [eb[0], eb[2], eb[4]], max: [eb[1], eb[3], eb[5]] } : orientBox(effAsset(a).bbox, orientOf(a)), shellWall = w || 1.6, clr2 = c || 0.3;
     let topY = ob.max[1] + clr2 + shellWall, botY = ob.min[1] - clr2 - shellWall, cz = (ob.min[2] + ob.max[2]) / 2;
     const cx = (ob.min[0] + ob.max[0]) / 2, pitch = 4.6;
+    let deeper = 0; // the walls stand where the sections say (room for pins under the board, a level, a floor the parts need), not a wall's thickness from the parts
+    if (!org) {
+      const num = (x) => fieldValue(P, x, NaN), table = stationsFor(spec, frameOf(P.pcb, { wall: shellWall, clearance: clr2, xRear: spec.xRear, xFront: spec.xFront }), f.style).filter((q) => [q.x, q.yb, q.yt].every((x) => Number.isFinite(num(x)))).sort((p, q) => p.x - q.x);
+      const at = (x, k) => { const j = table.findIndex((q) => q.x >= x); if (j < 0) return table[table.length - 1][k]; if (!j) return table[0][k]; const p = table[j - 1], q = table[j]; return p[k] + (q[k] - p[k]) * (x - p.x) / Math.max(1e-9, q.x - p.x); };
+      if (table.length) {
+        const lo = cx - pitch * (wantVents - 1) / 2 - 1.2, hi = cx + pitch * (wantVents - 1) / 2 + 1.2, xs = [lo, hi, ...table.map((q) => q.x).filter((x) => x > lo && x < hi)], T = xs.map((x) => at(x, 'yt')), B = xs.map((x) => at(x, 'yb'));
+        topY = Math.max(...T); botY = Math.min(...B); deeper = Math.max(topY - Math.min(...T), Math.max(...B) - botY); // a row on a sloping face reaches in as far as the lowest part of it
+      }
+    }
     if (org) {
       const num = org.rows.filter((r) => typeof r[0] === 'number'), lo = cx - pitch * (wantVents - 1) / 2 - 1, hi = cx + pitch * (wantVents - 1) / 2 + 1, near = num.filter((r) => r[0] >= lo && r[0] <= hi), use = near.length ? near : num;
       topY = Math.min(...use.map((r) => r[4])); botY = Math.max(...use.map((r) => r[3])); cz = use.reduce((t, r) => t + r[7], 0) / use.length;
     }
     const len = Math.max(8, Math.min(24, (ob.max[2] - ob.min[2]) * 0.55));
-    const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4).toFixed(1)), anchor: 'center',
+    const v = defaultFeature('slot', { name: 'Vents', body: f.body || 'Shell', op: 'cut', length: String(+len.toFixed(1)), width: '2.4', h: String(+(shellWall * 4 + 2 * deeper).toFixed(1)), anchor: 'center',
       pos: [String(+(cx - pitch * (wantVents - 1) / 2).toFixed(2)), String(+(topY - shellWall / 2).toFixed(2)), String(+cz.toFixed(2))], rot: ['-90', '90', '0'], pat: 'linear', patN: String(wantVents), patD: [String(pitch), '0', '0'] });
     v.auto = true;
     if (clam) { // the clamshell: the top row cuts the lid, and no slot may touch a screw or a clamp (E4: nor a snap beam and its catch)

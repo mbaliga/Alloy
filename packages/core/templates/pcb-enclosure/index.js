@@ -78,7 +78,7 @@ export function autoSpec(pcb, { wall = 1.6, clearance = 0.3, level = 0, screws =
   const r = (v) => Math.round(v * 100) / 100;
   const rb = plan ? plan.rb : 2.6, rt = plan ? plan.rt : 2.6, fl = plan ? plan.fl : 1.5;
   const rears = (pcb.components || []).filter((c) => c.insert === 'rear').map((c) => boxes[pcb.components.indexOf(c)][1]);
-  const { fi, ri } = plan || stockChamfers(pcb, { clearance }, { hw, yB, yT, rb, rt, fl, xF, xR: (rears.length ? Math.max(...rears) : 0) + pad, zc });
+  const { fi, ri } = plan || stockChamfers(pcb, { clearance }, { hw, yB, yT, rb, rt, fl, xF, xR: (rears.length ? Math.max(...rears) : mx(1)) + pad, zc });
   const zt = Math.abs(zc) > 1e-6 ? [r(zc)] : []; // the 8th column of a row: the centre line in z, left out when it is 0
   const station = (x, d, rr, r2 = rr) => [x, r(hw - d), r(hw - d), r(yB + d), r(yT - d), rr, r2, ...zt];
   const small = (v, d = 1) => (d > 0 ? Math.max(0.4, r(v - 0.4)) : v); // the inset end stations are 0.4 mm tighter in radius

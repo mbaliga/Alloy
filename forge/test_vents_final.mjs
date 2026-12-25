@@ -48,3 +48,9 @@ test('Feature, Vent row goes through the wall under it, however thick, and only 
   }
 });
 test('nothing is said where nothing is covered', () => { const P = design(); assert.equal(coveredText(P, run(P, [{ op: 'add_feature', feature: { type: 'box', body: 'Shell', op: 'add', size: ['4', '4', '4'], pos: ['0', '-6', '0'] } }])), ''); });
+test('both rows a design makes are open right through, for any wall, room, look and level', async () => {
+  for (const o of [{}, { wall: 1.2, clearance: 0.45 }, { wall: 1 }, { wall: 3 }, { style: 'bullet' }, { style: 'cell' }, { style: 'organic' }, { compact: 2 }, { compact: 1, wall: 1.2 }, { clearance: 1.5 }]) {
+    const P = applyOps(starterProject('a1'), [{ op: 'design_enclosure', asset: 'a1', power_W: 1.5, ...o }], { actor: 'user' }).project, S = standInSession(), b = await S.build(P), v = ventsFromFeatures(P, b, { final: true });
+    assert.equal(v.count, 12, `${JSON.stringify(o)}: ${v.skipped}`); assert.deepEqual(v.skipped, []); S.dispose(b.id);
+  }
+});

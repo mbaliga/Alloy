@@ -16,6 +16,7 @@ import { planBox } from './box-words.js'; // the wizard's box and lid
 import { planRemove } from './remove-words.js';
 import { planRoles } from './role-words.js';
 import { inMm } from './word-lengths.js';
+import { inCelsius, airIn } from './word-degrees.js';
 import { planTools } from './local-tools.js'; // F8 modelling tools in plain sentences
 import { organicPlan } from '../../packages/core/src/organic-ai.js'; // ORGANIC
 import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js'; // ORGANIC
@@ -211,7 +212,7 @@ function readPlan(text, project, sen, ctx) {
   const rn = /^\s*rename\s+(?:the\s+)?(?:body\s+)?(.+?)\s+(?:to|as)\s+["']?(.+?)["']?\s*[.!]?\s*$/i.exec(text), rb = rn && project && findPartIn(project, rn[1]).none && bodyCalled(project, rn[1].replace(/^["']|["']$/g, ''));
   if (rb) return { ops: [{ op: 'rename_body', body: rb, to: rn[2] }], run: null, say: `Renamed ${rb} to ${rn[2]}.${RULED}`, understood: true };
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
-  const low = inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use').replace(/(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*f(?:ahrenheit)?\b/g, (m, f) => `${Math.round((f - 32) / 0.18) / 10} c`), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
+  const low = inCelsius(inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use')), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
   const rw = planRoles(text, project); if (rw) return rw; // leave out / sticks out / inside / old case for a family or a part (src/role-words.js)
   const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
   const rm = !sen.question && project ? planRemove(firstWords, project, { inCase: caseBodies(project) }) : null; // what is named to be taken away, and nothing near it (src/remove-words.js)
@@ -373,8 +374,9 @@ function readPlan(text, project, sen, ctx) {
     later.push({ op: 'set_enclosure_stations', stations: st.stations.map((q) => ({ i: q.i, y_top_mm: +(q.y_top_mm + want - have).toFixed(2) })) }); said.push(`${+want.toFixed(1)} mm above the board (was ${have.toFixed(1)})`);
   }
   if (dr) notes.unshift(...dr.notes);
-  const amb = has(t, /\b(ambient|room|outside|outdoors?|summer|hot day|car|cabinet|ambient temperature|weather|environment)\b/) ? num(t, /(-?\d+(?:\.\d+)?)\s*(?:°|deg(?:rees)?)?\s*c\b/) : null;
+  const air = airIn(t), amb = air ? air.c : null; if (air) read.push(air.said);
   if (amb != null && amb >= -40 && amb <= 90) { use(/\b(?:set|ambient|room|outside|outdoors?|summer|hot day|car|cabinet|temperature)\b/); ops.push({ op: 'set_ambient', ambient: { temperature_K: +(amb + 273.15).toFixed(2) } }); said.push(`ambient ${amb} °C`); }
+  else if (amb != null) { use(/\b(?:set|ambient|temperature)\b/); notes.push(`The air around it can be -40 to 90 °C, not ${amb}. It was not changed.`); }
   const ru = (asm && wantsDesign) || /\b(?:wall|clearance|mm|compact)\b/.test(t) ? null : readUse(t);
   if (ru && ru.note) notes.push(ru.note); else if (ru) { use(USE_WORDS); ops.push({ op: 'set_use', use: ru.use }); said.push(ru.said); }
   const fan = num(t, /(\d+(?:\.\d+)?)\s*m\/s/);

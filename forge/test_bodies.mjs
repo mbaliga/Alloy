@@ -113,6 +113,6 @@ test('the setup lists what cannot take part, per analysis; checks, flags and eve
   assert.equal(checkOutcome(lo, row('m', 1), 2, r).pass, false); assert.equal(checkOutcome(lo, row('m', 1), 2, r).severity, 'advisory'); assert.match(checkOutcome(lo, row('m', 1), 2, r).detail, /cannot judge/);
   assert.deepEqual([checkOutcome(lo, row('m', 3), 2, r).pass, checkOutcome(lo, row('m', 3), 2, r).severity], [false, 'hard'], 'a limit missed even so stays a fail'); assert.equal(checkOutcome(lo, row('m', 1), 2, { validity: 'estimate' }).pass, true);
   const fr = flagRows(cases.fatigue, { ext: 'e', analysis: 'fatigue', label: 'Fatigue' }); assert.ok(fr.every((x) => !x.pass)); assert.match(fr[0].label, /cannot judge/);
-  const card = fillNotRun({ checks: [{ id: 'e:structural:sf', label: 'sf', pass: false, severity: 'advisory', detail: 'not run yet (Analyze > Run)' }], failed: [] }, { declared: [{ ext: 'e', item: { id: 'structural', checks: [{ id: 'sf', metric: 'min_safety_factor', op: '>=', limit: 2 }] } }], lastResult: () => r });
+  const card = fillNotRun({ checks: [{ id: 'e:structural:sf', label: 'sf', pass: false, severity: 'advisory', detail: 'not run yet (Analyze > Run)' }], failed: [] }, { declared: [{ ext: 'e', item: { id: 'structural', checks: [{ id: 'sf', metric: 'min_safety_factor', op: '>=', limit: 2 }] } }], resultOf: () => r });
   assert.equal(card.checks[0].pass, false); assert.deepEqual(summaryOf(r).left_out, ['load push: gone']);
 });

@@ -89,6 +89,7 @@ import { createResolver, hasExtFeatures } from '../../packages/core/src/ext/reso
 import { createPaneHost } from './ext/panes.js';
 import { mountExtensions } from './ext/ui.js';
 import { createAnalysisRunner } from './analysis/runner.js';
+import { takeStep } from './undo-steps.js';
 import { createRunnerClient } from './analysis/runner-client.js';
 import { mountAnalyze } from './analysis/ui.js';
 import { syncVents, coveredText } from '../../packages/core/src/vents.js';
@@ -160,19 +161,19 @@ const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(
 
 // ───────────────────────── project lifecycle ─────────────────────────
 const snaps = createSnapshots(), snapshot = () => snaps.pack(S.project);
-function commit(np) {
+function commit(np, { quiet = false } = {}) { // quiet: a set-up step the app takes by itself (undo-steps.js)
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
-  S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
+  takeStep(S, { quiet, snapshot, label: () => describeChange(S.project, np), trim: (...l) => snaps.trim(...l) });
   try { refreshFaces(np, S.project); } catch (e) { console.warn('faces', e); } // a step moved, turned or copied by hand is on the face it stands on now
-  S.redo = []; S.redoL = []; snaps.trim(S.undo); S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
+  S.project = keepUnits(np); scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
 // CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
 function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
 function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = keepUnits(carryRisk(snaps.unpack(S.undo.pop()))); scheduleRebuild(); renderTop(); blip(440); }
 function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = keepUnits(carryRisk(snaps.unpack(S.redo.pop()))); scheduleRebuild(); renderTop(); blip(520); }
-function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
+function scheduleRebuild() { if (analyzeUi) analyzeUi.invalidate(true); buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
   return { hidden: new Set(Object.keys(B).filter((k) => B[k].hidden)), solo: soloOf(S), selBody: S.selBody, printVolume: S.project.settings.printVolume, frame: frameOfProject(S.project) };
@@ -401,10 +402,9 @@ async function ensureBuiltin(kind) {
     await registry.install(new Uint8Array(await r.arrayBuffer()));
   }
   const m = registry.get(ext).manifest;
-  if (!enabledIn(S.project, ext)) { const n0 = S.undo.length; setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }); dropUndo(n0); /* switching an analysis on is not a design change: Undo keeps meaning the last edit */ fresh = true; }
+  if (!enabledIn(S.project, ext)) { setExtension({ op: 'set_extension', id: ext, name: m.name, version: m.version, enabled: true, checks: [] }, { quiet: true }); /* switching an analysis on is not a design change: Undo and Redo keep their steps */ fresh = true; }
   return fresh;
 }
-const dropUndo = (n0) => { if (S.undo.length > n0) { S.undo.length = n0; S.undoL.length = n0; renderTop(); } };
 async function openAnalysis(kind, { run = false } = {}) {
   if (run && needEnclosure()) return;
   const [, ext, item] = BUILTIN[kind] || BUILTIN.thermal;
@@ -437,7 +437,7 @@ function nextStrip() {
     b('thermal3d', 'heat 3D', 'Wall and part temperatures; slower than Heat'), b('structural', 'strength', 'Screening drop check'),
     h('button', { class: 'chip', type: 'button', 'data-act': 'refine', title: 'Iterate against the checks', onclick: refineInLoop }, 'Refine loop'));
 }
-function setExtension(op) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project); }
+function setExtension(op, how) { const r = applyOps(S.project, [op], { actor: 'user' }); commit(r.project, how); }
 
 // ── Layers panel: the actions behind its rows. Visibility and lock are user flags; reordering is the typed move_feature op.
 function setFeatureFlag(f, flag, multi) {
@@ -1731,15 +1731,15 @@ async function boot() {
           leave: () => { const rp = $('#p-reports'); if (homeR.p) { homeR.p.insertBefore(rp, homeR.next && homeR.next.parentNode === homeR.p ? homeR.next : null); homeR.p = null; } rp.hidden = S.pane !== 'reports'; } },
       } }); }
   pageTabs = mountPageTabs({ S, $, blip, showSheet, getAnalyze: () => analyzeUi, onPage: (p) => { if (loopsPage) loopsPage.sync(); if (renderUi) renderUi.sync(p); if (reportsUi) reportsUi.page(p); }, pop: popout });
-  analyzeUi = mountAnalyze({ openAnalysis, ensureBuiltin, dropUndo, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
+  analyzeUi = mountAnalyze({ openAnalysis, ensureBuiltin, noEnclosure, needEnclosure, h, $, S, view, closeSheet: () => { if (matchMedia('(max-width:899px)').matches) showSheet('none'); }, tip: tipToggle, say, blip, runner: analysisRunner, extUi, client: runnerClient, snapshot: () => view.snapshot(), download,
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     lastChange: () => S.undoL[S.undoL.length - 1] || null,
     // the per-flag history (A6e): a run the user started is recorded as a typed op WITHOUT an undo step or a rebuild of its own (it is part of the document, saved with it, and an undo restores the document as it was)
     recordRisk: (ops) => { S.project = applyOps(S.project, ops, { actor: 'user' }).project; saveWork(); return true; },
-    commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
+    commitOps: (ops, how) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project, how); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
   // the Reports page (src/reports-page.js): space, clearances and the picked analyses of whichever enclosure exists; offline, no AI key needed
-  reportsUi = mountReports({ S, h, $, tip: tipToggle, say, blip, download, slug, getOcct, runner: analysisRunner, ensureBuiltin, BUILTIN, whenBuilt: () => buildGate.whenReady(), loadImporter: () => loadOcct(''), reportHtml: (x) => exportsFor().reportHtml(x) });
+  reportsUi = mountReports({ S, h, $, tip: tipToggle, say, blip, download, slug, getOcct, built, runner: analysisRunner, ensureBuiltin, BUILTIN, whenBuilt: () => buildGate.whenReady(), loadImporter: () => loadOcct(''), reportHtml: (x) => exportsFor().reportHtml(x) });
   reportsUi.page(pageOf(S.pane)); // a page restored at load: a phone opens Reports on its peek bar
 
   setTheme(S.theme);

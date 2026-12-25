@@ -1,6 +1,5 @@
 // F8 modelling tools on the Manifold mesh kernel: sketch ghosts, extrude (with taper), revolve, sweep, loft and the shared body ops.
 // Called from kernel.js through two one-line hooks. Fillet, chamfer, hollow and offset need the B-rep kernel and are refused here.
-import { ShapeUtils, Vector2 } from 'three';
 import { PROFILE_SOLIDS, BODY_OPS } from '../../core/src/modelling-types.js';
 import { runBodyOp } from './body-ops.js';
 import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, checkProfile, loftRings, cross3, dot3, unit3 } from './profile.js';
@@ -36,12 +35,11 @@ export function ringsToManifold(wasm, rings) {
     const r = rings[ri], nn = unit3(newell(r)); if (!(Math.hypot(...nn) > 0)) throw new Error('a profile is flat (zero area)');
     const ax = Math.abs(nn[0]) > Math.abs(nn[1]) && Math.abs(nn[0]) > Math.abs(nn[2]) ? [0, 1, 0] : [1, 0, 0];
     const e1 = unit3(cross3(nn, ax)), e2 = cross3(nn, e1);
-    const c0 = r[0], pts = r.map((p) => new Vector2(dot3(sub3(p, c0), e1), dot3(sub3(p, c0), e2)));
-    for (const t of ShapeUtils.triangulateShape(pts, [])) {
-      const [a, b, c] = t, n = cross3(sub3(r[b], r[a]), sub3(r[c], r[a]));
-      const o = ri * N;
-      if (dot3(n, want) >= 0) tri.push(o + a, o + b, o + c); else tri.push(o + a, o + c, o + b);
-    }
+    const c0 = r[0], pts = r.map((p) => [dot3(sub3(p, c0), e1), dot3(sub3(p, c0), e2)]);
+    // every point of the ring is a corner of a wall, also one in the middle of a straight side, so none may be left out: the solid would not close.
+    // The outline runs counterclockwise in e1, e2, so all triangles face along nn, the thin ones too.
+    const keeps = dot3(nn, want) >= 0, o = ri * N;
+    for (const [a, b, c] of wasm.triangulate([pts])) { if (keeps) tri.push(o + a, o + b, o + c); else tri.push(o + a, o + c, o + b); }
   };
   const T1 = sub3(cen(rings[K - 1]), cen(rings[K - 2]));
   cap(0, T0.map((v) => -v)); cap(K - 1, T1);

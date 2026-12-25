@@ -43,13 +43,16 @@ export function componentBox(c) {
   return c.box;
 }
 
-/** Derived frame numbers: xRear, xFront. */
+/**
+ * Derived frame numbers: xRear, xFront. The ends are read from the parts wherever the board file put them: a board at page coordinates can lie wholly at negative or
+ * positive x, so 0 is only the answer when there is no part to read. Every reader of the case's ends asks here.
+ */
 export function frameOf(pcb, enc) {
-  const c = enc.clearance, w = enc.wall;
-  const comps = pcb.components || [];
-  const rear = comps.filter((x) => x.insert === 'rear').map((x) => componentBox(x)[1]);
-  const xRear = enc.xRear != null ? enc.xRear : (rear.length ? Math.max(...rear) : 0) + c + w;
-  const xFront = enc.xFront != null ? enc.xFront : Math.min(...comps.map((x) => componentBox(x)[0]), 0) - c - w;
+  const c = enc.clearance, w = enc.wall, end = (l, pick) => (l.length ? pick(...l) : 0);
+  const boxes = ((pcb && pcb.components) || []).filter((x) => x.kind === 'cylinder' || x.box).map((x) => [x.insert, componentBox(x)]);
+  const rear = boxes.filter(([i]) => i === 'rear'), has = (v) => v != null && Number.isFinite(+v);
+  const xRear = has(enc.xRear) ? +enc.xRear : end((rear.length ? rear : boxes).map(([, b]) => b[1]), Math.max) + c + w;
+  const xFront = has(enc.xFront) ? +enc.xFront : end(boxes.map(([, b]) => b[0]), Math.min) - c - w;
   return { xRear, xFront };
 }
 

@@ -155,6 +155,8 @@ export function fmtRow(row, unit = row && row.unit) {
   const v = row.value, n = v >= 1e6 ? (([m, e]) => `${+m}e${+e}`)(v.toExponential(2).split('e')) : Math.round(v).toLocaleString('en').replace(/,/g, ' ');
   return `over ${n}${unit ? ' ' + unit : ''} (capped)`;
 }
+/** Watts as a person reads them: 1.0, 2.5, 12.0, and a small board's 0.04 or 0.35, never "0.0" for a number that was set. */
+export const fmtWatts = (w) => { const v = +w; return !Number.isFinite(v) ? '–' : v === 0 ? '0' : Math.abs(v * 10 - Math.round(v * 10)) < 1e-9 || Math.abs(v) >= 9.95 ? v.toFixed(1) : String(+v.toPrecision(2)); };
 export function fmtValue(metric, value, unit) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '' : String(value);
   const u = unit ? ' ' + unit : '';
