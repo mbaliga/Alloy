@@ -25,6 +25,7 @@ async function open(o = {}, c0 = null) {
 }
 const ok = async ({ bad, out }) => { assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); };
 const st = (p, f) => p.evaluate(f);
+const count = async (p, n) => { try { await p.waitForFunction((k) => window.__draft.page().nodes.length === k, n, { timeout: 5000 }); } catch (_) { throw new Error(`expected ${n} layers; the note says: ${await p.textContent('#note')}`); } }; // a file is read in the background
 const nodes = (p) => st(p, () => window.__draft.page().nodes);
 const guides = (p) => st(p, () => window.__draft.S.doc.pages.find((q) => q.id === window.__draft.S.page).guides);
 async function screenOf(p, axis, pos) { return p.evaluate(([a, v]) => { const { S } = window.__draft, r = document.querySelector('#cv').getBoundingClientRect(); return a === 'x' ? r.left + (v - S.cam.x) * S.cam.z : r.top + (v - S.cam.y) * S.cam.z; }, [axis, pos]); }
@@ -186,10 +187,10 @@ const TESTS = {
     if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect width="40" height="20" rx="2" fill="#3366cc"/><circle cx="10" cy="10" r="5" fill="#fff"/><path d="M20 5h15v10H20z" fill="none" stroke="#000"/><image href="a.png" width="1" height="1"/></svg>';
     await p.setInputFiles('#fpick', { name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
-    let n = await nodes(p); assert.deepEqual([n.length, n[0].type, n[0].name, n[0].children.map((q) => q.type)], [1, 'group', 'logo.svg', ['rect', 'ellipse', 'path']]);
+    await count(p, 1); let n = await nodes(p); assert.deepEqual([n.length, n[0].type, n[0].name, n[0].children.map((q) => q.type)], [1, 'group', 'logo.svg', ['rect', 'ellipse', 'path']]);
     assert.match(await p.textContent('#note'), /logo\.svg brought in: 3 shapes\. Left out or changed: 1 × pictures/); const r0 = n[0].children[0]; assert.deepEqual([r0.w, r0.h, r0.radius], [40, 20, 2], 'true size, in millimetres');
     const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '30', '21', '0', '0', 'CIRCLE', '8', '0', '10', '15', '20', '10', '40', '5', '0', 'ENDSEC', '0', 'EOF'].join('\n');
-    await p.setInputFiles('#fpick', { name: 'plate.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf) }); n = await nodes(p);
+    await p.setInputFiles('#fpick', { name: 'plate.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf) }); await count(p, 2); n = await nodes(p);
     assert.deepEqual([n.length, n[1].name, n[1].children.map((q) => q.type)], [2, 'plate.dxf', ['path', 'ellipse']]);
     await st(p, () => { const dt = new DataTransfer(); dt.setData('text/plain', '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt })); });
     n = await nodes(p); assert.deepEqual([n.length, n[2].name], [3, 'Pasted SVG']);
@@ -202,10 +203,10 @@ const TESTS = {
     const pw = got.png[1].readUInt32BE(16); assert.ok(pw > 400, `a 300 dpi picture of a drawing some 40 mm wide or more is ${pw} px wide`);
     const [sd] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=f-save]')]); assert.equal(sd.suggestedFilename(), 'Bracket.alloy-draft'); const saved = fs.readFileSync(await sd.path());
     await p.click('#fileb'); if (await p.isHidden('#files')) await p.click('#fileb'); await p.click('[data-act=f-new]'); assert.equal((await nodes(p)).length, 0, 'a new, empty drawing');
-    await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); n = await nodes(p);
+    await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); await count(p, 3); n = await nodes(p);
     assert.deepEqual([n.length, await p.textContent('#dname')], [3, 'Bracket'], 'the saved drawing opens whole');
     await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'Undo takes the open back'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 3, 'and the new drawing');
-    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
+    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await p.waitForFunction(() => /opens/.test(document.querySelector('#note').textContent)); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
     await shot('imported'); await ok(t); await t.c.close();
   },
   async 'phone: the file sheet fits the screen and opens from the drawing name'() {
