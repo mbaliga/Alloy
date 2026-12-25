@@ -8,6 +8,10 @@ on:
   pull_request:
     paths: ['plan/**', 'packages/core/**', 'packages/tokens/**', 'forge/brand/**', '.github/workflows/alloy-plan.yml']
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run just the first-page checks whose name holds these words
+        default: ''
 
 permissions:
   contents: read
@@ -22,6 +26,7 @@ defaults:
 
 jobs:
   test:
+    if: ${{ !inputs.only }}
     name: Map, plan, drivers and browser checks
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -77,12 +82,13 @@ jobs:
           if [ "$BROWSER" != chromium ]; then (cd "$tools_dir" && npx playwright install --with-deps "$BROWSER"); fi
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: Choosing a city and drawing a region
-        run: npm run test:start -- --shots "$RUNNER_TEMP/shots"
+        run: npm run test:start -- --shots "$RUNNER_TEMP/shots" --only "$ONLY"
         env:
+          ONLY: ${{ inputs.only }}
           BROWSER: ${{ matrix.browser }}
           SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand
       - name: The same on a part of the real Hyderabad, made from open data
-        if: github.event_name == 'workflow_dispatch' && (success() || failure()) # by hand only, since it reads 60 MB from Overture's public store
+        if: github.event_name == 'workflow_dispatch' && !inputs.only && (success() || failure()) # by hand only, since it reads 60 MB from Overture's public store
         run: |
           node tools/make-city.mjs "Hyderabad" IN 78.44,17.33,78.51,17.39 "$RUNNER_TEMP/city"
           npm run test:start -- --shots "$RUNNER_TEMP/shots" --real "$RUNNER_TEMP/city"
@@ -90,7 +96,7 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           SHOTS_IN_LOG: '1'
       - name: One region from the real servers
-        if: github.event_name == 'workflow_dispatch' && matrix.browser == 'chromium' && (success() || failure()) # by hand only: free servers are not for test runs
+        if: github.event_name == 'workflow_dispatch' && !inputs.only && matrix.browser == 'chromium' && (success() || failure()) # by hand only: free servers are not for test runs
         run: npm run test:start -- --shots "$RUNNER_TEMP/shots" --live
         env:
           SHOTS_IN_LOG: '1'
