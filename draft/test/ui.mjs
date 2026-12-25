@@ -76,8 +76,9 @@ const TESTS = {
   },
   async 'desktop: a frame is drawn, moved with snapping, sized by a handle and by typing, then duplicated, grouped, ungrouped and deleted'() {
     const t = await open(), { p, shot } = t;
-    await st(p, () => { const d = window.__draft; d.S.cam = { x: -10, y: -10, z: 2 }; });
-    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 10) * 2, cvb.y + (y + 10) * 2];
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]'); // a wide screen opens with the layers panel; start without it
+    await st(p, () => { const d = window.__draft; d.S.cam = { x: -150, y: -10, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2];
     await p.keyboard.press('f'); assert.equal(await st(p, () => window.__draft.S.tool), 'frame');
     await p.mouse.move(...at(40, 40)); await p.mouse.down(); await p.mouse.move(...at(140, 90), { steps: 6 }); await p.mouse.up();
     let n = await nodes(p); assert.equal(n.length, 1); assert.deepEqual([n[0].x, n[0].y, n[0].w, n[0].h], [40, 40, 100, 50]);
