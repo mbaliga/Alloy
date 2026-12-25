@@ -12,7 +12,7 @@ const tintOf = (bv) => (bv < 0.1 ? [0.8, 0.88, 1] : bv < 0.5 ? [1, 1, 1] : bv < 
 
 /** ui: { S (the page's state), view, h, field, opts, commit, say, blip, inspector, sunDate, theme } */
 export function createSkyPanel(ui) {
-  const { S, view, h, field, opts, commit, blip } = ui, site = () => S.doc.site, N = { felt: false, play: false, dark: false, job: 0 }; let el = null, panes = [], hit = null, seen = { key: null, done: new Map() }, line = null;
+  const { S, view, h, field, opts, commit, blip } = ui, site = () => S.doc.site, N = { felt: false, play: false, dark: false, job: 0 }; let el = null, panes = [], hit = null, seen = { key: null, done: new Map(), moon: new Map() }, line = null;
   const heading = (t) => h('h3', { className: 'mono', text: t }), small = (t, id) => h('p', { className: 'dim', style: 'margin:4px 0', text: t, ...(id ? { id } : {}) }), row = (name, k, value, more = {}) => h('div', { className: 'sunrow', ...more }, name, h('span', { className: 'tr' }, h('i', { style: `width:${Math.min(100, k * 100)}%;background:var(--acc)` })), h('span', { text: value }));
   /** Goes to a clock hour that may lie in another day. */
   function go(date, hour) { const t = new Date(Date.UTC(date.y, date.m - 1, date.d) + hour * 3600000); S.sun.date = t.toISOString().slice(0, 10); S.sun.hour = t.getUTCHours() + t.getUTCMinutes() / 60; ui.inspector(); }
@@ -27,8 +27,8 @@ export function createSkyPanel(ui) {
   function parts(rows) {
     const s = site(), date = ui.sunDate(), up = crossings('moon', date, s), set = (o) => commit([{ op: 'set_sky', ...o }], { quiet: true }), btn = (t, f, on) => h('button', { className: 'btn', style: `padding:0 11px${on ? ';color:var(--acc)' : ''}`, text: t, on: { click: f } }), pick = (list, name) => list.find((x) => x[0] === name)[1];
     const num = (label, v, f, tip) => field(label, h('input', { value: v, inputMode: 'decimal', autocomplete: 'off', on: { change: (e) => { const x = Number(String(e.target.value).replace(/[, ](?=\d{3})/g, '').replace(',', '.')), ok = e.target.value.trim() !== '' && Number.isFinite(x) && f(x); e.target.classList.toggle('err', !ok); } } }), tip), a = airOf(s), haze = a.haze;
-    panes = rows.filter((r) => r.pane).map((r) => ({ ...r, light: h('span', { text: '…' }), bar: h('i', { style: 'width:0;background:var(--acc)' }), moon: h('span', { style: 'width:46px;text-align:right', className: 'dim', text: '' }) })); hit = shadower(S.bodies);
-    const key = [S.bodies, s.north]; if (!seen.key || seen.key[0] !== key[0] || seen.key[1] !== key[1]) seen = { key, done: new Map() }; line = null;
+    panes = rows.filter((r) => r.pane).map((r) => ({ ...r, key: `${r.id} ${r.pane.at[4].join()}`, light: h('span', { text: '…' }), bar: h('i', { style: 'width:0;background:var(--acc)' }), moon: h('span', { style: 'width:46px;text-align:right', className: 'dim', text: '' }) })); hit = shadower(S.bodies);
+    const key = [S.bodies, s.north]; if (!seen.key || seen.key[0] !== key[0] || seen.key[1] !== key[1]) seen = { key, done: new Map(), moon: new Map() };
     el = {
       face: h('canvas', { width: 80, height: 80, style: 'width:40px;height:40px;flex:none' }), name: h('b'), sub: h('span', { className: 'dim', style: 'display:block' }), dome: h('canvas', { width: 480, height: 480, role: 'img', style: 'width:100%;max-width:240px;display:block;margin:10px auto 4px;touch-action:none' }), stars: small('', 'skystars'), total: h('b', { id: 'skytotal', style: 'font-size:22px;font-weight:600;font-variant-numeric:tabular-nums' }), from: h('div', { id: 'skyfrom' }),
       night: h('canvas', { width: 536, height: 128, role: 'img', style: 'width:100%;height:64px;display:block;cursor:pointer;touch-action:pan-y' }), nightText: h('p', { className: 'dim', style: 'margin:2px 0 0;min-height:18px', id: 'skynight' }), felt: h('div', {}, field('Night view', opts(['read', 'felt'], N.felt ? 'felt' : 'read', (v) => { N.felt = v === 'felt'; at(S.sun.hour); }, (v) => (v === 'felt' ? 'As dark as it feels' : 'Lifted to read')), 'Moonlight is some 400,000 times dimmer than sunlight. Lifted, the picture is made lighter so it can be read, with the true balance of moonlight and skylight in its shadows. The numbers are never lifted')),
@@ -54,11 +54,11 @@ export function createSkyPanel(ui) {
   /** The slow part, a little at a time: what each pane sees, its hours of moonlight, and the run of the night. */
   function work() {
     if (!el || S.page !== 'sun') return; const t = performance.now(), s = site(), date = ui.sunDate(), night = nightOf(date, S.sun.hour, s), nk = night && `${S.sun.date} ${night.from.toFixed(2)} ${s.lat} ${s.lon} ${JSON.stringify(airOf(s))}`;
-    if (nk && line?.key !== nk) { line = { key: nk, night, date, lux: [], moon: [], path: moonPath(night, date, s), hours: new Map() }; }
+    if (nk && line?.key !== nk) { line = { key: nk, night, date, lux: [], moon: [], path: moonPath(night, date, s) }; seen.moon.clear(); }
     while (performance.now() - t < 12) {
-      const p = panes.find((x) => !seen.done.has(x.pane.at[4].join())); if (p) { seen.done.set(p.pane.at[4].join(), paneSees(p.pane, p.id, hit, s.north)); if (!panes.some((x) => !seen.done.has(x.pane.at[4].join()))) glass(); continue; }
+      const p = panes.find((x) => !seen.done.has(x.key)); if (p) { seen.done.set(p.key, paneSees(p.pane, p.id, hit, s.north)); if (!panes.some((x) => !seen.done.has(x.key))) glass(); continue; }
       if (line && line.lux.length < 49) { const hour = night.from + (night.to - night.from) * line.lux.length / 48, k = skyAt({ place: s, date, hour, air: airOf(s) }); line.lux.push(k.total); line.moon.push(k.moon.altitude); if (line.lux.length === 49) nightLine(); continue; }
-      const q = line && panes.find((x) => !line.hours.has(x)); if (q) { const v = moonHours(q.pane, q.id, hit, s.north, line.path); line.hours.set(q, v); q.moon.textContent = v < 0.05 ? '' : `${v.toFixed(1)} h`; continue; } return;
+      const q = line && panes.find((x) => !x.told); if (q) { q.told = true; if (!seen.moon.has(q.key)) seen.moon.set(q.key, moonHours(q.pane, q.id, hit, s.north, line.path)); const v = seen.moon.get(q.key); q.moon.textContent = v < 0.05 ? '' : `${v.toFixed(1)} h`; continue; } return;
     }
     N.job = setTimeout(work, 0);
   }
@@ -70,7 +70,7 @@ export function createSkyPanel(ui) {
     g.fillStyle = ink; g.textAlign = 'left'; g.fillText(clock(n.from), 0, H - 2); g.textAlign = 'right'; g.fillText(clock(n.to), W, H - 2); const best = line.lux.slice(4, 45), hi = Math.max(...best); el.nightText.textContent = `At its brightest ${luxWords(hi)}, at ${clock(n.from + (n.to - n.from) * (best.indexOf(hi) + 4) / 48)}`; c.setAttribute('aria-label', `Light through the night, from ${clock(n.from)} to ${clock(n.to)}. ${el.nightText.textContent}`);
   }
   /** Light on each pane at the moment shown. */
-  function glass() { const now = el.now; if (!now) return; const L = panes.map((p) => { const see = seen.done.get(p.pane.at[4].join()); return see ? paneLight(p.pane, p.id, hit, site().north, now, see).total : null; }), top = Math.max(...L.filter((v) => v != null), 1e-9); panes.forEach((p, i) => { if (L[i] == null) return; p.light.textContent = luxWords(L[i]); p.bar.style.width = `${L[i] / top * 100}%`; }); }
+  function glass() { const now = el.now; if (!now) return; const L = panes.map((p) => { const see = seen.done.get(p.key); return see ? paneLight(p.pane, p.id, hit, site().north, now, see).total : null; }), top = Math.max(...L.filter((v) => v != null), 1e-9); panes.forEach((p, i) => { if (L[i] == null) return; p.light.textContent = luxWords(L[i]); p.bar.style.width = `${L[i] / top * 100}%`; }); }
   /** The whole sky as a map: north at the top, the horizon at the rim. */
   function domeMap(now, stars) {
     const c = el.dome, g = c.getContext('2d'), W = c.width, r = W / 2 - 24, m = 44, small2 = N.off || (N.off = document.createElement('canvas')); small2.width = small2.height = m; const q = small2.getContext('2d'), img = q.createImageData(m, m);
@@ -88,12 +88,12 @@ export function createSkyPanel(ui) {
     const G = now.ground, list = [['Sun', G.sun], ['Daylit sky', G.day], ['Moon', G.moon], ['Moonlit sky', G.moonsky], ['City light', G.city], ['Stars', G.stars], ['Glow of the air', G.air]].filter((x) => x[1] > now.total * 5e-4).sort((a, b) => b[1] - a[1]); if (dusk) for (const x of list) if (x[0] === 'Daylit sky') x[0] = 'Dusk'; el.total.textContent = luxWords(now.total); el.from.replaceChildren(...list.map(([k, v]) => row(h('span', { style: 'width:104px', text: k }), v / now.total, luxWords(v))));
     const way = now.overhead >= 20.4 ? 'The Milky Way shows' : now.overhead >= 19.5 ? 'The Milky Way is faint' : 'No Milky Way', n = stars.length, about = n < 20 ? n : n < 200 ? Math.round(n / 10) * 10 : Math.round(n / 100) * 100; el.stars.textContent = now.sun.altitude > -4 ? 'No stars by day' : `${n ? `About ${about.toLocaleString('en-US')} stars` : 'No stars'}. ${way}. Overhead ${now.overhead.toFixed(1)}`; el.felt.hidden = !dusk;
     domeMap(now, stars); glass(); if (line?.lux.length === 49) nightLine();
-    if (!dusk) { mode(false); view.setSky(null, Math.min(1, now.straight.sun / Math.max(1, sunlight(now.sun.altitude, 0.12, now.sun.au).straight))); return; }
+    if (!dusk) { view.setSky(null, Math.min(1, now.straight.sun / Math.max(1, sunlight(now.sun.altitude, 0.12, now.sun.au).straight))); mode(false); return; } mode(true); // the view's theme first, as it sets a fog of its own
     const byMoon = now.straight.moon > now.straight.sun, src = byMoon ? m : now.sun, straight = byMoon ? G.moon : G.sun, level = 4.4 * shown(now.total, N.felt), share = straight / now.total, look = (alt, az) => { const c = Math.cos(alt * R), L = now.at({ alt, az, dir: [Math.sin(az * R) * c, Math.cos(az * R) * c, Math.sin(alt * R)] }); return [toMag(L), Math.min(1, now.lamps(alt, az) / L)]; }, bearing = s.town ? s.townDir + 180 : (m.altitude > 0 ? m.azimuth + 90 : 90), dim = (c) => (N.felt ? c.map((x) => x * (0.25 + 0.75 * Math.min(1, now.total / 100))) : c), tw = s.town && s.townKm > 0 ? toPlan([Math.sin(s.townDir * R), Math.cos(s.townDir * R), 0], north) : null;
     view.setSky({
       dir: src.altitude > 0 && share > 0 ? toPlan(dirOf(src), north) : null, moon: byMoon, straight: Math.min(3, level * share / Math.max(0.1, Math.sin(Math.max(0, src.altitude) * R))) * (src.altitude > 0 ? 1 : 0), sky: level * (1 - share), top: dim(skyColour(...look(85, bearing))), low: dim(skyColour(...look(8, bearing))),
       town: tw && { dir: tw.slice(0, 2), k: Math.min(1, now.lamps(6, s.townDir) / 0.004) }, stars: stars.map((x) => ({ dir: toPlan(x.dir, north), size: Math.max(1.2, 5 - x.mag * 0.75), tint: tintOf(x.colour).map((c) => c * Math.min(1, Math.max(0.35, 1.15 - x.mag * 0.13))) })), face: m.altitude > 0 ? { dir: toPlan(dirOf(m), north), bright: brightSide(now, north) } : null,
-    }); mode(true);
+    });
   }
   /** Which way the lit half of the moon looks: towards the sun, which is so far off that its direction there is ours, turned by the moon's own small shift. */
   const brightSide = (now, north) => { const s = dirOf(now.sun), m = dirOf(now.moon), d = s[0] * m[0] + s[1] * m[1] + s[2] * m[2], a = now.moon.phase * R, p = s.map((x, i) => x - d * m[i]), n = Math.hypot(...p) || 1; return toPlan(m.map((x, i) => -x * Math.cos(a) + p[i] / n * Math.sin(a)), north); };
