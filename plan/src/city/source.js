@@ -26,14 +26,14 @@ export function reach(ring) {
 function hull(p) { const s = [...p].sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (l) => { const o = []; for (const q of l) { while (o.length > 1 && (o.at(-1)[0] - o.at(-2)[0]) * (q[1] - o.at(-2)[1]) - (o.at(-1)[1] - o.at(-2)[1]) * (q[0] - o.at(-2)[0]) <= 0) o.pop(); o.push(q); } o.pop(); return o; }; return [...half(s), ...half(s.reverse())]; }
 export function streetQuery(ring) { const { box, poly } = reach(ring), q = overpassQuery(box); return poly ? q.replaceAll(`(${box.map((v) => v.toFixed(6)).join(',')})`, `(poly:"${poly}")`) : q; }
 
-/** Asks an Overpass server, and waits its turn when it is busy: free servers often are. `tell({ busy: seconds })` while waiting. */
-export async function ask(server, query, { stop, tell, get = fetch, tries = 4, nap = wait } = {}) {
+/** Asks an Overpass server, and waits its turn when it is busy: free servers often are, and asking again too soon only keeps one out. `tell({ busy: seconds })` while waiting. */
+export async function ask(server, query, { stop, tell, get = fetch, tries = 3, nap = wait } = {}) {
   for (let i = 0; ; i++) {
     const r = await get(server, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(query), signal: stop }); let busy = r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504;
     if (r.ok) { try { const j = await r.json(); if (!/timed out|out of memory/i.test(j.remark || '')) return j; busy = true; } catch (e) { if (e.name === 'AbortError') throw e; busy = true; } }
     if (!busy) throw new Error(`The street server said no (${r.status}).`); if (i + 1 >= tries) throw new Error('The free street server is busy right now. Try again in a few minutes. Your region stays drawn.');
     const after = Number(r.headers?.get?.('retry-after')) || 0; if (after > 90) throw new Error(`The free street server is busy and asks for a wait of ${Math.ceil(after / 60)} minutes. Your region stays drawn, so you can try again then.`); // its own wish, never cut short
-    const s = Math.max(5, after || 10 * 2 ** i); for (let k = s; k > 0; k--) { tell?.({ busy: k }); await nap(1000, stop); } tell?.({ busy: 0 });
+    const s = Math.max(5, after || 30 * 2 ** i); for (let k = s; k > 0; k--) { tell?.({ busy: k }); await nap(1000, stop); } tell?.({ busy: 0 });
   }
 }
 const why = (e) => { if (e.name === 'AbortError') throw e; throw e instanceof TypeError ? new Error('This page cannot reach the street server. Check the connection, or open a file instead.') : e; };
