@@ -4,6 +4,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Built so far (v1 item 1):** an infinite canvas with pan and zoom (wheel, trackpad, pinch, one-finger drag), rulers on the top and left in the drawing's unit with the pointer tracked on both, guides pulled from the rulers (snapped to the grid, typed in any unit, locked, removed by dragging back), a square grid that coarsens instead of turning grey and a pixel grid at high zoom in pixel drawings, units (mm, cm, in, pt, px; every field takes `12mm`, `0.5in`, `1 1/2 in`), pages, and light and dark themes from the shared tokens. The drawing stays on the device: no account, no server, nothing sent.
 
+**Item 2:** frames with presets (paper, icons, screens and social), frames inside frames, groups, a layers panel (nesting, rename, reorder by drag, show and hide, lock, solo, colour tag), the Select, Frame and Hand tools, picking by tap, Shift and marquee, moving with smart guides and equal gaps, sizing by eight handles, holding Alt to measure, a card to type position and size, layout grids per frame and guides that belong to a frame. It works like Alloy Build's tools: one Select tool, other tools go back to it after one use (tap twice to keep one), the size shows on the canvas and opens the card when tapped, a row of choices sits beside the selection, right-click or press and hold opens a menu at the pointer, every action has a key (`?` lists them), double tap goes inside, two-finger tap undoes and three-finger tap redoes. A tap with the Frame tool places a frame the size you used last.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -15,8 +17,13 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 |---|---|
 | `src/units.js` | Reading and writing lengths in any unit. The drawing stores millimetres. |
 | `src/view.js` | The camera (pan, zoom about a point, fit, 100 %), ruler marks, grid lines, guide picking. No DOM. |
-| `src/doc.js` | The drawing and its ops on `packages/doc`: units, grid, pages, guides. Locks hold for every actor; only a person unlocks. |
-| `src/ui/main.js` | The page: canvas, rulers, guide card, bottom bar, settings, keys. |
+| `src/doc.js` | The drawing and its ops on `packages/doc`: units, grid, pages, guides, frames, groups and their layer settings. Locks hold for every actor; only a person unlocks. |
+| `src/presets.js` | Frame sizes: paper, icons, screens and social. |
+| `src/scene.js` | Finding layers, their boxes, what a tap or a marquee picks. No DOM. |
+| `src/geom.js` | Smart guides, equal gaps, measuring and resizing by a handle. No DOM. |
+| `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |
+| `src/ui/layers.js` | The layers panel. |
+| `src/ui/main.js` | The page: canvas, rulers, tools, selection, cards, bottom bar, settings. |
 
 World coordinates are millimetres with y pointing down, as in SVG and PDF, so the rulers grow right and down.
 

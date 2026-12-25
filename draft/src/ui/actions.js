@@ -1,0 +1,45 @@
+// Everything Draft can do to the selection or the view, in ONE list (the same rule as Alloy Build's src/actions.js): the menu at the
+// cursor (right-click, or press and hold), the row of choices beside the selection, the keyboard and the list of shortcuts (?) are
+// all read from here, so a new action shows up in all four. No other code adds key handlers for actions.
+//
+// An action is { id, label, key (shown, and matched by keyOf), row (shown in the row beside the selection), when(c), run(c) }.
+// `c` is the context main.js passes: the page, the selection and the functions that make changes.
+
+/** The key text for an event, in the same form as `key` below ("Ctrl+D", "Shift+2", "Delete", "V"). */
+export function keyOf(e) {
+  const k = e.key.length === 1 ? e.key.toUpperCase() : e.key, parts = [];
+  if (e.ctrlKey || e.metaKey) parts.push('Ctrl'); if (e.altKey) parts.push('Alt');
+  const shifted = e.shiftKey && (e.key.length > 1 || /[A-Z0-9]/i.test(e.key) || /^Digit/.test(e.code));
+  if (shifted) parts.push('Shift');
+  const base = /^Digit\d$/.test(e.code) && (e.shiftKey || e.altKey) ? e.code.slice(5) : k === ' ' ? 'Space' : k === 'Backspace' ? 'Delete' : k;
+  parts.push(base); return parts.join('+');
+}
+
+export function makeActions() {
+  const one = (c) => c.sel.length === 1, any = (c) => c.sel.length > 0;
+  const unlocked = (c) => any(c) && c.nodes.every((n) => !c.locked(n.id));
+  return [
+    { id: 'tool-select', label: 'Select', key: 'V', group: 'Tools', when: () => true, run: (c) => c.setTool('select') },
+    { id: 'tool-frame', label: 'Frame', key: 'F', group: 'Tools', when: () => true, run: (c) => c.setTool('frame') },
+    { id: 'tool-hand', label: 'Hand (pan)', key: 'H', group: 'Tools', when: () => true, run: (c) => c.setTool('hand') },
+    { id: 'size', label: 'Position and size', key: 'Enter', group: 'Edit', row: true, when: one, run: (c) => c.openBox() },
+    { id: 'duplicate', label: 'Duplicate', key: 'Ctrl+D', group: 'Edit', row: true, when: unlocked, run: (c) => c.duplicate() },
+    { id: 'group', label: 'Group', key: 'Ctrl+G', group: 'Edit', row: true, when: (c) => c.sel.length > 1 && unlocked(c), run: (c) => c.group() },
+    { id: 'ungroup', label: 'Ungroup', key: 'Ctrl+Shift+G', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'group' && unlocked(c), run: (c) => c.ungroup() },
+    { id: 'landscape', label: 'Turn on its side', key: 'Shift+R', group: 'Edit', row: true, when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.turn() },
+    { id: 'grids', label: 'Layout grid', key: 'Ctrl+Shift+4', group: 'Edit', when: (c) => one(c) && c.nodes[0].type === 'frame' && unlocked(c), run: (c) => c.openBox('grids') },
+    { id: 'front', label: 'Bring to front', key: 'Ctrl+]', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('front') },
+    { id: 'back', label: 'Send to back', key: 'Ctrl+[', group: 'Arrange', when: (c) => one(c) && unlocked(c), run: (c) => c.restack('back') },
+    { id: 'lock', label: 'Lock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.some((n) => !n.locked), run: (c) => c.lock(true) },
+    { id: 'unlock', label: 'Unlock', key: 'Ctrl+Shift+L', group: 'Layer', row: true, when: (c) => any(c) && c.nodes.every((n) => n.locked), run: (c) => c.lock(false) },
+    { id: 'hide', label: 'Hide', key: 'Ctrl+Shift+H', group: 'Layer', when: any, run: (c) => c.hide() },
+    { id: 'select-all', label: 'Select all', key: 'Ctrl+A', group: 'Select', when: (c) => c.list().length > 0, run: (c) => c.selectAll() },
+    { id: 'enter', label: 'Go inside', key: 'Ctrl+Enter', group: 'Select', when: (c) => one(c) && (c.nodes[0].children || []).length > 0, run: (c) => c.enter() },
+    { id: 'zoom-sel', label: 'Zoom to selection', key: 'Shift+2', group: 'View', row: false, when: any, run: (c) => c.zoomSel() },
+    { id: 'zoom-fit', label: 'Zoom to fit', key: 'Shift+1', group: 'View', when: () => true, run: (c) => c.zoomFit() },
+    { id: 'zoom-100', label: 'Zoom to 100%', key: 'Shift+0', group: 'View', when: () => true, run: (c) => c.zoom100() },
+    { id: 'layers', label: 'Layers panel', key: 'Alt+1', group: 'View', when: () => true, run: (c) => c.toggleLayers() },
+    { id: 'delete', label: 'Delete', key: 'Delete', group: 'Edit', row: true, danger: true, when: unlocked, run: (c) => c.remove() },
+    { id: 'keys', label: 'Keyboard shortcuts', key: '?', group: 'View', when: () => true, run: (c) => c.showKeys() },
+  ];
+}
