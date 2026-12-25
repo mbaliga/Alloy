@@ -221,6 +221,7 @@ public final class MainActivity extends Activity {
     private Uri exportingTo;
     /** Counts what has been changed on the plate or in the recipe, so that an answer about how it was before is known to be old. */
     private int changes;
+    private final OpenForms openForms = new OpenForms();
     private Future<?> activeCertificateInspection;
     private final AtomicLong certificateInspectionIds = new AtomicLong();
     private long activeCertificateInspectionId;
@@ -324,8 +325,8 @@ public final class MainActivity extends Activity {
         }
         projectStore.restoreRecipe(config);
         try {
-            plateStore.fillPackingWidth(PlateStore.packingWidth(config));
-            modelHistoryStore.fillPackingWidth(PlateStore.packingWidth(config));
+            plateStore.fillPackingWidth(PlateStore.packingWidthBefore(config));
+            modelHistoryStore.fillPackingWidth(PlateStore.packingWidthBefore(config));
         } catch (RuntimeException full) {
             // No room for it on the phone: the plates open as they always did, and the next start tries again.
             android.util.Log.w("Alloy", "The layout of older plates could not be kept", full);
@@ -1672,6 +1673,7 @@ public final class MainActivity extends Activity {
 
     /** After every change to the stock. The list may be open behind the dialog that made it, and shows the new amounts too. */
     private void updateInventorySummary() {
+        closeForms(OpenForms.About.STOCK);
         fillInventoryRows();
         int reorder = 0;
         int service = 0;
@@ -1763,9 +1765,9 @@ public final class MainActivity extends Activity {
     }
 
     /** Active dimensions are profile-derived, bounded to the disclosed A1/P1S maximum. */
-    private float activeBedX() { return finite(config.bedX) ? clamp(config.bedX, 0.5f, 256f) : 180f; }
-    private float activeBedY() { return finite(config.bedY) ? clamp(config.bedY, 0.5f, 256f) : 180f; }
-    private float activeBedZ() { return finite(config.bedZ) ? clamp(config.bedZ, 0.5f, 256f) : 180f; }
+    private float activeBedX() { return ModelWorkbench.room(config.bedX); }
+    private float activeBedY() { return ModelWorkbench.room(config.bedY); }
+    private float activeBedZ() { return ModelWorkbench.room(config.bedZ); }
 
     private String emptyPlateDetails() {
         return ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED) + "  ·  " + profileBuildVolumeLabel() + " build volume";
@@ -1939,7 +1941,7 @@ public final class MainActivity extends Activity {
                 refreshActions();
             });
         }
-        dialog.show();
+        follow(dialog.show(), OpenForms.About.RECIPE);
     }
 
     private void refreshPrinterStatus() {
@@ -2288,7 +2290,7 @@ public final class MainActivity extends Activity {
         actionList.add(item.serviceHistoryConfirmed ? "Mark serviced" : "Record service done");
         if (item.isCustom()) actionList.add("Remove item");
         String[] actions = actionList.toArray(new String[0]);
-        new ListDialog(this, item.name, item.category + "\n" + item.quantityLabel()
+        follow(new ListDialog(this, item.name, item.category + "\n" + item.quantityLabel()
                         + (item.usageLabel().length() == 0 ? "" : "\n" + item.usageLabel())
                         + "\n\n" + item.care + "\n" + item.serviceLabel()
                         + "\n\nCurrent state: " + item.statusLabel())
@@ -2305,7 +2307,7 @@ public final class MainActivity extends Activity {
                     } else if ("Mark serviced".equals(selected) || "Record service done".equals(selected)) {
                         inventoryStore.markServiced(item);
                     } else if ("Remove item".equals(selected) && item.isCustom()) {
-                        new AlertDialog.Builder(this)
+                        follow(new AlertDialog.Builder(this)
                                 .setTitle("Remove " + item.name + "?")
                                 .setMessage("This removes the custom inventory record from this phone.")
                                 .setNegativeButton("Keep", null)
@@ -2314,7 +2316,7 @@ public final class MainActivity extends Activity {
                                     updateInventorySummary();
                                     Toast.makeText(this, item.name + " removed", Toast.LENGTH_SHORT).show();
                                 })
-                                .show();
+                                .show(), OpenForms.About.STOCK);
                         return;
                     }
                     updateInventorySummary();
@@ -2323,7 +2325,7 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this, item.name + "  ·  " + now.quantityLabel(), Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Close", null)
-                .show();
+                .show(), OpenForms.About.STOCK);
     }
 
     private void showSetInventoryQuantity(InventoryStore.Item item, android.content.DialogInterface itemDialog) {
@@ -2342,7 +2344,7 @@ public final class MainActivity extends Activity {
             inventoryStore.setExactQuantity(item, typedWhole(quantity, 0, InventoryStore.MAX_QUANTITY));
             updateInventorySummary();
             itemDialog.dismiss();
-        });
+        }, OpenForms.About.STOCK);
     }
 
     private void showParts() {
@@ -2362,7 +2364,7 @@ public final class MainActivity extends Activity {
             labels[index + 1] = String.format(Locale.US, "%s  ·  %.1f × %.1f × %.1f mm  ·  %d triangles",
                     part.name, bounds.width(), bounds.depth(), bounds.height(), part.triangleCount);
         }
-        new ListDialog(this, "Model parts", "Select a part to bring it forward in the 3D view.\n\nGeometry: " + model.geometryReport().summary()
+        follow(new ListDialog(this, "Model parts", "Select a part to bring it forward in the 3D view.\n\nGeometry: " + model.geometryReport().summary()
                         + (geometryRepairEnabled ? "\n\nConservative repair is active for this plate." : ""))
                 .setSingleChoiceItems(labels, viewport.getSelectedPart() + 1, (dialog, which) -> {
                     viewport.setSelectedPart(which - 1);
@@ -2385,7 +2387,7 @@ public final class MainActivity extends Activity {
                             else repairGeometry();
                         })
                 .setPositiveButton("Done", null)
-                .show();
+                .show(), OpenForms.About.MODEL);
     }
 
     /** While all plates are sliced, a change to one of them or to the recipe would leave the finished batch without its project. */
@@ -2446,12 +2448,13 @@ public final class MainActivity extends Activity {
             viewport.setSelectedPart(partIndex);
             reshape("changing the part", "Transform  ·  " + part, "The part could not be changed", "transformed " + part,
                     () -> Shape.of(source, name, plate, changed), null);
-        });
+        }, OpenForms.About.MODEL);
     }
 
     /** After any change to the model or the recipe: what was sliced before is not what would be printed now. */
-    private void discardResults() {
+    private void discardResults(OpenForms.About... changed) {
         changes++;
+        closeForms(changed);
         hideResult();
         lastBatch = null;
         // The reason an earlier slice failed belonged to what has just been changed.
@@ -2459,6 +2462,12 @@ public final class MainActivity extends Activity {
         if (job != null && job.state == SliceJobStore.State.FAILED) sliceJobStore.clear();
         BatchSliceJobStore.Job batch = batchSliceJobStore == null ? null : batchSliceJobStore.load();
         if (batch != null && batch.state == BatchSliceJobStore.State.FAILED) batchSliceJobStore.clear();
+    }
+
+    /** Closes what is on screen about something that has just changed. */
+    private void closeForms(OpenForms.About... changed) {
+        if (openForms.changed(changed)) Toast.makeText(this, (changed[0] == OpenForms.About.RECIPE ? "The recipe" : changed[0] == OpenForms.About.MODEL ? "The model" : "The stock")
+                + " has changed, so the form that was open is closed without what you entered. Open it again to go on from here.", Toast.LENGTH_LONG).show();
     }
 
     /** Takes this plate's result off the screen. The other plates of a batch keep theirs. */
@@ -2477,6 +2486,7 @@ public final class MainActivity extends Activity {
     }
 
     private void takeSliceOffScreen() {
+        closeForms(OpenForms.About.SLICE);
         if (activeSliceReading != null) activeSliceReading.cancel(true);
         activeSliceReading = null;
         cancelPackage();
@@ -2586,7 +2596,7 @@ public final class MainActivity extends Activity {
                         sourceModel = result.mesh;
                         model = repaired.model;
                         geometryRepairEnabled = true;
-                        discardResults();
+                        discardResults(OpenForms.About.MODEL);
                         projectStore.saveGeometryRepair(true);
                         saveCurrentPlate();
                         viewport.setModel(model);
@@ -2965,12 +2975,12 @@ public final class MainActivity extends Activity {
         // A slice can finish while nothing is on screen, so its package may still lack the picture a Bambu printer shows.
         withPackage("Printer  ·  checking the package…", "Printer preview staging failed", null, artifact -> {
             if (BuildConfig.PHYSICAL_PILOT_ENABLED) {
-                new AlertDialog.Builder(this)
+                follow(new AlertDialog.Builder(this)
                         .setTitle("Upload controlled pilot package?")
                         .setMessage("PILOT BUILD · This can upload only the pinned bundled A1 Mini PLA fixture with supports off. It collects acceptance evidence; it does not qualify ordinary direct printing.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Upload pilot", (dialog, which) -> beginPrinterUpload(credentials))
-                        .show();
+                        .show(), OpenForms.About.SLICE);
                 return;
             }
             beginPrinterUpload(credentials);
@@ -3092,7 +3102,7 @@ public final class MainActivity extends Activity {
         } else {
             dialog.setPositiveButton("Printer status", (ignored, which) -> showPrinterStatus());
         }
-        dialog.show();
+        follow(dialog.show(), OpenForms.About.SLICE, OpenForms.About.RECIPE);
     }
 
     private boolean hasUploadedPrinterArtifact() {
@@ -3418,10 +3428,10 @@ public final class MainActivity extends Activity {
                 ProfileCatalog.Profile choice = choices.get(index);
                 labels[index] = choice.name + "\nPlanning / inspection only · direct printing remains locked";
             }
-            new ListDialog(this, "Select planning printer", "This changes the build envelope and starter PLA recipe. It clears the current slice for review; it does not pair, send to, or qualify a physical printer.")
+            follow(new ListDialog(this, "Select planning printer", "This changes the build envelope and starter PLA recipe. It clears the current slice for review; it does not pair, send to, or qualify a physical printer.")
                     .setItems(labels, (ignored, which) -> applyBundledProfile(choices.get(which)))
                     .setNegativeButton("Cancel", null)
-                    .show();
+                    .show(), OpenForms.About.RECIPE);
         } catch (Exception error) {
             Toast.makeText(this, "Bundled profiles are unavailable: " + error.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -3444,12 +3454,12 @@ public final class MainActivity extends Activity {
             }
             String printerName = profile.printerId.equals("bambu.a1-mini") ? "A1 Mini"
                     : profile.printerId.equals("bambu.a1") ? "A1" : "P1S";
-            new ListDialog(this, printerName + " material recipe", materialRecipePickerGuidance(profile.printerId))
+            follow(new ListDialog(this, printerName + " material recipe", materialRecipePickerGuidance(profile.printerId))
                     .setItems(labels, (ignored, which) -> {
                         if (which >= 0 && which < choices.size()) applyBundledProfile(choices.get(which));
                     })
                     .setNegativeButton("Cancel", null)
-                    .show();
+                    .show(), OpenForms.About.RECIPE);
         } catch (Exception error) {
             Toast.makeText(this, "Material recipes are unavailable: " + error.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -3524,7 +3534,7 @@ public final class MainActivity extends Activity {
         profile = next;
         profile.applyTo(config);
         projectStore.saveRecipe(config);
-        discardResults();
+        discardResults(OpenForms.About.RECIPE);
         if (model != null) {
             modelMeta.setText(viewportDisplayName(model.displayName) + "\n" + profileShortLabel());
             details.setText(modelDetails(model));
@@ -3575,7 +3585,7 @@ public final class MainActivity extends Activity {
         } else {
             dialog.setNeutralButton("Select planning printer", (ignored, which) -> showBundledProfilePicker());
         }
-        dialog.show();
+        follow(dialog.show(), OpenForms.About.RECIPE);
     }
 
     private void openProfileExport() {
@@ -3610,7 +3620,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "A bundled planning profile is already active", Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle("Reset imported profile?")
                     .setMessage("This removes only Alloy's private imported-profile override and restores the selected bundled planning profile. Saved models, plates, project archives, and inventory remain unchanged. Any slice must be reviewed again.")
                 .setNegativeButton("Keep it", null)
@@ -3630,7 +3640,7 @@ public final class MainActivity extends Activity {
                     } catch (Exception error) {
                         Toast.makeText(this, "Profile reset failed: " + error.getMessage(), Toast.LENGTH_LONG).show();
                     }
-                }).show();
+                }).show(), OpenForms.About.RECIPE);
     }
 
     private void rememberUriPermission(Uri uri, int flags) {
@@ -3813,6 +3823,7 @@ public final class MainActivity extends Activity {
                     PlateStore.Plate kept = restoreTransform ? plateChange.goBack() : plateStore.plateAt(activePlateIndex);
                     model = null;
                     sourceModel = null;
+                    closeForms(OpenForms.About.MODEL);
                     if (kept == null) {
                         loadShowcaseWithoutReplacingSavedProject();
                         status.setText("Prepare  ·  saved model needs review");
@@ -4700,7 +4711,7 @@ public final class MainActivity extends Activity {
             labels[autoOrientIndex] = "Auto orient  ·  axis-aligned";
         }
         final int[] selectedPrimitive = new int[]{0};
-        new ListDialog(this, "Model workbench", "Create a printable primitive, extrude a convex sketch, or use exact native union/subtract/intersect editing. Dimensions are bounded to the " + profilePrinterLabel() + " build volume.")
+        follow(new ListDialog(this, "Model workbench", "Create a printable primitive, extrude a convex sketch, or use exact native union/subtract/intersect editing. Dimensions are bounded to the " + profilePrinterLabel() + " build volume.")
                 .setSingleChoiceItems(labels, 0, (dialog, which) -> selectedPrimitive[0] = which)
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Continue", (dialog, which) -> {
@@ -4712,7 +4723,7 @@ public final class MainActivity extends Activity {
                     else if (selectedPrimitive[0] == autoOrientIndex) autoOrientCurrentModel();
                     else showPrimitiveDimensions(primitives[Math.max(0, selectedPrimitive[0])]);
                 })
-                .show();
+                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
     }
 
     private void layCurrentModelFlat() {
@@ -4754,7 +4765,7 @@ public final class MainActivity extends Activity {
         note.setPadding(dp(24), dp(14), dp(24), 0);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL); content.addView(axes); content.addView(note);
-        new AlertDialog.Builder(this).setTitle("Mirror current model").setView(scrolling(content))
+        follow(new AlertDialog.Builder(this).setTitle("Mirror current model").setView(scrolling(content))
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Mirror", (dialog, which) -> {
                     if (model == null) return;
@@ -4762,7 +4773,7 @@ public final class MainActivity extends Activity {
                     final MeshModel source = model;
                     final String name = source.displayName + " · mirror " + (xAxis ? "X" : "Y");
                     generateModel("mirroring", "Mirror could not be created", name, null, () -> ModelWorkbench.mirror(name, source, xAxis));
-                }).show();
+                }).show(), OpenForms.About.MODEL);
     }
 
     private void showModelArray() {
@@ -4783,7 +4794,7 @@ public final class MainActivity extends Activity {
             final float bedX = activeBedX(), bedY = activeBedY(), bedZ = activeBedZ();
             generateModel("making copies", "Array could not be created", source.displayName + " · " + count + " copies", null,
                     () -> ModelWorkbench.createArray(source.displayName + " · array", source, count, bedX, bedY, bedZ));
-        });
+        }, OpenForms.About.MODEL);
     }
 
     /** Configure a native exact-solid operation using the current model as the first operand. */
@@ -4839,7 +4850,14 @@ public final class MainActivity extends Activity {
             int primitiveIndex = (Integer) primitives.findViewById(primitives.getCheckedRadioButtonId()).getTag();
             startNativeBoolean(operation, available[primitiveIndex], typedNumber(width, 0.5f, activeBedX()),
                     typedNumber(depth, 0.5f, activeBedY()), typedNumber(height, 0.5f, activeBedZ()));
-        });
+        }, OpenForms.About.MODEL);
+    }
+
+    /** Says so, and gives true, while something else is at work on the model. */
+    private boolean modelWaits() {
+        if (!modeling && !importing && !repairingGeometry && !slicing && !batchSlicing) return false;
+        Toast.makeText(this, "Finish or cancel the current operation first", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private interface ModelStep<T> { void run(T made) throws Exception; }
@@ -4849,10 +4867,7 @@ public final class MainActivity extends Activity {
      * Cancel. What comes back is dropped when another model or plate is on screen by then.
      */
     private <T> void modelWork(String doing, String failure, java.util.concurrent.Callable<T> work, ModelStep<T> then) {
-        if (modeling || importing || repairingGeometry || slicing || batchSlicing) {
-            Toast.makeText(this, "Finish or cancel the current operation first", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (modelWaits()) return;
         final MeshModel onScreen = model;
         final int plate = activePlateIndex;
         final CharSequence before = status.getText();
@@ -4945,7 +4960,7 @@ public final class MainActivity extends Activity {
             modelTiltYDegrees = shape.plate[3];
             model = shape.model;
             if (also != null) also.run();
-            discardResults();
+            discardResults(OpenForms.About.MODEL);
             if (!modelUris.isEmpty()) projectStore.saveTransform(modelScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees);
             saveCurrentPlate();
             viewport.setModel(model);
@@ -5044,7 +5059,7 @@ public final class MainActivity extends Activity {
             MeshModel generated = ModelWorkbench.createExtrudedPolygon("Sketch extrusion", points, h);
             requireActiveBuildVolume(generated);
             addToPlate(generated, "Sketch extrusion  ·  " + points.length + " points", addToAssembly.isChecked(), "Sketch could not be created");
-        });
+        }, OpenForms.About.MODEL);
     }
 
     private static float[][] parseSketchPoints(String text) throws IOException {
@@ -5122,7 +5137,7 @@ public final class MainActivity extends Activity {
             requireActiveBuildVolume(generated);
             addToPlate(generated, primitive.label + "  ·  " + String.format(Locale.US, "%.0f × %.0f × %.0f mm", w, d, h), addToAssembly.isChecked(),
                     "The shape could not be added");
-        });
+        }, OpenForms.About.MODEL);
     }
 
     /** Puts a new body on the plate, alone or beside what is there. */
@@ -5229,7 +5244,7 @@ public final class MainActivity extends Activity {
                     endpoint.getText().toString(), modelName.getText().toString(), usedKey);
             visualizationCredentialStore.save(credentials);
             startByokVisualization(credentials, new VisualizationProvider.Request(thumbnail, prompt.getText().toString()));
-        });
+        }, OpenForms.About.MODEL);
     }
 
     private void startByokVisualization(VisualizationCredentialStore.Credentials credentials,
@@ -5451,8 +5466,8 @@ public final class MainActivity extends Activity {
         model = rebuildModel(name);
         modelUris.clear();
         if (uris != null) modelUris.addAll(uris);
-        if (restoreTransform) hideResult();
-        else discardResults();
+        if (restoreTransform) { closeForms(OpenForms.About.MODEL); hideResult(); }
+        else discardResults(OpenForms.About.MODEL);
         viewport.setModel(model);
         viewport.setSelectedPart(restoreTransform ? projectStore.savedSelectedPart() : -1);
         if (!modelUris.isEmpty()) {
@@ -5570,7 +5585,7 @@ public final class MainActivity extends Activity {
             transformModel(nextScale, typedNumber(rotation, shownRotation, modelRotationDegrees, -360f, 360f),
                     typedNumber(tiltX, shownTiltX, modelTiltXDegrees, -360f, 360f),
                     typedNumber(tiltY, shownTiltY, modelTiltYDegrees, -360f, 360f), "Prepare model", "model updated");
-        });
+        }, OpenForms.About.MODEL);
     }
 
     /** Scales and turns the whole model. When that cannot be done the model stays as it was. */
@@ -5635,7 +5650,7 @@ public final class MainActivity extends Activity {
             if (scaleField != null) scaleField.setText(FieldValues.text(nextScale * 100f, 4));
             else transformModel(nextScale, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees,
                     "Scale to known dimension", "model scaled to known dimension");
-        });
+        }, OpenForms.About.MODEL);
     }
 
     private String displayName(Uri uri) {
@@ -5673,20 +5688,20 @@ public final class MainActivity extends Activity {
 
     private void reviewBeforeSlicing(PreparationValidator.Report preflight) {
         if (!preflight.isReady()) {
-            new AlertDialog.Builder(this)
+            follow(new AlertDialog.Builder(this)
                     .setTitle("Cannot slice yet")
                     .setMessage(preflight.message())
                     .setPositiveButton("Done", null)
-                    .show();
+                    .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
         if (!preflight.warnings.isEmpty()) {
-            new AlertDialog.Builder(this)
+            follow(new AlertDialog.Builder(this)
                     .setTitle("Review before slicing")
                     .setMessage(preflight.message())
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Slice anyway", (dialog, which) -> requestNotificationPermissionIfNeeded(this::beginSlice))
-                    .show();
+                    .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
             return;
         }
         requestNotificationPermissionIfNeeded(this::beginSlice);
@@ -5696,8 +5711,7 @@ public final class MainActivity extends Activity {
         // The button may be tapped twice before the progress view covers it.
         if (model == null || sliceJobStore == null || slicing || batchSlicing || importing || modeling) return;
         discardResults();
-        if (batchSliceJobStore != null) batchSliceJobStore.clear();
-        activeBatchSliceJobId = null;
+        forgetBatch();
         final String jobId = SliceRequestStore.newJobId();
         final MeshModel requested = model;
         final Slicer.Config recipe = config.copy();
@@ -5809,11 +5823,11 @@ public final class MainActivity extends Activity {
                 slice.travelMm < 0f ? "Not reported" : String.format(Locale.US, "%.1f mm", slice.travelMm), slice.warnings, engine)
                 + (slice.previewLayers < 0 ? "" : "\n\nPREVIEW\nThis file has more paths than fit in memory: " + ViewWords.previewEnd(slice) + ".")
                 + engineLimits(slice);
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle("Toolpath inspection")
                 .setMessage(message)
                 .setPositiveButton("Done", null)
-                .show();
+                .show(), OpenForms.About.SLICE);
     }
 
     /**
@@ -5838,13 +5852,13 @@ public final class MainActivity extends Activity {
                 config.bedTemperature, config.firstLayerBedTemperature,
                 config.layerHeight, config.infill * 100f, config.perimeters, orientation)
                 + engineLimits(slice);
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle("Print plan")
                 .setMessage(message)
                 .setNegativeButton("Inspect toolpath", (dialog, which) -> showInspection())
                 .setNeutralButton("Orientation", (dialog, which) -> showModelWorkbench())
                 .setPositiveButton("Done", null)
-                .show();
+                .show(), OpenForms.About.SLICE);
     }
 
     /** What the file leaves out: places of this model, and recipe settings the engine that made it does not follow. */
@@ -5903,12 +5917,12 @@ public final class MainActivity extends Activity {
     /** Goes on at once with a file that may be printed; says what the other kind is before it is saved. */
     private void askIfNotPrintable(boolean printable, Runnable save) {
         if (printable) { save.run(); return; }
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle(PrintMark.TITLE)
                 .setMessage(PrintMark.MESSAGE)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save to look at", (dialog, which) -> save.run())
-                .show();
+                .show(), OpenForms.About.SLICE);
     }
 
     /** Share only a qualified print package; exporting an unverified file remains a separate path. */
@@ -6285,11 +6299,11 @@ public final class MainActivity extends Activity {
             if (SliceRestore.sameConfig(next, config)) return;
             projectStore.saveRecipe(next);
             copyConfig(next, config);
-            discardResults();
+            discardResults(OpenForms.About.RECIPE);
             updateRecipeMarkers();
             details.setText("Recipe applied · " + profilePrinterLabel() + " · " + String.format(Locale.US, "%.2f mm layer · %.0f%% infill · %d walls · supports %s", config.layerHeight, config.infill * 100, config.perimeters, config.supports ? "on" : "off"));
             refreshActions();
-        });
+        }, OpenForms.About.RECIPE);
     }
 
     private static void recipeNumber(EditText field, RecipeNumber number, Slicer.Config opened, Slicer.Config next) throws FormMistake {
@@ -6363,11 +6377,11 @@ public final class MainActivity extends Activity {
             Button openSource = dialogButton("Open official Bambu source", v -> openCapabilitySource(printer.sourceUrl));
             LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(-1, -2); sourceLp.topMargin = dp(8); page.addView(openSource, sourceLp);
             ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.addView(page);
-            new AlertDialog.Builder(this)
+            follow(new AlertDialog.Builder(this)
                     .setTitle("Material & spool review")
                     .setView(scroll)
                     .setPositiveButton("Done", null)
-                    .show();
+                    .show(), OpenForms.About.RECIPE);
         } catch (IOException error) {
             Toast.makeText(this, "Material catalog is unavailable: " + error.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -6408,7 +6422,7 @@ public final class MainActivity extends Activity {
         final boolean batchReady = lastBatch != null && !lastBatch.plates.isEmpty();
         final int populatedPlates = populatedPlateCount(entries);
         String batchAction = batchReady ? "Export batch" : "Slice all";
-        new ListDialog(this, "Print plates", "Keep separate model sets for boxes, lids, parts, and future assemblies. Alloy stores up to " + PlateStore.MAX_PLATES
+        follow(new ListDialog(this, "Print plates", "Keep separate model sets for boxes, lids, parts, and future assemblies. Alloy stores up to " + PlateStore.MAX_PLATES
                         + " local plate snapshots. " + populatedPlates + " plate" + (populatedPlates == 1 ? " is" : "s are")
                         + " populated.")
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
@@ -6421,7 +6435,7 @@ public final class MainActivity extends Activity {
                 })
                 .setNeutralButton("New plate", (dialog, which) -> createPlate())
                 .setNegativeButton("Close", null)
-                .show();
+                .show(), OpenForms.About.MODEL);
     }
 
     private static int populatedPlateCount(ArrayList<PlateStore.Plate> plates) {
@@ -6463,18 +6477,18 @@ public final class MainActivity extends Activity {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     stopBatchPreparation(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     if (!review.isReady()) {
-                        new AlertDialog.Builder(this)
+                        follow(new AlertDialog.Builder(this)
                                 .setTitle("Cannot slice yet")
                                 .setMessage(review.message())
                                 .setPositiveButton("Done", null)
-                                .show();
+                                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
                     } else if (!review.warnings.isEmpty()) {
-                        new AlertDialog.Builder(this)
+                        follow(new AlertDialog.Builder(this)
                                 .setTitle("Review before slicing")
                                 .setMessage(review.message())
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton("Slice anyway", (dialog, which) -> saveBatchRequest(plates, recipe))
-                                .show();
+                                .show(), OpenForms.About.MODEL, OpenForms.About.RECIPE);
                     } else {
                         saveBatchRequest(plates, recipe);
                     }
@@ -6516,7 +6530,7 @@ public final class MainActivity extends Activity {
             try {
                 BatchSliceRequestStore.write(getFilesDir(), getContentResolver(), jobId, plates, recipe, displayName);
                 batchSliceJobStore.clear();
-                batchSliceJobStore.begin(jobId, displayName, populated);
+                if (!batchSliceJobStore.begin(jobId, displayName, populated)) return;
                 mainHandler.post(() -> {
                     if (!jobId.equals(activeBatchSliceJobId) || isFinishing()) return;
                     activeBatchSnapshot = null;
@@ -6543,6 +6557,15 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** Nothing stays on record of the last batch, also when its request is still being written. */
+    private void forgetBatch() {
+        if (batchSliceJobStore != null) {
+            if (activeBatchSliceJobId != null) batchSliceJobStore.cancel(activeBatchSliceJobId, null);
+            batchSliceJobStore.clear();
+        }
+        activeBatchSliceJobId = null;
     }
 
     private void cancelBatchSlice() {
@@ -6579,12 +6602,12 @@ public final class MainActivity extends Activity {
             if (slice.printTimeSeconds >= 0f) message.append("  ·  ").append(formatDuration(slice.printTimeSeconds));
             message.append("\n");
         }
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle(batchPrintable() ? "All plates sliced" : "All plates sliced, not for printing")
                 .setMessage(message.toString().trim())
                 .setNegativeButton("Done", null)
                 .setPositiveButton("Export batch", (dialog, which) -> exportBatchArchive())
-                .show();
+                .show(), OpenForms.About.SLICE);
     }
 
     private void exportBatchArchive() {
@@ -6835,7 +6858,7 @@ public final class MainActivity extends Activity {
         if (target == null || target.index != activePlateIndex) return;
         saveCurrentPlate();
         PlateStore.Plate onScreen = plateStore.plateAt(activePlateIndex);
-        discardResults();
+        discardResults(OpenForms.About.MODEL);
         plateStore.save(target);
         if (target.uris.isEmpty()) {
             clearLoadedModelForPlate();
@@ -6861,18 +6884,17 @@ public final class MainActivity extends Activity {
             return;
         }
         CharSequence[] entries = labels.toArray(new CharSequence[0]);
-        new ListDialog(this, "Model edit history", currentPlateLabel() + "  ·  " + modelHistoryStore.summary(activePlateIndex))
+        follow(new ListDialog(this, "Model edit history", currentPlateLabel() + "  ·  " + modelHistoryStore.summary(activePlateIndex))
                 .setItems(entries, null)
                 .setPositiveButton("Done", null)
-                .show();
+                .show(), OpenForms.About.MODEL);
     }
 
     /** The model of this plate is gone, and with it every result that was made with it. */
     private void clearLoadedModelForPlate() {
         if (batchSliceJobs != null) batchSliceJobs.cancel();
-        discardResults();
-        if (batchSliceJobStore != null) batchSliceJobStore.clear();
-        activeBatchSliceJobId = null;
+        discardResults(OpenForms.About.MODEL);
+        forgetBatch();
         showEmptyPlate();
     }
 
@@ -7178,9 +7200,8 @@ public final class MainActivity extends Activity {
         modelRotationDegrees = 0f;
         modelTiltXDegrees = 0f;
         modelTiltYDegrees = 0f;
-        discardResults();
-        if (batchSliceJobStore != null) batchSliceJobStore.clear();
-        activeBatchSliceJobId = null;
+        discardResults(OpenForms.About.MODEL, OpenForms.About.RECIPE);
+        forgetBatch();
         plateChange.arrived();
         showingRecoveryModel = false;
         projectStore.clearModel();
@@ -7320,12 +7341,12 @@ public final class MainActivity extends Activity {
             forgetPlate();
             return;
         }
-        new AlertDialog.Builder(this)
+        follow(new AlertDialog.Builder(this)
                 .setTitle("Forget what is on " + currentPlateLabel() + "?")
                 .setMessage("The model and its undo steps leave the plate. Bring back previous project, in the Project menu, returns the project as it is now." + keptProjectWarning())
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Forget", (dialog, which) -> { if (putProjectAway(false)) forgetPlate(); })
-                .show();
+                .show(), OpenForms.About.MODEL);
     }
 
     private String keptProjectWarning() {
@@ -7378,9 +7399,8 @@ public final class MainActivity extends Activity {
         modelRotationDegrees = 0f;
         modelTiltXDegrees = 0f;
         modelTiltYDegrees = 0f;
-        discardResults();
-        if (batchSliceJobStore != null) batchSliceJobStore.clear();
-        activeBatchSliceJobId = null;
+        discardResults(OpenForms.About.MODEL);
+        forgetBatch();
         slicing = false;
         plateChange.arrived();
         showingRecoveryModel = false;
@@ -7430,19 +7450,28 @@ public final class MainActivity extends Activity {
     }
 
     /** Shows a form that stays open, with everything typed into it, until its button has done its work. */
-    private AlertDialog showForm(AlertDialog.Builder form, String button, String failure, FormStep step) {
+    private AlertDialog showForm(AlertDialog.Builder form, String button, String failure, FormStep step, OpenForms.About... about) {
         AlertDialog dialog = form.setPositiveButton(button, null).create();
         // A tap beside a long form is a slip of the hand, and Back is one often enough to ask.
         dialog.setCanceledOnTouchOutside(false);
         dialog.show();
         final String opened = entered(dialog.getWindow().getDecorView());
+        final OpenForms.Window window = new OpenForms.Window() {
+            @Override public boolean isOpen() { return dialog.isShowing(); }
+            @Override public boolean hasEntries() { return !entered(dialog.getWindow().getDecorView()).equals(opened); }
+            @Override public void close() { dialog.dismiss(); }
+        };
+        openForms.opened(window, about);
         dialog.setOnCancelListener(cancelled -> {
             if (isFinishing() || entered(dialog.getWindow().getDecorView()).equals(opened)) return;
             dialog.show();
-            new AlertDialog.Builder(this).setTitle("Leave without your changes?").setMessage("What you entered here is not kept.")
-                    .setNegativeButton("Keep editing", null).setPositiveButton("Leave", (question, which) -> dialog.dismiss()).show();
+            follow(new AlertDialog.Builder(this).setTitle("Leave without your changes?").setMessage("What you entered here is not kept.")
+                    .setNegativeButton("Keep editing", null).setPositiveButton("Leave", (question, which) -> dialog.dismiss()).show(), about);
         });
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            // Asked before the form closes: a model at work takes no other step, and what was entered would be gone.
+            if (!dialog.isShowing() || java.util.Arrays.asList(about).contains(OpenForms.About.MODEL) && modelWaits()) return;
+            openForms.works(window, true);
             try {
                 step.run();
                 dialog.dismiss();
@@ -7451,8 +7480,20 @@ public final class MainActivity extends Activity {
                 mistake.field.requestFocus();
             } catch (Exception | OutOfMemoryError error) {
                 Toast.makeText(this, failure + ": " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
+            } finally {
+                openForms.works(window, false);
             }
         });
+        return dialog;
+    }
+
+    /** For a dialog without boxes to fill in: it closes when what it shows, or what its buttons were made for, changes. */
+    private AlertDialog follow(AlertDialog dialog, OpenForms.About... about) {
+        openForms.opened(new OpenForms.Window() {
+            @Override public boolean isOpen() { return dialog.isShowing(); }
+            @Override public boolean hasEntries() { return false; }
+            @Override public void close() { dialog.dismiss(); }
+        }, about);
         return dialog;
     }
 
@@ -7588,6 +7629,18 @@ public final class MainActivity extends Activity {
         }
         if (repairingGeometry) {
             cancelGeometryRepair();
+            return;
+        }
+        if (visualizing) {
+            cancelVisualization();
+            return;
+        }
+        if (modeling) {
+            cancelModeling();
+            return;
+        }
+        if (profileImporting) {
+            cancelProfileImport();
             return;
         }
         if (projectTransferring || batchTransferring) {

@@ -229,4 +229,60 @@ public final class AppHelpersCheck {
             require(BatchSliceRequestStore.read(AppFilesCheck.folder, job).plates.get(0).uris.size() == count, "the batch");
         }
     }
+
+    // Forms on screen while something changes underneath
+
+    private static final class Paper implements OpenForms.Window {
+        boolean open = true, typed;
+        @Override public boolean isOpen() { return open; }
+        @Override public boolean hasEntries() { return typed; }
+        @Override public void close() { open = false; }
+    }
+
+    static void aFormClosesWhenWhatItShowsChanges() throws Exception {
+        OpenForms forms = new OpenForms();
+        Paper recipe = new Paper(), review = new Paper(), picker = new Paper(), pairing = new Paper(), part = new Paper();
+        forms.opened(pairing);
+        forms.opened(part, OpenForms.About.MODEL);
+        forms.opened(recipe, OpenForms.About.RECIPE);
+        forms.opened(review, OpenForms.About.RECIPE);
+        forms.opened(picker, OpenForms.About.MODEL, OpenForms.About.RECIPE);
+        recipe.typed = true;
+        // Another material is chosen on top of the recipe form: the numbers of the old one must not be there to be applied.
+        require(forms.changed(OpenForms.About.RECIPE), "what was typed is lost, which has to be said");
+        require(!recipe.open && !review.open && !picker.open, "a form about the old recipe is still open");
+        require(pairing.open && part.open, "a form about something else was closed");
+        require(!forms.changed(OpenForms.About.RECIPE) && !forms.changed(), "nothing is open about it any more");
+
+        // A form that does its own work is not told that things changed under it, but the ones around it are.
+        Paper around = new Paper(), working = new Paper();
+        around.typed = working.typed = true;
+        forms.opened(around, OpenForms.About.RECIPE);
+        forms.opened(working, OpenForms.About.RECIPE);
+        forms.works(working, true);
+        require(forms.changed(OpenForms.About.RECIPE) && working.open && !around.open, "the form at work");
+        forms.works(working, false);
+        working.typed = false;
+        require(!forms.changed(OpenForms.About.RECIPE, OpenForms.About.MODEL) && !working.open && !part.open, "nothing typed, nothing to say");
+
+        // One that was closed by hand stays closed and is not counted.
+        Paper gone = new Paper();
+        gone.typed = true;
+        forms.opened(gone, OpenForms.About.STOCK);
+        gone.open = false;
+        require(!forms.changed(OpenForms.About.STOCK), "it was closed already");
+    }
+
+    static void aBatchCancelledWhileItIsSavedLeavesNothing() throws Exception {
+        String first = BatchSliceRequestStore.newJobId(), second = BatchSliceRequestStore.newJobId();
+        BatchSliceJobStore store = new BatchSliceJobStore(new MemoryPreferences());
+        // The request is still being written when the person cancels; only then the writer comes to put it on record.
+        store.cancel(first, "Batch slice cancelled");
+        store.begin(first, "Plate 1", 2);
+        require(store.recoverAfterRestart(false) == null, "a cancelled batch asks for a review: " + store.load());
+        store.begin(second, "Plate 1", 2);
+        require(store.load().state == BatchSliceJobStore.State.QUEUED, "the next batch starts");
+        store.cancel(second, "Batch slice cancelled");
+        require(store.recoverAfterRestart(false).state == BatchSliceJobStore.State.CANCELLED, "cancelled after it was on record");
+    }
 }

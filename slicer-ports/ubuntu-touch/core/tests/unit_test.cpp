@@ -66,6 +66,16 @@ static void gcodeTests() {
     CHECK(!floating.isValid() && contains(floating.summary(), "starts printing in the air"));
     CHECK(inspectGcode(S(replaceAll(strictValid, "G1 X10 Y10", "G1 Z5 F600\nG1 X9 Y9\nG1 Z0.28 F600\nG1 X10 Y10")), v).isValid());
 
+    // The A1 mini purges, wipes and parks beside its plate; lines stay on it.
+    const std::string start = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\n", end = "G1 Z40 F600\nM104 S0\nM140 S0\n";
+    const std::string first = "G0 X20 Y20 F9000\nG1 Z0.2 F600\nG1 X90 Y20 E2.5\n";
+    const std::string purge = "G1 X-13.5 F3000\nG0 X85 Y185 F9000\nG0 Z-1.01\nG0 Z5\nG0 X68 Y-4\nG0 Z0.3\nG0 X88 E10\nG0 X113 E1.2\nG0 Z5\n";
+    CHECK_MSG(inspectGcode(S(start + purge + first + end), v).isValid(), inspectGcode(S(start + purge + first + end), v).summary());
+    CHECK(!inspectGcode(S(start + first + purge + end), v).isValid());
+    CHECK(!inspectGcode(S(start + first + "G0 X-14 F3000\n" + end), v).isValid());
+    CHECK(!inspectGcode(S(start + first + "G1 X182 E3 F3000\n" + end), v).isValid());
+    CHECK(!inspectGcode(S(start + purge + first + end), BuildVolume{256, 256, 256}).isValid());
+
     auto hot = inspectGcode(S("G90\nM83\nG1 X1 Y1 E1\nM104 S200\n"));
     CHECK(!hot.hasStopTemperature);
 

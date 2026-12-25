@@ -40,7 +40,8 @@ public final class ModelWorkbench {
      * the caller (and again by the slicer); the compatibility overload below
      * deliberately retains the A1 Mini default.
      */
-    private static final float MAX_SUPPORTED_MM = 256f;
+    /** The largest printer that a profile may describe. How large something may get is up to the printer in use. */
+    static final float MAX_SUPPORTED_MM = 5_000f;
     private static final float DEFAULT_BED_MM = 180f;
     private static final int RING_SEGMENTS = 32;
     private static final int SPHERE_RINGS = 16;
@@ -326,6 +327,11 @@ public final class ModelWorkbench {
             output.putShort((short) 0);
         }
         return output.array();
+    }
+
+    /** How much room a side of the printer in use gives; 180 mm when its recipe does not say. */
+    static float room(float side) {
+        return Float.isNaN(side) || Float.isInfinite(side) ? 180f : Math.max(MIN_MM, Math.min(MAX_SUPPORTED_MM, side));
     }
 
     /** As the app keeps a model it made itself: the STL, and after it which triangles belong to which part. */

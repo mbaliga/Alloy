@@ -422,4 +422,19 @@ public final class AppGeometryCheck {
             require(System.nanoTime() - from < 8_000_000_000L, side + " wide: took " + (System.nanoTime() - from) / 1_000_000 + " ms");
         }
     }
+
+    /** On a printer with a bed of 420 mm the tools go as far as the bed. */
+    static void theModellingToolsFillALargerPrinter() throws Exception {
+        MeshModel wide = ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 400f, 300f, 350f);
+        require(Math.abs(wide.maxX - wide.minX - 400f) < 0.01f && Math.abs(wide.maxZ - wide.minZ - 350f) < 0.01f, "a wide box");
+        MeshModel sketch = ModelWorkbench.createExtrudedPolygon("sketch", new float[][]{{-200, -150}, {200, -150}, {200, 150}, {-200, 150}}, 300f);
+        require(Math.abs(sketch.maxX - sketch.minX - 400f) < 0.01f, "a wide sketch");
+        MeshModel row = ModelWorkbench.createArray("row", ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 150f, 150f, 20f), 4, 420f, 420f, 500f);
+        require(row.maxX - row.minX > 256f, "a row over the whole bed: " + (row.maxX - row.minX));
+        Slicer.Config config = new Slicer.Config();
+        config.bedX = 420f;
+        require(PlateStore.packingWidth(config) == 420f, "files are laid out over the whole bed: " + PlateStore.packingWidth(config));
+        for (float[] side : new float[][]{{420f, 420f}, {180f, 180f}, {Float.NaN, 180f}, {0f, 0.5f}, {9_000f, 5_000f}})
+            require(ModelWorkbench.room(side[0]) == side[1], side[0] + " gives " + ModelWorkbench.room(side[0]));
+    }
 }

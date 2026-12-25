@@ -218,6 +218,23 @@ public final class AppSupportCheck {
     }
 
     /** Whether any printed patch of a layer has nothing at all under it. */
+    /** The same ball from few and from very many triangles needs the same support. */
+    static void aDetailedModelIsHeldToo() throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        config.supports = true;
+        double[] held = new double[2];
+        for (int turn = 0; turn < 2; turn++) {
+            MeshModel model = new Shape().bumpy(30, turn == 0 ? 60 : 400, 0).model();
+            require(turn == 0 || model.triangles.length / 3 > 600_000, "" + model.triangles.length / 3);
+            require(PreparationValidator.validate(model, config, null).errors.isEmpty(), "" + PreparationValidator.validate(model, config, null).errors);
+            Slicer.Result result = slice(model, true);
+            for (Slicer.Layer layer : result.layers) held[turn] += length(layer.supportSegments);
+            String hangs = inTheAir(result, 2.5);
+            require(hangs == null, hangs);
+        }
+        require(held[0] > 100 && Math.abs(held[1] / held[0] - 1) < 0.1, held[0] + " " + held[1]);
+    }
+
     private static boolean starts(Slicer.Result result) {
         int size = (int) (180 / CELL);
         boolean[][] below = null;

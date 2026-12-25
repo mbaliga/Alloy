@@ -88,7 +88,10 @@ public final class Slicer {
 
     public static final class Segment {
         public final Point a, b;
-        public Segment(Point a, Point b) { this.a = a; this.b = b; }
+        /** How wide the line is, as a share of the nozzle: walls that fill a thin place from side to side are a little wider or narrower. */
+        final float width;
+        public Segment(Point a, Point b) { this(a, b, 1f); }
+        Segment(Point a, Point b, float width) { this.a = a; this.b = b; this.width = width; }
     }
 
     public static final class Layer {
@@ -216,13 +219,41 @@ public final class Slicer {
         int layers = layerCount(mesh.maxZ - mesh.minZ, config);
         if (layers > MAX_LAYERS) return tooManyLayers(layers);
         if (!canPark(layers, config)) return tooTallToPark(mesh, config);
-        if (!config.supports) return layers > 0 && !touchesThePlate(FaceDirections.outwards(mesh), config) ? NOTHING_ON_THE_PLATE : null;
-        return SupportPlan.refusal(FaceDirections.outwards(mesh), config, layers);
+        return !config.supports && layers > 0 && !touchesThePlate(FaceDirections.outwards(mesh), config) ? NOTHING_ON_THE_PLATE : null;
+    }
+
+    /** What of the shape will not come out as it is, for the review before slicing: what would be printed over nothing without supports, and
+     *  flat places that stay open. {@code named} places that start in the air have been told already. */
+    static ArrayList<String> review(MeshModel mesh, Config config, int named) {
+        ArrayList<String> notes = new ArrayList<>();
+        mesh = FaceDirections.outwards(mesh);
+        float[] planes = new float[layerCount(mesh.maxZ - mesh.minZ, config)];
+        for (int layer = 0; layer < planes.length; layer++) planes[layer] = plane(mesh, layer, config);
+        Cuts cuts = new Cuts(mesh, planes);
+        AirStarts air = new AirStarts(config.nozzle, false);
+        OpenLedges ledges = new OpenLedges(config, planes.length);
+        for (int layer = 0; layer < planes.length; layer++) {
+            LayerOutline outline = cuts.outline(layer, 0f, 0f);
+            float bottom = top(layer, config) - (layer == 0 ? config.firstLayerHeight : config.layerHeight);
+            ledges.next(bottom, outline);
+            if (!config.supports) air.next(bottom, outline, outline.closed ? outline.edge(config.perimeters, config.nozzle) : outline.segments(), new ArrayList<>());
+        }
+        if (air.count > named) notes.add(startNote(air, false));
+        notes.addAll(air.reachNotes(false));
+        if (ledges.note() != null) notes.add(ledges.note());
+        return notes;
+    }
+
+    private static String startNote(AirStarts air, boolean supports) {
+        return String.format(Locale.US, supports
+                ? "%s in the air because no support could reach under it, the lowest at %.1f mm. Turn the model over."
+                : "%s in the air, the lowest at %.1f mm. Turn supports on or turn the model over.",
+                air.count == 1 ? "One place starts" : air.count + " places start", air.lowest);
     }
 
     private static boolean touchesThePlate(MeshModel mesh, Config config) {
         LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, 0f, 0f);
-        return outline.closed ? !outline.wall(0.5 * config.nozzle).isEmpty() : !outline.isEmpty();
+        return outline.closed ? !outline.edge(config.perimeters, config.nozzle).isEmpty() : !outline.isEmpty();
     }
 
     /** Where a layer is cut: halfway up, but never above the model. */
@@ -246,7 +277,7 @@ public final class Slicer {
         for (int layer = 0; layer < planes.length; layer++) {
             LayerOutline outline = cuts.outline(layer, shiftX, shiftY);
             float z = top(layer, config);
-            ArrayList<Segment> outer = outline.closed ? outline.wall(0.5 * config.nozzle) : outline.segments();
+            ArrayList<Segment> outer = outline.closed ? outline.edge(config.perimeters, config.nozzle) : outline.segments();
             // Support ends a layer below what it holds. Under the second layer there is only one, so there it comes right up.
             float height = layer == 1 ? z : planes[layer] - mesh.minZ;
             for (ArrayList<Segment> wall : air.next(z, outline, outer, support.segments(z, outline, outer)))
@@ -280,6 +311,7 @@ public final class Slicer {
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) planes[layerIndex] = plane(mesh, layerIndex, config);
         if (config.supports) holdWhatHangs(mesh, planes, shiftX, shiftY, support, config, listener);
         AirStarts air = new AirStarts(config.nozzle, false);
+        OpenLedges ledges = new OpenLedges(config, layerCount);
         ArrayList<Layer> layers = new ArrayList<>();
         LongText text = new LongText();
         StringBuilder out = text.now;
@@ -298,7 +330,7 @@ public final class Slicer {
                 config.firstLayerNozzleTemperature, config.firstLayerBedTemperature, config.firstLayerNozzleTemperature));
         out.append("G28\nG90\nM83\nG92 E0\nM107\n");
         Path path = new Path(text, config);
-        int thinLayers = 0, openLayers = 0;
+        int thinLayers = 0, openLayers = 0, unevenLayers = 0;
         Cuts cuts = new Cuts(mesh, planes);
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
             if (layerIndex == 1) {
@@ -309,24 +341,23 @@ public final class Slicer {
             LayerOutline outline = cuts.outline(layerIndex, shiftX, shiftY);
             float layerHeight = layerIndex == 0 ? config.firstLayerHeight : config.layerHeight;
             // Each line is as wide as the nozzle, so the first one runs half a width inside for the part to come out at its own size.
-            ArrayList<ArrayList<Segment>> walls = new ArrayList<>();
-            if (outline.closed) {
-                for (int wall = 0; wall < config.perimeters; wall++) {
-                    ArrayList<Segment> line = outline.wall((wall + 0.5) * config.nozzle);
-                    if (wall == 0 && outline.lastWallWasThin()) thinLayers++;
-                    if (line.isEmpty()) break;
-                    walls.add(line);
-                }
+            LayerOutline.Walls made = outline.closed ? outline.walls(config.perimeters, config.nozzle) : null;
+            ArrayList<ArrayList<Segment>> walls = made != null ? made.lines : new ArrayList<>();
+            ArrayList<Segment> edge = made != null ? outline.edge(config.perimeters, config.nozzle) : outline.segments();
+            if (made != null) {
+                if (made.leftOut) thinLayers++;
             } else if (!outline.isEmpty()) {
                 openLayers++;
                 walls.add(outline.segments());
             }
-            if (config.supports) layer.supportSegments.addAll(support.segments(layer.z, outline, walls.isEmpty() ? new ArrayList<>() : walls.get(0)));
+            if (config.supports) layer.supportSegments.addAll(support.segments(layer.z, outline, edge));
             layer.segments.addAll(layer.supportSegments);
-            air.next(layer.z - layerHeight, outline, walls.isEmpty() ? new ArrayList<>() : walls.get(0), layer.supportSegments);
+            air.next(layer.z - layerHeight, outline, edge, layer.supportSegments);
+            ledges.next(layer.z - layerHeight, outline);
             if (layerIndex == 0 && walls.isEmpty() && layer.supportSegments.isEmpty()) throw new IllegalArgumentException(NOTHING_ON_THE_PLATE);
             out.append(";LAYER:").append(layerIndex).append("\n");
-            out.append(String.format(Locale.US, "G1 Z%.3f F720\n", layer.z));
+            out.append(String.format(Locale.US, "G1 Z%.3f F%.0f\n", layer.z, LIFT_SPEED * 60f));
+            path.clock.stopFor(layerHeight, LIFT_SPEED);
             boolean firstLayer = layerIndex == 0;
             if (!layer.supportSegments.isEmpty()) {
                 out.append(";TYPE:Support material\n");
@@ -352,8 +383,8 @@ public final class Slicer {
                 double last = (along ? outline.maxY() : outline.maxX()) - inset;
                 for (double at = (along ? outline.minY() : outline.minX()) + inset + 0.25 * config.nozzle; at <= last; at += spacing) {
                     checkCancelled();
-                    for (double[] piece : along ? outline.clear(outline.minX() - 1, at, outline.maxX() + 1, at, inset)
-                            : outline.clear(at, outline.minY() - 1, at, outline.maxY() + 1, inset)) {
+                    for (double[] whole : along ? outline.clear(outline.minX() - 1, at, outline.maxX() + 1, at, inset)
+                            : outline.clear(at, outline.minY() - 1, at, outline.maxY() + 1, inset)) for (double[] piece : made == null ? java.util.Collections.singletonList(whole) : made.between(whole)) {
                         if (piece[2] - piece[0] + piece[3] - piece[1] < 0.3 || !outline.inside((piece[0] + piece[2]) / 2, (piece[1] + piece[3]) / 2)) continue;
                         infill.add(new Segment(new Point((float) piece[0], (float) piece[1]), new Point((float) piece[2], (float) piece[3])));
                     }
@@ -365,28 +396,32 @@ public final class Slicer {
                     layer.segments.addAll(infill);
                 }
             }
+            if (made != null && !fits(layer, outline.area(), config.nozzle, effectiveInfill > 0.99f)) unevenLayers++;
             layers.add(layer);
             if (text.length() > MAX_FILE_BYTES) throw new IllegalArgumentException(FILE_TOO_LONG);
             if (listener != null) listener.onProgress((layerIndex + 1) * 100 / layerCount, "Slicing layer " + (layerIndex + 1) + " / " + layerCount);
         }
-        float timeSeconds = path.seconds + layerCount * 2.5f;
+        float timeSeconds = (float) path.clock.seconds();
         StringBuilder head = new StringBuilder(String.format(Locale.US,
                 "; estimated printing time (normal mode) = %dm %02ds\n; filament used [mm] = %.2f\n",
                 (int) (timeSeconds / 60f), (int) timeSeconds % 60, path.filament));
         if (thinLayers > 0) head.append(NOTE).append("Some places are thinner than one line and are left out (").append(count(thinLayers)).append(").\n");
+        if (unevenLayers > 0) head.append(NOTE).append("The lines of some layers do not add up to the shape there, so these come out too full or too thin (").append(count(unevenLayers)).append(").\n");
         if (openLayers > 0) head.append(NOTE).append("The model has gaps, so walls there are one line wide and slightly too big (").append(count(openLayers)).append(").\n");
-        if (air.count > 0) head.append(NOTE).append(String.format(Locale.US, config.supports
-                ? "%s in the air because no support could reach under it, the lowest at %.1f mm. Turn the model over.\n"
-                : "%s in the air, the lowest at %.1f mm. Turn supports on or turn the model over.\n",
-                air.count == 1 ? "One place starts" : air.count + " places start", air.lowest));
+        if (air.count > 0) head.append(NOTE).append(startNote(air, config.supports)).append("\n");
+        ArrayList<String> reaches = air.reachNotes(config.supports);
+        if (ledges.note() != null) reaches.add(ledges.note());
+        for (String reach : reaches) head.append(NOTE).append(reach).append("\n");
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
         out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
         int warnings = layerCount == 1 || layers.get(0).segments.isEmpty() ? 1 : 0;
         if (config.supports) warnings++;
         if (thinLayers > 0) warnings++;
+        if (unevenLayers > 0) warnings++;
         if (openLayers > 0) warnings++;
         if (air.count > 0) warnings++;
+        warnings += reaches.size();
         return new Result(text.finish(head.toString()), layers, path.filament, warnings,
                 ENGINE_ID, false, timeSeconds,
                 Result.PRINT_TIME_SOURCE_ESTIMATED, path.travel);
@@ -401,7 +436,7 @@ public final class Slicer {
     static ArrayList<String> notes(Result result) {
         ArrayList<String> notes = new ArrayList<>();
         if (result == null || result.gcode == null) return notes;
-        String head = result.gcode.substring(0, Math.min(result.gcode.length(), 2_000));
+        String head = result.gcode.substring(0, Math.min(result.gcode.length(), 3_000));
         for (String line : head.split("\n")) if (line.startsWith(NOTE)) notes.add(line.substring(NOTE.length()).trim());
         return notes;
     }
@@ -413,22 +448,42 @@ public final class Slicer {
         return config == null || result == null || !ENGINE_ID.equals(result.engineId) ? new ArrayList<>() : OfflineLimits.unused(config);
     }
 
+    /** Whether the plastic of a layer is about what its shape holds: never much more, and where it is to be solid not much less. */
+    private static boolean fits(Layer layer, double area, double nozzle, boolean solid) {
+        double laid = 0;
+        for (int index = layer.supportSegments.size(); index < layer.segments.size(); index++) {
+            Segment line = layer.segments.get(index);
+            laid += Math.hypot(line.b.x - line.a.x, line.b.y - line.a.y) * line.width * nozzle;
+        }
+        // A speck, or a shape that one short line fills, says nothing.
+        return area < 40 * nozzle * nozzle || laid <= area * 1.25 && (!solid || laid >= area * 0.75);
+    }
+
     /** Writes moves and keeps count of what they take. */
     private static final class Path {
         final LongText text;
         final StringBuilder out;
         final Config config;
-        float x, y, filament, travel, seconds;
+        final PrintClock clock;
+        float x, y, filament, travel;
 
-        Path(LongText text, Config config) { this.text = text; out = text.now; this.config = config; }
+        Path(LongText text, Config config) {
+            this.text = text;
+            out = text.now;
+            this.config = config;
+            // Zero leaves the choice to the printer.
+            float asked = FieldValues.first(config.nativeSettings.get(RecipeNumber.DEFAULT_ACCELERATION.key), 0f);
+            clock = new PrintClock(asked > 0f ? asked : RecipeNumber.DEFAULT_ACCELERATION.usual);
+        }
 
         void print(ArrayList<Segment> segments, float layerHeight, float flow, float requestedSpeed) {
-            float speed = printSpeed(requestedSpeed, layerHeight, config);
             for (Segment s : segments) {
+                float speed = printSpeed(requestedSpeed, layerHeight * Math.max(1f, s.width), config);
                 float length = distance(s.a, s.b);
                 float gap = distance(new Point(x, y), s.a);
-                if (gap > 0.0005f) travel(out, s.a, gap, filament > 0f, config);
-                float e = extrusion(length, layerHeight, config) * flow;
+                // Lines that meet in a corner may miss each other by a few thousandths; the next one then starts where this one ended.
+                if (gap > 0.005f) travel(s.a, gap);
+                float e = extrusion(length, layerHeight, config) * flow * s.width;
                 DecimalText.append(out.append("G1 X"), s.b.x, 3);
                 DecimalText.append(out.append(" Y"), s.b.y, 3);
                 DecimalText.append(out.append(" E"), e, 5);
@@ -436,9 +491,25 @@ public final class Slicer {
                 text.tidy();
                 filament += e;
                 travel += gap;
-                seconds += gap / config.travelSpeed + length / speed;
+                clock.move(s.b.x - s.a.x, s.b.y - s.a.y, speed);
                 x = s.b.x; y = s.b.y;
             }
+        }
+
+        /** Beyond a few nozzle widths the filament is pulled back first and pushed on after, so nothing oozes across the gap. */
+        private void travel(Point to, float gap) {
+            boolean retract = filament > 0f && gap > Math.max(1.5f, config.nozzle * 4f);
+            if (retract) feed(-RETRACT_MM);
+            DecimalText.append(out.append("G0 X"), to.x, 3);
+            DecimalText.append(out.append(" Y"), to.y, 3);
+            DecimalText.append(out.append(" F"), config.travelSpeed * 60f, 0).append('\n');
+            clock.move(to.x - x, to.y - y, config.travelSpeed);
+            if (retract) feed(RETRACT_MM);
+        }
+
+        private void feed(float length) {
+            out.append(String.format(Locale.US, "G1 E%.5f F%.0f\n", length, RETRACT_SPEED * 60f));
+            clock.stopFor(Math.abs(length), RETRACT_SPEED);
         }
     }
 
@@ -589,16 +660,9 @@ public final class Slicer {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
-    private static final float RETRACT_MM = 0.8f;
-    /** A travel move. Beyond a few nozzle widths the filament is pulled back first and pushed on after, so nothing oozes across the gap. */
-    private static void travel(StringBuilder out, Point to, float distance, boolean printing, Config c) {
-        boolean retract = printing && distance > Math.max(1.5f, c.nozzle * 4f);
-        if (retract) out.append(String.format(Locale.US, "G1 E-%.5f F1800\n", RETRACT_MM));
-        DecimalText.append(out.append("G0 X"), to.x, 3);
-        DecimalText.append(out.append(" Y"), to.y, 3);
-        DecimalText.append(out.append(" F"), c.travelSpeed * 60f, 0).append('\n');
-        if (retract) out.append(String.format(Locale.US, "G1 E%.5f F1800\n", RETRACT_MM));
-    }
+    /** How far the filament is pulled back before a longer travel move, and how fast; and how fast the head goes up to the next layer. */
+    static final float RETRACT_MM = 0.8f, RETRACT_SPEED = 30f;
+    private static final float LIFT_SPEED = 12f;
 
     private static float extrusion(float length, float height, Config c) {
         float beadArea = height * c.nozzle;

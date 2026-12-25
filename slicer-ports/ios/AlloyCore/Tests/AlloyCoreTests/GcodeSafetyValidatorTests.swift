@@ -66,6 +66,18 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         XCTAssertTrue(GcodeSafetyValidator.inspect(atEdge, volume: v).isValid)
     }
 
+    /// The A1 mini purges, wipes and parks beside its plate; lines stay on it.
+    func testHeadMayLeaveThePlateToPurgeWipeAndPark() {
+        let start = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\n"
+        let first = "G0 X20 Y20 F9000\nG1 Z0.2 F600\nG1 X90 Y20 E2.5\n", end = "G1 Z40 F600\nM104 S0\nM140 S0\n"
+        let purge = "G1 X-13.5 F3000\nG0 X85 Y185 F9000\nG0 Z-1.01\nG0 Z5\nG0 X68 Y-4\nG0 Z0.3\nG0 X88 E10\nG0 X113 E1.2\nG0 Z5\n"
+        XCTAssertEqual(GcodeSafetyValidator.inspect(start + purge + first + end, volume: BuildVolume()).errors, [])
+        XCTAssertFalse(GcodeSafetyValidator.inspect(start + first + purge + end, volume: BuildVolume()).isValid)
+        XCTAssertFalse(GcodeSafetyValidator.inspect(start + first + "G0 X-14 F3000\n" + end, volume: BuildVolume()).isValid)
+        XCTAssertFalse(GcodeSafetyValidator.inspect(start + first + "G1 X182 E3 F3000\n" + end, volume: BuildVolume()).isValid)
+        XCTAssertFalse(GcodeSafetyValidator.inspect(start + purge + first + end, volume: BuildVolume(bedX: 256, bedY: 256, bedZ: 256)).isValid)
+    }
+
     func testArcExtremaAndRadiusArcs() {
         let v = BuildVolume()
         let prefix = "G28\nG90\nM83\nG1 X10 Y90\n"

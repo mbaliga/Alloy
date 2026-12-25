@@ -25,6 +25,25 @@ public struct BuildVolume: Equatable {
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {
         self.bedX = bedX; self.bedY = bedY; self.bedZ = bedZ
     }
+
+    /// Of these printers only the A1 mini has a plate of this size.
+    var reach: HeadReach? { bedX == 180 && bedY == 180 && bedZ == 180 ? .a1Mini : nil }
+}
+
+/// How far the head goes past the plate while it does not print: to purge, to wipe and to park. The numbers are the furthest moves in the
+/// start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so the others keep to their plate.
+struct HeadReach {
+    static let a1Mini = HeadReach(left: -13.5, right: 187, front: -4, back: 186, low: -1.01)
+    /// What is left over when moves that are given as differences are added up.
+    private static let roundingMm = 0.05
+    let left, right, front, back, low: Double
+
+    func holds(_ x: Double, _ y: Double) -> Bool {
+        x >= left - HeadReach.roundingMm && x <= right + HeadReach.roundingMm
+            && y >= front - HeadReach.roundingMm && y <= back + HeadReach.roundingMm
+    }
+
+    func goesDownTo(_ z: Double) -> Bool { z >= low - HeadReach.roundingMm }
 }
 
 public struct GcodeSafetyReport: Equatable {
@@ -72,8 +91,8 @@ public enum GcodeSafetyValidator {
     /// Strict artifact preflight: homing before printing, the first line on
     /// the plate and not in the air above it, both heaters within
     /// their limits, hot through the last extrusion and off after it, no more
-    /// plastic than the lines can hold, and every explicit raw motion
-    /// coordinate (including arc extrema) inside the build volume.
+    /// plastic than the lines can hold, every line (including arc extrema) on
+    /// the plate and every other move where the head of the printer can go.
     public static func inspect(_ gcode: String?, volume: BuildVolume?) -> GcodeSafetyReport {
         guard let volume = volume else { return inspect(gcode) }
         if !volume.bedX.isFinite || !volume.bedY.isFinite || !volume.bedZ.isFinite
@@ -131,6 +150,7 @@ public enum GcodeSafetyValidator {
         private let fullLine: Double
         /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
         private static let mostInAll = 5.0, mostInOneMove = 20.0
+        /// `lastPrintZ` is the height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged.
         private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0, airLine = 0
         /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
         private static let firstLineSlackMm = 0.05
@@ -244,7 +264,7 @@ public enum GcodeSafetyValidator {
                     }
                 }
             case "G92":
-                if strict != nil { updatePosition(line, reset: true, arc: false, ccw: false) }
+                if strict != nil { updatePosition(line, reset: true, arc: false, ccw: false, prints: false) }
             case "G0", "G1", "G2", "G3":
                 hasMotion = true
                 var prints = false
@@ -258,17 +278,19 @@ public enum GcodeSafetyValidator {
                 }
                 let fromX = x, fromY = y
                 if strict != nil {
-                    updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3")
+                    updatePosition(line, reset: false, arc: code == "G2" || code == "G3", ccw: code == "G3", prints: prints)
                     if prints {
                         if !hasHoming && unhomedLine == 0 { unhomedLine = lineNumber }
                         checkHeat()
                         checkFlow(filament)
+                    }
+                    if prints && !purges(fromX, fromY) {
                         if lastPrintZ.isNaN, let first = strict?.firstLayerHeight, z > Double(first) + Scanner.firstLineSlackMm {
                             airLine = lineNumber
                         }
                         lastPrintZ = z
                         dragged = 0
-                    } else if !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {
+                    } else if !prints && !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {
                         dragged += hypot(x - fromX, y - fromY)
                     }
                 }
@@ -320,7 +342,7 @@ public enum GcodeSafetyValidator {
             addError("G-code extrudes far more plastic than its line can hold at line \(lineNumber)")
         }
 
-        private func updatePosition(_ line: [UInt16], reset: Bool, arc: Bool, ccw: Bool) {
+        private func updatePosition(_ line: [UInt16], reset: Bool, arc: Bool, ccw: Bool, prints: Bool) {
             guard let cfg = strict else { return }
             let startX = x, startY = y
             var i = Double.nan, j = Double.nan
@@ -365,14 +387,18 @@ public enum GcodeSafetyValidator {
                 moved = hypot(i, j) * (moved < 0.001 ? Double.pi * 2 : sweep)
             }
             let tolerance = 0.5
-            if outsideBed(x, y, tolerance, cfg) {
+            // Only a move that lays nothing on the plate may leave it.
+            let reach = cfg.reach
+            let free = reach != nil && (!prints || purges(startX, startY))
+            if !allowed(x, y, tolerance, free, cfg) || reach != nil && prints && !free && outsideBed(startX, startY, tolerance, cfg) {
                 addError("G-code moves outside the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")
             }
             if arc && !i.isNaN && !j.isNaN && !radiusArc {
-                checkArcEnvelope(startX, startY, x, y, i, j, ccw, tolerance, cfg)
+                checkArcEnvelope(startX, startY, x, y, i, j, ccw, tolerance, free, cfg)
             }
             // A small positive Z park after the final layer is normal.
-            if z < -tolerance || z > Double(cfg.bedZ) + 5 {
+            let low = z < -tolerance && !((reach?.goesDownTo(z) ?? false) && beside(startX, startY, x, y, cfg))
+            if low || z > Double(cfg.bedZ) + 5 {
                 addError("G-code moves outside the configured Z range at line \(lineNumber)")
             }
         }
@@ -381,18 +407,35 @@ public enum GcodeSafetyValidator {
             px < -tol || px > Double(cfg.bedX) + tol || py < -tol || py > Double(cfg.bedY) + tol
         }
 
+        private func allowed(_ px: Double, _ py: Double, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) -> Bool {
+            !outsideBed(px, py, tol, cfg) || free && (cfg.reach?.holds(px, py) ?? false)
+        }
+
+        /// Both ends lie beyond the same edge of the plate, so the way between them does not cross it.
+        private func beside(_ fromX: Double, _ fromY: Double, _ toX: Double, _ toY: Double, _ cfg: BuildVolume) -> Bool {
+            let tol = 0.5
+            return max(fromX, toX) < -tol || min(fromX, toX) > Double(cfg.bedX) + tol
+                || max(fromY, toY) < -tol || min(fromY, toY) > Double(cfg.bedY) + tol
+        }
+
+        /// Whether the move from there to here lays its plastic beside the plate, before anything lies on it.
+        private func purges(_ fromX: Double, _ fromY: Double) -> Bool {
+            guard let cfg = strict, cfg.reach != nil, lastPrintZ.isNaN else { return false }
+            return beside(fromX, fromY, x, y, cfg)
+        }
+
         private func checkArcEnvelope(_ sx: Double, _ sy: Double, _ ex: Double, _ ey: Double,
-                                      _ i: Double, _ j: Double, _ ccw: Bool, _ tol: Double, _ cfg: BuildVolume) {
+                                      _ i: Double, _ j: Double, _ ccw: Bool, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) {
             let cx = sx + i, cy = sy + j
             let radius = hypot(i, j)
             if !radius.isFinite || radius <= 1e-9 {
                 addError("G-code contains an invalid arc radius at line \(lineNumber)"); return
             }
-            if outsideBed(sx, sy, tol, cfg) { return }
+            if !allowed(sx, sy, tol, free, cfg) { return }
             for quadrant in 0..<4 {
                 let angle = Double(quadrant) * Double.pi / 2
                 let px = cx + radius * cos(angle), py = cy + radius * sin(angle)
-                if Scanner.onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && outsideBed(px, py, tol, cfg) {
+                if Scanner.onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && !allowed(px, py, tol, free, cfg) {
                     addError("G-code arc leaves the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")
                     return
                 }

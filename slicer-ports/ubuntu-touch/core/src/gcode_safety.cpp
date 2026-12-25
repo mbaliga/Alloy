@@ -356,7 +356,7 @@ private:
                 else { if (xa) x_ = 0; if (ya) y_ = 0; if (za) z_ = 0; }
             }
         }
-        else if (code == "G92") { if (strict_) updatePosition(line, true, false, false); }
+        else if (code == "G92") { if (strict_) updatePosition(line, true, false, false, false); }
         else if (code == "G0" || code == "G1" || code == "G2" || code == "G3") {
             hasMotion_ = true;
             bool prints = false;
@@ -373,15 +373,17 @@ private:
             }
             const double fromX = x_, fromY = y_;
             if (strict_) {
-                updatePosition(line, false, code == "G2" || code == "G3", code == "G3");
+                updatePosition(line, false, code == "G2" || code == "G3", code == "G3", prints);
                 if (prints) {
                     if (!hasHoming_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
                     checkHeat();
                     checkFlow(filament);
+                }
+                if (prints && !purges(fromX, fromY)) {
                     if (std::isnan(lastPrintZ_) && z_ > double(strict_->firstLayerHeight) + kFirstLineSlackMm) airLine_ = lineNumber_;
                     lastPrintZ_ = z_;
                     dragged_ = 0;
-                } else if (!std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
+                } else if (!prints && !std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
                     dragged_ += std::hypot(x_ - fromX, y_ - fromY);
                 }
             }
@@ -394,7 +396,23 @@ private:
         return px < -tol || px > double(c.bedX) + tol || py < -tol || py > double(c.bedY) + tol;
     }
 
-    void updatePosition(U16View line, bool reset, bool arc, bool ccw) {
+    bool allowed(double px, double py, double tol, bool free, const BuildVolume& c) const {
+        return !outsideBed(px, py, tol, c) || (free && c.reach() && c.reach()->holds(px, py));
+    }
+
+    /// Both ends lie beyond the same edge of the plate, so the way between them does not cross it.
+    bool beside(double fromX, double fromY, double toX, double toY) const {
+        const double tol = 0.5;
+        return std::max(fromX, toX) < -tol || std::min(fromX, toX) > double(strict_->bedX) + tol ||
+               std::max(fromY, toY) < -tol || std::min(fromY, toY) > double(strict_->bedY) + tol;
+    }
+
+    /// Whether the move from there to here lays its plastic beside the plate, before anything lies on it.
+    bool purges(double fromX, double fromY) const {
+        return strict_->reach() && std::isnan(lastPrintZ_) && beside(fromX, fromY, x_, y_);
+    }
+
+    void updatePosition(U16View line, bool reset, bool arc, bool ccw, bool prints) {
         const BuildVolume cfg = *strict_;
         double startX = x_, startY = y_;
         double i = std::nan(""), j = std::nan("");
@@ -438,17 +456,21 @@ private:
             moved_ = std::hypot(i, j) * (moved_ < 0.001 ? M_PI * 2 : sweep);
         }
         const double tol = 0.5;
-        if (outsideBed(x_, y_, tol, cfg))
+        // Only a move that lays nothing on the plate may leave it.
+        const auto reach = cfg.reach();
+        const bool free = reach && (!prints || purges(startX, startY));
+        if (!allowed(x_, y_, tol, free, cfg) || (reach && prints && !free && outsideBed(startX, startY, tol, cfg)))
             addError("G-code moves outside the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
                      " mm build plate at line " + ln);
         if (arc && !std::isnan(i) && !std::isnan(j) && !radiusArc)
-            checkArcEnvelope(startX, startY, x_, y_, i, j, ccw, tol, cfg);
-        if (z_ < -tol || z_ > double(cfg.bedZ) + 5)
+            checkArcEnvelope(startX, startY, x_, y_, i, j, ccw, tol, free, cfg);
+        const bool low = z_ < -tol && !(reach && reach->goesDownTo(z_) && beside(startX, startY, x_, y_));
+        if (low || z_ > double(cfg.bedZ) + 5)
             addError("G-code moves outside the configured Z range at line " + ln);
     }
 
     void checkArcEnvelope(double sx, double sy, double ex, double ey, double i, double j, bool ccw, double tol,
-                          const BuildVolume& cfg) {
+                          bool free, const BuildVolume& cfg) {
         double cx = sx + i, cy = sy + j;
         double radius = std::hypot(i, j);
         std::string ln = std::to_string(lineNumber_);
@@ -456,11 +478,11 @@ private:
             addError("G-code contains an invalid arc radius at line " + ln);
             return;
         }
-        if (outsideBed(sx, sy, tol, cfg)) return;
+        if (!allowed(sx, sy, tol, free, cfg)) return;
         for (int q = 0; q < 4; ++q) {
             double angle = q * M_PI / 2;
             double px = cx + radius * std::cos(angle), py = cy + radius * std::sin(angle);
-            if (onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && outsideBed(px, py, tol, cfg)) {
+            if (onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && !allowed(px, py, tol, free, cfg)) {
                 addError("G-code arc leaves the " + fmt0(cfg.bedX) + " " + kTimes + " " + fmt0(cfg.bedY) +
                          " mm build plate at line " + ln);
                 return;
@@ -483,6 +505,7 @@ private:
     double fullLine_ = 0;
     /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
     static constexpr double kMostInAll = 5, kMostInOneMove = 20;
+    /// The height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged.
     double lastPrintZ_ = std::nan(""), dragged_ = 0;
     /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
     static constexpr double kMaxEndWipeMm = 12;

@@ -85,6 +85,36 @@ public final class GcodeSafetyValidator {
         return BED_TO_80.matcher(name).find() ? 80d : BED_TO_100.matcher(name).find() ? 100d : 120d;
     }
 
+    /**
+     * How far the head goes past the plate while it does not print: to purge, to wipe and to park. The numbers are the furthest moves in the
+     * start, layer and end G-code of Bambu Studio's own export for the A1 mini. No other printer's export is at hand, so the others keep to their plate.
+     */
+    static final class Reach {
+        static final Reach A1_MINI = new Reach(-13.5d, 187d, -4d, 186d, -1.01d);
+        /** What is left over when moves that are given as differences are added up. */
+        private static final double ROUNDING_MM = 0.05d;
+        final double left, right, front, back, low;
+
+        private Reach(double left, double right, double front, double back, double low) {
+            this.left = left;
+            this.right = right;
+            this.front = front;
+            this.back = back;
+            this.low = low;
+        }
+
+        static Reach of(Slicer.Config config) {
+            return config != null && config.bedX == 180f && config.bedY == 180f
+                    && BED_TO_80.matcher(printer(config.nativeSettings, config.printer).toLowerCase(Locale.US)).find() ? A1_MINI : null;
+        }
+
+        boolean holds(double x, double y) {
+            return x >= left - ROUNDING_MM && x <= right + ROUNDING_MM && y >= front - ROUNDING_MM && y <= back + ROUNDING_MM;
+        }
+
+        boolean goesDownTo(double z) { return z >= low - ROUNDING_MM; }
+    }
+
     /** Inspect an in-memory G-code string without copying it into line arrays. */
     public static Report inspect(String gcode) {
         if (gcode == null || gcode.trim().length() == 0) return Report.error("G-code output is empty");
@@ -100,7 +130,7 @@ public final class GcodeSafetyValidator {
      * printable result must home the machine before it prints, lay its first
      * line on the plate and not in the air above it, keep both heaters within the printer's limits, hot through the last extrusion and
      * off after it, lay no more plastic than its lines can hold, and keep
-     * every explicit raw motion coordinate inside the selected build volume.
+     * every line on the plate and every other move where the head of the printer can go.
      * The preview model is not enough evidence: travel moves and end-gcode are
      * checked here before an artifact can be staged or sent to a printer.
      */
@@ -221,6 +251,8 @@ public final class GcodeSafetyValidator {
         private final double bedLimit;
         /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
         private final double fullLine;
+        private final Reach reach;
+        /** The height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged. */
         private double lastPrintZ = Double.NaN;
         private int airLine;
         private double dragged;
@@ -239,6 +271,7 @@ public final class GcodeSafetyValidator {
             this.strictConfig = strictConfig;
             nozzleLimit = nozzleLimit(strictConfig);
             bedLimit = bedLimit(strictConfig);
+            reach = Reach.of(strictConfig);
             fullLine = strictConfig == null ? 0d : strictConfig.nozzle * (double) strictConfig.nozzle
                     / (Math.PI / 4d * strictConfig.filamentDiameter * strictConfig.filamentDiameter);
         }
@@ -360,15 +393,17 @@ public final class GcodeSafetyValidator {
                 double fromX = x, fromY = y;
                 if (strictConfig != null) {
                     updatePosition(commandLine, false,
-                            "G2".equals(code) || "G3".equals(code), "G3".equals(code));
+                            "G2".equals(code) || "G3".equals(code), "G3".equals(code), prints);
                     if (prints) {
                         if (!hasHoming && unhomedLine == 0) unhomedLine = lineNumber;
                         checkHeat();
                         checkFlow(filament);
+                    }
+                    if (prints && !purges(fromX, fromY)) {
                         if (Double.isNaN(lastPrintZ) && z > strictConfig.firstLayerHeight + FIRST_LINE_SLACK_MM) airLine = lineNumber;
                         lastPrintZ = z;
                         dragged = 0d;
-                    } else if (!Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {
+                    } else if (!prints && !Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {
                         dragged += Math.hypot(x - fromX, y - fromY);
                     }
                 }
@@ -417,10 +452,10 @@ public final class GcodeSafetyValidator {
         }
 
         private void updatePosition(String commandLine, boolean reset) {
-            updatePosition(commandLine, reset, false, false);
+            updatePosition(commandLine, reset, false, false, false);
         }
 
-        private void updatePosition(String commandLine, boolean reset, boolean arc, boolean counterClockwise) {
+        private void updatePosition(String commandLine, boolean reset, boolean arc, boolean counterClockwise, boolean prints) {
             double startX = x;
             double startY = y;
             double i = Double.NaN;
@@ -472,14 +507,17 @@ public final class GcodeSafetyValidator {
                 moved = Math.hypot(i, j) * (moved < 0.001d ? Math.PI * 2d : sweep);
             }
             double tolerance = 0.5d;
-            if (outsideBed(x, y, tolerance))
+            // Only a move that lays nothing on the plate may leave it.
+            boolean free = reach != null && (!prints || purges(startX, startY));
+            if (!allowed(x, y, tolerance, free) || reach != null && prints && !free && outsideBed(startX, startY, tolerance))
                 addError("G-code moves outside the " + format(strictConfig.bedX) + " × "
                         + format(strictConfig.bedY) + " mm build plate at line " + lineNumber);
             if (arc && !Double.isNaN(i) && !Double.isNaN(j) && !radiusArc)
-                checkArcEnvelope(startX, startY, x, y, i, j, counterClockwise, tolerance);
+                checkArcEnvelope(startX, startY, x, y, i, j, counterClockwise, tolerance, free);
             // A small positive Z park after the final layer is normal; permit
             // only that bounded clearance and reject genuine over-travel.
-            if (z < -tolerance || z > strictConfig.bedZ + 5d)
+            boolean low = z < -tolerance && !(reach != null && reach.goesDownTo(z) && beside(startX, startY, x, y));
+            if (low || z > strictConfig.bedZ + 5d)
                 addError("G-code moves outside the configured Z range at line " + lineNumber);
         }
 
@@ -488,9 +526,25 @@ public final class GcodeSafetyValidator {
                     || pointY < -tolerance || pointY > strictConfig.bedY + tolerance;
         }
 
+        private boolean allowed(double pointX, double pointY, double tolerance, boolean free) {
+            return !outsideBed(pointX, pointY, tolerance) || free && reach.holds(pointX, pointY);
+        }
+
+        /** Both ends lie beyond the same edge of the plate, so the way between them does not cross it. */
+        private boolean beside(double fromX, double fromY, double toX, double toY) {
+            double tolerance = 0.5d;
+            return Math.max(fromX, toX) < -tolerance || Math.min(fromX, toX) > strictConfig.bedX + tolerance
+                    || Math.max(fromY, toY) < -tolerance || Math.min(fromY, toY) > strictConfig.bedY + tolerance;
+        }
+
+        /** Whether the move from there to here lays its plastic beside the plate, before anything lies on it. */
+        private boolean purges(double fromX, double fromY) {
+            return reach != null && Double.isNaN(lastPrintZ) && beside(fromX, fromY, x, y);
+        }
+
         /** Check arc extrema, not only the endpoint, against the build plate. */
         private void checkArcEnvelope(double startX, double startY, double endX, double endY,
-                                      double i, double j, boolean counterClockwise, double tolerance) {
+                                      double i, double j, boolean counterClockwise, double tolerance, boolean free) {
             double centerX = startX + i;
             double centerY = startY + j;
             double radius = Math.hypot(i, j);
@@ -498,14 +552,14 @@ public final class GcodeSafetyValidator {
                 addError("G-code contains an invalid arc radius at line " + lineNumber);
                 return;
             }
-            if (outsideBed(startX, startY, tolerance)) return;
+            if (!allowed(startX, startY, tolerance, free)) return;
             for (int quadrant = 0; quadrant < 4; quadrant++) {
                 double angle = quadrant * Math.PI / 2d;
                 double pointX = centerX + radius * Math.cos(angle);
                 double pointY = centerY + radius * Math.sin(angle);
                 if (onArcSweep(startX, startY, endX, endY, centerX, centerY,
                         angle, counterClockwise)
-                        && outsideBed(pointX, pointY, tolerance)) {
+                        && !allowed(pointX, pointY, tolerance, free)) {
                     addError("G-code arc leaves the " + format(strictConfig.bedX) + " × "
                             + format(strictConfig.bedY) + " mm build plate at line " + lineNumber);
                     return;

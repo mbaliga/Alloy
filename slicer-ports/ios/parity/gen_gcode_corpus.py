@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic G-code corpus for Java<->Swift GcodeSafetyValidator parity.
 Writes one case per line: strict(0/1) <TAB> hex(utf-8 bytes of gcode)."""
-import random, sys
+import json, os, random, re, sys
 random.seed(20261117)
 base = ["G28","G90","G91","M82","M83","M104 S0","M104 S200","M140 S0","M140 S60","G92 E0",
  "G1 X10 Y10 E0.4","G1 X{} Y{} E{}","G0 X{} Y{}","G1 Z{}","G2 X{} Y{} I{} J{} E0.3","G3 X{} Y{} I{} J{} E0.3",
@@ -53,6 +53,37 @@ for k in range(220):
     else: ls+=["G1 Z%s F600"%height]
     ls+=["G1 X90 Y20 E2.5","G1 X90 Y90 E2.5","G1 Z40 F600","M104 S0","M140 S0"]
     out.append((1 if random.random()<0.95 else 0,"\n".join(ls)+"\n"))
+# Moves beside the plate: purging, wiping and parking, before and after the first line, at every edge of what the head of an A1 mini reaches.
+edges=["-14","-13.56","-13.54","-13.5","-5","-4.1","-4.04","-4","-0.6","-0.4","0","25","90","179","180.4","180.6","185","186","186.04","186.1","187","187.04","187.1","188"]
+for k in range(1200):
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28","G90","M83"]
+    printed=False; body=[]
+    for n in range(random.randint(1,8)):
+        way=random.random(); x,y=random.choice(edges),random.choice(edges); near=random.choice(["-4","-2.5","185","90"])
+        if way<0.3: body.append("G0 X%s Y%s F9000"%(x,y))
+        elif way<0.45: body.append("G1 Z%s F600"%random.choice(["0.2","0.3","5","-0.4","-0.6","-1.01","-1.05","-1.1","-2"]))
+        elif way<0.6: body+=["G0 X68 Y%s F9000"%near,"G0 Z0.3","G0 X%s Y%s E%s"%(random.choice(["88","113","186","-13"]),random.choice([near,near,"20"]),random.choice(["1","10"]))]
+        elif way<0.7: body+=["G0 X%s Y%s"%random.choice([("85","185"),("-5","90"),("90","-3"),("90","90")]),"G91","%s I1 J0 X2 Y0%s"%(random.choice(["G2","G3"]),random.choice([""," E0.1"])),"%s I-0.75 J0 X-1.5"%random.choice(["G2","G3"]),"G1 X%s"%random.choice(["-30","1","27"]),"G90"]
+        elif way<0.85: body+=["G0 X20 Y20","G1 Z0.2","G1 X%s Y20 E2.5"%random.choice(["90","180.4","181","-5"])]
+        else: body.append("G1 X%s Y%s E%s"%(x,y,random.choice(["1","2","-0.8"])))
+    ls+=body+random.choice([[],["G1 Z5","G0 X20 Y20","G1 Z0.2","G1 X20 Y90 E2.5"]])+["G1 Z40 F600","M104 S0","M140 S0"]
+    out.append((1 if random.random()<0.95 else 0,"\n".join(ls)+"\n"))
+# The start, layer and end G-code of a real export for the A1 mini, with its placeholders filled in, whole and with a line left out or moved.
+export=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"../../../android/app/src/androidTest/assets/profiles/g3-bambu-a1mini-project-settings.json")))
+def own(key):
+    code=export[key]; code=code[0] if isinstance(code,list) else code
+    code="\n".join(l.split(";")[0].rstrip() for l in code.split("\n") if not re.match(r"\s*\{(if|elsif|else|endif)",l))
+    code=code.replace("[bed_temperature_initial_layer_single]","65")
+    code=re.sub(r"[\[{]nozzle_temperature[^}\]]*(\[[^\]]*\])?(-\d+)?[}\]]","200",code)
+    code=re.sub(r"\{first_layer_center[^}]*\}","90",code); code=re.sub(r"\{max_layer_z *\+ *[\d.]+\}","20.4",code)
+    return [l for l in re.sub(r"\{[^}]*\}","600",re.sub(r"S\{flush[^}]*\}","S240",code)).split("\n") if l.strip()]
+whole=own("machine_start_gcode")+["G1 Z0.2 F720","G0 X60 Y60 F9000","G1 X90 Y60 E1","G1 X90 Y90 E1","G1 Z0.4 F720","G1 X60 Y90 E1"]+own("time_lapse_gcode")+["G1 Z0.6 F720","G0 X60 Y90 F9000","G1 X60 Y60 E1"]+own("machine_end_gcode")
+out.append((1,"\n".join(whole)+"\n"))
+for k in range(12):
+    ls=list(whole)
+    if k%2: ls.pop(random.randrange(len(ls)))
+    else: ls.insert(random.randrange(len(ls)),ls.pop(random.randrange(len(ls))))
+    out.append((1,"\n".join(ls)+"\n"))
 for strict in (0,1):
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y90\nG3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"))
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))

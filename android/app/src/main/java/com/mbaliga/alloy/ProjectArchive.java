@@ -535,9 +535,9 @@ public final class ProjectArchive {
         config.nozzle = number(value, "nozzle", config.nozzle, 0.01f, 2f);
         config.filamentDiameter = number(value, "filament_diameter", config.filamentDiameter, 1f, 4f);
         config.infill = number(value, "infill", config.infill, 0f, 1f);
-        config.bedX = number(value, "bed_x", config.bedX, 1f, 1_000f);
-        config.bedY = number(value, "bed_y", config.bedY, 1f, 1_000f);
-        config.bedZ = number(value, "bed_z", config.bedZ, 1f, 1_000f);
+        config.bedX = number(value, "bed_x", config.bedX, 1f, 5_000f);
+        config.bedY = number(value, "bed_y", config.bedY, 1f, 5_000f);
+        config.bedZ = number(value, "bed_z", config.bedZ, 1f, 5_000f);
         config.printer = normalizeName(value.optString("printer", config.printer));
         config.filament = normalizeName(value.optString("filament", config.filament));
         config.nozzleTemperature = number(value, "nozzle_temperature", config.nozzleTemperature, 0f, 400f);
@@ -827,7 +827,7 @@ public final class ProjectArchive {
                         JSONArray inventorySnapshot, byte[] thumbnailPng,
                         ArrayList<ModelHistoryStore.Timeline> history, ProfileCatalog.Profile profile) {
             // Earlier versions laid the files out for the printer of the recipe, each time the project was opened.
-            float width = PlateStore.packingWidth(config);
+            float width = PlateStore.packingWidthBefore(config);
             this.plates = new ArrayList<>();
             for (PlateStore.Plate plate : plates) this.plates.add(plate.packedFor(width));
             this.activePlateIndex = activePlateIndex;

@@ -67,7 +67,8 @@ public final class PreparationValidator {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
             addPartCollisionWarnings(mesh, warnings);
-            addFloatingPartWarnings(mesh, config.supports, warnings);
+            int floating = addFloatingPartWarnings(mesh, config.supports, warnings);
+            if (errors.isEmpty() && !BuildConfig.NATIVE_ENGINE_ENABLED) warnings.addAll(Slicer.review(mesh, config, floating));
         }
         if (profile == null) warnings.add("No packaged profile was loaded; conservative recipe defaults are active");
         else if (!profile.verified) warnings.add("The selected profile is not approved for physical printing");
@@ -113,8 +114,8 @@ public final class PreparationValidator {
         }
     }
 
-    private static void addFloatingPartWarnings(MeshModel mesh, boolean supports, ArrayList<String> warnings) {
-        if (mesh.parts == null || mesh.parts.length < 2) return;
+    private static int addFloatingPartWarnings(MeshModel mesh, boolean supports, ArrayList<String> warnings) {
+        if (mesh.parts == null || mesh.parts.length < 2) return 0;
         float[] heights = PartPlacement.heightsInTheAir(mesh);
         int floating = 0;
         for (int part = 0; part < heights.length; part++) {
@@ -124,6 +125,7 @@ public final class PreparationValidator {
                     mesh.parts[part].name, heights[part]));
         }
         if (floating > MAX_COLLISION_WARNINGS) warnings.add((floating - MAX_COLLISION_WARNINGS) + " more parts have nothing under them");
+        return floating;
     }
 
     private static ShellNesting nesting(MeshModel mesh) {

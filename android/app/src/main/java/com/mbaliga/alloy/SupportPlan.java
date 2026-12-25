@@ -11,12 +11,14 @@ import java.util.TreeMap;
  * would fall between two of them gets a line of its own along its middle, with short strokes across it so that it stands.
  */
 final class SupportPlan {
-    static final String TOO_MUCH_SUPPORT = "This model has more overhangs than supports can be made for in this version. Turn supports off, turn the model over, or use a model with fewer triangles.";
+    static final String TOO_MUCH_SUPPORT = "This model needs more support lines in one layer than this version can print. Turn supports off or turn the model over.";
     private static final float EPS = 0.0001f;
     /** Room between a support line and the model, so the two do not fuse. */
     private static final float GAP_MM = 0.35f;
-    private static final int MAX_PROJECTIONS = 100_000;
+    /** How finely the overhang above a grid line is known along it. */
+    private static final double CELL_MM = 0.1;
     private static final int MAX_SEGMENTS_PER_LAYER = 20_000;
+    /** Lines of their own times layers. */
     private static final long MAX_WORK = 10_000_000L;
     private static final double SLICE_MM = 0.2;
     private static final long MAX_SLICES = 3_000_000L;
@@ -24,7 +26,14 @@ final class SupportPlan {
     private static final double NARROWEST_MM = 0.3;
     private static final double STROKE_MM = 0.8;
 
-    private final ArrayList<Projection> projections;
+    private final MeshModel mesh;
+    /** The first corner of every triangle that hangs over, and how many there are. */
+    private int[] over = new int[0];
+    private int overs;
+    /** For each line along the plate the height in the model up to which it is needed, cell by cell from {@link #left}; a cell nothing hangs over is empty. */
+    private final TreeMap<Integer, float[]> needed = new TreeMap<>();
+    private final TreeMap<Integer, Float> highest = new TreeMap<>();
+    private double left;
     private final Slicer.Config config;
     private final float modelMinZ, shiftX, shiftY, spacing, shortest;
     private final int layers;
@@ -37,51 +46,80 @@ final class SupportPlan {
         modelMinZ = mesh.minZ;
         spacing = Math.max(2.5f, config.nozzle * 5f);
         shortest = Math.max(0.3f, config.nozzle * 0.5f);
-        projections = config.supports ? projections(mesh, config) : new ArrayList<>();
-        if (config.supports && tooMuch(projections.size(), layers)) throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
+        this.mesh = mesh;
+        if (!config.supports) return;
+        findOverhangs();
         for (Run run : narrowPlaces()) lineAlong(run.points, 0d);
     }
 
-    /** Why this many overhangs are too many, or null. */
-    static String refusal(MeshModel mesh, Slicer.Config config, int layers) {
-        try {
-            return tooMuch(projections(mesh, config).size(), layers) ? TOO_MUCH_SUPPORT : null;
-        } catch (IllegalArgumentException error) {
-            return error.getMessage();
+    private boolean tooMuch(int count) { return (long) count * layers > MAX_WORK; }
+
+    int size() { return overs; }
+
+    private void findOverhangs() {
+        float[] v = mesh.vertices;
+        left = Math.max(0d, mesh.minX + shiftX);
+        int cells = 1 + (int) Math.ceil((Math.min(config.bedX, mesh.maxX + shiftX) - left) / CELL_MM);
+        for (int t = 0; t < mesh.triangles.length; t += 3) {
+            if ((t & 0xffff) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Slice cancelled");
+            int ia = mesh.triangles[t] * 3, ib = mesh.triangles[t + 1] * 3, ic = mesh.triangles[t + 2] * 3;
+            float abx = v[ib] - v[ia], aby = v[ib + 1] - v[ia + 1], abz = v[ib + 2] - v[ia + 2];
+            float acx = v[ic] - v[ia], acy = v[ic + 1] - v[ia + 1], acz = v[ic + 2] - v[ia + 2];
+            float nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+            // Fine models have triangles of a few hundredths of a millimetre, so only the direction counts and not the size.
+            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (!(normalLength > 1e-12f) || nz >= -EPS * normalLength) continue;
+            float angle = (float) Math.toDegrees(Math.acos(Math.max(0f, Math.min(1f, -nz / normalLength))));
+            if (angle > config.supportThresholdDegrees) continue;
+            if (Math.max(v[ia + 2], Math.max(v[ib + 2], v[ic + 2])) <= mesh.minZ + config.firstLayerHeight + EPS) continue;
+            if (overs == over.length) over = java.util.Arrays.copyOf(over, Math.max(1_024, overs * 2));
+            over[overs++] = t;
+            raise(t, cells);
         }
     }
 
-    private static boolean tooMuch(int count, int layers) { return (long) count * layers > MAX_WORK; }
-
-    int size() { return projections.size(); }
-
-    private static ArrayList<Projection> projections(MeshModel mesh, Slicer.Config config) {
-        ArrayList<Projection> result = new ArrayList<>();
-        for (int t = 0; t < mesh.triangles.length; t += 3) {
-            int ia = mesh.triangles[t] * 3, ib = mesh.triangles[t + 1] * 3, ic = mesh.triangles[t + 2] * 3;
-            float abx = mesh.vertices[ib] - mesh.vertices[ia];
-            float aby = mesh.vertices[ib + 1] - mesh.vertices[ia + 1];
-            float abz = mesh.vertices[ib + 2] - mesh.vertices[ia + 2];
-            float acx = mesh.vertices[ic] - mesh.vertices[ia];
-            float acy = mesh.vertices[ic + 1] - mesh.vertices[ia + 1];
-            float acz = mesh.vertices[ic + 2] - mesh.vertices[ia + 2];
-            float nx = aby * acz - abz * acy;
-            float ny = abz * acx - abx * acz;
-            float nz = abx * acy - aby * acx;
-            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-            if (normalLength <= EPS || nz >= -EPS) continue;
-            float downward = -nz / normalLength;
-            float angle = (float) Math.toDegrees(Math.acos(Math.max(0f, Math.min(1f, downward))));
-            if (angle > config.supportThresholdDegrees) continue;
-            float maxZ = Math.max(mesh.vertices[ia + 2], Math.max(mesh.vertices[ib + 2], mesh.vertices[ic + 2]));
-            if (maxZ <= mesh.minZ + config.firstLayerHeight + EPS) continue;
-            result.add(new Projection(
-                    mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2],
-                    mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2],
-                    mesh.vertices[ic], mesh.vertices[ic + 1], mesh.vertices[ic + 2]));
-            if (result.size() > MAX_PROJECTIONS) throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
+    /** Notes how high the lines under this triangle have to go. */
+    private void raise(int t, int cells) {
+        float minY = Math.max(0f, least(t, 1) + shiftY), maxY = Math.min(config.bedY, most(t, 1) + shiftY);
+        for (int line = (int) Math.floor(minY / spacing); (line + 0.5f) * spacing <= maxY + EPS; line++) {
+            double[] ends = crossing(t, 1, (line + 0.5f) * spacing - shiftY);
+            if (ends == null) continue;
+            double from = ends[0] + shiftX - left, to = ends[2] + shiftX - left, slope = to - from < 1e-9 ? 0 : (ends[3] - ends[1]) / (to - from);
+            // A cell belongs to the triangle that is over its middle, so neighbours leave no gap between them.
+            int first = Math.max(0, (int) Math.ceil(from / CELL_MM - 0.5)), last = Math.min(cells - 1, (int) Math.ceil(to / CELL_MM - 0.5) - 1);
+            if (first > last) continue;
+            float[] heights = needed.get(line);
+            if (heights == null) {
+                heights = new float[cells];
+                java.util.Arrays.fill(heights, Float.NEGATIVE_INFINITY);
+                needed.put(line, heights);
+            }
+            float top = highest.getOrDefault(line, Float.NEGATIVE_INFINITY);
+            for (int cell = first; cell <= last; cell++) {
+                float z = (float) (ends[1] + ((cell + 0.5) * CELL_MM - from) * slope);
+                if (z > heights[cell]) heights[cell] = z;
+                top = Math.max(top, z);
+            }
+            highest.put(line, top);
         }
-        return result;
+    }
+
+    private float least(int t, int axis) { return Math.min(corner(t, axis), Math.min(corner(t + 1, axis), corner(t + 2, axis))); }
+    private float most(int t, int axis) { return Math.max(corner(t, axis), Math.max(corner(t + 1, axis), corner(t + 2, axis))); }
+    private float corner(int index, int axis) { return mesh.vertices[mesh.triangles[index] * 3 + axis]; }
+
+    /** Where a line that keeps one coordinate runs under a triangle: the other coordinate and the height at both ends, the lower one first, or null. */
+    private double[] crossing(int t, int fixed, double at) {
+        double[] ends = null;
+        for (int side = 0; side < 3; side++) {
+            int a = t + side, b = t + (side + 1) % 3;
+            double from = corner(a, fixed), to = corner(b, fixed);
+            if (from <= at == to <= at) continue;
+            double share = (at - from) / (to - from), along = corner(a, 1 - fixed) + share * (corner(b, 1 - fixed) - (double) corner(a, 1 - fixed)), z = corner(a, 2) + share * (corner(b, 2) - (double) corner(a, 2));
+            if (ends == null) ends = new double[]{along, z, along, z};
+            else if (along >= ends[0]) { ends[2] = along; ends[3] = z; } else { ends[0] = along; ends[1] = z; }
+        }
+        return ends;
     }
 
     /** The support lines of the layer whose paths lie at this height, on the plate, around the walls that are printed there. */
@@ -91,21 +129,20 @@ final class SupportPlan {
         // A sloped overhang is held along its slope: under each spot support goes up to the height of the face there.
         float lowest = modelMinZ + layerZ + config.layerHeight * 0.75f;
         TreeMap<Integer, ArrayList<float[]>> grid = new TreeMap<>();
-        for (Projection projection : projections) {
-            if (lowest >= projection.maxZ()) continue;
-            float minY = Math.max(0f, projection.minY() + shiftY);
-            float maxY = Math.min(config.bedY, projection.maxY() + shiftY);
-            for (int line = (int) Math.floor(minY / spacing); (line + 0.5f) * spacing <= maxY + EPS; line++) {
-                float[] xs = intersections(projection, (line + 0.5f) * spacing - shiftY, lowest);
-                if (xs == null) continue;
-                float left = Math.max(0f, Math.min(config.bedX, xs[0] + shiftX));
-                float right = Math.max(0f, Math.min(config.bedX, xs[1] + shiftX));
-                if (right > left) grid.computeIfAbsent(line, ignored -> new ArrayList<>()).add(new float[]{left, right});
+        for (Map.Entry<Integer, float[]> line : needed.entrySet()) {
+            if (highest.get(line.getKey()) <= lowest) continue;
+            float[] heights = line.getValue();
+            ArrayList<float[]> stretches = new ArrayList<>();
+            for (int cell = 0; cell < heights.length; cell++) {
+                if (heights[cell] <= lowest) continue;
+                int from = cell;
+                while (cell < heights.length && heights[cell] > lowest) cell++;
+                stretches.add(new float[]{(float) (left + from * CELL_MM), (float) Math.min(config.bedX, left + cell * CELL_MM)});
             }
+            if (!stretches.isEmpty()) grid.put(line.getKey(), stretches);
         }
         for (Map.Entry<Integer, ArrayList<float[]>> line : grid.entrySet()) {
             float y = (line.getKey() + 0.5f) * spacing;
-            line.setValue(joined(line.getValue()));
             for (float[] stretch : line.getValue()) add(result, stretch[0], y, stretch[1], y, outline, null);
         }
         for (Line line : own) {
@@ -229,23 +266,33 @@ final class SupportPlan {
     /** The middle of every overhang that no line along the plate meets well inside its edges, cut by cut across the model. */
     private ArrayList<Run> narrowPlaces() {
         ArrayList<Run> open = new ArrayList<>(), done = new ArrayList<>();
-        if (projections.isEmpty()) return done;
+        if (overs == 0) return done;
         double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY, wide = 0;
-        for (Projection p : projections) { minX = Math.min(minX, p.minX()); maxX = Math.max(maxX, p.maxX()); wide += p.maxX() - p.minX(); }
+        for (int index = 0; index < overs; index++) {
+            float low = least(over[index], 0), high = most(over[index], 0);
+            minX = Math.min(minX, low); maxX = Math.max(maxX, high); wide += high - low;
+        }
         double step = Math.max(SLICE_MM, wide / MAX_SLICES);
         int slices = Math.max(1, (int) Math.ceil((maxX - minX) / step));
-        ArrayList<Projection> order = new ArrayList<>(projections);
-        order.sort((first, second) -> Float.compare(first.minX(), second.minX()));
-        ArrayList<Projection> active = new ArrayList<>();
-        int next = 0;
+        // The triangles by the first cut that meets them.
+        int[] starts = new int[slices + 2], order = new int[overs];
+        for (int index = 0; index < overs; index++) starts[firstCut(over[index], minX, step, slices) + 1]++;
+        for (int slice = 1; slice < starts.length; slice++) starts[slice] += starts[slice - 1];
+        int[] next = starts.clone();
+        for (int index = 0; index < overs; index++) order[next[firstCut(over[index], minX, step, slices)]++] = over[index];
+        int[] active = new int[256];
+        int count = 0;
         for (int slice = 0; slice < slices; slice++) {
             if ((slice & 63) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Slice cancelled");
             double x = minX + (slice + 0.5) * step;
-            while (next < order.size() && order.get(next).minX() <= x) active.add(order.get(next++));
-            active.removeIf(projection -> projection.maxX() < x);
+            int kept = 0, more = starts[slice + 1] - starts[slice];
+            for (int index = 0; index < count; index++) if (most(active[index], 0) >= x) active[kept++] = active[index];
+            if (active.length < kept + more) active = java.util.Arrays.copyOf(active, (kept + more) * 2);
+            System.arraycopy(order, starts[slice], active, kept, more);
+            count = kept + more;
             ArrayList<double[]> cuts = new ArrayList<>();
-            for (Projection projection : active) {
-                double[] cut = projection.across(x);
+            for (int index = 0; index < count; index++) {
+                double[] cut = crossing(active[index], 0, x);
                 if (cut != null) cuts.add(cut);
             }
             ArrayList<double[]> points = new ArrayList<>();
@@ -264,6 +311,8 @@ final class SupportPlan {
         done.addAll(open);
         return done;
     }
+
+    private int firstCut(int t, double minX, double step, int slices) { return (int) Math.max(0, Math.min(slices, Math.ceil((least(t, 0) - minX) / step - 0.5))); }
 
     private boolean met(double y, double room) {
         if (room < 0) return false;
@@ -346,7 +395,7 @@ final class SupportPlan {
 
     private void addLine(Line line) {
         // Past this many the rest is left out, and the look for walls that start in the air says so.
-        if (!tooMuch(own.size() + projections.size(), layers)) own.add(line);
+        if (!tooMuch(own.size())) own.add(line);
     }
 
     private static ArrayList<double[]> straightened(ArrayList<double[]> points) {
@@ -369,44 +418,6 @@ final class SupportPlan {
         return result;
     }
 
-    /** Stretches of one line that touch or overlap, as one. */
-    private static ArrayList<float[]> joined(ArrayList<float[]> stretches) {
-        stretches.sort((first, second) -> Float.compare(first[0], second[0]));
-        ArrayList<float[]> result = new ArrayList<>();
-        for (float[] stretch : stretches) {
-            float[] last = result.isEmpty() ? null : result.get(result.size() - 1);
-            if (last != null && stretch[0] <= last[1] + 0.01f) last[1] = Math.max(last[1], stretch[1]);
-            else result.add(stretch);
-        }
-        return result;
-    }
-
-    /** Where a line along X runs under the part of the triangle that is higher than a height: from and to, or null. */
-    private static float[] intersections(Projection triangle, float y, float above) {
-        float[] crossings = new float[6];
-        int count = 0;
-        count = edge(crossings, count, triangle.ax, triangle.ay, triangle.az, triangle.bx, triangle.by, triangle.bz, y);
-        count = edge(crossings, count, triangle.bx, triangle.by, triangle.bz, triangle.cx, triangle.cy, triangle.cz, y);
-        count = edge(crossings, count, triangle.cx, triangle.cy, triangle.cz, triangle.ax, triangle.ay, triangle.az, y);
-        if (count < 4) return null;
-        boolean ordered = crossings[0] <= crossings[2];
-        float left = crossings[ordered ? 0 : 2], leftZ = crossings[ordered ? 1 : 3];
-        float right = crossings[ordered ? 2 : 0], rightZ = crossings[ordered ? 3 : 1];
-        if (leftZ <= above && rightZ <= above) return null;
-        if (leftZ < above) left += (right - left) * (above - leftZ) / (rightZ - leftZ);
-        else if (rightZ < above) right -= (right - left) * (above - rightZ) / (leftZ - rightZ);
-        return new float[]{left, right};
-    }
-
-    private static int edge(float[] crossings, int count, float ax, float ay, float az, float bx, float by, float bz, float y) {
-        if ((ay <= y && by > y) || (by <= y && ay > y)) {
-            float share = (y - ay) / (by - ay);
-            crossings[count++] = ax + share * (bx - ax);
-            crossings[count++] = az + share * (bz - az);
-        }
-        return count;
-    }
-
     /** A support line of its own: where it runs on the plate, and the height in the model that it goes up to at each end. */
     private static final class Line {
         final double x0, y0, z0, x1, y1, z1;
@@ -426,32 +437,5 @@ final class SupportPlan {
         final ArrayList<double[]> points = new ArrayList<>();
 
         Run(double[] point) { points.add(point); }
-    }
-
-    private static final class Projection {
-        final float ax, ay, az, bx, by, bz, cx, cy, cz;
-
-        Projection(float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz) {
-            this.ax = ax; this.ay = ay; this.az = az;
-            this.bx = bx; this.by = by; this.bz = bz;
-            this.cx = cx; this.cy = cy; this.cz = cz;
-        }
-
-        float maxZ() { return Math.max(az, Math.max(bz, cz)); }
-        float minX() { return Math.min(ax, Math.min(bx, cx)); }
-        float maxX() { return Math.max(ax, Math.max(bx, cx)); }
-        float minY() { return Math.min(ay, Math.min(by, cy)); }
-        float maxY() { return Math.max(ay, Math.max(by, cy)); }
-
-        /** Where a line along Y runs under it: y and z at the front, y and z at the back, or null. */
-        double[] across(double x) {
-            float[] crossings = new float[6];
-            int count = edge(crossings, 0, ay, ax, az, by, bx, bz, (float) x);
-            count = edge(crossings, count, by, bx, bz, cy, cx, cz, (float) x);
-            count = edge(crossings, count, cy, cx, cz, ay, ax, az, (float) x);
-            if (count < 4) return null;
-            int front = crossings[0] <= crossings[2] ? 0 : 2, back = 2 - front;
-            return new double[]{crossings[front], crossings[front + 1], crossings[back], crossings[back + 1]};
-        }
     }
 }

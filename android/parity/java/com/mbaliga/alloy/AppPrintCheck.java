@@ -269,4 +269,45 @@ public final class AppPrintCheck {
         }
         require(seen >= 12, seen + " profiles");
     }
+
+    /** The start, layer and end G-code of a real export for the A1 mini, with its placeholders filled in for a print 20 mm high. */
+    private static String ownCode(String key) throws Exception {
+        File export = new File("app/src/androidTest/assets/profiles/g3-bambu-a1mini-project-settings.json");
+        Object value = new org.json.JSONObject(new String(Files.readAllBytes(export.toPath()), "UTF-8")).get(key);
+        String code = value instanceof org.json.JSONArray ? String.valueOf(((org.json.JSONArray) value).get(0)) : String.valueOf(value);
+        StringBuilder filled = new StringBuilder();
+        for (String line : code.split("\n")) {
+            if (line.trim().matches("\\{(if|elsif|else|endif).*")) continue;
+            line = line.replace("[bed_temperature_initial_layer_single]", "65").replaceAll("[\\[{]nozzle_temperature[^}\\]]*(\\[[^\\]]*\\])?(-\\d+)?[}\\]]", "200")
+                    .replaceAll("\\{first_layer_center[^}]*\\}", "90").replaceAll("\\{max_layer_z *\\+ *([\\d.]+)\\}", "20.4").replaceAll("S\\{flush[^}]*\\}", "S240").replaceAll("\\{[^}]*\\}", "600");
+            filled.append(line).append('\n');
+        }
+        return filled.toString();
+    }
+
+    private static String checked(String gcode, String printer) {
+        Slicer.Config config = new Slicer.Config();
+        config.printer = printer;
+        return "" + GcodeSafetyValidator.inspect(gcode, config).errors;
+    }
+
+    static void theRealStartAndEndOfTheA1MiniPass() throws Exception {
+        String gcode = AppFilesCheck.slice(AppFilesCheck.box20(), new Slicer.Config()).gcode, mini = "Bambu Lab A1 mini";
+        String start = ownCode("machine_start_gcode"), paths = gcode.substring(gcode.indexOf(";LAYER:0"), gcode.indexOf("G1 E-1.0")), end = ownCode("machine_end_gcode");
+        require(start.contains("G1 X-13.5") && start.contains("G0 X68 Y-4") && start.contains("Z-1.01") && end.contains("G1 X181"), "the export has the moves this is about");
+        String real = start + paths.replace(";LAYER:3\n", ownCode("time_lapse_gcode") + ";LAYER:3\n") + end;
+        require(checked(real, mini).equals("[]"), checked(real, mini));
+        // Lines stay on the plate, and other moves within the reach of the head.
+        String[][] wrong = {{"G1 X185 Y90 E0.4 F3000\n", "a line past the plate"}, {"G1 X-14.5 Y90 F3000\n", "past the wiper"}, {"G1 X90 Y-5 F3000\n", "too far to the front"},
+                {"G1 X90 Y187 F3000\n", "too far to the back"}, {"G1 X188 F3000\n", "too far right"}, {"G0 X90 Y90 Z-1 F3000\n", "into the plate"}, {"G0 X90 Y185\nG1 Z-1.5\n", "too deep beside it"},
+                {"G0 X-10 Y-4 F3000\nG0 Z0.2\nG1 X90 Y-4 E3\n", "a purge line after the print has begun"}};
+        for (String[] move : wrong) require(!checked(start + paths + move[0] + end, mini).equals("[]"), move[1]);
+        require(!checked(start + "G0 X90 Y-4 F3000\nG1 Z0.2\nG1 X90 Y30 E3\n" + paths + end, mini).equals("[]"), "a line that comes from beside the plate");
+        require(!checked(start + "G0 X-5 Y90 F3000\nG0 Z-1\nG0 X185 Y90\nG0 Z5\n" + paths + end, mini).equals("[]"), "under the plate from side to side");
+        // The purge beside the plate is not the first line: that one still has to lie on the plate.
+        String high = paths.replaceFirst("G1 Z[0-9.]+", "G1 Z5.000");
+        require(checked(start + high + end, mini).contains("in the air"), checked(start + high + end, mini));
+        // Nobody has an export of these at hand, so nothing is known of what lies beside their plates.
+        for (String other : new String[]{"Bambu Lab A1", "Bambu Lab P1S", "Another printer"}) require(checked(real, other).contains("outside"), other);
+    }
 }

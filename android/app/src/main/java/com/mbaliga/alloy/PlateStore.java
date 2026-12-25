@@ -116,8 +116,11 @@ public final class PlateStore {
     /** The width several files are laid out in on a printer with this recipe. */
     static float packingWidth(Slicer.Config config) {
         float width = config == null ? 180f : config.bedX;
-        return finite(width) ? Math.max(1f, Math.min(256f, width)) : 180f;
+        return finite(width) ? Math.max(1f, Math.min(ModelWorkbench.MAX_SUPPORTED_MM, width)) : 180f;
     }
+
+    /** What it was for plates without a width of their own: then no printer counted as wider than 256 mm. */
+    static float packingWidthBefore(Slicer.Config config) { return Math.min(256f, packingWidth(config)); }
 
     public void clear() {
         preferences.edit().remove(PLATES).remove(ACTIVE).apply();

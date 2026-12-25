@@ -65,7 +65,7 @@ final class OfflineLimits {
         FLOWS("Flow of single kinds of line", null, "print_flow_ratio first_layer_flow_ratio outer_wall_flow_ratio inner_wall_flow_ratio overhang_flow_ratio "
                 + "sparse_infill_flow_ratio internal_solid_infill_flow_ratio gap_fill_flow_ratio top_solid_infill_flow_ratio bottom_solid_infill_flow_ratio "
                 + "set_other_flow_ratios"),
-        RETRACTION("Retraction, wipe and lift (always 1 mm, without a lift)", null, "retract_before_travel retract_before_wipe retract_length retract_lift "
+        RETRACTION("Retraction, wipe and lift (always " + FieldValues.text(Slicer.RETRACT_MM, 2) + " mm, without a lift)", null, "retract_before_travel retract_before_wipe retract_length retract_lift "
                 + "retract_lift_above retract_lift_below retract_restart_extra retract_layer_change retract_speed deretract_speed reduce_infill_retraction z_hop_types "
                 + "travel_slope wipe wipe_distance"),
         SKIRT("Skirt", null, "skirts skirt_distance skirt_height draft_shield") {

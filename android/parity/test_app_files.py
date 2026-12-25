@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck", "AppWallCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -224,7 +224,7 @@ class SourceRulesTest(unittest.TestCase):
         self.assertGreaterEqual(len(changing), 7)
         for name, body in changing.items():
             with self.subTest(name):
-                self.assertRegex(body, r"discardResults\(\)|applyLoadedModel\(")
+                self.assertRegex(body, r"discardResults\(OpenForms\.About\.|applyLoadedModel\(")
         dropped = "".join(dict(methods)[name] for name in ("discardResults", "hideResult", "takeSliceOffScreen"))
         for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()"):
             self.assertIn(what, dropped)
@@ -236,6 +236,50 @@ class SourceRulesTest(unittest.TestCase):
             if "setPositiveButton" in own_calls(chain): self.assertNotRegex(chain, r"typedNumber|typedWhole|typedText|parseFloat|parseInt|new FormMistake", f"MainActivity.java:{line}")
         self.assertGreaterEqual(text.count("showForm(new AlertDialog.Builder(this)"), 11)
         self.assertNotIn("Optional SHA-256", text)
+
+    def test_forms_close_when_what_they_show_changes(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        methods = java_methods(JAVA / "MainActivity.java")
+        # Whatever takes another recipe or model says so, or a form from before would write the old one back.
+        for name, body in methods:
+            if name not in ("onCreate", "copyConfig") and re.search(r"\bcopyConfig\(\w+(?:\.\w+)?, config\)|\.applyTo\(config\)", body):
+                self.assertIn("OpenForms.About.RECIPE", body, name)
+            if re.search(r"(?:^|\W)sourceModel = |(?<![.\w])model = (?!null;\s*\n\s*sourceModel = null;\s*\n\s*unmodified)", body) and name not in ("onCreate", "rebuildModel"):
+                self.assertRegex(body, r"OpenForms\.About\.MODEL|reshape\(|showEmptyPlate|loadShowcase", name)
+        methods = dict(methods)
+        self.assertIn("closeForms(changed)", methods["discardResults"])
+        self.assertIn("closeForms(OpenForms.About.SLICE)", methods["takeSliceOffScreen"])
+        self.assertIn("closeForms(OpenForms.About.STOCK)", methods["updateInventorySummary"])
+        self.assertIn("openForms.opened(window, about)", methods["showForm"])
+        # A form that is about nothing else in the app is named here.
+        alone = {"showPrinterPairing", "showAddInventoryItem"}
+        forms = 0
+        for name, body in methods.items():
+            for line, chain in chains(re.sub(r"(?m)^\s*//.*$", "", body), "showForm("):
+                if name == "showForm": continue
+                forms += 1
+                self.assertEqual(bool(re.search(r"\}, OpenForms\.About\.\w+\)$", chain)), name not in alone, name)
+        self.assertGreaterEqual(forms, 11)
+        # Lists and questions whose buttons act on the recipe, the plate or the slice they were opened for.
+        for name in ("showParts", "showBundledProfilePicker", "showMaterialRecipePicker", "showMaterialScopeReview", "showProfileReview", "resetImportedProfile",
+                     "reviewBeforeSlicing", "beginBatchSliceAfterPermission", "showPlates", "showMirrorModel", "showPrintPlan", "showInspection", "askIfNotPrintable",
+                     "showInventoryItem", "forgetSavedModel"):
+            body = methods[name]
+            self.assertEqual(body.count(".show()"), body.count("follow(") + body.count("Toast.makeText(") + body.count("bundled fallback profile is unavailable"), name)
+
+    def test_back_cancels_whatever_cancel_would(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        back = methods["onBackPressed"]
+        offered = set(re.findall(r'action\("Cancel", v -> (cancel\w+)\(\)', methods["refreshActions"]))
+        self.assertLessEqual({"cancelVisualization", "cancelModeling", "cancelGeometryRepair", "cancelImportOnRequest"}, offered)
+        for cancel in offered | {"cancelProfileImport", "cancelSlice", "cancelBatchSlice"}:
+            self.assertIn(cancel + "()", back)
+
+    def test_a_cancelled_batch_is_not_started_by_its_writer(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertIn("if (!batchSliceJobStore.begin(jobId, displayName, populated)) return;", methods["saveBatchRequest"])
+        for name, body in methods.items():
+            if name != "forgetBatch": self.assertNotRegex(body, r"batchSliceJobStore\.clear\(\);\s*activeBatchSliceJobId = null", name)
 
     def test_a_slip_beside_a_form_does_not_throw_it_away(self):
         form = dict(java_methods(JAVA / "MainActivity.java"))["showForm"]
@@ -279,7 +323,7 @@ class SourceRulesTest(unittest.TestCase):
         # Plates of an earlier version are for the printer the app starts with, so that is settled before anything can change it.
         start = methods["onCreate"]
         for store in ("plateStore", "modelHistoryStore"):
-            at = start.index(f"{store}.fillPackingWidth(PlateStore.packingWidth(config))")
+            at = start.index(f"{store}.fillPackingWidth(PlateStore.packingWidthBefore(config))")
             self.assertLess(start.index("profile.applyTo(config)"), at)
             self.assertLess(at, start.index("restoreSavedPlate()"))
 

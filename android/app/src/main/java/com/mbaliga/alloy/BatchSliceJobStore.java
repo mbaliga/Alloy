@@ -23,19 +23,24 @@ public final class BatchSliceJobStore {
     public enum State { QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED }
 
     private final SharedPreferences preferences;
+    /** The batch that was cancelled while its request was still being written. */
+    private String cancelledEarly;
 
     public BatchSliceJobStore(SharedPreferences preferences) {
         if (preferences == null) throw new IllegalArgumentException("batch slice preferences are required");
         this.preferences = preferences;
     }
 
-    public synchronized void begin(String jobId, String displayName, int plateCount) {
+    /** False, and nothing on record, when this batch was cancelled before it got here. */
+    public synchronized boolean begin(String jobId, String displayName, int plateCount) {
         if (!validJobId(jobId) || !validText(displayName, MAX_DISPLAY_NAME) || plateCount <= 0
                 || plateCount > PlateStore.MAX_PLATES)
             throw new IllegalArgumentException("batch slice identity is invalid");
+        if (jobId.equals(cancelledEarly)) return false;
         long now = System.currentTimeMillis();
         write(new Job(jobId, State.QUEUED, displayName.trim(), plateCount, 0, 0,
                 "Queued", "Queued", now, now));
+        return true;
     }
 
     public synchronized Job markRunning(String jobId) {
@@ -77,7 +82,10 @@ public final class BatchSliceJobStore {
 
     public synchronized Job cancel(String jobId, String detail) {
         Job current = load();
-        if (current == null || !jobId.equals(current.jobId)) return null;
+        if (current == null || !jobId.equals(current.jobId)) {
+            cancelledEarly = jobId;
+            return null;
+        }
         Job next = copy(current, State.CANCELLED, current.completedPlates, current.progress,
                 detail == null ? "Batch slice cancelled" : detail, "Cancelled");
         write(next);

@@ -1724,9 +1724,19 @@ public final class AndroidPipelineTest {
         Assert.assertTrue(oriented.minZ >= -0.0001f);
         Assert.assertTrue(oriented.maxZ > oriented.minZ);
         Slicer.Config config = new Slicer.Config();
+        // Turned this way it stands on a corner, so without supports nothing would hold it.
+        try {
+            new LegacyOfflineEngine().slice(oriented, config, null);
+            Assert.fail("A model that only touches the plate at a point should not slice without supports");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals(Slicer.NOTHING_ON_THE_PLATE, expected.getMessage());
+        }
+        config.supports = true;
         Slicer.Result result = new LegacyOfflineEngine().slice(oriented, config, null);
         Assert.assertFalse(result.layers.isEmpty());
         Assert.assertTrue(result.gcode.contains("G90"));
+        Assert.assertEquals(config.firstLayerHeight, result.layers.get(0).z, 0.0001f);
+        Assert.assertFalse("the first layer has something to hold it", result.layers.get(0).segments.isEmpty());
     }
 
     @Test
