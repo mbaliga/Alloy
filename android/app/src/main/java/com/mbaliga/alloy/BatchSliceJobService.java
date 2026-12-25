@@ -32,6 +32,9 @@ public final class BatchSliceJobService extends Service {
 
     private static final String CHANNEL_ID = "batch_slice_jobs";
     private static final int NOTIFICATION_ID = 703;
+    /** One for both kinds of slice, so that the newest result takes the place of an older one. */
+    private static final int RESULT_NOTIFICATION_ID = SliceJobService.RESULT_NOTIFICATION_ID;
+    private static final String RESULT_CHANNEL_ID = "slice_results";
     private static volatile String activeJobId;
 
     private BatchSliceJobStore store;
@@ -46,6 +49,8 @@ public final class BatchSliceJobService extends Service {
 
     public static boolean ownsJob(String jobId) { return jobId != null && jobId.equals(activeJobId); }
     public static boolean ownsAnyJob() { return activeJobId != null; }
+    /** Null when nothing is being sliced. */
+    static String runningJob() { return activeJobId; }
     static boolean hasStalled(long now, long lastProgress) {
         return SliceJobService.hasStalled(now, lastProgress);
     }
@@ -208,6 +213,7 @@ public final class BatchSliceJobService extends Service {
             if (jobId.equals(activeJobId)) activeJobId = null;
             active = null;
             stopForeground(true);
+            leaveWord(jobId);
             stopSelf();
         }
     }
@@ -230,14 +236,29 @@ public final class BatchSliceJobService extends Service {
         else startForeground(NOTIFICATION_ID, value);
     }
 
-    private Notification notification(String title, String detail) {
+    private PendingIntent openAlloy() {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pending = PendingIntent.getActivity(this, NOTIFICATION_ID, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getActivity(this, NOTIFICATION_ID, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification notification(String title, String detail) {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
         return builder.setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle(title)
-                .setContentText(detail).setContentIntent(pending).setOngoing(true).setOnlyAlertOnce(true).build();
+                .setContentText(detail).setContentIntent(openAlloy()).setOngoing(true).setOnlyAlertOnce(true).build();
+    }
+
+    /** Says how the job ended with a notification of its own: the one of the running service goes away with the service. */
+    private void leaveWord(String jobId) {
+        BatchSliceJobStore.Job job = store.load();
+        JobNotice notice = job == null || !jobId.equals(job.jobId) ? null : JobNotice.of(job.state.name(), job.detail, true);
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (notice == null || manager == null || MainActivity.onScreen) return;
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, RESULT_CHANNEL_ID) : new Notification.Builder(this);
+        manager.notify(RESULT_NOTIFICATION_ID, builder.setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle(notice.title)
+                .setContentText(notice.text).setStyle(new Notification.BigTextStyle().bigText(notice.text))
+                .setContentIntent(openAlloy()).setAutoCancel(true).build());
     }
 
     private void updateNotification(String title, String detail) {
@@ -248,7 +269,9 @@ public final class BatchSliceJobService extends Service {
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (manager != null) manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Batch slice jobs", NotificationManager.IMPORTANCE_LOW));
+        if (manager == null) return;
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Batch slice jobs", NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(RESULT_CHANNEL_ID, "Finished slices", NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }

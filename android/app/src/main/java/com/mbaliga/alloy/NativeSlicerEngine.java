@@ -886,7 +886,9 @@ public final class NativeSlicerEngine implements SlicerEngine {
         Slicer.Layer current = new Slicer.Layer(0, config.layerHeight);
         layers.add(current);
         int layerIndex = 0;
-        float x = 0f, y = 0f, e = 0f, pendingZ = config.layerHeight;
+        float x = 0f, y = 0f, z = Float.NaN, e = 0f, pendingZ = config.layerHeight;
+        // A layer is as high as the nozzle is at its first path; a comment about it only counts when no move says so.
+        boolean heightKnown = false;
         boolean absoluteXYZ = true, absoluteE = true, sawMotion = false, sawLayerMarker = false;
         float computedFilament = 0f, supportFilament = 0f, startupFilament = 0f;
         float reportedFilament = -1f, travelMm = 0f;
@@ -945,11 +947,13 @@ public final class NativeSlicerEngine implements SlicerEngine {
                         layerIndex = requested;
                         while (layers.size() <= layerIndex) layers.add(new Slicer.Layer(layers.size(), pendingZ));
                         current = layers.get(layerIndex);
+                        heightKnown = false;
                         sawLayerMarker = true;
                     }
                     continue;
                 }
                 boolean layerChangeMarker = upper.matches(";\\s*(?:CHANGE_LAYER|LAYER_CHANGE)\\b.*");
+                if (layerChangeMarker) heightKnown = false;
                 if (layerChangeMarker && !sawLayerMarker) {
                     sawLayerMarker = true;
                     if (current.segments.isEmpty()) {
@@ -980,6 +984,8 @@ public final class NativeSlicerEngine implements SlicerEngine {
                 if (upper.startsWith("G92")) {
                     float reset = axisValue(command, 'E', Float.NaN);
                     if (finite(reset)) e = reset;
+                    reset = axisValue(command, 'Z', Float.NaN);
+                    if (finite(reset)) z = reset;
                     continue;
                 }
                 String commandCode = command.split("\\s+", 2)[0].toUpperCase(Locale.US);
@@ -988,9 +994,11 @@ public final class NativeSlicerEngine implements SlicerEngine {
                 float oldX = x, oldY = y, oldE = e;
                 float nextX = axisValue(command, 'X', Float.NaN);
                 float nextY = axisValue(command, 'Y', Float.NaN);
+                float nextZ = axisValue(command, 'Z', Float.NaN);
                 float nextE = axisValue(command, 'E', Float.NaN);
                 if (finite(nextX)) x = absoluteXYZ ? nextX : x + nextX;
                 if (finite(nextY)) y = absoluteXYZ ? nextY : y + nextY;
+                if (finite(nextZ)) z = absoluteXYZ || !finite(z) ? nextZ : z + nextZ;
                 float extrusion = 0f;
                 if (finite(nextE)) {
                     e = absoluteE ? nextE : e + nextE;
@@ -1024,6 +1032,10 @@ public final class NativeSlicerEngine implements SlicerEngine {
                     if (toolpathRole == TOOLPATH_SUPPORT) supportFilament += extrusion;
                     if (!sawLayerMarker) startupFilament += extrusion;
                 }
+                if (!heightKnown && extrusion > 0.0001f && pathLength > 0.0001f) {
+                    heightKnown = true;
+                    if (finite(z)) current.z = z;
+                }
                 if (pathLength > 0.0001f) {
                     if (extrusion >= -0.0001f) travelMm += pathLength;
                 }
@@ -1052,7 +1064,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
         return new Slicer.Result(gcode, layers, reportedFilament, warnings,
                 resultEngineId == null ? "unknown-engine" : resultEngineId, resultEngineVerified,
                 reportedTimeSeconds, reportedTimeSource, travelMm, reportedSupportFilament,
-                reportedStartupFilament);
+                reportedStartupFilament, preview.truncated ? preview.wholeLayers : -1);
     }
 
     static boolean isNativeEngineId(String engineId) {
@@ -1064,7 +1076,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
         return new Slicer.Result(parsed.gcode, parsed.layers, parsed.filamentMm,
                 parsed.warnings, parsed.engineId, engineVerified, parsed.printTimeSeconds,
                 parsed.printTimeSource, parsed.travelMm, parsed.supportFilamentMm,
-                parsed.startupFilamentMm);
+                parsed.startupFilamentMm, parsed.previewLayers);
     }
 
     /**
@@ -1155,10 +1167,13 @@ public final class NativeSlicerEngine implements SlicerEngine {
     private static final class PreviewState {
         int count;
         boolean truncated;
+        /** Layers that were complete before the room for paths ran out. */
+        int wholeLayers;
 
         void add(Slicer.Layer layer, int role, float startX, float startY, float endX, float endY) {
             if (layer == null || !finite(startX) || !finite(startY) || !finite(endX) || !finite(endY)) return;
             if (count >= MAX_PREVIEW_SEGMENTS) {
+                if (!truncated) wholeLayers = layer.index;
                 truncated = true;
                 return;
             }

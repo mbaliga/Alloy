@@ -54,7 +54,7 @@ final class NativeStepImporter {
             if (PrinterTransport.isSymbolicLink(outputFile) || !outputFile.isFile())
                 throw new IOException("OCCT produced no 3MF model");
             if (outputFile.length() <= 0L || outputFile.length() > MAX_OUTPUT_BYTES)
-                throw new IOException("Converted 3MF exceeds the 64 MB offline cache limit");
+                throw new IOException("Converted 3MF exceeds the 100 MB offline cache limit");
             ModelStore.Materialized converted = ModelStore.materializeGenerated(appFilesDir, readBounded(outputFile));
             // The native loader can legally return a model container even when
             // a malformed/unsupported STEP shape produced no facets. Reject

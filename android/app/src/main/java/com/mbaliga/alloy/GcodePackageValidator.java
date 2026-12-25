@@ -8,9 +8,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /** Bounded structure check for the package that leaves the phone. */
@@ -73,6 +77,7 @@ public final class GcodePackageValidator {
         if (file == null || !file.isFile() || file.length() <= 0) throw new IOException("Package is missing or empty");
         if (file.length() > MAX_PACKAGE_BYTES) throw new IOException("Package exceeds the 256 MB limit");
         Set<String> names = new HashSet<>();
+        Map<String, ZipEntry> read = new HashMap<>();
         Set<String> required = new HashSet<>();
         required.add("[Content_Types].xml");
         required.add("_rels/.rels");
@@ -110,31 +115,33 @@ public final class GcodePackageValidator {
                 GcodeSafetyValidator.Stream gcodeScanner = gcodeEntry
                         ? new GcodeSafetyValidator.Stream(safetyConfig) : null;
                 MessageDigest gcodeDigest = gcodeEntry ? md5Digest() : null;
-                int read;
-                while ((read = zip.read(buffer)) != -1) {
-                    entryBytes += read;
-                    if (!objectEntry) total += read;
+                int count;
+                while ((count = zip.read(buffer)) != -1) {
+                    entryBytes += count;
+                    if (!objectEntry) total += count;
                     if (entryBytes > (objectEntry ? MAX_OBJECT_MODEL_BYTES : MAX_ENTRY_BYTES) || total > MAX_UNPACKED_BYTES)
                         throw new IOException("Package decompression limit exceeded");
-                    if (objectEntry) objectModel.accept(buffer, read);
+                    if (objectEntry) objectModel.accept(buffer, count);
                     if (pngEntry) {
                         if (entryBytes > MAX_THUMBNAIL_BYTES)
                             throw new IOException("Package thumbnail exceeds the 1 MB validation limit");
-                        int copy = Math.min(read, pngHeader.length - pngHeaderBytes);
+                        int copy = Math.min(count, pngHeader.length - pngHeaderBytes);
                         if (copy > 0) {
                             System.arraycopy(buffer, 0, pngHeader, pngHeaderBytes, copy);
                             pngHeaderBytes += copy;
                         }
                     }
                     if (gcodeEntry) {
-                        gcodeScanner.accept(buffer, 0, read);
-                        gcodeDigest.update(buffer, 0, read);
+                        gcodeScanner.accept(buffer, 0, count);
+                        gcodeDigest.update(buffer, 0, count);
                     } else if (text != null) {
                         if (entryBytes > MAX_VALIDATION_TEXT_BYTES)
                             throw new IOException("Package text metadata exceeds the 4 MB validation limit");
-                        text.append(new String(buffer, 0, read, StandardCharsets.UTF_8));
+                        text.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
                     }
                 }
+                // Reading to its end has filled in the size and the checksum.
+                read.put(name, entry);
                 if (pngEntry && !isPng(pngHeader, pngHeaderBytes))
                     throw new IOException("Package thumbnail is not a PNG: " + name);
                 if (required.contains(name)) {
@@ -167,6 +174,25 @@ public final class GcodePackageValidator {
         if (expectedGcodeMd5 != null && (!expectedGcodeMd5.matches("[0-9a-fA-F]{32}")
                 || actualGcodeMd5 == null || !expectedGcodeMd5.equalsIgnoreCase(actualGcodeMd5)))
             throw new IOException("Package G-code MD5 does not match its toolpath");
+        checkDirectory(file, read);
+    }
+
+    /**
+     * Other apps open a ZIP through the list at its end, not from the front as above. After a file has been written over a longer one that
+     * list can still be the old one, and then the package is damaged for everybody else.
+     */
+    private static void checkDirectory(File file, Map<String, ZipEntry> read) throws IOException {
+        try (ZipFile zip = new ZipFile(file)) {
+            int listed = 0;
+            for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); listed++) {
+                ZipEntry entry = entries.nextElement(), found = read.get(entry.getName());
+                if (found == null || found.getSize() != entry.getSize() || found.getCrc() != entry.getCrc())
+                    throw new IOException("Package is damaged: its list of files does not match what is in it");
+            }
+            if (listed != read.size()) throw new IOException("Package is damaged: its list of files does not match what is in it");
+        } catch (java.util.zip.ZipException error) {
+            throw new IOException("Package is damaged: its list of files cannot be read", error);
+        }
     }
 
     private static void validateObjectModel(TextSearch text) throws IOException {

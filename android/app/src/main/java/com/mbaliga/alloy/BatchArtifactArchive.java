@@ -74,7 +74,7 @@ public final class BatchArtifactArchive {
                             .put("entry", path)
                             .put("bytes", artifact.sizeBytes)
                             .put("sha256", artifact.sha256)
-                            .put("layers", result.slice == null || result.slice.layers == null ? 0 : result.slice.layers.size())
+                            .put("layers", result.layers)
                             .put("filament_mm", result.slice == null ? -1f : result.slice.filamentMm)
                             .put("print_time_seconds", result.slice == null ? -1f : result.slice.printTimeSeconds)
                             .put("print_time_source", result.slice == null ? Slicer.Result.PRINT_TIME_SOURCE_UNREPORTED

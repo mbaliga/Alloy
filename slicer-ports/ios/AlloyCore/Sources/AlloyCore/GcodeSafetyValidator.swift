@@ -13,10 +13,10 @@ public struct BuildVolume: Equatable {
     public var bedZ: Float
     public var nozzle: Float = 0.4
     public var filamentDiameter: Float = 1.75
-    /// The hottest the printer goes, and the coldest nozzle that still lays plastic, in °C.
+    /// The hottest the printer goes, and the coldest nozzle that still lays plastic whatever the recipe says, in °C.
     public var nozzleLimit: Double = 300
-    public var bedLimit: Double = 120
-    public var coldestPrint: Double = 220 * 0.65
+    public var bedLimit: Double = 80
+    public var coldestPrint: Double = 150
     /// False for a material that is printed on a cold bed.
     public var heatsBed = true
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {

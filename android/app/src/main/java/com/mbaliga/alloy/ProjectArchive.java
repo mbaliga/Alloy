@@ -35,7 +35,7 @@ public final class ProjectArchive {
     private static final int MAX_ENTRIES = 640;
     private static final int MAX_MODEL_FILES = PlateStore.MAX_PLATES * 32 * 2;
     private static final long MAX_ARCHIVE_BYTES = 256L * 1024L * 1024L;
-    private static final long MAX_MODEL_BYTES = 64L * 1024L * 1024L;
+    private static final long MAX_MODEL_BYTES = ModelStore.MAX_MODEL_BYTES;
     private static final long MAX_TOTAL_MODEL_BYTES = 256L * 1024L * 1024L;
     /** What the models of one project may take, so that the file stays under its own limit even when nothing in it gets smaller. */
     private static final long ROOM_FOR_MODELS = MAX_ARCHIVE_BYTES - 2L * 1024L * 1024L;

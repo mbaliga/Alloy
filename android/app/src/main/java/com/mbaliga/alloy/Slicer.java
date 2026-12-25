@@ -95,7 +95,8 @@ public final class Slicer {
 
     public static final class Layer {
         public final int index;
-        public final float z;
+        /** Height of its paths above the plate, in millimetres. */
+        public float z;
         public final ArrayList<Segment> segments = new ArrayList<>();
         public final ArrayList<Segment> perimeterSegments = new ArrayList<>();
         public final ArrayList<Segment> supportSegments = new ArrayList<>();
@@ -151,6 +152,18 @@ public final class Slicer {
                       String engineId, boolean engineVerified, float printTimeSeconds,
                       String printTimeSource, float travelMm, float supportFilamentMm,
                       float startupFilamentMm) {
+            this(gcode, layers, filamentMm, warnings, engineId, engineVerified, printTimeSeconds, printTimeSource,
+                    travelMm, supportFilamentMm, startupFilamentMm, -1);
+        }
+        /** How many layers from the bottom can be looked at in full when the file holds more paths than fit in memory; -1 when all can. */
+        public final int previewLayers;
+        private float[] pathBounds;
+        private boolean pathBoundsKnown;
+        public Result(String gcode, ArrayList<Layer> layers, float filamentMm, int warnings,
+                      String engineId, boolean engineVerified, float printTimeSeconds,
+                      String printTimeSource, float travelMm, float supportFilamentMm,
+                      float startupFilamentMm, int previewLayers) {
+            this.previewLayers = previewLayers;
             this.gcode = gcode; this.layers = layers; this.filamentMm = filamentMm; this.warnings = warnings;
             this.engineId = engineId; this.engineVerified = engineVerified;
             this.printTimeSeconds = printTimeSeconds;
@@ -158,6 +171,12 @@ public final class Slicer {
             this.travelMm = travelMm;
             this.supportFilamentMm = validOptionalLength(supportFilamentMm);
             this.startupFilamentMm = validOptionalLength(startupFilamentMm);
+        }
+        /** Left, front, right and back of the paths in the file; null when there are none. Worked out once. */
+        synchronized float[] pathBounds() {
+            if (!pathBoundsKnown) pathBounds = ViewCamera.bounds(layers);
+            pathBoundsKnown = true;
+            return pathBounds;
         }
         private static float validOptionalLength(float value) {
             return Float.isFinite(value) && value >= 0f ? value : -1f;
@@ -172,6 +191,8 @@ public final class Slicer {
     private static final int MAX_SUPPORT_PROJECTIONS = 100_000;
     private static final int MAX_SUPPORT_SEGMENTS_PER_LAYER = 20_000;
     private static final long MAX_SUPPORT_WORK = 10_000_000L;
+    /** The least lift between the finished top and the move to the corner; the G-code check allows none at the same height. */
+    private static final float PARK_ROOM_MM = 0.2f;
     private static final int MAX_LAYERS = 5_000;
     /** A little under what the safety check reads, for the lines around the layers. */
     private static final long MAX_FILE_BYTES = 127L * 1024L * 1024L;
@@ -182,6 +203,17 @@ public final class Slicer {
         return height <= config.firstLayerHeight ? 1 : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight - 0.001f);
     }
 
+    /** The nozzle has to lift clear of the finished top before it moves aside, or it drags across it. */
+    private static boolean canPark(int layers, Config config) {
+        return config.firstLayerHeight + (layers - 1) * config.layerHeight <= config.bedZ - PARK_ROOM_MM + EPS;
+    }
+
+    private static String tooTallToPark(MeshModel mesh, Config config) {
+        double most = config.firstLayerHeight + Math.floor((config.bedZ - PARK_ROOM_MM - config.firstLayerHeight) / config.layerHeight + 1e-3) * config.layerHeight;
+        return String.format(Locale.US, "The model is %.1f mm tall. Above it the nozzle needs room to lift off the finished top, so the most for this printer and recipe is %.1f mm.",
+                mesh.maxZ - mesh.minZ, Math.floor(most * 10d + 1e-3) / 10d);
+    }
+
     private static String tooManyLayers(int layers) {
         return String.format(Locale.US, "This model would need %,d layers. The limit is %,d, so use thicker layers or make the model smaller.", layers, MAX_LAYERS);
     }
@@ -190,6 +222,7 @@ public final class Slicer {
     static String refusal(MeshModel mesh, Config config) {
         int layers = layerCount(mesh.maxZ - mesh.minZ, config);
         if (layers > MAX_LAYERS) return tooManyLayers(layers);
+        if (!canPark(layers, config)) return tooTallToPark(mesh, config);
         if (!config.supports) return null;
         try {
             return (long) collectSupportProjections(mesh, config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
@@ -205,6 +238,7 @@ public final class Slicer {
         if (height <= EPS) throw new IllegalArgumentException("Model has no height");
         int layerCount = layerCount(height, config);
         if (layerCount > MAX_LAYERS) throw new IllegalArgumentException(tooManyLayers(layerCount));
+        if (height <= config.bedZ && !canPark(layerCount, config)) throw new IllegalArgumentException(tooTallToPark(mesh, config));
         ArrayList<SupportProjection> supportProjections = config.supports
                 ? collectSupportProjections(mesh, config) : new ArrayList<>();
         if (config.supports && (long) supportProjections.size() * layerCount > MAX_SUPPORT_WORK)

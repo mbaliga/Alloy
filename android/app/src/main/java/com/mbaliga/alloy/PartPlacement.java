@@ -22,6 +22,9 @@ final class PartPlacement {
                 && transform.tiltYDegrees == 0f && transform.offsetX == 0f && transform.offsetY == 0f;
     }
 
+    /** Both engines put the middle of the model on the middle of the plate, so a part can only be moved against another one. */
+    static boolean canMove(MeshModel model) { return model.parts.length > 1; }
+
     /** The model as it is shown, checked and sliced. */
     static MeshModel place(MeshModel source, String name, float scale, float rotation, float tiltX, float tiltY,
                            List<MeshModel.PartTransform> transforms) throws IOException {

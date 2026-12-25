@@ -44,6 +44,7 @@ def main() -> None:
     batch_slice_request_path = ROOT / "app/src/main/java/com/mbaliga/alloy/BatchSliceRequestStore.java"
     batch_slice_result_path = ROOT / "app/src/main/java/com/mbaliga/alloy/BatchSliceResultStore.java"
     safety_path = ROOT / "app/src/main/java/com/mbaliga/alloy/GcodeSafetyValidator.java"
+    package_path = ROOT / "app/src/main/java/com/mbaliga/alloy/PackageFile.java"
     manifest_path = ROOT / "app/src/main/AndroidManifest.xml"
     splash_path = ROOT / "app/src/main/res/drawable/splash_screen.xml"
     logo_path = ROOT / "app/src/main/res/drawable-nodpi/alloy_logo.png"
@@ -106,10 +107,9 @@ def main() -> None:
         "recoveredArtifact",
         "hasPrinterRecovery()",
         "printerJobStore.begin(target, artifact, filament, filamentMm, filamentDiameterMm)",
-        "ArtifactStore.recover(getFilesDir()",
-        "ArtifactStore.stage(getFilesDir()",
-        "Export destination received an incomplete artifact",
-        "Export source changed while copying",
+        "SliceRestore.single(getFilesDir()",
+        "SliceRestore.plate(getFilesDir()",
+        "PackageFile.ready(getFilesDir()",
         "PrinterTransport.State.RECOVERY_REQUIRED",
         "Review printer job",
         "partTransforms",
@@ -187,8 +187,12 @@ def main() -> None:
     for token in ("REQUEST_BATCH_EXPORT", "beginBatchSlice()", "BatchSliceJobController", "exportBatchArchive()",
                   "writeBatchArchive", "batchSlicing", "batchTransferring", "Export all plates"):
         require(activity, token, activity_path)
+    package = package_path.read_text(encoding="utf-8")
+    for token in ("ArtifactValidator.validate(", "ArtifactStore.stage(", "Export source changed while copying",
+                  "Export destination received an incomplete artifact"):
+        require(package, token, package_path)
     for token in ("registerSliceEvents", "handleSliceEvent", "SliceJobService.start", "SliceJobService.cancel",
-                  "restoreForegroundSliceIfMatching", "refreshSliceUi", "activeSliceJobId", "sameConfig"):
+                  "openFinishedSlice", "refreshSliceUi", "activeSliceJobId", "sameConfig"):
         require(activity, token, activity_path)
     for token in (
         "FIRST_LAYER_HEIGHT",
@@ -235,7 +239,7 @@ def main() -> None:
     for token in ("Finish", "Environment", "MATTE_BLACK", "WORKSHOP", "MAX_PIXELS", "finishMatrix", "drawEnvironment", "concept renderer"):
         require(studio_preview, token, studio_preview_path)
     for token in ("setEGLContextClientVersion(2)", "RENDERMODE_WHEN_DIRTY", "setPreserveEGLContextOnPause",
-                  "MESH_VERTEX_SHADER", "MESH_FRAGMENT_SHADER", "MAX_TOOLPATH_SEGMENTS", "outsideBuildVolume",
+                  "MESH_VERTEX_SHADER", "MESH_FRAGMENT_SHADER", "MAX_TOOLPATH_SEGMENTS", "ViewCamera.fits",
                   "uSelectedPart", "uOutOfBounds", "thumbnailPng", "capturePng", "PixelCopy", "setBuildVolume", "hitTest"):
         require(gles_viewport, token, gles_viewport_path)
     for token in ("slicebeam_commit", "required", "excluded", "rationales", "unreviewed unsupported field", "status_by_key"):
@@ -325,8 +329,8 @@ def main() -> None:
                   "setModel", "setResult", "setToolpathOnly", "setSelectedLayer", "setSelectedPart",
                   "thumbnailPng", "onHostPause", "onHostResume"):
         require(viewport, token, viewport_path)
-    if gles_viewport.count("panX += focusX - lastFocusX;") != 1:
-        raise SystemExit(f"{gles_viewport_path}: two-finger horizontal pan must apply exactly once")
+    if gles_viewport.count("camera.pan(") != 1:
+        raise SystemExit(f"{gles_viewport_path}: two-finger pan must apply exactly once")
     for token in (
         'android:allowBackup="false"',
         'android:icon="@drawable/ic_alloy_launcher"',

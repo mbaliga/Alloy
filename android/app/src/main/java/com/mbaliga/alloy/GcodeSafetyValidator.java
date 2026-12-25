@@ -18,9 +18,9 @@ public final class GcodeSafetyValidator {
     private static final int MAX_GCODE_CHARS = 128 * 1024 * 1024;
     /** A wipe at the end of the last line is normal; anything longer at that height is the park move. */
     private static final double MAX_END_WIPE_MM = 12d;
-    /** Below this share of the recipe's nozzle temperature no plastic flows, and below 150 °C none does whatever the recipe says. */
-    private static final double COLDEST_SHARE = 0.65d;
-    private static final double COLDEST_PRINT_C = 150d;
+    /** No plastic for a printer flows below this, so a recipe with a lower temperature is a slip of the finger. */
+    static final double COLDEST_PRINT_C = 150d;
+    private static final Pattern BED_TO_100 = Pattern.compile("\\b(?:a1|p1s|p1p)\\b");
     /** Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many. */
     private static final double MOST_IN_ALL = 5d;
     private static final double MOST_IN_ONE_MOVE = 20d;
@@ -48,6 +48,17 @@ public final class GcodeSafetyValidator {
             Pattern.CASE_INSENSITIVE);
 
     private GcodeSafetyValidator() { }
+
+    /** The hottest a named printer goes, in °C. The bundled printer records say the same, and a test holds the two together. */
+    static double nozzleLimit(String printer) {
+        String name = printer == null ? "" : printer.toLowerCase(Locale.US);
+        return name.contains("h2") ? 350d : name.contains("x1e") ? 320d : 300d;
+    }
+
+    static double bedLimit(String printer) {
+        String name = printer == null ? "" : printer.toLowerCase(Locale.US);
+        return name.contains("a1 mini") || name.contains("a1m") ? 80d : BED_TO_100.matcher(name).find() ? 100d : 120d;
+    }
 
     /** Inspect an in-memory G-code string without copying it into line arrays. */
     public static Report inspect(String gcode) {
@@ -183,7 +194,6 @@ public final class GcodeSafetyValidator {
         private boolean floods;
         private final double nozzleLimit;
         private final double bedLimit;
-        private final double coldest;
         /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
         private final double fullLine;
         private double lastPrintZ = Double.NaN;
@@ -201,11 +211,8 @@ public final class GcodeSafetyValidator {
 
         Scanner(Slicer.Config strictConfig) {
             this.strictConfig = strictConfig;
-            String printer = strictConfig == null || strictConfig.printer == null ? "" : strictConfig.printer.toLowerCase(Locale.US);
-            nozzleLimit = printer.contains("h2") ? 350d : printer.contains("x1e") ? 320d : 300d;
-            bedLimit = printer.contains("a1 mini") ? 80d : 120d;
-            double wanted = strictConfig == null ? 0d : Math.min(strictConfig.nozzleTemperature, strictConfig.firstLayerNozzleTemperature);
-            coldest = wanted > 0d ? Math.min(COLDEST_PRINT_C, wanted * COLDEST_SHARE) : COLDEST_PRINT_C;
+            nozzleLimit = nozzleLimit(strictConfig == null ? "" : strictConfig.printer);
+            bedLimit = bedLimit(strictConfig == null ? "" : strictConfig.printer);
             fullLine = strictConfig == null ? 0d : strictConfig.nozzle * (double) strictConfig.nozzle
                     / (Math.PI / 4d * strictConfig.filamentDiameter * strictConfig.filamentDiameter);
         }
@@ -293,7 +300,7 @@ public final class GcodeSafetyValidator {
                 }
                 // Waiting for a cold heater waits for nothing.
                 if ("M190".equals(code)) bedReached = !(bedTarget <= 0d);
-                else nozzleReached = !(nozzleTarget < coldest);
+                else nozzleReached = !(nozzleTarget < COLDEST_PRINT_C);
             } else if ("G28".equals(code)) {
                 hasHoming = true;
                 if (strictConfig != null) {
@@ -342,7 +349,7 @@ public final class GcodeSafetyValidator {
 
         private void heatNozzle(double value) {
             nozzleTarget = value;
-            if (value < coldest) nozzleReached = false;
+            if (value < COLDEST_PRINT_C) nozzleReached = false;
             if (value > nozzleLimit) tooHot("nozzle", nozzleLimit);
         }
 
@@ -361,12 +368,12 @@ public final class GcodeSafetyValidator {
         /** A line needs both heaters on and waited for. A bed that is never spoken of, or that the recipe keeps cold, is left alone. */
         private void checkHeat() {
             boolean bedOff = bedTarget <= 0d && strictConfig.bedTemperature > 0f && strictConfig.firstLayerBedTemperature > 0f;
-            boolean nozzleOff = nozzleTarget < coldest;
+            boolean nozzleOff = nozzleTarget < COLDEST_PRINT_C;
             if (!printsOff && (bedOff || nozzleOff)) {
                 printsOff = true;
                 addError("G-code prints while the " + (nozzleOff ? "nozzle" : "bed") + " heater is off at line " + lineNumber);
             }
-            boolean coldBed = bedTarget > 0d && !bedReached, coldNozzle = nozzleTarget >= coldest && !nozzleReached;
+            boolean coldBed = bedTarget > 0d && !bedReached, coldNozzle = nozzleTarget >= COLDEST_PRINT_C && !nozzleReached;
             if (!printsCold && (coldBed || coldNozzle)) {
                 printsCold = true;
                 addError("G-code prints before the " + (coldBed ? "bed" : "nozzle") + " is hot at line " + lineNumber);

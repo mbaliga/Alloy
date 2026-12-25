@@ -32,7 +32,8 @@ import java.util.UUID;
  */
 public final class ModelStore {
     public static final int MAX_MODELS = 32;
-    public static final long MAX_MODEL_BYTES = 64L * 1024L * 1024L;
+    /** Two million triangles of binary STL, the most a mesh may have, are 100 million bytes. */
+    public static final long MAX_MODEL_BYTES = 100L * 1024L * 1024L;
     public static final long MAX_TOTAL_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_RECENT_PROTECTED_BYTES = MAX_TOTAL_BYTES / 4L;
     private static final String DIRECTORY = "models";
@@ -142,7 +143,7 @@ public final class ModelStore {
                         throw new java.util.concurrent.CancellationException("Model import cancelled");
                     if (read == 0) continue;
                     bytes += read;
-                    if (bytes > MAX_MODEL_BYTES) throw new IOException("This file is too large. Alloy opens model files up to 64 MB.");
+                    if (bytes > MAX_MODEL_BYTES) throw new IOException("This file is too large. Alloy opens model files up to 100 MB.");
                     hash.update(buffer, 0, read);
                     output.write(buffer, 0, read);
                 }

@@ -24,7 +24,7 @@ for k in range(1500):
     out.append((random.randint(0,1),g))
 # Whole prints with one thing changed: heat, homing and the amount of plastic.
 heat=["M104 S{}","M109 S{}","M109 R{}","M140 S{}","M190 S{}","M190","M109","M104","M140"]
-def temp(): return random.choice(["0","0.00001","-5","60","95","121","130","140","150","170","220","260","299","301","390","1e3"])
+def temp(): return random.choice(["0","0.00001","-5","60","80","81","95","121","130","143","149","150","170","220","260","299","301","390","1e3"])
 for k in range(900):
     x=y=20.0; ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28",random.choice(["G90\nM83","G90\nM82"]),"G92 E0","G1 Z0.2 F720"]
     absolute="M82" in ls[5]; e=0.0

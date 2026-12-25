@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -109,6 +109,69 @@ class SourceRulesTest(unittest.TestCase):
                 self.assertFalse("setMessage" in calls and calls & LISTS, f"{path.name}:{line}: use ListDialog for text with a list")
         self.assertGreater(checked, 20)
 
+    def test_saving_over_a_file_empties_it_first(self):
+        opened = 0
+        for path in JAVA.glob("*.java"):
+            for call in re.findall(r"openOutputStream\(([^()]*)\)", path.read_text(encoding="utf-8")):
+                opened += 1
+                self.assertTrue(call.endswith('"wt"'), f"{path.name}: openOutputStream({call}) keeps the end of a longer file")
+        self.assertGreater(opened, 0)
+
+    def test_the_screen_leaves_reading_and_checking_sliced_files_to_other_threads(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        for heavy in ("SliceResultStore.", "ArtifactStore.stage(", "ArtifactStore.recover(", "ArtifactStore.sha256(", "ArtifactValidator.", "SliceRequestStore.fingerprint("):
+            self.assertFalse(re.search(r"\b" + re.escape(heavy), text), heavy)
+        for heavy in ("SliceRestore.single(", "SliceRestore.plate(", "PackageFile.ready("):
+            before = text[:text.index(heavy)]
+            self.assertGreater(before.rfind("sliceFiles.submit("), before.rfind("\n    private "), heavy)
+        # The check for the printer runs in the step that withPackage takes to its thread.
+        self.assertRegex(text, r'withPackage\("Share[^"]*", "[^"]*", artifact -> \{\s*try \{\s*GcodePackageValidator')
+
+    def test_controls_are_large_enough_to_touch_and_text_to_read(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertGreaterEqual(int(re.search(r"int TOUCH = (\d+);", text)[1]), 48)
+        self.assertGreaterEqual(float(re.search(r"float SMALLEST_TEXT = (\d+)f;", text)[1]), 10)
+        self.assertIn("setTextSize(Math.max(SMALLEST_TEXT, size))", text)
+        names = set(re.findall(r"TextView (\w+) = control\(", text)) | {"layerSeek", "favouriteToggle"}
+        checked = 0
+        for name in names:
+            for at in re.finditer(r"\.addView\(" + name + r", (new LinearLayout\.LayoutParams\((.*?)\)\)|(\w+))", text):
+                size = at[2]
+                if size is None:
+                    before = text[:at.start()]
+                    if f"LayoutParams {at[3]} = " not in before:
+                        continue  # a parameter of a helper
+                    size = re.search(r".*?\(([^;]*)\);", before[before.rindex(f"LayoutParams {at[3]} = "):])[1]
+                checked += 1
+                self.assertNotRegex(size, r"dp\((?:[0-9]|[1-3][0-9]|4[0-7])\)", name)
+        self.assertGreaterEqual(checked, 12)
+        arc = (JAVA / "ArcNavigationBar.java").read_text(encoding="utf-8")
+        self.assertIn("int hit = dp(48);", arc)
+        self.assertIn("labelSize(13f * getResources().getDisplayMetrics().scaledDensity", arc)
+
+    def test_the_3d_view_is_described_whenever_it_changes(self):
+        text = (JAVA / "ViewportView.java").read_text(encoding="utf-8")
+        for method in ("setModel", "setResult", "setToolpathOnly", "setSelectedLayer", "setMachineStudy"):
+            body = text[text.index(f"public void {method}("):]
+            self.assertIn("describe()", body[:body.index("\n    }") if "{\n" in body.split("\n", 1)[0] + "\n" else body.index("\n")], method)
+
+    def test_a_job_that_ends_out_of_sight_leaves_a_notification(self):
+        for name in ("SliceJobService", "BatchSliceJobService"):
+            text = (JAVA / f"{name}.java").read_text(encoding="utf-8")
+            ends = text[text.index("} finally {"):]
+            self.assertLess(ends.index("stopForeground(true)"), ends.index("leaveWord(jobId)"), name)
+            word = text[text.index("private void leaveWord("):]
+            word = word[:word.index("\n    }")]
+            self.assertIn("setAutoCancel(true)", word)
+            self.assertNotIn("setOngoing", word)
+
+    def test_the_view_uses_the_camera_that_is_checked(self):
+        text = (JAVA / "GlesViewportSurface.java").read_text(encoding="utf-8")
+        self.assertNotIn("android.opengl.Matrix", text)
+        self.assertEqual(text.count("camera.matrix(subject("), 2)
+        self.assertEqual(text.count("ViewCamera.fileToModel("), 2)
+        self.assertIn("getScaledTouchSlop()", text)
+
     def test_the_dialog_rule_sees_what_it_should(self):
         bad = 'new AlertDialog.Builder(this).setTitle("a;b").setMessage(text(1)).setItems(x, (d, w) -> { go(); }).show();'
         good = 'new AlertDialog.Builder(this).setMessage("a").setPositiveButton("b", (d, w) -> { new ListDialog(c).setItems(x, y).show(); }).show();'
@@ -160,8 +223,8 @@ class SourceRulesTest(unittest.TestCase):
         for name, body in changing.items():
             with self.subTest(name):
                 self.assertRegex(body, r"discardResults\(\)|applyLoadedModel\(|installGeneratedModel\(")
-        dropped = dict(methods)["discardResults"] + dict(methods)["hideResult"]
-        for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)"):
+        dropped = "".join(dict(methods)[name] for name in ("discardResults", "hideResult", "takeSliceOffScreen"))
+        for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()"):
             self.assertIn(what, dropped)
 
     def test_forms_read_their_boxes_through_showForm(self):

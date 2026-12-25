@@ -58,8 +58,20 @@ are rejected before coordinate parsing. 3MF files may keep their models in separ
 package parts and carry other files besides. STEP needs the build with the native
 engine; the default build says so and asks for STL or 3MF. How many triangles open
 depends on the memory of the phone (up to two million), and a larger file is
-refused with that number. What opens can be sliced, stored and exported again;
+refused with that number. Files may be up to 100 MB, and a ZIP may hold up to 64
+models beside any pictures and documents. What opens can be sliced, stored and exported again;
 a slice that needs more memory than the phone has stops with a message that says so.
+
+A model is printed in the middle of the plate, wherever its own file has it, and the
+paths of a slice are drawn on it there. The layer line shows the height each layer is
+printed at. A file with more than a million lines is shown up to the last layer that
+fits, and the line says which one; the file itself is complete. **Back** first leaves the
+view from above, then puts the slice away; **Show last slice** brings it back.
+The working files of older slices are deleted when a new one starts.
+
+The setup review stops a nozzle below 150 °C, a bed hotter than the printer's record
+allows (80 °C for the A1 mini, 100 °C for the A1 and P1S) and a part so tall that the
+nozzle cannot lift off its top. It warns about temperatures that are unusual for the material.
 
 A 3MF from Bambu Studio or OrcaSlicer opens without what is not printed as a
 solid: negative parts, modifiers, support blockers and enforcers, and items

@@ -52,6 +52,7 @@ public final class PreparationValidator {
         if (config.printer == null || config.printer.trim().length() == 0
                 || config.filament == null || config.filament.trim().length() == 0)
             errors.add("Printer and material names are required");
+        HeatReview.add(config, profile, errors, warnings);
         try {
             Slicer.validate(mesh, config);
         } catch (IllegalArgumentException error) {

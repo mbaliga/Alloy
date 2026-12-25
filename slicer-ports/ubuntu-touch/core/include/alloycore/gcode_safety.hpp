@@ -20,10 +20,10 @@ struct BuildVolume {
     float bedZ = 180.0f;
     float nozzle = 0.4f;
     float filamentDiameter = 1.75f;
-    /// The hottest the printer goes, and the coldest nozzle that still lays plastic, in degrees C.
+    /// The hottest the printer goes, and the coldest nozzle that still lays plastic whatever the recipe says, in degrees C.
     double nozzleLimit = 300;
-    double bedLimit = 120;
-    double coldestPrint = 220 * 0.65;
+    double bedLimit = 80;
+    double coldestPrint = 150;
     /// False for a material that is printed on a cold bed.
     bool heatsBed = true;
 };

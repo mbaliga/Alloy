@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$here/../../..   # repository root (th
 w=$(mktemp -d); mkdir -p "$w/com/mbaliga/alloy"
 cp "$root/android/app/src/main/java/com/mbaliga/alloy/GcodeSafetyValidator.java" "$w/com/mbaliga/alloy/"
 cp "$here/GcodeParityDump.java.txt" "$w/com/mbaliga/alloy/Dump.java"
-printf 'package com.mbaliga.alloy;\npublic class Slicer { public static class Config { public float bedX=180f,bedY=180f,bedZ=180f,nozzle=0.4f,filamentDiameter=1.75f,nozzleTemperature=220f,firstLayerNozzleTemperature=220f,bedTemperature=60f,firstLayerBedTemperature=60f; public String printer=""; } }\n' > "$w/com/mbaliga/alloy/Slicer.java"
+printf 'package com.mbaliga.alloy;\npublic class Slicer { public static class Config { public float bedX=180f,bedY=180f,bedZ=180f,nozzle=0.4f,filamentDiameter=1.75f,nozzleTemperature=220f,firstLayerNozzleTemperature=220f,bedTemperature=60f,firstLayerBedTemperature=60f; public String printer="Bambu Lab A1 Mini"; } }\n' > "$w/com/mbaliga/alloy/Slicer.java"
 javac -d "$w/out" "$w"/com/mbaliga/alloy/*.java
 python3 "$here/gen_gcode_corpus.py" "$w/corpus.tsv"
 java -cp "$w/out" com.mbaliga.alloy.Dump "$w/corpus.tsv" "$here/../AlloyCore/Tests/AlloyCoreTests/Fixtures/gcode_parity.golden.tsv"

@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     private static final String IMPORTED_PROFILE_FILE = "profiles/imported-bambu.json";
     private static final String BUNDLED_PROFILE_PRINTER_ID = "bundled_profile_printer_id";
     private static final String BUNDLED_PROFILE_ID = "bundled_profile_id";
+    private static final String OPENING_SLICE = "Slice  ·  opening the result…";
     private static final String STATE_INCOMING_MODEL = "incoming_model";
     private static final int HISTORY_RESET = 0;
     private static final int HISTORY_RESTORE = 1;
@@ -118,6 +119,7 @@ public final class MainActivity extends Activity {
     private boolean slicing;
     private boolean batchSlicing;
     private BatchSliceJobController.BatchResult lastBatch;
+    private String lastBatchJobId;
     private final Slicer.Config config = new Slicer.Config();
     private InventoryStore inventoryStore;
     private ImportedModelStore importedModelStore;
@@ -172,6 +174,20 @@ public final class MainActivity extends Activity {
     /** What has to wait until the saved plate is back on screen. */
     private final ArrayList<Runnable> afterRestore = new ArrayList<>();
     private Future<?> activeSliceRequest;
+    /** Reading, checking and hashing sliced files takes seconds, so it has a thread of its own beside the one for imports. */
+    private final ExecutorService sliceFiles = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "alloy-slice-files");
+        thread.setPriority(Thread.NORM_PRIORITY);
+        return thread;
+    });
+    private final ShownSlice shownSlice = new ShownSlice();
+    private Future<?> activeSliceReading;
+    /** Counts up whenever a package on its way to a file, an app or a printer is no longer wanted. */
+    private long packageTicket;
+    private boolean packaging;
+    /** The services leave no notification for someone who is looking at the result already. */
+    static volatile boolean onScreen;
+    private Future<?> activePackage;
     private android.content.Context dialogContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService importExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -311,6 +327,7 @@ public final class MainActivity extends Activity {
         refreshPrinterUi();
         refreshSliceUi();
         refreshBatchSliceUi();
+        clearOldSliceFolders();
         // The intent stays with the screen for good, so its file is opened on a first start only: not when Android recreates the screen,
         // and not when an old task is picked from Recents.
         Uri incoming = null;
@@ -538,9 +555,7 @@ public final class MainActivity extends Activity {
         } else if (state == BatchSliceJobStore.State.FAILED) {
             activeBatchSliceJobId = null;
             batchSlicing = false;
-            status.setText(model == null ? "Import a model to begin" : "Prepare  ·  batch slice failed");
-            if (detail != null && detail.length() > 0)
-                Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+            status.setText(model == null ? "Import a model to begin" : JobNotice.onScreen(detail, true));
         }
         refreshActions();
     }
@@ -556,6 +571,8 @@ public final class MainActivity extends Activity {
             status.setText("Batch  ·  " + (job.progress > 0 ? job.progress + "%  ·  " : "") + job.phase);
         } else if (job.state == BatchSliceJobStore.State.COMPLETED && model != null && lastBatch == null) {
             restoreForegroundBatchAsync(false);
+        } else if (job.state == BatchSliceJobStore.State.FAILED && !batchSlicing && model != null && slice == null) {
+            status.setText(JobNotice.onScreen(job.detail, true));
         } else if (job.state == BatchSliceJobStore.State.RECOVERY_REQUIRED && !batchSlicing) {
             status.setText(model == null ? "Import a model to begin" : "Prepare  ·  previous batch needs review");
         }
@@ -577,7 +594,7 @@ public final class MainActivity extends Activity {
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
                 BatchSliceRequestStore.Request request = BatchSliceRequestStore.read(getFilesDir(), jobId);
-                boolean same = request.projectSha256.equalsIgnoreCase(currentProjectHash) && sameConfig(request.config, currentConfig);
+                boolean same = request.projectSha256.equalsIgnoreCase(currentProjectHash) && SliceRestore.sameConfig(request.config, currentConfig);
                 if (!same && !showSummary) {
                     // Edited since: nothing to restore, and nothing anyone has to know.
                     mainHandler.post(() -> {
@@ -597,7 +614,8 @@ public final class MainActivity extends Activity {
                     runAfterRestore();
                     if (!jobId.equals(activeBatchJobIdOrEmpty()) || isFinishing()) return;
                     lastBatch = restored;
-                    bindBatchResult(restored);
+                    lastBatchJobId = jobId;
+                    openFinishedSlice(true, false);
                     status.setText("Inspect  ·  " + restored.plates.size() + " plates ready");
                     details.setText(String.format(Locale.US, "%d plates  ·  %d layers  ·  %.0f mm filament  ·  %s",
                             restored.plates.size(), restored.totalLayers(), restored.totalFilamentMm(),
@@ -624,20 +642,6 @@ public final class MainActivity extends Activity {
         return job == null ? "" : job.jobId;
     }
 
-    private void bindBatchResult(BatchSliceJobController.BatchResult result) {
-        if (result == null) return;
-        for (BatchSliceJobController.PlateResult plate : result.plates) {
-            if (plate.plate.index != activePlateIndex) continue;
-            model = plate.model;
-            slice = plate.slice;
-            stagedArtifact = plate.artifact;
-            viewport.setModel(model);
-            viewport.setResult(slice);
-            modelMeta.setText(viewportDisplayName(model.displayName) + "\n" + profileShortLabel());
-            return;
-        }
-    }
-
     private void handleSliceEvent(Intent intent) {
         if (intent == null || sliceJobStore == null) return;
         String jobId = intent.getStringExtra(SliceJobService.EXTRA_JOB_ID);
@@ -659,10 +663,8 @@ public final class MainActivity extends Activity {
             activeSliceJobId = null;
             slicing = false;
             dismissSliceProgressLoader();
-            if (!restoreForegroundSliceIfMatching()) {
-                status.setText(model == null ? "Import a model to begin" : "Prepare  ·  slice result needs review");
-                Toast.makeText(this, "Slice completed but its local result could not be revalidated", Toast.LENGTH_LONG).show();
-            }
+            status.setText(model == null ? "Import a model to begin" : OPENING_SLICE);
+            openFinishedSlice(true, true);
         } else if (state == SliceJobStore.State.CANCELLED) {
             activeSliceJobId = null;
             slicing = false;
@@ -677,9 +679,7 @@ public final class MainActivity extends Activity {
             activeSliceJobId = null;
             slicing = false;
             dismissSliceProgressLoader();
-            status.setText(model == null ? "Import a model to begin" : "Prepare  ·  slice failed");
-            if (detail != null && detail.length() > 0)
-                Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+            status.setText(model == null ? "Import a model to begin" : JobNotice.onScreen(detail, false));
         }
         refreshActions();
     }
@@ -696,11 +696,10 @@ public final class MainActivity extends Activity {
             showSliceProgressLoader(job.progress, job.phase);
         } else if (job.state == SliceJobStore.State.COMPLETED && model != null) {
             dismissSliceProgressLoader();
-            if (restoreForegroundSliceIfMatching()) {
-                status.setText("Inspect  ·  " + slice.layers.size() + " layers");
-                details.setText(String.format(Locale.US, resultMark(slice) + "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
-                        slice.printTimeSeconds < 0f ? "time pending" : formatDuration(slice.printTimeSeconds), slice.warnings));
-            }
+            openFinishedSlice(false, false);
+        } else if (job.state == SliceJobStore.State.FAILED && model != null && slice == null) {
+            dismissSliceProgressLoader();
+            status.setText(JobNotice.onScreen(job.detail, false));
         }
         refreshActions();
     }
@@ -750,51 +749,73 @@ public final class MainActivity extends Activity {
         sliceProgressLoader = null;
     }
 
-    /** Reattach a completed service result only to the exact model and recipe that created it. */
-    private boolean restoreForegroundSliceIfMatching() {
-        if (sliceJobStore == null || model == null) return false;
-        SliceJobStore.Job job = sliceJobStore.load();
-        if (job == null || job.state != SliceJobStore.State.COMPLETED) return false;
-        try {
-            if (!job.modelSha256.equalsIgnoreCase(SliceRequestStore.fingerprint(model))) return false;
-            SliceRequestStore.Request request = SliceRequestStore.read(getFilesDir(), job.jobId);
-            if (!sameConfig(request.config, config)) return false;
-            Slicer.Result restored = SliceResultStore.read(SliceRequestStore.jobDirectory(getFilesDir(), job.jobId), request.config);
-            PrinterTransport.Artifact artifact = ArtifactStore.recover(getFilesDir(), job.artifactName, job.artifactSize, job.artifactSha256, request.config);
-            slice = restored;
-            stagedArtifact = artifact;
-            lastBatch = null;
-            viewport.setModel(model);
-            viewport.setResult(restored);
-            modelMeta.setText(viewportDisplayName(model.displayName) + "\n" + profileShortLabel());
-            details.setText(String.format(Locale.US, resultMark(restored) + "%.0f mm filament  ·  %s  ·  %d warning(s)", restored.filamentMm,
-                    restored.printTimeSeconds < 0f ? "time pending" : formatDuration(restored.printTimeSeconds), restored.warnings));
-            return true;
-        } catch (Exception | OutOfMemoryError error) {
-            return false;
+    /**
+     * Shows the finished slice of what is on screen, if there is one and it was made from exactly this model and recipe. It is read and
+     * checked away from the screen's thread, and dropped when the model, the recipe or the plate has changed by the time it is there.
+     */
+    private void openFinishedSlice(boolean asked, boolean sayWhenMissing) {
+        if (model == null || slicing || batchSlicing) return;
+        final MeshModel onScreen = model;
+        final Slicer.Config recipe = config.copy();
+        final int plate = activePlateIndex;
+        boolean inBatch = false;
+        if (lastBatch != null) for (BatchSliceJobController.PlateResult result : lastBatch.plates) inBatch |= result.plate.index == plate;
+        final String batchJob = inBatch ? lastBatchJobId : null;
+        final SliceJobStore.Job job = inBatch || sliceJobStore == null ? null : sliceJobStore.load();
+        if (!inBatch && (job == null || job.state != SliceJobStore.State.COMPLETED)) return;
+        final long ticket = shownSlice.begin(inBatch ? batchJob + "/" + plate : job.jobId, asked);
+        if (ticket == 0L) return;
+        if (activeSliceReading != null) activeSliceReading.cancel(true);
+        activeSliceReading = sliceFiles.submit(() -> {
+            SliceRestore.Found found = null;
+            try {
+                found = batchJob != null ? SliceRestore.plate(getFilesDir(), batchJob, plate)
+                        : SliceRestore.single(getFilesDir(), job, onScreen, recipe);
+            } catch (Exception | OutOfMemoryError error) {
+                android.util.Log.w("Alloy", "The finished slice could not be read", error);
+            }
+            final SliceRestore.Found result = found;
+            mainHandler.post(() -> sliceRead(ticket, result, sayWhenMissing));
+        });
+    }
+
+    private void sliceRead(long ticket, SliceRestore.Found found, boolean sayWhenMissing) {
+        if (isFinishing()) return;
+        if (found == null) {
+            if (!shownSlice.failed(ticket)) return;
+            // The end of a slice may have announced a result that somebody else was already reading.
+            if (!sayWhenMissing && !OPENING_SLICE.contentEquals(status.getText())) return;
+            status.setText("Prepare  ·  slice result needs review");
+            refreshActions();
+            Toast.makeText(this, "Slice completed but its local result could not be revalidated", Toast.LENGTH_LONG).show();
+            return;
         }
+        if (!shownSlice.arrived(ticket)) return;
+        slice = found.slice;
+        stagedArtifact = found.artifact;
+        viewport.setResult(slice);
+        modelMeta.setText(viewportDisplayName(model.displayName) + "\n" + profileShortLabel());
+        status.setText("Inspect  ·  " + slice.layers.size() + " layers");
+        details.setText(String.format(Locale.US, resultMark(slice) + "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
+                slice.printTimeSeconds < 0f ? "time pending" : formatDuration(slice.printTimeSeconds), slice.warnings));
+        refreshActions();
     }
 
-    private static boolean sameConfig(Slicer.Config left, Slicer.Config right) {
-        if (left == null || right == null) return false;
-        return close(left.layerHeight, right.layerHeight) && close(left.firstLayerHeight, right.firstLayerHeight)
-                && close(left.nozzle, right.nozzle) && close(left.filamentDiameter, right.filamentDiameter)
-                && close(left.infill, right.infill) && close(left.bedX, right.bedX) && close(left.bedY, right.bedY)
-                && close(left.bedZ, right.bedZ) && safeEquals(left.printer, right.printer) && safeEquals(left.filament, right.filament)
-                && close(left.nozzleTemperature, right.nozzleTemperature) && close(left.firstLayerNozzleTemperature, right.firstLayerNozzleTemperature)
-                && close(left.bedTemperature, right.bedTemperature) && close(left.firstLayerBedTemperature, right.firstLayerBedTemperature)
-                && close(left.extrusionMultiplier, right.extrusionMultiplier) && close(left.maxVolumetricSpeed, right.maxVolumetricSpeed)
-                && close(left.travelSpeed, right.travelSpeed) && close(left.outerWallSpeed, right.outerWallSpeed)
-                && close(left.innerWallSpeed, right.innerWallSpeed) && close(left.infillSpeed, right.infillSpeed)
-                && close(left.initialLayerSpeed, right.initialLayerSpeed) && close(left.fanMinPercent, right.fanMinPercent)
-                && close(left.fanMaxPercent, right.fanMaxPercent) && left.supports == right.supports
-                && close(left.supportThresholdDegrees, right.supportThresholdDegrees) && left.perimeters == right.perimeters
-                && left.topLayers == right.topLayers && left.bottomLayers == right.bottomLayers
-                && left.nativeSettings.equals(right.nativeSettings);
+    /** Clears the folders of slices that are neither on screen nor running nor the last finished one. */
+    private void clearOldSliceFolders() {
+        ArrayList<String> needed = new ArrayList<>();
+        SliceJobStore.Job single = sliceJobStore == null ? null : sliceJobStore.load();
+        BatchSliceJobStore.Job batch = batchSliceJobStore == null ? null : batchSliceJobStore.load();
+        needed.add(single == null ? null : single.jobId);
+        needed.add(batch == null ? null : batch.jobId);
+        needed.add(activeSliceJobId);
+        needed.add(activeBatchSliceJobId);
+        needed.add(SliceJobService.runningJob());
+        needed.add(BatchSliceJobService.runningJob());
+        if (lastBatch != null) needed.add(lastBatchJobId);
+        // In line with the requests, which are written on the same thread: a new one is either named here or not there yet.
+        importExecutor.submit(() -> JobFolders.clear(getFilesDir(), needed));
     }
-
-    private static boolean close(float left, float right) { return Math.abs(left - right) <= 0.0001f; }
-    private static boolean safeEquals(String left, String right) { return left == null ? right == null : left.equals(right); }
 
     private void handlePrinterEvent(Intent intent) {
         if (intent == null || printerJobStore == null) return;
@@ -884,6 +905,9 @@ public final class MainActivity extends Activity {
     }
 
     private void recoverUploadedArtifact(PrinterJobStore.Job job) {
+        // Already checked, and still the same file: coming back to the app does not check it again.
+        if (recoveredArtifact != null && recoveredArtifact.displayName.equals(job.artifactName) && recoveredArtifact.sha256.equalsIgnoreCase(job.artifactSha256)
+                && recoveredArtifact.sourceFile.length() == job.artifactSize) return;
         try {
             recoveredArtifact = recoverPrinterArtifact(job);
         } catch (Exception ignored) {
@@ -969,12 +993,12 @@ public final class MainActivity extends Activity {
         workspace.addView(modelMeta, metaLp);
 
         TextView fit = control("⊙", "Fit model", v -> { viewport.fitModel(); Toast.makeText(this, "Model fitted to the build plate", Toast.LENGTH_SHORT).show(); });
-        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         fitLp.setMargins(0, dp(16), dp(16), 0);
         workspace.addView(fit, fitLp);
 
         TextView orbit = control("↻", "Reset view", v -> { viewport.resetView(); Toast.makeText(this, "View reset", Toast.LENGTH_SHORT).show(); });
-        FrameLayout.LayoutParams orbitLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams orbitLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         orbitLp.setMargins(0, dp(70), dp(16), 0);
         workspace.addView(orbit, orbitLp);
 
@@ -1034,17 +1058,14 @@ public final class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (!fromUser || slice == null || slice.layers == null || slice.layers.isEmpty()) return;
                 viewport.setSelectedLayer(progress);
-                Slicer.Layer layer = slice.layers.get(progress);
-                layerInspectorLabel.setText(String.format(Locale.US, resultMark(slice) + "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
-                        progress + 1, slice.layers.size(), layer.z, layer.segments.size()));
-                status.setText(String.format(Locale.US, "Inspect  ·  layer %d / %d  ·  Z %.2f mm  ·  %d segments",
-                        progress + 1, slice.layers.size(), layer.z, layer.segments.size()));
+                layerInspectorLabel.setText(resultMark(slice) + ViewWords.layer(slice, progress));
+                status.setText("Inspect  ·  " + ViewWords.layer(slice, progress));
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) { }
             @Override public void onStopTrackingTouch(SeekBar seekBar) { }
         });
-        layerInspector.addView(layerSeek, new LinearLayout.LayoutParams(-1, dp(34)));
-        layerInspector.setMinimumHeight(dp(60));
+        layerInspector.addView(layerSeek, new LinearLayout.LayoutParams(-1, dp(TOUCH)));
+        layerInspector.setMinimumHeight(dp(74));
         // The 3D view stays where it is in this tree for good, because moving it would restart its drawing surface.
         topRows = new LinearLayout(this);
         topRows.setOrientation(LinearLayout.VERTICAL);
@@ -1167,16 +1188,16 @@ public final class MainActivity extends Activity {
         stage.addView(logo, logoLp);
 
         TextView close = control("×", "Close immersive 3D view", v -> dialog.dismiss());
-        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         closeLp.setMargins(0, dp(14), dp(14), 0);
         stage.addView(close, closeLp);
         TextView fit = control("⊙", "Fit model in immersive view", v -> scene.fitModel());
-        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         fitLp.setMargins(0, dp(68), dp(14), 0);
         stage.addView(fit, fitLp);
         addPresentationAppearanceControls(stage, scene, dp(122));
 
-        TextView hint = label("DRAG TO ORBIT  ·  PINCH TO ZOOM  ·  TAP A PART TO FOCUS", 9, MUTED);
+        TextView hint = label("DRAG TO ORBIT  ·  PINCH TO ZOOM  ·  TAP A PART TO FOCUS", 10, MUTED);
         hint.setGravity(Gravity.CENTER);
         hint.setLetterSpacing(0.08f);
         FrameLayout.LayoutParams hintLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -1353,7 +1374,7 @@ public final class MainActivity extends Activity {
         tag.setPadding(dp(6), dp(5), dp(12), dp(5));
         tag.setBackground(round(Color.argb(246, 255, 255, 255), Color.rgb(226, 222, 213), 1, 22));
         tag.setElevation(dp(4));
-        TextView icon = label(glyph, glyph.length() > 2 ? 9 : 13, INK);
+        TextView icon = label(glyph, glyph.length() > 2 ? 10 : 13, INK);
         icon.setGravity(Gravity.CENTER);
         icon.setTypeface(null, android.graphics.Typeface.BOLD);
         icon.setBackground(round(Color.rgb(247, 244, 237), Color.rgb(191, 184, 171), 1, 17));
@@ -1361,7 +1382,7 @@ public final class MainActivity extends Activity {
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(7), 0, 0, 0);
-        TextView small = label(eyebrow, 8, MUTED);
+        TextView small = label(eyebrow, 10, MUTED);
         small.setLetterSpacing(0.08f);
         TextView main = label(value, 11, TEXT);
         main.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1386,17 +1407,17 @@ public final class MainActivity extends Activity {
         tag.setPadding(dp(3), dp(2), dp(7), dp(2));
         tag.setBackground(round(Color.argb(238, 255, 255, 255), Color.rgb(226, 222, 213), 1, 18));
         tag.setElevation(dp(3));
-        TextView icon = label(glyph, glyph.length() > 2 ? 7 : 10, INK);
+        TextView icon = label(glyph, 10, INK);
         icon.setGravity(Gravity.CENTER);
         icon.setTypeface(null, android.graphics.Typeface.BOLD);
         icon.setBackground(round(Color.rgb(247, 244, 237), Color.rgb(191, 184, 171), 1, 12));
-        tag.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        tag.addView(icon, new LinearLayout.LayoutParams(dp(28), dp(28)));
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(6), 0, 0, 0);
-        TextView small = label(eyebrow, 6, MUTED);
+        TextView small = label(eyebrow, 10, MUTED);
         small.setLetterSpacing(0.07f);
-        TextView main = label(value, 9, TEXT);
+        TextView main = label(value, 10, TEXT);
         main.setTypeface(null, android.graphics.Typeface.BOLD);
         copy.addView(small);
         copy.addView(main);
@@ -1417,14 +1438,14 @@ public final class MainActivity extends Activity {
         // acceptance evidence is complete. Avoid presenting that intentional
         // fail-closed state as if the profile were malformed or untrusted.
         String profileState = profile != null && profile.verified ? "PROFILE VERIFIED" : "PROFILE REVIEW REQUIRED";
-        TextView context = label("WORKSHOP\nPHONE-FIRST  ·  " + profileState, 9, MUTED);
+        TextView context = label("WORKSHOP\nPHONE-FIRST  ·  " + profileState, 10, MUTED);
         context.setLetterSpacing(0.11f);
         context.setLineSpacing(2, 1.0f);
         // Keep the contextual copy below the centered wordmark on narrow
         // phones; a long profile state must never render underneath the logo.
         FrameLayout.LayoutParams contextLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         contextLp.leftMargin = dp(8);
-        contextLp.topMargin = dp(46);
+        contextLp.topMargin = dp(50);
         header.addView(context, contextLp);
         context.setContentDescription("Open Learn: beginner guide, materials and troubleshooting");
         context.setOnClickListener(v -> showLearnHub());
@@ -1444,8 +1465,8 @@ public final class MainActivity extends Activity {
             else showImmersiveView();
         });
         TextView machineStudy = control("A1", "Open A1 Mini 3D study", v -> showPrinterStudy());
-        leftControls.addView(printerStudy, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        LinearLayout.LayoutParams machineStudyLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        leftControls.addView(printerStudy, new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH)));
+        LinearLayout.LayoutParams machineStudyLp = new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH));
         machineStudyLp.leftMargin = dp(6);
         leftControls.addView(machineStudy, machineStudyLp);
         FrameLayout.LayoutParams leftControlsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
@@ -1456,9 +1477,9 @@ public final class MainActivity extends Activity {
         rightControls.setGravity(Gravity.CENTER_VERTICAL);
         TextView inventory = control("▦", "Workshop inventory", v -> showInventory());
         TextView menu = control("·", "Project menu", v -> showProjectMenu());
-        LinearLayout.LayoutParams printerInventoryLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        LinearLayout.LayoutParams printerInventoryLp = new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH));
         rightControls.addView(inventory, printerInventoryLp);
-        LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH));
         menuLp.leftMargin = dp(6);
         rightControls.addView(menu, menuLp);
         FrameLayout.LayoutParams rightControlsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
@@ -1491,7 +1512,7 @@ public final class MainActivity extends Activity {
         scene.setModel(null);
         stage.addView(scene, new FrameLayout.LayoutParams(-1, -1));
 
-        TextView title = label("A1 MINI\nBambu Lab\n180 × 180 × 180 MM", 9, TEXT);
+        TextView title = label("A1 MINI\nBambu Lab\n180 × 180 × 180 MM", 10, TEXT);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setLetterSpacing(0.06f);
         title.setLineSpacing(3, 1.0f);
@@ -1505,11 +1526,11 @@ public final class MainActivity extends Activity {
         logoLp.topMargin = dp(12);
         stage.addView(logo, logoLp);
         TextView close = control("×", "Close A1 Mini 3D study", v -> dialog.dismiss());
-        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         closeLp.setMargins(0, dp(14), dp(14), 0);
         stage.addView(close, closeLp);
         TextView fit = control("⊙", "Fit A1 Mini in study view", v -> scene.fitModel());
-        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams fitLp = new FrameLayout.LayoutParams(dp(TOUCH), dp(TOUCH), Gravity.TOP | Gravity.END);
         fitLp.setMargins(0, dp(68), dp(14), 0);
         stage.addView(fit, fitLp);
         // The supplied reference is a calm product configurator: callouts
@@ -1574,7 +1595,7 @@ public final class MainActivity extends Activity {
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setPadding(dp(18), dp(10), dp(18), dp(12));
         footer.setBackgroundColor(Color.WHITE);
-        TextView note = label("ALLOY  ·  A1 MINI", 9, MUTED);
+        TextView note = label("ALLOY  ·  A1 MINI", 10, MUTED);
         note.setGravity(Gravity.CENTER);
         note.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         note.setLineSpacing(1, 1.0f);
@@ -1660,10 +1681,14 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** The smallest side of anything to tap, in dp, and the smallest text, in sp. */
+    private static final int TOUCH = 48;
+    private static final float SMALLEST_TEXT = 10f;
+
     private TextView label(String text, float size, int color) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextSize(size);
+        view.setTextSize(Math.max(SMALLEST_TEXT, size));
         view.setTextColor(color);
         view.setFontFeatureSettings("kern");
         return view;
@@ -1782,7 +1807,7 @@ public final class MainActivity extends Activity {
         pill.setPadding(dp(6), dp(5), dp(11), dp(5));
         pill.setBackground(round(SURFACE, Color.rgb(216, 211, 201), 1, 24));
         pill.setElevation(dp(5));
-        TextView badge = label(glyph, glyph.length() > 2 ? 8 : 13, INK);
+        TextView badge = label(glyph, glyph.length() > 2 ? 10 : 13, INK);
         badge.setGravity(Gravity.CENTER);
         badge.setTypeface(null, android.graphics.Typeface.BOLD);
         badge.setBackground(round(Color.rgb(247, 244, 237), Color.rgb(191, 184, 171), 1, 17));
@@ -1790,7 +1815,7 @@ public final class MainActivity extends Activity {
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
         copy.setPadding(dp(6), 0, 0, 0);
-        TextView small = label(eyebrow.toUpperCase(Locale.US), 8, MUTED);
+        TextView small = label(eyebrow.toUpperCase(Locale.US), 10, MUTED);
         small.setLetterSpacing(0.08f);
         TextView main = label(value, 11, TEXT);
         main.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -2197,7 +2222,7 @@ public final class MainActivity extends Activity {
         copy.addView(care);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView status = label(item.statusLabel(), 9, statusColor);
+        TextView status = label(item.statusLabel(), 10, statusColor);
         status.setGravity(Gravity.CENTER);
         status.setTypeface(null, android.graphics.Typeface.BOLD);
         status.setLetterSpacing(0.08f);
@@ -2346,8 +2371,12 @@ public final class MainActivity extends Activity {
         EditText tiltY = field(shownTiltY, "Tilt Y (degrees)", true);
         EditText offsetX = field(shownOffsetX, "Move X (mm)", true);
         EditText offsetY = field(shownOffsetY, "Move Y (mm)", true);
-        addField(fields, scale); addField(fields, rotation); addField(fields, tiltX); addField(fields, tiltY); addField(fields, offsetX); addField(fields, offsetY);
-        TextView note = label("The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped.", 13, MUTED);
+        addField(fields, scale); addField(fields, rotation); addField(fields, tiltX); addField(fields, tiltY);
+        // One part alone always ends up in the middle of the plate, so there is nothing to type where it goes.
+        final boolean movable = PartPlacement.canMove(model);
+        if (movable) { addField(fields, offsetX); addField(fields, offsetY); }
+        TextView note = label(movable ? "The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped."
+                : "The part is printed in the middle of the plate, wherever its file has it. Any earlier slice is dropped.", 13, MUTED);
         note.setPadding(0, 18, 0, 0);
         fields.addView(note);
         showForm(new AlertDialog.Builder(this)
@@ -2360,8 +2389,8 @@ public final class MainActivity extends Activity {
                     typedNumber(rotation, shownRotation, current.rotationDegrees, -360f, 360f),
                     typedNumber(tiltX, shownTiltX, current.tiltXDegrees, -360f, 360f),
                     typedNumber(tiltY, shownTiltY, current.tiltYDegrees, -360f, 360f),
-                    typedNumber(offsetX, shownOffsetX, current.offsetX, -1_000f, 1_000f),
-                    typedNumber(offsetY, shownOffsetY, current.offsetY, -1_000f, 1_000f));
+                    movable ? typedNumber(offsetX, shownOffsetX, current.offsetX, -1_000f, 1_000f) : current.offsetX,
+                    movable ? typedNumber(offsetY, shownOffsetY, current.offsetY, -1_000f, 1_000f) : current.offsetY);
             String step = "Transform  ·  " + model.parts[partIndex].name;
             prepareModelMutation(step);
             ArrayList<MeshModel.PartTransform> before = new ArrayList<>(partTransforms);
@@ -2391,13 +2420,97 @@ public final class MainActivity extends Activity {
     private void discardResults() {
         hideResult();
         lastBatch = null;
+        // The reason an earlier slice failed belonged to what has just been changed.
+        SliceJobStore.Job job = sliceJobStore == null ? null : sliceJobStore.load();
+        if (job != null && job.state == SliceJobStore.State.FAILED) sliceJobStore.clear();
+        BatchSliceJobStore.Job batch = batchSliceJobStore == null ? null : batchSliceJobStore.load();
+        if (batch != null && batch.state == BatchSliceJobStore.State.FAILED) batchSliceJobStore.clear();
     }
 
     /** Takes this plate's result off the screen. The other plates of a batch keep theirs. */
     private void hideResult() {
+        shownSlice.dropped();
+        takeSliceOffScreen();
+    }
+
+    /** Back to the model alone. The slice stays where it is, and "Show last slice" brings it back. */
+    private void putSliceAway() {
+        shownSlice.putAway();
+        takeSliceOffScreen();
+        status.setText("Prepare  ·  " + model.displayName);
+        details.setText(modelDetails(model));
+        refreshActions();
+    }
+
+    private void takeSliceOffScreen() {
+        if (activeSliceReading != null) activeSliceReading.cancel(true);
+        activeSliceReading = null;
+        cancelPackage();
         slice = null;
         stagedArtifact = null;
-        if (viewport != null) viewport.setResult(null);
+        if (viewport != null) {
+            viewport.setToolpathOnly(false);
+            viewport.setResult(null);
+        }
+    }
+
+    private interface PackageStep { void run(PrinterTransport.Artifact artifact) throws Exception; }
+
+    /**
+     * Gets the package of the slice on screen ready on the worker thread and does {@code there} with it there, then {@code here} on screen.
+     * A change to the model, a new slice or Back cancels it.
+     */
+    private void withPackage(String doing, String failure, PackageStep there, PackageStep here) {
+        if (packaging || model == null || slice == null) return;
+        final MeshModel onScreen = model;
+        final Slicer.Result result = slice;
+        final Slicer.Config recipe = config.copy();
+        final PrinterTransport.Artifact staged = stagedArtifact;
+        final String name = artifactDisplayName();
+        final long ticket = ++packageTicket;
+        packaging = true;
+        status.setText(doing);
+        refreshActions();
+        activePackage = sliceFiles.submit(() -> {
+            Throwable problem = null;
+            PrinterTransport.Artifact ready = null;
+            try {
+                ready = PackageFile.ready(getFilesDir(), onScreen, result, recipe, name, staged, () -> viewport.thumbnailPng(512));
+                if (there != null) there.run(ready);
+            } catch (Exception | OutOfMemoryError error) {
+                problem = error;
+            }
+            final Throwable error = problem;
+            final PrinterTransport.Artifact artifact = ready;
+            mainHandler.post(() -> {
+                if (ticket != packageTicket || isFinishing()) return;
+                packaging = false;
+                activePackage = null;
+                if (artifact != null) stagedArtifact = artifact;
+                status.setText("Inspect  ·  " + result.layers.size() + " layers");
+                refreshActions();
+                try {
+                    if (error != null) Toast.makeText(this, failure + ": " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
+                    else here.run(artifact);
+                } catch (Exception | OutOfMemoryError last) {
+                    Toast.makeText(this, failure + ": " + JobFailure.reason(last), Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    private void cancelPackage() {
+        packageTicket++;
+        packaging = false;
+        if (activePackage != null) activePackage.cancel(true);
+        activePackage = null;
+    }
+
+    /** The document that is written over loses all it held, so that a shorter file does not keep the end of a longer one. */
+    private java.io.OutputStream replace(Uri document) throws IOException {
+        java.io.OutputStream output = getContentResolver().openOutputStream(document, "wt");
+        if (output == null) throw new IOException("Output destination could not be opened");
+        return output;
     }
 
     private void repairGeometry() {
@@ -2554,6 +2667,9 @@ public final class MainActivity extends Activity {
         } else if (batchSlicing) {
             Button busy = action("Slicing plates…", null); busy.setEnabled(false);
             Button cancel = action("Cancel", v -> cancelBatchSlice()); cancel.setTextColor(RED);
+        } else if (packaging) {
+            Button busy = action("Checking the file…", null); busy.setEnabled(false);
+            Button cancel = action("Cancel", v -> onBackPressed()); cancel.setTextColor(RED);
         } else if (slicing) {
             Button busy = action("Slicing…", null); busy.setEnabled(false);
             Button cancel = action("Cancel", v -> cancelSlice()); cancel.setTextColor(RED);
@@ -2572,6 +2688,10 @@ public final class MainActivity extends Activity {
             action("Prepare", v -> showPrepare());
             Button sliceButton = action("Slice", v -> startSlice());
             sliceButton.setTextColor(GOLD);
+            if (shownSlice.canComeBack()) action("Show last slice", v -> {
+                status.setText(OPENING_SLICE);
+                openFinishedSlice(true, true);
+            });
             if (hasPrinterRecovery()) {
                 Button review = action("Review printer job", v -> showPrinterStatus());
                 review.setTextColor(RED);
@@ -2646,6 +2766,7 @@ public final class MainActivity extends Activity {
         if (repairingGeometry) return "Repairing";
         if (batchSlicing) return "Slicing plates";
         if (slicing) return "Slicing";
+        if (packaging) return "Checking the file";
         if (printerBusy) return "Sending job";
         if (printActive) return "Printer status";
         if (model == null) return "Start a project";
@@ -2659,7 +2780,7 @@ public final class MainActivity extends Activity {
      */
     private void openArcContext() {
         if (projectTransferring || batchTransferring || visualizing || importing || modeling
-                || repairingGeometry || batchSlicing || slicing || printerBusy || printActive) {
+                || repairingGeometry || batchSlicing || slicing || packaging || printerBusy || printActive) {
             showActiveArcOperation();
             return;
         }
@@ -2746,9 +2867,7 @@ public final class MainActivity extends Activity {
         selected = Math.max(0, Math.min(max, selected));
         layerSeek.setMax(max);
         if (layerSeek.getProgress() != selected) layerSeek.setProgress(selected);
-        Slicer.Layer layer = slice.layers.get(selected);
-        layerInspectorLabel.setText(String.format(Locale.US, resultMark(slice) + "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
-                selected + 1, slice.layers.size(), layer.z, layer.segments.size()));
+        layerInspectorLabel.setText(resultMark(slice) + ViewWords.layer(slice, selected));
     }
 
     private void addHistoryActions() {
@@ -2804,28 +2923,19 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Pair a printer and slice a validated artifact first", Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            // A foreground slice can finish without a GLES surface. Re-stage
-            // only at the user-visible handoff so LAN uploads always carry a
-            // Bambu-recognized preview without coupling the service to UI.
-            if (!ArtifactStore.hasThumbnail(stagedArtifact.sourceFile)) {
-                stagedArtifact = ArtifactStore.stage(getFilesDir(), model, slice, config,
-                        artifactDisplayName(), viewport.thumbnailPng(512));
+        // A slice can finish while nothing is on screen, so its package may still lack the picture a Bambu printer shows.
+        withPackage("Printer  ·  checking the package…", "Printer preview staging failed", null, artifact -> {
+            if (BuildConfig.PHYSICAL_PILOT_ENABLED) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Upload controlled pilot package?")
+                        .setMessage("PILOT BUILD · This can upload only the pinned bundled A1 Mini PLA fixture with supports off. It collects acceptance evidence; it does not qualify ordinary direct printing.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Upload pilot", (dialog, which) -> beginPrinterUpload(credentials))
+                        .show();
+                return;
             }
-        } catch (Exception | OutOfMemoryError error) {
-            Toast.makeText(this, "Printer preview staging failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
-            return;
-        }
-        if (BuildConfig.PHYSICAL_PILOT_ENABLED) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Upload controlled pilot package?")
-                    .setMessage("PILOT BUILD · This can upload only the pinned bundled A1 Mini PLA fixture with supports off. It collects acceptance evidence; it does not qualify ordinary direct printing.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Upload pilot", (dialog, which) -> beginPrinterUpload(credentials))
-                    .show();
-            return;
-        }
-        beginPrinterUpload(credentials);
+            beginPrinterUpload(credentials);
+        });
     }
 
     private void beginPrinterUpload(PrinterCredentialStore.Credentials credentials) {
@@ -3432,7 +3542,7 @@ public final class MainActivity extends Activity {
     private void writeProfileExport(Uri uri) {
         try {
             byte[] data = ProfileCatalog.serialize(profile);
-            try (java.io.OutputStream output = getContentResolver().openOutputStream(uri)) {
+            try (java.io.OutputStream output = replace(uri)) {
                 if (output == null) throw new IOException("Output destination could not be opened");
                 output.write(data);
                 output.flush();
@@ -3732,7 +3842,7 @@ public final class MainActivity extends Activity {
         if (review.profile != null) {
             Slicer.Config theirs = config.copy();
             review.profile.applyTo(theirs);
-            if (sameConfig(theirs, config)) review = review.withoutProfile();
+            if (SliceRestore.sameConfig(theirs, config)) review = review.withoutProfile();
         }
         if (review.isEmpty()) return false;
         final ProfileCatalog.Profile offered = review.profile;
@@ -4289,8 +4399,8 @@ public final class MainActivity extends Activity {
             TextView favouriteToggle = label("♡", 26, INK);
             favouriteToggle.setGravity(Gravity.CENTER);
             favouriteToggle.setContentDescription("Add to favourites");
-            selectedHeader.addView(favouriteToggle, new LinearLayout.LayoutParams(dp(42), dp(36)));
-            page.addView(selectedHeader, atLeast(selectedHeader, -1, 38));
+            selectedHeader.addView(favouriteToggle, new LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH)));
+            page.addView(selectedHeader, atLeast(selectedHeader, -1, TOUCH));
             TextView selectedProvenance = label("", 11, MUTED);
             selectedProvenance.setLineSpacing(1, 1.0f);
             page.addView(selectedProvenance, atLeast(selectedProvenance, -1, 46));
@@ -5068,7 +5178,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Visualization image is no longer available", Toast.LENGTH_SHORT).show();
             return;
         }
-        try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+        try (java.io.OutputStream out = replace(uri)) {
             if (out == null) throw new IOException("Output destination could not be opened");
             out.write(png);
             out.flush();
@@ -5249,30 +5359,13 @@ public final class MainActivity extends Activity {
             }
             pruneModelCache();
         }
-        boolean restoredBatch = restoreBatchResultForActivePlate(restoreTransform);
-        boolean restoredForeground = !restoredBatch && restoreForegroundSliceIfMatching();
         modelMeta.setText(viewportDisplayName(name) + "\n" + profileShortLabel());
-        status.setText(restoredBatch || restoredForeground ? "Inspect  ·  " + slice.layers.size() + " layers" : "Prepare  ·  " + name);
-        details.setText(restoredBatch || restoredForeground
-                ? String.format(Locale.US, resultMark(slice) + "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
-                slice.printTimeSeconds < 0f ? "time pending" : formatDuration(slice.printTimeSeconds), slice.warnings)
-                : modelDetails(model));
+        status.setText("Prepare  ·  " + name);
+        details.setText(modelDetails(model));
         refreshActions();
+        openFinishedSlice(false, false);
+        refreshSliceUi();
         refreshBatchSliceUi();
-    }
-
-    private boolean restoreBatchResultForActivePlate(boolean restoreTransform) {
-        if (!restoreTransform || lastBatch == null) return false;
-        for (BatchSliceJobController.PlateResult plate : lastBatch.plates) {
-            if (plate.plate.index != activePlateIndex) continue;
-            model = plate.model;
-            slice = plate.slice;
-            stagedArtifact = plate.artifact;
-            viewport.setModel(model);
-            viewport.setResult(slice);
-            return true;
-        }
-        return false;
     }
 
     private MeshModel rebuildModel(String name) throws Exception {
@@ -5540,6 +5633,7 @@ public final class MainActivity extends Activity {
             sliceCouldNotStart(jobId, error.getMessage());
             return;
         }
+        clearOldSliceFolders();
         activeSliceRequest = importExecutor.submit(() -> {
             try {
                 String modelHash = SliceRequestStore.write(getFilesDir(), jobId, requested, recipe, name);
@@ -5611,9 +5705,8 @@ public final class MainActivity extends Activity {
         int current = viewport.getSelectedLayer() < 0 ? slice.layers.size() - 1 : viewport.getSelectedLayer();
         int next = Math.max(0, Math.min(slice.layers.size() - 1, current + delta));
         viewport.setSelectedLayer(next);
-        Slicer.Layer layer = slice.layers.get(next);
-        status.setText(String.format(Locale.US, "Inspect  ·  layer %d / %d  ·  Z %.2f mm  ·  %d segments",
-                next + 1, slice.layers.size(), layer.z, layer.segments.size()));
+        status.setText("Inspect  ·  " + ViewWords.layer(slice, next));
+        updateLayerInspector();
     }
 
     private void showInspection() {
@@ -5634,6 +5727,7 @@ public final class MainActivity extends Activity {
                 "Selected layer\n%d / %d  ·  Z %.2f mm  ·  %d segments\n\nFilament estimate\n%.1f mm\n\nPrint time estimate\n%s\n\nTravel\n%s\n\nWarnings\n%d\n\nEngine\n%s",
                 layer.index + 1, slice.layers.size(), layer.z, layer.segments.size(), slice.filamentMm, time,
                 slice.travelMm < 0f ? "Not reported" : String.format(Locale.US, "%.1f mm", slice.travelMm), slice.warnings, engine)
+                + (slice.previewLayers < 0 ? "" : "\n\nPREVIEW\nThis file has more paths than fit in memory: " + ViewWords.previewEnd(slice) + ".")
                 + engineLimits(slice);
         new AlertDialog.Builder(this)
                 .setTitle("Toolpath inspection")
@@ -5755,13 +5849,8 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Slice a model before sharing a package", Toast.LENGTH_SHORT).show();
             return;
         }
-        ArtifactValidator.Report report = ArtifactValidator.validate(model, slice, config);
-        if (!report.isValid()) {
-            Toast.makeText(this, "Sharing blocked: " + report.summary(), Toast.LENGTH_LONG).show();
-            return;
-        }
         String handoffBlock = BambuHandyHandoff.validationBlockReason(
-                report.isValid(), slice.engineVerified, profile != null && profile.verified,
+                true, slice.engineVerified, profile != null && profile.verified,
                 SupportEngineStatus.physicalPrintReady(config, slice));
         if (handoffBlock != null) {
             new AlertDialog.Builder(this)
@@ -5771,49 +5860,36 @@ public final class MainActivity extends Activity {
                     .show();
             return;
         }
-        try {
-            if (stagedArtifact == null || stagedArtifact.sourceFile == null
-                    || stagedArtifact.sourceFile.length() != stagedArtifact.sizeBytes
-                    || !ArtifactStore.sha256(stagedArtifact.sourceFile).equalsIgnoreCase(stagedArtifact.sha256)) {
-                stagedArtifact = ArtifactStore.stage(getFilesDir(), model, slice, config,
-                        artifactDisplayName(), viewport.thumbnailPng(512));
+        final Slicer.Config recipe = config.copy();
+        withPackage("Share  ·  checking the package…", "The package was not shared", artifact -> {
+            try {
+                GcodePackageValidator.validateForPhysicalPrint(artifact.sourceFile, recipe);
+            } catch (IOException notPrinterReady) {
+                throw new IOException("it did not pass the print-readiness checks. " + notPrinterReady.getMessage()
+                        + " You can save it to look at, but not to print.", notPrinterReady);
             }
-            GcodePackageValidator.validateForPhysicalPrint(stagedArtifact.sourceFile, config);
-            Uri uri = ArtifactShareProvider.uriFor(getPackageName(), stagedArtifact.displayName);
-            if (preferBambuHandy) {
-                Intent targeted = BambuHandyHandoff.targetedShare(uri);
-                if (BambuHandyHandoff.canHandle(getPackageManager(), targeted)) {
-                    try {
-                        startActivity(targeted);
-                        Toast.makeText(this,
-                                "Bambu Handy opened. Confirm its import result; recipient compatibility is not yet verified.",
-                                Toast.LENGTH_LONG).show();
-                    } catch (ActivityNotFoundException disappeared) {
-                        // Package resolution and launch are not atomic: Handy
-                        // may be removed or updated between those operations.
-                        Toast.makeText(this,
-                                "Bambu Handy is no longer available. Choose another recipient.",
-                                Toast.LENGTH_LONG).show();
-                        startActivity(BambuHandyHandoff.chooserShare(uri));
-                    }
-                } else {
-                    Toast.makeText(this,
-                            "Bambu Handy is unavailable for this package type. Choose a recipient manually.",
-                            Toast.LENGTH_LONG).show();
-                    startActivity(BambuHandyHandoff.chooserShare(uri));
-                }
-            } else {
-                startActivity(BambuHandyHandoff.chooserShare(uri));
+        }, artifact -> openShareTarget(ArtifactShareProvider.uriFor(getPackageName(), artifact.displayName), preferBambuHandy));
+    }
+
+    private void openShareTarget(Uri uri, boolean preferBambuHandy) {
+        Intent targeted = BambuHandyHandoff.targetedShare(uri);
+        if (preferBambuHandy && BambuHandyHandoff.canHandle(getPackageManager(), targeted)) {
+            try {
+                startActivity(targeted);
+                Toast.makeText(this,
+                        "Bambu Handy opened. Confirm its import result; recipient compatibility is not yet verified.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            } catch (ActivityNotFoundException disappeared) {
+                // Handy may be removed or updated between the question and the launch.
+                Toast.makeText(this, "Bambu Handy is no longer available. Choose another recipient.", Toast.LENGTH_LONG).show();
             }
-        } catch (IOException notPrinterReady) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Package failed print-readiness checks")
-                    .setMessage(notPrinterReady.getMessage() + "\n\nThe file was not shared. You can save it to look at, but not to print.")
-                    .setPositiveButton("Understood", null)
-                    .show();
-        } catch (Exception | OutOfMemoryError error) {
-            Toast.makeText(this, "Package sharing failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
+        } else if (preferBambuHandy) {
+            Toast.makeText(this,
+                    "Bambu Handy is unavailable for this package type. Choose a recipient manually.",
+                    Toast.LENGTH_LONG).show();
         }
+        startActivity(BambuHandyHandoff.chooserShare(uri));
     }
 
     private void openViewExport() {
@@ -5843,7 +5919,7 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "3D view capture failed", Toast.LENGTH_LONG).show();
                 return;
             }
-            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+            try (java.io.OutputStream out = replace(uri)) {
                 if (out == null) throw new IOException("Output destination could not be opened");
                 out.write(png);
                 out.flush();
@@ -5855,38 +5931,16 @@ public final class MainActivity extends Activity {
     }
 
     private void writeExport(Uri uri) {
-        ArtifactValidator.Report report = ArtifactValidator.validate(model, slice, config);
-        if (!report.isValid()) {
-            Toast.makeText(this, "Export blocked: " + report.summary(), Toast.LENGTH_LONG).show();
+        if (packaging) {
+            Toast.makeText(this, "Finish or cancel the current export first", Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            if (stagedArtifact == null || stagedArtifact.sourceFile == null
-                    || stagedArtifact.sourceFile.length() != stagedArtifact.sizeBytes
-                    || !ArtifactStore.sha256(stagedArtifact.sourceFile).equalsIgnoreCase(stagedArtifact.sha256)
-                    || !ArtifactStore.hasThumbnail(stagedArtifact.sourceFile)) {
-                stagedArtifact = ArtifactStore.stage(getFilesDir(), model, slice, config, artifactDisplayName(), viewport.thumbnailPng(512));
+        final boolean printable = canPrint(slice);
+        withPackage("Export  ·  checking and writing the file…", "Export failed", artifact -> {
+            try (java.io.OutputStream output = replace(uri)) {
+                PackageFile.copy(artifact, output);
             }
-        } catch (Exception | OutOfMemoryError error) {
-            Toast.makeText(this, "Export staging failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
-            return;
-        }
-        try (java.io.OutputStream out = getContentResolver().openOutputStream(uri);
-             java.io.InputStream input = new java.io.FileInputStream(stagedArtifact.sourceFile)) {
-            if (out == null) throw new IllegalArgumentException("Output destination could not be opened");
-            byte[] buffer = new byte[32 * 1024];
-            int read;
-            long written = 0L;
-            while ((read = input.read(buffer)) != -1) {
-                if (read == 0) continue;
-                written += read;
-                if (written > stagedArtifact.sizeBytes) throw new IOException("Export source changed while copying");
-                out.write(buffer, 0, read);
-            }
-            if (written != stagedArtifact.sizeBytes) throw new IOException("Export destination received an incomplete artifact");
-            out.flush();
-            Toast.makeText(this, canPrint(slice) ? "Exported .gcode.3mf" : PrintMark.SAVED, Toast.LENGTH_LONG).show();
-        } catch (Exception e) { Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+        }, artifact -> Toast.makeText(this, printable ? "Exported .gcode.3mf" : PrintMark.SAVED, Toast.LENGTH_LONG).show());
     }
 
     private void showRecipe() {
@@ -6067,14 +6121,17 @@ public final class MainActivity extends Activity {
             next.firstLayerHeight = typedNumber(firstLayer, FieldValues.text(opened.firstLayerHeight, 3), opened.firstLayerHeight, 0.08f, 0.40f);
             if (!infill.getText().toString().trim().equals(FieldValues.text(opened.infill * 100, 3)))
                 next.infill = typedNumber(infill, 0f, 100f) / 100f;
+            // What this printer can do; the review before slicing and the check of the finished file use the same numbers.
+            float coldestNozzle = (float) GcodeSafetyValidator.COLDEST_PRINT_C, hottestNozzle = (float) GcodeSafetyValidator.nozzleLimit(opened.printer);
+            float hottestBed = (float) GcodeSafetyValidator.bedLimit(opened.printer);
             next.perimeters = typedWhole(perimeters, 1, 20);
             next.topLayers = typedWhole(topLayers, 0, 100);
             next.bottomLayers = typedWhole(bottomLayers, 0, 100);
-            next.nozzleTemperature = typedNumber(nozzleTemperature, FieldValues.text(opened.nozzleTemperature, 3), opened.nozzleTemperature, 0f, 400f);
+            next.nozzleTemperature = typedNumber(nozzleTemperature, FieldValues.text(opened.nozzleTemperature, 3), opened.nozzleTemperature, coldestNozzle, hottestNozzle);
             next.firstLayerNozzleTemperature = typedNumber(firstLayerNozzleTemperature,
-                    FieldValues.text(opened.firstLayerNozzleTemperature, 3), opened.firstLayerNozzleTemperature, 0f, 400f);
-            next.bedTemperature = typedNumber(bedTemperature, 0f, 150f);
-            next.firstLayerBedTemperature = typedNumber(firstLayerBedTemperature, 0f, 150f);
+                    FieldValues.text(opened.firstLayerNozzleTemperature, 3), opened.firstLayerNozzleTemperature, coldestNozzle, hottestNozzle);
+            next.bedTemperature = typedNumber(bedTemperature, 0f, hottestBed);
+            next.firstLayerBedTemperature = typedNumber(firstLayerBedTemperature, 0f, hottestBed);
             String plate = selectedChoice(buildPlateTypes, plateShown);
             if (!plate.equals(plateShown)) next.nativeSettings.put("curr_bed_type", plate);
             BuildPlate.keep(next.nativeSettings, plate, false, next.bedTemperature);
@@ -6116,7 +6173,7 @@ public final class MainActivity extends Activity {
             recipeNumber(treeDiameter, RecipeNumber.treeDiameter(style), opened, next);
             recipeNumber(treeDiameterAngle, RecipeNumber.TREE_THICKENING, opened, next);
             recipeNumber(treeWallCount, RecipeNumber.TREE_WALLS, opened, next);
-            if (sameConfig(next, config)) return;
+            if (SliceRestore.sameConfig(next, config)) return;
             projectStore.saveRecipe(next);
             copyConfig(next, config);
             discardResults();
@@ -6337,7 +6394,7 @@ public final class MainActivity extends Activity {
     /** Hands plates that passed the review to the service, exactly as they were reviewed. */
     private void saveBatchRequest(ArrayList<PlateStore.Plate> plates, Slicer.Config recipe) {
         if (printerBusy || importing || slicing || batchSlicing || projectTransferring || batchTransferring) return;
-        lastBatch = null;
+        discardResults();
         final String jobId = BatchSliceRequestStore.newJobId();
         final String displayName = currentPlateLabel();
         final int populated = populatedPlateCount(plates);
@@ -6345,6 +6402,7 @@ public final class MainActivity extends Activity {
         activeBatchSliceJobId = jobId;
         status.setText("Batch  ·  saving an offline request…");
         refreshActions();
+        clearOldSliceFolders();
         activeBatchSnapshot = importExecutor.submit(() -> {
             try {
                 BatchSliceRequestStore.write(getFilesDir(), getContentResolver(), jobId, plates, recipe, displayName);
@@ -6407,7 +6465,7 @@ public final class MainActivity extends Activity {
         for (BatchSliceJobController.PlateResult plate : result.plates) {
             Slicer.Result slice = plate.slice;
             message.append("Plate ").append(plate.plate.index + 1).append("  ·  ").append(plate.plate.name)
-                    .append("\n").append(slice.layers.size()).append(" layers  ·  ")
+                    .append("\n").append(plate.layers).append(" layers  ·  ")
                     .append(String.format(Locale.US, "%.0f mm", slice.filamentMm));
             if (slice.printTimeSeconds >= 0f) message.append("  ·  ").append(formatDuration(slice.printTimeSeconds));
             message.append("\n");
@@ -6455,7 +6513,7 @@ public final class MainActivity extends Activity {
                     output.flush();
                 }
                 BatchArtifactArchive.validate(temporary);
-                try (java.io.OutputStream output = getContentResolver().openOutputStream(destination);
+                try (java.io.OutputStream output = replace(destination);
                      java.io.InputStream input = new java.io.FileInputStream(temporary)) {
                     if (output == null) throw new IOException("The batch destination could not be opened");
                     byte[] buffer = new byte[32 * 1024];
@@ -6529,10 +6587,9 @@ public final class MainActivity extends Activity {
         if (kept == null) return false;
         activePlateIndex = kept.index;
         updatePlateMarker();
-        boolean result = model != null && (restoreBatchResultForActivePlate(true) || restoreForegroundSliceIfMatching());
-        status.setText(model == null ? currentPlateLabel() + "  ·  Import a model to begin"
-                : (result ? "Inspect  ·  " : "Prepare  ·  ") + model.displayName);
+        status.setText(model == null ? currentPlateLabel() + "  ·  Import a model to begin" : "Prepare  ·  " + model.displayName);
         refreshActions();
+        openFinishedSlice(false, false);
         return true;
     }
 
@@ -6787,7 +6844,7 @@ public final class MainActivity extends Activity {
                             uri -> getContentResolver().openInputStream(uri), inventoryStore.snapshot(), thumbnail,
                             modelHistory, projectProfile);
                 }
-                try (java.io.OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                try (java.io.OutputStream output = replace(destination)) {
                     if (output == null) throw new IllegalArgumentException("The project destination could not be opened");
                     java.nio.file.Files.copy(built.toPath(), output);
                 }
@@ -7397,11 +7454,24 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Finish or cancel the active printer job first", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (slice != null) { hideResult(); refreshActions(); status.setText("Prepare  ·  " + model.displayName); return; }
+        if (packaging) {
+            cancelPackage();
+            status.setText("Inspect  ·  " + (slice == null ? "" : slice.layers.size() + " layers"));
+            refreshActions();
+            return;
+        }
+        if (slice != null && viewport.isToolpathOnly()) {
+            viewport.setToolpathOnly(false);
+            status.setText("Inspect  ·  model view");
+            refreshActions();
+            return;
+        }
+        if (slice != null) { putSliceAway(); return; }
         super.onBackPressed();
     }
 
     @Override protected void onPause() {
+        onScreen = false;
         try {
             saveCurrentPlate();
         } catch (RuntimeException error) {
@@ -7412,8 +7482,16 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    /** With Alloy open the screen itself says how the slice went. */
+    private void dropSliceNotice() {
+        android.app.NotificationManager manager = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager != null) manager.cancel(SliceJobService.RESULT_NOTIFICATION_ID);
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        onScreen = true;
+        dropSliceNotice();
         if (viewport != null) viewport.onHostResume();
         refreshPrinterUi();
         refreshSliceUi();
@@ -7453,6 +7531,7 @@ public final class MainActivity extends Activity {
         if (activeBatchSnapshot != null && !BatchSliceJobService.ownsAnyJob()) activeBatchSnapshot.cancel(true);
         if (activeProfileImport != null) activeProfileImport.cancel(true);
         importExecutor.shutdownNow();
+        sliceFiles.shutdownNow();
         mainHandler.removeCallbacksAndMessages(null);
         if (sliceJobs != null) sliceJobs.close();
         if (batchSliceJobs != null) batchSliceJobs.close();

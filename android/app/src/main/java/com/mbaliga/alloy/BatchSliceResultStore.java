@@ -50,7 +50,10 @@ public final class BatchSliceResultStore {
         writeManifest(batchDir, entries);
     }
 
-    /** Rehydrate only a completed, fully manifested batch; partial results are never exposed. */
+    /**
+     * What a completed batch came to, after checking every plate against its files; partial results are never exposed. The plates are read
+     * one after the other and only their numbers are kept.
+     */
     public static BatchSliceJobController.BatchResult read(File filesDir, ContentResolver resolver,
                                                             BatchSliceRequestStore.Request request,
                                                             File batchDir) throws Exception {
@@ -62,25 +65,42 @@ public final class BatchSliceResultStore {
         HashSet<Integer> expected = new HashSet<>();
         ArrayList<BatchSliceJobController.PlateResult> results = new ArrayList<>();
         for (PlateStore.Plate plate : request.plates) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Batch check cancelled");
             if (plate == null || !expected.add(plate.index)) throw new IOException("Batch request plates are invalid");
-            JSONObject encoded = entries.get(plate.index);
-            if (encoded == null) throw new IOException("Batch result is missing a plate");
-            int index = encoded.getInt("index");
-            if (index != plate.index || !plate.name.equals(encoded.getString("name")))
-                throw new IOException("Batch result plate identity does not match its request");
-            File resultDir = plateDirectory(new File(batchDir, RESULTS), index);
-            Slicer.Result slice = SliceResultStore.read(resultDir, request.config);
-            String artifactName = encoded.getString("artifact_name");
-            long size = encoded.getLong("artifact_size");
-            String sha256 = encoded.getString("artifact_sha256");
-            PrinterTransport.Artifact artifact = ArtifactStore.recover(filesDir, artifactName, size, sha256, request.config);
-            verifyMetrics(encoded, slice);
-            MeshModel model = BatchSliceJobController.loadPlate(resolver, filesDir, plate, request.config);
-            Slicer.validate(model, request.config);
-            results.add(new BatchSliceJobController.PlateResult(plate, model, slice, artifact));
+            results.add(numbers(filesDir, resolver, request, batchDir, entries, plate));
         }
         if (results.size() != entries.size()) throw new IOException("Batch result contains an unexpected plate");
         return new BatchSliceJobController.BatchResult(results);
+    }
+
+    /** A method of its own, so that nothing of one plate is still held while the next one is read. */
+    private static BatchSliceJobController.PlateResult numbers(File filesDir, ContentResolver resolver, BatchSliceRequestStore.Request request,
+                                                               File batchDir, HashMap<Integer, JSONObject> entries,
+                                                               PlateStore.Plate plate) throws Exception {
+        Slicer.validate(BatchSliceJobController.loadPlate(resolver, filesDir, plate, request.config), request.config);
+        SliceRestore.Found found = read(filesDir, request, batchDir, entries, plate);
+        return new BatchSliceJobController.PlateResult(plate, null, found.slice, found.artifact).numbers();
+    }
+
+    /** Everything of one plate, for the moment it is on screen; null when the batch has no such plate. */
+    static SliceRestore.Found readPlate(File filesDir, BatchSliceRequestStore.Request request, File batchDir, int index) throws Exception {
+        for (PlateStore.Plate plate : request.plates)
+            if (plate.index == index) return read(filesDir, request, batchDir, readEntries(batchDir), plate);
+        return null;
+    }
+
+    private static SliceRestore.Found read(File filesDir, BatchSliceRequestStore.Request request, File batchDir,
+                                           HashMap<Integer, JSONObject> entries, PlateStore.Plate plate) throws Exception {
+        JSONObject encoded = entries.get(plate.index);
+        if (encoded == null) throw new IOException("Batch result is missing a plate");
+        int index = encoded.getInt("index");
+        if (index != plate.index || !plate.name.equals(encoded.getString("name")))
+            throw new IOException("Batch result plate identity does not match its request");
+        PrinterTransport.Artifact artifact = ArtifactStore.recover(filesDir, encoded.getString("artifact_name"), encoded.getLong("artifact_size"),
+                encoded.getString("artifact_sha256"), request.config);
+        Slicer.Result slice = SliceResultStore.read(plateDirectory(new File(batchDir, RESULTS), index), request.config);
+        verifyMetrics(encoded, slice);
+        return new SliceRestore.Found(slice, artifact);
     }
 
     private static HashMap<Integer, JSONObject> readEntries(File batchDir) throws IOException {

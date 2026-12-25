@@ -50,6 +50,13 @@ static void gcodeTests() {
     auto radius = inspectGcode(S(prefix + "G3 X90 Y90 R40 E0.4\nM104 S0\nM140 S0\n"), v);
     CHECK(!radius.isValid() && contains(radius.summary(), "radius arcs"));
 
+    const std::string heated = "M140 S60\nM104 S220\nM190 S60\nM109 S220\n" + strictValid;
+    CHECK(inspectGcode(S(heated), v).isValid());
+    auto coldNozzle = inspectGcode(S(replaceAll(heated, "S220", "S145")), v);
+    CHECK_MSG(contains(coldNozzle.summary(), "nozzle heater is off"), coldNozzle.summary());
+    auto hotBed = inspectGcode(S(replaceAll(heated, "S60", "S90")), v);
+    CHECK_MSG(contains(hotBed.summary(), "limit of 80"), hotBed.summary());
+
     CHECK_EQ(inspectGcode(S(strictValid), BuildVolume{0, 180, 180}).summary(), std::string("G-code safety build volume is invalid"));
     CHECK_EQ(inspectGcode(S(strictValid), BuildVolume{std::nanf(""), 180, 180}).summary(),
              std::string("G-code safety build volume is invalid"));

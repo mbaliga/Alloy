@@ -41,6 +41,16 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         XCTAssertTrue(missing.summary.contains("M140 S0"), missing.summary)
     }
 
+    func testTemperaturesThePrinterCannotUseAreRefused() {
+        let v = BuildVolume()
+        let heated = "M140 S60\nM104 S220\nM190 S60\nM109 S220\n" + strictValid
+        XCTAssertTrue(GcodeSafetyValidator.inspect(heated, volume: v).isValid)
+        let cold = GcodeSafetyValidator.inspect(heated.replacingOccurrences(of: "S220", with: "S145"), volume: v)
+        XCTAssertTrue(cold.summary.contains("nozzle heater is off"), cold.summary)
+        let hot = GcodeSafetyValidator.inspect(heated.replacingOccurrences(of: "S60", with: "S90"), volume: v)
+        XCTAssertTrue(hot.summary.contains("limit of 80"), hot.summary)
+    }
+
     func testToleranceBoundaryAcceptsHalfMillimetre() {
         let v = BuildVolume()
         let atEdge = strictValid.replacingOccurrences(of: "X10 Y10", with: "X180.5 Y10")

@@ -13,8 +13,10 @@ import java.util.zip.ZipInputStream;
  * are intentionally ignored. No ZIP entry is ever used as a filesystem path.
  */
 public final class ModelBundleExtractor {
-    public static final int MAX_ENTRIES = 64;
-    public static final long MAX_ENTRY_BYTES = 64L * 1024L * 1024L;
+    public static final int MAX_MODELS = 64;
+    /** Pictures, licences and folders around the models; more than this is no download of someone's design. */
+    static final int MAX_ENTRIES = 4_096;
+    public static final long MAX_ENTRY_BYTES = ModelStore.MAX_MODEL_BYTES;
     public static final long MAX_TOTAL_BYTES = 256L * 1024L * 1024L;
     private static final int ZIP_SIGNATURE_BYTES = 4;
 
@@ -81,22 +83,22 @@ public final class ModelBundleExtractor {
     }
 
     public static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input) throws IOException {
-        return extract(appFilesDir, input, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
+        return extract(appFilesDir, input, MAX_MODELS, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES);
     }
 
     /** Limits are injectable only within this package so edge cases can be tested without huge fixtures. */
     static ArrayList<Extracted> extract(java.io.File appFilesDir, InputStream input,
-                                        int maxEntries, long maxEntryBytes, long maxTotalBytes) throws IOException {
+                                        int maxModels, long maxEntryBytes, long maxTotalBytes) throws IOException {
         // Serialize bundle rollback with cache writers so failed imports cannot
         // remove a content-addressed model another operation has just reused.
         synchronized (ModelStore.class) {
         if (appFilesDir == null || input == null) throw new IllegalArgumentException("model bundle inputs are required");
-        if (maxEntries < 1 || maxEntryBytes < 1 || maxTotalBytes < 1)
+        if (maxModels < 1 || maxEntryBytes < 1 || maxTotalBytes < 1)
             throw new IllegalArgumentException("model bundle limits must be positive");
 
         ArrayList<Extracted> result = new ArrayList<>();
         long[] totalBytes = {0L};
-        int entries = 0, companions = 0;
+        int entries = 0;
         boolean projectArchive = false;
         try (ZipInputStream zip = new ZipInputStream(input, ZipNames.LENIENT)) {
             ZipEntry entry;
@@ -104,8 +106,7 @@ public final class ModelBundleExtractor {
             while ((entry = zip.getNextEntry()) != null) {
                 String path = validateEntryPath(entry.getName());
                 boolean macCompanion = isMacCompanion(path);
-                if (macCompanion ? ++companions > maxEntries : ++entries > maxEntries)
-                    throw new IOException("Model bundle has too many entries");
+                if (++entries > MAX_ENTRIES) throw new IOException("Model bundle has too many files");
                 String lowerPath = path.toLowerCase(Locale.US);
                 if (lowerPath.equals("alloy-project.json") || lowerPath.endsWith("/alloy-project.json"))
                     projectArchive = true;
@@ -113,6 +114,8 @@ public final class ModelBundleExtractor {
                 boolean modelEntry = !entry.isDirectory() && !macCompanion && isSupportedMesh(path);
                 BoundedEntryInputStream bounded =
                         new BoundedEntryInputStream(zip, maxEntryBytes, maxTotalBytes, totalBytes);
+                if (modelEntry && result.size() >= maxModels)
+                    throw new IOException("This ZIP holds more than " + maxModels + " models. Unpack it and open the ones you need.");
                 if (modelEntry) {
                     String name = displayName(path);
                     ModelStore.Materialized materialized =

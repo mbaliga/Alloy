@@ -15,7 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Slices each non-empty project plate in sequence and stages every result.
+ * Slices each non-empty project plate in sequence and stages every result, holding one plate's paths at a time.
  *
  * A batch is deliberately a sequence of ordinary Alloy artifacts rather than
  * one printer transaction: Bambu LAN upload/start remains a one-plate,
@@ -41,13 +41,30 @@ public final class BatchSliceJobController {
         public final MeshModel model;
         public final Slicer.Result slice;
         public final PrinterTransport.Artifact artifact;
+        public final int layers;
 
         PlateResult(PlateStore.Plate plate, MeshModel model, Slicer.Result slice,
                     PrinterTransport.Artifact artifact) {
+            this(plate, model, slice, artifact, slice == null || slice.layers == null ? 0 : slice.layers.size());
+        }
+
+        private PlateResult(PlateStore.Plate plate, MeshModel model, Slicer.Result slice,
+                            PrinterTransport.Artifact artifact, int layers) {
             this.plate = plate;
             this.model = model;
             this.slice = slice;
             this.artifact = artifact;
+            this.layers = layers;
+        }
+
+        /**
+         * The numbers without the model, the G-code and the paths. Eight plates of those do not fit in a phone's memory together, so
+         * only this much is kept of each; {@link BatchSliceResultStore#readPlate} brings the rest back for the plate on screen.
+         */
+        PlateResult numbers() {
+            return new PlateResult(plate, null, new Slicer.Result("", new ArrayList<>(), slice.filamentMm, slice.warnings, slice.engineId,
+                    slice.engineVerified, slice.printTimeSeconds, slice.printTimeSource, slice.travelMm, slice.supportFilamentMm,
+                    slice.startupFilamentMm, slice.previewLayers), artifact, layers);
         }
     }
 
@@ -60,7 +77,7 @@ public final class BatchSliceJobController {
 
         public int totalLayers() {
             int total = 0;
-            for (PlateResult result : plates) total += result.slice.layers == null ? 0 : result.slice.layers.size();
+            for (PlateResult result : plates) total += result.layers;
             return total;
         }
 
@@ -165,8 +182,8 @@ public final class BatchSliceJobController {
                     plate.name + "-plate-" + (plate.index + 1), null, staged);
             staged.add(artifact.displayName);
             PlateResult result = new PlateResult(plate, model, slice, artifact);
-            results.add(result);
             if (plateCallback != null) plateCallback.onPlate(result, index + 1, nonEmpty.size());
+            results.add(result.numbers());
             notify(listener, (index + 1) * 100 / nonEmpty.size(), "Ready  ·  " + plate.name);
         }
         return new BatchResult(results);
