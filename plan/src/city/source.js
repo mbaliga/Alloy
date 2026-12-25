@@ -33,7 +33,8 @@ export async function ask(server, query, { stop, tell, get = fetch, tries = 3, n
     if (r.ok) { try { const j = await r.json(); if (!/timed out|out of memory/i.test(j.remark || '')) return j; busy = true; } catch (e) { if (e.name === 'AbortError') throw e; busy = true; } }
     if (!busy) throw new Error(`The street server said no (${r.status}).`); if (i + 1 >= tries) throw new Error('The free street server is busy right now. Try again in a few minutes. Your region stays drawn.');
     const after = Number(r.headers?.get?.('retry-after')) || 0; if (after > 90) throw new Error(`The free street server is busy and asks for a wait of ${Math.ceil(after / 60)} minutes. Your region stays drawn, so you can try again then.`); // its own wish, never cut short
-    const s = Math.max(5, after || 30 * 2 ** i); for (let k = s; k > 0; k--) { tell?.({ busy: k }); await nap(1000, stop); } tell?.({ busy: 0 });
+    const s = Math.max(5, after || 60); // a page cannot read the wait that this server asks for; it was 60 seconds when seen from outside a page
+    for (let k = s; k > 0; k--) { tell?.({ busy: k }); await nap(1000, stop); } tell?.({ busy: 0 });
   }
 }
 const why = (e) => { if (e.name === 'AbortError') throw e; throw e instanceof TypeError ? new Error('This page cannot reach the street server. Check the connection, or open a file instead.') : e; };

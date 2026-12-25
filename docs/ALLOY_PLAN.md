@@ -77,7 +77,7 @@ Plan keeps the planner's own work as steps on a separate layer over an untouched
 | --- | --- | --- |
 | OpenStreetMap picture tiles | [No guarantee, commercial use can be cut off, no bulk or offline copies](https://operations.osmfoundation.org/policies/tiles/) | Uses none. Plan draws its own map |
 | Main Overpass server (street data) | [For the OpenStreetMap community, commercial use discouraged](https://wiki.openstreetmap.org/wiki/Overpass_API) | Not used |
-| [Private.coffee Overpass](https://overpass.private.coffee) (street data) | Free, commercial use allowed, no set limit, asks to be told of more than 10 requests a second, no promise that it stays up | Default for now. The address can be changed in Settings. It was busy all four times it was asked on 25 Dec 2026. Plan waits as long as the server says, tries twice more in plain sight, and keeps the region for later |
+| [Private.coffee Overpass](https://overpass.private.coffee) (street data) | Free, commercial use allowed, no set limit, asks to be told of more than 10 requests a second, no promise that it stays up | Default for now. The address can be changed in Settings. It was busy on the first four tries on 25 Dec 2026 and answered on the fifth, after one wait. Plan waits as long as the server says, tries twice more in plain sight, and keeps the region for later |
 | [OpenFreeMap](https://openfreemap.org) (the city map) | [Free, commercial use allowed, no limit on views, credit required, no guarantee](https://openfreemap.org/tos/). No bulk or offline copies | Draws the first page's map from it, in Plan's colours. Nothing is stored |
 | [Public Nominatim](https://operations.osmfoundation.org/policies/nominatim/) (place search) | No search-as-you-type, one request a second, commercial apps warned off | Not used. Plan carries its own list of cities and searches it on the device |
 
@@ -165,4 +165,4 @@ So: own files for the main cities, the paid street server for everywhere else on
 - **Map gaps.** Lane counts are often missing. Plan says how much it filled in, and a wrong guess changes the answer.
 - **Scope.** This category has swallowed good projects. Each stage has to be useful alone.
 - **Devices.** Touch was tried in a simulated browser only. A real phone, iPad and pen come next.
-- **Live map requests.** The first page and opening a region were tested with stand-ins for both servers, and with real Hyderabad data carried as files. On 25 Dec 2026 the real map server drew Bengaluru whole. The real street server was busy all four times it was asked, so a region of another city has not been opened live yet.
+- **Live map requests.** The first page and opening a region were tested with stand-ins for both servers, and with real Hyderabad data carried as files. On 25 Dec 2026 a region of Bengaluru was opened from the real servers, map and streets, after four tries that only met a busy street server.

@@ -15,8 +15,8 @@ Branch `claude/plan-city-start-1iyl3z`. Asked for by Madhav on 25 Dec 2026: "pla
 | The plan is cut to the shape, and the edge does not distort the traffic | MET on four parts of Hyderabad | Table below |
 | Link, file and sample still there, second to the city | MET, under "Other ways to start" | |
 | Works by touch | MET at phone, iPad and desktop sizes in Chrome and in WebKit, Safari's engine. **Not tried on a real phone or iPad** | `start-ui.mjs` |
-| Live servers | **The map works, the streets have not been seen to come.** On 25 Dec 2026 a check on GitHub's machines drew Bengaluru from OpenFreeMap with every tile there. The free street server was busy that time and the three times before | `npm run test:start -- --live`, by hand only |
-| A busy street server | MET. The person sees it is busy, Plan asks again after 30 and 60 seconds or as long as the server says, then leaves it to them. The region stays, also after a reload, with "Try again" | `start-ui.mjs`, `city.test.mjs` |
+| Live servers | MET, once. On 25 Dec 2026 a check on GitHub's machines drew Bengaluru from OpenFreeMap with every tile there, and opened 13 km of its streets from the free street server after 40 seconds: busy at first, then an answer. The four tries before that only met a busy server | `npm run test:start -- --live`, by hand only |
+| A busy street server | MET. The person sees it is busy, Plan asks again after a minute, twice, or as long as the server says, then leaves it to them. The region stays, also after a reload, with "Try again" | `start-ui.mjs`, `city.test.mjs` |
 
 ## Traffic at the edge
 
