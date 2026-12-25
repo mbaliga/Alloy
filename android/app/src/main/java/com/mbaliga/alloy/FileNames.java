@@ -1,5 +1,7 @@
 package com.mbaliga.alloy;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Locale;
 
 /** Names of model files that have to fit in a list or a project. */
@@ -17,6 +19,28 @@ final class FileNames {
             return cut(name, limit - ending.length()) + tail;
         }
         return cut(name, limit);
+    }
+
+    /** The name a file from Alloy is offered under, without the ending of the model it is made from. Letters of every language stay. */
+    static String forSaving(String name) {
+        String value = name == null ? "" : name.replaceAll("[^\\p{L}\\p{M}\\p{N}._-]+", "_").replaceAll("(?i)(\\.(stl|obj|3mf|step|stp|gcode))+$", "")
+                .replaceAll("^[._-]+|[_-]+$", "");
+        // A file system counts bytes, and room is left for the ending.
+        while (value.getBytes(StandardCharsets.UTF_8).length > 150) value = cut(value, value.length() - 1);
+        return value.isEmpty() ? "Alloy" : value;
+    }
+
+    /** A project is called after its first model, and says how many plates it has when there are more: "Plate 1" would be the name of them all. */
+    static String forProject(ArrayList<PlateStore.Plate> plates) {
+        PlateStore.Plate first = null;
+        int filled = 0;
+        if (plates != null) for (PlateStore.Plate plate : plates) {
+            if (plate == null || plate.names.isEmpty()) continue;
+            if (first == null || plate.index < first.index) first = plate;
+            filled++;
+        }
+        if (first == null) return "Alloy-project";
+        return forSaving(first.names.get(0)) + (filled > 1 ? "-" + filled + "-plates" : "");
     }
 
     /** Never half of a letter that takes two places. */

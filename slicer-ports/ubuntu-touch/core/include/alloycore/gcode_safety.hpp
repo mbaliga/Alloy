@@ -28,6 +28,13 @@ private:
     static constexpr double kRoundingMm = 0.05;
 };
 
+/// A part of the plate where the printer cannot print, although the head can go there, in millimetres from the front left of the plate.
+struct NoPrintRectangle {
+    double left = 0, front = 0, right = 0, back = 0;
+    /// Whether a straight line comes further into it than this.
+    bool crossedBy(double fromX, double fromY, double toX, double toY, double slack) const;
+};
+
 /// Build volume for the strict preflight. Defaults are the Bambu A1 Mini plate (180 mm cube).
 struct BuildVolume {
     float bedX = 180.0f;
@@ -44,6 +51,18 @@ struct BuildVolume {
     float firstLayerHeight = 1.0f;
     /// False for a material that is printed on a cold bed.
     bool heatsBed = true;
+    std::vector<NoPrintRectangle> noPrint;
+
+    /// The plate of a P1S. Its front left corner is the bed_exclude_area of "Bambu Lab P1S 0.4 nozzle.json" of Bambu Studio at the
+    /// revision that the Android app's P1S profiles name (da8b44ee34dd349f2ae0df3f1cbae366df482354).
+    static BuildVolume p1s() {
+        BuildVolume plate;
+        plate.bedX = plate.bedY = 256;
+        plate.bedZ = 250;
+        plate.bedLimit = 100;
+        plate.noPrint = {{0, 0, 18, 28}};
+        return plate;
+    }
 
     /// Of these printers only the A1 mini has a plate of this size.
     std::optional<HeadReach> reach() const {
@@ -71,7 +90,7 @@ constexpr std::size_t kMaxGcodeLineChars = 1u * 1024u * 1024u;
 /// Non-strict inspection (format-level checks only). `nullopt` behaves like Java null.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8);
 /// Strict inspection: homing before printing, the first line on the plate and not in the air above it, both heaters within their limits, hot through the last extrusion and off
-/// after it, no more plastic than the lines can hold, every line (incl. arc extrema) on the plate and every other move where the head can go.
+/// after it, no more plastic than the lines can hold, every line (incl. arc extrema) on the plate, outside the part of it that the printer keeps free, and every other move where the head can go.
 /// A `nullopt` volume falls back to the non-strict inspection, as Java does for a null config.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8, const std::optional<BuildVolume>& volume);
 

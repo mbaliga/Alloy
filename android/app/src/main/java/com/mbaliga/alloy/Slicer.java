@@ -41,6 +41,12 @@ public final class Slicer {
         public int perimeters = 2;
         public int topLayers = 5;
         public int bottomLayers = 3;
+        /** What presets start from, and what their 0, "automatic", stands for here. */
+        static final float AUTOMATIC_SUPPORT_ANGLE = 30f;
+
+        /** The angle supports are planned with. */
+        float supportAngle() { return supportThresholdDegrees > 0f ? supportThresholdDegrees : AUTOMATIC_SUPPORT_ANGLE; }
+
         /** Additional safe scalar settings projected from the selected profile. */
         public final LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>();
 
@@ -654,6 +660,15 @@ public final class Slicer {
             if (index < 0 || index * 3 + 2 >= mesh.vertices.length)
                 throw new IllegalArgumentException("Mesh contains an invalid triangle index");
         }
+        // Both engines put the middle of the model on the middle of the plate.
+        double[] reached = noPrintArea(config).reachedBy(mesh.vertices, mesh.triangles, config.bedX / 2d - ((double) mesh.minX + mesh.maxX) / 2d,
+                config.bedY / 2d - ((double) mesh.minY + mesh.maxY) / 2d);
+        if (reached != null) throw new IllegalArgumentException("Part of the model lies in " + NoPrintArea.place(reached, config.bedX, config.bedY)
+                + ", which the printer keeps free. Turn the model or make it smaller" + (mesh.parts != null && mesh.parts.length > 1 ? ", or arrange its parts." : "."));
+    }
+
+    static NoPrintArea noPrintArea(Config config) {
+        return NoPrintArea.of(config.nativeSettings, GcodeSafetyValidator.printer(config.nativeSettings, config.printer), config.bedX, config.bedY);
     }
 
     private static boolean finite(float value) {

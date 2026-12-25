@@ -44,6 +44,17 @@ final class StlReaderTests: XCTestCase {
 
     func testTruncatedBinaryFallsBackToAsciiPathAndFailsClosed() {
         var d = binaryStl([[0, 0, 0, 1, 0, 0, 0, 1, 0]]); d.removeLast(10)
-        XCTAssertThrowsError(try StlReader.read(d))
+        XCTAssertThrowsError(try StlReader.read(d)) { XCTAssertEqual($0 as? StlError, .cutOff(0, of: 1)) }
+    }
+
+    /// A large one is said to be too large, whole or cut off, and is not taken for a text with a line that never ends.
+    func testLargeBinaryIsSaidToBeTooLargeOrCutOff() {
+        var d = [UInt8](repeating: 0, count: 84 + 2_000_001 * 50)
+        d[80] = 0x81; d[81] = 0x84; d[82] = 0x1E
+        XCTAssertThrowsError(try StlReader.read(d)) { XCTAssertEqual($0 as? StlError, .tooLarge) }
+        d.removeLast(d.count - 3_000_000)
+        XCTAssertThrowsError(try StlReader.read(d)) { XCTAssertEqual($0 as? StlError, .tooLarge) }
+        d[80] = 0x80
+        XCTAssertThrowsError(try StlReader.read(d)) { XCTAssertEqual($0 as? StlError, .cutOff(59_998, of: 2_000_000)) }
     }
 }

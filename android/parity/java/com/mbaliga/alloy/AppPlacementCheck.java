@@ -360,6 +360,62 @@ public final class AppPlacementCheck {
         }
     }
 
+    private static Slicer.Config p1s() throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        AppRecipeCheck.bundled("p1s-0.4-pla-basic.json").applyTo(config);
+        return config;
+    }
+
+    private static MeshModel boxes(float[]... sizes) throws Exception {
+        java.util.ArrayList<MeshModel> boxes = new java.util.ArrayList<>();
+        for (float[] size : sizes) boxes.add(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", size[0], size[1], size[2]));
+        return boxes.size() == 1 ? boxes.get(0) : MeshModel.combine("boxes", boxes, null, 256f);
+    }
+
+    private static String refusal(MeshModel model, Slicer.Config config) throws Exception {
+        return String.join(" ", PreparationValidator.validate(model, config, AppRecipeCheck.bundled("p1s-0.4-pla-basic.json")).errors);
+    }
+
+    static void nothingIsPrintedInTheCornerThatThePrinterKeepsFree() throws Exception {
+        Slicer.Config p1s = p1s(), other = p1s();
+        other.printer = "Bambu Lab A1";
+        other.nativeSettings.put("printer_model", "Bambu Lab A1");
+        other.nativeSettings.remove(NoPrintArea.KEY);
+        MeshModel tile = boxes(new float[]{240f, 240f, 2f});
+        require(refusal(tile, p1s).contains("front left corner of the plate (18 × 28 mm)"), "a tile over the corner: " + refusal(tile, p1s));
+        require(refusal(tile, other).isEmpty(), "on a printer without such a corner: " + refusal(tile, other));
+        // Beside the corner on one side is enough, and so is a round one whose box alone reaches it.
+        for (float[] fits : new float[][]{{219f, 250f, 2f}, {250f, 199f, 2f}}) require(refusal(boxes(fits), p1s).isEmpty(), fits[0] + " × " + fits[1] + ": " + refusal(boxes(fits), p1s));
+        MeshModel round = ModelWorkbench.create(ModelWorkbench.Primitive.CYLINDER, "round", 240f, 240f, 2f);
+        require(refusal(round, p1s).isEmpty(), "a round tile: " + refusal(round, p1s));
+        try {
+            Slicer.validate(tile, p1s);
+            throw new AssertionError("a batch would slice it");
+        } catch (IllegalArgumentException expected) { require(expected.getMessage().contains("keeps free"), expected.getMessage()); }
+        // What gets into a file all the same is found there.
+        MeshModel inside = boxes(new float[]{40f, 40f, 1f});
+        p1s.layerHeight = p1s.firstLayerHeight = 0.2f;
+        String gcode = AppFilesCheck.slice(inside, p1s).gcode;
+        require(GcodeSafetyValidator.inspect(gcode, p1s).isValid(), GcodeSafetyValidator.inspect(gcode, p1s).summary());
+        int first = gcode.indexOf("\nG1 X");
+        String through = gcode.substring(0, first) + "\nG1 X10 Y10 E1 F1200" + gcode.substring(first);
+        require(GcodeSafetyValidator.inspect(through, p1s).summary().contains("the printer keeps free at line"), GcodeSafetyValidator.inspect(through, p1s).summary());
+        require(GcodeSafetyValidator.inspect(through, other).isValid(), GcodeSafetyValidator.inspect(through, other).summary());
+        String travel = gcode.substring(0, first) + "\nG0 X10 Y10 F9000\nG0 X90 Y90" + gcode.substring(first);
+        require(GcodeSafetyValidator.inspect(travel, p1s).isValid(), "the head may go there: " + GcodeSafetyValidator.inspect(travel, p1s).summary());
+    }
+
+    static void arrangedPartsStayOutOfThatCorner() throws Exception {
+        Slicer.Config p1s = p1s();
+        // Three rows; the last one is short, so there is a free corner, but not the one at the front left.
+        MeshModel plates = boxes(new float[]{120f, 75f, 2f}, new float[]{120f, 75f, 2f}, new float[]{120f, 75f, 2f}, new float[]{120f, 75f, 2f}, new float[]{120f, 75f, 2f});
+        MeshModel plain = place(plates, UPRIGHT, PartPlacement.arranged(plates, UPRIGHT, new ArrayList<>(), 256f, 256f, 2f));
+        MeshModel clear = place(plates, UPRIGHT, PartPlacement.arranged(plates, UPRIGHT, new ArrayList<>(), 256f, 256f, 2f, Slicer.noPrintArea(p1s)));
+        require(refusal(plain, p1s).contains("arrange its parts") && refusal(clear, p1s).isEmpty(), refusal(plain, p1s) + " / " + refusal(clear, p1s));
+        AppFilesCheck.near(plain.maxX - plain.minX, clear.maxX - clear.minX, 0.01f, "the same rows");
+        AppFilesCheck.near(plain.maxY - plain.minY, clear.maxY - clear.minY, 0.01f, "the same rows");
+    }
+
     static void twoWholeBoxesThatShareASideAreStillTwo() throws Exception {
         for (float[] other : new float[][]{{20, 40, 0, 20, 0, 20}, {0, 20, 0, 20, 20, 40}}) {
             MeshModel two = parts(new float[]{0, 20, 0, 20, 0, 20}, other);

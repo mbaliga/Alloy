@@ -312,11 +312,17 @@ public final class ProfileCatalog {
         boolean supports = ofProcess.bool("supports", processFrom.supports, "enable_support", "support_material", "supports");
         double threshold = ofProcess.number("support angle", processFrom.supportThresholdDegrees,
                 "support_threshold_angle", "support_material_threshold", "support_threshold_degrees");
-        double travel = ofProcess.number("speeds", processFrom.travelSpeed, "travel_speed", "travel_speed_mm_s");
-        double outer = ofProcess.number("speeds", processFrom.outerWallSpeed, "outer_wall_speed", "outer_wall_speed_mm_s");
-        double inner = ofProcess.number("speeds", processFrom.innerWallSpeed, "inner_wall_speed", "inner_wall_speed_mm_s");
-        double infillSpeed = ofProcess.number("speeds", processFrom.infillSpeed, "sparse_infill_speed", "infill_speed", "infill_speed_mm_s");
-        double initialSpeed = ofProcess.number("speeds", processFrom.initialLayerSpeed, "initial_layer_speed", "initial_layer_speed_mm_s");
+        // In Bambu Studio, OrcaSlicer and PrusaSlicer 0 is no angle but leaves it to the program.
+        if (threshold == 0d) {
+            threshold = Slicer.Config.AUTOMATIC_SUPPORT_ANGLE;
+            if (ofProcess.has("support_threshold_angle", "support_material_threshold", "support_threshold_degrees"))
+                notes.add(String.format(Locale.US, "Its support angle is automatic. Alloy uses %.0f° for that; the recipe can change it.", threshold));
+        }
+        double travel = ofProcess.speed("speeds", processFrom.travelSpeed, "travel_speed", "travel_speed_mm_s");
+        double outer = ofProcess.speed("speeds", processFrom.outerWallSpeed, "outer_wall_speed", "outer_wall_speed_mm_s");
+        double inner = ofProcess.speed("speeds", processFrom.innerWallSpeed, "inner_wall_speed", "inner_wall_speed_mm_s");
+        double infillSpeed = ofProcess.speed("speeds", processFrom.infillSpeed, "sparse_infill_speed", "infill_speed", "infill_speed_mm_s");
+        double initialSpeed = ofProcess.speed("speeds", processFrom.initialLayerSpeed, "initial_layer_speed", "initial_layer_speed_mm_s");
         String material = ofFilament.words("material", filamentFrom.material, "filament_type", "material");
         double diameter = ofFilament.number("filament diameter", filamentFrom.filamentDiameter, "filament_diameter", "diameter_mm");
         double nozzleTemp = ofFilament.number("nozzle temperature", filamentFrom.nozzleTemperature,
@@ -354,6 +360,12 @@ public final class ProfileCatalog {
             String value = importedNativeValue(nativeKey, entry.getKey(), entry.getValue(), all);
             if (value.length() <= 4_096 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0)
                 nativeSettings.put(nativeKey, value);
+        }
+        // -1 stands for as many interface layers under the support as over it.
+        String under = "support_material_bottom_interface_layers", over = nativeSettings.get("support_material_interface_layers");
+        if (FieldValues.first(nativeSettings.get(under), 0f) == -1f) {
+            if (over == null) nativeSettings.remove(under);
+            else nativeSettings.put(under, over);
         }
         nativeSettings.put("printer_model", printerModel);
         // Presets hold a temperature for every plate; the one that counts is that of the plate the recipe is for.
@@ -407,6 +419,13 @@ public final class ProfileCatalog {
         double number(String what, double fallback, String... keys) {
             double value = ProfileCatalog.number(own, all, Double.NaN, keys);
             if (!Double.isNaN(value)) return value;
+            missing(what);
+            return fallback;
+        }
+
+        /** OrcaSlicer can give a speed as a share of what the filament can melt. That is not a number of millimetres per second. */
+        double speed(String what, double fallback, String... keys) {
+            if (!text(own, all, keys).endsWith("%")) return number(what, fallback, keys);
             missing(what);
             return fallback;
         }

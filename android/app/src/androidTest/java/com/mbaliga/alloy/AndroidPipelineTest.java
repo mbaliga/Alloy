@@ -2227,7 +2227,7 @@ public final class AndroidPipelineTest {
             ProjectArchive.ImportedProject imported = ProjectArchive.read(
                     new ByteArrayInputStream(archive.toByteArray()), destination);
             Assert.assertEquals("bow-parts.obj", imported.plates.get(0).names.get(0));
-            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().endsWith("0001.obj"));
+            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().matches(".*/models/[0-9a-f]{64}\\.obj"));
         } finally {
             deleteRecursively(destination);
         }
@@ -2255,7 +2255,7 @@ public final class AndroidPipelineTest {
             ProjectArchive.ImportedProject imported = ProjectArchive.read(
                     new ByteArrayInputStream(archive.toByteArray()), destination);
             Assert.assertEquals("chassis.step", imported.plates.get(0).names.get(0));
-            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().endsWith("0001.step"));
+            Assert.assertTrue(imported.plates.get(0).uris.get(0).getPath().matches(".*/models/[0-9a-f]{64}\\.step"));
         } finally {
             deleteRecursively(destination);
         }

@@ -475,6 +475,53 @@ class SourceRulesTest(unittest.TestCase):
         self.assertIn("changes++;", methods["discardResults"])
         self.assertIn("Cancel", methods["refreshActions"][methods["refreshActions"].index("(modeling)"):][:300])
 
+    def test_long_work_never_lands_on_another_plate(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        opened = methods["stillOpen"]
+        for part in ("model == onScreen", "plate == activePlateIndex", "!importing"): self.assertIn(part, opened)
+        # Whatever is made of the model on another thread and put on the plate afterwards asks first.
+        for name, body in methods.items():
+            for block in re.finditer(r"importExecutor\.submit\(\(\) -> \{(.*?)\n        \}\);", body, re.S):
+                back = block[1][block[1].find("mainHandler.post("):]
+                if re.search(r"\bsourceModel = |\bmodel = |then\.run\(|applyLoadedModel\(", back) and name != "loadUris":
+                    self.assertIn("stillOpen(onScreen, ", back, name)
+        self.assertIn("modelWork(", methods["startNativeBoolean"])
+        self.assertNotIn("importExecutor", methods["startNativeBoolean"])
+        self.assertIn("stillOpen(", methods["modelWork"])
+        self.assertIn("stillOpen(", methods["repairGeometry"])
+        # Another model or an empty plate ends the work on this one, and nothing is sliced while the model is being changed.
+        for name in ("loadUris", "showEmptyPlate"):
+            for stop in ("cancelModeling();", "cancelGeometryRepair();"): self.assertIn(stop, methods[name], name)
+        for name in ("beginSlice", "beginBatchSliceAfterPermission"):
+            for busy in ("modeling", "repairingGeometry"): self.assertRegex(methods[name], rf"\|\| {busy}\b", name)
+
+    def test_an_opened_project_has_its_files_for_good(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        loading = methods["loadUris"]
+        for store in ("plateStore", "modelHistoryStore"):
+            self.assertLess(loading.index(store + ".readdress(moved)"), loading.index("applyLoadedModel(combined"))
+        # Until it is opened or turned down, nothing but the question on the screen knows its files.
+        self.assertIn("offeredProject = imported;", methods["offerImportedProject"])
+        self.assertIn("offeredProject.referencedPlates()", methods["pruneModelCache"])
+        self.assertIn("projectTransferring", methods["pruneModelCache"].split("return;")[0])
+        self.assertEqual(methods["offerImportedProject"].count("forgetOffer(imported)"), 2)
+
+    def test_files_are_offered_under_the_name_of_the_model(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        titles = re.findall(r"putExtra\(Intent\.EXTRA_TITLE, (.*)\);", text)
+        self.assertGreaterEqual(len(titles), 4)
+        for title in titles:
+            self.assertRegex(title, r"FileNames\.for|^\"", title)
+            self.assertNotIn("currentPlateLabel", title)
+
+    def test_the_recipe_takes_the_layer_heights_of_its_nozzle(self):
+        form = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        for field in ("layerHeight", "firstLayerHeight"):
+            self.assertRegex(form, rf"next\.{field} = typedNumber\([^;]*LayerHeights\.least\(opened\), LayerHeights\.most\(opened\)\);")
+        self.assertRegex(form, r"next\.supportThresholdDegrees = typedNumber\([^;]*opened\.supportAngle\(\), 1f, 90f\);")
+        # What is written into a file is the angle that was used, not the 0 for automatic.
+        self.assertNotIn("number(config.supportThresholdDegrees)", (JAVA / "GcodePackageWriter.java").read_text(encoding="utf-8"))
+
     def test_the_keystore_makes_its_own_iv(self):
         found = 0
         for path in JAVA.glob("*CredentialStore.java"):

@@ -226,7 +226,11 @@ public final class MeshModel {
         if (data.length >= 84) {
             long count = Integer.toUnsignedLong(ByteBuffer.wrap(data, 80, 4)
                     .order(ByteOrder.LITTLE_ENDIAN).getInt());
-            if (count > 0 && 84L + count * 50L <= data.length) {
+            boolean whole = 84L + count * 50L <= data.length;
+            // Text holds no zero byte, so with one the four bytes are a number, also when the file is cut off.
+            if (count > 0 && !whole && data[83] == 0) throw new IOException(String.format(Locale.US,
+                    "This STL file breaks off after %,d of %,d triangles. Save or download it again.", (data.length - 84) / 50, count));
+            if (count > 0 && whole) {
                 if (count > triangleLimit(Runtime.getRuntime().maxMemory())) throw new IOException(tooLarge(count));
                 float[] vs = new float[(int) count * 9];
                 ByteBuffer b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);

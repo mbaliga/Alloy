@@ -16,7 +16,7 @@ Waydroid would not be a port either (owner ruling OQ-21) and nothing here depend
 
 | Capability | Ubuntu Touch today | Evidence class |
 |---|---|---|
-| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `slicer-ports/ubuntu-touch/core` `inspectGcode` + streaming `GcodeStream` | BUILT-HERE (x86_64, gcc 13): the 3,841-case golden corpus produced by the real Java class matches exactly |
+| G-code safety preflight (same invariants as Android, incl. bed/Z/arc bounds) | `slicer-ports/ubuntu-touch/core` `inspectGcode` + streaming `GcodeStream` | BUILT-HERE (x86_64, gcc 13): the 4,341-case golden corpus produced by the real Java class matches exactly |
 | Plate arrangement (best-fit shelf, 0/90 deg) | `planPlate` | BUILT-HERE: 670-case bit-exact float parity vs Java (356 are error cases; includes 70 boundary cases around the 0.0001 epsilon, and a mutated epsilon is detected) |
 | STL import (binary + ASCII), bounds | `readStl` | BUILT-HERE: unit tests only; not corpus-diffed against Java |
 | Preparation session (import, remove, plate review) | `PreparationSession` | BUILT-HERE: unit tests |

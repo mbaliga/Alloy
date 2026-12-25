@@ -19,7 +19,7 @@ final class NativeSettings {
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9_]+");
     /** Source-verified projections plus explicitly bounded parity experiments. */
     private static final Set<String> APPROVED_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "arc_fitting", "bottom_fill_pattern", "bottom_solid_min_thickness", "bridge_fan_speed", "bridge_flow_ratio", "bridge_speed", "brim_object_gap", "brim_separation", "brim_type", "brim_width",
+            "arc_fitting", "bed_exclude_area", "bottom_fill_pattern", "bottom_solid_min_thickness", "bridge_fan_speed", "bridge_flow_ratio", "bridge_speed", "brim_object_gap", "brim_separation", "brim_type", "brim_width",
             "chamber_temperature", "complete_objects", "cool_plate_temp", "cool_plate_temp_initial_layer", "curr_bed_type", "default_acceleration", "deretract_speed", "dont_support_bridges", "draft_shield",
             "elefant_foot_compensation", "enable_dynamic_overhang_speeds", "external_perimeter_acceleration", "external_perimeter_extrusion_width", "extrusion_width", "filament_cost", "filament_density",
             "filament_max_volumetric_speed", "filament_minimal_purge_on_wipe_tower", "filament_soluble", "filament_vendor", "fill_angle", "fill_pattern", "set_other_flow_ratios",

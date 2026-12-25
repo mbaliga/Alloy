@@ -1,6 +1,6 @@
 # Java <-> Swift parity corpus (G-code safety)
 
-`gen_gcode_corpus.py` writes 3,841 deterministic cases. `GcodeParityDump.java.txt` is the
+`gen_gcode_corpus.py` writes 4,341 deterministic cases. `GcodeParityDump.java.txt` is the
 harness (compile it next to the *unmodified* `GcodeSafetyValidator.java` plus a 3-line stub of
 `Slicer.Config`, defaults 180/180/180) that produced
 `AlloyCore/Tests/AlloyCoreTests/Fixtures/gcode_parity.golden.tsv` with the real JVM.

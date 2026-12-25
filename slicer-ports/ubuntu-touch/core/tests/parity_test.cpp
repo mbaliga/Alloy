@@ -45,7 +45,7 @@ static void gcodeParity() {
         if (f.size() != 4) { CHECK_MSG(false, "bad line " + std::to_string(n)); continue; }
         std::string g;
         for (std::size_t i = 0; i + 1 < f[1].size(); i += 2) g.push_back(static_cast<char>(std::stoi(f[1].substr(i, 2), nullptr, 16)));
-        GcodeSafetyReport r = f[0] == "1" ? inspectGcode(g, BuildVolume{}) : inspectGcode(g);
+        GcodeSafetyReport r = f[0] == "2" ? inspectGcode(g, BuildVolume::p1s()) : f[0] == "1" ? inspectGcode(g, BuildVolume{}) : inspectGcode(g);
         std::string flags;
         for (bool b : {r.hasAbsolutePositioning, r.hasExtrusionMode, r.hasStopTemperature, r.hasStopBed, r.hasHoming,
                        r.hasMotion, r.hasPrintableMotion}) flags += b ? '1' : '0';

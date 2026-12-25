@@ -113,6 +113,27 @@ public final class PlateStore {
         for (Plate plate : values) if (plate.lacksPackingWidth()) save(plate.packedFor(width));
     }
 
+    /** Which files are kept at another address than the one a plate had for them. Empty unless each has exactly one. */
+    static java.util.Map<String, Uri> moved(ArrayList<Uri> had, ArrayList<Uri> have) {
+        java.util.HashMap<String, Uri> result = new java.util.HashMap<>();
+        if (had == null || have == null || had.size() != have.size()) return result;
+        for (int index = 0; index < had.size(); index++) {
+            if (had.get(index) == null || have.get(index) == null) return new java.util.HashMap<>();
+            Uri earlier = result.put(had.get(index).toString(), have.get(index));
+            if (earlier != null && !earlier.equals(have.get(index))) return new java.util.HashMap<>();
+        }
+        for (Uri uri : had) if (uri.equals(result.get(uri.toString()))) result.remove(uri.toString());
+        return result;
+    }
+
+    /** Files that were moved are the same files, so every plate with one of them follows. */
+    public void readdress(java.util.Map<String, Uri> moved) {
+        for (Plate plate : plates()) {
+            Plate followed = plate.readdressed(moved);
+            if (followed != plate) save(followed);
+        }
+    }
+
     /** The width several files are laid out in on a printer with this recipe. */
     static float packingWidth(Slicer.Config config) {
         float width = config == null ? 180f : config.bedX;
@@ -337,6 +358,14 @@ public final class PlateStore {
             if (!lacksPackingWidth()) return this;
             return new Plate(index, name, uris, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart, partTransforms,
                     geometryRepairEnabled, width);
+        }
+
+        /** This plate, with the new addresses of files that were moved. */
+        Plate readdressed(java.util.Map<String, Uri> moved) {
+            ArrayList<Uri> now = new ArrayList<>();
+            for (Uri uri : uris) now.add(moved.containsKey(uri.toString()) ? moved.get(uri.toString()) : uri);
+            return now.equals(uris) ? this : new Plate(index, name, now, names, scale, rotationDegrees, tiltXDegrees, tiltYDegrees, selectedPart,
+                    partTransforms, geometryRepairEnabled, packingWidth);
         }
 
         public static Plate empty(int index) {

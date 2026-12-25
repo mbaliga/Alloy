@@ -76,6 +76,14 @@ static void gcodeTests() {
     CHECK(!inspectGcode(S(start + first + "G1 X182 E3 F3000\n" + end), v).isValid());
     CHECK(!inspectGcode(S(start + purge + first + end), BuildVolume{256, 256, 256}).isValid());
 
+    // A P1S keeps the front left corner of its plate free: the head may go there, lines may not.
+    const std::string there = "G0 X30 Y30 F9000\nG1 Z0.2 F600\n";
+    auto on = [&](const std::string& body) { return inspectGcode(S(start + there + body + end), BuildVolume::p1s()); };
+    CHECK_MSG(on("G1 X90 Y30 E2.5\nG0 X5 Y5\nG0 X30 Y30\nG1 X30 Y5 E1\n").isValid(), on("G1 X90 Y30 E2.5\n").summary());
+    for (const char* line : {"G1 X10 Y10 E1\n", "G0 X-0.2 Y40\nG1 X40 Y-0.2 E2\n", "G0 X30 Y5\nG3 X5 Y35 I-25 J5 E2\nG2 X5 Y35 I0 J-20 E3\n"})
+        CHECK_MSG(contains(on(line).summary(), "the printer keeps free at line"), on(line).summary());
+    CHECK(inspectGcode(S(start + there + "G1 X10 Y10 E1\n" + end), v).isValid());
+
     auto hot = inspectGcode(S("G90\nM83\nG1 X1 Y1 E1\nM104 S200\n"));
     CHECK(!hot.hasStopTemperature);
 
@@ -131,7 +139,15 @@ static void stlTests() {
     CHECK(!broken.ok && contains(broken.error, "triangle 2"));
     auto trunc = binaryStl({{0, 0, 0, 1, 0, 0, 0, 1, 0}});
     trunc.resize(trunc.size() - 10);
-    CHECK(!readStl(trunc).ok);
+    CHECK_EQ(readStl(trunc).error, std::string("The file breaks off after 0 of 1 triangles. Save or download it again."));
+    // A large one is said to be too large, whole or cut off, and is not taken for a text with a line that never ends.
+    std::vector<std::uint8_t> large(84 + 2000001u * 50u, 0);
+    large[80] = 0x81; large[81] = 0x84; large[82] = 0x1E;
+    CHECK_EQ(readStl(large).error, std::string("The model has 2000001 triangles, and this app opens up to 2000000. Export it with fewer."));
+    large.resize(3000000);
+    CHECK(contains(readStl(large).error, "2000001 triangles"));
+    large[80] = 0x80;
+    CHECK_EQ(readStl(large).error, std::string("The file breaks off after 59998 of 2000000 triangles. Save or download it again."));
     CHECK(!readStl(bytes("solid x\nvertex 1 2 3\nvertex 1 inf 3\nvertex 0 0 1\n")).ok);  // non-finite rejected
 }
 

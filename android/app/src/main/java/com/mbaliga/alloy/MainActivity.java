@@ -2629,7 +2629,8 @@ public final class MainActivity extends Activity {
         }
         if (repairingGeometry || modeling || sourceModel == null || model == null) return;
         prepareModelMutation("Repair geometry");
-        final MeshModel input = sourceModel;
+        final MeshModel input = sourceModel, onScreen = model;
+        final int openPlate = activePlateIndex;
         final String name = model.displayName;
         final float[] plate = plateTransform();
         final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
@@ -2646,7 +2647,7 @@ public final class MainActivity extends Activity {
                     if (repairId != activeGeometryRepairId || !repairingGeometry || isFinishing()) return;
                     repairingGeometry = false;
                     activeGeometryRepair = null;
-                    if (sourceModel != input) { refreshActions(); return; }
+                    if (!stillOpen(onScreen, openPlate)) { refreshActions(); return; }
                     try {
                         sourceModel = result.mesh;
                         model = repaired.model;
@@ -3652,7 +3653,7 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, safeName(profile.name) + ".alloy-profile.json");
+        intent.putExtra(Intent.EXTRA_TITLE, FileNames.forSaving(profile.name) + ".alloy-profile.json");
         startActivityForResult(intent, REQUEST_PROFILE_EXPORT);
     }
 
@@ -3759,6 +3760,9 @@ public final class MainActivity extends Activity {
         final boolean restoreGeometryRepair = restoreTransform && projectStore.savedGeometryRepair();
         final float layoutWidth = restoreTransform ? plateChange.packingWidth(PlateStore.packingWidth(config)) : PlateStore.packingWidth(config);
         cancelImport();
+        // Work on the model before this one would be thrown away, and the new one would wait behind it.
+        cancelModeling();
+        cancelGeometryRepair();
         sliceJobs.cancel();
         final long importId = importIds.incrementAndGet();
         activeImportId = importId;
@@ -3854,6 +3858,12 @@ public final class MainActivity extends Activity {
                 try {
                     if (!restoreTransform) incomingModels = null;
                     packingWidth = layoutWidth;
+                    // Plates from earlier versions can name a file where it was before Alloy took its own copy.
+                    java.util.Map<String, Uri> moved = restoreTransform ? PlateStore.moved(requestedUris, importedUris) : java.util.Collections.emptyMap();
+                    if (!moved.isEmpty()) {
+                        plateStore.readdress(moved);
+                        modelHistoryStore.readdress(moved);
+                    }
                     applyLoadedModel(combined, pristineCombined, projectName, importedUris, importedNames,
                             scale, rotation, tiltX, tiltY, restoreTransform, restoreGeometryRepair);
                     trustedPilotFixtureAssetPath = !restoreTransform ? requestedPilotFixture : null;
@@ -4939,6 +4949,12 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    /**
+     * Whether what was begun on this model may still go onto the plate. Another plate can be open by the time it is done, or on its way
+     * while the screen still holds the model before it.
+     */
+    private boolean stillOpen(MeshModel onScreen, int plate) { return model == onScreen && plate == activePlateIndex && !importing; }
+
     private interface ModelStep<T> { void run(T made) throws Exception; }
 
     /**
@@ -4969,7 +4985,7 @@ public final class MainActivity extends Activity {
                 activeModeling = null;
                 if (working.contentEquals(status.getText())) status.setText(before);
                 refreshActions();
-                if (model != onScreen || plate != activePlateIndex || importing) return;
+                if (!stillOpen(onScreen, plate)) return;
                 try {
                     if (error != null) Toast.makeText(this, failure + ": " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
                     else then.run(result);
@@ -5056,55 +5072,25 @@ public final class MainActivity extends Activity {
                                     float width, float depth, float height) {
         if (model == null || primitive == null) return;
         final MeshModel source = model;
-        final String sourceName = model.displayName;
-        prepareModelMutation("Boolean  ·  " + NativeGeometry.label(operation));
-        final long id = modelingIds.incrementAndGet();
-        activeModelingId = id; modeling = true;
-        status.setText("Model  ·  " + NativeGeometry.label(operation).toLowerCase(Locale.US) + "…");
-        refreshActions();
-        activeModeling = importExecutor.submit(() -> {
-            try {
-                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Modeling cancelled");
-                ModelStore.Materialized first = ModelStore.materializeGenerated(getFilesDir(),
-                        ModelWorkbench.toBinaryStl(source, 200_000));
-                MeshModel toolMesh = ModelWorkbench.create(primitive, "Boolean tool", width, depth, height);
-                ModelStore.Materialized second = ModelStore.materializeGenerated(getFilesDir(),
-                        ModelWorkbench.toBinaryStl(toolMesh));
-                ModelStore.Materialized resultFile = NativeGeometry.apply(getFilesDir(), first.file, second.file, operation);
-                MeshModel result;
-                try (InputStream input = new java.io.FileInputStream(resultFile.file)) {
-                    result = MeshModel.read(ModelStore.parserName("Boolean result", resultFile.extension), input);
-                }
-                final MeshModel resultModel = result;
-                final String resultName = sourceName + "  ·  " + NativeGeometry.label(operation).toLowerCase(Locale.US);
-                mainHandler.post(() -> {
-                    if (id != activeModelingId || isFinishing()) return;
-                    modeling = false; activeModeling = null;
-                    try {
-                        ArrayList<Uri> uris = new ArrayList<>(); uris.add(resultFile.uri);
-                        ArrayList<String> names = new ArrayList<>(); names.add(resultName);
-                        requireActiveBuildVolume(resultModel);
-                        applyLoadedModel(resultModel, resultModel, resultName, uris, names,
-                                1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
-                        finishModelMutation("Boolean  ·  " + NativeGeometry.label(operation));
-                        status.setText("Prepare  ·  " + resultName);
-                    } catch (Exception | OutOfMemoryError error) {
-                        status.setText("Prepare  ·  " + sourceName);
-                        Toast.makeText(this, "Boolean result could not be opened: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
-                        refreshActions();
-                    }
-                });
-            } catch (java.util.concurrent.CancellationException ignored) {
-                // Cancellation is expected; stale completion is suppressed by the operation id.
-            } catch (Exception | OutOfMemoryError error) {
-                mainHandler.post(() -> {
-                    if (id != activeModelingId || isFinishing()) return;
-                    modeling = false; activeModeling = null;
-                    status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
-                    refreshActions();
-                    Toast.makeText(this, "Boolean edit failed: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
-                });
+        final String label = NativeGeometry.label(operation), resultName = model.displayName + "  ·  " + label.toLowerCase(Locale.US);
+        if (!modeling) prepareModelMutation("Boolean  ·  " + label);
+        modelWork(label.toLowerCase(Locale.US), "Boolean edit failed", () -> {
+            ModelStore.Materialized first = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toBinaryStl(source, 200_000));
+            MeshModel toolMesh = ModelWorkbench.create(primitive, "Boolean tool", width, depth, height);
+            ModelStore.Materialized second = ModelStore.materializeGenerated(getFilesDir(), ModelWorkbench.toBinaryStl(toolMesh));
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Modeling cancelled");
+            ModelStore.Materialized resultFile = NativeGeometry.apply(getFilesDir(), first.file, second.file, operation);
+            try (InputStream input = new java.io.FileInputStream(resultFile.file)) {
+                MeshModel result = MeshModel.read(ModelStore.parserName("Boolean result", resultFile.extension), input);
+                result.geometryReport();
+                return new Generated(result, resultFile.uri);
             }
+        }, made -> {
+            requireActiveBuildVolume(made.model);
+            ArrayList<Uri> uris = new ArrayList<>(); uris.add(made.uri);
+            ArrayList<String> names = new ArrayList<>(); names.add(resultName);
+            applyLoadedModel(made.model, made.model, resultName, uris, names, 1f, 0f, 0f, 0f, false, false, HISTORY_MUTATION);
+            finishModelMutation("Boolean  ·  " + label);
         });
     }
 
@@ -5622,10 +5608,11 @@ public final class MainActivity extends Activity {
         final float[] plate = plateTransform();
         final ArrayList<MeshModel.PartTransform> parts = new ArrayList<>(partTransforms);
         final float bedX = config.bedX, bedY = config.bedY, margin = Math.max(2f, config.nozzle * 2f);
+        final NoPrintArea noPrint = Slicer.noPrintArea(config);
         // Packing only chooses a reversible 0°/90° XY rotation. It must not be presented as an orientation recommendation: tilt and
         // first-contact decisions can change supports, strength and surface quality and remain visible user choices.
         reshape("arranging the parts", "Auto-pack parts", "Parts could not be arranged", "parts packed on plate",
-                () -> Shape.of(source, name, plate, PartPlacement.arranged(source, plate, parts, bedX, bedY, margin)), null);
+                () -> Shape.of(source, name, plate, PartPlacement.arranged(source, plate, parts, bedX, bedY, margin, noPrint)), null);
     }
 
     private void showPrepare() {
@@ -5801,7 +5788,7 @@ public final class MainActivity extends Activity {
 
     private void beginSlice() {
         // The button may be tapped twice before the progress view covers it.
-        if (model == null || sliceJobStore == null || slicing || batchSlicing || importing || modeling) return;
+        if (model == null || sliceJobStore == null || slicing || batchSlicing || importing || modeling || repairingGeometry) return;
         discardResults();
         forgetBatch();
         final String jobId = SliceRequestStore.newJobId();
@@ -5986,7 +5973,7 @@ public final class MainActivity extends Activity {
         boolean printable = canPrint(slice);
         askIfNotPrintable(printable, () -> {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("application/octet-stream");
-            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(safeName(artifactDisplayName()), ".gcode.3mf", printable));
+            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(FileNames.forSaving(model == null ? null : model.displayName) + "-plate-" + (activePlateIndex + 1), ".gcode.3mf", printable));
             startActivityForResult(intent, REQUEST_EXPORT);
         });
     }
@@ -6178,7 +6165,7 @@ public final class MainActivity extends Activity {
         EditText initialLayerSpeed = field(FieldValues.text(config.initialLayerSpeed, 3), "Initial layer speed (mm/s)");
         EditText fanMin = field(FieldValues.text(config.fanMinPercent, 3), "Minimum fan (%)");
         EditText fanMax = field(FieldValues.text(config.fanMaxPercent, 3), "Maximum fan (%)");
-        EditText threshold = field(FieldValues.text(config.supportThresholdDegrees, 3), "Support overhang threshold (degrees)");
+        EditText threshold = field(FieldValues.text(config.supportAngle(), 3), "Support overhang threshold (degrees)");
         RadioGroup buildPlateTypes = choiceGroup(new String[][]{
                 {"Cool Plate", "Cool Plate"},
                 {"Engineering Plate", "Engineering Plate"},
@@ -6325,8 +6312,8 @@ public final class MainActivity extends Activity {
                 "Apply", "The recipe could not be applied", () -> {
             // Boxes nobody touched keep the profile's own value, also where that is a list or has more decimals than the box shows.
             Slicer.Config next = opened.copy();
-            next.layerHeight = typedNumber(layer, FieldValues.text(opened.layerHeight, 3), opened.layerHeight, 0.08f, 0.40f);
-            next.firstLayerHeight = typedNumber(firstLayer, FieldValues.text(opened.firstLayerHeight, 3), opened.firstLayerHeight, 0.08f, 0.40f);
+            next.layerHeight = typedNumber(layer, FieldValues.text(opened.layerHeight, 3), opened.layerHeight, LayerHeights.least(opened), LayerHeights.most(opened));
+            next.firstLayerHeight = typedNumber(firstLayer, FieldValues.text(opened.firstLayerHeight, 3), opened.firstLayerHeight, LayerHeights.least(opened), LayerHeights.most(opened));
             if (!infill.getText().toString().trim().equals(FieldValues.text(opened.infill * 100, 3)))
                 next.infill = typedNumber(infill, 0f, 100f) / 100f;
             // What this printer can do; the review before slicing and the check of the finished file use the same numbers.
@@ -6358,7 +6345,8 @@ public final class MainActivity extends Activity {
             next.fanMaxPercent = typedNumber(fanMax, 0f, 100f);
             if (next.fanMaxPercent < next.fanMinPercent) throw new FormMistake(fanMax, "The maximum fan cannot be below the minimum fan");
             next.supports = supports.isChecked();
-            next.supportThresholdDegrees = typedNumber(threshold, 0f, 90f);
+            // 0 is automatic in presets and would hold up nothing here.
+            next.supportThresholdDegrees = typedNumber(threshold, FieldValues.text(opened.supportAngle(), 3), opened.supportAngle(), 1f, 90f);
             String top = selectedChoice(topSurfacePatterns, topShown), bottom = selectedChoice(bottomSurfacePatterns, bottomShown);
             String seam = selectedChoice(seamPositions, seamShown);
             if (!top.equals(topShown)) next.nativeSettings.put("top_fill_pattern", top);
@@ -6540,7 +6528,7 @@ public final class MainActivity extends Activity {
     }
 
     private void beginBatchSliceAfterPermission() {
-        if (printerBusy || importing || profileImporting || slicing || batchSlicing || projectTransferring || batchTransferring) {
+        if (printerBusy || importing || profileImporting || modeling || repairingGeometry || slicing || batchSlicing || projectTransferring || batchTransferring) {
             Toast.makeText(this, "Finish the current operation first", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -6698,6 +6686,12 @@ public final class MainActivity extends Activity {
                 .show(), OpenForms.About.SLICE);
     }
 
+    private static ArrayList<PlateStore.Plate> slicedPlates(BatchSliceJobController.BatchResult batch) {
+        ArrayList<PlateStore.Plate> plates = new ArrayList<>();
+        for (BatchSliceJobController.PlateResult plate : batch.plates) plates.add(plate.plate);
+        return plates;
+    }
+
     private void exportBatchArchive() {
         if (lastBatch == null || lastBatch.plates.isEmpty()) {
             Toast.makeText(this, "Slice the populated plates first", Toast.LENGTH_SHORT).show();
@@ -6712,7 +6706,7 @@ public final class MainActivity extends Activity {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType(BatchArtifactArchive.MIME_TYPE);
-            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(safeName(currentPlateLabel()) + "-plates", ".alloy-batch.zip", printable));
+            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(FileNames.forProject(slicedPlates(lastBatch)), ".alloy-batch.zip", printable));
             startActivityForResult(intent, REQUEST_BATCH_EXPORT);
         });
     }
@@ -6782,6 +6776,8 @@ public final class MainActivity extends Activity {
     private void switchPlate(int index) {
         if (index < 0 || index >= PlateStore.MAX_PLATES || printerBusy || importing || slicing || batchSlicing || batchTransferring) return;
         if (index == activePlateIndex && model != null) return;
+        if (modeling || repairingGeometry)
+            Toast.makeText(this, "The change to " + currentPlateLabel() + " was stopped, because another plate was opened", Toast.LENGTH_LONG).show();
         saveCurrentPlate();
         PlateStore.Plate onScreen = model == null && plateChange.underWay() ? null : plateStore.plateAt(activePlateIndex);
         PlateStore.Plate target = plateStore.plateAt(index);
@@ -6842,12 +6838,17 @@ public final class MainActivity extends Activity {
     }
 
     private void pruneModelCache() {
-        if (plateStore == null) return;
+        // While a project is being read its models are in the cache, and nothing names them yet.
+        if (plateStore == null || projectTransferring) return;
         ArrayList<PlateStore.Plate> history = modelHistoryStore == null
                 ? null : modelHistoryStore.referencedPlates();
         if (previousProject != null) {
             if (history == null) history = new ArrayList<>();
             history.addAll(previousProject.referencedPlates());
+        }
+        if (offeredProject != null) {
+            if (history == null) history = new ArrayList<>();
+            history.addAll(offeredProject.referencedPlates());
         }
         ArrayList<Uri> recent = new ArrayList<>();
         if (importedModelStore != null) {
@@ -6985,6 +6986,7 @@ public final class MainActivity extends Activity {
     private void showEmptyPlate() {
         cancelImport();
         cancelGeometryRepair();
+        cancelModeling();
         if (sliceJobs != null) sliceJobs.cancel();
         batchSlicing = false;
         slicing = false;
@@ -7025,7 +7027,7 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(ProjectArchive.MIME_TYPE);
-        intent.putExtra(Intent.EXTRA_TITLE, safeName(currentPlateLabel()) + ".alloy.zip");
+        intent.putExtra(Intent.EXTRA_TITLE, FileNames.forProject(plateStore.plates()) + ".alloy.zip");
         startActivityForResult(intent, REQUEST_PROJECT_EXPORT);
     }
 
@@ -7147,7 +7149,7 @@ public final class MainActivity extends Activity {
         activeProjectTransfer = importExecutor.submit(() -> {
             try (InputStream input = openArchive(source)) {
                 if (input == null) throw new IllegalArgumentException("The project archive could not be opened");
-                ProjectArchive.ImportedProject imported = ProjectArchive.read(input, new java.io.File(getFilesDir(), "projects"));
+                ProjectArchive.ImportedProject imported = ProjectArchive.read(input, getFilesDir());
                 final String historyName = displayName(source);
                 mainHandler.post(() -> {
                     if (transferId != activeProjectTransferId || isFinishing()) return;
@@ -7172,8 +7174,12 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** The project that has been read and waits for a yes. Its models stay until then. */
+    private ProjectArchive.ImportedProject offeredProject;
+
     /** Opens a project that has been read, after saying what it takes the place of. */
     private void offerImportedProject(ProjectArchive.ImportedProject imported, String name, Uri source) {
+        offeredProject = imported;
         boolean work = projectHasWork();
         boolean otherInventory = imported.inventorySnapshot != null
                 && !imported.inventorySnapshot.toString().equals(inventoryStore.snapshot().toString());
@@ -7197,20 +7203,32 @@ public final class MainActivity extends Activity {
             page.addView(inventory, new LinearLayout.LayoutParams(-1, -2));
             question.setView(page);
         }
-        question.setNegativeButton("Cancel", null)
-                .setPositiveButton("Open", (dialog, which) ->
+        question.setPositiveButton("Open", (dialog, which) ->
                         openImportedProject(imported, name, source, otherInventory && inventory.isChecked()))
+                .setOnCancelListener(dialog -> forgetOffer(imported))
+                .setNegativeButton("Cancel", (dialog, which) -> forgetOffer(imported))
                 .show();
     }
 
+    private void forgetOffer(ProjectArchive.ImportedProject imported) {
+        if (offeredProject != imported) return;
+        offeredProject = null;
+        pruneModelCache();
+    }
+
     private void openImportedProject(ProjectArchive.ImportedProject imported, String name, Uri source, boolean withInventory) {
-        if ((projectHasWork() || withInventory) && !putProjectAway(withInventory)) return;
+        // One that is brought back is kept nowhere else once the open project takes its place.
+        offeredProject = imported;
+        if ((projectHasWork() || withInventory) && !putProjectAway(withInventory)) { forgetOffer(imported); return; }
         try {
             applyImportedProject(imported, withInventory);
+            // Its plates and undo steps hold the files now.
+            forgetOffer(imported);
             pruneProjectFiles();
             if (source != null) projectHistoryStore.record(name, source, projectModelCount(imported.plates), imported.plates.size());
             Toast.makeText(this, source == null ? "Brought back " + name : "Opened portable Alloy project", Toast.LENGTH_LONG).show();
         } catch (Exception | OutOfMemoryError error) {
+            forgetOffer(imported);
             Toast.makeText(this, "Project could not be opened: " + JobFailure.reason(error), Toast.LENGTH_LONG).show();
             refreshActions();
         }
@@ -7273,7 +7291,7 @@ public final class MainActivity extends Activity {
         ArrayList<PlateStore.Plate> used = plateStore.plates();
         used.addAll(modelHistoryStore.referencedPlates());
         used.addAll(previousProject.referencedPlates());
-        ProjectArchive.pruneStoredProjects(new java.io.File(getFilesDir(), "projects"), used);
+        ProjectArchive.pruneStoredProjects(ProjectArchive.storedProjects(getFilesDir()), used);
     }
 
     private void applyImportedProject(ProjectArchive.ImportedProject imported, boolean withInventory) throws Exception {
@@ -7718,12 +7736,6 @@ public final class MainActivity extends Activity {
     private static String number(float value) { return String.format(Locale.US, "%.5f", value); }
     private static float clamp(float value, float min, float max) { return Math.max(min, Math.min(max, value)); }
     private static boolean finite(float value) { return !Float.isNaN(value) && !Float.isInfinite(value); }
-    private static String safeName(String name) {
-        String value = name == null ? "alloy-job" : name.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("(?i)(\\.(stl|3mf|gcode))+$", "");
-        if (value.length() == 0) return "alloy-job";
-        return value.length() > 150 ? value.substring(0, 150) : value;
-    }
-
     @Override public void onBackPressed() {
         if (importing) {
             cancelImportOnRequest();

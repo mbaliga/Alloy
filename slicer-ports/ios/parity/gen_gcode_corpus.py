@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deterministic G-code corpus for Java<->Swift GcodeSafetyValidator parity.
-Writes one case per line: strict(0/1) <TAB> hex(utf-8 bytes of gcode)."""
+Writes one case per line: strict(0/1, 2 for a P1S) <TAB> hex(utf-8 bytes of gcode)."""
 import json, os, random, re, sys
 random.seed(20261117)
 base = ["G28","G90","G91","M82","M83","M104 S0","M104 S200","M140 S0","M140 S60","G92 E0",
@@ -89,6 +89,18 @@ for strict in (0,1):
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))
     out.append((strict,"N1 G90*11\nM83\nG1 X1 Y1 E0.25\nM104 S0\n"))
     out.append((strict,"\n\n  \n"))
+# Lines and arcs in, along and around the front left corner of a P1S, which it keeps free; on an A1 mini they are ordinary.
+corner=["-0.4","0","5","9","17","17.4","17.6","18","18.5","27","27.4","27.6","28","30","60"]
+for k in range(500):
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28","G90","M83","G0 X%s Y%s F9000"%(random.choice(corner),random.choice(corner)),"G1 Z0.2 F600"]
+    for n in range(random.randint(1,4)):
+        way=random.random(); x,y=random.choice(corner),random.choice(corner)
+        if way<0.55: ls.append("G1 X%s Y%s E%s"%(x,y,random.choice(["1","2","-0.8"])))
+        elif way<0.7: ls.append("G0 X%s Y%s"%(x,y))
+        elif way<0.8: ls+=["G0 X40 Y%s"%random.choice(["10","27","40"]),"%s X40 I%s J0 E2"%(random.choice(["G2","G3"]),random.choice(["-10","-11.3","-20","15"]))]
+        elif way<0.9: ls+=["G0 X30 Y5","%s X5 Y35 I%s J%s E2"%(random.choice(["G2","G3"]),*random.choice([("-25","5"),("5","30"),("0","35")]))]
+        else: ls+=["G91","G1 X%s Y%s E1"%(random.choice(["-12","12"]),random.choice(["-12","12"])),"G90"]
+    out.append((random.choice([2,2,2,1]),"\n".join(ls+["G1 Z40 F600","M104 S0","M140 S0"])+"\n"))
 with open(sys.argv[1],"w") as f:
     for s,g in out: f.write(f"{s}\t{g.encode().hex()}\n")
 print(len(out),"cases")

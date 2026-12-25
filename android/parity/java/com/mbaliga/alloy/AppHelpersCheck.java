@@ -162,6 +162,20 @@ public final class AppHelpersCheck {
         throw new AssertionError("one part too many was saved");
     }
 
+    static void whatIsSavedIsCalledAfterTheModel() throws Exception {
+        java.io.File lamp = AppFilesCheck.modelFile("Desk lamp (v2).step.stl", 20f), hook = AppFilesCheck.modelFile("Hook.3mf", 20f);
+        ArrayList<PlateStore.Plate> plates = new ArrayList<>(java.util.Arrays.asList(PlateStore.Plate.empty(0), AppFilesCheck.plate(3, new ArrayList<>(), false, hook)));
+        require(FileNames.forProject(plates).equals("Hook"), FileNames.forProject(plates));
+        plates.add(AppFilesCheck.plate(2, new ArrayList<>(), false, lamp, hook));
+        require(FileNames.forProject(plates).equals("Desk_lamp_v2-2-plates"), FileNames.forProject(plates));
+        require(FileNames.forProject(new ArrayList<>()).equals("Alloy-project"), "nothing to be called after");
+        require(FileNames.forSaving("\u0926\u0940\u092a\u0915.stl").equals("\u0926\u0940\u092a\u0915"), "letters of every language");
+        require(FileNames.forSaving("../..\\a:b\n\u202e*?.GCODE.3MF").equals("a_b"), FileNames.forSaving("../..\\a:b\n\u202e*?.GCODE.3MF"));
+        for (String nothing : new String[]{null, "", " ", "...", ".stl", "\u2728"}) require(FileNames.forSaving(nothing).equals("Alloy"), nothing + ": " + FileNames.forSaving(nothing));
+        String longest = FileNames.forSaving(new String(new char[100]).replace("\0", "\ud801\udc00\u0915"));
+        require(longest.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 150 && !Character.isHighSurrogate(longest.charAt(longest.length() - 1)), longest);
+    }
+
     static void longFileNamesKeepTheirUndoSteps() throws Exception {
         String name = String.join("", java.util.Collections.nCopies(6, "bracket for the left hinge ")) + ".stl";
         File file = AppFilesCheck.modelFile("box.stl", 20f);

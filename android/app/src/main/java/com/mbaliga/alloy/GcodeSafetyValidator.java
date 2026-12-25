@@ -130,7 +130,7 @@ public final class GcodeSafetyValidator {
      * printable result must home the machine before it prints, lay its first
      * line on the plate and not in the air above it, keep both heaters within the printer's limits, hot through the last extrusion and
      * off after it, lay no more plastic than its lines can hold, and keep
-     * every line on the plate and every other move where the head of the printer can go.
+     * every line on the plate, outside the part of it that the printer keeps free, and every other move where the head of the printer can go.
      * The preview model is not enough evidence: travel moves and end-gcode are
      * checked here before an artifact can be staged or sent to a printer.
      */
@@ -252,6 +252,8 @@ public final class GcodeSafetyValidator {
         /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
         private final double fullLine;
         private final Reach reach;
+        private final NoPrintArea noPrint;
+        private boolean printsWhereItCannot;
         /** The height of the last line on the plate; NaN until there is one. What is laid down beside the plate before that is purged. */
         private double lastPrintZ = Double.NaN;
         private int airLine;
@@ -272,6 +274,8 @@ public final class GcodeSafetyValidator {
             nozzleLimit = nozzleLimit(strictConfig);
             bedLimit = bedLimit(strictConfig);
             reach = Reach.of(strictConfig);
+            noPrint = strictConfig == null ? NoPrintArea.NONE
+                    : NoPrintArea.of(strictConfig.nativeSettings, printer(strictConfig.nativeSettings, strictConfig.printer), strictConfig.bedX, strictConfig.bedY);
             fullLine = strictConfig == null ? 0d : strictConfig.nozzle * (double) strictConfig.nozzle
                     / (Math.PI / 4d * strictConfig.filamentDiameter * strictConfig.filamentDiameter);
         }
@@ -514,11 +518,32 @@ public final class GcodeSafetyValidator {
                         + format(strictConfig.bedY) + " mm build plate at line " + lineNumber);
             if (arc && !Double.isNaN(i) && !Double.isNaN(j) && !radiusArc)
                 checkArcEnvelope(startX, startY, x, y, i, j, counterClockwise, tolerance, free);
+            if (prints && !free && !printsWhereItCannot && !noPrint.isEmpty()
+                    && crossesNoPrint(startX, startY, arc && !radiusArc ? i : Double.NaN, arc && !radiusArc ? j : Double.NaN, counterClockwise, tolerance)) {
+                printsWhereItCannot = true;
+                addError("G-code prints in the part of the plate that the printer keeps free at line " + lineNumber);
+            }
             // A small positive Z park after the final layer is normal; permit
             // only that bounded clearance and reject genuine over-travel.
             boolean low = z < -tolerance && !(reach != null && reach.goesDownTo(z) && beside(startX, startY, x, y));
             if (low || z > strictConfig.bedZ + 5d)
                 addError("G-code moves outside the configured Z range at line " + lineNumber);
+        }
+
+        /** An arc is followed in steps of a millimetre. */
+        private boolean crossesNoPrint(double startX, double startY, double i, double j, boolean counterClockwise, double tolerance) {
+            if (Double.isNaN(i) || Double.isNaN(j)) return noPrint.crossedBy(startX, startY, x, y, tolerance);
+            int steps = (int) Math.max(1d, Math.min(4_096d, Math.ceil(moved)));
+            double radius = Math.hypot(i, j), sweep = radius > 0d ? moved / radius : 0d, first = Math.atan2(-j, -i);
+            double fromX = startX, fromY = startY;
+            for (int step = 1; step <= steps; step++) {
+                double angle = first + (counterClockwise ? sweep : -sweep) * step / steps;
+                double toX = step == steps ? x : startX + i + radius * Math.cos(angle), toY = step == steps ? y : startY + j + radius * Math.sin(angle);
+                if (noPrint.crossedBy(fromX, fromY, toX, toY, tolerance)) return true;
+                fromX = toX;
+                fromY = toY;
+            }
+            return false;
         }
 
         private boolean outsideBed(double pointX, double pointY, double tolerance) {

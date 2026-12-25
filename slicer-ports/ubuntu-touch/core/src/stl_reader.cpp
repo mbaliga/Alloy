@@ -23,6 +23,7 @@ MeshBounds TriangleMesh::bounds() const {
 
 namespace {
 
+constexpr std::uint64_t kMaxTriangles = kMaxStlVertices / 3;
 constexpr std::size_t kMaxLine = 1u * 1024u * 1024u;
 
 StlResult fail(const std::string& m) { StlResult r; r.error = m; return r; }
@@ -38,7 +39,15 @@ bool javaSpace(char c) { return c == ' ' || (c >= 0x09 && c <= 0x0D); }  // Java
 StlResult readStl(const std::uint8_t* data, std::size_t size) {
     if (size >= 84) {
         std::uint64_t count = le32(data + 80);
-        if (count > 0 && count <= 2000000 && 84 + count * 50 <= size) {
+        const bool whole = 84 + count * 50 <= size;
+        if (count > 0 && !whole && data[83] == 0 && count <= kMaxTriangles)
+            return fail("The file breaks off after " + std::to_string((size - 84) / 50) + " of " + std::to_string(count) +
+                        " triangles. Save or download it again.");
+        // Text holds no zero byte, so with one the four bytes are a number, also when the file is cut off.
+        if (count > kMaxTriangles && (whole || data[83] == 0))
+            return fail("The model has " + std::to_string(count) + " triangles, and this app opens up to " + std::to_string(kMaxTriangles) +
+                        ". Export it with fewer.");
+        if (count > 0 && whole) {
             StlResult r;
             r.mesh.vertices.reserve(static_cast<std::size_t>(count) * 9);
             std::size_t p = 84;
@@ -94,7 +103,7 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
                     if (!x || !y || !z || !std::isfinite(*x) || !std::isfinite(*y) || !std::isfinite(*z))
                         return fail("STL vertex is invalid at line " + std::to_string(lineNumber));
                     vs.push_back(*x); vs.push_back(*y); vs.push_back(*z);
-                    if (vs.size() > kMaxStlVertices * 3) return fail("STL exceeds the supported mesh size");
+                    if (vs.size() > kMaxStlVertices * 3) return fail("The model has more than " + std::to_string(kMaxTriangles) + " triangles, which is too much for this app. Export it with fewer.");
                 }
             }
         }

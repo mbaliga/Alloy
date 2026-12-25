@@ -58,6 +58,7 @@ final class SupportPlan {
 
     private void findOverhangs() {
         float[] v = mesh.vertices;
+        final float threshold = config.supportAngle();
         left = Math.max(0d, mesh.minX + shiftX);
         int cells = 1 + (int) Math.ceil((Math.min(config.bedX, mesh.maxX + shiftX) - left) / CELL_MM);
         for (int t = 0; t < mesh.triangles.length; t += 3) {
@@ -70,7 +71,7 @@ final class SupportPlan {
             float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
             if (!(normalLength > 1e-12f) || nz >= -EPS * normalLength) continue;
             float angle = (float) Math.toDegrees(Math.acos(Math.max(0f, Math.min(1f, -nz / normalLength))));
-            if (angle > config.supportThresholdDegrees) continue;
+            if (angle > threshold) continue;
             if (Math.max(v[ia + 2], Math.max(v[ib + 2], v[ic + 2])) <= mesh.minZ + config.firstLayerHeight + EPS) continue;
             if (overs == over.length) over = java.util.Arrays.copyOf(over, Math.max(1_024, overs * 2));
             over[overs++] = t;

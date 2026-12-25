@@ -73,7 +73,7 @@ public final class AppRecipeCheck {
         int numbers = 0;
         for (File file : bundledFiles()) for (Map.Entry<String, String> setting : bundled(file.getName()).nativeSettings.entrySet())
             for (String value : setting.getValue().split(",")) {
-                if (!value.trim().matches("[-+.]?[0-9].*") || setting.getKey().equals("printer_variant")) continue;
+                if (!value.trim().matches("[-+.]?[0-9].*") || setting.getKey().equals("printer_variant") || setting.getKey().equals(NoPrintArea.KEY)) continue;
                 numbers++;
                 require(!Float.isNaN(FieldValues.first(value, Float.NaN)), file.getName() + " " + setting);
             }
@@ -93,6 +93,31 @@ public final class AppRecipeCheck {
         require(FieldValues.whole(" 20 ", 1, 20) == 20 && FieldValues.number("0.08", 0.08f, 0.4f) == 0.08f, "the limits themselves");
         // A profile may hold more than the box lets anyone type.
         require(FieldValues.read("0.6", "0.6", 0.6f, 0.08f, 0.4f) == 0.6f, "an untouched box");
+    }
+
+    static void layerHeightsFollowTheNozzle() throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        require(LayerHeights.least(config) == 0.08f && LayerHeights.most(config) == 0.4f, "0.4 mm: " + LayerHeights.least(config) + " to " + LayerHeights.most(config));
+        for (float nozzle : new float[]{0.2f, 0.25f, 0.6f, 0.8f, 1.2f}) {
+            config.nozzle = nozzle;
+            require(LayerHeights.least(config) <= nozzle * 0.21f && LayerHeights.most(config) >= nozzle * 0.75f && LayerHeights.most(config) <= nozzle, "" + nozzle);
+        }
+        config.nozzle = 0.6f;
+        config.nativeSettings.put("min_layer_height", "0.1,0.1");
+        config.nativeSettings.put("max_layer_height", "0.7,0.7");
+        require(LayerHeights.least(config) == 0.1f && LayerHeights.most(config) == 0.7f, "what the profile allows");
+        config.nativeSettings.put("min_layer_height", "0");
+        config.nativeSettings.put("max_layer_height", "0");
+        require(LayerHeights.least(config) == 0.12f && LayerHeights.most(config) == 0.6f, "0 says nothing");
+        // And what is chosen there is still there after a restart.
+        MemoryPreferences phone = new MemoryPreferences();
+        config.layerHeight = 0.55f;
+        config.firstLayerHeight = 0.05f;
+        config.innerWallSpeed = 0.5f;
+        new ProjectStore(phone).saveRecipe(config);
+        Slicer.Config back = new Slicer.Config();
+        new ProjectStore(phone).restoreRecipe(back);
+        require(back.layerHeight == 0.55f && back.firstLayerHeight == 0.05f && back.innerWallSpeed == 0.5f, back.layerHeight + " " + back.firstLayerHeight + " " + back.innerWallSpeed);
     }
 
     static void aPatternTheScreenDoesNotKnowIsNotSwapped() throws Exception {

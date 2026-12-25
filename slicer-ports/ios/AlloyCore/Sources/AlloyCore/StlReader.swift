@@ -34,6 +34,7 @@ public enum StlError: LocalizedError, Equatable {
     case invalidVertex(Int)
     case invalidTriangle(Int)
     case tooLarge
+    case cutOff(Int, of: Int)
     case noTriangles
 
     public var errorDescription: String? {
@@ -41,7 +42,8 @@ public enum StlError: LocalizedError, Equatable {
         case .lineTooLong(let line): return "Line \(line) is too long, so this is not an STL model."
         case .invalidVertex(let line): return "The corner on line \(line) is not three numbers, so the file is damaged."
         case .invalidTriangle(let triangle): return "Triangle \(triangle) has a corner that is not a number, so the file is damaged."
-        case .tooLarge: return "It has more than \(StlReader.maxVertices / 3_000_000) million triangles, which is too much for this app."
+        case .tooLarge: return "It has more than \(StlReader.maxVertices / 3_000_000) million triangles, which is too much for this app. Export it with fewer."
+        case .cutOff(let whole, let count): return "It breaks off after \(whole) of \(count) triangles. Save or download it again."
         case .noTriangles: return "There is no whole triangle in it, so it is empty, cut off or not an STL model."
         }
     }
@@ -55,7 +57,11 @@ public enum StlReader {
     public static func read(_ data: [UInt8]) throws -> TriangleMesh {
         if data.count >= 84 {
             let count = UInt32(data[80]) | UInt32(data[81]) << 8 | UInt32(data[82]) << 16 | UInt32(data[83]) << 24
-            if count > 0 && count <= 2_000_000 && 84 + Int(count) * 50 <= data.count {
+            let whole = 84 + Int(count) * 50 <= data.count
+            // Text holds no zero byte, so with one the four bytes are a number, also when the file is cut off.
+            if Int(count) > maxVertices / 3 && (whole || data[83] == 0) { throw StlError.tooLarge }
+            if count > 0 && !whole && data[83] == 0 { throw StlError.cutOff((data.count - 84) / 50, of: Int(count)) }
+            if count > 0 && whole {
                 var out = [Float](); out.reserveCapacity(Int(count) * 9)
                 var p = 84
                 for triangle in 0..<Int(count) {

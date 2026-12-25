@@ -80,7 +80,7 @@ public final class GcodePackageWriter {
                     + ",\"layer_height_mm\":" + number(config.layerHeight) + ",\"first_layer_height_mm\":" + number(config.firstLayerHeight)
                     + ",\"infill_percent\":" + number(config.infill * 100f) + ",\"perimeters\":" + config.perimeters
                     + ",\"top_layers\":" + config.topLayers + ",\"bottom_layers\":" + config.bottomLayers
-                    + ",\"supports\":" + config.supports + ",\"support_threshold_degrees\":" + number(config.supportThresholdDegrees)
+                    + ",\"supports\":" + config.supports + ",\"support_threshold_degrees\":" + number(config.supportAngle())
                     + ",\"nozzle_temperature_c\":" + number(config.nozzleTemperature)
                     + ",\"first_layer_nozzle_temperature_c\":" + number(config.firstLayerNozzleTemperature)
                     + ",\"bed_temperature_c\":" + number(config.bedTemperature)
@@ -143,7 +143,7 @@ public final class GcodePackageWriter {
                 + "; top_solid_layers = " + config.topLayers + "\n"
                 + "; bottom_solid_layers = " + config.bottomLayers + "\n"
                 + "; support_material = " + (config.supports ? "1" : "0") + "\n"
-                + "; support_material_threshold = " + number(config.supportThresholdDegrees) + "\n"
+                + "; support_material_threshold = " + number(config.supportAngle()) + "\n"
                 + "; nozzle_diameter = " + number(config.nozzle) + "\n"
                 + "; filament_diameter = " + number(config.filamentDiameter) + "\n"
                 + "; extrusion_multiplier = " + number(config.extrusionMultiplier) + "\n"
@@ -176,7 +176,7 @@ public final class GcodePackageWriter {
                 + ",\"fill_density\":\"" + number(config.infill * 100f) + "%\",\"perimeters\":" + config.perimeters
                 + ",\"top_solid_layers\":" + config.topLayers + ",\"bottom_solid_layers\":" + config.bottomLayers
                 + ",\"support_material\":" + (config.supports ? "true" : "false")
-                + ",\"support_material_threshold\":" + number(config.supportThresholdDegrees)
+                + ",\"support_material_threshold\":" + number(config.supportAngle())
                 + ",\"nozzle_diameter\":" + number(config.nozzle) + ",\"filament_diameter\":" + number(config.filamentDiameter)
                 + ",\"extrusion_multiplier\":" + number(config.extrusionMultiplier)
                 + ",\"max_volumetric_speed\":" + number(config.maxVolumetricSpeed)

@@ -225,9 +225,14 @@ public final class ProjectArchive {
 
     private static final String NOT_A_PROJECT = "This file is not an Alloy project. Projects end in .alloy.zip; open models and 3MF files with Import model.";
 
-    public static ImportedProject read(InputStream input, File destinationRoot) throws IOException {
-        if (input == null || destinationRoot == null) throw new IllegalArgumentException("project archive inputs are required");
-        if (isSymbolicLink(destinationRoot)) throw new IOException("Project storage root must not be a symbolic link");
+    /**
+     * Opens a project. Its models go straight into the cache every other model is kept in, under the names they keep there, so plates and undo
+     * steps have the same addresses from now on, however often a plate is shown, sliced or saved again.
+     */
+    public static ImportedProject read(InputStream input, File appFilesDir) throws IOException {
+        if (input == null || appFilesDir == null) throw new IllegalArgumentException("project archive inputs are required");
+        File destinationRoot = storedProjects(appFilesDir);
+        if (isSymbolicLink(appFilesDir) || isSymbolicLink(destinationRoot)) throw new IOException("Project storage root must not be a symbolic link");
         if (!destinationRoot.exists() && !destinationRoot.mkdirs()) throw new IOException("Could not create project storage");
         File projectDirectory = new File(destinationRoot, "project-" + UUID.randomUUID());
         if (!projectDirectory.mkdirs()) throw new IOException("Could not create project directory");
@@ -270,20 +275,31 @@ public final class ProjectArchive {
             if (boundedInput.limitReached()) throw new IOException("Project archive compressed data exceeds the 256 MB limit");
         } catch (Exception error) {
             deleteTree(projectDirectory);
+            destinationRoot.delete();
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project archive could not be read", error);
         }
+        ArrayList<ModelStore.Materialized> kept = new ArrayList<>();
         try {
             if (manifest == null) throw new IOException(NOT_A_PROJECT);
+            for (ExtractedModel model : modelFiles.values()) model.address = ModelStore.address(appFilesDir, model.file, model.sha256);
             ImportedProject result = parseManifest(new String(manifest, StandardCharsets.UTF_8), modelFiles, thumbnail);
             if (result.plates.isEmpty()) throw new IOException("Project archive contains no plates");
+            for (ExtractedModel model : modelFiles.values()) kept.add(ModelStore.keepAt(model.address, model.file, model.sizeBytes, model.sha256));
             return result;
         } catch (Exception error) {
-            deleteTree(projectDirectory);
+            for (ModelStore.Materialized model : kept) ModelStore.takeBack(model);
             if (error instanceof IOException) throw (IOException) error;
             throw new IOException("Project archive manifest is invalid", error);
+        } finally {
+            deleteTree(projectDirectory);
+            // Goes only when nothing else is in it.
+            destinationRoot.delete();
         }
     }
+
+    /** Where a project is unpacked. Earlier versions left its models here for as long as a plate or an undo step used them. */
+    static File storedProjects(File appFilesDir) { return new File(appFilesDir, "projects"); }
 
     /**
      * Bound extracted archive copies without deleting model files that the
@@ -590,7 +606,7 @@ public final class ProjectArchive {
                 if (bytes != file.sizeBytes || !digest.matches("[0-9a-f]{64}") || !digest.equals(file.sha256))
                     throw new IOException("Project model integrity check failed: " + path);
             }
-            uris.add(Uri.fromFile(file.file));
+            uris.add(Uri.fromFile(file.address));
             names.add(normalizeName(model.optString("name", "model.stl")));
         }
         ArrayList<MeshModel.PartTransform> transforms = new ArrayList<>();
@@ -825,6 +841,13 @@ public final class ProjectArchive {
         /** The printer profile of the recipe, or null when the project does not say. */
         public final ProfileCatalog.Profile profile;
 
+        /** Every plate and undo step, for the files they use. */
+        ArrayList<PlateStore.Plate> referencedPlates() {
+            ArrayList<PlateStore.Plate> result = new ArrayList<>(plates);
+            for (ModelHistoryStore.Timeline timeline : history) for (ModelHistoryStore.HistoryEntry entry : timeline.entries) result.add(entry.plate);
+            return result;
+        }
+
         ImportedProject(ArrayList<PlateStore.Plate> plates, int activePlateIndex, Slicer.Config config,
                         JSONArray inventorySnapshot, byte[] thumbnailPng,
                         ArrayList<ModelHistoryStore.Timeline> history, ProfileCatalog.Profile profile) {
@@ -865,6 +888,8 @@ public final class ProjectArchive {
         final File file;
         final long sizeBytes;
         final String sha256;
+        /** Where it is kept once the project is known to be whole. */
+        File address;
 
         ExtractedModel(File file, long sizeBytes, String sha256) {
             this.file = file;

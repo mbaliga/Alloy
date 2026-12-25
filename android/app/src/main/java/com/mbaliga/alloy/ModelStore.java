@@ -190,6 +190,16 @@ public final class ModelStore {
         return new Materialized(target, bytes, digest, extension);
     }
 
+    /** The place in the cache for a file with these contents. */
+    static File address(File appFilesDir, File data, String digest) throws IOException {
+        return new File(new File(appFilesDir, DIRECTORY), digest + detectExtension(data, extensionHint(data.getName()))).getAbsoluteFile();
+    }
+
+    /** Moves a file whose size and contents are known already to its place in the cache. */
+    static Materialized keepAt(File address, File data, long bytes, String digest) throws IOException {
+        return keep(cacheRoot(address.getParentFile().getParentFile()), data, bytes, digest, address.getName().substring(digest.length()));
+    }
+
     /** How often each file made since the app started was handed out. One from before belongs to something that is saved. */
     private static final java.util.Map<String, Integer> TAKEN = new java.util.HashMap<>();
 

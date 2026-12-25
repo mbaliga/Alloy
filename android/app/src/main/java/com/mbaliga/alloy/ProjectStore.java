@@ -175,20 +175,20 @@ public final class ProjectStore {
     }
 
     public void restoreRecipe(Slicer.Config config) {
-        config.layerHeight = boundedFloat(LAYER_HEIGHT, config.layerHeight, 0.08f, 0.40f);
-        config.firstLayerHeight = boundedFloat(FIRST_LAYER_HEIGHT, config.firstLayerHeight, 0.08f, 0.40f);
+        config.layerHeight = boundedFloat(LAYER_HEIGHT, config.layerHeight, 0.01f, 2f);
+        config.firstLayerHeight = boundedFloat(FIRST_LAYER_HEIGHT, config.firstLayerHeight, 0.01f, 2f);
         config.infill = boundedFloat(INFILL, config.infill, 0f, 1f);
         config.nozzleTemperature = boundedFloat(NOZZLE_TEMPERATURE, config.nozzleTemperature, 0f, 400f);
         config.firstLayerNozzleTemperature = boundedFloat(FIRST_LAYER_NOZZLE_TEMPERATURE, config.firstLayerNozzleTemperature, 0f, 400f);
         config.bedTemperature = boundedFloat(BED_TEMPERATURE, config.bedTemperature, 0f, 150f);
         config.firstLayerBedTemperature = boundedFloat(FIRST_LAYER_BED_TEMPERATURE, config.firstLayerBedTemperature, 0f, 150f);
-        config.extrusionMultiplier = boundedFloat(EXTRUSION_MULTIPLIER, config.extrusionMultiplier, 0.5f, 2f);
-        config.maxVolumetricSpeed = boundedFloat(MAX_VOLUMETRIC_SPEED, config.maxVolumetricSpeed, 0.1f, 200f);
-        config.travelSpeed = boundedFloat(TRAVEL_SPEED, config.travelSpeed, 1f, 2_000f);
-        config.outerWallSpeed = boundedFloat(OUTER_WALL_SPEED, config.outerWallSpeed, 1f, 1_000f);
-        config.innerWallSpeed = boundedFloat(INNER_WALL_SPEED, config.innerWallSpeed, 1f, 1_000f);
-        config.infillSpeed = boundedFloat(INFILL_SPEED, config.infillSpeed, 1f, 1_000f);
-        config.initialLayerSpeed = boundedFloat(INITIAL_LAYER_SPEED, config.initialLayerSpeed, 1f, 1_000f);
+        config.extrusionMultiplier = boundedFloat(EXTRUSION_MULTIPLIER, config.extrusionMultiplier, 0.01f, 2f);
+        config.maxVolumetricSpeed = boundedFloat(MAX_VOLUMETRIC_SPEED, config.maxVolumetricSpeed, 0.01f, 200f);
+        config.travelSpeed = boundedFloat(TRAVEL_SPEED, config.travelSpeed, 0.1f, 2_000f);
+        config.outerWallSpeed = boundedFloat(OUTER_WALL_SPEED, config.outerWallSpeed, 0.1f, 1_000f);
+        config.innerWallSpeed = boundedFloat(INNER_WALL_SPEED, config.innerWallSpeed, 0.1f, 1_000f);
+        config.infillSpeed = boundedFloat(INFILL_SPEED, config.infillSpeed, 0.1f, 1_000f);
+        config.initialLayerSpeed = boundedFloat(INITIAL_LAYER_SPEED, config.initialLayerSpeed, 0.1f, 1_000f);
         config.fanMinPercent = boundedFloat(FAN_MIN_PERCENT, config.fanMinPercent, 0f, 100f);
         config.fanMaxPercent = Math.max(config.fanMinPercent, boundedFloat(FAN_MAX_PERCENT, config.fanMaxPercent, 0f, 100f));
         config.supports = preferences.getBoolean(SUPPORTS, config.supports);

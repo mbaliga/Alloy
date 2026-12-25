@@ -39,6 +39,21 @@ public final class AppPrintCheck {
         }
     }
 
+    static void aBinaryStlThatIsCutOffIsSaidToBe() throws Exception {
+        byte[] whole = ModelWorkbench.toBinaryStl(AppFilesCheck.box20());
+        for (int left : new int[]{84, 84 + 9 * 50, whole.length - 1}) try {
+            MeshModel.read("part.stl", new java.io.ByteArrayInputStream(java.util.Arrays.copyOf(whole, left)));
+            throw new AssertionError(left + " bytes of it opened");
+        } catch (java.io.IOException expected) {
+            require(expected.getMessage().contains("breaks off after " + (left - 84) / 50 + " of 12 triangles"), expected.getMessage());
+        }
+        // Megabytes without a line end are no text with a line that is too long.
+        byte[] large = new byte[3_000_000];
+        large[80] = (byte) 0xA0; large[81] = (byte) 0x86; large[82] = 1;
+        try { MeshModel.read("part.stl", new java.io.ByteArrayInputStream(large)); throw new AssertionError("opened"); }
+        catch (java.io.IOException expected) { require(expected.getMessage().contains("59,998 of 100,000"), expected.getMessage()); }
+    }
+
     static void aLongNameKeepsItsEnding() throws Exception {
         for (String ending : new String[]{".3mf", ".stl", ".OBJ", ".step"}) {
             String name = LONG_NAME + ending;

@@ -136,6 +136,12 @@ final class PartPlacement {
      */
     static ArrayList<MeshModel.PartTransform> arranged(MeshModel source, float[] plate, List<MeshModel.PartTransform> transforms,
                                                        float bedX, float bedY, float margin) throws IOException {
+        return arranged(source, plate, transforms, bedX, bedY, margin, NoPrintArea.NONE);
+    }
+
+    /** As above, and clear of the part of the plate that the printer keeps free, when the same rows seen from another side are. */
+    static ArrayList<MeshModel.PartTransform> arranged(MeshModel source, float[] plate, List<MeshModel.PartTransform> transforms,
+                                                       float bedX, float bedY, float margin, NoPrintArea noPrint) throws IOException {
         MeshModel base = source.transformed(source.displayName, plate[0], plate[1], plate[2], plate[3]);
         ArrayList<MeshModel.PartTransform> now = new ArrayList<>();
         for (int part = 0; part < base.parts.length; part++)
@@ -163,16 +169,41 @@ final class PartPlacement {
         if (units.size() > PlateArrangementPlanner.MAX_PARTS)
             throw new IOException("These are " + units.size() + " parts. Alloy arranges up to " + PlateArrangementPlanner.MAX_PARTS + "; spread them over several plates.");
         ArrayList<MeshModel.PartTransform> next = new ArrayList<>(now);
-        for (PlateArrangementPlanner.Placement place : PlateArrangementPlanner.plan(units, roomX, roomY, margin)) {
+        List<PlateArrangementPlanner.Placement> places = PlateArrangementPlanner.plan(units, roomX, roomY, margin);
+        int seen = 0;
+        while (seen < 4 && covers(noPrint, places, seen, roomX, roomY, bedX, bedY)) seen++;
+        for (PlateArrangementPlanner.Placement place : places) {
             final int unit = parts.get(place.sourceIndex);
             MeshModel.PartTransform t = now.get(unit);
             float rotation = MeshModel.withinOneTurn(t.rotationDegrees + place.rotationDegrees);
             float[] box = turned(base, bodies, together, unit, t, rotation);
             MeshModel.PartTransform moved = new MeshModel.PartTransform(t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees,
-                    margin + place.x + place.width / 2f - (box[0] + box[2]) / 2f, margin + place.y + place.depth / 2f - (box[1] + box[3]) / 2f);
+                    margin + left(place, seen, roomX) + place.width / 2f - (box[0] + box[2]) / 2f,
+                    margin + front(place, seen, roomY) + place.depth / 2f - (box[1] + box[3]) / 2f);
             for (int part = 0; part < together.length; part++) if (together[part] == unit) next.set(part, moved);
         }
         return next;
+    }
+
+    private static float left(PlateArrangementPlanner.Placement place, int seen, float roomX) { return (seen & 1) == 0 ? place.x : roomX - place.x - place.width; }
+
+    private static float front(PlateArrangementPlanner.Placement place, int seen, float roomY) { return (seen & 2) == 0 ? place.y : roomY - place.y - place.depth; }
+
+    /** Whether the rows, seen from this side and with their middle on the middle of the plate, come over the area. */
+    private static boolean covers(NoPrintArea noPrint, List<PlateArrangementPlanner.Placement> places, int seen, float roomX, float roomY, float bedX, float bedY) {
+        if (noPrint.isEmpty()) return false;
+        double[] all = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (PlateArrangementPlanner.Placement place : places) {
+            float x = left(place, seen, roomX), y = front(place, seen, roomY);
+            all[0] = Math.min(all[0], x); all[1] = Math.min(all[1], y);
+            all[2] = Math.max(all[2], x + place.width); all[3] = Math.max(all[3], y + place.depth);
+        }
+        double shiftX = bedX / 2d - (all[0] + all[2]) / 2d, shiftY = bedY / 2d - (all[1] + all[3]) / 2d;
+        for (PlateArrangementPlanner.Placement place : places) {
+            double x = left(place, seen, roomX) + shiftX, y = front(place, seen, roomY) + shiftY;
+            if (noPrint.under(x, y, x + place.width, y + place.depth)) return true;
+        }
+        return false;
     }
 
     private static boolean same(MeshModel.PartTransform a, MeshModel.PartTransform b) {

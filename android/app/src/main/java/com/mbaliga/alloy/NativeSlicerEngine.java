@@ -199,6 +199,8 @@ public final class NativeSlicerEngine implements SlicerEngine {
             // registers the source-equivalent `brim_object_gap` spelling and
             // would otherwise ignore the imported value.
             if ("brim_separation".equals(entry.getKey())) continue;
+            // Checked here before slicing and in the finished file, so no engine has to know it.
+            if (NoPrintArea.KEY.equals(entry.getKey())) continue;
             if (NativeSettings.isApprovedKey(entry.getKey()))
                 setting(settings, entry.getKey(), entry.getValue());
         }
@@ -318,7 +320,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
         optionalSetting(settings, config.nativeSettings, "retract_layer_change", "retract_when_changing_layer");
         setting(settings, "support_material", config.supports ? "1" : "0");
         setting(settings, "support_material_auto", config.supports ? "1" : "0");
-        setting(settings, "support_material_threshold", number(config.supportThresholdDegrees));
+        setting(settings, "support_material_threshold", number(config.supportAngle()));
         // Current Orca consumes the newer support vocabulary. The legacy
         // support_material_* projection above is retained for older stored
         // recipes, but it is not sufficient to enable the current
@@ -346,7 +348,7 @@ public final class NativeSlicerEngine implements SlicerEngine {
                         || currentSupportStyle.startsWith("tree_"))
                         ? "tree(auto)" : "normal(auto)");
         setting(settings, "support_style", currentSupportStyle);
-        setting(settings, "support_threshold_angle", number(config.supportThresholdDegrees));
+        setting(settings, "support_threshold_angle", number(config.supportAngle()));
         setting(settings, "support_on_build_plate_only",
                 config.nativeSettings.getOrDefault("support_material_buildplate_only", "0"));
         optionalSetting(settings, config.nativeSettings, "support_remove_small_overhang", "support_remove_small_overhang");

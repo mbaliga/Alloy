@@ -89,7 +89,7 @@ final class BundledPresets {
         return PROCESS;
     }
 
-    private static final java.util.Set<String> MACHINE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList("deretract_speed", "z_hop_types", "wipe", "wipe_distance",
+    private static final java.util.Set<String> MACHINE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(NoPrintArea.KEY, "deretract_speed", "z_hop_types", "wipe", "wipe_distance",
             "max_layer_height", "min_layer_height", "silent_mode", "single_extruder_multi_material", "gcode_flavor"));
     private static final java.util.Set<String> FILAMENT_KEYS = new java.util.HashSet<>(java.util.Arrays.asList("fan_below_layer_time", "full_fan_speed_layer",
             "bridge_fan_speed", "chamber_temperature", "slowdown_below_layer_time", "min_print_speed"));

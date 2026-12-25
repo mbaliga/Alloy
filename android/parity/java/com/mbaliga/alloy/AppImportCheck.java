@@ -110,6 +110,59 @@ public final class AppImportCheck {
         require(process.profile.perimeters == 5 && process.profile.layerHeight == 0.2f && process.profile.bedX == 256f, "a process");
     }
 
+    static void anAutomaticValueIsNotTakenForANumber() throws Exception {
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        for (String key : new String[]{"support_threshold_angle", "support_material_threshold"}) {
+            ProfileCatalog.Imported automatic = read(mini, preset("process", "Mine", "0.20mm Standard @BBL A1M", key, "0", "enable_support", "1"));
+            require(automatic.profile.supportThresholdDegrees == 30f && String.join(" ", automatic.notes).contains("support angle is automatic"), key + ": " + automatic.notes);
+        }
+        ProfileCatalog.Imported chosen = read(mini, preset("process", "Mine", "0.20mm Standard @BBL A1M", "support_threshold_angle", "45"));
+        require(chosen.profile.supportThresholdDegrees == 45f && !String.join(" ", chosen.notes).contains("automatic"), "an angle: " + chosen.notes);
+        // A recipe that an earlier version took over with the 0 in it gets supports too.
+        Slicer.Config recipe = new Slicer.Config();
+        recipe.supports = true;
+        MeshModel table = AppFilesCheck.shelf(8f);
+        int wanted = new SupportPlan(table, recipe, 90f, 90f, 100).size();
+        recipe.supportThresholdDegrees = 0f;
+        require(wanted > 0 && new SupportPlan(table, recipe, 90f, 90f, 100).size() == wanted, "supports with an automatic angle");
+        // As many interface layers below as above.
+        Map<String, String> own = read(mini, preset("process", "Mine", null, "support_interface_top_layers", "3", "support_interface_bottom_layers", "-1")).profile.nativeSettings;
+        require("3".equals(own.get("support_material_bottom_interface_layers")), "" + own.get("support_material_bottom_interface_layers"));
+        // A share of what the filament can melt is no speed in millimetres.
+        ProfileCatalog.Imported share = read(mini, preset("process", "Mine", null, "outer_wall_speed", "50%", "inner_wall_speed", "120"));
+        require(share.profile.outerWallSpeed == mini.outerWallSpeed && share.profile.innerWallSpeed == 120f && String.join(" ", share.notes).contains("speeds"),
+                share.profile.outerWallSpeed + " " + share.notes);
+    }
+
+    static void theAreaAPrinterKeepsFreeComesWithIt() throws Exception {
+        ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
+        for (String asset : ProfileCatalog.assetNames()) {
+            ProfileCatalog.Profile bundled = AppRecipeCheck.bundled(new File(asset).getName());
+            NoPrintArea area = area(bundled);
+            require(bundled.printerId.equals("bambu.p1s") ? area.rectangles.size() == 1 && Arrays.equals(area.rectangles.get(0), new double[]{0, 0, 18, 28}) : area.isEmpty(), asset);
+            // A recipe from before it was kept.
+            Slicer.Config old = new Slicer.Config();
+            bundled.applyTo(old);
+            old.nativeSettings.remove(NoPrintArea.KEY);
+            require(Slicer.noPrintArea(old).isEmpty() == area.isEmpty(), "an earlier recipe for " + asset);
+        }
+        JSONArray four = new JSONArray("[\"0x0\",\"18x0\",\"18x28\",\"0x28\"]");
+        require(area(read(mini, preset("machine", "Shed", "Bambu Lab P1S 0.4 nozzle")).profile).rectangles.size() == 1, "from the preset it builds on");
+        ProfileCatalog.Profile other = read(mini, preset("machine", "Bambu Lab X1 Carbon 0.4 nozzle", null, "printer_model", "Bambu Lab X1 Carbon", "bed_exclude_area", four,
+                "printable_area", new JSONArray("[\"0x0\",\"256x0\",\"256x256\",\"0x256\"]"))).profile;
+        require(area(other).rectangles.size() == 1, "in the preset itself");
+        require(area(read(other, preset("filament", "Mine", null, "nozzle_temperature", "230")).profile).rectangles.size() == 1, "and stays with another filament");
+        require(area(read(other, preset("machine", "Bambu Lab A1 0.4 nozzle", null, "printer_model", "Bambu Lab A1", "bed_exclude_area", new JSONArray())).profile).isEmpty(), "none");
+        require(area(read(mini, preset("machine", "Shed", "Bambu Lab P1S 0.4 nozzle", "bed_exclude_area", new JSONArray("[\"0x0\"]"))).profile).isEmpty(), "taken away by hand");
+        require(NoPrintArea.parse("0x0,28x0,28x28,0x28,0x28,8x28,8x256,0x256").rectangles.size() == 2, "two rectangles in one list");
+    }
+
+    private static NoPrintArea area(ProfileCatalog.Profile profile) {
+        Slicer.Config config = new Slicer.Config();
+        profile.applyTo(config);
+        return Slicer.noPrintArea(config);
+    }
+
     static void whatAFileLeavesOpenIsSaid() throws Exception {
         ProfileCatalog.Profile mini = AppRecipeCheck.bundled("a1-mini-0.4-pla-basic.json");
         String said = String.join("\n", read(mini, preset("filament", "Loose", null, "nozzle_temperature", "250")).notes);
@@ -249,6 +302,7 @@ public final class AppImportCheck {
             }
             // The fan never runs slower than its maximum; the list says so for every recipe.
             if (key.equals("printable_height") || key.equals("build_z_mm")) told |= recipe(current, key, "61").bedZ == 61f;
+            if (key.equals(NoPrintArea.KEY)) told |= Slicer.noPrintArea(recipe(current, key, "0x0,9x0,9x9,0x9")).reachedBy(new float[]{0f, 0f, 0f, 5f, 0f, 0f, 0f, 5f, 0f}, new int[]{0, 1, 2}, 0d, 0d) != null;
             if (key.startsWith("fan_min")) told |= lines.stream().anyMatch(line -> line.startsWith("Minimum fan"));
             if (!arrives) silent.add(key + " (does not reach the recipe)");
             else if (!told) silent.add(key);

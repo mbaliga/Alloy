@@ -200,16 +200,22 @@ public final class ModelHistoryStore {
     }
 
     /** As PlateStore.fillPackingWidth, for the steps back and forth. */
-    public synchronized void fillPackingWidth(float width) {
+    public synchronized void fillPackingWidth(float width) { inEveryStep(plate -> plate.packedFor(width)); }
+
+    /** As PlateStore.readdress, for the steps back and forth: a file that moved is no other model, so they stay. */
+    public synchronized void readdress(java.util.Map<String, android.net.Uri> moved) { inEveryStep(plate -> plate.readdressed(moved)); }
+
+    private void inEveryStep(java.util.function.Function<PlateStore.Plate, PlateStore.Plate> change) {
         ArrayList<Document> documents = readDocuments();
-        boolean filled = false;
+        boolean changed = false;
         for (Document document : documents) for (int index = 0; index < document.entries.size(); index++) {
             Entry entry = document.entries.get(index);
-            if (!entry.plate.lacksPackingWidth()) continue;
-            document.entries.set(index, new Entry(entry.plate.packedFor(width), entry.label, entry.at));
-            filled = true;
+            PlateStore.Plate now = change.apply(entry.plate);
+            if (now == entry.plate) continue;
+            document.entries.set(index, new Entry(now, entry.label, entry.at));
+            changed = true;
         }
-        if (filled) saveDocuments(documents);
+        if (changed) saveDocuments(documents);
     }
 
     private static void resetInMemory(ArrayList<Document> documents, int plateIndex,

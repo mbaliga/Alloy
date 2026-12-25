@@ -22,12 +22,49 @@ public struct BuildVolume: Equatable {
     public var firstLayerHeight: Float = 1
     /// False for a material that is printed on a cold bed.
     public var heatsBed = true
+    public var noPrint: [NoPrintRectangle] = []
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {
         self.bedX = bedX; self.bedY = bedY; self.bedZ = bedZ
     }
 
+    /// The plate of a P1S. Its front left corner is the bed_exclude_area of "Bambu Lab P1S 0.4 nozzle.json" of Bambu Studio at the
+    /// revision that the Android app's P1S profiles name (da8b44ee34dd349f2ae0df3f1cbae366df482354).
+    public static var p1s: BuildVolume {
+        var plate = BuildVolume(bedX: 256, bedY: 256, bedZ: 250)
+        plate.bedLimit = 100
+        plate.noPrint = [NoPrintRectangle(left: 0, front: 0, right: 18, back: 28)]
+        return plate
+    }
+
     /// Of these printers only the A1 mini has a plate of this size.
     var reach: HeadReach? { bedX == 180 && bedY == 180 && bedZ == 180 ? .a1Mini : nil }
+}
+
+/// A part of the plate where the printer cannot print, although the head can go there, in millimetres from the front left of the plate.
+public struct NoPrintRectangle: Equatable {
+    public var left, front, right, back: Double
+    public init(left: Double, front: Double, right: Double, back: Double) {
+        self.left = left; self.front = front; self.right = right; self.back = back
+    }
+
+    /// Whether a straight line comes further into it than this.
+    func crossedBy(_ fromX: Double, _ fromY: Double, _ toX: Double, _ toY: Double, _ slack: Double) -> Bool {
+        let from = [fromX, fromY], way = [toX - fromX, toY - fromY]
+        let low = [left <= 0 ? -Double.infinity : left + slack, front <= 0 ? -Double.infinity : front + slack]
+        let high = [right - slack, back - slack]
+        var enter = 0.0, leave = 1.0
+        for axis in 0..<2 {
+            if way[axis] == 0 {
+                if from[axis] <= low[axis] || from[axis] >= high[axis] { return false }
+                continue
+            }
+            let one = (low[axis] - from[axis]) / way[axis], other = (high[axis] - from[axis]) / way[axis]
+            enter = max(enter, min(one, other))
+            leave = min(leave, max(one, other))
+            if enter >= leave { return false }
+        }
+        return true
+    }
 }
 
 /// How far the head goes past the plate while it does not print: to purge, to wipe and to park. The numbers are the furthest moves in the
@@ -92,7 +129,7 @@ public enum GcodeSafetyValidator {
     /// the plate and not in the air above it, both heaters within
     /// their limits, hot through the last extrusion and off after it, no more
     /// plastic than the lines can hold, every line (including arc extrema) on
-    /// the plate and every other move where the head of the printer can go.
+    /// the plate, outside the part of it that the printer keeps free, and every other move where the head of the printer can go.
     public static func inspect(_ gcode: String?, volume: BuildVolume?) -> GcodeSafetyReport {
         guard let volume = volume else { return inspect(gcode) }
         if !volume.bedX.isFinite || !volume.bedY.isFinite || !volume.bedZ.isFinite
@@ -145,7 +182,7 @@ public enum GcodeSafetyValidator {
         private var bedReached = false, nozzleReached = false, printsOff = false, isTooHot = false
         private var unhomedLine = 0
         private var moved = 0.0, printedLength = 0.0, printedFilament = 0.0
-        private var floods = false
+        private var floods = false, printsWhereItCannot = false
         /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
         private let fullLine: Double
         /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
@@ -396,11 +433,35 @@ public enum GcodeSafetyValidator {
             if arc && !i.isNaN && !j.isNaN && !radiusArc {
                 checkArcEnvelope(startX, startY, x, y, i, j, ccw, tolerance, free, cfg)
             }
+            if prints && !free && !printsWhereItCannot && !cfg.noPrint.isEmpty
+                && crossesNoPrint(startX, startY, arc && !radiusArc ? i : Double.nan, arc && !radiusArc ? j : Double.nan, ccw, tolerance, cfg) {
+                printsWhereItCannot = true
+                addError("G-code prints in the part of the plate that the printer keeps free at line \(lineNumber)")
+            }
             // A small positive Z park after the final layer is normal.
             let low = z < -tolerance && !((reach?.goesDownTo(z) ?? false) && beside(startX, startY, x, y, cfg))
             if low || z > Double(cfg.bedZ) + 5 {
                 addError("G-code moves outside the configured Z range at line \(lineNumber)")
             }
+        }
+
+        /// An arc is followed in steps of a millimetre.
+        private func crossesNoPrint(_ startX: Double, _ startY: Double, _ i: Double, _ j: Double, _ ccw: Bool, _ tol: Double, _ cfg: BuildVolume) -> Bool {
+            func crossed(_ fromX: Double, _ fromY: Double, _ toX: Double, _ toY: Double) -> Bool {
+                cfg.noPrint.contains { $0.crossedBy(fromX, fromY, toX, toY, tol) }
+            }
+            if i.isNaN || j.isNaN { return crossed(startX, startY, x, y) }
+            let steps = Int(max(1, min(4096, moved.rounded(.up))))
+            let radius = hypot(i, j), sweep = radius > 0 ? moved / radius : 0, first = atan2(-j, -i)
+            var fromX = startX, fromY = startY
+            for step in 1...steps {
+                let angle = first + (ccw ? sweep : -sweep) * Double(step) / Double(steps)
+                let toX = step == steps ? x : startX + i + radius * cos(angle), toY = step == steps ? y : startY + j + radius * sin(angle)
+                if crossed(fromX, fromY, toX, toY) { return true }
+                fromX = toX
+                fromY = toY
+            }
+            return false
         }
 
         private func outsideBed(_ px: Double, _ py: Double, _ tol: Double, _ cfg: BuildVolume) -> Bool {

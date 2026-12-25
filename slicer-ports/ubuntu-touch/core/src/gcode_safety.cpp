@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <set>
 
 #include "numparse.hpp"
@@ -392,6 +393,27 @@ private:
 
     void addError(const std::string& m) { if (errors_.size() < 64) errors_.push_back(m); }
 
+    static bool crossesNoPrint(double fromX, double fromY, double toX, double toY, double tol, const BuildVolume& c) {
+        return std::any_of(c.noPrint.begin(), c.noPrint.end(),
+                           [&](const NoPrintRectangle& r) { return r.crossedBy(fromX, fromY, toX, toY, tol); });
+    }
+
+    /// An arc is followed in steps of a millimetre.
+    bool crossesNoPrint(double startX, double startY, double i, double j, bool ccw, double tol, const BuildVolume& c) const {
+        if (std::isnan(i) || std::isnan(j)) return crossesNoPrint(startX, startY, x_, y_, tol, c);
+        const int steps = static_cast<int>(std::max(1.0, std::min(4096.0, std::ceil(moved_))));
+        const double radius = std::hypot(i, j), sweep = radius > 0 ? moved_ / radius : 0, first = std::atan2(-j, -i);
+        double fromX = startX, fromY = startY;
+        for (int step = 1; step <= steps; ++step) {
+            const double angle = first + (ccw ? sweep : -sweep) * step / steps;
+            const double toX = step == steps ? x_ : startX + i + radius * std::cos(angle), toY = step == steps ? y_ : startY + j + radius * std::sin(angle);
+            if (crossesNoPrint(fromX, fromY, toX, toY, tol, c)) return true;
+            fromX = toX;
+            fromY = toY;
+        }
+        return false;
+    }
+
     bool outsideBed(double px, double py, double tol, const BuildVolume& c) const {
         return px < -tol || px > double(c.bedX) + tol || py < -tol || py > double(c.bedY) + tol;
     }
@@ -464,6 +486,12 @@ private:
                      " mm build plate at line " + ln);
         if (arc && !std::isnan(i) && !std::isnan(j) && !radiusArc)
             checkArcEnvelope(startX, startY, x_, y_, i, j, ccw, tol, free, cfg);
+        const double none = std::nan("");
+        if (prints && !free && !printsWhereItCannot_ && !cfg.noPrint.empty() &&
+            crossesNoPrint(startX, startY, arc && !radiusArc ? i : none, arc && !radiusArc ? j : none, ccw, tol, cfg)) {
+            printsWhereItCannot_ = true;
+            addError("G-code prints in the part of the plate that the printer keeps free at line " + ln);
+        }
         const bool low = z_ < -tol && !(reach && reach->goesDownTo(z_) && beside(startX, startY, x_, y_));
         if (low || z_ > double(cfg.bedZ) + 5)
             addError("G-code moves outside the configured Z range at line " + ln);
@@ -496,7 +524,7 @@ private:
     // What would go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
     /// What each heater was last told; NaN until the file says anything about it.
     double bedTarget_ = std::nan(""), nozzleTarget_ = std::nan("");
-    bool bedReached_ = false, nozzleReached_ = false, printsCold_ = false, printsOff_ = false, tooHot_ = false, floods_ = false;
+    bool bedReached_ = false, nozzleReached_ = false, printsCold_ = false, printsOff_ = false, tooHot_ = false, floods_ = false, printsWhereItCannot_ = false;
     int unhomedLine_ = 0, airLine_ = 0;
     /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
     static constexpr double kFirstLineSlackMm = 0.05;
@@ -537,6 +565,24 @@ GcodeSafetyReport run(const std::optional<std::string>& g, std::optional<BuildVo
 }
 
 }  // namespace
+
+bool NoPrintRectangle::crossedBy(double fromX, double fromY, double toX, double toY, double slack) const {
+    const double inf = std::numeric_limits<double>::infinity();
+    const double from[2] = {fromX, fromY}, way[2] = {toX - fromX, toY - fromY};
+    const double low[2] = {left <= 0 ? -inf : left + slack, front <= 0 ? -inf : front + slack}, high[2] = {right - slack, back - slack};
+    double enter = 0, leave = 1;
+    for (int axis = 0; axis < 2; ++axis) {
+        if (way[axis] == 0) {
+            if (from[axis] <= low[axis] || from[axis] >= high[axis]) return false;
+            continue;
+        }
+        const double one = (low[axis] - from[axis]) / way[axis], other = (high[axis] - from[axis]) / way[axis];
+        enter = std::max(enter, std::min(one, other));
+        leave = std::min(leave, std::max(one, other));
+        if (enter >= leave) return false;
+    }
+    return true;
+}
 
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8) { return run(utf8, std::nullopt); }
 

@@ -78,6 +78,18 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         XCTAssertFalse(GcodeSafetyValidator.inspect(start + purge + first + end, volume: BuildVolume(bedX: 256, bedY: 256, bedZ: 256)).isValid)
     }
 
+    /// A P1S keeps the front left corner of its plate free: the head may go there, lines may not.
+    func testLinesStayOutOfTheCornerThatThePrinterKeepsFree() {
+        let start = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\nG0 X30 Y30 F9000\nG1 Z0.2 F600\n", end = "G1 Z40 F600\nM104 S0\nM140 S0\n"
+        let beside = "G1 X90 Y30 E2.5\nG0 X5 Y5\nG0 X30 Y30\nG1 X30 Y5 E1\n"
+        XCTAssertEqual(GcodeSafetyValidator.inspect(start + beside + end, volume: .p1s).errors, [])
+        for line in ["G1 X10 Y10 E1\n", "G0 X-0.2 Y40\nG1 X40 Y-0.2 E2\n", "G0 X30 Y5\nG3 X5 Y35 I-25 J5 E2\nG2 X5 Y35 I0 J-20 E3\n"] {
+            let report = GcodeSafetyValidator.inspect(start + line + end, volume: .p1s)
+            XCTAssertTrue(report.summary.contains("the printer keeps free at line"), report.summary)
+        }
+        XCTAssertTrue(GcodeSafetyValidator.inspect(start + "G1 X10 Y10 E1\n" + end, volume: BuildVolume()).isValid)
+    }
+
     func testArcExtremaAndRadiusArcs() {
         let v = BuildVolume()
         let prefix = "G28\nG90\nM83\nG1 X10 Y90\n"
