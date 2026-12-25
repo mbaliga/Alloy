@@ -110,6 +110,7 @@ Build now knows the plot it stands on. The site is kept in one format shared wit
 - Digging and filling for the lowest floor, worked out on the survey
 - Neighbours that shade and are drawn, and are never counted or exported as the building
 - A site plan that leads the drawing set, and the plot, ground and map position in IFC
+- The site is in the version history: each setback, limit, neighbour and survey is compared and brought together by itself, and going back brings the old plot with it
 
 **Rules it keeps.** Heights carry a grade: site survey, laser or drone, satellite. Digging is refused on satellite heights, and only a person can call heights surveyed. The limits are the ones you type, not a code check. A level more than half under the ground is left out of the floor space ratio, and height is taken from the average ground at the walls: city rules differ, so check yours.
 

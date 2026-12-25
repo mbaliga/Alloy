@@ -38,6 +38,7 @@ A named size (Settings, Parameters: `bay = 3600`) works in any size box, also in
 
 | File | What it holds |
 | --- | --- |
+| `src/history.js` | What the shared version history ([packages/history](../packages/history/README.md)) needs to know of a building |
 | `src/doc.js` | The building document and every typed step that can change it: checks, locks, undo safety |
 | `src/resolve.js`, `src/parts.js`, `src/solids.js` | Wall joints, rooms, floors, roofs and stairs, then solids from `packages/kernel` |
 | `src/land.js` | The plot, the ground and the neighbours, from the shared format in [packages/site](../packages/site/README.md) |

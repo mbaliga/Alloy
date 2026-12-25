@@ -10,6 +10,8 @@ on:
       - 'packages/tokens/**'
       - 'packages/core/**'
       - 'packages/kernel/**'
+      - 'packages/doc/**'
+      - 'packages/pwa/**'
       - '.github/workflows/forge.yml'
       - '.github/workflows/forge-browser-smoke*.mjs'
   pull_request:
@@ -42,8 +44,6 @@ jobs:
         run: npm ci
       - name: Headless tests (kernel, design loop, selection actions, OCCT)
         run: npm test
-      - name: Analysis validation suite (a missed tolerance fails the build)
-        run: npm run test:analysis
       - name: Production build
         run: npm run build
       - name: The build produced the app and the OCCT kernel files
@@ -53,6 +53,23 @@ jobs:
             test -s "$f" || { echo "missing build output: $f"; exit 1; }
           done
           ls -l dist | head -20
+
+  # On its own: on a slow runner the tests alone take 33 minutes, and the two together ran into the 40-minute limit.
+  analysis-validation:
+    name: Analysis validation suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Install Forge dependencies
+        run: npm ci
+      - name: Analysis validation suite (a missed tolerance fails the build)
+        run: npm run test:analysis
 
   browser-smoke:
     name: Forge browser smoke
@@ -83,6 +100,49 @@ jobs:
           POINT_NO_BUILD: '1'
           LAYERS_NO_BUILD: '1'
         run: node ../.github/workflows/forge-browser-smoke.mjs
+
+  # Forge as an app on iPhone, iPad and Android: the engines those devices use (WebKit, Chromium) with their screens, touch and names.
+  # Not the devices themselves: docs/APPS.md has the list to try by hand.
+  devices:
+    name: Forge on phones and tablets (WebKit, Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+      - name: Install Forge dependencies
+        run: npm ci
+      - name: Install Playwright with WebKit and Chromium
+        run: |
+          tools_dir="$RUNNER_TEMP/forge-devices"
+          npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          node "$tools_dir/node_modules/playwright/cli.js" install --with-deps webkit chromium
+          printf 'PLAYWRIGHT=%s\n' "$tools_dir/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Build Forge
+        run: npm run build
+      - name: iPhone, iPad and Android
+        env:
+          DEVICES_NO_BUILD: '1'
+          SHOTS: ${{ runner.temp }}/device-shots
+        run: node test_ui_devices.mjs
+      # Load once, network off, reload, design and analyse; then an update that waits until it is asked for.
+      - name: Offline copy and updates
+        if: ${{ !cancelled() }}
+        env:
+          OFFLINE_NO_BUILD: '1'
+          SHOTS: ${{ runner.temp }}/device-shots
+        run: node test_ui_offline.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-devices
+          path: ${{ runner.temp }}/device-shots
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The Alloy Runner (runner/): its tests use the real gmsh from Ubuntu's archive for meshing and a simulated solver for the protocol.
   # No Elmer is installed here, so the real-Elmer cases skip; they run in runner-elmer.yml ("Runner with real Elmer").

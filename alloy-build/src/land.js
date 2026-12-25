@@ -50,7 +50,7 @@ export function landOp(d, op, { P, mm, fail, actor }) {
     case 'remove_neighbour': { if (!s.neighbours.some((n) => n.id === op.id)) fail('There is no such neighbour'); s.neighbours = s.neighbours.filter((n) => n.id !== op.id); said = 'Removed a neighbour'; break; }
     case 'set_land': { if (actor !== 'user') fail('Only the person can bring in a site'); if (op.site === null) { d.land = null; return 'Removed the site'; } Object.assign(s, op.site); said = `Brought in ${s.name}`; }
   }
-  try { d.land = readSite(s); if (d.land.plot?.limits.setbacks) buildable(d.land.plot); if (d.land.terrain.length) surfaceOf(d.land.terrain[0]); } catch (e) { fail(e.message); } return said;
+  const was = d.land; try { d.land = readSite(s); if (was && !['set_ground', 'set_land'].includes(op.op)) d.land.terrain = was.terrain; if (d.land.plot?.limits.setbacks) buildable(d.land.plot); if (d.land.terrain.length) surfaceOf(d.land.terrain[0]); } catch (e) { fail(e.message); } return said;
 }
 
 /** Survey points from a text file: lines of x y z, or number, northing, easting, height, code. Returns { points (mm on the sheet), frame, count, order } or throws a SiteError. */

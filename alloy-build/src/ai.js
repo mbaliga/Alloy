@@ -1,6 +1,6 @@
 // The prompt bar's model turn: the user's own model and key (packages/core/src/ai.js), our instructions, typed ops back. The model never
 // touches geometry. A refused op goes back to it once or twice with the reason; nothing changes until every op is accepted.
-import { callModel, extractJSON } from '../../packages/core/src/ai.js';
+import { callModel, extractJSON } from '../../packages/core/src/models.js';
 import { TYPES, FACES, USES, MATERIALS, BUILDS } from './doc.js';
 import { compass } from './resolve.js';
 import { mul, mid } from './geom.js';

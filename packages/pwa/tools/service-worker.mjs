@@ -1,11 +1,13 @@
-// The offline manifest: what the service worker (src/sw.js) saves on the device. It is derived from the built dist/ directory, so a new
-// lazily loaded file (a kernel, a reader, an analysis package) is covered without anyone remembering to list it. build.mjs calls
-// writeServiceWorker('dist') last; test_offline.mjs checks the same functions.
+// The offline manifest: what the service worker (../src/sw.js) saves on the device. It is derived from the built dist/ directory, so a new
+// lazily loaded file (a kernel, a reader, an analysis package) is covered without anyone remembering to list it. An app's build calls
+// writeServiceWorker('dist', { app: 'alloy-draft' }) last, after every other file is written.
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { fileURLToPath } from 'url';
 
 export const SW_NAME = 'sw.js';
+export const TEMPLATE = fileURLToPath(new URL('../src/sw.js', import.meta.url));
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 /** Every file under dir as a posix path relative to it, sorted, without the service worker itself. */
@@ -27,16 +29,16 @@ export function buildManifest(dir, swSourceText = '') {
 }
 
 /** The worker source with the manifest filled in (the template holds the token __MANIFEST__ once). */
-export function swSource(template, manifest) {
+export function swSource(template, manifest, app) {
   if (template.split('__MANIFEST__').length !== 2) throw new Error('sw template must hold the token __MANIFEST__ exactly once');
-  const slim = { version: manifest.version, files: manifest.files.map((f) => [f.path, f.size]) };
+  if (!/^[a-z][a-z0-9-]*$/.test(app || '')) throw new Error('the service worker needs the app id, for example alloy-draft'); // it names the caches: two apps on one address must not share it
+  const slim = { app, version: manifest.version, files: manifest.files.map((f) => [f.path, f.size, f.hash]) };
   return template.replace('__MANIFEST__', () => JSON.stringify(slim));
 }
 
-/** Read the template, derive the manifest from dir, write dir/sw.js. Returns the manifest. */
-export function writeServiceWorker(dir = 'dist', templateFile = 'src/sw.js') {
-  const template = fs.readFileSync(templateFile, 'utf8');
-  const m = buildManifest(dir, template);
-  fs.writeFileSync(path.join(dir, SW_NAME), swSource(template, m));
+/** Derive the manifest from dir and write dir/sw.js. app names this app's caches and never changes once released. Returns the manifest. */
+export function writeServiceWorker(dir, { app, template = TEMPLATE } = {}) {
+  const text = fs.readFileSync(template, 'utf8'), m = buildManifest(dir, text);
+  fs.writeFileSync(path.join(dir, SW_NAME), swSource(text, m, app));
   return m;
 }

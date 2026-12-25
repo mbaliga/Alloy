@@ -4,8 +4,10 @@
   "description": "The Alloy family: Forge (forge/), the Slicer (android/) and the shared packages (packages/). Forge installs, builds and tests from forge/ alone; its npm test runs every package's tests.",
   "workspaces": [
     "packages/core",
+    "packages/doc",
     "packages/kernel",
     "packages/mcp",
+    "packages/pwa",
     "packages/solver2d"
   ],
   "scripts": {

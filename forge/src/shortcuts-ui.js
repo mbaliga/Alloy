@@ -1,6 +1,7 @@
 // The Shortcuts space: a dialog (#kbdlg) with a searchable table of every command, grouped by area, key caps for the current binding and a
 // Change action per row. Change listens for one combination (Esc cancels), asks before taking a key another command holds, refuses browser-
 // reserved combos with a plain message. Reset one row or all; export / import the changes as JSON. Bindings live in src/shortcuts.js.
+import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { GROUPS, comboParts, eventCombo, comboText } from './shortcuts.js';
 
 export function mountShortcuts({ $, h, keymap, blip = () => {}, say = () => {} }) {
@@ -88,9 +89,8 @@ export function mountShortcuts({ $, h, keymap, blip = () => {}, say = () => {} }
   q.addEventListener('input', () => render());
   $('#kbclose').onclick = () => dlg.close();
   $('#kb-reset-all').onclick = () => { keymap.resetAll(); stop(); setNote('All keys reset.'); render(); };
-  $('#kb-export').onclick = () => {
-    const blob = new Blob([keymap.exportJSON()], { type: 'application/json' }), a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'forge-keys.json'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); setNote('Saved forge-keys.json.');
+  $('#kb-export').onclick = async () => {
+    try { if (await saveFile(new Blob([keymap.exportJSON()], { type: 'application/json' }), 'forge-keys.json') !== 'cancelled') setNote('Saved forge-keys.json.'); } catch (e) { setNote('Could not save: ' + e.message); }
   };
   $('#kb-import').onclick = () => file.click();
   file.onchange = async () => {

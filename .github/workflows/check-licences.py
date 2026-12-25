@@ -16,7 +16,9 @@ COMMERCIAL = (
         "forge/src/ext/LICENSE",
         "packages/conformance/step/LICENSE",
         "packages/core/LICENSE",
+        "packages/doc/LICENSE",
         "packages/kernel/LICENSE",
+        "packages/pwa/LICENSE",
         "packages/solver2d/LICENSE",
         "plan/LICENSE",
         "runner/LICENSE",
@@ -32,10 +34,16 @@ TOKENS_MIT = (
     ("packages/tokens/LICENSE",),
 )
 
+# The version history is Apache 2.0 by the owner's decision of 25 Dec 2026, so any asoc app can use it.
+HISTORY_APACHE = (
+    "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    ("packages/history/LICENSE",),
+)
+
 
 def main(root):
     errors = []
-    for expected, paths in (COMMERCIAL, SLICER, TOKENS_MIT):
+    for expected, paths in (COMMERCIAL, SLICER, TOKENS_MIT, HISTORY_APACHE):
         for name in paths:
             licence = root / name
             if not licence.is_file() or licence.is_symlink():

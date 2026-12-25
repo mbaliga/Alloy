@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / ".github/workflows/check-licences.py"
 FILES = (
     "LICENSE", "alloy-build/LICENSE", "android/LICENSE", "slicer-ports/LICENSE", "forge/LICENSE",
-    "draft/LICENSE", "plan/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE",
-    "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/tokens/LICENSE",
+    "draft/LICENSE", "plan/LICENSE", "runner/LICENSE", "docs/LICENSE", "packages/core/LICENSE", "packages/doc/LICENSE",
+    "packages/history/LICENSE", "packages/kernel/LICENSE", "packages/solver2d/LICENSE", "packages/tokens/LICENSE",
     "packages/conformance/step/LICENSE", "forge/src/ext/LICENSE",
     "forge/examples/ext/LICENSE", "docs/licences/alloy-paid-commercial.md",
 )
@@ -109,7 +109,7 @@ class LicenceCheck(unittest.TestCase):
 
     def test_current_build_and_template_references_name_the_approved_licence(self):
         for name in (
-            "forge/build.mjs", "forge/src/sw.js",
+            "forge/build.mjs", "packages/pwa/src/sw.js",
             "forge/templates/pi-zero-2w/SOURCE.md", "runner/Dockerfile",
         ):
             with self.subTest(path=name):

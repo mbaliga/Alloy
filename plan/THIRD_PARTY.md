@@ -7,6 +7,7 @@ Alloy Plan itself is under the [Alloy Paid Commercial Licence](LICENSE). It incl
 | [Leaflet](https://github.com/Leaflet/Leaflet) 1.9 | BSD-2-Clause | Panning, zooming and pinching the map; bundled into the page |
 | [three.js](https://github.com/mrdoob/three.js) | MIT | 3D view; bundled into the page |
 | `packages/core` (`ai.js`), `packages/tokens` | [Alloy Paid Commercial Licence](../LICENSE), [MIT](../packages/tokens/LICENSE) | Model connection and the shared theme; bundled into the page |
+| `packages/history` | [Apache License 2.0](../packages/history/LICENSE) | Version history; own code, no third-party parts; bundled into the page |
 | Alloy mark (`../forge/brand/`), icons (`src/ui/icons.js`) | Own work | Logo, favicon and tool icons |
 | [esbuild](https://github.com/evanw/esbuild) | MIT | Build tool only, not shipped |
 | [SUMO](https://eclipse.dev/sumo/) | EPL-2.0 | A yardstick for `validation/sumo/`, installed separately by whoever runs that check. Not included, linked or shipped |

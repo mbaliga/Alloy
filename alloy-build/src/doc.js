@@ -81,7 +81,7 @@ export const TYPES = {
 };
 
 /** A building's own id. It never changes, so what is exported keeps its ids whatever the building is called. */
-const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 export function emptyDoc(name = 'Untitled') {
   return {
     app: APP, v: VERSION, uid: newUid(), name, units: 'm', params: [],
@@ -328,7 +328,7 @@ export function wallHeight(d, e, sc = scopeOf(d)) {
  * actor 'user' may lock and unlock; anyone else ('ai') may not.
  */
 export function applyOps(doc, ops, { actor = 'ai' } = {}) {
-  const d = clone(doc), log = [], ids = [];
+  const d = clone({ ...doc, land: null }), log = [], ids = []; d.land = doc.land ?? null; // the site is only ever replaced whole, so a survey of thousands of points is worked out once and not at every step
   if (!Array.isArray(ops)) fail('ops must be a list');
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
   const need = (id) => byId(d, id) || d.elements.find((e) => e.name && e.name === id) || fail(`There is no element "${id}"`);
