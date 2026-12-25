@@ -28,6 +28,8 @@ public final class GcodeSafetyValidator {
     /** Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many. */
     private static final double MOST_IN_ALL = 5d;
     private static final double MOST_IN_ONE_MOVE = 20d;
+    /** How much higher than the first layer the first line may lie: no more than what rounding makes of it. */
+    private static final double FIRST_LINE_SLACK_MM = 0.05d;
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
     private static final Pattern COMMAND = Pattern.compile(
             "^\\s*(?:N\\s*\\d+\\s+)?([GMT]\\s*\\d+)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
@@ -95,8 +97,8 @@ public final class GcodeSafetyValidator {
 
     /**
      * Strict artifact preflight. In addition to the format-level checks, a
-     * printable result must home the machine before it prints, keep both
-     * heaters within the printer's limits, hot through the last extrusion and
+     * printable result must home the machine before it prints, lay its first
+     * line on the plate and not in the air above it, keep both heaters within the printer's limits, hot through the last extrusion and
      * off after it, lay no more plastic than its lines can hold, and keep
      * every explicit raw motion coordinate inside the selected build volume.
      * The preview model is not enough evidence: travel moves and end-gcode are
@@ -220,6 +222,7 @@ public final class GcodeSafetyValidator {
         /** Filament for one millimetre of a line one nozzle wide and one nozzle high. */
         private final double fullLine;
         private double lastPrintZ = Double.NaN;
+        private int airLine;
         private double dragged;
         private boolean absoluteXYZ = true;
         private boolean absoluteE = true;
@@ -267,6 +270,7 @@ public final class GcodeSafetyValidator {
                 if (strictConfig != null) {
                     if (!hasHoming) errors.add("G-code is missing a G28 homing command");
                     else if (unhomedLine > 0) errors.add("G-code prints before the G28 homing command at line " + unhomedLine);
+                    if (airLine > 0) errors.add("G-code starts printing in the air, higher than the first layer, at line " + airLine);
                     if (!hasStopBed) errors.add("G-code is missing an M140 S0 bed shutdown command");
                     if (hasStopTemperature && nozzleTarget > 0d) errors.add("G-code leaves the nozzle heater on at the end");
                     if (hasStopBed && bedTarget > 0d) errors.add("G-code leaves the bed heater on at the end");
@@ -361,6 +365,7 @@ public final class GcodeSafetyValidator {
                         if (!hasHoming && unhomedLine == 0) unhomedLine = lineNumber;
                         checkHeat();
                         checkFlow(filament);
+                        if (Double.isNaN(lastPrintZ) && z > strictConfig.firstLayerHeight + FIRST_LINE_SLACK_MM) airLine = lineNumber;
                         lastPrintZ = z;
                         dragged = 0d;
                     } else if (!Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {

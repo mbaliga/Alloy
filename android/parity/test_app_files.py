@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -210,7 +210,7 @@ class SourceRulesTest(unittest.TestCase):
     def test_files_from_other_apps_are_offered_under_every_name_phones_use(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         filters = [f for f in re.findall(r"<intent-filter>.*?</intent-filter>", manifest, re.S) if "mimeType" in f]
-        self.assertEqual(len(filters), 2)
+        self.assertEqual([re.search(r"action\.(\w+)", f)[1] for f in filters], ["VIEW", "SEND", "SEND_MULTIPLE"])
         for one in filters:
             for kind in ("model/stl", "application/vnd.ms-pki.stl", "application/sla", "application/octet-stream", "model/obj", "model/3mf", "application/zip"):
                 self.assertIn(f'"{kind}"', one)
@@ -235,18 +235,41 @@ class SourceRulesTest(unittest.TestCase):
         self.assertGreaterEqual(text.count("showForm(new AlertDialog.Builder(this)"), 11)
         self.assertNotIn("Optional SHA-256", text)
 
+    def test_a_slip_beside_a_form_does_not_throw_it_away(self):
+        form = dict(java_methods(JAVA / "MainActivity.java"))["showForm"]
+        self.assertIn("setCanceledOnTouchOutside(false)", form)
+        left = form[form.index("setOnCancelListener("):]
+        # Back asks first when something was entered, and the form is still there behind the question.
+        self.assertLess(left.index(".equals(opened)"), left.index("dialog.show()"))
+        self.assertLess(left.index("dialog.show()"), left.index("Leave without your changes?"))
+
+    def test_every_model_is_read_and_sliced_the_same_way(self):
+        # Another way to a mesh or to an engine is another way to measure a model.
+        load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
+        self.assertEqual(load.count("PlateModel.read("), 2)
+        batch = (JAVA / "BatchSliceJobController.java").read_text(encoding="utf-8")
+        self.assertIn("PlateModel.forEngine(loadPlate(", batch)
+        for text in (load, batch):
+            for shortcut in ("MeshModel.read(", "MeshModel.combine(", ".repair("):
+                self.assertNotIn(shortcut, text)
+        starts = {path.name for path in JAVA.glob("*.java") if re.search(r"\bengine\.slice\(", path.read_text(encoding="utf-8"))}
+        self.assertEqual(starts, {"BatchSliceJobController.java", "SliceJobController.java", "SliceJobService.java"})
+        self.assertIn("SliceRequestStore.read(", (JAVA / "SliceJobService.java").read_text(encoding="utf-8"))
+        self.assertNotIn("sliceJobs.start(", (JAVA / "MainActivity.java").read_text(encoding="utf-8"))
+
     def test_a_restored_plate_does_not_bring_back_the_recipe_of_its_file(self):
         load = dict(java_methods(JAVA / "MainActivity.java"))["loadUris"]
         self.assertIn("readSettings = !restoreTransform", load)
-        self.assertEqual(load.count("BambuFilamentSlots.read("), load.count("if (readSettings) embeddedProjectSettings"))
+        self.assertEqual(load.count("fileRecipe.add("), 2)
+        self.assertEqual(load.count("if (readSettings) fileRecipe.add("), 2)
         for change in ("writeImportedProfile(", "rememberProfile(", ".applyTo(", "saveRecipe("):
             self.assertNotIn(change, load)
 
     def test_a_plate_is_laid_out_in_the_width_it_was_made_for(self):
         methods = dict(java_methods(JAVA / "MainActivity.java"))
         load = methods["loadUris"]
-        self.assertEqual(load.count("MeshModel.combine("), 2)
-        self.assertEqual(load.count("null, layoutWidth)"), 2)
+        self.assertEqual(load.count("PlateModel.together("), 2)
+        self.assertEqual(load.count("layoutWidth)"), 2)
         self.assertRegex(load, r"layoutWidth = restoreTransform \? plateChange\.packingWidth\(")
         self.assertLess(load.index("packingWidth = layoutWidth;"), load.index("applyLoadedModel(combined"))
         for name in ("saveCurrentPlate", "currentPlateSnapshot"):

@@ -1008,7 +1008,12 @@ public final class AndroidPipelineTest {
         Uri model = Uri.parse("content://com.example.documents/community-bow.obj");
         android.content.Intent share = new android.content.Intent(android.content.Intent.ACTION_SEND)
                 .putExtra(android.content.Intent.EXTRA_STREAM, model);
-        Assert.assertEquals(model, MainActivity.modelUriFromIntent(share));
+        Assert.assertEquals(java.util.Collections.singletonList(model), MainActivity.modelUrisFromIntent(share));
+
+        Uri lid = Uri.parse("content://com.example.documents/lid.stl");
+        android.content.Intent several = new android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, new java.util.ArrayList<>(java.util.Arrays.asList(model, lid)));
+        Assert.assertEquals(java.util.Arrays.asList(model, lid), MainActivity.modelUrisFromIntent(several));
     }
 
     @Test

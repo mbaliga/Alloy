@@ -24,6 +24,9 @@ struct BuildVolume {
     double nozzleLimit = 300;
     double bedLimit = 80;
     double coldestPrint = 150;
+    /// The highest the first line may lie. A file of another slicer does not say which recipe it is from, so this allows any
+    /// ordinary first layer and only refuses a print that starts in the air.
+    float firstLayerHeight = 1.0f;
     /// False for a material that is printed on a cold bed.
     bool heatsBed = true;
 };
@@ -47,7 +50,7 @@ constexpr std::size_t kMaxGcodeLineChars = 1u * 1024u * 1024u;
 
 /// Non-strict inspection (format-level checks only). `nullopt` behaves like Java null.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8);
-/// Strict inspection: homing before printing, both heaters within their limits, hot through the last extrusion and off
+/// Strict inspection: homing before printing, the first line on the plate and not in the air above it, both heaters within their limits, hot through the last extrusion and off
 /// after it, no more plastic than the lines can hold, every raw motion coordinate (incl. arc extrema) in the volume.
 /// A `nullopt` volume falls back to the non-strict inspection, as Java does for a null config.
 GcodeSafetyReport inspectGcode(const std::optional<std::string>& utf8, const std::optional<BuildVolume>& volume);

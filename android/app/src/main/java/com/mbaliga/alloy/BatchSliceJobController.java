@@ -171,7 +171,7 @@ public final class BatchSliceJobController {
             final int plateNumber = index;
             notify(listener, index * 100 / nonEmpty.size(), "Preparing " + plate.name);
             Slicer.Config plateConfig = config.copy();
-            MeshModel model = loadPlate(resolver, filesDir, plate, plateConfig);
+            MeshModel model = PlateModel.forEngine(loadPlate(resolver, filesDir, plate, plateConfig));
             Slicer.validate(model, plateConfig);
             Slicer.Result slice = engine.slice(model, plateConfig,
                     (percent, phase) -> notify(listener,
@@ -197,22 +197,17 @@ public final class BatchSliceJobController {
     static MeshModel loadPlate(ContentResolver resolver, File filesDir,
                                PlateStore.Plate plate, Slicer.Config config) throws Exception {
         ArrayList<MeshModel> loaded = new ArrayList<>();
+        ArrayList<String> names = new ArrayList<>();
         for (int index = 0; index < plate.uris.size(); index++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException("Batch import cancelled");
             Uri source = plate.uris.get(index);
             String name = index < plate.names.size() ? plate.names.get(index) : "model.stl";
-            ModelStore.Materialized materialized = ModelStore.materialize(filesDir, resolver, source, name);
-            try (InputStream input = resolver.openInputStream(materialized.uri)) {
-                if (input == null) throw new IOException("Could not open " + name);
-                MeshModel parsed = MeshModel.read(ModelStore.parserName(name, materialized.extension), input);
-                // The same repair, source by source, as when the plate is opened.
-                loaded.add(plate.geometryRepairEnabled ? parsed.repair(name).mesh : parsed);
-            }
+            names.add(name);
+            loaded.add(PlateModel.read(resolver, ModelStore.materialize(filesDir, resolver, source, name), name));
         }
         String name = plate.name == null ? "Plate " + (plate.index + 1) : plate.name;
         float packingWidth = plate.packingWidth > 0f ? plate.packingWidth : PlateStore.packingWidth(config);
-        MeshModel source = loaded.size() == 1 ? loaded.get(0)
-                : MeshModel.combine(name, loaded, null, packingWidth);
+        MeshModel source = PlateModel.together(name, loaded, names, plate.geometryRepairEnabled, packingWidth);
         return PartPlacement.place(source, name, plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees, plate.partTransforms);
     }
 

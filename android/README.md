@@ -9,12 +9,12 @@ The exact owner-only immersive build command and asset policy are in
 
 The repository now contains a runnable Android application. It can:
 
-- import ASCII/binary STL, named-part OBJ, and multi-object 3MF files through the Android file picker or share sheet, including bounded ZIP bundles containing multiple mesh files and selecting multiple separate models into one lightly packed project;
+- import ASCII/binary STL, named-part OBJ, and multi-object 3MF files through the Android file picker or share sheet, including bounded ZIP bundles containing multiple mesh files and choosing or sharing several separate models at once into one lightly packed project;
 - open bundled box, box-and-lid assembly, and mounting-block examples immediately from the model library;
 - show a touch-rotatable, pinch-zoomable perspective model scene with an A1 Mini build-volume presentation envelope, named 3MF parts and disconnected STL solids available in a visual Parts focus view;
 - inspect mesh health and run a conservative, reversible repair pass that removes degenerate/duplicate facets, welds near-duplicate vertices and normalizes closed-component winding;
 - materialize imported model sources into a bounded, SHA-256-addressed app-private cache so saved plates reopen offline when a browser/cloud document grant disappears, and keep a newest-first **Recent on this phone** shelf in Model Atlas for one-tap offline reopen;
-- auto-arrange multi-part assemblies with deterministic, clearance-aware 0/90° XY packing, use bounded axis-aligned auto-orientation for tall or awkward parts, then fine-tune individual parts with persisted placement and orientation;
+- auto-arrange multi-part assemblies with deterministic, clearance-aware 0/90° XY packing, use bounded axis-aligned auto-orientation for tall or awkward parts, then fine-tune individual parts with persisted placement and orientation; parts that are only pieces of one solid, as models with several materials have them, stay together;
 - duplicate current models into bounded arrays or mirror them across the X/Y footprint centreline as validated, undoable geometry edits;
 - prepare assemblies with persisted global scale/X/Y tilt/Z-rotation plus per-part scale, tilt, Z-rotation and X/Y placement on the bed;
 - calibrate unitless STL/OBJ imports with a known physical dimension, using a bounded 10%–10,000% plate scale and the same fit gate used before slicing;
@@ -74,6 +74,13 @@ allows (80 °C for the A1 mini, 100 °C for the A1 and P1S) and a part so tall t
 nozzle cannot lift off its top. It warns about temperatures that are unusual for the material.
 The limits follow the printer a profile was made for, whatever the profile is called. A filament
 or process preset on its own changes nothing about the printer.
+
+A preset that builds on one of the maker's gets the rest from the presets that come with the
+app. When the one it builds on is in neither place, the import stops and names it. Whatever
+had to be taken from the recipe in use is said after the import.
+
+A recipe that asks for a brim, a raft or vase mode is pointed out before slicing with the
+offline engine, which prints none of them. Its other limits are listed with the recipe.
 
 A 3MF from Bambu Studio or OrcaSlicer opens without what is not printed as a
 solid: negative parts, modifiers, support blockers and enforcers, and items

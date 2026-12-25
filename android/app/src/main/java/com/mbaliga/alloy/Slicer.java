@@ -197,6 +197,7 @@ public final class Slicer {
     /** A little under what the safety check reads, for the lines around the layers. */
     private static final long MAX_FILE_BYTES = 127L * 1024L * 1024L;
     private static final String FILE_TOO_LONG = "The file for this model would be over 128 MB. Use thicker layers or less infill, or make the model smaller.";
+    static final String NOTHING_ON_THE_PLATE = "This model touches the plate only at a point or an edge, so nothing would hold its first layer. Lay it on a flat side, or turn supports on.";
     private static final String TOO_MUCH_SUPPORT = "This model has more overhangs than supports can be made for in this version. Turn supports off, turn the model over, or use a model with fewer triangles.";
 
     private static int layerCount(float height, Config config) {
@@ -223,12 +224,23 @@ public final class Slicer {
         int layers = layerCount(mesh.maxZ - mesh.minZ, config);
         if (layers > MAX_LAYERS) return tooManyLayers(layers);
         if (!canPark(layers, config)) return tooTallToPark(mesh, config);
-        if (!config.supports) return null;
+        if (!config.supports) return layers > 0 && !touchesThePlate(FaceDirections.outwards(mesh), config) ? NOTHING_ON_THE_PLATE : null;
         try {
             return (long) collectSupportProjections(FaceDirections.outwards(mesh), config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
         } catch (IllegalArgumentException error) {
             return error.getMessage();
         }
+    }
+
+    private static boolean touchesThePlate(MeshModel mesh, Config config) {
+        LayerOutline outline = new Cuts(mesh, new float[]{plane(mesh, 0, config)}).outline(0, 0f, 0f);
+        return outline.closed ? !outline.wall(0.5 * config.nozzle).isEmpty() : !outline.isEmpty();
+    }
+
+    /** Where a layer is cut: halfway up, but never above the model. */
+    private static float plane(MeshModel mesh, int layer, Config config) {
+        return mesh.minZ + Math.min(mesh.maxZ - mesh.minZ - EPS, layer == 0 ? config.firstLayerHeight * 0.5f
+                : config.firstLayerHeight + (layer - 0.5f) * config.layerHeight);
     }
 
     public Result slice(MeshModel mesh, Config config, ProgressListener listener) {
@@ -272,9 +284,7 @@ public final class Slicer {
         Path path = new Path(text, config);
         int thinLayers = 0, openLayers = 0;
         float[] planes = new float[layerCount];
-        for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
-            planes[layerIndex] = mesh.minZ + Math.min(height - EPS, layerIndex == 0 ? config.firstLayerHeight * 0.5f
-                    : config.firstLayerHeight + (layerIndex - 0.5f) * config.layerHeight);
+        for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) planes[layerIndex] = plane(mesh, layerIndex, config);
         Cuts cuts = new Cuts(mesh, planes);
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
             if (layerIndex == 1) {
@@ -300,6 +310,7 @@ public final class Slicer {
                 openLayers++;
                 walls.add(outline.segments());
             }
+            if (layerIndex == 0 && walls.isEmpty() && layer.supportSegments.isEmpty()) throw new IllegalArgumentException(NOTHING_ON_THE_PLATE);
             out.append(";LAYER:").append(layerIndex).append("\n");
             out.append(String.format(Locale.US, "G1 Z%.3f F720\n", layer.z));
             boolean firstLayer = layerIndex == 0;
@@ -378,25 +389,9 @@ public final class Slicer {
 
     /**
      * What the recipe asks for that this engine does not do, in the recipe screen's words. Empty for any other engine.
-     * Keep it in step with {@link #slice}: a setting leaves this list only when the paths follow it.
      */
     static ArrayList<String> unusedSettings(Config config, Result result) {
-        ArrayList<String> unused = new ArrayList<>();
-        if (config == null || result == null || !ENGINE_ID.equals(result.engineId)) return unused;
-        if (config.topLayers > 0 || config.bottomLayers > 0) unused.add("Solid layers on ledges and under roofs (only the very top and bottom are solid)");
-        unused.add("Top and bottom surface pattern");
-        unused.add("Seam position");
-        unused.add("Bridge speed");
-        unused.add("Default acceleration");
-        unused.add("Minimum fan (the fan runs at the maximum after the first layer)");
-        String ironing = config.nativeSettings.get("ironing");
-        if (ironing != null && !"0".equals(ironing.trim()) && !"false".equalsIgnoreCase(ironing.trim())) unused.add("Ironing");
-        if (config.supports) {
-            unused.add("Support style, spacing, speeds and interface layers");
-            unused.add("Support contact gaps");
-            unused.add("Tree support geometry");
-        }
-        return unused;
+        return config == null || result == null || !ENGINE_ID.equals(result.engineId) ? new ArrayList<>() : OfflineLimits.unused(config);
     }
 
     /** Writes moves and keeps count of what they take. */

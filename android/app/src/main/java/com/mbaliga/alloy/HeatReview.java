@@ -32,15 +32,27 @@ final class HeatReview {
                     layer == 0 ? "" : " for the first layer", bedLimit));
             break;
         }
+        String cold = errors.isEmpty() ? unsuitablePlate(config) : null;
+        if (cold != null) warnings.add(cold);
         Object[] material = material(profile == null ? config.filament : profile.material + " " + config.filament);
         if (material == null || !errors.isEmpty()) return;
         float low = Math.min(nozzle[0], nozzle[1]), high = Math.max(nozzle[0], nozzle[1]);
         if (low < (float) material[1] || high > (float) material[2])
             warnings.add(String.format(Locale.US, "The nozzle is set to %.0f °C, but %s is usually printed at %.0f to %.0f °C",
                     low < (float) material[1] ? low : high, material[0], material[1], material[2]));
-        if (Math.min(bed[0], bed[1]) < (float) material[3])
+        if (cold == null && Math.min(bed[0], bed[1]) < (float) material[3])
             warnings.add(String.format(Locale.US, "The bed is set to %.0f °C, but %s needs about %.0f °C or more to stay on the plate",
                     Math.min(bed[0], bed[1]), material[0], material[3]));
+    }
+
+    /** Bambu's presets give a plate 0 °C where the filament is not meant for it. The bed would stay cold, so nothing would hold. */
+    private static String unsuitablePlate(Slicer.Config config) {
+        String plate = config.nativeSettings.get("curr_bed_type");
+        boolean first = config.firstLayerBedTemperature == 0f && FieldValues.first(config.nativeSettings.get(BuildPlate.key(plate, true)), Float.NaN) == 0f;
+        boolean rest = config.bedTemperature == 0f && FieldValues.first(config.nativeSettings.get(BuildPlate.key(plate, false)), Float.NaN) == 0f;
+        if (!first && !rest) return null;
+        return "The recipe has 0 °C for the " + BuildPlate.engineName(BuildPlate.key(plate, false)) + ", which means that this filament is not made for it. "
+                + "The bed would stay cold, so choose another plate or set a bed temperature.";
     }
 
     private static Object[] material(String text) {

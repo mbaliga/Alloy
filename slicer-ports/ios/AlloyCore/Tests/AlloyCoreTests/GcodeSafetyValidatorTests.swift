@@ -51,6 +51,15 @@ final class GcodeSafetyValidatorTests: XCTestCase {
         XCTAssertTrue(hot.summary.contains("limit of 80"), hot.summary)
     }
 
+    func testAPrintThatStartsInTheAirIsRefused() {
+        let v = BuildVolume()
+        let floating = strictValid.replacingOccurrences(of: "G1 X10 Y10", with: "G1 Z5.2 F600\nG1 X10 Y10")
+        let report = GcodeSafetyValidator.inspect(floating, volume: v)
+        XCTAssertTrue(report.summary.contains("starts printing in the air"), report.summary)
+        let lowered = strictValid.replacingOccurrences(of: "G1 X10 Y10", with: "G1 Z5 F600\nG1 X9 Y9\nG1 Z0.28 F600\nG1 X10 Y10")
+        XCTAssertTrue(GcodeSafetyValidator.inspect(lowered, volume: v).isValid)
+    }
+
     func testToleranceBoundaryAcceptsHalfMillimetre() {
         let v = BuildVolume()
         let atEdge = strictValid.replacingOccurrences(of: "X10 Y10", with: "X180.5 Y10")

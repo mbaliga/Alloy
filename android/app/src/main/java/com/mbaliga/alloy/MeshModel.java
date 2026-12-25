@@ -347,7 +347,8 @@ public final class MeshModel {
             parts.clear();
             parts.add(new Part(name, 0, triangles.size() / 3));
         }
-        return create(name, vertices.toArray(), triangles.toArray(), parts, null);
+        float[] corners = vertices.toArray();
+        return create(name, corners, withoutStrayFacets(corners, triangles.toArray(), parts), parts, null);
     }
 
     private static int firstWhitespace(String value) {
@@ -395,8 +396,53 @@ public final class MeshModel {
      * inspect on a phone.
      */
     private static MeshModel createStl(String name, float[] vertices, int[] triangles) throws IOException {
+        triangles = withoutStrayFacets(vertices, triangles, new ArrayList<>());
         ArrayList<Part> parts = inferStlParts(name, vertices, triangles);
         return create(name, vertices, triangles, parts, null);
+    }
+
+    /**
+     * Without the facets that have no area and lie outside everything that has: some programs leave one behind at the origin, and it
+     * would count as the lowest point of the model although nothing is printed there. Those within the model are left for the repair.
+     */
+    private static int[] withoutStrayFacets(float[] vertices, int[] triangles, ArrayList<Part> parts) {
+        float[] box = null;
+        ArrayList<Integer> empty = new ArrayList<>();
+        for (int first = 0; first < triangles.length; first += 3) {
+            int a = triangles[first] * 3, b = triangles[first + 1] * 3, c = triangles[first + 2] * 3;
+            if (zeroArea(vertices, a, b, c)) { empty.add(first); continue; }
+            if (box == null) box = new float[]{vertices[a], vertices[a + 1], vertices[a + 2], vertices[a], vertices[a + 1], vertices[a + 2]};
+            for (int corner : new int[]{a, b, c}) for (int axis = 0; axis < 3; axis++) {
+                box[axis] = Math.min(box[axis], vertices[corner + axis]);
+                box[axis + 3] = Math.max(box[axis + 3], vertices[corner + axis]);
+            }
+        }
+        if (box == null || empty.isEmpty()) return triangles;
+        boolean[] stray = new boolean[triangles.length / 3];
+        int count = 0;
+        for (int first : empty) {
+            boolean outside = false;
+            for (int corner = first; corner < first + 3; corner++) for (int axis = 0; axis < 3; axis++) {
+                float at = vertices[triangles[corner] * 3 + axis];
+                outside |= !(at >= box[axis] && at <= box[axis + 3]) && finite(at);
+            }
+            if (outside) { stray[first / 3] = true; count++; }
+        }
+        if (count == 0) return triangles;
+        int[] kept = new int[triangles.length - count * 3];
+        int[] before = new int[stray.length + 1];
+        for (int triangle = 0; triangle < stray.length; triangle++) {
+            before[triangle + 1] = before[triangle] + (stray[triangle] ? 0 : 1);
+            if (!stray[triangle]) System.arraycopy(triangles, triangle * 3, kept, before[triangle] * 3, 3);
+        }
+        ArrayList<Part> left = new ArrayList<>();
+        for (Part part : parts) {
+            int start = before[part.triangleStart], end = before[part.triangleStart + part.triangleCount];
+            if (end > start) left.add(new Part(part.name, start, end - start));
+        }
+        parts.clear();
+        parts.addAll(left);
+        return kept;
     }
 
     private static int[] countUp(int length) {
@@ -583,7 +629,8 @@ public final class MeshModel {
         if (ts.size() < 3 && !contents.leftOut.isEmpty())
             throw new IOException("Nothing in this file is meant to be printed. It holds " + leftOutText(contents.leftOut) + ".");
         if (ts.size() < 3) throw new IOException("3MF contains no mesh objects");
-        MeshModel model = create(name, vs.toArray(), ts.toArray(), parts, null);
+        float[] corners = vs.toArray();
+        MeshModel model = create(name, corners, withoutStrayFacets(corners, ts.toArray(), parts), parts, null);
         model.leftOut = new ArrayList<>(contents.leftOut);
         return model;
     }
@@ -1202,7 +1249,35 @@ public final class MeshModel {
         }
         Part[] parts = partRanges.toArray(new Part[0]);
         requireRanges(parts, triangles.length / 3);
+        // A point that no triangle uses is not part of the model: it may lie anywhere, and the size and the lowest point go by all of them.
+        int[] places = placesOfUsedPoints(vertices.length / 3, triangles);
+        if (places != null) {
+            triangles = triangles.clone();
+            for (int corner = 0; corner < triangles.length; corner++) triangles[corner] = places[triangles[corner]];
+            vertices = onlyUsed(vertices, places);
+            if (displayNormals != null) displayNormals = onlyUsed(displayNormals, places);
+        }
         return new MeshModel(vertices, triangles, name, parts, displayNormals);
+    }
+
+    /** Where each point goes once those that no triangle uses are gone, -1 for these; null when all are used. */
+    private static int[] placesOfUsedPoints(int points, int[] triangles) {
+        boolean[] used = new boolean[points];
+        int count = 0;
+        for (int point : triangles) if (!used[point]) { used[point] = true; count++; }
+        if (count == points) return null;
+        int[] places = new int[points];
+        int next = 0;
+        for (int point = 0; point < points; point++) places[point] = used[point] ? next++ : -1;
+        return places;
+    }
+
+    private static float[] onlyUsed(float[] values, int[] places) {
+        int count = 0;
+        for (int place : places) if (place >= 0) count++;
+        float[] kept = new float[count * 3];
+        for (int point = 0; point < places.length; point++) if (places[point] >= 0) System.arraycopy(values, point * 3, kept, places[point] * 3, 3);
+        return kept;
     }
 
     /** The same triangles and parts with their corners somewhere else. */
@@ -1283,6 +1358,14 @@ public final class MeshModel {
     public MeshModel transformedPart(String name, int partIndex, float scale, float rotationDegrees,
                                      float tiltXDegrees, float tiltYDegrees,
                                      float offsetX, float offsetY) throws IOException {
+        PartBounds own = partBounds(partIndex);
+        return transformedPart(name, partIndex, new float[]{(own.minX + own.maxX) / 2f, (own.minY + own.maxY) / 2f, (own.minZ + own.maxZ) / 2f},
+                scale, rotationDegrees, tiltXDegrees, tiltYDegrees, offsetX, offsetY);
+    }
+
+    /** The same around a point of choice: { x, y, z }. */
+    MeshModel transformedPart(String name, int partIndex, float[] centre, float scale, float rotationDegrees,
+                              float tiltXDegrees, float tiltYDegrees, float offsetX, float offsetY) throws IOException {
         if (partIndex < 0 || partIndex >= parts.length) throw new IOException("Part index is invalid");
         if (!finite(scale) || scale <= 0f || scale > 10f) throw new IOException("Part scale is invalid");
         if (!finite(rotationDegrees) || !finite(tiltXDegrees) || !finite(tiltYDegrees)
@@ -1313,21 +1396,11 @@ public final class MeshModel {
             for (int corner = from; corner < to; corner++) indices[corner] = remapped[triangles[corner]];
         }
 
-        float minX = Float.POSITIVE_INFINITY, maxX = Float.NEGATIVE_INFINITY;
-        float minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
-        float minZ = Float.POSITIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
-        for (int vertex = 0; vertex < vertexCount; vertex++) {
-            if (!selected[vertex]) continue;
-            int offset = vertex * 3;
-            minX = Math.min(minX, vertices[offset]); maxX = Math.max(maxX, vertices[offset]);
-            minY = Math.min(minY, vertices[offset + 1]); maxY = Math.max(maxY, vertices[offset + 1]);
-            minZ = Math.min(minZ, vertices[offset + 2]); maxZ = Math.max(maxZ, vertices[offset + 2]);
-        }
         double xRadians = Math.toRadians(tiltXDegrees), yRadians = Math.toRadians(tiltYDegrees), zRadians = Math.toRadians(rotationDegrees);
         float cosX = (float) Math.cos(xRadians), sinX = (float) Math.sin(xRadians);
         float cosY = (float) Math.cos(yRadians), sinY = (float) Math.sin(yRadians);
         float cos = (float) Math.cos(zRadians), sin = (float) Math.sin(zRadians);
-        float centerX = (minX + maxX) / 2f, centerY = (minY + maxY) / 2f, centerZ = (minZ + maxZ) / 2f;
+        float centerX = centre[0], centerY = centre[1], centerZ = centre[2];
         for (int vertex = 0; vertex < vertexCount; vertex++) {
             if (!selected[vertex]) continue;
             int targetVertex = remapped == null ? vertex : remapped[vertex];

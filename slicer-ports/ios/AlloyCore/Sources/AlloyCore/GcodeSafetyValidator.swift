@@ -17,6 +17,9 @@ public struct BuildVolume: Equatable {
     public var nozzleLimit: Double = 300
     public var bedLimit: Double = 80
     public var coldestPrint: Double = 150
+    /// The highest the first line may lie. A file of another slicer does not say which recipe it is from, so this allows any
+    /// ordinary first layer and only refuses a print that starts in the air.
+    public var firstLayerHeight: Float = 1
     /// False for a material that is printed on a cold bed.
     public var heatsBed = true
     public init(bedX: Float = 180, bedY: Float = 180, bedZ: Float = 180) {
@@ -66,7 +69,8 @@ public enum GcodeSafetyValidator {
         return scanner.finish()
     }
 
-    /// Strict artifact preflight: homing before printing, both heaters within
+    /// Strict artifact preflight: homing before printing, the first line on
+    /// the plate and not in the air above it, both heaters within
     /// their limits, hot through the last extrusion and off after it, no more
     /// plastic than the lines can hold, and every explicit raw motion
     /// coordinate (including arc extrema) inside the build volume.
@@ -127,7 +131,9 @@ public enum GcodeSafetyValidator {
         private let fullLine: Double
         /// Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many.
         private static let mostInAll = 5.0, mostInOneMove = 20.0
-        private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0
+        private var printsCold = false, lastPrintZ = Double.nan, dragged = 0.0, airLine = 0
+        /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
+        private static let firstLineSlackMm = 0.05
         /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
         private static let maxEndWipeMm = 12.0
         private var absoluteXYZ = true, absoluteE = true
@@ -169,6 +175,7 @@ public enum GcodeSafetyValidator {
                 if strict != nil {
                     if !hasHoming { errors.append("G-code is missing a G28 homing command") }
                     else if unhomedLine > 0 { errors.append("G-code prints before the G28 homing command at line \(unhomedLine)") }
+                    if airLine > 0 { errors.append("G-code starts printing in the air, higher than the first layer, at line \(airLine)") }
                     if !hasStopBed { errors.append("G-code is missing an M140 S0 bed shutdown command") }
                     if hasStopTemperature && nozzleTarget > 0 { errors.append("G-code leaves the nozzle heater on at the end") }
                     if hasStopBed && bedTarget > 0 { errors.append("G-code leaves the bed heater on at the end") }
@@ -256,6 +263,9 @@ public enum GcodeSafetyValidator {
                         if !hasHoming && unhomedLine == 0 { unhomedLine = lineNumber }
                         checkHeat()
                         checkFlow(filament)
+                        if lastPrintZ.isNaN, let first = strict?.firstLayerHeight, z > Double(first) + Scanner.firstLineSlackMm {
+                            airLine = lineNumber
+                        }
                         lastPrintZ = z
                         dragged = 0
                     } else if !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {

@@ -67,6 +67,8 @@ final class NativeSettings {
         return encoded;
     }
 
+    static Set<String> approvedKeys() { return APPROVED_KEYS; }
+
     static boolean isApprovedKey(String key) {
         return key != null && APPROVED_KEYS.contains(key);
     }

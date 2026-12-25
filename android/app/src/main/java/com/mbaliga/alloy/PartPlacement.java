@@ -31,11 +31,13 @@ final class PartPlacement {
         MeshModel base = source.transformed(name, scale, rotation, tiltX, tiltY), placed = base;
         boolean[] changed = new boolean[base.parts.length];
         boolean any = false;
+        int[] bodies = null;
         for (int part = 0; part < Math.min(transforms.size(), changed.length); part++) {
             MeshModel.PartTransform t = transforms.get(part);
             if (isIdentity(t)) continue;
             any = changed[part] = true;
-            placed = placed.transformedPart(name, part, t.scale, t.rotationDegrees, t.tiltXDegrees, t.tiltYDegrees, t.offsetX, t.offsetY);
+            if (bodies == null) bodies = PartBodies.of(base);
+            placed = placed.transformedPart(name, part, centre(base, bodies, part), t.scale, t.rotationDegrees, t.tiltXDegrees, t.tiltYDegrees, t.offsetX, t.offsetY);
         }
         if (!any) return base;
         MeshModel.PartBounds[] before = bounds(base), after = bounds(placed);
@@ -78,51 +80,117 @@ final class PartPlacement {
      * The part settings that keep the layout the same when the whole plate is scaled or turned: a row stays a row. Each plate is
      * { scale, turn, tilt X, tilt Y }.
      */
-    static ArrayList<MeshModel.PartTransform> carried(List<MeshModel.PartTransform> transforms, float[] from, float[] to) {
+    static ArrayList<MeshModel.PartTransform> carried(MeshModel source, List<MeshModel.PartTransform> transforms, float[] from, float[] to) {
         double[][] was = turn(from[1], from[2], from[3]), is = turn(to[1], to[2], to[3]), change = times(is, flipped(was));
         double size = (double) to[0] / from[0];
         boolean upright = from[2] == to[2] && from[3] == to[3];
         ArrayList<MeshModel.PartTransform> next = new ArrayList<>();
-        for (MeshModel.PartTransform t : transforms) {
+        int[] bodies = null;
+        for (int part = 0; part < transforms.size(); part++) {
+            MeshModel.PartTransform t = transforms.get(part);
             if (isIdentity(t)) { next.add(MeshModel.PartTransform.identity()); continue; }
             float[] angles = {t.rotationDegrees, t.tiltXDegrees, t.tiltYDegrees};
             boolean turned = angles[0] != 0f || angles[1] != 0f || angles[2] != 0f;
             // Two turns around the same upright axis do not disturb each other.
             if (turned && (!upright || from[1] != to[1] && (angles[1] != 0f || angles[2] != 0f)))
                 angles = angles(times(change, times(turn(angles[0], angles[1], angles[2]), flipped(change))));
+            double[] shift = {0d, 0d};
+            if ((turned || t.scale != 1f) && part < source.parts.length) {
+                // What a part turns around is the middle of its box, and that is another point of it once the plate has turned.
+                if (bodies == null) bodies = PartBodies.of(source);
+                double[] old = middle(source, bodies, part, was, from[0]), now = middle(source, bodies, part, is, to[0]), apart = new double[3];
+                for (int axis = 0; axis < 3; axis++) apart[axis] = size * (change[axis][0] * old[0] + change[axis][1] * old[1] + change[axis][2] * old[2]) - now[axis];
+                double[][] own = turn(angles[0], angles[1], angles[2]);
+                for (int axis = 0; axis < 2; axis++) shift[axis] = apart[axis] - t.scale * (own[axis][0] * apart[0] + own[axis][1] * apart[1] + own[axis][2] * apart[2]);
+            }
             next.add(new MeshModel.PartTransform(t.scale, angles[0], angles[1], angles[2],
-                    (float) (size * (change[0][0] * t.offsetX + change[0][1] * t.offsetY)),
-                    (float) (size * (change[1][0] * t.offsetX + change[1][1] * t.offsetY))));
+                    (float) (size * (change[0][0] * t.offsetX + change[0][1] * t.offsetY) + shift[0]),
+                    (float) (size * (change[1][0] * t.offsetX + change[1][1] * t.offsetY) + shift[1])));
         }
         return next;
     }
 
-    /** Packs the parts side by side on a bed, each turned by a quarter at most, and gives the settings that put them there. */
+    /** The middle of the box around a part, or around the solid it is a piece of, on a plate with this turn, from the middle of the model. */
+    private static double[] middle(MeshModel source, int[] bodies, int piece, double[][] turn, double scale) {
+        double[] low = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY}, high = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        double x0 = ((double) source.minX + source.maxX) / 2d, y0 = ((double) source.minY + source.maxY) / 2d, z0 = ((double) source.minZ + source.maxZ) / 2d;
+        for (int part = 0; part < bodies.length; part++) {
+            if (bodies[part] != bodies[piece]) continue;
+            MeshModel.Part range = source.parts[part];
+            for (int corner = range.triangleStart * 3; corner < (range.triangleStart + range.triangleCount) * 3; corner++) {
+                int at = source.triangles[corner] * 3;
+                double x = source.vertices[at] - x0, y = source.vertices[at + 1] - y0, z = source.vertices[at + 2] - z0;
+                for (int axis = 0; axis < 3; axis++) {
+                    double value = turn[axis][0] * x + turn[axis][1] * y + turn[axis][2] * z;
+                    low[axis] = Math.min(low[axis], value); high[axis] = Math.max(high[axis], value);
+                }
+            }
+        }
+        for (int axis = 0; axis < 3; axis++) low[axis] = scale * (low[axis] + high[axis]) / 2d;
+        return low;
+    }
+
+    /**
+     * Packs the parts side by side on a bed, each turned by a quarter at most, and gives the settings that put them there. The pieces
+     * of one solid stay together, unless somebody changed one of them by itself.
+     */
     static ArrayList<MeshModel.PartTransform> arranged(MeshModel source, float[] plate, List<MeshModel.PartTransform> transforms,
                                                        float bedX, float bedY, float margin) throws IOException {
         MeshModel base = source.transformed(source.displayName, plate[0], plate[1], plate[2], plate[3]);
-        ArrayList<PlateArrangementPlanner.Part> parts = new ArrayList<>();
         ArrayList<MeshModel.PartTransform> now = new ArrayList<>();
-        for (int part = 0; part < base.parts.length; part++) {
-            MeshModel.PartTransform t = part < transforms.size() && transforms.get(part) != null ? transforms.get(part) : MeshModel.PartTransform.identity();
-            now.add(t);
-            MeshModel.PartBounds bounds = turned(base, part, t, t.rotationDegrees).partBounds(part);
-            parts.add(new PlateArrangementPlanner.Part(part, bounds.width(), bounds.depth()));
+        for (int part = 0; part < base.parts.length; part++)
+            now.add(part < transforms.size() && transforms.get(part) != null ? transforms.get(part) : MeshModel.PartTransform.identity());
+        int[] bodies = PartBodies.of(base), together = bodies.clone();
+        for (int part = 0; part < together.length; part++) {
+            int with = 0;
+            while (bodies[with] != bodies[part] || !same(now.get(with), now.get(part))) with++;
+            together[part] = with;
+        }
+        ArrayList<PlateArrangementPlanner.Part> units = new ArrayList<>();
+        for (int part = 0; part < together.length; part++) {
+            if (together[part] != part) continue;
+            float[] box = turned(base, bodies, together, part, now.get(part), now.get(part).rotationDegrees);
+            units.add(new PlateArrangementPlanner.Part(part, box[2] - box[0], box[3] - box[1]));
         }
         ArrayList<MeshModel.PartTransform> next = new ArrayList<>(now);
-        for (PlateArrangementPlanner.Placement place : PlateArrangementPlanner.plan(parts, bedX - margin * 2f, bedY - margin * 2f, margin)) {
+        for (PlateArrangementPlanner.Placement place : PlateArrangementPlanner.plan(units, bedX - margin * 2f, bedY - margin * 2f, margin)) {
             MeshModel.PartTransform t = now.get(place.sourceIndex);
             float rotation = MeshModel.withinOneTurn(t.rotationDegrees + place.rotationDegrees);
-            MeshModel.PartBounds bounds = turned(base, place.sourceIndex, t, rotation).partBounds(place.sourceIndex);
-            next.set(place.sourceIndex, new MeshModel.PartTransform(t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees,
-                    margin + place.x + place.width / 2f - (bounds.minX + bounds.maxX) / 2f,
-                    margin + place.y + place.depth / 2f - (bounds.minY + bounds.maxY) / 2f));
+            float[] box = turned(base, bodies, together, place.sourceIndex, t, rotation);
+            MeshModel.PartTransform moved = new MeshModel.PartTransform(t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees,
+                    margin + place.x + place.width / 2f - (box[0] + box[2]) / 2f, margin + place.y + place.depth / 2f - (box[1] + box[3]) / 2f);
+            for (int part = 0; part < together.length; part++) if (together[part] == place.sourceIndex) next.set(part, moved);
         }
         return next;
     }
 
-    private static MeshModel turned(MeshModel base, int part, MeshModel.PartTransform t, float rotation) throws IOException {
-        return base.transformedPart(base.displayName, part, t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees, 0f, 0f);
+    private static boolean same(MeshModel.PartTransform a, MeshModel.PartTransform b) {
+        return a.scale == b.scale && a.rotationDegrees == b.rotationDegrees && a.tiltXDegrees == b.tiltXDegrees && a.tiltYDegrees == b.tiltYDegrees
+                && a.offsetX == b.offsetX && a.offsetY == b.offsetY;
+    }
+
+    /** Left, front, right and back of parts that move together, with this turn and before they are moved. */
+    private static float[] turned(MeshModel base, int[] bodies, int[] together, int unit, MeshModel.PartTransform t, float rotation) throws IOException {
+        float[] box = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
+        for (int part = 0; part < together.length; part++) {
+            if (together[part] != unit) continue;
+            MeshModel.PartBounds bounds = base.transformedPart(base.displayName, part, centre(base, bodies, part), t.scale, rotation, t.tiltXDegrees, t.tiltYDegrees, 0f, 0f).partBounds(part);
+            box[0] = Math.min(box[0], bounds.minX); box[1] = Math.min(box[1], bounds.minY);
+            box[2] = Math.max(box[2], bounds.maxX); box[3] = Math.max(box[3], bounds.maxY);
+        }
+        return box;
+    }
+
+    /** What a part turns, tilts and grows around: its middle, or for a piece of a solid the middle of that solid, so that pieces with the same settings stay one. */
+    private static float[] centre(MeshModel base, int[] bodies, int piece) {
+        float[] low = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY}, high = {Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
+        for (int part = 0; part < bodies.length; part++) {
+            if (bodies[part] != bodies[piece]) continue;
+            MeshModel.PartBounds b = base.partBounds(part);
+            low[0] = Math.min(low[0], b.minX); low[1] = Math.min(low[1], b.minY); low[2] = Math.min(low[2], b.minZ);
+            high[0] = Math.max(high[0], b.maxX); high[1] = Math.max(high[1], b.maxY); high[2] = Math.max(high[2], b.maxZ);
+        }
+        return new float[]{(low[0] + high[0]) / 2f, (low[1] + high[1]) / 2f, (low[2] + high[2]) / 2f};
     }
 
     // Which parts touch

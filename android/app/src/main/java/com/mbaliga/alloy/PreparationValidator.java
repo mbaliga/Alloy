@@ -71,6 +71,10 @@ public final class PreparationValidator {
         }
         if (profile == null) warnings.add("No packaged profile was loaded; conservative recipe defaults are active");
         else if (!profile.verified) warnings.add("The selected profile is not approved for physical printing");
+        if (!BuildConfig.NATIVE_ENGINE_ENABLED) {
+            String missing = OfflineLimits.warning(config);
+            if (missing != null) warnings.add(missing);
+        }
         if (config.supports) {
             String supportWarning = SupportEngineStatus.preparationWarning(config);
             if (supportWarning.length() > 0) warnings.add(supportWarning);
@@ -90,10 +94,11 @@ public final class PreparationValidator {
         MeshModel.PartBounds[] bounds = new MeshModel.PartBounds[mesh.parts.length];
         for (int part = 0; part < bounds.length; part++) bounds[part] = mesh.partBounds(part);
         ShellNesting nesting = null;
+        int[] bodies = PartBodies.of(mesh);
         int added = 0;
         for (int left = 0; left < mesh.parts.length; left++) {
             for (int right = left + 1; right < mesh.parts.length; right++) {
-                if (!bounds[left].intersects(bounds[right], COLLISION_CLEARANCE_MM)) continue;
+                if (bodies[left] == bodies[right] || !bounds[left].intersects(bounds[right], COLLISION_CLEARANCE_MM)) continue;
                 if (nesting == null) nesting = nesting(mesh);
                 // The hollow in a part is not another part that is in its way.
                 if (nesting.isVoid(left) && nesting.around(left) == right || nesting.isVoid(right) && nesting.around(right) == left) continue;

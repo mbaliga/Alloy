@@ -255,6 +255,7 @@ public:
             if (strict_) {
                 if (!hasHoming_) errors_.push_back("G-code is missing a G28 homing command");
                 else if (unhomedLine_ > 0) errors_.push_back("G-code prints before the G28 homing command at line " + std::to_string(unhomedLine_));
+                if (airLine_ > 0) errors_.push_back("G-code starts printing in the air, higher than the first layer, at line " + std::to_string(airLine_));
                 if (!hasStopBed_) errors_.push_back("G-code is missing an M140 S0 bed shutdown command");
                 if (hasStopTemp_ && nozzleTarget_ > 0) errors_.push_back("G-code leaves the nozzle heater on at the end");
                 if (hasStopBed_ && bedTarget_ > 0) errors_.push_back("G-code leaves the bed heater on at the end");
@@ -377,6 +378,7 @@ private:
                     if (!hasHoming_ && unhomedLine_ == 0) unhomedLine_ = lineNumber_;
                     checkHeat();
                     checkFlow(filament);
+                    if (std::isnan(lastPrintZ_) && z_ > double(strict_->firstLayerHeight) + kFirstLineSlackMm) airLine_ = lineNumber_;
                     lastPrintZ_ = z_;
                     dragged_ = 0;
                 } else if (!std::isnan(lastPrintZ_) && z_ <= lastPrintZ_ + 0.05) {
@@ -473,7 +475,9 @@ private:
     /// What each heater was last told; NaN until the file says anything about it.
     double bedTarget_ = std::nan(""), nozzleTarget_ = std::nan("");
     bool bedReached_ = false, nozzleReached_ = false, printsCold_ = false, printsOff_ = false, tooHot_ = false, floods_ = false;
-    int unhomedLine_ = 0;
+    int unhomedLine_ = 0, airLine_ = 0;
+    /// How much higher than the first layer the first line may lie: no more than what rounding makes of it.
+    static constexpr double kFirstLineSlackMm = 0.05;
     double moved_ = 0, printedLength_ = 0, printedFilament_ = 0, coldest_ = 150;
     /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
     double fullLine_ = 0;

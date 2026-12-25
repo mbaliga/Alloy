@@ -41,6 +41,18 @@ for k in range(900):
         elif change<0.75: ls.pop(random.randrange(len(ls)))
         else: ls.append(ls.pop(random.randrange(len(ls))))
     out.append((1 if random.random()<0.9 else 0,"\n".join(ls)+"\n"))
+# Where the first line lies: on the plate, at the limit, above it, and after a lift or a purge line.
+for k in range(220):
+    height=random.choice(["0","0.2","0.28","1","1.04","1.05","1.06","1.2","5.2","30.2"])
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28","G90","M83"]
+    way=random.random()
+    if way<0.2: ls+=["G91","G1 Z%s F600"%height,"G90"]
+    elif way<0.4: ls+=["G1 Z12 F600","G1 E3 F300","G1 X30 Y30 F9000","G1 Z%s F600"%height]
+    elif way<0.5: ls+=["G1 X40 Y5 Z%s E2 F600"%height]
+    elif way<0.6: ls+=["G1 Z0.2 F600","G1 X40 Y5 E2 F600","G1 Z%s F600"%height]
+    else: ls+=["G1 Z%s F600"%height]
+    ls+=["G1 X90 Y20 E2.5","G1 X90 Y90 E2.5","G1 Z40 F600","M104 S0","M140 S0"]
+    out.append((1 if random.random()<0.95 else 0,"\n".join(ls)+"\n"))
 for strict in (0,1):
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y90\nG3 X90 Y90 I40 J0 E0.4\nM104 S0\nM140 S0\n"))
     out.append((strict,"G28\nG90\nM83\nG1 X10 Y110\nG2 X170 Y110 I80 J0 E0.4\nM104 S0\nM140 S0\n"))

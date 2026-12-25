@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
     private static final String BUNDLED_PROFILE_PRINTER_ID = "bundled_profile_printer_id";
     private static final String BUNDLED_PROFILE_ID = "bundled_profile_id";
     private static final String OPENING_SLICE = "Slice  ·  opening the result…";
-    private static final String STATE_INCOMING_MODEL = "incoming_model";
+    private static final String STATE_INCOMING_MODELS = "incoming_models";
     private static final int HISTORY_RESET = 0;
     private static final int HISTORY_RESTORE = 1;
     private static final int HISTORY_MUTATION = 2;
@@ -172,7 +172,7 @@ public final class MainActivity extends Activity {
     /** The showcase stands in for a saved plate that could not be read; that plate must not be written over by it. */
     private boolean showingRecoveryModel;
     /** A file another app handed over, until it is opened or turned down; kept when Android recreates the screen. */
-    private Uri incomingModel;
+    private ArrayList<Uri> incomingModels;
     /** What has to wait until the saved plate is back on screen. */
     private final ArrayList<Runnable> afterRestore = new ArrayList<>();
     private Future<?> activeSliceRequest;
@@ -339,23 +339,22 @@ public final class MainActivity extends Activity {
         clearOldSliceFolders();
         // The intent stays with the screen for good, so its file is opened on a first start only: not when Android recreates the screen,
         // and not when an old task is picked from Recents.
-        Uri incoming = null;
+        ArrayList<Uri> incoming = new ArrayList<>();
         if (state != null) {
-            String waiting = state.getString(STATE_INCOMING_MODEL);
-            if (waiting != null) incoming = Uri.parse(waiting);
+            incoming = IncomingFiles.parse(state.getStringArrayList(STATE_INCOMING_MODELS));
         } else if (getIntent() != null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            incoming = modelUriFromIntent(getIntent());
-            if (incoming != null) rememberUriPermission(incoming, getIntent().getFlags());
+            incoming = modelUrisFromIntent(getIntent());
+            for (Uri file : incoming) rememberUriPermission(file, getIntent().getFlags());
         }
         boolean restoring = restoreSavedPlate();
-        if (incoming != null) openIncoming(incoming);
+        if (!incoming.isEmpty()) openIncoming(incoming);
         else if (!restoring) openFirstModel();
-        if (incoming == null) scheduleFirstRunOnboarding();
+        if (incoming.isEmpty()) scheduleFirstRunOnboarding();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        if (incomingModel != null) state.putString(STATE_INCOMING_MODEL, incomingModel.toString());
+        if (incomingModels != null) state.putStringArrayList(STATE_INCOMING_MODELS, IncomingFiles.texts(incomingModels));
     }
 
     /** Starts bringing back the plate that was open; false when there is none. */
@@ -376,10 +375,8 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    private void openIncoming(Uri source) {
-        incomingModel = source;
-        ArrayList<Uri> sources = new ArrayList<>();
-        sources.add(source);
+    private void openIncoming(ArrayList<Uri> sources) {
+        incomingModels = sources;
         whenRestored(() -> importUris(sources, null, null));
     }
 
@@ -478,9 +475,9 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        Uri incoming = modelUriFromIntent(intent);
-        if (incoming == null) return;
-        rememberUriPermission(incoming, intent.getFlags());
+        ArrayList<Uri> incoming = modelUrisFromIntent(intent);
+        if (incoming.isEmpty()) return;
+        for (Uri file : incoming) rememberUriPermission(file, intent.getFlags());
         if (printerBusy || slicing || batchSlicing || projectTransferring || batchTransferring) {
             Toast.makeText(this, "Finish the current operation before opening another model", Toast.LENGTH_SHORT).show();
             return;
@@ -488,13 +485,13 @@ public final class MainActivity extends Activity {
         openIncoming(incoming);
     }
 
-    /** Accept both normal file opens and Android share-sheet handoffs. */
+    /** Accept both normal file opens and Android share-sheet handoffs of one or several files. */
     @SuppressWarnings("deprecation")
-    static Uri modelUriFromIntent(Intent intent) {
-        if (intent == null) return null;
-        if (intent.getData() != null) return intent.getData();
-        Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        return stream instanceof Uri ? (Uri) stream : null;
+    static ArrayList<Uri> modelUrisFromIntent(Intent intent) {
+        if (intent == null) return new ArrayList<>();
+        Object stream = Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()) ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        return IncomingFiles.of(intent.getData(), stream);
     }
 
     private void registerPrinterEvents() {
@@ -2075,6 +2072,9 @@ public final class MainActivity extends Activity {
         });
         pairingDialogRef[0] = pairingDialog;
         pairingDialog.setOnDismissListener(dialog -> {
+            // The form may come back when it was left by mistake.
+            findPrinter.setEnabled(true);
+            findPrinter.setText("Find printer on Wi-Fi");
             if (activeDiscovery != null) {
                 activeDiscovery.close();
                 activeDiscovery = null;
@@ -2392,8 +2392,10 @@ public final class MainActivity extends Activity {
         // One part alone always ends up in the middle of the plate, so there is nothing to type where it goes.
         final boolean movable = PartPlacement.canMove(model);
         if (movable) { addField(fields, offsetX); addField(fields, offsetY); }
-        TextView note = label(movable ? "The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped."
-                : "The part is printed in the middle of the plate, wherever its file has it. Any earlier slice is dropped.", 13, MUTED);
+        final boolean piece = PartBodies.pieces(PartBodies.of(sourceModel), partIndex) > 1;
+        TextView note = label((piece ? "This part is a piece of a solid that is made of several parts, and turns around the middle of that solid. Changed by itself it comes loose, and the solid is open there.\n\n" : "")
+                + (movable ? "The other parts stay as they are. A part with nothing under it comes down to the bed. Any earlier slice is dropped."
+                : "The part is printed in the middle of the plate, wherever its file has it. Any earlier slice is dropped."), 13, MUTED);
         note.setPadding(0, 18, 0, 0);
         fields.addView(note);
         showForm(new AlertDialog.Builder(this)
@@ -3283,7 +3285,8 @@ public final class MainActivity extends Activity {
                         documents[index] = ProfileCatalog.readProfileDocument(input);
                     }
                 }
-                ProfileCatalog.Profile imported = ProfileCatalog.importBambu(baseline, documents);
+                final ProfileCatalog.Imported recipe = ProfileCatalog.importPresets(baseline, documents, BundledPresets.load(getAssets()));
+                final ProfileCatalog.Profile imported = recipe.profile;
                 mainHandler.post(() -> {
                     synchronized (MainActivity.this) {
                         if (importId != activeProfileImportId || !profileImporting || isFinishing()) return;
@@ -3299,13 +3302,17 @@ public final class MainActivity extends Activity {
                     } catch (IOException error) {
                         status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                         refreshActions();
-                        Toast.makeText(this, "Profile import failed: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                        showProfileImportFailure(error);
                         return;
                     }
                     useProfile(imported);
                     status.setText("Profile  ·  imported · review required");
                     refreshActions();
-                    Toast.makeText(this, "Imported Bambu profile · review required before printing", Toast.LENGTH_LONG).show();
+                    StringBuilder text = new StringBuilder(imported.name);
+                    for (String note : recipe.notes) text.append("\n\n").append(note);
+                    new AlertDialog.Builder(this).setTitle("Recipe imported")
+                            .setMessage(text.append("\n\nLook the recipe over before you slice."))
+                            .setPositiveButton("Done", null).show();
                 });
             } catch (Exception error) {
                 mainHandler.post(() -> {
@@ -3321,10 +3328,16 @@ public final class MainActivity extends Activity {
                     if (isFinishing()) return;
                     status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     refreshActions();
-                    Toast.makeText(this, "Profile import failed: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                    showProfileImportFailure(error);
                 });
             }
         });
+    }
+
+    /** In a window and not a passing note: it may name a preset to look for. */
+    private void showProfileImportFailure(Exception error) {
+        new AlertDialog.Builder(this).setTitle("The recipe could not be imported")
+                .setMessage(JobFailure.reason(error) + "\n\nYour recipe stays as it is.").setPositiveButton("Done", null).show();
     }
 
     private synchronized void cancelProfileImport() {
@@ -3624,8 +3637,8 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder question = new AlertDialog.Builder(this)
                 .setTitle("Replace what is on " + currentPlateLabel() + "?")
                 .setMessage(arriving + " takes the place of " + leaving + ". Undo brings it back.")
-                .setNegativeButton("Cancel", (dialog, which) -> incomingModel = null)
-                .setOnCancelListener(dialog -> incomingModel = null)
+                .setNegativeButton("Cancel", (dialog, which) -> incomingModels = null)
+                .setOnCancelListener(dialog -> incomingModels = null)
                 .setPositiveButton("Replace", (dialog, which) -> loadUris(uris, names, false, pilotFixtureAssetPath));
         if (plateStore.plates().size() < PlateStore.MAX_PLATES)
             question.setNeutralButton("Use a new plate", (dialog, which) -> {
@@ -3680,11 +3693,10 @@ public final class MainActivity extends Activity {
         mainHandler.postDelayed(importTimeoutRunnable, 90_000L);
         activeImport = importExecutor.submit(() -> {
             try {
-            ArrayList<MeshModel> loaded = new ArrayList<>();
             ArrayList<MeshModel> pristineLoaded = new ArrayList<>();
             ArrayList<Uri> loadedUris = new ArrayList<>();
             ArrayList<String> names = new ArrayList<>();
-            BambuFilamentSlots embeddedProjectSettings = null;
+            final FileRecipe fileRecipe = new FileRecipe();
             // What the file says about printer and recipe counts when it is opened, not each time its model is loaded again.
             final boolean readSettings = !restoreTransform;
             for (int index = 0; index < requestedUris.size(); index++) {
@@ -3714,62 +3726,36 @@ public final class MainActivity extends Activity {
                             String itemName = item.displayName;
                             if (".3mf".equals(item.materialized.extension)) {
                                 rejectUnsupportedMultiPlateBambuProject(item.materialized.file);
-                                if (readSettings) embeddedProjectSettings = mergeProjectSettings(embeddedProjectSettings,
-                                        BambuFilamentSlots.read(item.materialized.file));
+                                if (readSettings) fileRecipe.add(item.materialized.file);
                             }
                             ModelStore.Materialized renderable = renderableMaterialized(item.materialized, itemName, importConfig);
                             loadedUris.add(renderable.uri);
-                            try (InputStream input = getContentResolver().openInputStream(renderable.uri)) {
-                                if (input == null) throw new IllegalArgumentException("The extracted model could not be opened");
-                                MeshModel parsed = MeshModel.read(ModelStore.parserName(itemName, renderable.extension), input);
-                                pristineLoaded.add(parsed);
-                                loaded.add(restoreGeometryRepair ? parsed.repair(itemName).mesh : parsed);
-                                names.add(itemName);
-                            }
+                            pristineLoaded.add(PlateModel.read(getContentResolver(), renderable, itemName));
+                            names.add(itemName);
                         }
                     } else {
                         ModelStore.Materialized materialized = ModelStore.materialize(getFilesDir(), getContentResolver(), uri, name);
                         if (".3mf".equals(materialized.extension)) {
                             rejectUnsupportedMultiPlateBambuProject(materialized.file);
-                            if (readSettings) embeddedProjectSettings = mergeProjectSettings(embeddedProjectSettings,
-                                    BambuFilamentSlots.read(materialized.file));
+                            if (readSettings) fileRecipe.add(materialized.file);
                         }
                         ModelStore.Materialized renderable = renderableMaterialized(materialized, name, importConfig);
                         loadedUris.add(renderable.uri);
-                        try (InputStream input = getContentResolver().openInputStream(renderable.uri)) {
-                            if (input == null) throw new IllegalArgumentException("The selected file could not be opened");
-                            // Parse from the content-detected suffix, while keeping
-                            // the provider's friendly name for project labels.
-                            MeshModel parsed = MeshModel.read(ModelStore.parserName(name, renderable.extension), input);
-                            pristineLoaded.add(parsed);
-                            loaded.add(restoreGeometryRepair ? parsed.repair(name).mesh : parsed);
-                            names.add(name);
-                        }
+                        pristineLoaded.add(PlateModel.read(getContentResolver(), renderable, name));
+                        names.add(name);
                     }
                 }
             }
-            String projectName = loaded.size() == 1 ? names.get(0) : "Project · " + loaded.size() + " models";
-            MeshModel combined = loaded.size() == 1 ? loaded.get(0)
-                    : MeshModel.combine(projectName, loaded, null, layoutWidth);
-            MeshModel pristineCombined = pristineLoaded.size() == 1
-                    ? pristineLoaded.get(0) : MeshModel.combine(projectName, pristineLoaded, null, layoutWidth);
+            String projectName = names.size() == 1 ? names.get(0) : "Project · " + names.size() + " models";
+            MeshModel pristineCombined = PlateModel.together(projectName, pristineLoaded, names, false, layoutWidth);
+            MeshModel combined = restoreGeometryRepair ? PlateModel.together(projectName, pristineLoaded, names, true, layoutWidth) : pristineCombined;
             float scale = restoreTransform ? projectStore.savedScale() : 1f;
             float rotation = restoreTransform ? projectStore.savedRotation() : 0f;
             float tiltX = restoreTransform ? projectStore.savedTiltX() : 0f;
             float tiltY = restoreTransform ? projectStore.savedTiltY() : 0f;
             final ArrayList<Uri> importedUris = new ArrayList<>(loadedUris);
             final ArrayList<String> importedNames = new ArrayList<>(names);
-            ProfileCatalog.Profile foundProfile = null;
-            String recipeProblem = null;
-            if (embeddedProjectSettings != null) {
-                try {
-                    foundProfile = ProfileCatalog.importBambu(importProfileBaseline, new byte[][]{embeddedProjectSettings.settings});
-                } catch (IOException | RuntimeException error) {
-                    recipeProblem = JobFailure.reason(error);
-                }
-            }
-            final ImportReview review = new ImportReview(foundProfile, recipeProblem, combined.leftOut,
-                    embeddedProjectSettings == null ? null : embeddedProjectSettings.note);
+            final ImportReview review = fileRecipe.review(importProfileBaseline, combined.leftOut);
             mainHandler.post(() -> {
                 synchronized (MainActivity.this) {
                     if (importId != activeImportId || !importing || isFinishing()) return;
@@ -3781,7 +3767,7 @@ public final class MainActivity extends Activity {
                     }
                 }
                 try {
-                    if (!restoreTransform) incomingModel = null;
+                    if (!restoreTransform) incomingModels = null;
                     packingWidth = layoutWidth;
                     applyLoadedModel(combined, pristineCombined, projectName, importedUris, importedNames,
                             scale, rotation, tiltX, tiltY, restoreTransform, restoreGeometryRepair);
@@ -3833,7 +3819,7 @@ public final class MainActivity extends Activity {
                             importTimeoutRunnable = null;
                         }
                     }
-                    if (!restoreTransform) incomingModel = null;
+                    if (!restoreTransform) incomingModels = null;
                     boolean back = returnToPlate();
                     if (!back) status.setText(model == null ? "Import a model to begin" : "Prepare  ·  " + model.displayName);
                     pruneModelCache();
@@ -3903,13 +3889,6 @@ public final class MainActivity extends Activity {
         return NativeStepImporter.convertTo3mf(getFilesDir(), materialized, importConfig, displayName);
     }
 
-    private static BambuFilamentSlots mergeProjectSettings(BambuFilamentSlots existing, BambuFilamentSlots candidate) throws IOException {
-        if (candidate == null) return existing;
-        if (existing != null && !Arrays.equals(existing.settings, candidate.settings))
-            throw new IOException("Select one Bambu 3MF project when embedded recipes differ");
-        return candidate;
-    }
-
     private static void rejectUnsupportedMultiPlateBambuProject(java.io.File packageFile) throws IOException {
         if (BambuPlateAssignmentExtractor.hasMultiplePlates(packageFile))
             throw new IOException("This Bambu 3MF contains multiple plates. Alloy does not yet preserve "
@@ -3936,7 +3915,7 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelImportOnRequest() {
-        incomingModel = null;
+        incomingModels = null;
         cancelImport();
     }
 
@@ -5503,7 +5482,7 @@ public final class MainActivity extends Activity {
         float oldScale = modelScale, oldRotation = modelRotationDegrees, oldTiltX = modelTiltXDegrees, oldTiltY = modelTiltYDegrees;
         ArrayList<MeshModel.PartTransform> oldParts = new ArrayList<>(partTransforms);
         // Parts that were moved go round with the plate, so a row stays a row.
-        ArrayList<MeshModel.PartTransform> nextParts = PartPlacement.carried(oldParts, plateTransform(), new float[]{scale, rotation, tiltX, tiltY});
+        ArrayList<MeshModel.PartTransform> nextParts = PartPlacement.carried(sourceModel, oldParts, plateTransform(), new float[]{scale, rotation, tiltX, tiltY});
         modelScale = scale;
         modelRotationDegrees = rotation;
         modelTiltXDegrees = tiltX;
@@ -7326,7 +7305,16 @@ public final class MainActivity extends Activity {
     /** Shows a form that stays open, with everything typed into it, until its button has done its work. */
     private AlertDialog showForm(AlertDialog.Builder form, String button, String failure, FormStep step) {
         AlertDialog dialog = form.setPositiveButton(button, null).create();
+        // A tap beside a long form is a slip of the hand, and Back is one often enough to ask.
+        dialog.setCanceledOnTouchOutside(false);
         dialog.show();
+        final String opened = entered(dialog.getWindow().getDecorView());
+        dialog.setOnCancelListener(cancelled -> {
+            if (isFinishing() || entered(dialog.getWindow().getDecorView()).equals(opened)) return;
+            dialog.show();
+            new AlertDialog.Builder(this).setTitle("Leave without your changes?").setMessage("What you entered here is not kept.")
+                    .setNegativeButton("Keep editing", null).setPositiveButton("Leave", (question, which) -> dialog.dismiss()).show();
+        });
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
                 step.run();
@@ -7339,6 +7327,16 @@ public final class MainActivity extends Activity {
             }
         });
         return dialog;
+    }
+
+    /** Everything a person can change in a form, one after the other. */
+    private static String entered(View view) {
+        StringBuilder text = new StringBuilder();
+        if (view instanceof EditText) text.append(((EditText) view).getText()).append('\n');
+        else if (view instanceof android.widget.CompoundButton) text.append(((android.widget.CompoundButton) view).isChecked()).append('\n');
+        else if (view instanceof android.widget.AdapterView) text.append(((android.widget.AdapterView<?>) view).getSelectedItemPosition()).append('\n');
+        else if (view instanceof android.view.ViewGroup) for (int index = 0; index < ((android.view.ViewGroup) view).getChildCount(); index++) text.append(entered(((android.view.ViewGroup) view).getChildAt(index)));
+        return text.toString();
     }
 
     private static float typedNumber(EditText field, float min, float max) throws FormMistake {

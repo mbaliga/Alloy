@@ -85,7 +85,7 @@ public final class AppPlacementCheck {
         ArrayList<MeshModel.PartTransform> row = PartPlacement.arranged(source, UPRIGHT, new ArrayList<>(), 180f, 180f, 2f);
         MeshModel before = place(source, UPRIGHT, row);
         for (float[] plate : new float[][]{{1, 90, 0, 0}, {1.5f, 0, 0, 0}, {0.5f, 33, 0, 0}, {2, -120, 0, 0}}) {
-            MeshModel after = place(source, plate, PartPlacement.carried(row, UPRIGHT, plate));
+            MeshModel after = place(source, plate, PartPlacement.carried(source, row, UPRIGHT, plate));
             MeshModel whole = before.transformed("whole", plate[0], plate[1]);
             for (int part = 0; part < 3; part++) {
                 AppFilesCheck.near(whole.partBounds(part).minX - whole.minX, after.partBounds(part).minX - after.minX, 0.01f, "x of part " + part);
@@ -95,12 +95,35 @@ public final class AppPlacementCheck {
         }
     }
 
+    /** Its box has another middle at every turn of the plate, unlike a box, which hides a part that is turned around the wrong point. */
+    static void aRowOfUnevenPartsStaysARowToo() throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        for (float x : new float[]{0, 90}) {
+            int first = vertices.size() / 3;
+            for (float[] corner : new float[][]{{0, 0, 0}, {80, 0, 0}, {0, 25, 0}, {0, 0, 12}}) { vertices.add(x + corner[0]); vertices.add(corner[1]); vertices.add(corner[2]); }
+            for (int corner : new int[]{0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3}) triangles.add(first + corner);
+            parts.add(new MeshModel.Part("wedge " + (int) x, triangles.size() / 3 - 4, 4));
+        }
+        MeshModel source = MeshModel.generated("wedges", vertices, triangles, parts);
+        ArrayList<MeshModel.PartTransform> turned = new ArrayList<>(Arrays.asList(move(1, 90, 3, -4), move(1.5f, 0, 20, 7)));
+        MeshModel before = place(source, UPRIGHT, turned);
+        for (float[] plate : new float[][]{{1, 33, 0, 0}, {2, -120, 0, 0}, {0.5f, 200, 0, 0}}) {
+            MeshModel after = place(source, plate, PartPlacement.carried(source, turned, UPRIGHT, plate)), whole = before.transformed("whole", plate[0], plate[1]);
+            for (int part = 0; part < 2; part++) {
+                AppFilesCheck.near(whole.partBounds(part).minX - whole.minX, after.partBounds(part).minX - after.minX, 0.01f, "x of wedge " + part);
+                AppFilesCheck.near(whole.partBounds(part).minY - whole.minY, after.partBounds(part).minY - after.minY, 0.01f, "y of wedge " + part);
+            }
+        }
+    }
+
     static void aPartWithItsOwnTiltKeepsItWhenThePlateTurns() throws Exception {
         MeshModel source = parts(new float[]{0, 60, 0, 30, 0, 10}, new float[]{80, 110, 0, 20, 0, 10});
         ArrayList<MeshModel.PartTransform> tilted = new ArrayList<>(Arrays.asList(MeshModel.PartTransform.identity(), new MeshModel.PartTransform(1f, 20f, 35f, -15f, 10f, 5f)));
         MeshModel before = place(source, UPRIGHT, tilted).transformed("turned", 1f, 70f);
         float[] plate = {1f, 70f, 0f, 0f};
-        MeshModel after = place(source, plate, PartPlacement.carried(tilted, UPRIGHT, plate));
+        MeshModel after = place(source, plate, PartPlacement.carried(source, tilted, UPRIGHT, plate));
         AppFilesCheck.near(before.partBounds(1).height(), after.partBounds(1).height(), 0.01f, "height");
         AppFilesCheck.near(before.partBounds(1).width(), after.partBounds(1).width(), 0.01f, "width");
         AppFilesCheck.near(before.partBounds(1).minX - before.minX, after.partBounds(1).minX - after.minX, 0.01f, "place");
@@ -240,5 +263,118 @@ public final class AppPlacementCheck {
         current.save(old);
         previous.keep("Old", current, new ModelHistoryStore(new MemoryPreferences()), recipe, null, null);
         row(previous.load().plates.get(0), 256f, "the previous project");
+    }
+
+    // A solid of several materials: each material is a part, and only a piece of the skin
+
+    /** A box whose bottom, front and back are one part and whose other sides are another, as programs write a model with two materials. */
+    private static void piecesOfABox(ArrayList<Float> vertices, ArrayList<Integer> triangles, ArrayList<MeshModel.Part> parts, float x, float y, float width, float depth, float height) {
+        int start = triangles.size() / 3;
+        AppFilesCheck.solid(vertices, triangles, x, x + width, y, y + depth, 0, height);
+        parts.add(new MeshModel.Part("red", start, 6));
+        parts.add(new MeshModel.Part("blue", start + 6, 6));
+    }
+
+    /** A cylinder with a part for each cap and three around it. */
+    private static MeshModel cylinder() throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        int around = 36;
+        for (int index = 0; index < around * 2; index++) {
+            double angle = 2 * Math.PI * (index % around) / around;
+            // Not as wide as deep, so that a wrong turn shows.
+            vertices.add((float) (12 * Math.cos(angle))); vertices.add((float) (20 * Math.sin(angle))); vertices.add(index < around ? 0f : 15f);
+        }
+        for (int cap = 0; cap < 2; cap++) {
+            for (int index = 1; index < around - 1; index++) {
+                triangles.add(cap * around); triangles.add(cap * around + index + (cap == 0 ? 1 : 0)); triangles.add(cap * around + index + (cap == 0 ? 0 : 1));
+            }
+            parts.add(new MeshModel.Part("cap " + cap, cap * (around - 2), around - 2));
+        }
+        for (int index = 0; index < around; index++) {
+            int next = (index + 1) % around;
+            for (int corner : new int[]{index, next, next + around, index, next + around, index + around}) triangles.add(corner);
+            if (index % 12 == 11) parts.add(new MeshModel.Part("side " + index / 12, triangles.size() / 3 - 24, 24));
+        }
+        return MeshModel.generated("cylinder", vertices, triangles, parts);
+    }
+
+    private static float[] size(MeshModel model, int from, int to) {
+        float[] box = {1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f};
+        for (int part = from; part < to; part++) {
+            MeshModel.PartBounds b = model.partBounds(part);
+            box = new float[]{Math.min(box[0], b.minX), Math.min(box[1], b.minY), Math.min(box[2], b.minZ), Math.max(box[3], b.maxX), Math.max(box[4], b.maxY), Math.max(box[5], b.maxZ)};
+        }
+        return new float[]{box[3] - box[0], box[4] - box[1], box[5] - box[2]};
+    }
+
+    private static void sameSize(float[] expected, float[] actual, String what) {
+        boolean turned = Math.abs(expected[0] - actual[0]) > 0.01f;
+        AppFilesCheck.near(expected[turned ? 1 : 0], actual[0], 0.01f, what + ", width");
+        AppFilesCheck.near(expected[turned ? 0 : 1], actual[1], 0.01f, what + ", depth");
+        AppFilesCheck.near(expected[2], actual[2], 0.01f, what + ", height");
+    }
+
+    static void theColoursOfOneSolidAreNotInEachOthersWay() throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        piecesOfABox(vertices, triangles, parts, 0, 0, 20, 20, 20);
+        for (MeshModel solid : new MeshModel[]{MeshModel.generated("box", vertices, triangles, parts), cylinder()})
+            require(!review(solid).contains("collision"), solid.displayName + ": " + review(solid));
+        // Two whole boxes in the same place are.
+        require(review(parts(new float[]{0, 20, 0, 20, 0, 20}, new float[]{10, 30, 0, 20, 0, 20})).contains("collision"), "boxes through each other");
+    }
+
+    static void arrangingKeepsASolidOfSeveralColoursTogether() throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        piecesOfABox(vertices, triangles, parts, 0, 0, 20, 20, 20);
+        piecesOfABox(vertices, triangles, parts, 5, 5, 30, 90, 10);
+        // Longer than the bed is wide, so that it has to turn.
+        piecesOfABox(vertices, triangles, parts, 0, 200, 160.3f, 10.1f, 7);
+        MeshModel boxes = MeshModel.generated("boxes", vertices, triangles, parts), round = cylinder();
+        ArrayList<MeshModel.PartTransform> none = new ArrayList<>();
+        for (float[] plate : new float[][]{UPRIGHT, {0.8f, 33, 0, 0}, {0.5f, 10, 20, -15}}) {
+            MeshModel base = place(boxes, plate, none);
+            MeshModel arranged = place(boxes, plate, PartPlacement.arranged(boxes, plate, none, 175f, 220f, 2f));
+            for (int part = 0; part < 6; part += 2) sameSize(size(base, part, part + 2), size(arranged, part, part + 2), "box " + part / 2);
+            require(arranged.geometryReport().boundaryEdges == 0, "boxes: " + arranged.geometryReport().summary());
+            require(!review(arranged).contains("collision"), review(arranged));
+            // The whole plate is turned, tilted and scaled afterwards.
+            float[] next = {plate[0] * 1.3f, plate[1] + 40, plate[2] + 25, plate[3] - 10};
+            MeshModel after = place(boxes, next, PartPlacement.carried(boxes, PartPlacement.arranged(boxes, plate, none, 175f, 220f, 2f), plate, next));
+            require(after.geometryReport().boundaryEdges == 0, "boxes on a turned plate: " + after.geometryReport().summary());
+            // Again, from where they are now.
+            ArrayList<MeshModel.PartTransform> once = PartPlacement.arranged(boxes, plate, none, 175f, 220f, 2f);
+            MeshModel twice = place(boxes, plate, PartPlacement.arranged(boxes, plate, once, 220f, 175f, 2f));
+            for (int part = 0; part < 6; part += 2) sameSize(size(base, part, part + 2), size(twice, part, part + 2), "box again " + part / 2);
+            require(twice.geometryReport().boundaryEdges == 0, "boxes again: " + twice.geometryReport().summary());
+
+            base = place(round, plate, none);
+            arranged = place(round, plate, PartPlacement.arranged(round, plate, none, 30f, 60f, 2f));
+            sameSize(size(base, 0, 5), size(arranged, 0, 5), "cylinder");
+            require(arranged.geometryReport().boundaryEdges == 0, "cylinder: " + arranged.geometryReport().summary());
+        }
+    }
+
+    static void twoWholeBoxesThatShareASideAreStillTwo() throws Exception {
+        for (float[] other : new float[][]{{20, 40, 0, 20, 0, 20}, {0, 20, 0, 20, 20, 40}}) {
+            MeshModel two = parts(new float[]{0, 20, 0, 20, 0, 20}, other);
+            MeshModel arranged = place(two, UPRIGHT, PartPlacement.arranged(two, UPRIGHT, new ArrayList<>(), 180f, 180f, 2f));
+            onBed(arranged, 0, 1);
+            require(!arranged.partBounds(0).intersects(arranged.partBounds(1), 1.9f), "the boxes were left together");
+        }
+    }
+
+    static void aPieceThatWasPulledOffIsArrangedByItself() throws Exception {
+        MeshModel round = cylinder();
+        ArrayList<MeshModel.PartTransform> pulled = new ArrayList<>(Arrays.asList(MeshModel.PartTransform.identity(), move(1, 0, 60, 0)));
+        MeshModel arranged = place(round, UPRIGHT, PartPlacement.arranged(round, UPRIGHT, pulled, 180f, 180f, 2f));
+        onBed(arranged, 1);
+        for (int part : new int[]{0, 2, 3, 4}) require(!arranged.partBounds(1).intersects(arranged.partBounds(part), 0f), "the cap lies on part " + part);
+        sameSize(new float[]{24, 40, 15}, new float[]{size(arranged, 2, 5)[0], size(arranged, 2, 5)[1], size(arranged, 2, 5)[2]}, "the rest");
     }
 }

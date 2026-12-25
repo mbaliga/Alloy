@@ -211,10 +211,13 @@ public final class AppRecipeCheck {
 
     static void anotherPrinterBringsItsOwnLimits() throws Exception {
         ProfileCatalog.Profile mini = bundled("a1-mini-0.4-pla-basic.json");
-        ProfileCatalog.Profile garage = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Garage", "inherits", "Bambu Lab P1S 0.4 nozzle")});
+        BundledPresets catalogue = BundledPresets.load(ASSETS);
+        ProfileCatalog.Profile garage = ProfileCatalog.importPresets(mini, new byte[][]{preset("machine", "Garage", "inherits", "Bambu Lab P1S 0.4 nozzle")}, catalogue).profile;
         require(garage.name.startsWith("Garage · ") && limits(garage)[0] == 100d && garage.printerId.endsWith("bambu-lab-p1s"), garage.name + " " + garage.printerId);
-        require(garage.nativeSettings.size() < 5, "the A1 mini's settings went along: " + garage.nativeSettings.size());
-        ProfileCatalog.Profile desk = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Desk", "inherits", "Bambu Lab A1 mini 0.4 nozzle")});
+        Map<String, String> p1s = bundled("p1s-0.4-petg-hf.json").nativeSettings;
+        for (Map.Entry<String, String> setting : garage.nativeSettings.entrySet())
+            require(setting.getValue().equals(p1s.get(setting.getKey())), "not a setting of the P1S: " + setting);
+        ProfileCatalog.Profile desk = ProfileCatalog.importPresets(mini, new byte[][]{preset("machine", "Desk", "inherits", "Bambu Lab A1 mini 0.4 nozzle")}, catalogue).profile;
         require(limits(desk)[0] == 80d && desk.nativeSettings.size() >= mini.nativeSettings.size(), desk.name);
         // Some files leave the maker out of the model. It is the same printer.
         ProfileCatalog.Profile plain = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Shelf", "printer_model", "A1 mini")});

@@ -61,6 +61,11 @@ static void gcodeTests() {
     CHECK_EQ(inspectGcode(S(strictValid), BuildVolume{std::nanf(""), 180, 180}).summary(),
              std::string("G-code safety build volume is invalid"));
 
+    // The first line lies on the plate; lifting before it is fine as long as the nozzle comes down again.
+    auto floating = inspectGcode(S(replaceAll(strictValid, "G1 X10 Y10", "G1 Z5.2 F600\nG1 X10 Y10")), v);
+    CHECK(!floating.isValid() && contains(floating.summary(), "starts printing in the air"));
+    CHECK(inspectGcode(S(replaceAll(strictValid, "G1 X10 Y10", "G1 Z5 F600\nG1 X9 Y9\nG1 Z0.28 F600\nG1 X10 Y10")), v).isValid());
+
     auto hot = inspectGcode(S("G90\nM83\nG1 X1 Y1 E1\nM104 S200\n"));
     CHECK(!hot.hasStopTemperature);
 
