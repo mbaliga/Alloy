@@ -1,0 +1,9 @@
+# Same security headers as vercel.json. Copied to dist/_headers by build.mjs (after the service-worker
+# manifest is written, so the offline cache never tries to fetch this file). Not applied to /api/claude,
+# which sets its own headers. Cache-Control: Workers static assets already send
+# "public, max-age=0, must-revalidate" with an ETag, which is the policy vercel.json asked for.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: SAMEORIGIN
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
