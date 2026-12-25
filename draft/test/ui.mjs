@@ -1,6 +1,7 @@
 // The built app in a real browser engine, on a desktop and a phone: a guide is pulled out of a ruler, typed, locked and undone;
 // units, the grid and the zoom change; the theme switches; the drawing survives a reload; frames are drawn, moved with snapping,
-// sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; nothing leaves the browser.
+// sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; rectangles, ellipses,
+// lines, pen paths, pencil strokes and text are drawn, styled and edited; nothing leaves the browser.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
@@ -109,6 +110,31 @@ const TESTS = {
     await p.waitForFunction(() => window.__draft.page().nodes.length === 1, null, { timeout: 3000 }).catch(() => {});
     const n = await nodes(p); assert.equal(n.length, 1, 'a tap places a frame'); assert.deepEqual([n[0].w, n[0].h], [210, 297], 'the size last used, or A4');
     await p.waitForSelector('#selrow:not([hidden])'); const r = await p.locator('#selrow').boundingBox(); assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.y >= 0 && r.y + r.height <= 844, 'the row fits the screen'); await shot('phone-frame');
+    await ok(t); await t.c.close();
+  },
+  async 'desktop: rectangle, ellipse, line, pen, pencil and text; a stroke is added; a path point is dragged; the style is remembered'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await st(p, () => { window.__draft.S.cam = { x: -150, y: -10, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2], kinds = async () => (await nodes(p)).map((n) => n.type);
+    const drag = async (a, b) => { await p.mouse.move(...at(...a)); await p.mouse.down(); await p.mouse.move(...at(...b), { steps: 6 }); await p.mouse.up(); };
+    await p.keyboard.press('r'); await drag([0, 0], [40, 20]); let n = await nodes(p); assert.deepEqual([n[0].type, n[0].w, n[0].h, n[0].fill.color], ['rect', 40, 20, '#c9ced4']); const esc = () => p.keyboard.press('Escape');
+    assert.equal(await st(p, () => window.__draft.S.tool), 'select');
+    await esc(); await p.keyboard.press('o'); await p.mouse.click(...at(60, 0)); n = await nodes(p); assert.deepEqual([n[1].type, n[1].w, n[1].h], ['ellipse', 40, 40], 'a tap places an ellipse');
+    await esc(); await p.keyboard.press('l'); await drag([0, 60], [50, 60]); n = await nodes(p); assert.deepEqual(n[2].anchors.map((a) => [a.x, a.y]), [[0, 60], [50, 60]]); assert.equal(n[2].name, 'Line 1');
+    await esc(); await p.keyboard.press('p'); for (const q of [[120, 0], [160, 0], [140, 30], [120, 0]]) await p.mouse.click(...at(...q));
+    n = await nodes(p); assert.equal(n[3].type, 'path'); assert.equal(n[3].closed, true, 'tapping the first point closes the pen path'); assert.equal(n[3].anchors.length, 3);
+    await esc(); await p.keyboard.press('Shift+P'); await p.mouse.move(...at(0, 100)); await p.mouse.down(); for (let i = 1; i <= 30; i++) { const a = (i / 30) * Math.PI; await p.mouse.move(...at(40 - 40 * Math.cos(a), 100 - 25 * Math.sin(a))); } await p.mouse.up();
+    n = await nodes(p); assert.equal(n[4].type, 'path'); assert.ok(n[4].anchors.length >= 3 && n[4].anchors.length < 30, `the pencil keeps ${n[4].anchors.length} smooth points`); assert.ok(n[4].anchors.some((a) => a.ox !== undefined), 'and curves through them');
+    await esc(); await p.keyboard.press('t'); await p.mouse.click(...at(120, 60)); await p.waitForSelector('#ted:not([hidden])'); await p.keyboard.type('Section A'); await p.keyboard.press('Escape');
+    n = await nodes(p); assert.deepEqual([n[5].type, n[5].text], ['text', 'Section A']); assert.ok(n[5].w > 0 && n[5].h > 0); await shot('shapes');
+    await esc(); await p.mouse.click(...at(20, 10)); assert.deepEqual(await st(p, () => [...window.__draft.S.sel]), [n[0].id]);
+    await p.keyboard.press('Control+Shift+F'); await p.waitForSelector('#boxcard:not([hidden])'); await p.click('#bx-strokeon'); await p.fill('#bx-sw', '2'); await p.press('#bx-sw', 'Enter');
+    n = await nodes(p); assert.equal(n[0].stroke.width, 2, 'a stroke added and set to 2 mm'); await p.press('#bx-sw', 'Escape');
+    await p.keyboard.press('r'); await drag([0, 140], [20, 150]); n = await nodes(p); assert.equal(n.at(-1).stroke.width, 2, 'the next rectangle starts in the style last used');
+    await esc(); await p.mouse.dblclick(...at(25, 60)); assert.equal(await st(p, () => window.__draft.S.edit), n[2].id, 'a double click on a line edits its points');
+    await drag([50, 60], [50, 80]); n = await nodes(p); assert.deepEqual([n[2].anchors[1].x, n[2].anchors[1].y], [50, 80], 'a point dragged');
+    await p.keyboard.press('Escape'); await p.keyboard.press('Control+z'); n = await nodes(p); assert.equal(n[2].anchors[1].y, 60, 'and undone');
     await ok(t); await t.c.close();
   },
 };
