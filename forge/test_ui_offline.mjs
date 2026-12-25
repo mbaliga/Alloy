@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 let chromium;
 try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch (_) { console.log('SKIP test_ui_offline: Playwright is not available (set PLAYWRIGHT=/path/to/playwright/index.mjs).'); process.exit(0); }
 if (!process.env.OFFLINE_NO_BUILD) execSync('node build.mjs', { stdio: 'ignore' });
-const { writeServiceWorker } = await import('./tools/offline-manifest.mjs');
+const { writeServiceWorker } = await import('../packages/pwa/tools/service-worker.mjs');
 const R = await import('replicad'), { default: initOC } = await import('replicad-opencascadejs');
 R.setOC(await initOC());
 const { syntheticAssemblyStep } = await import('./tools/synth-assembly.mjs');
@@ -48,7 +48,15 @@ const ask = async (page, text) => { await page.fill('#ask', text); await page.cl
 const reply = (page) => page.textContent('#reply');
 const settled = (page) => page.waitForFunction(() => !document.body.classList.contains('kbusy') && !document.body.classList.contains('thinking'), null, { timeout: 240000 });
 const hasShell = (page) => page.waitForFunction(() => { const A = window.__af; return A.S.result && A.S.result.bodies.some((b) => b.name === 'Shell') && Object.values(A.S.result.status || {}).every((s) => s.ok !== false); }, null, { timeout: 240000 });
-const analysisDone = (page) => page.waitForFunction(() => document.querySelector('#an-result') || document.querySelector('#an-error'), null, { timeout: 300000 });
+// Asks by prompt and waits for THAT analysis to finish. The Run button on screen can still be the previous analysis's: pressing it starts that one again, and the prompt's run is then dropped.
+const analyse = async (page, words, ext) => {
+  const at = () => page.evaluate(() => { const s = window.__af.analyze.state; return { sel: s.sel, running: s.running, progress: s.progress, error: s.error, result: !!s.result, ran: Object.keys(s.recent), reply: document.querySelector('#reply').textContent.slice(0, 300) }; });
+  await page.waitForFunction(() => !window.__af.analyze.state.running, null, { timeout: 120000 });
+  await page.evaluate(() => { window.__ranBefore = { ...window.__af.analyze.state.recent }; });
+  await ask(page, `run the ${words} analysis`);
+  await page.waitForFunction((x) => { const s = window.__af.analyze.state, [e, item] = s.sel.split('/'); return e === x && !s.running && (s.error || (s.recent[item] && s.recent[item] !== window.__ranBefore[item])); }, ext, { timeout: 300000 }).catch(async (e) => { throw new Error(`the ${words} analysis did not finish: ${JSON.stringify(await at())}\n${e.message}`); });
+  assert.equal(await page.$('#an-error'), null, words + ': ' + JSON.stringify(await at())); await page.waitForSelector('#an-result', { timeout: 30000 });
+};
 const confirmIfAsked = async (page) => { const b = await page.waitForSelector('dialog[open] [data-act=confirm]', { timeout: 3000 }).catch(() => null); if (b) await b.click(); };
 const download = async (page, label) => {
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), (async () => { await page.click('#exp'); await page.click(`#expm button.mi:text-is("${label}")`); })()]);
@@ -107,19 +115,14 @@ const bodies = await page.evaluate(() => window.__af.S.result.bodies.map((b) => 
 assert.ok(bodies.includes('Shell'), 'the B-rep kernel built it offline: ' + bodies);
 await shot(page, 'offline-2a-enclosure');
 // 2b. heat
-await ask(page, 'run the heat analysis'); await analysisDone(page);
-assert.equal(await page.$('#an-error'), null, 'heat: ' + await page.textContent('#an-error').catch(() => ''));
+await analyse(page, 'heat', 'xyz.mdhv.thermal-estimate');
 assert.match(await page.textContent('#an-result'), /°C|C\b/); await shot(page, 'offline-2b-heat');
 // 2c. airflow, draft quality, with a stream in the project
 await page.evaluate(() => { const A = window.__af; A.commit(A.applyOps(A.S.project, [{ op: 'set_ambient', ambient: { airspeed_ms: 2 } }, { op: 'ext_set', id: 'xyz.mdhv.airflow', key: 'settings', value: { quality: 'draft', backend: 'cpu', max_seconds: 40, streamlines: 40, flow_throughs: 2 } }], { actor: 'user' }).project); });
-await ask(page, 'run the airflow analysis'); await page.waitForSelector('#an-run, #an-result, #an-error', { timeout: 60000 });
-if (await page.$('#an-run')) await page.click('#an-run');
-await analysisDone(page); assert.equal(await page.$('#an-error'), null, 'airflow: ' + await page.textContent('#an-error').catch(() => '')); await shot(page, 'offline-2c-airflow');
+await analyse(page, 'airflow', 'xyz.mdhv.airflow'); await shot(page, 'offline-2c-airflow');
 // 2d. strength, draft quality, fixed at the bottom and a push
 await page.evaluate(() => { const A = window.__af, b = A.S.result.bodies.map((x) => x.name); A.commit(A.applyOps(A.S.project, [{ op: 'ext_set', id: 'xyz.mdhv.structural', key: 'settings', value: { quality: 'draft', backend: 'cpu', h_mm: 3 } }, ...b.map((n, i) => ({ op: 'set_condition', list: 'mounts', item: { id: 'm' + i, kind: 'fixed', body: n, face: '-z' } })), { op: 'set_condition', list: 'loads', item: { id: 'l1', kind: 'acceleration', accel_ms2: 4903.3, direction: '+y' } }], { actor: 'user' }).project); });
-await ask(page, 'run the strength analysis'); await page.waitForSelector('#an-run, #an-result, #an-error', { timeout: 60000 });
-if (await page.$('#an-run')) await page.click('#an-run');
-await analysisDone(page); assert.equal(await page.$('#an-error'), null, 'strength: ' + await page.textContent('#an-error').catch(() => '')); await shot(page, 'offline-2d-strength');
+await analyse(page, 'strength', 'xyz.mdhv.structural'); await shot(page, 'offline-2d-strength');
 
 // 2e. a STEP assembly, imported offline, designed around by prompt, analysed
 await page.click('#imp'); await page.click('#impasm');
@@ -129,8 +132,7 @@ await page.waitForSelector('#design-enc', { state: 'visible', timeout: 60000 });
 assert.match(await reply(page), /Found the board|solids/, 'the STEP reader ran offline: ' + await reply(page));
 await ask(page, 'compact enclosure, the board dissipates 3 W'); await hasShell(page); await settled(page);
 assert.ok(!/✕/.test(await reply(page)), 'no failure: ' + await reply(page));
-await ask(page, 'run the heat analysis'); await analysisDone(page);
-assert.equal(await page.$('#an-error'), null, 'heat on the assembly: ' + await page.textContent('#an-error').catch(() => ''));
+await analyse(page, 'heat', 'xyz.mdhv.thermal-estimate');
 await page.waitForSelector('#an-result [data-verdict]', { timeout: 60000 }); await shot(page, 'offline-2e-assembly-heat');
 // 2f. export STEP and STL
 const stp = await download(page, 'STEP'); assert.match(stp.name, /\.(step|stp)$/i); assert.ok(stp.bytes.length > 5000 && /ISO-10303/.test(stp.bytes.subarray(0, 200).toString()), 'a real STEP file: ' + stp.bytes.length);
@@ -146,7 +148,7 @@ await page.goto(url + 'index.html'); await ready(page);
 await page.waitForFunction(() => window.__af.offline.state.phase === 'ready' && !!navigator.serviceWorker.controller, null, { timeout: 180000 });
 const v1 = await page.evaluate(async () => (await caches.keys())[0]);
 const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-v2-')); fs.cpSync(dist, copy, { recursive: true });
-fs.appendFileSync(path.join(copy, 'index.html'), '\n<!-- version 2 -->\n'); const m2 = writeServiceWorker(copy, 'src/sw.js');
+fs.appendFileSync(path.join(copy, 'index.html'), '\n<!-- version 2 -->\n'); const m2 = writeServiceWorker(copy, { app: 'alloy-forge' });
 root = copy;
 await page.evaluate(() => { window.__marker = 'still here'; return navigator.serviceWorker.getRegistration().then((r) => r.update()); });
 await page.waitForFunction(() => window.__af.offline.state.update === true, null, { timeout: 120000 });

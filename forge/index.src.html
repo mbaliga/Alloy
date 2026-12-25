@@ -235,6 +235,7 @@ body.kbusy #kstate{color:var(--acc)}
 .offbar{height:4px;border-radius:2px;background:var(--glass2);margin:2px 10px 6px;overflow:hidden}.orow .offbar{margin:2px 0 6px}.offbar i{display:block;height:100%;background:var(--acc);transition:width .2s}
 .offline-acts{display:flex;gap:8px;flex-wrap:wrap}.orow{display:flex;flex-direction:column}.orow .l{display:flex;align-items:center}
 #offtoast{position:fixed;z-index:30;top:calc(64px + var(--sat,0px));right:calc(8px + var(--sar,0px));max-width:min(340px,calc(100vw - 16px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-radius:16px;font-size:12px}
+#s-work-line[data-tone=warn]{color:var(--warn)}.orow[hidden]{display:none}dialog .steps{margin:0 0 12px;padding-left:22px;display:grid;gap:8px;line-height:1.45} /* Settings > Your project, Install, and the install steps (src/app-ui.js) */
 #offtoast[hidden]{display:none}#offtoast[data-mode=first]{pointer-events:none;z-index:12}#offtoast[data-mode=first] button{pointer-events:auto}
 @media(max-width:899px){#offtoast .chip,.orow .chip,#offpop button.mi{min-height:40px;min-width:44px}}
 .pop{position:fixed;z-index:20;min-width:190px;padding:6px;display:flex;flex-direction:column;border-radius:16px}
@@ -680,9 +681,9 @@ button,.ib,.chip,.itog,select,summary,[role=tab],[role=switch]{touch-action:mani
 #vp canvas{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px + var(--sar))}
 #kstate{position:fixed;bottom:auto;right:calc(74px + var(--sar));top:50%;z-index:6}
+@media(max-width:899px),(pointer:coarse){input,select,textarea{font-size:16px!important}} /* below 16 px iOS Safari zooms the page when a field takes focus, on an iPad held sideways too */
 @media(max-width:899px){
  header{top:calc(8px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar))}
- input,select,textarea{font-size:16px!important} /* below 16 px iOS Safari zooms the page when a field takes focus */
  #bottom{bottom:calc(var(--tabs-h) + 6px);width:calc(100vw - 16px - var(--sal) - var(--sar))}
  .sec.show{bottom:var(--tabs-h);max-height:calc(var(--vh) * .54)}
  body.hasbar .sec.show{max-height:calc(var(--vh) * .5)}
@@ -880,6 +881,8 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <label class="fld"><span class="l">Material density g/cm³ <button class="i" title="Used for all weights. PLA about 1.26, PETG about 1.25." type="button">i</button></span><input id="s-density" type="number" step="0.01"></label>
     <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="Your printer bed size: three numbers, e.g. 220,220,250." type="button">i</button></span><input id="s-pv"></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
+    <div class="orow" id="s-work"></div>
+    <div class="orow" id="s-app" hidden></div>
     <div class="orow" id="s-offline"></div>
     <div class="orow" id="s-licence"></div>
     <button class="chip" id="s-models" type="button">Models…</button>

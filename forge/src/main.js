@@ -48,6 +48,12 @@ import { pcbEnclosureProject } from '../../packages/core/templates/pcb-enclosure
 import { piZeroProject } from '../templates/pi-zero-2w/index.js';
 import { mountModels } from './models-ui.js';
 import { mountOffline } from './offline.js';
+import { mountApp, askTapWith, sheet } from './app-ui.js';
+import { createWork } from './work.js';
+import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
+import { saveFile } from '../../packages/pwa/src/save-file.js';
+import { openFilePickers } from '../../packages/pwa/src/platform.js';
+import { createBack } from '../../packages/pwa/src/back.js';
 import { NEEDS_FILE, isFetchFailure, kernelNote } from '../../packages/core/src/offline-msg.js';
 import { localPlan } from './local-prompt.js';
 import { settle, stepText, compactState, reportParts, levelLabel } from '../../packages/core/src/compact.js';
@@ -103,8 +109,9 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 const store = {
   get(k) { try { return localStorage.getItem('af.' + k) ?? localStorage.getItem('sw.' + k); } catch (_) { return null; } },
-  set(k, v) { try { localStorage.setItem('af.' + k, v); } catch (_) {} },
+  set(k, v) { try { localStorage.setItem('af.' + k, v); return true; } catch (_) { return false; } }, // false: no room, or storage is blocked
 };
+const keep = createKeep({ name: 'alloy-forge' }), work = createWork({ store, keep, reduce: storable }), startGuard = createStartGuard(store);
 
 // ── tiny menu blips
 let statusBar = null, actx = null, soundOn = store.get('sound') !== '0';
@@ -134,7 +141,7 @@ const S = {
 };
 const buildGate = createBuildGate();
 let replyCard, ux, ux2, noKeyLine, reviewUi, startCard = null;
-let offlineUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, tools = null, chromeEnv = {}, rebuildT = 0, previewT = 0;
+let offlineUi, appUi, viewportFx, askFocus, wasm, view, loopPane, layersPanel, chrome, tools = null, chromeEnv = {}, rebuildT = 0, previewT = 0;
 let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // extension host (src/ext): packages, Workers, resolver, pane bridge, UI
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
@@ -184,6 +191,8 @@ function renderKState() {
     const note = $('#kernel-note'); if (note) note.textContent = on ? 'B-rep keeps exact curves and writes true STEP. The 22 MB engine loads once.' : 'Mesh is fast and the default. B-rep gives exact surfaces, fillets and true STEP.';
   }
 }
+const untouched = () => isEmptyProject(S.project) && S.project.name === 'Untitled';
+const saveWork = () => work.save(S.project, untouched()), saveChanged = () => work.saveChanged(S.project, untouched());
 function applyResult(res) {
   predicted = null; // the build has landed: gizmos read the real geometry again
   view.clearBodyPreview(); // the shifted look of a just-moved body gives way to the real geometry
@@ -199,9 +208,9 @@ function applyResult(res) {
   S.warnSig = wsig;
   while (rebuildWaiters.length) rebuildWaiters.shift()();
   buildGate.done();
-  const j = JSON.stringify(S.project); // the assembly preview meshes are never in here (assembly.js cache)
+  startGuard.done(); // Forge opened and built: this start is a good one
   // an untouched empty project is not 'the project': the next visit starts empty again by itself, and a saved design is not overwritten by a New that was never used
-  store.set('project', isEmptyProject(S.project) && S.project.name === 'Untitled' ? '' : j.length < 4e6 ? j : storable(S.project)); // too big: drop assembly STEP bytes first (tags kept), then assets
+  saveWork(); // the assembly preview meshes are never in the project (assembly.js cache)
   runCard(false);
 }
 // Resolves when the build started by the last commit has landed (the OCCT kernel builds in a Worker), so an analysis never reads a stale build.
@@ -990,6 +999,23 @@ function showSheet(name) {
   document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.classList.toggle('on', mobile && b.dataset.sec === name));
 }
 
+// The Android back button closes the open sheet or menu before it leaves the installed app (packages/pwa/src/back.js).
+function mountBack() {
+  if (!/Android/.test(navigator.userAgent)) return;
+  const menu = $('#hsec'), panels = [$('#left'), $('#inspsec')], open = () => menu.classList.contains('open') || panels.some((p) => p.classList.contains('show'));
+  const back = createBack({ isOpen: open, close: () => { if (menu.classList.contains('open')) { menu.classList.remove('open'); $('#hmore').setAttribute('aria-expanded', 'false'); } else showSheet('none'); } });
+  const mo = new MutationObserver(back.sync); for (const e of [menu, ...panels]) mo.observe(e, { attributes: true, attributeFilter: ['class'] });
+}
+// A project that kept Forge from starting twice was put aside (createStartGuard): offer it as a file, or to try again.
+async function offerAside() {
+  const text = await keep.aside(); if (!text) return;
+  let p = null; try { p = JSON.parse(text); } catch (_) { return keep.dropAside(); }
+  const file = `${(p.name || 'part').replace(/[^\w-]+/g, '_')}.alloy.json`;
+  const pick = await sheet({ h, title: 'Project set aside', body: [h('p', { class: 'note' }, `Forge closed twice while opening "${p.name}". It is still on this device.`)], acts: [{ label: 'Later', ghost: true }, { label: 'Save file', ghost: true, act: 'aside-file', value: 'file' }, { label: 'Try again', act: 'aside-open', value: 'open' }] });
+  if (pick === 'file' && await download(new Blob([text], { type: 'application/json' }), file)) await keep.dropAside();
+  if (pick === 'open') { startGuard.begin(); commit(migrate(p)); await rebuildDone(); await keep.dropAside(); }
+}
+
 // ───────────────────────── dialogs ─────────────────────────
 // New, template and project import replace the whole document: always asked, never "don't ask again".
 function projectSummary() {
@@ -1130,7 +1156,7 @@ async function download(blob, name) {
   if (!gate.ok) { say(gate.message); blip(200, 0.08); return; }
   blob = gate.blob;
   if (nativePlatform()) { // inside the iOS / iPadOS / Android app: no <a download> in a web view, so the share sheet (Save to Files, Drive, AirDrop…)
-    try { await saveNative(blob, name); return say('Shared ' + name); }
+    try { await saveNative(blob, name); say('Shared ' + name); return true; }
     catch (e) { return say(e && e.cancelled ? 'Cancelled.' : '✕ Could not save ' + name + ': ' + (e && e.message || e)); }
   }
   let dl = null;
@@ -1140,12 +1166,14 @@ async function download(blob, name) {
     try {
       if (['json', 'txt', 'zip', 'html', '3mf'].includes(ext)) await dl.save({ filename: name, data: blob });
       else await dl.save({ filename: name.replace(/\.[^.]+$/, '') + '.zip', data: zipOne(name, new Uint8Array(await blob.arrayBuffer())) });
-      return say('Saved ' + name + (ext === 'json' ? '' : ' (inside a .zip)'));
+      say('Saved ' + name + (ext === 'json' ? '' : ' (inside a .zip)')); return true;
     } catch (e) { if (e && e.code !== 'declined') say('Download unavailable here: ' + (e.message || e.code)); return; }
   }
-  const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
-  ux2 && ux2.toast('Saved ' + name); // the browser saves quietly: say it, with the file name
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  try {
+    const how = await saveFile(blob, name, { askTap: askTapWith(h) });
+    if (how === 'cancelled') return say('Cancelled.');
+    ux2 && ux2.toast('Saved ' + name); return true; // the browser saves quietly: say it, with the file name
+  } catch (e) { say('✕ Could not save ' + name + ': ' + (e && e.message || e)); }
 }
 const slug = () => (S.project.name || 'part').replace(/[^\w-]+/g, '_');
 // pictures of a loop round's build for the designer and the critic: the build is shown for a moment, drawn off-screen (src/export-ui.js), and the live view is put back
@@ -1157,6 +1185,11 @@ async function loopImages(build) {
 }
 let exportsUi = null; // src/export-ui.js: Report (.html), 3MF print plate, the print-orientation field
 const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard, edition: () => licence().edition() }));
+// the project as a file of the person's own: the one copy no browser can clear, so the Settings row remembers when it was made
+async function saveProjectFile() {
+  const project = S.project;
+  if (await download(new Blob([JSON.stringify(project, null, 1)], { type: 'application/json' }), `${slug()}.alloy.json`)) { await work.exported(project); if (S.project !== project) saveWork(); }
+}
 function doExport(kind, body) {
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
@@ -1169,7 +1202,7 @@ function doExport(kind, body) {
     }
     download(toSTEP(bodies, slug()), `${slug()}.stp`);
   }
-  if (kind === 'json') download(new Blob([JSON.stringify(S.project, null, 1)], { type: 'application/json' }), `${slug()}.alloy.json`);
+  if (kind === 'json') return saveProjectFile();
 }
 async function doImportAssembly(file) {
   if (!file) return;
@@ -1449,8 +1482,10 @@ async function boot() {
   wasm = await Module({ wasmBinary: wasmBin }); wasm.setup();
   view = createView($('#vp'), { onPick, getOpenings: () => openingPickBoxes(S.project), isPicking: () => !!S.focusPick, onContext, onProbe: (p) => extUi && extUi.showProbe(p), onHover, tapMeasures: () => S.mode === 'measure', onCamera: (c) => { hoverCam = c.name; chromeEnv.onCamera && chromeEnv.onCamera(c); } });
   buildToggles();
-  let proj = null;
-  try { const saved = store.get('project'); proj = saved ? JSON.parse(saved) : null; } catch (_) {}
+  const stuck = startGuard.begin(); // the last two starts never finished: most likely the saved project was too much for this device
+  addEventListener('pagehide', () => startGuard.done()); // closed or reloaded by the person, not by a crash
+  let proj = await work.load();
+  if (stuck && proj && await keep.setAside(JSON.stringify(proj))) proj = null; else if (stuck) startGuard.done();
   const startQ = new URLSearchParams(location.search).get('start');
   // first visit (nothing saved): the Pi Zero starter, or (START_EMPTY, owner decision pending) an empty project and the start card. ?start=box opens the plain box and lid and ?start=pizero the Pi Zero example (tests)
   S.project = proj && proj.features ? migrate(proj) : startQ === 'box' ? wizardProject({ name: 'Enclosure' }) : startQ === 'pizero' ? starterProject() : startEmpty() ? emptyProject() : starterProject();
@@ -1628,7 +1663,7 @@ async function boot() {
     afterRun: (r, d) => afterRunStrip({ h, project: S.project, result: r, kind: d && /thermal-3d/.test(d.item.id) ? 'thermal3d' : d && /thermal/.test(d.item.id) ? 'thermal' : d && /airflow/.test(d.item.id) ? 'airflow' : 'other', act: nextAct }),
     lastChange: () => S.undoL[S.undoL.length - 1] || null,
     // the per-flag history (A6e): a run the user started is recorded as a typed op WITHOUT an undo step or a rebuild of its own (it is part of the document, saved with it, and an undo restores the document as it was)
-    recordRisk: (ops) => { S.project = applyOps(S.project, ops, { actor: 'user' }).project; const j = JSON.stringify(S.project); if (j.length < 4e6) store.set('project', j); return true; },
+    recordRisk: (ops) => { S.project = applyOps(S.project, ops, { actor: 'user' }).project; saveWork(); return true; },
     commitOps: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); return true; } catch (e) { say(String(e.message || e)); blip(200, 0.08); return false; } } });
   registry.subscribe(() => { resolver.clear(); });
   // the Reports page (src/reports-page.js): space, clearances and the picked analyses of whichever enclosure exists; offline, no AI key needed
@@ -1694,7 +1729,12 @@ async function boot() {
     if ([...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'))) return; // a dialog is open: the file is not for the project
     uploadFile(e.dataTransfer.files[0]);
   });
-  offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform() });
+  openFilePickers(); // phones grey out .step and .stl in a filtered picker
+  appUi = mountApp({ $, h, tip: tipToggle, blip, keep, whole: () => work.whole, native: nativePlatform(), saveProject: saveProjectFile, hasProject: () => !isEmptyProject(S.project), hasLicence: () => licence().state.mode === 'licensed' });
+  offlineUi = mountOffline({ $, h, setIcon, setTip, togglePop, blip, tip: tipToggle, native: nativePlatform(), install: appUi, beforeReload: () => { saveChanged(); return work.flush(); } });
+  // a phone may close a page it put in the background, a build still running included: keep the project as it is now
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && document.body.classList.contains('ready')) saveChanged(); });
+  mountBack();
   licence(); // the Settings row, the trial start recorded on this device, a saved licence checked (offline)
   viewportFx = mountViewport({ $ });
   mountVignette(); mountPanelStyle(); mountAlign(); // last, so its id-weighted rules settle the panel and popover
@@ -1702,5 +1742,6 @@ async function boot() {
   starterHint();
   window.__af = { get licence() { return licence(); }, get review() { return reviewUi; }, get render() { return renderUi; }, dropToBed, get reports() { return reportsUi; }, ask: (t) => { $('#ask').value = t; chromeEnv.syncPrompt && chromeEnv.syncPrompt(); return sendPrompt(); }, popout, updateGizmo, refreshSel, infoFor, exportsFor, loopImages, get offline() { return offlineUi; }, replyCard, buildGate, ux, get loops() { return { library: loopPane && loopPane.library, canvas: loopPane && loopPane.canvas }; }, viewport: { setKeyboard: (px) => viewportFx.setKeyboard(px) }, openAnalysis, analyze: analyzeUi, S, ext: { registry, host: extHost, resolver, panes, ui: extUi }, rebuild, applyOps, commit, renderPanes, build: () => build(S.project, wasm), view, doExport, toSTEP, writeDelta, getOcct, runCard };
   document.body.classList.add('ready'); readyNative();
+  offerAside();
 }
 boot().catch((e) => { console.error(e); document.body.append(h('pre', { class: 'fatal' }, 'Failed to start: ' + e.message)); });

@@ -109,7 +109,7 @@ class LicenceCheck(unittest.TestCase):
 
     def test_current_build_and_template_references_name_the_approved_licence(self):
         for name in (
-            "forge/build.mjs", "forge/src/sw.js",
+            "forge/build.mjs", "packages/pwa/src/sw.js",
             "forge/templates/pi-zero-2w/SOURCE.md", "runner/Dockerfile",
         ):
             with self.subTest(path=name):
