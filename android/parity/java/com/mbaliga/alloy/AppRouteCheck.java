@@ -286,6 +286,37 @@ public final class AppRouteCheck {
         require(GcodeSafetyValidator.inspect(lifted, config).isValid(), "a lift before the first line is refused");
     }
 
+    /** A print with one more command after its last line, on a plate of 180 by 180 mm: refused with these words, or fine when there are none. */
+    private static void after(String line, String words) throws Exception {
+        String gcode = "M140 S60\nM104 S220\nM190 S60\nM109 S220\nG28\nG90\nM83\nG1 Z0.2 F600\nG1 X160 Y90 E1\n" + line + "\nG1 Z20 F600\nM104 S0\nM140 S0\n";
+        String said = GcodeSafetyValidator.inspect(gcode, new Slicer.Config()).summary();
+        require(words.isEmpty() ? said.startsWith("G-code passed") : said.contains(words), line + ": " + said);
+    }
+
+    static void aWholeTurnStaysOnThePlate() throws Exception {
+        for (String line : new String[]{"G2 X160 Y90 I60 J0 E2", "G3 I60 J0 E2", "G3 I60 E2", "G2 I60", "G2 J95"}) after(line, "arc leaves");
+        for (String line : new String[]{"G2 X160 Y90 I-60 J0 E2", "G3 I-60 E2", "G1 Z1\nG3 J15"}) after(line, "");
+        // An arc without X and Y prints too: its plastic counts.
+        after("G3 J5 E90", "far more plastic");
+        after("G2 X150 Y90 E1", "arc radius");
+        after("G2 X150 Y90 I-5 J0 R5 E1", "radius arcs");
+        // The turn that lifts the nozzle beside the edge is how Bambu Studio leaves a finished line. A wide one, or one that prints, is none.
+        after("G1 Z0.4\nG0 X186.9 Y90\nG2 Z0.8 I1.217 J0 P1 F60000", "");
+        after("G0 X179.5 Y90\nG2 I1.217 J0 E1", "arc leaves");
+        after("G1 Z0.4\nG0 X175 Y90\nG2 Z0.8 I12 J0 P1", "arc leaves");
+    }
+
+    static void everyWayToWriteAMoveIsRead() throws Exception {
+        for (String line : new String[]{"G1X260Y90E3", "G01 X260 Y90 E3", "g01x260y90e3", "G1 X260Y90 E3", "N7G1X260Y90E3", "G1.0 X260 Y90 E3", "G\t1 X260 E3"}) after(line, "moves outside");
+        for (String line : new String[]{"G1,X260 Y90 E3", "X260 Y90 E3", "N4 Y260", "G1.5 X260", "G-1 X260", "T0:1", "M104 S1e3", "G1 X90 Y90 E1e1"}) after(line, "cannot be read");
+        after("G20", "inches");
+        after("M0104 S400", "above the printer's limit");
+        after("M140S0\nG1X90Y90E1", "bed heater is off");
+        // What Bambu Studio, OrcaSlicer and Klipper write that is no move.
+        for (String line : new String[]{"G1X20Y90E3", "M1002 gcode_claim_action : 2", "M1002 judge_flag g29_before_print_flag", "G29.1 Z-0.02", "G2814 Z0.32", "M201.2 K1.0 L1.0 M1.0 N1.0",
+                "T1000", "T?", "M620 S0A", "M622.1 S1", "M400 U1", "TIMELAPSE_TAKE_FRAME", "T1_LOAD", "MOVE_TO X260", "Z_TILT_ADJUST", "M117 E1 at X260", "N9", "G21"}) after(line, "");
+    }
+
     static void aModelOnAPointIsRefusedBeforeItIsSliced() throws Exception {
         // A pyramid on its tip: the first layer would be one spot, too small for a line.
         String upsideDown = "v 10 10 0\nv 0 0 20\nv 20 0 20\nv 20 20 20\nv 0 20 20\nf 1 3 2\nf 1 4 3\nf 1 5 4\nf 1 2 5\nf 2 3 4 5\n";

@@ -180,7 +180,7 @@ public enum GcodeSafetyValidator {
         /// What each heater was last told; NaN until the file says anything about it.
         private var bedTarget = Double.nan, nozzleTarget = Double.nan
         private var bedReached = false, nozzleReached = false, printsOff = false, isTooHot = false
-        private var unhomedLine = 0
+        private var unhomedLine = 0, unreadable = false
         private var moved = 0.0, printedLength = 0.0, printedFilament = 0.0
         private var floods = false, printsWhereItCannot = false
         /// Filament for one millimetre of a line one nozzle wide and one nozzle high.
@@ -193,6 +193,8 @@ public enum GcodeSafetyValidator {
         private static let firstLineSlackMm = 0.05
         /// A wipe at the end of the last line is normal; anything longer at that height is the park move.
         private static let maxEndWipeMm = 12.0
+        /// The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate.
+        private static let maxLiftTurnMm = 3.0
         private var absoluteXYZ = true, absoluteE = true
         private var x = 0.0, y = 0.0, z = 0.0, e = 0.0
         private var lineNumber = 0
@@ -265,9 +267,16 @@ public enum GcodeSafetyValidator {
 
         private func scanLine(_ raw: [UInt16]) {
             lineNumber += 1
-            let line = Scanner.removeCommentsAndChecksum(raw)
-            guard let code = GcodeScan.command(line) else { return }
+            let line = Scanner.words(raw)
+            let command = GcodeScan.command(line)
+            if command.unreadable { cannotRead() }
+            guard let code = command.code else { return }
+            // S1e2 is 1 to one printer and 100 to another.
+            let moves = code == "G0" || code == "G1" || code == "G2" || code == "G3"
+            let heats = code == "M104" || code == "M109" || code == "M140" || code == "M190"
+            if moves || heats, line.filter({ $0 == 0x45 || $0 == 0x65 }).count > (moves ? 1 : 0) { cannotRead() }
             switch code {
+            case "G20": addError("G-code measures in inches, which cannot be checked, at line \(lineNumber)")
             case "G90": hasAbsolutePositioning = true; absoluteXYZ = true
             case "G91": absoluteXYZ = false
             case "M82", "M83": hasExtrusionMode = true; absoluteE = (code == "M82")
@@ -306,7 +315,9 @@ public enum GcodeSafetyValidator {
                 hasMotion = true
                 var prints = false
                 var filament = 0.0
-                if GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters),
+                // An arc without X and Y is a whole turn.
+                let turns = (code == "G2" || code == "G3") && !GcodeScan.axisMatches(line, letters: Scanner.arcLetters).isEmpty
+                if turns || GcodeScan.hasPrefixedParameter(line, letters: Scanner.xyLetters),
                    let et = GcodeScan.prefixedParameter(line, letters: Scanner.eLetters),
                    let ev = Double(et) {
                     filament = absoluteE ? ev - e : ev
@@ -328,7 +339,7 @@ public enum GcodeSafetyValidator {
                         lastPrintZ = z
                         dragged = 0
                     } else if !prints && !lastPrintZ.isNaN && z <= lastPrintZ + 0.05 {
-                        dragged += hypot(x - fromX, y - fromY)
+                        dragged += moved
                     }
                 }
             default: break
@@ -338,6 +349,11 @@ public enum GcodeSafetyValidator {
         private func addError(_ message: String) { if errors.count < 64 { errors.append(message) } }
 
         private var coldest: Double { strict?.coldestPrint ?? 150 }
+
+        private func cannotRead() {
+            if !unreadable { addError("G-code contains a command that cannot be read at line \(lineNumber)") }
+            unreadable = true
+        }
 
         private func heatNozzle(_ value: Double) {
             nozzleTarget = value
@@ -395,10 +411,13 @@ public enum GcodeSafetyValidator {
                     else if m.axis == 0x4A { j = value }
                     else if m.axis == 0x52 { radiusArc = true }
                 }
-                if radiusArc && (i.isNaN || j.isNaN) {
-                    addError("G-code radius arcs cannot be bounded safely at line \(lineNumber)")
-                }
+                if radiusArc { addError("G-code radius arcs cannot be bounded safely at line \(lineNumber)") }
+                // A printer takes the one that is left out as 0.
+                if i.isNaN { i = 0 }
+                if j.isNaN { j = 0 }
             }
+            let centred = arc && !radiusArc
+            let startZ = z
             for m in GcodeScan.axisMatches(line, letters: Scanner.axisLetters) {
                 let axis = Character(UnicodeScalar(UInt8(m.axis)))
                 guard let value = Double(m.value) else {
@@ -417,11 +436,12 @@ public enum GcodeSafetyValidator {
             }
             if reset { return }
             moved = hypot(x - startX, y - startY)
-            if arc && !i.isNaN && !j.isNaN && !radiusArc {
+            // From a spot back to the same spot is a whole turn.
+            let wholeTurn = centred && moved < 0.001
+            if centred {
                 let from = atan2(-j, -i), to = atan2(y - startY - j, x - startX - i)
                 let sweep = Scanner.normalize(ccw ? to - from : from - to)
-                // From a spot back to the same spot is a whole turn.
-                moved = hypot(i, j) * (moved < 0.001 ? Double.pi * 2 : sweep)
+                moved = hypot(i, j) * (wholeTurn ? Double.pi * 2 : sweep)
             }
             let tolerance = 0.5
             // Only a move that lays nothing on the plate may leave it.
@@ -430,11 +450,12 @@ public enum GcodeSafetyValidator {
             if !allowed(x, y, tolerance, free, cfg) || reach != nil && prints && !free && outsideBed(startX, startY, tolerance, cfg) {
                 addError("G-code moves outside the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")
             }
-            if arc && !i.isNaN && !j.isNaN && !radiusArc {
-                checkArcEnvelope(startX, startY, x, y, i, j, ccw, tolerance, free, cfg)
+            let lifts = wholeTurn && !prints && z > startZ && hypot(i, j) <= Scanner.maxLiftTurnMm
+            if centred && !lifts {
+                checkArcEnvelope(startX, startY, x, y, i, j, ccw, wholeTurn, tolerance, free, cfg)
             }
             if prints && !free && !printsWhereItCannot && !cfg.noPrint.isEmpty
-                && crossesNoPrint(startX, startY, arc && !radiusArc ? i : Double.nan, arc && !radiusArc ? j : Double.nan, ccw, tolerance, cfg) {
+                && crossesNoPrint(startX, startY, centred ? i : Double.nan, centred ? j : Double.nan, ccw, tolerance, cfg) {
                 printsWhereItCannot = true
                 addError("G-code prints in the part of the plate that the printer keeps free at line \(lineNumber)")
             }
@@ -486,7 +507,7 @@ public enum GcodeSafetyValidator {
         }
 
         private func checkArcEnvelope(_ sx: Double, _ sy: Double, _ ex: Double, _ ey: Double,
-                                      _ i: Double, _ j: Double, _ ccw: Bool, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) {
+                                      _ i: Double, _ j: Double, _ ccw: Bool, _ wholeTurn: Bool, _ tol: Double, _ free: Bool, _ cfg: BuildVolume) {
             let cx = sx + i, cy = sy + j
             let radius = hypot(i, j)
             if !radius.isFinite || radius <= 1e-9 {
@@ -496,7 +517,7 @@ public enum GcodeSafetyValidator {
             for quadrant in 0..<4 {
                 let angle = Double(quadrant) * Double.pi / 2
                 let px = cx + radius * cos(angle), py = cy + radius * sin(angle)
-                if Scanner.onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw) && !allowed(px, py, tol, free, cfg) {
+                if (wholeTurn || Scanner.onArcSweep(sx, sy, ex, ey, cx, cy, angle, ccw)) && !allowed(px, py, tol, free, cfg) {
                     addError("G-code arc leaves the \(Scanner.fmt(cfg.bedX)) \u{00D7} \(Scanner.fmt(cfg.bedY)) mm build plate at line \(lineNumber)")
                     return
                 }
@@ -523,15 +544,21 @@ public enum GcodeSafetyValidator {
         /// Java `String.format("%.0f")` rounds half up.
         static func fmt(_ v: Float) -> String { String(Int(Double(v).rounded(.toNearestOrAwayFromZero))) }
 
-        static func removeCommentsAndChecksum(_ raw: [UInt16]) -> [UInt16] {
+        private static func isLetter(_ c: UInt16) -> Bool { (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) }
+
+        /// The words of a line, without comments and checksum. A letter starts a word wherever it stands, as it does for a printer:
+        /// G1X5E2 is G1 X5 E2.
+        static func words(_ raw: [UInt16]) -> [UInt16] {
             var result: [UInt16] = []
-            result.reserveCapacity(raw.count)
+            result.reserveCapacity(raw.count + 8)
             var paren = false
             for c in raw {
                 if c == 0x3B || c == 0x2A { break }
                 if c == 0x28 { paren = true; continue }
                 if c == 0x29 { paren = false; continue }
-                if !paren { result.append(c) }
+                if paren { continue }
+                if isLetter(c), let last = result.last, last != 0x20 { result.append(0x20) }
+                result.append(c)
             }
             return result
         }

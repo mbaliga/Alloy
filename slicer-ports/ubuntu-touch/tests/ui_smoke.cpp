@@ -141,6 +141,21 @@ private slots:
         QVERIFY(backend_.plateError().isEmpty());
     }
 
+    void plateFitsASidewaysScreenAndTheRestScrolls() {
+        find("tabs")->setProperty("currentIndex", 1);
+        const QSize upright = window_->size();
+        for (const QSize& size : {QSize(640, 360), QSize(360, 640), upright}) {
+            window_->resize(size);
+            QTest::qWait(150);
+            QQuickItem *scroll = find("plateScroll"), *canvas = find("plateCanvas");
+            QVERIFY2(canvas->height() > 100 && canvas->height() <= scroll->height(), qPrintable(QString("plate %1 high in %2").arg(canvas->height()).arg(scroll->height())));
+            const double content = scroll->property("contentHeight").toDouble();
+            QVERIFY(content >= canvas->y() + canvas->height());
+            if (size.width() > size.height()) QVERIFY(content > scroll->height() && scroll->property("interactive").toBool());
+            snapshot(QString("3-plate-%1x%2").arg(size.width()).arg(size.height()));
+        }
+    }
+
     void gcodeCheckPassesAndFailsThroughTheUi() {
         find("tabs")->setProperty("currentIndex", 2);
         QSignalSpy done(&backend_, &AlloyBackend::gcodeFinished);

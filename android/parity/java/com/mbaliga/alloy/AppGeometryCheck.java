@@ -122,6 +122,56 @@ public final class AppGeometryCheck {
         }
     }
 
+    /** A shape turned on a lathe: rings of so many corners, each as its radius and its height. */
+    private static MeshModel turned(int corners, double[]... rings) throws IOException {
+        ArrayList<Float> vertices = new ArrayList<>();
+        ArrayList<Integer> triangles = new ArrayList<>();
+        for (double[] ring : rings) for (int corner = 0; corner < corners; corner++) {
+            double angle = 2 * Math.PI * corner / corners;
+            java.util.Collections.addAll(vertices, (float) (20 + ring[0] * Math.cos(angle)), (float) (20 + ring[0] * Math.sin(angle)), (float) ring[1]);
+        }
+        int last = (rings.length - 1) * corners;
+        for (int corner = 0; corner < corners; corner++) {
+            int next = (corner + 1) % corners;
+            for (int ring = 0; ring < last; ring += corners)
+                java.util.Collections.addAll(triangles, ring + corner, ring + next, ring + corners + next, ring + corner, ring + corners + next, ring + corners + corner);
+            if (corner > 0 && next > 0) java.util.Collections.addAll(triangles, 0, next, corner, last, last + corner, last + next);
+        }
+        return MeshModel.generated("turned", vertices, triangles, null);
+    }
+
+    /** Filled solid, a layer takes as much line as it has room for: none may come out with stripes missing. */
+    private static void everyLayerIsWhole(String name, MeshModel model) throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        config.infill = 1f;
+        ArrayList<Slicer.Layer> layers = AppFilesCheck.slice(model, config).layers;
+        for (Slicer.Layer layer : layers) {
+            double wide = 0, long_ = 0;
+            for (Slicer.Segment line : layer.perimeterSegments) wide = Math.max(wide, Math.max(Math.abs(line.a.x - 90), Math.abs(line.b.x - 90)));
+            for (Slicer.Segment line : layer.segments) long_ += Math.hypot(line.a.x - line.b.x, line.a.y - line.b.y);
+            wide += config.nozzle / 2;
+            double room = Math.PI * wide * wide / config.nozzle;
+            require(wide < 2 || long_ > room * 0.8, name + ", layer " + layer.index + ": " + long_ + " mm of line where " + room + " mm fit");
+        }
+    }
+
+    static void roundPartsKeepTheirWholeTop() throws Exception {
+        // Heights that are no whole number of layers are cut a hair below the ring of corners on top.
+        for (double height : new double[]{5.1, 7.5, 10.1}) for (int corners : new int[]{32, 64, 128}) for (double radius : new double[]{7.5, 10, 15}) {
+            for (double chamfer : new double[]{0.5, 1.5}) everyLayerIsWhole("knob " + radius + " " + height + " " + chamfer + " " + corners,
+                    turned(corners, new double[]{radius, 0}, new double[]{radius, height - chamfer}, new double[]{radius - chamfer, height}));
+            everyLayerIsWhole("cone " + radius + " " + height + " " + corners, turned(corners, new double[]{radius, 0}, new double[]{radius * 0.4, height}));
+        }
+        for (int corners : new int[]{24, 48, 96}) for (double radius : new double[]{7.5, 12, 15.1}) {
+            double[][] rings = new double[corners / 4][];
+            for (int ring = 0; ring < rings.length; ring++) {
+                double up = Math.PI / 2 * ring / rings.length;
+                rings[ring] = new double[]{radius * Math.cos(up), radius * Math.sin(up)};
+            }
+            everyLayerIsWhole("dome " + radius + " " + corners, turned(corners, rings));
+        }
+    }
+
     private static boolean inside(double[][] body, double x, double y, double margin) {
         for (int corner = 0; corner < body.length; corner++) {
             double[] a = body[corner], b = body[(corner + 1) % body.length];

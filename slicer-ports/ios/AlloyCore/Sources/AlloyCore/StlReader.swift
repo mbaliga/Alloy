@@ -88,9 +88,9 @@ public enum StlReader {
             let line = String(decoding: data[lineStart..<lineEnd], as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             lineNumber += 1
-            if line.lowercased().hasPrefix("vertex ") {
+            if line.lowercased().hasPrefix("vertex") {
                 let p = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-                if p.count >= 4 {
+                if p.count >= 4 && p[0].count == 6 {
                     guard let x = Float(p[1]), let y = Float(p[2]), let z = Float(p[3]),
                           x.isFinite, y.isFinite, z.isFinite else { throw StlError.invalidVertex(lineNumber) }
                     vs.append(contentsOf: [x, y, z])

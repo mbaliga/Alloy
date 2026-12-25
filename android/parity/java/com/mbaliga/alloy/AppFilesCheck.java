@@ -193,6 +193,12 @@ public final class AppFilesCheck {
         near(20f, centre[3] - centre[1] + config.nozzle, 0.02f, "printed depth");
     }
 
+    static void anyWhitespaceMayFollowTheWordVertex() throws Exception {
+        String text = "solid t\nfacet normal 0 0 1\nouter loop\nvertex\t0\t0\t0\n\tVERTEX \t1 0 0\nvertex 0 1\t2\nvertexes 9 9 9\nendloop\nendfacet\nendsolid t\n";
+        MeshModel read = MeshModel.read("tabs.stl", new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        require(read.triangles.length == 3 && read.maxX == 1f && read.maxY == 1f && read.maxZ == 2f, read.triangles.length + " corners up to " + read.maxZ);
+    }
+
     static void perimeterCountIsFollowed() throws Exception {
         Slicer.Config config = new Slicer.Config();
         config.infill = 0f; config.topLayers = 0; config.bottomLayers = 0;

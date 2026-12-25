@@ -83,13 +83,13 @@ StlResult readStl(const std::uint8_t* data, std::size_t size) {
         if (b - a >= 7) {
             const char* s = reinterpret_cast<const char*>(data) + a;
             bool vertex = true;
-            static const char kPrefix[] = "vertex ";
-            for (int k = 0; k < 7; ++k) {
+            static const char kPrefix[] = "vertex";
+            for (int k = 0; k < 6; ++k) {
                 char c = s[k];
                 if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
                 if (c != kPrefix[k]) { vertex = false; break; }
             }
-            if (vertex) {
+            if (vertex && javaSpace(s[6])) {
                 std::vector<std::string> p;  // split("\\s+") on the trimmed line
                 std::string cur;
                 for (std::size_t k = 0; k < static_cast<std::size_t>(b - a); ++k) {

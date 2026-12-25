@@ -75,7 +75,7 @@ Waydroid would not be a port either (owner ruling OQ-21) and nothing here depend
 ## Re-running the local evidence
 
 ```
-cmake -S slicer-ports/ubuntu-touch/core -B build/core && cmake --build build/core && ctest --test-dir build/core   # 112 unit checks + 2,110 parity checks
+cmake -S slicer-ports/ubuntu-touch/core -B build/core && cmake --build build/core && ctest --test-dir build/core   # unit and Java parity checks; it prints how many
 sh slicer-ports/ios/parity/regen.sh                                                                                  # regenerate Java goldens; must produce no git diff
 # needs qtbase5-dev qtdeclarative5-dev qml-module-qtquick-controls2 qml-module-qtquick-layouts:
 cmake -S ubuntu-touch -B build/ut -DALLOY_BUILD_UI_TESTS=ON -DCMAKE_INSTALL_PREFIX=/. && cmake --build build/ut

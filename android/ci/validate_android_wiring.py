@@ -267,7 +267,7 @@ def main() -> None:
     require(activity, "viewport.capturePng(1_024", activity_path)
     for token in ("typedRecipeOwnsOverlappingNativeSettings",):
         require(native_smoke_test, token, native_smoke_test_path)
-    for token in ("MAX_GCODE_CHARS", "class Stream", "hasPrintableMotion", "removeCommentsAndChecksum"):
+    for token in ("MAX_GCODE_CHARS", "class Stream", "hasPrintableMotion", "words(raw)"):
         require(safety, token, safety_path)
     for token in ("normalizeAssetPath", "verify(AssetManager assets, Entry entry)", "sha256", "MAX_CATALOG_BYTES"):
         require(catalog, token, catalog_path)

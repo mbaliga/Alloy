@@ -101,6 +101,22 @@ for k in range(500):
         elif way<0.9: ls+=["G0 X30 Y5","%s X5 Y35 I%s J%s E2"%(random.choice(["G2","G3"]),*random.choice([("-25","5"),("5","30"),("0","35")]))]
         else: ls+=["G91","G1 X%s Y%s E1"%(random.choice(["-12","12"]),random.choice(["-12","12"])),"G90"]
     out.append((random.choice([2,2,2,1]),"\n".join(ls+["G1 Z40 F600","M104 S0","M140 S0"])+"\n"))
+# The same command written in other ways, lines that a printer may read and this check cannot, macros and variants it leaves alone, and turns.
+def compact(l): return l.replace(" ","")
+def zeros(l): return re.sub(r"^([GMT])(\d+)",r"\g<1>0\2",l)
+odd=["G1X260Y90E3","G01 X260 Y90 E3","g01x260y90e3","N10G1X260Y90E3","G1 X260Y90 E3","G1.0 X260 Y90 E3","G1. X260 Y90 E3","G1.5 X260 Y90 E3","G01.2X5","G1,X260 Y90 E3","G1-5",
+ "G-1 X5","G:1","X260 Y90 E3","X.5","Z_UP X5","N7 Y260","N7","T0","T00","T1000","T0:1","T?","T1_LOAD X5","TIMELAPSE_FRAME","MOVE_TO X260","M1002 gcode_claim_action : 2","M1002 judge_flag g29_before_print_flag",
+ "G29.1 Z-0.02","G29.10Z1","M201.2 K1 L1","M9833.2","G2814 Z0.32","G392 S0","G38.2 Z-5","M400 U1","M620 S0A","M621 S0A","M622.1 S1","M73 P0 R10","M117 E1 at X260","M83_ABS","G20","G21","G020",
+ "M104S0","M0104 S0","M104 S1e3","M140 S1E2","M109S220","M104 T0 S230","G28X","G028","G92E0","G92.1","G1 X1e1 Y20","G1 X20 Y20 E1e1","G1 X20Y30E1E2","G1 X20 Y20E.5","G1\tX20\tY30\tE1","G\t1 X260 E2",
+ "G2 X60 Y60 I10 E1","G3 X60 Y60 J10 E1","G2 X60 Y60 E1","G2 I60 J0 E9","G3 I60 E9","G2 X60 Y60 I60 J0 E9","G2 X60 Y60 I160 J0 E9","G3 J-70","G2 I5 J5","G3 Z0.6 I1.217 J0 P1 F60000","G2 Z9 I0 J4 P1","G3 I3 J0 R3 E1"]
+for k in range(700):
+    ls=["M140 S60","M104 S220","M190 S60","M109 S220","G28","G90","M83","G1 Z0.2 F600","G0 X%s Y%s F9000"%(random.choice(["1","60","60","160","179"]),random.choice(["1","60","60","90"])),"G1 X60 Y60 E1"]
+    if k<len(odd)*3: ls.insert(random.choice([10,10,9,8]),odd[k%len(odd)])
+    else:
+        for n in range(random.randint(1,4)): ls.insert(random.randint(7,len(ls)),random.choice(odd))
+    ls+=["G1 X60 Y60.5 E1","G1 Z40 F600","M104 S0","M140 S0"]
+    if random.random()<0.3: ls=[random.choice([compact,zeros,lambda l:compact(zeros(l)),str.lower])(l) for l in ls]
+    out.append((random.choice([1,1,1,2,0]),"\n".join(ls)+"\n"))
 with open(sys.argv[1],"w") as f:
     for s,g in out: f.write(f"{s}\t{g.encode().hex()}\n")
 print(len(out),"cases")

@@ -29,6 +29,11 @@ final class StlReaderTests: XCTestCase {
         XCTAssertEqual(m.bounds.maxY, 20); XCTAssertEqual(m.bounds.maxZ, 3)
     }
 
+    func testAnyWhitespaceAfterVertex() throws {
+        let mesh = try StlReader.read(Array("solid t\nvertex\t0\t0\t0\n\tVERTEX \t1 0 0\nvertex 0 1\t0\nvertexes 9 9 9\nendsolid\n".utf8))
+        XCTAssertEqual(mesh.vertices, [0, 0, 0, 1, 0, 0, 0, 1, 0])
+    }
+
     func testRejectsInvalidAndEmpty() {
         XCTAssertThrowsError(try StlReader.read(binaryStl([[0, 0, 0, 20, 0, 0, 0, 10, 5], [0, 0, 0, 1, .nan, 0, 0, 1, 1]]))) {
             XCTAssertEqual($0 as? StlError, .invalidTriangle(2))

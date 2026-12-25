@@ -255,9 +255,9 @@ public final class MeshModel {
                 throw new IOException("STL line " + (lineNumber + 1) + " exceeds the 1 MB limit");
             String s = new String(data, lineStart, lineEnd - lineStart, StandardCharsets.UTF_8).trim();
             lineNumber++;
-            if (s.toLowerCase(Locale.US).startsWith("vertex ")) {
+            if (s.regionMatches(true, 0, "vertex", 0, 6)) {
                 String[] p = s.split("\\s+");
-                if (p.length >= 4) {
+                if (p.length >= 4 && p[0].length() == 6) {
                     try {
                         float x = Float.parseFloat(p[1]);
                         float y = Float.parseFloat(p[2]);

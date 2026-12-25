@@ -50,6 +50,26 @@ static void gcodeTests() {
     auto radius = inspectGcode(S(prefix + "G3 X90 Y90 R40 E0.4\nM104 S0\nM140 S0\n"), v);
     CHECK(!radius.isValid() && contains(radius.summary(), "radius arcs"));
 
+    // `G1 X160 Y90` and then one more command, on a plate of 180 x 180 mm.
+    auto after160 = [&](const std::string& line) {
+        return inspectGcode(S("G28\nG90\nM83\nG1 X160 Y90 E1\n" + line + "\nM104 S0\nM140 S0\n"), v);
+    };
+    auto says = [&](std::initializer_list<const char*> lines, const char* words) {
+        for (const char* line : lines) {
+            auto report = after160(line);
+            CHECK_MSG(*words ? contains(report.summary(), words) : report.isValid(), std::string(line) + ": " + report.summary());
+        }
+    };
+    says({"G2 X160 Y90 I60 J0 E2", "G3 I60 J0 E2", "G3 I60 E2", "G2 I60", "G2 J95"}, "arc leaves");
+    says({"G2 X160 Y90 I-60 J0 E2", "G3 I-60 E2", "G1 Z1\nG3 J15"}, "");
+    // The turn that lifts the nozzle beside the edge is how Bambu Studio leaves a finished line.
+    says({"G1 Z0.4\nG0 X179.5 Y90\nG2 Z0.8 I1.217 J0 P1 F60000"}, "");
+    says({"G0 X179.5 Y90\nG2 I1.217 J0 E1"}, "arc leaves");
+    says({"G1X260Y90E3", "G01 X260 Y90 E3", "g01x260y90e3", "G1 X260Y90 E3", "N7G1X260Y90E3", "G1.0 X260 Y90 E3"}, "moves outside");
+    says({"G1,X260 Y90 E3", "X260 Y90 E3", "G1.5 X260", "M104 S1e3"}, "cannot be read");
+    says({"G20"}, "inches");
+    says({"G1X20Y90E3", "M1002 gcode_claim_action : 2", "G29.1 Z-0.02", "T1000", "M620 S0A", "TIMELAPSE_FRAME", "M117 X260"}, "");
+
     const std::string heated = "M140 S60\nM104 S220\nM190 S60\nM109 S220\n" + strictValid;
     CHECK(inspectGcode(S(heated), v).isValid());
     auto coldNozzle = inspectGcode(S(replaceAll(heated, "S220", "S145")), v);
@@ -80,7 +100,7 @@ static void gcodeTests() {
     const std::string there = "G0 X30 Y30 F9000\nG1 Z0.2 F600\n";
     auto on = [&](const std::string& body) { return inspectGcode(S(start + there + body + end), BuildVolume::p1s()); };
     CHECK_MSG(on("G1 X90 Y30 E2.5\nG0 X5 Y5\nG0 X30 Y30\nG1 X30 Y5 E1\n").isValid(), on("G1 X90 Y30 E2.5\n").summary());
-    for (const char* line : {"G1 X10 Y10 E1\n", "G0 X-0.2 Y40\nG1 X40 Y-0.2 E2\n", "G0 X30 Y5\nG3 X5 Y35 I-25 J5 E2\nG2 X5 Y35 I0 J-20 E3\n"})
+    for (const char* line : {"G1 X10 Y10 E1\n", "G0 X-0.2 Y40\nG1 X40 Y-0.2 E2\n", "G0 X30 Y5\nG3 X5 Y35 I-25 J5 E2\nG0 X30 Y20\nG2 X30 Y20 I-14 J0 E3\n"})
         CHECK_MSG(contains(on(line).summary(), "the printer keeps free at line"), on(line).summary());
     CHECK(inspectGcode(S(start + there + "G1 X10 Y10 E1\n" + end), v).isValid());
 
@@ -131,6 +151,8 @@ static void stlTests() {
     auto a = readStl(bytes("solid t\r\nfacet normal 0 0 1\r\nouter loop\r\nvertex 0 0 0\r\nvertex 1.5 0 0\r\nvertex 0 2e1 3\r\nendloop\r\nendfacet\r\nendsolid\r\n"));
     CHECK(a.ok); CHECK(a.mesh.bounds().maxY == 20 && a.mesh.bounds().maxZ == 3);
 
+    auto tabs = readStl(bytes("solid t\nvertex\t0\t0\t0\n\tVERTEX \t1 0 0\nvertex 0 1\t0\nvertexes 9 9 9\nendsolid\n"));
+    CHECK(tabs.ok && tabs.mesh.vertices == (std::vector<float>{0, 0, 0, 1, 0, 0, 0, 1, 0}));
     auto bad = readStl(bytes("solid x\nvertex 0 0 nan\nvertex 1 1 1\nvertex 2 2 2\n"));
     CHECK(!bad.ok && contains(bad.error, "invalid at line 2"));
     CHECK(!readStl(bytes("solid x\nendsolid\n")).ok);

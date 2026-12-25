@@ -108,7 +108,10 @@ final class LayerOutline {
         buildGrid();
     }
 
-    /** Numbers the corners and returns how many lines meet at each. */
+    /**
+     * Numbers the corners and returns how many lines meet at each. Lines that share a corner end at exactly the same spot from here on: a
+     * hair between two of them would let {@link #winding} look through the outline.
+     */
     private int[] indexNodes() {
         HashMap<Long, Integer> ids = new HashMap<>();
         nodeA = new int[count]; nodeB = new int[count];
@@ -118,6 +121,8 @@ final class LayerOutline {
         for (int index = 0; index < count; index++) {
             nodeA[index] = node(ids, ax[index], ay[index]);
             nodeB[index] = node(ids, bx[index], by[index]);
+            ax[index] = nodeX[nodeA[index]]; ay[index] = nodeY[nodeA[index]];
+            bx[index] = nodeX[nodeB[index]]; by[index] = nodeY[nodeB[index]];
             degree[nodeA[index]]++;
             degree[nodeB[index]]++;
         }

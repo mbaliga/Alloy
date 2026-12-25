@@ -31,8 +31,17 @@ public final class GcodeSafetyValidator {
     /** How much higher than the first layer the first line may lie: no more than what rounding makes of it. */
     private static final double FIRST_LINE_SLACK_MM = 0.05d;
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
+    /** The turn with which Bambu Studio and OrcaSlicer lift the nozzle is this wide at most, from its middle, and may pass the edge of the plate. */
+    private static final double MAX_LIFT_TURN_MM = 3d;
+    /** Printers read G01 and G1.0 as G1. */
     private static final Pattern COMMAND = Pattern.compile(
-            "^\\s*(?:N\\s*\\d+\\s+)?([GMT]\\s*\\d+)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
+            "^\\s*(?:N\\s*\\d+\\s+)?([GMT])\\s*0*(\\d+)(?:\\.0*)?(?=\\s|$)", Pattern.CASE_INSENSITIVE);
+    /**
+     * What starts like a command or a coordinate and is neither a command, a variant of one such as G29.1 nor the name of a macro. A
+     * printer may still act on it, so a file with such a line is not known to be safe.
+     */
+    private static final Pattern UNREADABLE = Pattern.compile("^\\s*(?:N\\s*\\d+\\s+)?(?:G\\s*0*[0-3]\\.\\d"
+            + "|(?![GMT]\\s*\\d+\\.\\d+(?:\\s|$)|[GMTXYZ]\\s*\\d+_)[GMTXYZ]\\s*[-+.]?\\d)", Pattern.CASE_INSENSITIVE);
     private static final Pattern S_PARAMETER = Pattern.compile(
             "(?:^|\\s)S\\s*([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?)\\b",
             Pattern.CASE_INSENSITIVE);
@@ -242,6 +251,7 @@ public final class GcodeSafetyValidator {
         private boolean printsCold;
         private boolean printsOff;
         private boolean tooHot;
+        private boolean unreadable;
         private int unhomedLine;
         private double moved;
         private double printedLength;
@@ -323,11 +333,20 @@ public final class GcodeSafetyValidator {
 
         private void scanLine(String raw) {
             lineNumber++;
-            String commandLine = removeCommentsAndChecksum(raw);
+            String commandLine = words(raw);
             Matcher commandMatcher = COMMAND.matcher(commandLine);
-            if (!commandMatcher.find()) return;
-            String code = commandMatcher.group(1).replace(" ", "").toUpperCase(Locale.US);
-            if ("G90".equals(code)) {
+            if (!commandMatcher.find()) {
+                if (UNREADABLE.matcher(commandLine).find()) cannotRead();
+                return;
+            }
+            String code = commandMatcher.group(1).toUpperCase(Locale.US) + commandMatcher.group(2);
+            // S1e2 is 1 to one printer and 100 to another.
+            boolean moves = "G0".equals(code) || "G1".equals(code) || "G2".equals(code) || "G3".equals(code);
+            boolean heats = "M104".equals(code) || "M109".equals(code) || "M140".equals(code) || "M190".equals(code);
+            if ((moves || heats) && filamentWords(commandLine) > (moves ? 1 : 0)) cannotRead();
+            if ("G20".equals(code)) {
+                addError("G-code measures in inches, which cannot be checked, at line " + lineNumber);
+            } else if ("G90".equals(code)) {
                 hasAbsolutePositioning = true;
                 absoluteXYZ = true;
             } else if ("G91".equals(code)) {
@@ -380,13 +399,15 @@ public final class GcodeSafetyValidator {
                 }
             } else if ("G92".equals(code)) {
                 if (strictConfig != null) updatePosition(commandLine, true);
-            } else if ("G0".equals(code) || "G1".equals(code) || "G2".equals(code) || "G3".equals(code)) {
+            } else if (moves) {
                 hasMotion = true;
                 Matcher xy = XY_PARAMETER.matcher(commandLine);
                 Matcher extrusion = E_PARAMETER.matcher(commandLine);
                 boolean prints = false;
                 double filament = 0d;
-                if (xy.find() && extrusion.find()) {
+                // An arc without X and Y is a whole turn.
+                boolean travels = xy.find() || ("G2".equals(code) || "G3".equals(code)) && ARC_OFFSET_PARAMETER.matcher(commandLine).find();
+                if (travels && extrusion.find()) {
                     try {
                         double amount = Double.parseDouble(extrusion.group(1));
                         filament = absoluteE ? amount - e : amount;
@@ -408,10 +429,21 @@ public final class GcodeSafetyValidator {
                         lastPrintZ = z;
                         dragged = 0d;
                     } else if (!prints && !Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {
-                        dragged += Math.hypot(x - fromX, y - fromY);
+                        dragged += moved;
                     }
                 }
             }
+        }
+
+        private void cannotRead() {
+            if (!unreadable) addError("G-code contains a command that cannot be read at line " + lineNumber);
+            unreadable = true;
+        }
+
+        private static int filamentWords(String commandLine) {
+            int count = 0;
+            for (int at = 0; at < commandLine.length(); at++) if (commandLine.charAt(at) == 'E' || commandLine.charAt(at) == 'e') count++;
+            return count;
         }
 
         private void heatNozzle(double value) {
@@ -480,9 +512,13 @@ public final class GcodeSafetyValidator {
                         addError("G-code contains an invalid arc parameter at line " + lineNumber);
                     }
                 }
-                if (radiusArc && (Double.isNaN(i) || Double.isNaN(j)))
-                    addError("G-code radius arcs cannot be bounded safely at line " + lineNumber);
+                if (radiusArc) addError("G-code radius arcs cannot be bounded safely at line " + lineNumber);
+                // A printer takes the one that is left out as 0.
+                if (Double.isNaN(i)) i = 0d;
+                if (Double.isNaN(j)) j = 0d;
             }
+            boolean centred = arc && !radiusArc;
+            double startZ = z;
             Matcher matcher = AXIS_PARAMETER.matcher(commandLine);
             while (matcher.find()) {
                 char axis = Character.toUpperCase(matcher.group(1).charAt(0));
@@ -504,11 +540,12 @@ public final class GcodeSafetyValidator {
             }
             if (reset) return;
             moved = Math.hypot(x - startX, y - startY);
-            if (arc && !Double.isNaN(i) && !Double.isNaN(j) && !radiusArc) {
+            // From a spot back to the same spot is a whole turn.
+            boolean wholeTurn = centred && moved < 0.001d;
+            if (centred) {
                 double from = Math.atan2(-j, -i), to = Math.atan2(y - startY - j, x - startX - i);
                 double sweep = normalizeAngle(counterClockwise ? to - from : from - to);
-                // From a spot back to the same spot is a whole turn.
-                moved = Math.hypot(i, j) * (moved < 0.001d ? Math.PI * 2d : sweep);
+                moved = Math.hypot(i, j) * (wholeTurn ? Math.PI * 2d : sweep);
             }
             double tolerance = 0.5d;
             // Only a move that lays nothing on the plate may leave it.
@@ -516,10 +553,10 @@ public final class GcodeSafetyValidator {
             if (!allowed(x, y, tolerance, free) || reach != null && prints && !free && outsideBed(startX, startY, tolerance))
                 addError("G-code moves outside the " + format(strictConfig.bedX) + " × "
                         + format(strictConfig.bedY) + " mm build plate at line " + lineNumber);
-            if (arc && !Double.isNaN(i) && !Double.isNaN(j) && !radiusArc)
-                checkArcEnvelope(startX, startY, x, y, i, j, counterClockwise, tolerance, free);
+            boolean lifts = wholeTurn && !prints && z > startZ && Math.hypot(i, j) <= MAX_LIFT_TURN_MM;
+            if (centred && !lifts) checkArcEnvelope(startX, startY, x, y, i, j, counterClockwise, wholeTurn, tolerance, free);
             if (prints && !free && !printsWhereItCannot && !noPrint.isEmpty()
-                    && crossesNoPrint(startX, startY, arc && !radiusArc ? i : Double.NaN, arc && !radiusArc ? j : Double.NaN, counterClockwise, tolerance)) {
+                    && crossesNoPrint(startX, startY, centred ? i : Double.NaN, centred ? j : Double.NaN, counterClockwise, tolerance)) {
                 printsWhereItCannot = true;
                 addError("G-code prints in the part of the plate that the printer keeps free at line " + lineNumber);
             }
@@ -569,7 +606,7 @@ public final class GcodeSafetyValidator {
 
         /** Check arc extrema, not only the endpoint, against the build plate. */
         private void checkArcEnvelope(double startX, double startY, double endX, double endY,
-                                      double i, double j, boolean counterClockwise, double tolerance, boolean free) {
+                                      double i, double j, boolean counterClockwise, boolean wholeTurn, double tolerance, boolean free) {
             double centerX = startX + i;
             double centerY = startY + j;
             double radius = Math.hypot(i, j);
@@ -582,8 +619,8 @@ public final class GcodeSafetyValidator {
                 double angle = quadrant * Math.PI / 2d;
                 double pointX = centerX + radius * Math.cos(angle);
                 double pointY = centerY + radius * Math.sin(angle);
-                if (onArcSweep(startX, startY, endX, endY, centerX, centerY,
-                        angle, counterClockwise)
+                if ((wholeTurn || onArcSweep(startX, startY, endX, endY, centerX, centerY,
+                        angle, counterClockwise))
                         && !allowed(pointX, pointY, tolerance, free)) {
                     addError("G-code arc leaves the " + format(strictConfig.bedX) + " × "
                             + format(strictConfig.bedY) + " mm build plate at line " + lineNumber);
@@ -629,8 +666,9 @@ public final class GcodeSafetyValidator {
             return String.format(Locale.US, "%.0f", value);
         }
 
-        private static String removeCommentsAndChecksum(String raw) {
-            StringBuilder result = new StringBuilder(raw.length());
+        /** The words of a line, without comments and checksum. A letter starts a word wherever it stands, as it does for a printer: G1X5E2 is G1 X5 E2. */
+        private static String words(String raw) {
+            StringBuilder result = new StringBuilder(raw.length() + 8);
             boolean parentheticalComment = false;
             for (int i = 0; i < raw.length(); i++) {
                 char value = raw.charAt(i);
@@ -638,7 +676,9 @@ public final class GcodeSafetyValidator {
                 if (value == '*') break;
                 if (value == '(') { parentheticalComment = true; continue; }
                 if (value == ')') { parentheticalComment = false; continue; }
-                if (!parentheticalComment) result.append(value);
+                if (parentheticalComment) continue;
+                if ((value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z') && result.length() > 0 && result.charAt(result.length() - 1) != ' ') result.append(' ');
+                result.append(value);
             }
             return result.toString();
         }

@@ -90,7 +90,7 @@ def main() -> None:
                   "gcodeDigest", "actualGcodeMd5", "validateForA1MiniNoSupportPilot", "Pilot packages must remain explicitly unverified"):
         require(package, token, package_path)
     for token in ("MAX_GCODE_CHARS", "M104", "hasStopTemperature", "hasPrintableMotion",
-                  "removeCommentsAndChecksum", "StandardCharsets.UTF_8"):
+                  "words(raw)", "StandardCharsets.UTF_8"):
         require(safety, token, safety_path)
     for token in ("sourceFile", "CANCEL_REQUESTED", "PAUSE_REQUESTED", "PAUSED", "RESUME_REQUESTED", "RECOVERY_REQUIRED", "SHA256_PATTERN", "artifact digest must be SHA-256",
                   "artifact size does not match its source file"):

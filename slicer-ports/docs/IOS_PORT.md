@@ -69,6 +69,6 @@ says so on every screen that could be mistaken for slicing, and its output is ne
 ## Re-running the local evidence
 
 ```
-cd slicer-ports/ios/AlloyCore && swift test          # 28 tests (Linux or macOS)
+cd slicer-ports/ios/AlloyCore && swift test          # Linux or macOS
 sh slicer-ports/ios/parity/regen.sh                  # regenerate Java goldens (JDK 17 + python3); must produce no git diff
 ```
