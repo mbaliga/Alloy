@@ -2,7 +2,7 @@
 export const CSS = `
 #start{position:fixed;inset:0;z-index:30;background:var(--ground);overflow:hidden}
 body.starting>#map,body.starting>header,body.starting>#bot,body.starting>#side,body.starting>#credit,body.starting>#legend,body.starting>#sunbar,body.starting>#cmp{visibility:hidden}
-#cmap{position:absolute;inset:0;background:var(--ground);outline-offset:-4px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none!important}#cmap .leaflet-container{background:none}#cmap canvas{display:block}
+#cmap{position:absolute;inset:0;isolation:isolate;background:var(--ground);outline-offset:-4px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none!important}#cmap .leaflet-container{background:none}#cmap canvas{display:block}
 #start.drawing #cmap{cursor:crosshair}
 #cink{position:absolute;inset:0;pointer-events:none;z-index:1}
 .cshade{position:absolute;inset:0;pointer-events:none;z-index:1;background:linear-gradient(to bottom,rgba(var(--vignette-rgb),.5),transparent 96px,transparent calc(100% - 130px),rgba(var(--vignette-rgb),.55))}

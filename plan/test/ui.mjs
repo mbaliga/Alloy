@@ -4,12 +4,12 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
 let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
-const srv = http.createServer((q, r) => { if (q.url.split('?')[0] !== '/') { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': 'text/html' }); r.end(fs.readFileSync(page)); });
+const srv = http.createServer((q, r) => { if (/cities\.txt$/.test(q.url)) { r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return r.end(fs.readFileSync(new URL('cities.txt', page))); } if (q.url.split('?')[0] !== '/') { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': 'text/html' }); r.end(fs.readFileSync(page)); });
 await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${srv.address().port}/`;
 const b = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 async function open(o = {}) {
-  const c = await b.newContext({ viewport: { width: 1360, height: 820 }, acceptDownloads: true, ...o }), p = await c.newPage(), bad = [], out = [];
+  const c = await b.newContext({ viewport: { width: 1360, height: 820 }, acceptDownloads: true, ...o }), p = await c.newPage(), bad = [], out = []; await c.route(/openfreemap/, (r) => r.fulfill({ headers: cors, ...(/pbf$/.test(r.request().url()) ? { body: '' } : { contentType: 'application/json', body: '{"tiles":["https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf"]}' }) }));
   p.on('pageerror', (e) => bad.push(e.stack)); p.on('console', (m) => { if (m.type() === 'error') bad.push(m.text()); }); p.on('request', (r) => { if (!/^(blob|data):/.test(r.url()) && !r.url().startsWith(url)) out.push(r.url()); });
   await p.goto(url + '?start=sample'); await p.waitForFunction(() => window.__plan?.D && window.__plan.sim);
   return { c, p, bad, out, shot: async (n) => { if (shots) { await p.waitForTimeout(400); await p.screenshot({ path: path.join(shots, n + '.png') }); } }, on: (name) => p.evaluate((nm) => { const P = window.__plan, r = P.D.view.source.find((q) => q.name === nm), i = Math.floor(r.pts.length / 2) - 1, q = r.pts[i], w = r.pts[i + 1]; return P.map.toScreen([(q[0] + w[0]) / 2, (q[1] + w[1]) / 2]); }, name) };
