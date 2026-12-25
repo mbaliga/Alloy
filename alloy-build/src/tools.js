@@ -145,9 +145,10 @@ export function createTools(app) {
   }
   /** A second finger means the person wants to move the view: drop what the first one began. */
   function abandon() { if (st.pushing || st.drag) { app.preview(null); st = {}; app.hud(null); V.showFace(null); } else if (down?.began) { const { from, a, first, pts, ...rest } = st; st = rest; V.overlay([]); app.preview(null); } down = null; V.controls.enabled = true; }
+  let ended = { x: -1e9, y: -1e9 }, apart = true; // where the last press ended: two quick taps on two places are two points, not a double tap
   function release(e) {
     fingers.delete(e.pointerId);
-    const d = down; down = null; if (!d) return; if (d.sized) { move(e); const ok = !typed || (typed !== refused && take()); if (ok && ['door', 'window'].includes(tool)) tap(e); return; } const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > (d.touch ? 9 : 5);
+    const d = down; down = null; if (!d) return; apart = Math.hypot(e.clientX - ended.x, e.clientY - ended.y) > 12; ended = { x: e.clientX, y: e.clientY }; if (d.sized) { move(e); const ok = !typed || (typed !== refused && take()); if (ok && ['door', 'window'].includes(tool)) tap(e); return; } const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > (d.touch ? 9 : 5);
     if (st.drag) return dragEnd(); if (st.pushing) { if (!moved && !st.by) { st.sticky = true; if (st.armed) return pushEnd(); st.armed = true; return; } return pushEnd(); } // a tap arms it: move, then tap again
     V.controls.enabled = true; if (tool === 'select') { if (!moved) { const r = !d.h && app.roomAt(e); app.tapped(d.h ? d.h.id : null, e.shiftKey || M.multi, r || null); if (d.h) app.blip(660); } return; }
     if (tool !== 'push' && !(d.began && !moved)) { tap(e); if (d.touch && !st.from && !st.a && !st.pts) app.hud(null); } // a tap starts, a drag draws in one go
@@ -261,7 +262,7 @@ export function createTools(app) {
     return false;
   }
   const el = V.el; el.addEventListener('pointerdown', press); el.addEventListener('pointermove', (e) => { if (fingers.size > 1 || (e.pointerType === 'touch' && !down)) return; move(e); }); el.addEventListener('contextmenu', (e) => e.preventDefault()); el.addEventListener('pointerup', release); el.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); down = null; V.controls.enabled = true; reset(); }); el.addEventListener('pointerleave', () => { if (!down && !st.from && !st.a && !st.pts && !st.pushing) { V.showFace(null); app.preview(null); } });
-  el.addEventListener('dblclick', () => { if (tool === 'wall') reset(); else if (tool === 'railing' && st.pts?.length > 1) finish(); });
+  el.addEventListener('dblclick', () => { if (apart) return; if (tool === 'wall') reset(); else if (tool === 'railing' && st.pts?.length > 1) finish(); });
   const again = () => { if (st.last && M.shape === 'curved') { delete st.last; delete st.firstC; } st.k = null; if (hover && tool !== 'select') move(hover); };
   /** The building changed: a push from before can no longer be corrected. */
   const changed = () => { if (lastPush && !lately()) { typed = ''; app.hud(null); } };
