@@ -133,6 +133,7 @@ export function mountChrome(env) {
   $('#imp-model').onclick = () => { $('#impdlg').close(); env.pickFile('model'); };
   $('#impasm').onclick = () => { $('#impdlg').close(); env.pickFile('assembly'); };
   $('#imp-proj').onclick = () => { $('#impdlg').close(); env.pickFile('project'); };
+  $('#imp-recent').onclick = () => { $('#impdlg').close(); env.recent(); };
 
   // ── shortcuts space (src/shortcuts-ui.js); tooltips follow a rebind
   const sc = mountShortcuts({ $, h, keymap, blip });

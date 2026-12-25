@@ -51,6 +51,8 @@ import { mountOffline } from './offline.js';
 import { mountApp, askTapWith, sheet } from './app-ui.js';
 import { createWork } from './work.js';
 import { hasWork } from './replace.js';
+import { mountProjects } from './projects-ui.js';
+import { createSnapshots } from './snapshots.js';
 import { createKeep, createStartGuard } from '../../packages/pwa/src/keep.js';
 import { saveFile } from '../../packages/pwa/src/save-file.js';
 import { openFilePickers } from '../../packages/pwa/src/platform.js';
@@ -147,18 +149,18 @@ let registry, extHost, resolver, panes, extUi, analysisRunner, analyzeUi; // ext
 const typeOf = (f) => typeDef(f.type) || { label: String(f.type).split('/').pop(), icon: '◇', desc: 'Needs an extension that is not installed. The feature is kept exactly as it is.', missing: true };
 
 // ───────────────────────── project lifecycle ─────────────────────────
-const snapshot = () => JSON.stringify(S.project);
+const snaps = createSnapshots(), snapshot = () => snaps.pack(S.project);
 function commit(np) {
   try { syncVents(np, S.result); } catch (e) { console.warn('vents', e); } // the list the heat analysis reads follows the vent features (src/vents.js)
   if (np.features && np.features.some((f) => f.type === 'enclosure')) { prewarmHeat(); prewarmParts(); }
   S.undo.push(snapshot()); S.undoL.push(describeChange(S.project, np)); if (S.undo.length > 100) { S.undo.shift(); S.undoL.shift(); }
-  S.redo = []; S.redoL = []; S.project = np; scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
+  S.redo = []; S.redoL = []; snaps.trim(S.undo); S.project = np; scheduleRebuild(); renderTop(); renderKState(); // the kernel picker follows the document at once, not when its build lands
 }
 // The per-flag history (project.risk) records analysis runs that really happened, so a design Undo/Redo keeps it: the restored project takes the
 // CURRENT log unless the snapshot has a longer one (Undo of "clear risk history"). Limit: Redo of a clear does not clear again.
 function carryRisk(restored) { const cur = S.project.risk, was = restored.risk; if (cur && !(was && was.next > cur.next)) restored.risk = cur; return restored; }
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = carryRisk(JSON.parse(S.undo.pop())); scheduleRebuild(); renderTop(); blip(440); }
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = carryRisk(JSON.parse(S.redo.pop())); scheduleRebuild(); renderTop(); blip(520); }
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.redoL.push(S.undoL.pop()); S.project = carryRisk(snaps.unpack(S.undo.pop())); scheduleRebuild(); renderTop(); blip(440); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.undoL.push(S.redoL.pop()); S.project = carryRisk(snaps.unpack(S.redo.pop())); scheduleRebuild(); renderTop(); blip(520); }
 function scheduleRebuild() { buildGate.start(); clearTimeout(rebuildT); rebuildT = setTimeout(() => rebuild().catch((e) => { console.error(e); buildGate.done(); }), 30); }
 const meta = () => {
   const B = S.project.bodies || {};
@@ -541,7 +543,7 @@ async function fieldInput(input, o) {
   if (isExpr(text)) {
     const np = clone(S.project);
     o.apply(vec ? null : text, np, text);
-    if (JSON.stringify(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
+    if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
     commit(np); return;
   }
   if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
@@ -1022,7 +1024,20 @@ async function offerAside() {
 function projectSummary() {
   return [projectSummaryLine(S.project, (S.result?.bodies || []).length)];
 }
-const confirmReplace = (title, extra) => confirmDialog({ title, confirmLabel: 'Replace project', lose: projectSummary().concat(extra || []), note: 'Undo (Ctrl+Z) brings it back this session; export first to keep a file.' });
+const confirmReplace = async (title, extra) => {
+  const work = hasWork(S.project), P = S.project; // the example board has nothing to put away
+  if (!await confirmDialog({ title, confirmLabel: 'Replace project', ...(work ? { head: 'This will put away', note: 'It stays on this device, under Import > Recent projects.' } : { note: 'Undo (Ctrl+Z) brings it back this session.' }), lose: projectSummary().concat(extra || []) })) return false;
+  if (!work || await putAway(P)) return true;
+  return confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' });
+};
+const putAway = (P) => keep.shelf.put({ name: P.name || 'Untitled', info: projectSummaryLine(P).replace(/^Project ".*": /s, '') }, JSON.stringify(P));
+/** Opens a project from the shelf; the one open now goes there in its place, so nothing is asked. */
+async function openShelved(text) {
+  let p; try { p = JSON.parse(text); if (!p || !p.features) throw new Error('it is damaged'); p = migrate(p); } catch (e) { say('Could not open: ' + e.message); return false; }
+  if (hasWork(S.project) && !await putAway(S.project) && !await confirmDialog({ title: 'No room to keep it', confirmLabel: 'Replace anyway', lose: projectSummary(), note: 'This device has no room for a copy. Cancel, then save the project as a file first.' })) return false;
+  S.fitted = false; S.sel = null; S.selBody = null; S.asmSel = null; S.start = false; commit(p); await rebuildDone(); await work.flush(); return work.whole;
+}
+const projects = mountProjects({ h, shelf: keep.shelf, confirm: confirmDialog, open: openShelved, say: (t) => say(t), blip: (f) => blip(f) });
 // New project: the empty start (the card). A project with content asks first (Undo brings it back); an empty one just shows the card.
 async function newProject() {
   if (!isEmptyProject(S.project)) {
@@ -1186,13 +1201,21 @@ async function loopImages(build) {
   finally { if (live) view.setResult(live, meta()); }
 }
 let exportsUi = null; // src/export-ui.js: Report (.html), 3MF print plate, the print-orientation field
-const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard, edition: () => licence().edition() }));
+const exportsFor = () => exportsUi || (exportsUi = mountExports({ S, view, h, say, download, get runner() { return analysisRunner; }, slug, setBodyMeta, runCard, built, edition: () => licence().edition() }));
+// A file always holds the shape on the page: an exact build can take half a minute, and until it lands S.result is still the shape from before the last change.
+async function built() {
+  if (buildGate.isBuilding()) { say('Building the latest change. The file follows.'); await buildGate.whenReady(); }
+  if (S.result && S.result.fatal) { say('✕ The model could not be built, so there is no file: ' + S.result.fatal); return false; }
+  return true;
+}
 // the project as a file of the person's own: the one copy no browser can clear, so the Settings row remembers when it was made
 async function saveProjectFile() {
   const project = S.project;
   if (await download(new Blob([JSON.stringify(project, null, 1)], { type: 'application/json' }), `${slug()}.alloy.json`)) { await work.exported(project); if (S.project !== project) saveWork(); }
 }
-function doExport(kind, body) {
+async function doExport(kind, body) {
+  if (kind === 'json') return saveProjectFile(); // the project itself, with or without a solid
+  if (!await built()) return;
   const bodies = S.result.bodies.filter((b) => !body || b.name === body);
   if (!bodies.length) return say('Nothing to export yet.');
   if (kind === 'stl') download(toSTL(bodies), `${slug()}${body ? '_' + body : ''}.stl`);
@@ -1204,7 +1227,6 @@ function doExport(kind, body) {
     }
     download(toSTEP(bodies, slug()), `${slug()}.stp`);
   }
-  if (kind === 'json') return saveProjectFile();
 }
 async function doImportAssembly(file) {
   if (!file) return;
@@ -1579,7 +1601,7 @@ async function boot() {
   document.querySelectorAll('.ptabs [data-sec]').forEach((b) => b.onclick = () => { showSheet(b.dataset.sec); blip(740); }); // the phone's panel strip: Inspect (More has its own menu)
   document.querySelectorAll('#moremenu [data-sec]').forEach((b) => b.addEventListener('click', () => { showSheet(b.dataset.sec); blip(740); }));
   const mountChromeNow = () => {
-    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile: (kind, again = null) => { S.asmReplace = again; pickFile(kind); }, send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
+    chromeEnv = { S, askFocus, view, h, blip, store, setMode, openKernel, template, pickFile: (kind, again = null) => { S.asmReplace = again; pickFile(kind); }, recent: () => projects.show(), send: sendPrompt, centre: () => { if (!runAction('frame')) view.fit(); }, setView: (n) => { view.setView(n); blip(620); } };
     chromeEnv.viewkit = window.__vk = mountViewKit({ $, setView: (n) => { view.setView(n); blip(620); }, home: () => { view.setView('iso'); blip(620); } });
     chrome = mountChrome(chromeEnv);
     statusBar = mountStatusBar({ $, h, blip, S, store, setSound, soundOn: () => soundOn, onUnitsChange: () => { if (S.result) { renderPanes(); renderInspector(); renderStats(); } } });
@@ -1722,7 +1744,7 @@ async function boot() {
   noKeyLine = mountNoKeyLine({ S, $, h, noModel: () => noModel(S.cfg), openSettings });
   const hintRow = mountHintRow({ $, nokey: noKeyLine });
   mountChromeNow();
-  startCard = mountStartCard({ S, h, tip: tipToggle, setIcon, upload: () => chromeEnv.pickFile('start'), example: loadExample, nokey: noKeyLine, restore: () => hintRow.sync() });
+  startCard = mountStartCard({ S, h, tip: tipToggle, setIcon, upload: () => chromeEnv.pickFile('start'), example: loadExample, recent: () => projects.show(), hasRecent: () => projects.count(), nokey: noKeyLine, restore: () => hintRow.sync() });
   const hasFile = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
   addEventListener('dragover', (e) => { if (hasFile(e)) e.preventDefault(); });
   addEventListener('drop', (e) => {

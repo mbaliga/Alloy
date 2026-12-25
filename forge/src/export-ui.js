@@ -84,7 +84,7 @@ export async function analysisSections(S, runner) {
 /** env: { S, view, h, say, download, slug, setBodyMeta, runCard, runner, edition() -> 'Alloy Forge Student edition' | null }. Every file goes out
  *  through env.download, which applies the licence gate (src/licence.js prepareExport). */
 export function mountExports(env) {
-  const { S, view, h, say, download, slug, setBodyMeta, runCard } = env;
+  const { S, view, h, say, download, slug, setBodyMeta, runCard, built = async () => true } = env; // built(): waits for the build in flight, false when there is no model to write
 
   /** The report page as an HTML string. extra: { space, subject, analyses: filter (ids) } adds the space sections (the Reports page). */
   async function reportHtml(extra = {}) {
@@ -106,6 +106,7 @@ export function mountExports(env) {
       return { html: buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses, warnings, space: extra.space, subject: extra.subject, edition: env.edition ? env.edition() : null }), card }; // edition: Student and Personal reports say so (src/licence.js)
   }
   async function report() {
+    if (!await built()) return;
     if (!S.result || !S.result.bodies.length) return say('Nothing to report yet.');
     say('Preparing the report…');
     try {
@@ -116,6 +117,7 @@ export function mountExports(env) {
   }
 
   async function threeMF() {
+    if (!await built()) return;
     const bodies = (S.result ? S.result.bodies : []).filter((b) => !b.ghost);
     if (!bodies.length) return say('Nothing to export yet.');
     const { plan, bytes } = export3MF(bodies, S.project);

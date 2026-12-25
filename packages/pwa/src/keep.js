@@ -6,9 +6,10 @@
 //   const got = await keep.load();          { text, at } or null
 //   keep.save(text)                         queued; the newest text wins; resolves true when it is on disk
 //   await keep.flush()                      before a reload
+//   keep.shelf                              list(), put({ name, info }, text), text(id), drop(id): projects that made room for another one
 //   keep.state                              { at, bytes, error, fileAt, changed }   error: null | 'quota' | 'blocked'
 
-const STORE = 'work', KEY = 'project', ASIDE = 'aside';
+const STORE = 'work', KEY = 'project', ASIDE = 'aside', SHELF = 'shelf';
 
 export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.now() } = {}) {
   const st = { at: 0, bytes: 0, error: null, fileAt: 0, changed: false }, subs = new Set();
@@ -64,6 +65,23 @@ export function createKeep({ name, idb = globalThis.indexedDB, now = () => Date.
     async aside() { try { const r = await tx('readonly', (s) => s.get(ASIDE)); return r && typeof r.text === 'string' ? r.text : null; } catch (_) { return null; } },
     async dropAside() { try { await tx('readwrite', (s) => s.delete(ASIDE)); } catch (_) { /* it stays until the next time */ } },
     async flush() { while (running) await running; return !st.error; },
+    /**
+     * The shelf: projects that made room for another one, newest first, until the person removes them. The list holds { id, name, info, at, bytes };
+     * the text stays apart, so showing the list never reads a large project. put() resolves the entry, or null when there is no room.
+     */
+    shelf: {
+      async list() { try { const r = await tx('readonly', (s) => s.get(SHELF)); return Array.isArray(r) ? r : []; } catch (_) { return []; } },
+      async put({ name, info = '' }, text) {
+        const at = now(), one = { id: at.toString(36) + Math.random().toString(36).slice(2, 7), name, info, at, bytes: text.length };
+        try {
+          const was = await tx('readonly', (s) => s.get(SHELF)), list = Array.isArray(was) ? was : [];
+          for (const e of list) if (e.bytes === text.length && (await tx('readonly', (s) => s.get(SHELF + e.id))) === text) return e; // the very same project is there already
+          await tx('readwrite', (s) => s.put(text, SHELF + one.id)); await tx('readwrite', (s) => s.put([one, ...list], SHELF)); return one;
+        } catch (_) { return null; }
+      },
+      async text(id) { try { const t = await tx('readonly', (s) => s.get(SHELF + id)); return typeof t === 'string' ? t : null; } catch (_) { return null; } },
+      async drop(id) { try { const list = await this.list(); await tx('readwrite', (s) => s.put(list.filter((e) => e.id !== id), SHELF)); await tx('readwrite', (s) => s.delete(SHELF + id)); } catch (_) { /* it stays until the next time */ } },
+    },
   };
 }
 

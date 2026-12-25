@@ -95,6 +95,12 @@ test('keep: a store that never answers does not hold the start', async () => { c
 test('keep: a project put aside is not replaced by later saves', async () => {
   const k = createKeep({ name: 't', idb: fakeIdb() }); await k.save('heavy'); await k.setAside('heavy'); await k.save('new'); assert.equal(await k.aside(), 'heavy'); assert.equal((await k.load()).text, 'new'); await k.dropAside(); assert.equal(await k.aside(), null);
 });
+test('keep: the shelf holds every project that made room for another, the same one once, and says when there is no room', async () => {
+  const idb = fakeIdb(); let t = 100; const k = createKeep({ name: 't', idb, now: () => ++t }); assert.deepEqual(await k.shelf.list(), []);
+  const a = await k.shelf.put({ name: 'Lamp', info: '3 steps' }, 'one'), b = await k.shelf.put({ name: 'Clock' }, 'two'); assert.equal((await k.shelf.put({ name: 'Lamp' }, 'one')).id, a.id); await k.save('open now');
+  const again = createKeep({ name: 't', idb }); assert.deepEqual((await again.shelf.list()).map((e) => [e.name, e.info, e.bytes]), [['Clock', '', 3], ['Lamp', '3 steps', 3]]); assert.equal(await again.shelf.text(a.id), 'one'); assert.equal((await again.load()).text, 'open now');
+  await again.shelf.drop(a.id); assert.deepEqual((await k.shelf.list()).map((e) => e.id), [b.id]); assert.equal(await k.shelf.text(a.id), null); idb.fail = 'quota'; assert.equal(await k.shelf.put({ name: 'Big' }, 'x'), null); idb.fail = null; assert.equal((await k.shelf.list()).length, 1);
+});
 test('start guard: two starts that never finished trip it; a finished start or a normal close clears it', () => {
   const m = new Map(), g = createStartGuard({ get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) });
   assert.equal(g.begin(), false); assert.equal(g.begin(), false); assert.equal(g.begin(), true); g.done(); assert.equal(g.begin(), false); g.done(); assert.equal(g.begin(), false);

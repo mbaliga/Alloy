@@ -241,6 +241,20 @@ assert.ok(same((await info(page)).colors[3].slice(0, 3), hex('#8ff0c4')), 'a tap
 if (shots) await page.screenshot({ path: path.join(shots, 'assembly-phone.png') });
 await page.close();
 
+// a file always holds the shape on the page: an export pressed right after a change waits for that change to be built
+{
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), pg = await open(c); await pg.waitForFunction(() => window.__af.S.result?.bodies.length > 1);
+  const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 60000 }), pg.evaluate(() => { const A = window.__af, P = JSON.parse(JSON.stringify(A.S.project)); P.params.find((x) => x.name === 'pcbL').expr = '90'; A.commit(P); document.querySelector('#exp').click(); [...document.querySelectorAll('#expm .mi')].find((b) => /^STL \(all/.test(b.textContent)).click(); })]);
+  const stl = fs.readFileSync(await dl.path()); let lo = 1e9, hi = -1e9; for (let t = 0; t < stl.readUInt32LE(80); t++) for (let v = 0; v < 3; v++) { const x = stl.readFloatLE(84 + t * 50 + 12 + v * 12); lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  assert.ok(hi - lo > 94, `the new length is in the file: ${hi - lo}`);
+  // a project that makes room for another is under Recent projects, also after a reload, and comes back in exchange for the one open then
+  await pg.evaluate(() => { const A = window.__af; A.commit({ ...A.S.project, name: 'Lamp' }); }); await pg.waitForTimeout(400); await pg.click('#new'); await pg.waitForSelector('dialog.confirm[open]'); assert.match(await pg.textContent('dialog.confirm'), /put away.*Lamp.*Recent projects/s); await pg.click('dialog.confirm [data-act=confirm]');
+  await pg.waitForFunction(() => !window.__af.S.project.features.length); await pg.waitForSelector('#sc-recent:not([hidden])'); await pg.reload(); await pg.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+  await pg.click('#imp'); await pg.click('#imp-recent'); await pg.waitForSelector('#projdlg .opt'); if (shots) await pg.screenshot({ path: path.join(shots, 'recent-projects.png') }); assert.match(await pg.textContent('#projdlg .opt'), /Lamp.*step/s); await pg.click('#projdlg .opt');
+  await pg.waitForFunction(() => window.__af.S.project.name === 'Lamp' && window.__af.S.project.features.length > 0); await pg.waitForFunction(async () => { document.querySelector('#imp-recent').click(); await new Promise((r) => setTimeout(r, 200)); return /comes here when/.test(document.querySelector('#projdlg')?.textContent || ''); }, null, { timeout: 10000, polling: 500 });
+  await c.close();
+}
+
 await browser.close(); srv.close();
 assert.deepEqual(errors, [], 'no page errors');
 assert.deepEqual(nets, [], 'no requests beyond the app origin');

@@ -362,8 +362,9 @@ body.light .ktable thead th{background:var(--pal-head-light)}
 .kb-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.kb-act .btn{margin-left:auto}.kb-act .chip:disabled{opacity:.4}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media(max-width:899px){#kbdlg{max-height:88vh;width:100%;max-width:none}#kbdlg .chip,#kbdlg .btn{min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}#kb-q{min-height:44px}.ktable th:nth-child(1){width:46%}.ktable th:nth-child(3){width:72px}.ktable .ka{white-space:normal}.ktable .ka .chip{margin:2px 0}.ktable .krow>*{padding:9px 6px}}
-#impdlg .opt,#kerneldlg .opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:14px;background:var(--glass2);margin-bottom:8px;text-align:left;min-height:48px}
-#impdlg .opt:hover{color:var(--acc)}#impdlg .opt small{display:block;color:var(--dim);font-size:11.5px}
+#impdlg .opt,#kerneldlg .opt,#projdlg .opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:14px;background:var(--glass2);margin-bottom:8px;text-align:left;min-height:48px}
+#projdlg .projrow{display:flex;align-items:center;gap:4px;margin-bottom:8px}#projdlg .opt{margin:0;min-width:0;flex:1}#projdlg .opt span{min-width:0;overflow-wrap:anywhere}#projdlg .ib{min-width:44px;min-height:44px;flex:none}#projdlg .opts{max-height:min(60vh,460px);overflow:auto}
+#impdlg .opt:hover,#projdlg .opt:hover{color:var(--acc)}#impdlg .opt small,#projdlg .opt small{display:block;color:var(--dim);font-size:11.5px}
 #impdlg .opt .ic{color:var(--acc)}
 dialog{background:rgba(var(--pal-head-dark-rgb),.97)}
 .sheet-x{position:absolute;right:10px;top:10px}
@@ -897,6 +898,7 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
   <button class="opt" id="imp-model" data-ic="import" data-ic-size="20"><span>Model<small>STEP, STL or OBJ body</small></span></button>
   <button class="opt" id="impasm" data-ic="circuit-board" data-ic-size="20"><span>PCB assembly<small>STEP assembly: tag board and parts</small></span></button>
   <button class="opt" id="imp-proj" data-ic="file-box" data-ic-size="20"><span>Project<small>Alloy Forge .json project</small></span></button>
+  <button class="opt" id="imp-recent" data-ic="layers" data-ic-size="20"><span>Recent projects<small>The ones kept on this device</small></span></button>
   <div class="dact"><button class="btn ghost" id="impclose">Cancel</button></div></dialog>
 <dialog id="kbdlg" class="sheet" aria-labelledby="kb-title">
   <div class="kb-head"><h2 id="kb-title">Shortcuts</h2><input id="kb-q" type="search" placeholder="Search" aria-label="Search shortcuts" autocomplete="off" spellcheck="false"></div>

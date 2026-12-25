@@ -28,6 +28,7 @@ export const START_COPY = {
   line: 'The enclosure is designed around your board.',
   upload: 'Upload a PCB',
   formats: 'STEP, STL or OBJ. Or drop a file here.',
+  recent: 'Recent projects',
   example: 'Try the Pi Zero 2 W example',
   exampleTip: 'Outline and ports are from the official drawing. Heights, chip and power are assumed.',
   placeholder: 'Upload a PCB first…',
@@ -37,7 +38,7 @@ const CSS = `
 #startcard{position:fixed;z-index:6;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px 16px;border-radius:var(--bar-r,20px);text-align:left;overflow:auto;
   left:var(--sc-l,var(--edge,16px));right:var(--sc-r,var(--edge,16px));margin-inline:auto;width:min(420px,calc(100vw - var(--sc-l,16px) - var(--sc-r,16px)));
   bottom:calc(var(--vh,100vh) - var(--bot-top,70vh) + var(--gap,8px));max-height:calc(var(--bot-top,70vh) - var(--top,64px) - var(--bar-h,48px) - 3 * var(--gap,8px))}
-#startcard[hidden],body.toolsopen #startcard{display:none} /* the phone's tool tray is open: it is the one thing above the bar */
+#startcard [hidden],#startcard[hidden],body.toolsopen #startcard{display:none} /* the phone's tool tray is open: it is the one thing above the bar */
 @media(min-width:900px){#startcard{--sc-l:calc(var(--edge,16px) + var(--lp-w,340px) + var(--gap,8px));--sc-r:calc(var(--edge,16px) + var(--rcol-w,48px) + var(--gap,8px));bottom:auto;
   top:calc((var(--top,64px) + var(--bar-h,48px) + 2 * var(--gap,8px) + var(--bot-top,70vh)) / 2);transform:translateY(-50%);
   --sc-w:min(420px,calc(100vw - var(--sc-l) - var(--sc-r)));width:var(--sc-w);margin-inline:0;right:auto;left:min(max(var(--sc-l),calc(50vw - var(--sc-w) / 2)),calc(100vw - var(--sc-r) - var(--sc-w)))}} /* centred on the window (the prompt row's centre), never over the left panel or the right column */
@@ -64,23 +65,25 @@ html body #startcard>#nokey.incard.xp .nk-t{padding-block:6px;display:flex;align
  * Mount the card in the viewport. `upload()` opens the file chooser, `example()` loads the Pi Zero example, `tip(text)` returns [button, tipEl].
  * Returns { sync, begin, el }: sync() follows the project (call it after every change); begin() shows the card again (New project).
  */
-export function mountStartCard({ S, h, tip, setIcon, upload, example, onToggle, nokey, restore }) {
+export function mountStartCard({ S, h, tip, setIcon, upload, example, recent, hasRecent, onToggle, nokey, restore }) {
   const [tb, tt] = tip ? tip(START_COPY.exampleTip) : [null, null];
   // the no-key note (the same #nokey element, its tap and its Settings button) is the last line of this card while the card is up, on a phone and on a desktop,
   // so only ONE card sits above the bar; it goes back to its row above the prompt when the card goes (restore(), the hint row's own placement)
   const pri = h('button', { type: 'button', class: 'sc-b pri', id: 'sc-upload', onclick: () => upload() }, START_COPY.upload);
   const alt = h('button', { type: 'button', class: 'sc-b alt', id: 'sc-example', onclick: () => example() }, START_COPY.example);
+  const rec = h('button', { type: 'button', class: 'sc-b alt', id: 'sc-recent', hidden: true, onclick: () => recent() }, START_COPY.recent); // only when there is one
   if (setIcon) setIcon(pri, 'upload', 18);
   const el = h('section', { id: 'startcard', class: 'glass', 'aria-label': 'Start a project', hidden: true },
     h('div', { class: 'sc-l' }, START_COPY.label),
     h('div', { class: 'sc-t' }, START_COPY.line),
-    pri, h('div', { class: 'sc-f' }, START_COPY.formats),
+    pri, h('div', { class: 'sc-f' }, START_COPY.formats), rec,
     h('div', { class: 'sc-r' }, alt, tb), tt);
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   document.body.append(el);
   function sync() {
     if (S.start && !isEmptyProject(S.project)) S.start = false; // something is in the project: the card is gone and stays gone
     const on = !!S.start;
+    if (on && hasRecent) hasRecent().then((n) => { rec.hidden = !n; });
     el.hidden = !on; document.body.classList.toggle('emptystart', on);
     if (nokey && nokey.el) {
       const inCard = on, k = nokey.el;
