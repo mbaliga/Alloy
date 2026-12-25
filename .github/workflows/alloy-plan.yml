@@ -44,8 +44,6 @@ jobs:
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: npm run test:ui -- --shots "$RUNNER_TEMP/shots"
-        env:
-          SHOW_LAYERS: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
