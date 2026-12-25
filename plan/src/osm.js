@@ -165,7 +165,7 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
   for (const a of areas) if (a.park) { const p = centroid(a.ring); if (inside(p)) places.push({ id: 'pk' + a.id, kind: 'park', name: a.name, x: p[0], y: p[1], ring: a.ring }); }
   if (!roads.length) throw new Error('This area has no streets that cars can use.');
   return {
-    name, sample, origin: [la0, lo0], box: B, roads, walks, buildings, areas, places, rails, signals, left: keepsLeft(la0, lo0),
+    name, sample, origin: [la0, lo0], earth: 'wgs84', box: B, roads, walks, buildings, areas, places, rails, signals, left: keepsLeft(la0, lo0),
     source: { from: sample ? 'invented' : 'OpenStreetMap', credit: sample ? '' : ATTRIBUTION, licence: sample ? '' : 'ODbL 1.0', date: json.osm3s?.timestamp_osm_base || '' },
     quality: { lanes: tot.road ? said.lanes / tot.road : 0, speed: tot.road ? said.speed / tot.road : 0, height: tot.buildings ? said.height / tot.buildings : 0, roadKm: tot.road / 1000, buildings: tot.buildings },
   };

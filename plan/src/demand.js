@@ -3,9 +3,12 @@
 import { CLASSES } from './osm.js';
 import { nearest } from './geo.js';
 
-/** Vehicle trips in the busiest hour. Starting guesses, all editable. */
+/** Vehicle trips in the busiest hour where nearly everyone drives. Starting guesses; `drive` brings them down to the place. */
 export const RATES = { home: 0.45, job: 0.22, shop: 2.2 }; // per home, per job, per 100 m² of shop floor
 export const PEAKS = { am: { label: 'Morning peak', homeOut: 0.8, workIn: 0.86 }, pm: { label: 'Evening peak', homeOut: 0.36, workIn: 0.18 } };
+
+/** Vehicle trips an hour made and drawn by some homes, jobs and shop floor. */
+export function tripsOf({ homes = 0, jobs = 0, shop = 0 }, peak = 'pm', drive = 1) { const K = PEAKS[peak] || PEAKS.pm, hv = homes * RATES.home * drive, jv = jobs * RATES.job * drive, sv = (shop / 100) * RATES.shop * drive; return { out: hv * K.homeOut + jv * (1 - K.workIn) + sv / 2, in: hv * (1 - K.homeOut) + jv * K.workIn + sv / 2 }; }
 
 /** Edge traffic for each way in and out: a count if the user gave one, else a figure for the class of road. */
 export function gateFlows(net, traffic = {}) {
@@ -45,7 +48,7 @@ export function nearestLink(net, x, y, want = 'canStart', max = 250) {
   return best;
 }
 
-const keyOf = (e) => (e.kind === 'gate' ? e.g.key : `${Math.round(e.x)},${Math.round(e.y)}`);
+const keyOf = (e) => (e.kind === 'gate' ? e.g.key : e.key || `${Math.round(e.x)},${Math.round(e.y)}`);
 /**
  * gen: [{ x, y, out, in, name }] vehicles per hour made and drawn by places inside the area.
  * today: today's network, when net is an option's, so that both get the same traffic.
@@ -58,7 +61,7 @@ export function buildDemand(net, traffic = {}, gen = [], today = null) {
   for (const p of gen) {
     if (!(p.out > 0 || p.in > 0)) continue;
     const a = nearestLink(net, p.x, p.y, 'canStart'), b = nearestLink(net, p.x, p.y, 'canEnd'); if (!a || !b) continue;
-    const k = a.link + ':' + b.link + ':' + Math.round(a.s / 40), e = local.get(k); if (e) { e.out += p.out; e.in += p.in; } else { const n = { kind: 'local', x: p.x, y: p.y, out: p.out, in: p.in, from: a.link, to: b.link, s0: a.s, s1: b.s, name: p.name || '' }; local.set(k, n); ends.push(n); }
+    const k = p.key || a.link + ':' + b.link + ':' + Math.round(a.s / 40), e = local.get(k); if (e) { e.out += p.out; e.in += p.in; } else { const n = { kind: 'local', x: p.x, y: p.y, out: p.out, in: p.in, from: a.link, to: b.link, s0: a.s, s1: b.s, name: p.name || '', key: p.key }; local.set(k, n); ends.push(n); }
   }
   const origins = []; let total = 0, through = 0;
   for (const e of ends) {

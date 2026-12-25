@@ -90,13 +90,19 @@ export class PlanMap {
   frame(sim, ahead = 0) {
     if (!this.data || !this.c || !this.w) return; if (this.dirty) { this.dirty = false; this.still(); }
     const x = this.live.getContext('2d'), d = this.dpr, t = this.tr(), k = t.k, C = this.c, net = this.data.net, side = net.side; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.live.width, this.live.height); x.setTransform(k * d, 0, 0, -k * d, t.x * d, t.y * d); x.lineCap = 'round'; x.lineJoin = 'round'; const px = 1 / k;
-    if (sim && !this.o.walk) this.flow(x, net, px, side);
+    if (this.o.shift && !this.o.walk) this.shifts(x, px); else if (sim && !this.o.walk) this.flow(x, net, px, side);
     if (!this.o.walk) this.selection(x, px, net, side);
     if (sim && !this.o.walk) {
       if (k > 0.8) for (const j of net.junctions) if (j.plan) { const st = lightsAt(j, sim.t); for (const l of j.ins) { const s = st.get(l.i)?.st; if (!s) continue; const a = place(l, l.len, 0.2, side), b = place(l, l.len, l.W - 0.2, side); x.beginPath(); if (s === 'r') { x.strokeStyle = C.bad; x.lineWidth = Math.max(0.9, 3 * px); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); } else { x.strokeStyle = s === 'g' ? C.acc : C.warn; x.lineWidth = Math.max(0.4, 1.6 * px); if (s === 'y') x.setLineDash([1, 1]); const e = place(l, Math.max(0, l.len - 5), l.W / 2, side), f = place(l, l.len, l.W / 2, side); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); if (s === 'g') { x.moveTo(e.x, e.y); x.lineTo(f.x, f.y); } } x.stroke(); x.setLineDash([]); } }
       this.drivers(x, sim, k, px, side, ahead);
     }
     x.setTransform(d, 0, 0, d, 0, 0); this.drawing(x, t);
+  }
+  /** Streets that gain traffic get a whole band, those that lose it a broken one; the width is how much. */
+  shifts(x, px) {
+    const C = this.c, S = this.o.shift, top = Math.max(1, ...[...S.values()].map((g) => Math.abs(g.diff))); x.lineCap = 'butt'; x.globalAlpha = 0.75;
+    for (const r of this.data.view.source) { const g = S.get(r.id); if (!g) continue; const more = g.verdict === 'more'; x.strokeStyle = more ? C.warn : C.acc; x.lineWidth = (4 + 12 * (Math.abs(g.diff) / top)) * px; x.setLineDash(more ? [] : [7 * px, 5 * px]); x.beginPath(); r.pts.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.stroke(); }
+    x.setLineDash([]); x.globalAlpha = 1; x.lineCap = 'round';
   }
   /** Slow streets get a broad band beside the lane; free ones a hair line. Width carries it, colour repeats it. */
   flow(x, net, px, side) {

@@ -1,6 +1,6 @@
 // Headless tests of the plan document, the map reader, the network, zoning, walking and the prompt rules.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { area, inset, projector, offsetLine } from '../src/geo.js';
+import { area, inset, projector, degree, gridOf, offsetLine } from '../src/geo.js';
 import { readOsm, parseOsmXml, parseOsmText, overpassQuery, keepsLeft } from '../src/osm.js';
 import { buildNetwork, lightsAt, place } from '../src/network.js';
 import { newProject, applyOps, resolve, readProject, optionOf } from '../src/doc.js';
@@ -10,11 +10,20 @@ import { setUp, compare, webster, stats } from '../src/study.js';
 import { runChecks } from '../src/checks.js';
 import { readByRules, planPrompt, planState } from '../src/ask.js';
 import { toGeoJSON, toCsv } from '../src/output.js';
+import { tripsOf } from '../src/demand.js';
+import { living } from '../src/people.js';
 
 const J = JSON.parse(fs.readFileSync(new URL('../samples/sample-district.json', import.meta.url))), base = readOsm(J, { name: 'Sample district', sample: true }), fresh = () => newProject(base), square = [[0, 0], [100, 0], [100, 60], [0, 60]];
 const ok = (p, ops) => { const r = applyOps(p, ops); assert.deepEqual(r.errors, []); return r.project; };
 
-test('projection goes there and back', () => { const P = projector(17.42, 78.45), [x, y] = P.to(17.43, 78.46), [a, b] = P.from(x, y); assert.ok(Math.abs(a - 17.43) < 1e-9 && Math.abs(b - 78.46) < 1e-9); assert.ok(Math.abs(y - 1113.2) < 1); });
+test('projection goes there and back', () => { const P = projector(17.42, 78.45), [x, y] = P.to(17.43, 78.46), [a, b] = P.from(x, y); assert.ok(Math.abs(a - 17.43) < 1e-9 && Math.abs(b - 78.46) < 1e-9); assert.ok(Math.abs(y - 1106.7) < 0.5); });
+test('lengths are right both ways: WGS 84 metres in a degree, as published', () => { // Bowring's series, the one in the usual tables
+  for (const la of [0, 17.4, 51.5, -33.9, 60.2]) { const p = (la * Math.PI) / 180, y = 111132.954 - 559.822 * Math.cos(2 * p) + 1.175 * Math.cos(4 * p), x = 111412.84 * Math.cos(p) - 93.5 * Math.cos(3 * p) + 0.118 * Math.cos(5 * p), d = degree(la); assert.ok(Math.abs(d.y / y - 1) < 2e-6 && Math.abs(d.x / x - 1) < 2e-6, `${la}: ${d.y} ${y}, ${d.x} ${x}`); }
+  assert.ok(Math.abs(degree(17.4, true).y / degree(17.4).y - 1.0058) < 1e-4);
+});
+test('a plan opened before the length was put right still goes back to the same place on the map', () => {
+  const old = { ...base }; delete old.earth; const at = [120, 480], way = { ...old, roads: [{ ...base.roads[0], pts: [at, [220, 480]] }] }, p = newProject(way), v = resolve(p), c = toGeoJSON(p, v, []).features[0].geometry.coordinates[0], w = projector(...base.origin, true).from(...at); assert.ok(Math.abs(c[1] - w[0]) < 1e-6 && Math.abs(c[0] - w[1]) < 1e-6); assert.equal(base.earth, 'wgs84'); assert.ok(Math.abs(gridOf(base).from(...at)[0] - w[0]) > 2e-5, 'a new map uses the right length');
+});
 test('a setback pulls a plot in by the same distance on every side, and says when nothing is left', () => { assert.equal(Math.round(area(inset(square, 10))), 80 * 40); assert.equal(inset(square, 31), null); assert.ok(Math.abs(area(inset([[0, 0], [100, 0], [50, 80]], 5))) < 4000); });
 test('a street moved sideways keeps its distance at a bend', () => { const o = offsetLine([[0, 0], [50, 0], [50, 50]], 5); assert.deepEqual(o[1].map(Math.round), [45, 5]); });
 
@@ -63,7 +72,7 @@ test('every option gets the same traffic: closing, widening, one-way and new str
   assert.ok(g.length, 'the street reaches the edge'); const edge = Math.max(...t.gates.map((q) => q.x)), side = t.gates.filter((q) => q.x > edge - 5).sort((a, b) => a.y - b.y), y = (side[0].y + side[1].y) / 2;
   for (const op of [{ op: 'set_street', id: r.id, set: { closed: true } }, { op: 'set_street', id: r.id, set: { f: 4, b: 4 } }, { op: 'set_street', id: r.id, set: { b: 0 } }, { op: 'add_street', pts: [[edge - 260, y], [edge + 40, y]], cls: 'primary' }]) { const d = setUp(ok(fresh(), [op])).demand; assert.ok(Math.abs(sum(d, 'in') - sum(t, 'in')) <= 1, `${JSON.stringify(op)}: in ${sum(d, 'in')} against ${sum(t, 'in')}`); assert.ok(Math.abs(sum(d, 'out') - sum(t, 'out')) <= 1, `${JSON.stringify(op)}: out ${sum(d, 'out')} against ${sum(t, 'out')}`); assert.ok(Math.abs(d.total - t.total) < 0.02 * t.total); }
 });
-test('a new plot adds its trips to the demand', () => { const p = ok(fresh(), [{ op: 'add_plot', ring: [[215, -120], [330, -118], [332, -22], [214, -20]], use: 'homes', far: 4 }]), a = setUp(p, 'today').demand.total, b = setUp(p).demand.total, f = setUp(p).facts[0][1]; assert.ok(Math.abs(b - a - f.out) < 2, `${b - a} against ${f.out}`); });
+test('a new plot adds its trips and takes away those of the buildings it replaces', () => { const p = ok(fresh(), [{ op: 'add_plot', ring: [[215, -120], [330, -118], [332, -22], [214, -20]], use: 'homes', far: 4 }]), a = setUp(p, 'today').demand.total, b = setUp(p).demand.total, f = setUp(p).facts[0][1], left = new Set(resolve(p).buildings.map((q) => q.id)), gone = base.buildings.filter((q) => !left.has(q.id)).reduce((s, q) => s + tripsOf(living(q), 'pm', 0.35).out, 0); assert.ok(gone > 0 && f.out > 0); assert.ok(Math.abs(b - a - (f.out - gone)) < 2, `${b - a} against ${f.out - gone}`); });
 
 test('walking times follow the paths, and a new stop shortens them', () => { const p = fresh(), v = resolve(p), a = walkReport(v).kinds.school, w = walkReport(resolve(ok(p, [{ op: 'add_place', kind: 'school', x: 500, y: -300 }]))).kinds.school; assert.ok(w.share10 > a.share10); for (const [id, t] of a.time) assert.ok(w.time.get(id) <= t + 1e-6); const b = v.buildings.find((q) => a.time.get(q.id) < Infinity), s = v.places.find((q) => q.kind === 'school'), d = Math.hypot(b.ring[0][0] - s.x, b.ring[0][1] - s.y); assert.ok(a.time.get(b.id) * 1.33 > d * 0.8, 'never faster than a straight line'); });
 test('the scorecard catches a street that is too wide, a plot on a street and a plot with none', () => {
