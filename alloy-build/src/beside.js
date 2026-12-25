@@ -2,6 +2,7 @@
 // the short row over a wall under the mouse, and the words at the pointer. Each keeps clear of the part, its handles and the bars.
 import { icon } from './icons.js';
 import { showKey } from './keys.js';
+import { menuOpen } from './kit/cursormenu.js';
 
 export function createBeside(app) {
   const { h, blip } = app, near = h('div', { id: 'near', className: 'glass', role: 'toolbar', 'aria-label': 'For what is picked', hidden: true }), over = h('div', { id: 'over', className: 'glass', hidden: true }), offer = h('div', { id: 'offer', className: 'glass', role: 'group', hidden: true }), tag = h('div', { id: 'tag', hidden: true }), mark = h('button', { id: 'mark', type: 'button', hidden: true, title: 'What can be done with this overlap', 'aria-label': 'Show the choices again', html: icon('join') }), sweep = h('div', { id: 'sweep', hidden: true }), root = document.body;
@@ -24,7 +25,7 @@ export function createBeside(app) {
   }
   mark.addEventListener('click', () => { if (O) { mark.hidden = true; propose(O); blip(620); } });
   function place() {
-    box = C && app.boxOnScreen(C); near.classList.toggle('wait', !!O && !offer.hidden); if (C && !near.hidden && box && !peeking) sit(near, box, box.gap); // the row stays where it is while a shape is tried, or it would slip from under the pointer
+    box = C && app.boxOnScreen(C); near.classList.toggle('wait', (!!O && !offer.hidden) || menuOpen()); if (C && !near.hidden && box && !peeking) sit(near, box, box.gap); // the row stays where it is while a shape is tried, or it would slip from under the pointer
      if (O && !offer.hidden) { const b = app.offerBox(O); if (b) { if (innerWidth < 600) { const R = room(); offer.style.left = '8px'; offer.style.top = R.bot - offer.offsetHeight + 'px'; } else sit(offer, b, 26); } } if (O && !mark.hidden) { const p = app.toScreen(O.at); mark.style.transform = `translate(${p[0]}px,${p[1]}px) translate(-50%,-50%)`; }
   }
   // over a wall with the mouse at rest: the few things people do to a wall right there
