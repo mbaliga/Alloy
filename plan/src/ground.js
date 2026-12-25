@@ -1,6 +1,5 @@
 // The ground of a plan. Free heights lie under the whole area; a survey the person adds takes their place where it covers. Heights are facts
 // about the place, not part of an option, so every option stands on the same ground. Drawing is in src/ui/ground.js.
-import { gridOf } from './geo.js';
 import { makeGround, gridFrom, readGrid, packGrid } from '../../packages/site/src/ground.js';
 import { readSite, FORMAT, VERSION, GRADES } from '../../packages/site/src/site.js';
 
@@ -31,12 +30,6 @@ export const GROUND_OPS = {
   remove_ground(p, op) { const have = p.base.ground?.surveys || []; if (!have.some((s) => s.id === op.id)) throw new Error('There is no such survey.'); p.base = { ...p.base, ground: { ...p.base.ground, surveys: have.filter((s) => s.id !== op.id) } }; return 'Survey removed'; },
 };
 
-/** Heights typed or exported as text: x, y, z in the plan's metres, or latitude, longitude, height. One to a line, any separator, a heading line is fine. */
-export function readPoints(t, base) {
-  const rows = String(t).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/[,;\t ]+/).map(Number)), ok = rows.filter((r) => r.length >= 3 && r.slice(0, 3).every(Number.isFinite)); if (ok.length < 3) throw new Error('This file needs three numbers on a line: x, y, height, or latitude, longitude, height.');
-  const at = base.origin, near = (a, b) => ok.filter((r) => Math.abs(r[a] - at[0]) < 0.6 && Math.abs(r[b] - at[1]) < 0.6).length > ok.length / 2, G = gridOf(base); if (near(0, 1)) return ok.map((r) => [...G.to(r[0], r[1]), r[2]]); if (near(1, 0)) return ok.map((r) => [...G.to(r[1], r[0]), r[2]]);
-  if (ok.some((r) => Math.abs(r[0]) > 1e5 || Math.abs(r[1]) > 1e5)) throw new Error('These look like coordinates of a map grid. Bring the file in with its coordinate system.'); return ok.map((r) => r.slice(0, 3));
-}
 
 /** Made-up ground for the made-up district: a slope to its lake, two hills and a dry hollow. */
 export function inventedHeights(base) {

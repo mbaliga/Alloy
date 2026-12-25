@@ -1,0 +1,11 @@
+{
+  "name": "@alloy/survey",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads the files surveyors, architects and soil laboratories hand over, finds where they belong on the map, and estimates between samples. No dependencies, no network",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "exports": { ".": "./src/index.js" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": { "node": ">=20" }
+}

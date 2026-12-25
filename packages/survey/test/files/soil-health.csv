@@ -1,0 +1,37 @@
+point_id,village,latitude,longitude,ph,organic_carbon_percentage,nitrogen_kg_per_hectare,phosphorous_kg_per_hectare,potassium_kg_per_hectare,electrical_conductivity_ds_per_metre,soil_type
+S01,Tolichowki,17.3960404,78.4080500,6.22,0.3,197,7.6,106,0.37,Red sandy loam
+S02,Tolichowki,17.3965939,78.4080783,6.25,0.3,200,7.8,108,0.38,Red sandy loam
+S03,Tolichowki,17.3971882,78.4079955,6.2,0.29,194,7.3,103,0.35,Red sandy loam
+S04,Tolichowki,17.3978189,78.4081788,6.31,0.33,209,8.7,117,0.41,Red sandy loam
+S05,Tolichowki,17.3982349,78.4081385,6.29,0.32,206,8.4,114,0.4,Red sandy loam
+S06,Tolichowki,17.3987879,78.4080791,6.26,0.31,202,8.1,111,0.39,Red sandy loam
+S07,Tolichowki,17.3960482,78.4086000,6.53,0.41,239,11.5,145,0.53,Red sandy loam
+S08,Tolichowki,17.3967681,78.4085992,6.54,0.41,240,11.5,145,0.53,Red sandy loam
+S09,Tolichowki,17.3972855,78.4087307,6.62,0.44,251,12.5,155,0.57,Red sandy loam
+S10,Tolichowki,17.3976943,78.4087185,6.61,0.44,250,12.5,155,0.57,Red sandy loam
+S11,Tolichowki,17.3983287,78.4085988,6.55,0.42,242,11.7,147,0.54,Red sandy loam
+S12,Tolichowki,17.3989210,78.4086857,6.6,0.44,249,12.4,154,0.57,Red sandy loam
+S13,Tolichowki,17.3960534,78.4093240,6.94,0.56,295,16.6,196,0.74,Red sandy loam
+S14,Tolichowki,17.3967212,78.4092527,6.91,0.55,290,16.2,192,0.72,Red sandy loam
+S15,Tolichowki,17.3971556,78.4092240,6.89,0.54,288,16.0,190,0.72,Red sandy loam
+S16,Tolichowki,17.3976782,78.4092093,6.89,0.54,288,16.0,190,0.71,Red sandy loam
+S17,Tolichowki,17.3983895,78.4093034,6.95,0.56,296,16.7,197,0.75,Red sandy loam
+S18,Tolichowki,17.3988077,78.4092101,6.9,0.54,289,16.1,191,0.72,Red sandy loam
+S19,Tolichowki,17.3961661,78.4098933,7.26,0.68,339,20.7,237,0.91,Black clay
+S20,Tolichowki,17.3967675,78.4098788,7.26,0.68,338,20.6,236,0.91,Black clay
+S21,Tolichowki,17.3972141,78.4097881,7.21,0.66,332,20.0,230,0.88,Black clay
+S22,Tolichowki,17.3977599,78.4098009,7.22,0.66,333,20.2,232,0.89,Black clay
+S23,Tolichowki,17.3982731,78.4096948,7.17,0.64,326,19.5,225,0.86,Black clay
+S24,Tolichowki,17.3987601,78.4098350,7.25,0.67,337,20.5,235,0.9,Black clay
+S25,Tolichowki,17.3961826,78.4102627,7.47,0.75,367,23.3,263,1.02,Black clay
+S26,Tolichowki,17.3967052,78.4103082,7.5,0.76,371,23.6,266,1.04,Black clay
+S27,Tolichowki,17.3972060,78.4103443,7.52,0.77,375,24.0,270,1.05,Black clay
+S28,Tolichowki,17.3977174,78.4104558,7.59,0.8,384,24.8,278,1.08,Black clay
+S29,Tolichowki,17.3982590,78.4103162,7.51,0.77,373,23.9,269,1.04,Black clay
+S30,Tolichowki,17.3988174,78.4103580,7.54,0.78,377,24.2,272,1.06,Black clay
+S31,Tolichowki,17.3962169,78.4108965,7.82,0.88,416,27.8,308,1.21,Black clay
+S32,Tolichowki,17.3967178,78.4108815,7.82,0.88,415,27.7,307,1.2,Black clay
+S33,Tolichowki,17.3971621,78.4110071,7.89,0.91,425,28.6,316,1.24,Black clay
+S34,Tolichowki,17.3977292,78.4108088,7.79,0.87,411,27.3,303,1.19,Black clay
+S35,Tolichowki,17.3983568,78.4109588,7.88,0.9,423,28.4,314,1.23,Black clay
+S36,Tolichowki,17.3988354,78.4108329,7.81,0.88,414,27.6,306,1.2,Black clay

@@ -18,7 +18,7 @@ export function setUp(project, id, view = resolve(project, id)) {
   return { view, net, facts, demand, living };
 }
 /** The plan with only what the drivers need, to hand to a worker: the trips of the buildings stay, their outlines do not. */
-export function lighten(p) { return { ...p, blocks: Object.fromEntries(p.options.map((o) => [o.id, blocks(p.base, resolve(p, o.id).buildings, p.traffic.peak)])), base: { ...p.base, buildings: [], walks: [], areas: [], places: [] } }; }
+export function lighten(p) { return { ...p, layers: [], blocks: Object.fromEntries(p.options.map((o) => [o.id, blocks(p.base, resolve(p, o.id).buildings, p.traffic.peak)])), base: { ...p.base, buildings: [], walks: [], areas: [], places: [] } }; }
 /** Vehicles an hour on each street of the map, both ways together. A street cut into pieces by its junctions gets the mean over its length. */
 export function streetFlows(net, links) {
   const S = new Map(); net.links.forEach((l, i) => { for (const id of new Set([l.road, ...(l.alias || [])])) { let e = S.get(id); if (!e) S.set(id, e = { '>': [0, 0], '<': [0, 0] }); const d = e[l.id.includes('>') ? '>' : '<']; d[0] += links[i].flow * l.len; d[1] += l.len; } });

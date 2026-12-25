@@ -9,6 +9,7 @@ import { armsOf, cleanCount } from './count.js';
 import { newBuildings, withBuildings, SOURCES } from './footprints.js';
 import { parkGone } from './land.js';
 import { GROUND_OPS } from './ground.js';
+import { LAYER_OPS, readLayers } from './layers.js';
 
 export const FORMAT = 'alloy-plan', VERSION = 1;
 export function newProject(base, name) {
@@ -16,7 +17,7 @@ export function newProject(base, name) {
 }
 export function readProject(text) {
   const p = JSON.parse(text); if (p.format !== FORMAT) throw new Error('This is not an Alloy Plan file.'); if (p.version > VERSION) throw new Error('This plan was made with a newer version of Alloy Plan.');
-  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return p;
+  if (!p.base?.roads || !Array.isArray(p.options) || !p.options.length) throw new Error('This plan file is damaged: its map or its options are missing.'); return readLayers(p);
 }
 export const optionOf = (p, id = p.active) => p.options.find((o) => o.id === id);
 
@@ -82,12 +83,12 @@ const SHARED = {
   rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); o.name = String(op.name || o.name).slice(0, 40); return 'Renamed'; },
   remove_option(p, op) { if (op.id === 'today') throw new Error('Today stays, so there is always something to compare with.'); const i = p.options.findIndex((o) => o.id === op.id); if (i < 0) throw new Error('No such option.'); const [o] = p.options.splice(i, 1); if (p.active === o.id) p.active = p.options[Math.max(0, i - 1)].id; return `${o.name} removed`; },
   show_option(p, op) { if (!optionOf(p, op.id)) throw new Error('No such option.'); p.active = op.id; return ''; },
-  ...GROUND_OPS,
+  ...GROUND_OPS, ...LAYER_OPS,
   lock(p, op) { if (!p.locks.includes(op.id)) p.locks.push(op.id); return 'Locked'; },
   unlock(p, op) { p.locks = p.locks.filter((q) => q !== op.id); return 'Unlocked'; },
 };
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
-const USER_ONLY = new Set(['lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings', 'add_ground', 'remove_ground']);
+const USER_ONLY = new Set(['lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings', 'add_ground', 'remove_ground', ...Object.keys(LAYER_OPS)]);
 
 /** Applies ops to a copy of the project. Changes to streets and plots go into the open option; on Today a new option is started first. */
 export function applyOps(project, ops, { by = 'user' } = {}) {

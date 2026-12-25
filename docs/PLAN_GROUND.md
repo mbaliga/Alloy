@@ -16,7 +16,7 @@ Two switches in both apps, alone or together: **Contours** (lines of equal heigh
 
 ## Rules
 
-- **No line closer than the heights support without saying so.** A step is supported when nine in ten heights lie within half of it. The automatic step never goes below that. The person may choose a closer one: those lines are dashed and the card says why.
+- **No line closer than the heights support without saying so.** A step is supported when nine in ten heights lie within half of it. The automatic step never goes below that. The person may choose a closer one: those lines are dashed and the card says why. Over a survey the automatic step is as close as the survey allows; free heights around it then keep only the lines they can bear.
 - **A reading is as fine as it is true:** whole metres from satellites, centimetres from a survey, always with "give or take".
 - **A slope smaller than the heights can tell apart is said to be so.**
 - **A better grade wins** where surveys overlap, then the newer one. Free heights are bent to meet a survey at its edge, over 90 m, so there is no cliff that is not there. A survey with its own zero is moved as one piece onto the free heights, and both numbers are shown.

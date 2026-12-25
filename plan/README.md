@@ -29,6 +29,7 @@ npm run validate     # drivers against published figures, about 20 seconds
 | `src/footprints.js` | Adds missing buildings from a Google, Microsoft or Overture file |
 | `src/people.js` | Who lives and works in the buildings that stand today, and their trips |
 | `src/ground.js`, `src/ui/ground.js`, `src/ui/ground3d.js` | The ground: heights, contours, a survey over free heights, and how they are drawn ([notes](../docs/PLAN_GROUND.md)) |
+| `src/layers.js`, `src/ui/layers.js` | What the person brings: drawings, scans, soil tests and other measured data as layers, and surveys for the ground. The files are read by [`packages/survey`](../packages/survey/README.md) |
 | `src/land.js` | What a plot or a new street stands on: water, parks, other plots |
 | `src/study.js` | Runs options with the same drivers and says whether the difference is real, street by street too |
 | `src/zoning.js`, `src/checks.js`, `src/access.js` | What a plot holds, the scorecard, walking times |

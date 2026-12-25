@@ -64,7 +64,7 @@ export class PlanMap {
       x.strokeStyle = C.ink; x.lineWidth = 1.4 * px; x.stroke(path);
     }
     if (!this.o.walk && v.touched.size) { x.strokeStyle = C.acc; x.lineWidth = 2 * px; x.globalAlpha = 0.9; x.setLineDash([7 * px, 5 * px]); x.stroke(P.changed); x.setLineDash([]); x.globalAlpha = 1; }
-    x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); this.labels(x, t); this.o.ground?.numbers(x, t, this.used); this.places(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); this.o.layers?.draw(x, t, d); x.setTransform(d, 0, 0, d, 0, 0); this.o.ground?.over(x, t, d); this.labels(x, t); this.o.ground?.numbers(x, t, this.used); this.places(x, t);
   }
   offset(x, l, y) { const n = Math.max(1, Math.ceil(l.len / 12)); x.beginPath(); for (let i = 0; i <= n; i++) { const p = place(l, (l.len * i) / n, y, this.data.net.side); i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y); } x.stroke(); }
   walkLayer(x, px) {
@@ -96,7 +96,7 @@ export class PlanMap {
       if (k > 0.8) for (const j of net.junctions) if (j.plan) { const st = lightsAt(j, sim.t); for (const l of j.ins) { const s = st.get(l.i)?.st; if (!s) continue; const a = place(l, l.len, 0.2, side), b = place(l, l.len, l.W - 0.2, side); x.beginPath(); if (s === 'r') { x.strokeStyle = C.bad; x.lineWidth = Math.max(0.9, 3 * px); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); } else { x.strokeStyle = s === 'g' ? C.acc : C.warn; x.lineWidth = Math.max(0.4, 1.6 * px); if (s === 'y') x.setLineDash([1, 1]); const e = place(l, Math.max(0, l.len - 5), l.W / 2, side), f = place(l, l.len, l.W / 2, side); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); if (s === 'g') { x.moveTo(e.x, e.y); x.lineTo(f.x, f.y); } } x.stroke(); x.setLineDash([]); } }
       this.drivers(x, sim, k, px, side, ahead);
     }
-    x.setTransform(d, 0, 0, d, 0, 0); this.drawing(x, t); this.o.ground?.marks(x, t);
+    x.setTransform(d, 0, 0, d, 0, 0); this.drawing(x, t); this.o.ground?.marks(x, t); this.o.layers?.marks(x, t);
   }
   /** Streets that gain traffic get a whole band, those that lose it a broken one; the width is how much. */
   shifts(x, px) {
