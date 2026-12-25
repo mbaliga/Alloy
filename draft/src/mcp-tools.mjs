@@ -10,6 +10,7 @@ import { toSVG } from './svg.js';
 import { toDXF } from './dxf.js';
 import { toPDF } from './pdf.js';
 import { isUnit } from './units.js';
+import { toForgeSketch } from './forge-sketch.js';
 
 const obj = (props, required = []) => ({ type: 'object', properties: props, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', description });
@@ -21,7 +22,7 @@ export const DRAFT_TOOLS = [
   { name: 'read_drawing', description: 'The open drawing: units, pages, layers with their boxes, parameters and constraints.', inputSchema: obj({ page: str('page id (default: the first)') }) },
   { name: 'apply_ops', description: 'Change the drawing with typed ops (see read_ops_reference): checked, lock-respecting, solved against its constraints, all or nothing.', inputSchema: obj({ ops: { type: 'array', items: { type: 'object' } }, page: str('page id for ops that leave it out (default: the first)'), why: str('the request these ops carry out, kept with each step') }, ['ops']) },
   { name: 'save_drawing', description: 'Save the drawing as .alloy-draft to a path inside the root folder.', inputSchema: obj({ path: str('the file') }, ['path']) },
-  { name: 'export', description: 'Export a page as SVG, DXF or PDF at true size, to a path inside the root folder, or inline (SVG and DXF as text, PDF as base64).', inputSchema: obj({ format: { type: 'string', enum: ['svg', 'dxf', 'pdf'] }, path: str('the file (leave out to get it inline)'), page: str('page id (default: the first)') }, ['format']) },
+  { name: 'export', description: 'Export a page as SVG, DXF or PDF at true size, or as Alloy Forge sketches (forge, an .alloy-sketch file), to a path inside the root folder, or inline (SVG, DXF and forge as text, PDF as base64).', inputSchema: obj({ format: { type: 'string', enum: ['svg', 'dxf', 'pdf', 'forge'] }, path: str('the file (leave out to get it inline)'), page: str('page id (default: the first)') }, ['format']) },
 ];
 
 export function createDraftTools({ root = process.cwd() } = {}) {
@@ -54,8 +55,8 @@ export function createDraftTools({ root = process.cwd() } = {}) {
     apply_ops: ({ ops, page, why }) => { const pg = pageOf(page), res = applyPlan(doc, ops, { page: pg.id, actor: { kind: 'model', name: 'MCP client', request: String(why || 'apply_ops from an MCP client').slice(0, 4000) } }); doc = res.doc; return { log: res.log, made: res.steps.map((s) => s.op.id).filter(Boolean) }; },
     save_drawing: ({ path }) => { const abs = inRoot(path, true); writeFileSync(abs, toFile(doc)); return { saved: shown(abs) }; },
     export: ({ format, path, page }) => {
-      const pg = pageOf(page); if (!['svg', 'dxf', 'pdf'].includes(format)) throw new Error('format is svg, dxf or pdf');
-      const out = format === 'svg' ? toSVG(pg.nodes, { title: doc.name }) : format === 'dxf' ? toDXF(pg.nodes, { name: doc.name }) : toPDF(pg.nodes, { title: doc.name });
+      const pg = pageOf(page); if (!['svg', 'dxf', 'pdf', 'forge'].includes(format)) throw new Error('format is svg, dxf, pdf or forge');
+      const out = format === 'forge' ? JSON.stringify(toForgeSketch(pg.nodes, { name: doc.name }), null, 1) : format === 'svg' ? toSVG(pg.nodes, { title: doc.name }) : format === 'dxf' ? toDXF(pg.nodes, { name: doc.name }) : toPDF(pg.nodes, { title: doc.name });
       if (format === 'svg' && !out) throw new Error('there is nothing on that page to export');
       const data = format === 'pdf' ? Buffer.from(out.bytes) : out;
       if (path) { const abs = inRoot(path, true); writeFileSync(abs, data); return { written: shown(abs), bytes: Buffer.byteLength(data), ...(format === 'pdf' && out.notes.length ? { notes: out.notes } : {}) }; }

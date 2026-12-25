@@ -140,5 +140,5 @@ test('the assembly picker forwards STEP and imports an IDF pair without a partia
   assert.deepEqual(boards, ['Sensor board']);
   pick('project');
   assert.equal(input.multiple, false);
-  assert.equal(input.accept, '.json');
+  assert.equal(input.accept, '.json,.alloy-sketch');
 });

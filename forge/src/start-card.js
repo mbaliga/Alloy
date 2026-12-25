@@ -19,6 +19,7 @@ export function uploadKind(name) {
   if (ext === 'stp' || ext === 'step') return 'step';
   if (ext === 'stl' || ext === 'obj') return 'mesh';
   if (ext === 'json') return 'project';
+  if (ext === 'alloy-sketch') return 'sketch'; // sketches sent from Alloy Draft
   return '';
 }
 
