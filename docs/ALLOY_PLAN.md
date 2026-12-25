@@ -19,6 +19,8 @@ Three promises, in order:
 | PTV Vissim | The professional standard for simulated traffic. [Price by quote, in tiers by number of signals](https://www.ptvgroup.com/en/products/ptv-vissim/pricing) | Specialist desktop software. Not where a street is designed |
 | SUMO | Free, open, trusted in research ([EPL-2.0](https://eclipse.dev/sumo/)) | Set up through files and scripts. No planning, no plots |
 | Autodesk Forma | Browser tool for early site design: sun, wind, noise, area. [Subscription, $59 to $85 a month on Autodesk's page](https://www.autodesk.com/products/forma-site-design/overview) | No simulated traffic on its feature list. Rented, not owned |
+| Autodesk InfraWorks | [Roads, traffic simulation, drainage and flooding in one model](https://www.autodesk.com/jp/products/infraworks/features). The nearest in scope | Heavy desktop software |
+| Autodesk Forma Street Design | [Streets in the browser, handed on to Civil 3D](https://www.autodesk.com/blogs/forma/2026/09/15/introducing-autodesk-forma-street-design/). Announced in September 2026, closed beta | No traffic simulation mentioned |
 | A/B Street | Free game-like street simulator on OpenStreetMap, the closest in spirit | [Its own author's look back](https://a-b-street.github.io/docs/project/history/retrospective/index.html) calls the scope too broad and says nobody was using it |
 
 **The open position:** design and drivers together, in a browser, light enough for an architect, owned outright. A/B Street's lesson is taken seriously: stay on one job, comparing options for a neighbourhood, and do not try to be a whole-city model.
@@ -33,10 +35,11 @@ Three promises, in order:
 - Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make
 - Options side by side over an untouched map, with undo and locks
 - Drivers: each follows, changes lane, takes gaps, obeys signals and may re-route. Cars, two-wheelers, auto-rickshaws, buses and trucks, calm to pushy. A lane-free setting for Indian streets, where two-wheelers filter
-- Comparison with the same drivers in each option, 95 % ranges and a plain verdict
-- A scorecard: cut-off streets, streets too wide for their gap, buildings in the way, plots that cannot hold what is asked, park space, and ten-minute walks to transit, food, schools and parks
+- People, jobs and trips in the buildings that already stand, guessed from their size, floors and use and marked as a guess
+- Comparison with the same drivers in each option, 95 % ranges and a plain verdict. The headline names the street that takes on the most traffic, and the map shows which streets gain and lose
+- A scorecard: cut-off streets, streets too wide for their gap, buildings in the way, plots that cannot hold what is asked, anything on water, on a park or on another plot, park space, whether the traffic is counted or guessed, and the share of people within a ten-minute walk of transit, food, schools and parks
 - 3D with the real sun and shadows by date and hour
-- A prompt bar. It reads common requests by itself, and anything else on the user's own model key. Every change is a typed step that is checked and can be undone
+- A prompt bar. It reads common requests by itself, refuses the ones Plan cannot do and says why, and takes anything else to the user's own model key. Every change is a typed step that is checked and can be undone
 - Plan file, GeoJSON, CSV and picture out. Files stay on the user's device
 - Touch from the start: layouts for phone, tablet and desktop, one finger to draw
 
@@ -51,7 +54,7 @@ Details and numbers: [`plan/validation/RESULTS.md`](../plan/validation/RESULTS.m
 | Published engineering figures, 15 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
 | SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 93 to 100 % of links agree. **They part once streets are full** (62 to 81 %) |
 | Busy give-way crossings | A little hopeful: trips take 4 to 22 % less time than in SUMO |
-| Tuning to a count | Finds a made-up truth again at seven junctions, queues within about 4 m |
+| Tuning to a count | Finds a made-up truth again at seven junctions. On busy streets a long queue can be far off, 46 m in one case |
 | Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about 30 % too generous |
 | **A real street with real counts** | **Not done** |
 
@@ -107,6 +110,7 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 | Stage | What it adds | Done when |
 | --- | --- | --- |
 | P1. Trust it | One real junction with counts, tuning from a user's own counts, a better give-way model, a second source for buildings | Simulated flows are within GEH 5 on 85 % of a counted junction's turns, and the result is published either way. **Built on 23 Dec 2026 except the junction itself**, which needs a count from the street: [counting sheet](../plan/docs/counting-sheet.html) |
+| Safe to believe | What a planning review found misleading: lakes, parks and overlaps flagged, streets that gain and lose traffic shown and named, people and trips in existing buildings, shares counted by people, requests it cannot do refused | Every job of the review is run again and each wrong answer is caught. **Built on 24 Dec 2026**: [done list](status/PL-3.md) |
 | P2. Design with it | Kerbs, turning lanes, medians, bus lanes and stops, crossings, people walking, trace over a drawing | A real street redesign can be drawn to concept level |
 | P3. Plan with it | Local rule sets by city, land use across a whole area, phasing, areas and cost tables | A neighbourhood plan can be tested against one city's published rules |
 | P4. Send it | A review link, printed boards, a plot opened in Alloy Build with its limits, DXF and Shapefile | A client can compare two options without an account |
@@ -123,7 +127,9 @@ Before Plan is sold, street data needs its own source: a small server of ours, o
 | Traffic at the edges | A guess by kind of road, marked as a guess | There is no free source of counts. The user can type theirs in |
 | Traffic when a street closes | Moves to the nearest ways in that are left | Otherwise closing a road would look like a cure |
 | Drivers | Lane-keeping where traffic keeps right, mixed where it keeps left. One switch | A rough guess at the place. It suits India and not Britain or Japan |
-| Homes and jobs | 90 m² a home, 4 people, 14 m² of office a job, 0.45 car trips a home in the peak | Placeholders to be replaced per city |
+| Homes and jobs | 90 m² a home, 4 people, 14 m² of office a job, 0.45 car trips a home in the peak where everyone drives | Placeholders to be replaced per city. New plots and existing buildings use the same ones |
+| Trips made by vehicle | 35 % of that where traffic keeps left, 60 % elsewhere. One slider | [34 % of trips to work in 72 Indian cities](https://pmc.ncbi.nlm.nih.gov/articles/PMC7197754) were by two-wheeler, car or auto (2011 census). The 60 % has no study behind it |
+| Distance from water | 30 m from a lake of 10 hectares or more, 9 m from a smaller one or a stream | [Telangana's building rules](https://www.deccanchronicle.com/southern-states/telangana/hydraa-demolitions-all-you-want-to-know-about-ftl-buffer-zone-1819329). A warning, not a local rule book |
 | Park space | 10 m² a person | [Reported from India's URDPFI guidelines](https://www.indianbureaucracy.com/?p=370699) |
 | Area size | A neighbourhood, one or two kilometres across | Drivers are simulated one by one |
 | AI | Bring your own key. Alloy supplies no model and no key | Decided for the family |

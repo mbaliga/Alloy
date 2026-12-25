@@ -17,10 +17,10 @@ async function open(o = {}, cfg) {
 
 const TESTS = {
   async 'desktop: a room, a wall, openings, a push and undo, with typed sizes'() {
-    const { p, mv, click, els, bad, out, shot, c } = await open(); await p.click('button:has-text("Draw a room")'); await mv(0, 0); await click(); await mv(3000, 2000); await p.keyboard.type('6x4'); await p.keyboard.press('Enter'); assert.deepEqual((await els()).map((e) => e.b), [[6000, 0], [6000, 4000], [0, 4000], [0, 0]]);
-    await p.keyboard.press('d'); await mv(3000, -100); await click(); await p.keyboard.press('n'); await p.keyboard.type('2'); await p.keyboard.press('Enter'); await mv(0, 2000); await click(); let e = await els(); assert.deepEqual(e.slice(4).map((x) => [x.type, x.wall, x.at, x.w ?? null]), [['door', 'w1', 3000, null], ['window', 'w4', 2000, 2000]].map((x, i) => (i ? x : [x[0], x[1], x[2], e[4].w])));
-    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('1'); await p.keyboard.press('o'); await p.keyboard.press('p'); await mv(1200, -115, 1500); await p.mouse.down(); await mv(1200, -1500, 1500, { steps: 6 }); await p.mouse.up(); await p.keyboard.type('1.2'); await p.keyboard.press('Enter'); assert.deepEqual((await els())[0].a, [0, -1200]); await shot('push');
-    await p.keyboard.press('Escape'); await p.keyboard.press('Control+z'); assert.deepEqual((await els())[0].a, [0, 0]); await p.reload(); await p.waitForSelector('body[data-ready="1"]'); await p.waitForTimeout(100); assert.ok((await els()).length >= 6, 'kept after a reload'); assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); await c.close();
+    const { p, mv, click, els, bad, out, shot, c } = await open(); await p.click('button:has-text("Draw a room")'); await mv(0, 0); await click(); await mv(3000, 2000); await p.keyboard.type('6x4'); await p.keyboard.press('Enter'); assert.deepEqual((await els()).map((e) => e.b), [[6115, -115], [6115, 4115], [-115, 4115], [-115, -115]], 'the walls stand round a clear 6 x 4 m'); assert.equal(await p.evaluate(() => window.__build.S.model.levels[0].rooms[0].area), 24);
+    await p.keyboard.press('d'); await mv(3000, -100); await click(); await p.keyboard.press('n'); await p.keyboard.type('2'); await p.keyboard.press('Enter'); await mv(-115, 2000); await click(); let e = await els(); assert.deepEqual(e.slice(4).map((x) => [x.type, x.wall, x.at, x.w ?? null]), [['door', 'w1', 3115, null], ['window', 'w4', 2115, 2000]].map((x, i) => (i ? x : [x[0], x[1], x[2], e[4].w])));
+    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('1'); await p.keyboard.press('o'); await p.keyboard.press('p'); await mv(1200, -230, 1500); await p.mouse.down(); await mv(1200, -1500, 1500, { steps: 6 }); await p.mouse.up(); await p.keyboard.type('1.2'); await p.keyboard.press('Enter'); assert.deepEqual((await els())[0].a, [-115, -1315]); await shot('push');
+    await p.keyboard.press('Escape'); await p.keyboard.press('Control+z'); assert.deepEqual((await els())[0].a, [-115, -115]); await p.reload(); await p.waitForSelector('body[data-ready="1"]'); await p.waitForTimeout(100); assert.ok((await els()).length >= 6, 'kept after a reload'); assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); await c.close();
   },
   async 'every page draws the house, in light and dark; files come out'() {
     for (const theme of ['light', 'dark']) {
@@ -28,6 +28,10 @@ const TESTS = {
       if (theme === 'light') for (const [k, ext, head] of [['ifc', '.ifc', 'ISO-10303-21'], ['dxf', '.dxf', '0'], ['csv', '.csv', '\ufeff'], ['png', '.png', '\x89PNG'], ['file', '.alloybuild', '{']]) { const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate((x) => { window.__build.EXPORT[x](); }, k)]); assert.ok(d.suggestedFilename().endsWith(ext)); const s = fs.readFileSync(await d.path()); assert.ok(s.toString(k === 'png' ? 'latin1' : 'utf8').startsWith(head), k); }
       assert.deepEqual(bad, []); await c.close();
     }
+  },
+  async 'a name in another script comes out in the PDF, with the browser\'s own letters'() {
+    const { p, load, bad, c } = await open({}, { sound: false }); await load('studio'); await p.evaluate(() => { window.__build.commit([{ op: 'set_project', name: 'రావు గృహం' }]); }); const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => { window.__build.EXPORT.pdf('A3'); })]); const s = fs.readFileSync(await d.path(), 'latin1'), head = /ImageMask true \/Width (\d+) \/Height (\d+)[^>]*\/Length (\d+) >>/.exec(s);
+    assert.ok(s.startsWith('%PDF') && s.includes('/ActualText <FEFF0C30')); assert.ok(Number(head[1]) > 400 && Number(head[3]) > 1000, 'the picture has writing in it: ' + head[0]); assert.deepEqual(bad, []); await c.close();
   },
   async 'your own key: the request goes to the provider only, a refused change is retried, undo is one step'() {
     const { p, load, els, out, shot, c } = await open({}, { provider: 'anthropic', key: 'sk-test', model: 'm', sound: false }); await load('studio'); const n0 = (await els()).length, seen = [];

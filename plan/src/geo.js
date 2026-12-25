@@ -1,15 +1,23 @@
 // Plane geometry for Plan. Everything after import is in metres, x east and y north, about the area's origin.
 const RAD = Math.PI / 180, R = 6378137;
 
+/**
+ * Metres in a degree at a latitude, on the WGS 84 earth. Until 24 Dec 2026 Plan used a ball as wide as the equator, which made every
+ * length north to south 0.58 % too long at Hyderabad and 0.38 % at London. Maps opened before then hold those metres, so they keep the ball.
+ */
+const E2 = 0.00669437999014;
+export function degree(lat, ball = false) { if (ball) return { y: R * RAD, x: R * RAD * Math.cos(lat * RAD) }; const q = 1 - E2 * Math.sin(lat * RAD) ** 2; return { y: ((R * (1 - E2)) / q ** 1.5) * RAD, x: (R / Math.sqrt(q)) * Math.cos(lat * RAD) * RAD }; }
 /** Local projection about an origin. Good to well under 0.1 % for areas up to about 10 km across. */
-export function projector(lat0, lon0) {
-  const k = Math.cos(lat0 * RAD) * R * RAD, m = R * RAD;
+export function projector(lat0, lon0, ball = false) {
+  const { x: k, y: m } = degree(lat0, ball);
   return {
     lat0, lon0,
     to: (lat, lon) => [(lon - lon0) * k, (lat - lat0) * m],
     from: (x, y) => [lat0 + y / m, lon0 + x / k],
   };
 }
+/** The projection a map was opened with. */
+export const gridOf = (base) => projector(...base.origin, base.earth !== 'wgs84');
 export const hyp = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 export const lineLength = (p) => { let L = 0; for (let i = 1; i < p.length; i++) L += hyp(p[i - 1], p[i]); return L; };
 export const cumLength = (p) => { const c = [0]; for (let i = 1; i < p.length; i++) c.push(c[i - 1] + hyp(p[i - 1], p[i])); return c; };

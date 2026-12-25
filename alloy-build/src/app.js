@@ -9,7 +9,8 @@ import { createView } from './view.js';
 import { createTools, TOOLS } from './tools.js';
 import { SAMPLES, sample } from './samples.js';
 import { draw, drawingList, symbols, stairMarks, fmtLen, fmtArea, SCALES } from './drawings.js';
-import { drawingPage, pageSvg, sheets, pdf, dxf, SIZES } from './paper.js';
+import { drawingPage, pageSvg, sheets, eachSheet, pdf, dxf, SIZES } from './paper.js';
+import { createInk } from './ink.js';
 import { rooms as roomRows, openings, materials, totals, csv } from './schedule.js';
 import { sunAt, sunVector, daylight, sunHours } from './sun.js';
 import { parseLen } from './snap.js';
@@ -36,7 +37,7 @@ function say(msg, bad) { const n = $('#note'); n.textContent = msg; n.className 
 
 // ── the one way the building changes
 function buildOf(doc) { const model = resolve(doc, wasm), r = solids.update(model); return { model, ...r }; }
-function show({ model, bodies, errors }, live) { S.model = model; S.bodies = bodies; S.errors = errors; if (!live) { S.kept = model; S.keptErrors = errors.length; } view.setBodies(bodies); planView(); labels(); if (!live) refresh(); }
+function show({ model, bodies, errors }, live) { S.model = model; S.bodies = bodies; S.errors = errors; if (!live) { S.kept = model; S.keptErrors = errors.length; } view.setLand(model.ground); view.setBodies(bodies); planView(); labels(); if (!live) refresh(); }
 /** Try ops on the building without keeping them. Returns false (and says why) when they are refused. null puts the real one back. */
 function preview(ops, quiet) {
   if (H?.looking) return false;
@@ -121,7 +122,7 @@ function inspector() {
   const rows = same && !list.some((x) => x.locked) ? Object.entries(T.fields).filter(([k, f]) => !hide(k, f)).map(row) : [], facts = [], B = (t, f) => h('button', { className: 'btn', text: t, on: { click: f } }), more = [];
   if (!many) {
     if (o.type === 'wall') { facts.push(`${len(o.len)} long`); if (o.build) facts.push(`${len(o.t)} thick`); if (o.outer.length && o.build && !e.locked) more.push(B('Edit its layers', () => panels.wallType(e.build))); }
-    if (o.type === 'stair') { facts.push(`${o.n} risers of ${Math.round(o.r)} mm`); if (o.to && !S.model.items.some((x) => x.type === 'railing' && x.around === o.id)) more.push(B('Rail the opening above', () => commit([{ op: 'add', type: 'railing', around: o.id }]))); }
+    if (o.type === 'stair') { facts.push(`${o.n} risers of ${Math.round(o.r)} mm`); if ((o.to || o.toRoof) && !S.model.items.some((x) => x.type === 'railing' && x.around === o.id)) more.push(B('Rail the opening above', () => commit([{ op: 'add', type: 'railing', around: o.id }]))); }
     if ((o.type === 'slab' || o.type === 'roof' || o.type === 'volume') && o.pts) { const v = S.bodies.filter((x) => x.id === o.id).reduce((q, x) => q + x.volume, 0); if (v) facts.push(`${(v / 1e9).toFixed(2)} m³`); } if (o.auto) facts.push('follows the walls'); if (o.around) facts.push('follows its stair');
     if (o.type === 'repeat') { facts.push(`of ${e.ids.join(', ')}`); more.push(B('Turn into separate parts', () => { const r = commit([{ op: 'explode', id: o.id }]); if (r) select(r); })); }
     for (const x of S.doc.elements) if (x.type === 'repeat' && (x.ids.includes(o.id) || (o.host && x.ids.includes(o.host.id)))) more.push(B(`Repeated ${S.model.byId.get(x.id).n * S.model.byId.get(x.id).n2} times`, () => select([x.id])));
@@ -157,10 +158,13 @@ function openUnder(id) { if (tools.tool !== 'select') tools.set('select'); selec
 $('#under').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addUnder(f); });
 function middle(ids) { const on = new Set(ids), B = S.bodies.filter((b) => on.has(b.id)); if (!B.length) return [0, 0]; return [0, 1].map((k) => (Math.min(...B.map((b) => b.bbox.min[k])) + Math.max(...B.map((b) => b.bbox.max[k]))) / 2); }
 const latin = (s) => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; }, today = () => { const d = new Date(); return `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${d.getFullYear()}`; };
+const ink = createInk(document), rest = () => new Promise((ok) => setTimeout(ok, 0));
 const roomTable = () => roomRows(S.model).map((r) => [r.name, fmtArea(r.area, S.doc.units), r.levelName]);
 const EXPORT = {
   ifc: async () => { const { ifc } = await import('./ifc.js'); saveFile(S.doc.name + '.ifc', ifc(S.model, S.bodies, { stamp: new Date().toISOString().slice(0, 19) }), 'application/x-step'); },
-  pdf: (size) => { const p = sheets(S.model, S.bodies, wasm, { size, rows: roomTable(), date: today() }); saveFile(`${S.doc.name} ${size}.pdf`, latin(pdf(p, S.doc.name)), 'application/pdf'); },
+  pdf: async (size) => { // a sheet at a time, with a pause between, so a large set does not freeze the page
+    if (S.printing) return; S.printing = true; try { say('Drawing the set'); await rest(); const { doc, model, bodies } = S, p = []; for (const x of eachSheet(model, bodies, wasm, { size, rows: roomTable(), date: today() })) { if (x) { p.push(x); say(`Sheet ${p.length} is drawn`); } await rest(); if (S.model !== model) return say('The building changed. Export it again', true); } await saveFile(`${doc.name} ${size}.pdf`, latin(pdf(p, doc.name, { ink })), 'application/pdf'); } finally { S.printing = false; }
+  },
   dxf: () => saveFile(S.doc.name + '.dxf', dxf(drawingList(S.model).map((x) => draw(S.model, S.bodies, wasm, x.id, { scale: S.scale }))), 'application/dxf'),
   svg: () => { const id = S.drawing || drawingList(S.model)[0].id, d = draw(S.model, S.bodies, wasm, id, { scale: S.scale }); saveFile(`${S.doc.name} ${d.title}.svg`, pageSvg(drawingPage(d)), 'image/svg+xml'); },
   csv: () => saveFile(S.doc.name + '.csv', '\ufeff' + csv(S.model, S.bodies), 'text/csv'), obj: async () => { const { obj } = await import('./meshfile.js'); saveFile(S.doc.name + '.obj', obj(S.bodies), 'text/plain'); }, stl: async () => { const { stl } = await import('./meshfile.js'); saveFile(S.doc.name + '.stl', stl(S.bodies), 'model/stl'); },
@@ -175,7 +179,7 @@ function settings() {
   dialog('Settings', () => { const P = cfg.provider, keep = () => { store.set('cfg', cfg); }, prov = Object.entries(PROVIDERS).filter(([k]) => k !== 'alloy' && k !== 'device' && (window.claude ? ['claude', 'rules'].includes(k) : k !== 'claude')); return [
     h('h3', { className: 'mono dim', text: 'Your model' }), field('Provider', opts(prov.map(([k]) => k), P, (v) => { cfg.provider = v; cfg.model = PROVIDERS[v].model; cfg.base = ''; keep(); settings(); }, (k) => (k === 'rules' ? 'None' : PROVIDERS[k].label)), 'Alloy supplies no model and no key. Your key stays in this browser and goes only to the provider you choose'),
     needsKey(cfg) && field('Key', h('input', { type: 'password', value: cfg.key, autocomplete: 'off', on: { change: (e) => { cfg.key = e.target.value.trim(); keep(); } } })), !['rules', 'claude'].includes(P) && field('Model', h('input', { value: cfg.model, on: { change: (e) => { cfg.model = e.target.value.trim(); keep(); } } })), !['rules', 'claude'].includes(P) && field('Address', h('input', { value: cfg.base, placeholder: PROVIDERS[P].base, on: { change: (e) => { cfg.base = e.target.value.trim(); keep(); } } })),
-    h('h3', { className: 'mono dim', text: 'Building' }), field('Units', opts(['m', 'mm', 'ft'], S.doc.units, (v) => commit([{ op: 'set_project', units: v }]), (u) => ({ m: 'Metres', mm: 'Millimetres', ft: 'Feet and inches' })[u])), h('h3', { className: 'mono dim', text: 'This app' }), field('Pushing a wall', opts(['all', 'one'], cfg.stack ? 'all' : 'one', (v) => { cfg.stack = v === 'all'; keep(); }, (v) => (v === 'all' ? 'Every level' : 'This level')), 'Every level: the walls in line above and below move with it'), field('Theme', opts(['light', 'dark'], cfg.theme, (v) => { cfg.theme = v; keep(); theme(); }, cap)), field('Sounds', opts(['on', 'off'], cfg.sound ? 'on' : 'off', (v) => { cfg.sound = v === 'on'; keep(); blip(); }, cap)),
+    h('h3', { className: 'mono dim', text: 'Building' }), field('Units', opts(['m', 'mm', 'ft'], S.doc.units, (v) => commit([{ op: 'set_project', units: v }]), (u) => ({ m: 'Metres', mm: 'Millimetres', ft: 'Feet and inches' })[u])), field('Ground outside', sizeInput(S.doc.site.ground, (v) => commit([{ op: 'set_site', ground: v || 0 }])), 'How high the ground is, measured like the levels. Below 0 the lowest floor stands on a plinth. Elevations show only what is above it'), h('h3', { className: 'mono dim', text: 'This app' }), field('Pushing a wall', opts(['all', 'one'], cfg.stack ? 'all' : 'one', (v) => { cfg.stack = v === 'all'; keep(); }, (v) => (v === 'all' ? 'Every level' : 'This level')), 'Every level: the walls in line above and below move with it'), field('Theme', opts(['light', 'dark'], cfg.theme, (v) => { cfg.theme = v; keep(); theme(); }, cap)), field('Sounds', opts(['on', 'off'], cfg.sound ? 'on' : 'off', (v) => { cfg.sound = v === 'on'; keep(); blip(); }, cap)),
     params()]; });
 }
 function params() { return [h('h3', { className: 'mono dim', text: 'Parameters' }), ...S.doc.params.map((p) => field(p.name, h('input', { value: p.expr, on: { change: (e) => { const v = e.target.value.trim(); commit([v ? { op: 'set_param', name: p.name, expr: v } : { op: 'remove_param', name: p.name }]); } } }))), field('New', h('input', { placeholder: 'bay = 3600', on: { change: (e) => { const m = /^\s*([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(e.target.value); if (m && commit([{ op: 'set_param', name: m[1], expr: m[2] }])) settings(); } } }), 'A named size in mm. Use its name in any size box, also in a formula such as bay*2')]; }
