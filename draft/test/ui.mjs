@@ -2,13 +2,18 @@
 // units, the grid and the zoom change; the theme switches; the drawing survives a reload; frames are drawn, moved with snapping,
 // sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; rectangles, ellipses,
 // lines, pen paths, pencil strokes and text are drawn, styled and edited; shapes are combined, lined up and spaced out, a line snaps
-// to a corner and takes a typed length and angle; a line is trimmed, a rectangle offset and a corner rounded; nothing leaves the browser.
+// to a corner and takes a typed length and angle; a line is trimmed, a rectangle offset and a corner rounded; SVG and DXF files and pasted
+// SVG come in, every export downloads, a drawing is saved, replaced and opened again; nothing leaves the browser.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
-const srv = http.createServer((q, r) => { if (q.url !== '/') { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': 'text/html' }); r.end(fs.readFileSync(page)); });
+const TYPES = { html: 'text/html', js: 'text/javascript', png: 'image/png', webmanifest: 'application/manifest+json' };
+const srv = http.createServer((q, r) => { // the build folder, as a host serves it: the page, its icons, its manifest and its service worker
+  const f = q.url === '/' ? 'index.html' : decodeURIComponent(q.url.slice(1).split('?')[0]), file = new URL('../dist/' + f, import.meta.url);
+  if (f.includes('..') || !fs.existsSync(file)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': TYPES[f.split('.').pop()] || 'application/octet-stream' }); r.end(fs.readFileSync(file)); });
 await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${srv.address().port}/`;
 const b = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--no-sandbox'] });
 
@@ -174,6 +179,40 @@ const TESTS = {
     await p.mouse.dblclick(...at(120, 15)); assert.ok(await st(p, () => !!window.__draft.S.edit), 'editing the pen path');
     await p.mouse.click(...at(120, 0)); await p.keyboard.press('Control+Alt+KeyF'); await p.waitForSelector('#bx-fil:not([hidden])'); await p.fill('#bx-filr', '5'); await p.press('#bx-filr', 'Enter');
     n = await nodes(p); const pen = n.at(-1); assert.equal(pen.anchors.length, 4, 'the corner became an arc'); assert.deepEqual([pen.anchors[1].x, pen.anchors[2].y], [115, 5]); await shot('trim-offset-fillet');
+    await ok(t); await t.c.close();
+  },
+  async 'desktop: SVG, DXF and pasted SVG come in; every export downloads; a drawing is saved, replaced, opened and undone'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect width="40" height="20" rx="2" fill="#3366cc"/><circle cx="10" cy="10" r="5" fill="#fff"/><path d="M20 5h15v10H20z" fill="none" stroke="#000"/><image href="a.png" width="1" height="1"/></svg>';
+    await p.setInputFiles('#fpick', { name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+    let n = await nodes(p); assert.deepEqual([n.length, n[0].type, n[0].name, n[0].children.map((q) => q.type)], [1, 'group', 'logo.svg', ['rect', 'ellipse', 'path']]);
+    assert.match(await p.textContent('#note'), /logo\.svg brought in: 3 shapes\. Left out or changed: 1 × pictures/); const r0 = n[0].children[0]; assert.deepEqual([r0.w, r0.h, r0.radius], [40, 20, 2], 'true size, in millimetres');
+    const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '30', '21', '0', '0', 'CIRCLE', '8', '0', '10', '15', '20', '10', '40', '5', '0', 'ENDSEC', '0', 'EOF'].join('\n');
+    await p.setInputFiles('#fpick', { name: 'plate.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf) }); n = await nodes(p);
+    assert.deepEqual([n.length, n[1].name, n[1].children.map((q) => q.type)], [2, 'plate.dxf', ['path', 'ellipse']]);
+    await st(p, () => { const dt = new DataTransfer(); dt.setData('text/plain', '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt })); });
+    n = await nodes(p); assert.deepEqual([n.length, n[2].name], [3, 'Pasted SVG']);
+    await p.click('#fileb'); await p.waitForSelector('#files:not([hidden])'); await p.fill('#fname', 'Bracket'); await p.press('#fname', 'Enter'); assert.equal(await p.textContent('#dname'), 'Bracket');
+    await p.selectOption('#xwhat', 'page'); await shot('files');
+    const got = {};
+    for (const k of ['svg', 'dxf', 'pdf', 'png']) { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-act=x-${k}]`)]); got[k] = [d.suggestedFilename(), fs.readFileSync(await d.path())]; }
+    assert.deepEqual(Object.values(got).map((g) => g[0]), ['Bracket.svg', 'Bracket.dxf', 'Bracket.pdf', 'Bracket.png']);
+    assert.match(got.svg[1].toString(), /^<\?xml[\s\S]*<svg[^>]+width="[\d.]+mm"/); assert.match(got.dxf[1].toString(), /AC1009[\s\S]*EOF\n$/); assert.equal(got.pdf[1].subarray(0, 8).toString(), '%PDF-1.4'); assert.equal(got.png[1].readUInt32BE(0), 0x89504e47);
+    const pw = got.png[1].readUInt32BE(16); assert.ok(pw > 400, `a 300 dpi picture of a drawing some 40 mm wide or more is ${pw} px wide`);
+    const [sd] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=f-save]')]); assert.equal(sd.suggestedFilename(), 'Bracket.alloy-draft'); const saved = fs.readFileSync(await sd.path());
+    await p.click('#fileb'); if (await p.isHidden('#files')) await p.click('#fileb'); await p.click('[data-act=f-new]'); assert.equal((await nodes(p)).length, 0, 'a new, empty drawing');
+    await p.setInputFiles('#fpick', { name: 'Bracket.alloy-draft', mimeType: 'application/json', buffer: saved }); n = await nodes(p);
+    assert.deepEqual([n.length, await p.textContent('#dname')], [3, 'Bracket'], 'the saved drawing opens whole');
+    await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 0, 'Undo takes the open back'); await p.keyboard.press('Control+z'); assert.equal((await nodes(p)).length, 3, 'and the new drawing');
+    await p.setInputFiles('#fpick', { name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); assert.match(await p.textContent('#note'), /opens \.alloy-draft, SVG and DXF/);
+    await shot('imported'); await ok(t); await t.c.close();
+  },
+  async 'phone: the file sheet fits the screen and opens from the drawing name'() {
+    const t = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), { p, shot } = t;
+    await p.tap('#pn'); await p.waitForSelector('#files:not([hidden])'); const r = await p.locator('#files').boundingBox();
+    assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= 390 && r.y + r.height <= 844, `the sheet sits inside the screen: ${JSON.stringify(r)}`);
+    assert.equal(await st(p, () => getComputedStyle(document.querySelector('#fname')).fontSize), '16px', 'no zoom when the name field takes focus'); await shot('phone-files');
     await ok(t); await t.c.close();
   },
 };

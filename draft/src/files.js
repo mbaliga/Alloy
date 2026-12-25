@@ -1,0 +1,73 @@
+// Files in and out, the parts that need no browser: what a file is, what an export holds, file names, and placing what came in.
+// The browser parts (picking, saving, drawing a PNG) are in ui/main.js.
+import { fromFile, FORMAT } from './doc.js';
+import { fromSVG } from './svg.js';
+import { fromDXF } from './dxf.js';
+import { shapeBox } from './shapes.js';
+import { boxOf, isEmpty } from './scene.js';
+
+/** The largest file Draft reads: past this a phone runs out of memory before the drawing is useful. */
+export const MAX_FILE = 30 * 1024 * 1024;
+export const OPEN_TYPES = '.alloy-draft,.json,.svg,.dxf,image/svg+xml,application/dxf';
+
+/** What a file is, from its name and its first bytes: 'drawing', 'svg', 'dxf', or an Error that says why it cannot be read. */
+export function kindOf(name, text) {
+  const ext = (String(name).toLowerCase().match(/\.([a-z0-9-]+)$/) || [])[1] || '', head = String(text).slice(0, 2048).replace(/^\uFEFF/, '').trimStart();
+  if (ext === 'alloy-draft' || (head.startsWith('{') && head.includes(`"${FORMAT}"`))) return 'drawing';
+  if (ext === 'svg' || /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg';
+  if (ext === 'dxf' || /^\s*(999|0)\s*\r?\n/.test(head)) { if (head.startsWith('AutoCAD Binary DXF')) return new Error('This is a binary DXF. Save it as an ASCII DXF and open that.'); return 'dxf'; }
+  if (ext === 'dwg' || head.startsWith('AC10')) return new Error('DWG files cannot be opened. Save the drawing as DXF in your CAD program and open that.');
+  if (ext === 'fig') return new Error('Figma files come in through a later version of Draft. For now, export the frame from Figma as SVG and open that.');
+  return new Error(`Draft opens .alloy-draft, SVG and DXF files. "${name}" is none of these.`);
+}
+
+/** Read a file: { kind: 'drawing', doc } or { kind: 'shapes', nodes, notes }. Errors are in words. */
+export function readAny(name, text) {
+  if (text.length > MAX_FILE) throw new Error(`"${name}" is larger than 30 MB, which is more than Draft can open on a phone.`);
+  const k = kindOf(name, text); if (k instanceof Error) throw k;
+  if (k === 'drawing') return { kind: 'drawing', doc: fromFile(text) };
+  const r = k === 'svg' ? fromSVG(text) : fromDXF(text);
+  if (!r.nodes.length) throw new Error(`"${name}" has nothing in it that Draft can draw.${r.notes.length ? ` It holds ${r.notes.join(', ')}.` : ''}`);
+  return { kind: 'shapes', ...r };
+}
+
+/** The box of add_shape inputs. */
+export function inputsBox(nodes) {
+  let b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const n of nodes) { const q = shapeBox({ ...n, type: n.kind }); b = { x0: Math.min(b.x0, q.x0), y0: Math.min(b.y0, q.y0), x1: Math.max(b.x1, q.x1), y1: Math.max(b.y1, q.y1) }; }
+  return b;
+}
+const shiftAnchor = (a, dx, dy) => { const o = { ...a, x: a.x + dx, y: a.y + dy }; if (a.ix !== undefined) { o.ix = a.ix + dx; o.iy = a.iy + dy; } if (a.ox !== undefined) { o.ox = a.ox + dx; o.oy = a.oy + dy; } return o; };
+/** add_shape inputs moved so the middle of their box is at `at` [x, y]. */
+export function placeAt(nodes, at) {
+  const b = inputsBox(nodes); if (isEmpty(b)) return nodes; const dx = at[0] - (b.x0 + b.x1) / 2, dy = at[1] - (b.y0 + b.y1) / 2;
+  return nodes.map((n) => (n.kind === 'path' ? { ...n, anchors: n.anchors.map((a) => shiftAnchor(a, dx, dy)), ...(n.rings ? { rings: n.rings.map((r) => r.map((a) => shiftAnchor(a, dx, dy))) } : {}) } : { ...n, x: n.x + dx, y: n.y + dy }));
+}
+
+/**
+ * What an export holds: { nodes, box, what } for the picked layers or the page. One frame picked is cut to the frame's edge, as it is
+ * printed; anything else to the layers' own box. Hidden layers are left out.
+ */
+export function exportSet(pageNodes, picked) {
+  const shown = (picked && picked.length ? picked : pageNodes).filter((n) => !n.hidden);
+  if (!shown.length) return null;
+  if (shown.length === 1 && shown[0].type === 'frame') { const f = shown[0]; return { nodes: shown, box: boxOf(f), what: f.name }; }
+  const b = shown.map(boxOf).reduce((a, q) => (isEmpty(q) ? a : { x0: Math.min(a.x0, q.x0), y0: Math.min(a.y0, q.y0), x1: Math.max(a.x1, q.x1), y1: Math.max(a.y1, q.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  if (isEmpty(b)) return null;
+  return { nodes: shown, box: null, what: picked && picked.length ? (picked.length === 1 ? picked[0].name : `${picked.length} layers`) : 'page' };
+}
+
+/** A file name from a drawing's name and what is in the file: letters, digits, spaces and a few marks; never empty. */
+export function fileName(drawing, what, ext) {
+  const clean = (s) => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = clean(drawing) || 'Drawing', part = clean(what);
+  return `${(part && part !== 'page' && part !== base ? `${base} - ${part}` : base).slice(0, 100)}.${ext}`;
+}
+
+/** The size in pixels of a PNG at `dpi`, held under what browsers draw (16,384 px a side, 64 million pixels): { w, h, dpi } with the dpi lowered if it had to be. */
+export function pngSize(box, dpi) {
+  const wmm = box.x1 - box.x0, hmm = box.y1 - box.y0, px = (d) => [Math.max(1, Math.round((wmm / 25.4) * d)), Math.max(1, Math.round((hmm / 25.4) * d))];
+  let d = dpi, [w, h] = px(d);
+  const k = Math.min(1, 16384 / Math.max(w, h), Math.sqrt(64e6 / (w * h))); if (k < 1) { d = Math.floor(dpi * k); [w, h] = px(d); }
+  return { w, h, dpi: d };
+}
