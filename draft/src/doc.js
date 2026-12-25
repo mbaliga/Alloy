@@ -69,6 +69,11 @@ const shiftNode = (n, dx, dy) => { if (n.type !== 'group') translate(n, dx, dy);
 const guideWords = (doc, g) => `The ${g.axis === 'x' ? 'vertical' : 'horizontal'} guide at ${where(doc, g)}`;
 
 export const OPS = defineOps({
+  rename_drawing: {
+    clean(op) { const name = String(op.name ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80); if (!name) throw new Error('A drawing needs a name.'); return { op: 'rename_drawing', name }; },
+    apply(doc, op) { doc.name = op.name; },
+    say: (op) => `Drawing named ${op.name}`,
+  },
   set_units: {
     clean(op) { if (!isUnit(op.units)) throw new Error(`"${op.units}" is not a unit Draft knows. Use mm, cm, in, pt or px.`); return { op: 'set_units', units: op.units }; },
     apply(doc, op) { doc.units = op.units; },
@@ -407,6 +412,19 @@ export const OPS = defineOps({
     apply(doc, op) { find(pageOf(doc, op.page), op.id).node.anchors = op.anchors; },
     say: (op, doc) => `A corner of ${namesOf(pageOf(doc, op.page), [op.id])} rounded, ${formatLength(op.radius, doc.units, { withUnit: true })}`,
     targets: (op) => [op.id],
+  },
+  import_nodes: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); parentOk(p, op.parent);
+      if (!Array.isArray(op.nodes) || !op.nodes.length) throw new Error('There is nothing in that file that Draft can draw.');
+      if (op.nodes.length > 50000) throw new Error('That file has more than 50,000 shapes, which is more than one drawing should carry.');
+      const shapes = op.nodes.map((n, i) => { try { const c = OPS.defs.add_shape.clean({ ...n, op: 'add_shape', page: op.page, parent: undefined }, doc, ctx); const { op: _, page, parent, kind, ...rest } = c; for (const k of Object.keys(rest)) if (rest[k] === undefined) delete rest[k]; if (rest.rings && !rest.rings.length) delete rest.rings; return { ...rest, type: kind }; } catch (e) { throw new Error(`Shape ${i + 1} in the file: ${e.message}`); } });
+      for (const n of op.nodes) if (n.kind === 'path' && Array.isArray(n.rings) && n.rings.length) { const s = shapes[op.nodes.indexOf(n)]; s.rings = n.rings.map(anchorsOk); }
+      const name = String(op.name ?? '').trim().slice(0, 80) || 'Imported';
+      return { op: 'import_nodes', page: op.page, parent: op.parent, id: ctx.newId('gr'), name, shapes };
+    },
+    apply(doc, op) { const p = pageOf(doc, op.page); (op.parent ? find(p, op.parent).node.children : p.nodes).push({ id: op.id, type: 'group', name: op.name, children: JSON.parse(JSON.stringify(op.shapes)) }); },
+    say: (op) => `${op.name} brought in: ${op.shapes.length} ${op.shapes.length === 1 ? 'shape' : 'shapes'}`,
   },
   set_layout_grids: {
     clean(op, doc) {

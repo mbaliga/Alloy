@@ -17,6 +17,15 @@ import { makeActions, keyOf } from './actions.js';
 import { renderLayers } from './layers.js';
 import { createHistory } from '../../../packages/doc/src/index.js';
 import { createKeep } from '../../../packages/pwa/src/keep.js';
+import { createOffline } from '../../../packages/pwa/src/offline.js';
+import { createInstall } from '../../../packages/pwa/src/install.js';
+import { describeOffline } from '../../../packages/pwa/src/offline-words.js';
+import { openFilePickers } from '../../../packages/pwa/src/platform.js';
+import { saveFile } from '../../../packages/pwa/src/save-file.js';
+import { toSVG } from '../svg.js';
+import { toDXF } from '../dxf.js';
+import { toPDF } from '../pdf.js';
+import { readAny, placeAt, exportSet, fileName, pngSize, MAX_FILE } from '../files.js';
 
 const $ = (q) => document.querySelector(q);
 const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc = rx.getContext('2d'), ryc = ry.getContext('2d');
@@ -244,7 +253,7 @@ function drawRuler(el, ctx, axis) {
 
 // ───────── chrome
 function paintChrome() {
-  $('#dname').textContent = S.doc.name;
+  $('#dname').textContent = S.doc.name; if (document.activeElement !== $('#fname')) $('#fname').value = S.doc.name;
   const ps = $('#page'); ps.textContent = ''; for (const p of S.doc.pages) ps.append(new Option(p.name, p.id, false, p.id === S.page));
   for (const sel of ['#units', '#units2']) { const u = $(sel); if (!u.options.length) for (const k of Object.keys(UNITS)) u.append(new Option(k, k)); u.value = unit(); u.title = UNIT_NAMES[unit()]; }
   $('#corner').textContent = unit();
@@ -297,7 +306,7 @@ function ctx() {
     align: (how) => { const nodes = selNodes(), boxes = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(find(page(), nodes[0].id).parent); moveEach(nodes, alignMoves(boxes, how, ref)); },
     distribute: (axis) => { const nodes = selNodes(); moveEach(nodes, distributeMoves(nodes.map(boxOf), axis)); },
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
-    showKeys,
+    showKeys, openFile: () => $('#fpick').click(), saveCopy, exportSheet: () => toggleFiles(true, true),
   };
 }
 /** Move each layer by its own amount, as one change (one undo). */
@@ -717,7 +726,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'addpage') { const r = change([{ op: 'add_page', after: S.page }]); if (r) { S.page = r.steps[0].op.id; S.sel.clear(); S.scope = null; paintChrome(); zoomFit(); } }
   else if (a === 'clearguides') change([{ op: 'clear_guides', page: S.page }]);
   else if (a === 'sound') { S.sound = !S.sound; store.set('sound', S.sound); paintChrome(); blip(880); }
-  else if (a === 'tip') { const t = $('#tip-guides'); t.hidden = !t.hidden; b.setAttribute('aria-expanded', String(!t.hidden)); }
+  else if (a === 'tip') { const t = $('#' + (b.dataset.for || 'tip-guides')); t.hidden = !t.hidden; b.setAttribute('aria-expanded', String(!t.hidden)); }
   else if (a === 'gp-set') setGuideFromField();
   else if (a === 'gp-lock') { const g = page().guides.find((q) => q.id === S.guide); if (g) change([{ op: g.locked ? 'unlock_guide' : 'lock_guide', id: g.id }], { quiet: true }); blip(g && g.locked ? 500 : 300); }
   else if (a === 'gp-del') { if (S.guide) { change([{ op: 'remove_guide', id: S.guide }]); closeGuide(); } }
@@ -731,6 +740,14 @@ document.addEventListener('click', (e) => {
   else if (a === 'bx-offset') runOffset();
   else if (a === 'bx-fillet') runFillet();
   else if (a === 'keys-close') $('#keys').hidden = true;
+  else if (a === 'files') toggleFiles();
+  else if (a === 'f-new') { replaceDoc(newDoc(), 'New drawing'); toggleFiles(false); }
+  else if (a === 'f-open') $('#fpick').click();
+  else if (a === 'f-save') saveCopy();
+  else if (a.startsWith('x-')) exportNow(a.slice(2));
+  else if (a === 'f-tap') { const go = tapWaiting; tapWaiting = null; $('#fsave').hidden = true; if (go) go(); }
+  else if (a === 'f-install') installNow();
+  else if (a === 'f-update') offline.applyUpdate();
 });
 $('#page').addEventListener('change', (e) => { S.page = e.target.value; S.sel.clear(); S.scope = null; S.solo = null; closeGuide(); viewChanged(); paintChrome(); });
 for (const id of ['#units', '#units2']) $(id).addEventListener('change', (e) => change([{ op: 'set_units', units: e.target.value }]));
@@ -765,8 +782,8 @@ document.addEventListener('keydown', (e) => {
   }
   if ((k === 'Delete' || k === 'Backspace') && S.guide && !S.sel.size) { const g = page().guides.find((q) => q.id === S.guide); if (g && !g.locked) { change([{ op: 'remove_guide', id: g.id }]); closeGuide(); } else if (g) note('That guide is locked. Unlock it first.'); return; }
   if (k === 'Escape') { // the first Esc closes whatever is open on top; the next lets go of the selection, then leaves the group or frame
-    const open = $('#cmenu') || $('#zmenu') || !$('#keys').hidden || !$('#sheet').hidden || !$('#boxcard').hidden || !$('#gpop').hidden;
-    closeMenus(); closeGuide(); closeBoxCard(); $('#keys').hidden = true; $('#sheet').hidden = true;
+    const open = $('#cmenu') || $('#zmenu') || !$('#keys').hidden || !$('#sheet').hidden || !$('#files').hidden || !$('#boxcard').hidden || !$('#gpop').hidden;
+    closeMenus(); closeGuide(); closeBoxCard(); $('#keys').hidden = true; $('#sheet').hidden = true; toggleFiles(false);
     if (open) { paintChrome(); draw(); return; }
     if (S.sel.size) S.sel.clear(); else if (S.scope) { const f = find(page(), S.scope); S.sel = new Set([S.scope]); S.scope = f && f.parent ? f.parent.id : null; } if (S.tool !== 'select') setTool('select'); paintChrome(); draw(); return; }
   if (!mod && (k === '+' || k === '=')) { zoomBy(1.5); return; }
@@ -778,6 +795,110 @@ document.addEventListener('keyup', (e) => { if (e.key === 'Alt') { S.measuring =
 addEventListener('blur', () => { S.space = false; S.measuring = false; });
 new ResizeObserver(() => draw()).observe(document.body);
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (store.get('theme', null) === null) { document.body.classList.toggle('light', matchMedia('(prefers-color-scheme: light)').matches); readColours(); draw(); } });
+
+// ───────── files: open, bring in, save, export, install
+const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
+const offline = createOffline({ beforeReload: async () => { keep.save(toFile(S.doc)); return keep.flush(); } }), install = createInstall({ app: 'Draft' });
+openFilePickers();
+let tapWaiting = null;
+function toggleFiles(on = $('#files').hidden, exporting = false) {
+  if (!on && $('#files').contains(document.activeElement)) document.activeElement.blur();
+  if (on && !$('#files').hidden && !exporting) on = false;
+  $('#files').hidden = !on; if (!on) { $('#fsave').hidden = true; if (tapWaiting) { tapWaiting = null; } return; }
+  $('#sheet').hidden = true; const w = $('#xwhat'); w.options[0].disabled = !S.sel.size; w.value = S.sel.size ? 'sel' : 'page';
+  paintApp(); paintChrome(); blip(740); if (exporting) $('#xwhat').focus();
+}
+/** Put a whole drawing in place of this one, as one step that Undo takes back. */
+function replaceDoc(doc, label) {
+  H.record(S.doc, label); S.doc = doc; S.page = doc.pages[0].id; S.sel.clear(); S.scope = null; S.solo = null; S.edit = null; S.anchor = null;
+  tidy(); saveSoon(); zoomFit(); paintChrome(); draw(); note(label + '.', true); blip(880);
+}
+let booted = null; const bootDone = new Promise((r) => { booted = r; });
+async function openFiles(files) {
+  await bootDone; // a file handed over at launch waits for the saved drawing to load, or the drawing would replace it
+  for (const f of files) {
+    if (f.size > MAX_FILE) { note(`"${f.name}" is larger than 30 MB, which is more than Draft can open on a phone.`); continue; }
+    let text; try { text = await f.text(); } catch (_) { note(`"${f.name}" could not be read.`); continue; }
+    bringIn(f.name, text);
+  }
+}
+/** A drawing replaces this one; the shapes of an SVG or DXF come in as one group in the middle of the view, picked. */
+function bringIn(name, text) {
+  let r; try { r = readAny(name, text); } catch (e) { note(String(e.message || e)); blip(200, 0.08); return; }
+  if (r.kind === 'drawing') { replaceDoc(r.doc, `Opened ${name}`); toggleFiles(false); return; }
+  const scope = S.scope && find(page(), S.scope), parent = scope && scope.node.type === 'frame' ? scope.node.id : undefined;
+  const res = change([{ op: 'import_nodes', page: S.page, parent, nodes: placeAt(r.nodes, toWorld(S.cam, [S.view.w / 2, S.view.h / 2])), name }], { quiet: true });
+  if (!res) return;
+  S.sel = new Set([res.steps[0].op.id]); toggleFiles(false); paintChrome(); draw(); blip(880);
+  note(`${res.log[0]}.${r.notes.length ? ` Left out or changed: ${r.notes.join(', ')}.` : ''}`, true);
+}
+$('#fpick').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) openFiles(fs); });
+addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('#drop').hidden = false; } });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('#drop').hidden = true; });
+addEventListener('drop', (e) => { e.preventDefault(); $('#drop').hidden = true; const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) openFiles(fs); });
+document.addEventListener('paste', (e) => { // SVG copied from Figma, Illustrator or a web page comes in as shapes
+  if (e.target.matches && e.target.matches('input,textarea,select')) return; const t = e.clipboardData && (e.clipboardData.getData('image/svg+xml') || e.clipboardData.getData('text/plain'));
+  if (t && /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(t)) { e.preventDefault(); bringIn('Pasted SVG', t); }
+});
+$('#fname').addEventListener('change', () => { const v = $('#fname').value.trim(); if (v && v !== S.doc.name) change([{ op: 'rename_drawing', name: v }], { quiet: true }); else paintChrome(); });
+$('#fname').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#fname').blur(); if (e.key === 'Escape') { $('#fname').value = S.doc.name; $('#fname').blur(); } e.stopPropagation(); });
+/** The share sheet on an iPhone app opens only from a tap: when the tap is too long ago, a Save button stands in for it. */
+const askTap = (name, go) => new Promise((resolve) => { $('#files').hidden = false; $('#fsave-t').textContent = `${name} is ready.`; $('#fsave').hidden = false; tapWaiting = async () => resolve(await go()); });
+// Inside a Claude page preview, files go out through the preview's own save prompt, which takes SVG, PDF, PNG and JSON only.
+const previewSaver = window.claude && typeof window.claude.use === 'function' ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
+async function saveInPreview(host, blob, name) {
+  const as = /\.(svg|pdf|png|json)$/i.test(name) ? name : /\.alloy-draft$/i.test(name) ? name + '.json' : null;
+  if (!as) { note(`${name.split('.').pop().toUpperCase()} files cannot be saved from this preview. Open Draft on its own to save them.`); return false; }
+  try { await host.save({ filename: as, data: blob }); note(`Saved ${as}.`); blip(880); return true; }
+  catch (e) { if (e && e.code === 'declined') return false; note(`${as} could not be saved here. ${(e && e.message) || ''}`); blip(200, 0.08); return false; }
+}
+async function save(blob, name, notes = []) {
+  const host = await Promise.race([previewSaver, new Promise((r) => setTimeout(() => r(null), 30))]); if (host) return saveInPreview(host, blob, name);
+  try {
+    const r = await saveFile(blob, name, { askTap }); if (r === 'cancelled') return false;
+    note(`${r === 'shared' ? 'Shared' : 'Saved'} ${name}.${notes.length ? ' ' + notes.join('. ') + '.' : ''}${r === 'saved' && inFrame ? ' If nothing downloads, this page sits inside another that blocks downloads: use Copy SVG, or open Draft on its own.' : ''}`); blip(880); return true;
+  } catch (e) { note(`${name} could not be saved. ${e.message || ''}`); blip(200, 0.08); return false; }
+}
+async function saveCopy() { const text = toFile(S.doc); if (await save(new Blob([text], { type: 'application/json' }), fileName(S.doc.name, '', 'alloy-draft'))) keep.exported(text); }
+function exportPick() {
+  const set = exportSet(page().nodes, $('#files').hidden ? (S.sel.size ? selNodes() : null) : $('#xwhat').value === 'sel' ? selNodes() : null);
+  if (!set) note('There is nothing to export here: draw something first, or show the hidden layers.'); return set;
+}
+async function exportNow(kind) {
+  const set = exportPick(); if (!set) return; const name = (ext) => fileName(S.doc.name, set.what, ext);
+  try {
+    if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'));
+    else if (kind === 'dxf') await save(new Blob([toDXF(set.nodes, { name: S.doc.name })], { type: 'application/dxf' }), name('dxf'));
+    else if (kind === 'pdf') { const { bytes, notes } = toPDF(set.nodes, { box: set.box, title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), notes); }
+    else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [`It is ${r.dpi} dpi: larger would be more than a browser can draw`] : []); }
+    else if (kind === 'copy') { const svg = toSVG(set.nodes, { box: set.box, title: S.doc.name }); try { await navigator.clipboard.writeText(svg); note('SVG copied. Paste it into Figma, Illustrator or a web page.'); blip(880); } catch (_) { note('This browser did not allow copying here.'); } }
+  } catch (e) { note(String(e.message || e)); blip(200, 0.08); }
+}
+/** A PNG drawn from the SVG export, so the picture matches the SVG exactly. Frames give it a ground; anything else is clear. */
+async function pngOf(set, dpi) {
+  const svg = toSVG(set.nodes, { box: set.box }), vb = svg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number), size = pngSize({ x0: vb[0], y0: vb[1], x1: vb[0] + vb[2], y1: vb[1] + vb[3] }, dpi);
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), img = new Image();
+  try {
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('This browser could not draw the picture.')); img.src = url; });
+    const c = document.createElement('canvas'); c.width = size.w; c.height = size.h; c.getContext('2d').drawImage(img, 0, 0, size.w, size.h);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/png')); if (!blob) throw new Error('This browser ran out of memory for a picture that large. Pick a lower dpi.');
+    return { blob, dpi: size.dpi };
+  } finally { URL.revokeObjectURL(url); }
+}
+function paintApp() {
+  const d = describeOffline(offline.state, { app: 'Draft', holds: "Draft's files", installed: install.state.installed });
+  $('#f-off').textContent = d.line; $('#tip-off').textContent = d.detail;
+  $('#f-inst').hidden = install.state.how === 'none'; $('#f-upd').hidden = !offline.state.update;
+}
+async function installNow() {
+  if (install.state.how === 'prompt') { await install.prompt(); paintApp(); return; }
+  const ol = $('#f-steps'); ol.textContent = ''; for (const st of install.steps()) { const li = document.createElement('li'); li.textContent = st; ol.append(li); }
+  if (install.state.platform.apple) { const li = document.createElement('li'); li.textContent = 'The app starts empty: Save a copy here first, then open it in the app.'; ol.append(li); }
+  ol.hidden = !ol.hidden; blip(740);
+}
+offline.subscribe(paintApp); install.subscribe(paintApp);
+if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { const fs = []; for (const h of p.files || []) { try { fs.push(await h.getFile()); } catch (_) { /* a file the system could not hand over */ } } if (fs.length) openFiles(fs); }); // a file opened with the installed app
+addEventListener('load', () => setTimeout(() => offline.start(), 600));
 
 // ───────── start
 async function boot() {
@@ -791,5 +912,6 @@ async function boot() {
   if (v && v.cam && [v.cam.x, v.cam.y, v.cam.z].every(Number.isFinite) && v.cam.z > 0) S.cam = v.cam; else zoomFit();
   paintChrome(); draw();
   window.__draft = { S, H, change, undo, redo, zoomFit, runAction, setTool, toFile: () => toFile(S.doc), page, ready: true };
+  booted();
 }
 boot();

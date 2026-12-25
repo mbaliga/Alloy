@@ -10,10 +10,12 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 
 **Item 4:** combine shapes (union, subtract, intersect, exclude, with holes kept), align them to each other or to their frame, space three or more evenly, snap to the corners, middles and centres of what is already drawn and to the points of paths while drawing, and type a line's length and angle. Offset a copy out or in, trim a line back to what crosses it, and round a sharp corner of a path.
 
+**Item 5:** files. Open and save drawings as `.alloy-draft`, bring in SVG and DXF (dropped on the page, opened, or SVG pasted from Figma or Illustrator), and export the picked layers or the page as SVG, DXF, PDF or PNG, all at true size. Draft installs as an app on phones, tablets and computers and runs with no connection.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
-npm run build     # dist/index.html, one file
+npm run build     # dist/: the page (one file), its icons, manifest and service worker
 npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGHT and CHROME, as in CI)
 ```
 
@@ -28,9 +30,14 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/edit.js` | Offset, trim and fillet. No DOM. |
 | `src/scene.js` | Finding layers, their boxes, what a tap or a marquee picks. No DOM. |
 | `src/geom.js` | Smart guides, equal gaps, measuring and resizing by a handle. No DOM. |
+| `src/svg.js` | SVG out, and SVG in through a small XML reader (paths, arcs, transforms, units). No DOM. |
+| `src/dxf.js` | DXF R12 out, DXF in (bulges, arcs, text, splines). No DOM. |
+| `src/pdf.js` | A vector PDF at true size, written by hand. No DOM. |
+| `src/files.js` | What a file is, what an export holds, file names, placing what came in. No DOM. |
 | `src/ui/actions.js` | Every action in one list: the menu at the pointer, the row beside the selection, the keys and the `?` list read it. |
 | `src/ui/layers.js` | The layers panel. |
-| `src/ui/main.js` | The page: canvas, rulers, tools, selection, cards, bottom bar, settings. |
+| `src/ui/main.js` | The page: canvas, rulers, tools, selection, cards, bottom bar, settings, the File sheet, install and offline. |
+| `brand/manifest.webmanifest` | Draft as an installed app. Never change its `id`. |
 
 World coordinates are millimetres with y pointing down, as in SVG and PDF, so the rulers grow right and down.
 
