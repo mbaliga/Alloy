@@ -41,4 +41,10 @@ jobs:
           tools_dir="$RUNNER_TEMP/playwright"
           npm install --prefix "$tools_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.65.2
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - run: npm run test:ui
+      - run: mkdir -p "$RUNNER_TEMP/shots" && npm run test:ui -- --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alloy-build-page
+          retention-days: 5
+          path: ${{ runner.temp }}/shots
