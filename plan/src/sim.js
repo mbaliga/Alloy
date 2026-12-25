@@ -217,7 +217,7 @@ export class Sim {
           if (!v.commit) {
             const c0 = nc, ok = this.allowed(v, nc, dist);
             if (ok && v.nc === c0) { if (dist < (v.v * v.v) / 6 + v.v * this.dt + 1.5) { v.commit = nc; nc.pend.push(v); if (v.sneak) { nc.j.sneak.set(p.i, (nc.j.sneak.get(p.i) || 0) + 1); v.sneak = false; } } }
-            else { v.denied = true; block(dist + 1.2, 0); }
+            else { v.denied = true; block(dist + Math.min(1.2, s0 - 0.2), 0); } // a stopped driver ends up s0 from what is ahead: that has to be short of the line for the closest of them too
           }
         }
         // the ones already through the line, and the start of the next street

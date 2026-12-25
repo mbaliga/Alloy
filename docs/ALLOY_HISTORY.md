@@ -25,7 +25,7 @@ A design is written as a few text files with one wall, street or step to a line.
 
 **Where the designer's view and Git's pull apart.** Git joins text by line, Alloy by wall and step. Two people who each add a wall get both in Alloy; Git alone may call that a conflict, and it cannot see that a door no longer fits its wall. Chosen: the files stay readable and joinable with plain Git, and bringing branches together is best done in Alloy. A joined history made in either place opens in both.
 
-**Plan's options and branches.** They stay two things. Options sit side by side in one plan, over the same map and the same traffic, so that they can be compared. A branch is a whole plan. If one option was changed in two ways that do not add up, theirs is kept as an option beside yours.
+**Plan's options and branches.** They stay two things. Options sit side by side in one plan, over the same map and the same traffic, so that they can be compared. A branch is a whole plan. If one option was changed in two ways that do not add up, like one street set to 20 km/h in yours and 60 in theirs, theirs is kept as an option beside yours, and a note names the street. A junction that was set comes to the same corner in the merged plan, or is left out and named when that corner is not there. Corrections of the map, under Today, come together the same way and are run before the options.
 
 **One small change in Build's document.** An id is never handed out twice (`last` in the file). Before, a new window could take the name of a removed one, and a comparison would have called it "moved".
 

@@ -29,5 +29,6 @@ export function plotFacts(plot, peak = 'pm', drive = 1) {
   let homesF = 0, officeF = 0, shopF = 0, otherF = 0;
   if (p.use === 'homes') homesF = gfa; else if (p.use === 'mixed') { shopF = Math.min(foot, gfa); homesF = gfa - shopF; } else if (p.use === 'offices') officeF = gfa; else if (p.use === 'shops') shopF = gfa; else otherF = gfa;
   const homes = Math.floor(homesF / p.homeSize), jobs = Math.round(officeF / p.officeJob + shopF / p.shopJob + otherF / 40), spaces = Math.ceil(homes * p.carsPerHome + officeF / 70 + shopF / 50);
+  if (p.use === 'school') notes.push('Staff only: children brought by car, van or bus are not in these trips. Near a school they are most of the traffic at the gate.');
   return { area: A, park: 0, footprint: foot, ring, floors, height: floors * p.floorH, gfa, homes, people: homes * p.perHome, jobs, spaces, parking: spaces * p.slot, ...tripsOf({ homes, jobs, shop: shopF }, peak, drive), x: c[0], y: c[1], open: A - foot, far: A ? gfa / A : 0, cover: A ? foot / A : 0, asked: p.far, notes };
 }

@@ -23,10 +23,10 @@ npm run validate     # drivers against published figures, about 40 seconds
 | --- | --- |
 | `src/osm.js` | Reads OpenStreetMap streets, buildings, land and places, and fills in what the map does not say |
 | `src/where.js` | Which side traffic keeps, anywhere, which drivers an area opens with, and reading a place from a link or two numbers |
-| `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed |
+| `src/doc.js` | The plan document. An option is a list of typed steps over the map; the map itself is never changed. Corrections of it are steps too, kept under Today and run before each option's own |
 | `src/vet.js` | Checks a plan file before it is opened, and the plan after every change |
 | `src/keep.js` | The plan saved on this device, with several tabs open too |
-| `src/street.js`, `src/find.js` | A street made of many pieces, and the list of all there is to choose |
+| `src/street.js`, `src/find.js` | Which pieces are one street, and the list of all there is to choose |
 | `src/network.js` | Lanes, turns, junction paths, signals |
 | `src/sim.js`, `src/demand.js` | The drivers, and who drives where |
 | `src/count.js`, `src/tune.js` | A count made at a junction, and tuning the drivers and trips to it |

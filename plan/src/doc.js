@@ -1,5 +1,5 @@
 // The Plan document. The map as imported is never changed: an option is a list of typed ops over it, so options can be compared, undone
-// and shared apart from the OpenStreetMap data underneath. The UI, the rules and an AI model all change a plan through applyOps.
+// and shared apart from the OpenStreetMap data underneath. The steps of Today are corrections of that map: they hold in every option. The UI, the rules and an AI model all change a plan through applyOps.
 import { hyp, nearest, cross, area, dedupe, bounds, centroid, simple } from './geo.js';
 import { CLASSES } from './osm.js';
 import { USES, PLOT_DEFAULTS } from './zoning.js';
@@ -111,11 +111,16 @@ const SHARED = {
     p.counts[at] = cleanCount(op.count, armsOf({ side: v.left ? 1 : -1 }, j)); return 'Count kept';
   },
   add_buildings(p, op) { const list = newBuildings(p.base, op.found || [], `${op.source || 'file'}-${p.base.buildings.length}-`); if (!list.length) throw new Error('The map already has every building in that file.'); p.base = withBuildings(p.base, list, SOURCES[op.source] ? op.source : null); return `${list.length.toLocaleString('en')} buildings added`; },
-  set_fit(p, op) { if (op.fit === null) { untune(p); return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); if (p.traffic.fit) untune(p); const was = structuredClone(p.drivers); p.drivers = { ...structuredClone(op.drivers), preset: 'own' }; p.traffic.fit = { ...structuredClone(op.fit), was, tuned: structuredClone(p.drivers) }; return 'Tuned to the count'; },
-  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: String(op.name || `Option ${String.fromCharCode(64 + Math.min(26, i))}`).slice(0, 40), ops: structuredClone(from?.ops || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
+  set_fit(p, op) { if (op.fit === null) { untune(p); return 'Back to the guess'; } if (!p.counts[op.fit?.at]) throw new Error('There is no count to tune to.'); if (p.traffic.fit) untune(p); const was = structuredClone(p.drivers); p.drivers = { ...p.drivers, mix: structuredClone(op.drivers.mix), pace: op.drivers.pace, preset: 'own' }; p.traffic.fit = { ...structuredClone(op.fit), was, tuned: structuredClone(p.drivers) }; return 'Tuned to the count'; },
+  add_option(p, op) { const from = optionOf(p, op.from || p.active); let i = 1; while (p.options.some((o) => o.id === 'o' + i)) i++; const id = 'o' + i; p.options.push({ id, name: String(op.name || `Option ${String.fromCharCode(64 + Math.min(26, i))}`).slice(0, 40), ops: structuredClone((from?.id !== 'today' && from?.ops) || []) }); p.active = id; return `${p.options[p.options.length - 1].name} started`; },
   rename_option(p, op) { const o = optionOf(p, op.id); if (!o || o.id === 'today') throw new Error('Today keeps its name.'); o.name = String(op.name || o.name).slice(0, 40); return 'Renamed'; },
   remove_option(p, op) { if (op.id === 'today') throw new Error('Today stays, so there is always something to compare with.'); const i = p.options.findIndex((o) => o.id === op.id); if (i < 0) throw new Error('No such option.'); const [o] = p.options.splice(i, 1); if (p.active === o.id) p.active = p.options[Math.max(0, i - 1)].id; return `${o.name} removed`; },
   show_option(p, op) { if (!optionOf(p, op.id)) throw new Error('No such option.'); p.active = op.id; return ''; },
+  /** Takes the corrections of a street or a junction out again. */
+  back_to_map(p, op) {
+    const t = optionOf(p, 'today'), ids = op.at == null ? op.ids || [op.id] : [], touched = t.ops.some((q) => (op.at == null ? q.ids?.some((id) => ids.includes(id)) : q.at === String(op.at))); if (!touched) throw new Error('Nothing was corrected there.'); for (const id of ids.length ? ids : ['j' + op.at]) if (p.locks.includes(id)) throw new Error('That is locked. Unlock it first.');
+    t.ops = t.ops.map((q) => (q.ids ? { ...q, ids: q.ids.filter((id) => !ids.includes(id)) } : q)).filter((q) => (q.ids ? q.ids.length : op.at == null || q.at !== String(op.at))); lanesLeft(p); return "Back to the map";
+  },
   lock(p, op) { if (!p.locks.includes(op.id)) p.locks.push(op.id); return 'Locked'; },
   unlock(p, op) { p.locks = p.locks.filter((q) => q !== op.id); return 'Unlocked'; },
 };
@@ -124,10 +129,14 @@ function untune(p) {
   const { was, tuned } = p.traffic.fit || {}; delete p.traffic.fit; const d = { ...p.drivers }, same = (a, b) => JSON.stringify(a) === JSON.stringify(b); if (!was || !tuned) { delete d.pace; if (d.preset === 'own') d.mix = structuredClone(PRESETS[usual(p.settings).preset].mix); p.drivers = d; return; } // tuned before the drivers of before were kept
   let all = true; for (const k of ['mix', 'moods', 'free', 'informed', 'pace']) if (same(d[k], tuned[k])) { if (was[k] === undefined) delete d[k]; else d[k] = structuredClone(was[k]); } else all = false; p.drivers = all ? structuredClone(was) : d;
 }
+/** Steps that may correct the map itself: what a street or a junction is really like. Anything new or taken away belongs to an option. */
+export const FIXES = new Set(['set_street', 'set_junction']);
+/** A correction holds under every option, so it must not leave a street there with no lane at all. */
+function lanesLeft(p) { for (const o of p.options) { const r = resolve(p, o.id).source.find((q) => q.f + q.b < 1); if (r) throw new Error(`That would leave ${r.name || 'a street'} with no lane in ${o.name}.`); } }
 /** Only the user may do these. A count is a fact about a street, so no model may write one. */
-const USER_ONLY = new Set(['lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings']);
+const USER_ONLY = new Set(['back_to_map', 'lock', 'unlock', 'remove_option', 'set_count', 'set_fit', 'add_buildings']);
 
-/** Applies ops to a copy of the project. Changes to streets and plots go into the open option; on Today a new option is started first. whole: all of them or, when one fails, none. */
+/** Applies ops to a copy of the project. Changes to streets and plots go into the open option; on Today a new option is started first, unless the person says it corrects the map (fix: true), which then holds in Today and every option. whole: all of them or, when one fails, none. */
 export function applyOps(project, ops, { by = 'user', whole = false } = {}) {
   const copy = (q) => ({ ...q, settings: { ...q.settings }, drivers: { ...q.drivers }, traffic: { ...q.traffic, gates: { ...q.traffic.gates } }, counts: { ...q.counts }, options: q.options.map((o) => ({ ...o, ops: [...o.ops] })), locks: [...q.locks] });
   let p = copy(project), view = null, changed = false; const log = [], errors = [];
@@ -137,6 +146,7 @@ export function applyOps(project, ops, { by = 'user', whole = false } = {}) {
       if (!op || typeof op.op !== 'string') throw new Error('That is not a step.');
       if (by !== 'user' && USER_ONLY.has(op.op)) throw new Error('Only you can do that.');
       if (Object.hasOwn(SHARED, op.op)) { const m = SHARED[op.op](p, op, by); vetSteps(p); if (m) log.push(m); view = null; changed = true; continue; }
+      if (op.fix && by === 'user' && p.active === 'today') { if (!FIXES.has(op.op)) throw new Error('Only a street or a junction that is on the map can be corrected.'); const c = clean(op, resolve(p), p); optionOf(p).ops.push(c); lanesLeft(p); vetSteps(p); log.push(`${say(c, resolve(p))}, corrected on the map`); view = null; changed = true; continue; }
       if (p.active === 'today') { clean(op, view || (view = resolve(p)), p); log.push(SHARED.add_option(p, {})); view = null; }
       const o = optionOf(p), c = clean(op, view || (view = resolve(p)), p); o.ops.push(c); vetSteps(p); log.push(say(c, view)); view = null; changed = true;
     } catch (e) { p = was; view = null; log.length = said; errors.push(e.what ? `Plan cannot keep that: ${e.what}.` : e.message); }
@@ -155,14 +165,18 @@ function say(o, view) {
   return '';
 }
 
-/** The plan as it stands in one option: today's map with that option's ops on it. */
+/** The plan as it stands in one option: the map, the corrections kept under Today, then that option's own steps. */
 export function resolve(project, id = project.active) {
-  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, touched: new Set() };
+  const b = project.base, o = optionOf(project, id), v = { roads: b.roads.map((r) => ({ ...r })), walks: b.walks, buildings: b.buildings, areas: b.areas, places: b.places, rails: b.rails || [], signals: b.signals, turns: b.turns || [], control: {}, seen: {}, set: new Set(), plots: [], left: project.settings.left, phasing: project.settings.phasing, box: b.box, origin: b.origin, touched: new Set(), fixed: new Set() }, fixes = optionOf(project, 'today')?.ops || [];
   for (const [at, c] of Object.entries(project.counts || {})) if (c.green || c.phasing) v.seen[at] = { ...(c.green ? { type: 'signal', green: c.green } : {}), ...(c.phasing ? { phasing: c.phasing } : {}) }; // signal times seen on the street hold in every option until one changes them
   for (const at in v.seen) v.control[at] = { ...v.seen[at] };
-  for (const op of o ? o.ops : []) {
+  const rebase = () => { // from here on the corrected map is what there is: a junction goes back to it, and only what an option does is marked as changed
+    for (const id of v.touched) v.fixed.add(id); for (const at of v.set) v.fixed.add('j' + at); v.touched.clear(); if (o?.id === 'today') return; for (const at of v.set) v.seen[at] = structuredClone(v.control[at]); v.set.clear(); for (const r of v.roads) delete r.two;
+  };
+  let left = fixes.length; for (const op of [...fixes, ...(o && o.id !== 'today' ? o.ops : [])]) {
+    const fix = left-- > 0;
     switch (op.op) {
-      case 'set_street': for (const r of v.roads) if (op.ids.includes(r.id)) { if (r.f && r.b) r.two = [r.f, r.b]; Object.assign(r, op.set); v.touched.add(r.id); if (r.cls && !('laneW' in op.set) && 'cls' in op.set) r.laneW = CLASSES[r.cls].laneW; } break;
+      case 'set_street': for (const r of v.roads) if (op.ids.includes(r.id)) { if (r.f && r.b) r.two = [r.f, r.b]; Object.assign(r, op.set); if (fix && ('f' in op.set || 'b' in op.set)) delete r.gl, delete r.shared; v.touched.add(r.id); if (r.cls && !('laneW' in op.set) && 'cls' in op.set) r.laneW = CLASSES[r.cls].laneW; } break;
       case 'add_street': addStreet(v, op); v.touched.add(op.id); break;
       case 'remove_street': dropStreet(v, op.id); break;
       case 'set_junction': setJunction(v, op); if (op.type === null) v.set.delete(op.at); else v.set.add(op.at); break;
@@ -173,6 +187,7 @@ export function resolve(project, id = project.active) {
       case 'add_place': v.places = [...v.places, { id: op.id, kind: op.kind, name: op.name, x: op.x, y: op.y, added: true }]; break;
       case 'remove_place': v.places = v.places.filter((q) => q.id !== op.id); break;
     }
+    if (left === 0) rebase();
   }
   if (v.plots.length) { const gone = v.plots.map((p) => ({ ring: p.ring, b: bounds(p.ring) })); v.buildings = v.buildings.filter((q) => { const c = centroid(q.ring); return !gone.some((g) => c[0] > g.b[0] && c[0] < g.b[2] && c[1] > g.b[1] && c[1] < g.b[3] && insideRing(c, g.ring)); }); }
   for (const p of v.plots) if (p.use === 'park') { const c = centroid(p.ring); v.places = [...v.places, { id: 'park:' + p.id, kind: 'park', name: p.name || 'New park', x: c[0], y: c[1], ring: p.ring, added: true }]; }

@@ -5,12 +5,22 @@ import { USES } from './zoning.js';
 import { PLACES } from './doc.js';
 import { needsWidth as widthOf } from './checks.js';
 import { plotFacts, PLOT_DEFAULTS } from './zoning.js';
-import { oneWay, twoWay, inLine } from './street.js';
+import { oneWay, twoWay, inLine, streetKeys } from './street.js';
 
 const norm = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** The same, with the point kept inside a number: "2.5 m" stays 2.5. */
 const words = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2').replace(/(\d),(?=\d{3})/g, '$1').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/(?<!\d)\.|\.(?!\d)/g, ' ').replace(/(\d)(?=(?:m|km|kmh|kph|mph|ft)\b)/g, '$1 ').replace(/ +/g, ' ').trim();
 const N = '(\\d+(?:\\.\\d+)?)';
+/** The words with every street name in them written plainly: "J&K Road" or "J and K Road" is one street, not two things to do. */
+function plainNames(text, view) {
+  let t = String(text).normalize('NFKD').replace(/[̀-ͯ]/g, ''); const names = [...new Set(view.source.map((r) => r.name).filter((n) => n && /[^\p{L}\p{N}\s]/u.test(n) && norm(n)))].sort((a, b) => b.length - a.length);
+  for (const n of names) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${n.split('&').map((q) => norm(q).split(' ').join('[^\\p{L}\\p{N}]+')).filter(Boolean).join('(?:[^\\p{L}\\p{N}]+(?:and[^\\p{L}\\p{N}]+)?)')}(?![\\p{L}\\p{N}])`, 'giu'), norm(n)); return t;
+}
+/** The pieces of the streets that are named: { ids } or { no } when two streets apart from each other share a name and neither is selected. */
+function named(view, names, sel) {
+  const K = streetKeys(view.source), ids = []; for (const nm of names) { const l = view.source.filter((r) => r.name === nm && !r.ring), ks = [...new Set(l.map((r) => K.get(r.id)))], on = sel?.kind === 'street' ? K.get(sel.ids[0]) : null; if (ks.length > 1 && !ks.includes(on)) return { no: `${ks.length} separate streets here are called ${nm}. Tap the one you mean, then ask again.` }; ids.push(...l.filter((r) => ks.length < 2 || K.get(r.id) === on).map((r) => r.id)); }
+  return { ids: view.source.filter((r) => ids.includes(r.id)).map((r) => r.id) };
+}
 /** Streets whose name appears in the words, longest name first. */
 export function findStreets(view, words) {
   const w = ` ${norm(words)} `, names = [...new Set(view.source.map((r) => r.name).filter(Boolean))].sort((a, b) => b.length - a.length);
@@ -152,7 +162,7 @@ function meeting(view, a, b) {
 }
 /** Words to ops. sel = what is selected: { kind: 'street'|'junction'|'plot'|'building'|'place', ids, at }. Returns { ops, say, run }, { no } when it has to refuse, or null when the words say nothing to it. A sentence is done whole or not at all. */
 export function readByRules(text, view, sel = null) {
-  const no0 = refusal(text, view, sel); if (no0) return { ops: [], no: no0 }; const fail = (why) => ({ ops: [], no: `${why}${NONE}` });
+  text = plainNames(text, view); const no0 = refusal(text, view, sel); if (no0) return { ops: [], no: no0 }; const fail = (why) => ({ ops: [], no: `${why}${NONE}` });
   // plain words, with the streets, the junctions and the numbers marked
   const raw = String(text).replace(/%/g, ' percent ').replace(/([\s(])[-−](?=\d)/g, '$1 minus ').replace(/[;!?&+]|,(?!\d)|(?<=\p{L}{4})\.\s+(?=\p{L})/gu, ' and '), names = [...new Set(view.source.map((r) => r.name).filter(Boolean))], hits = findStreets(view, text)?.names || [];
   let t = ` ${words(raw)} `.replace(LEAD, ' ').replace(/ with (?:an? )?(?=(?:signal )?cycle (?:time |length )?(?:of |to )?\d)/, ' and ').replace(/ (?:should|must|needs? to|has to|ought to) (be|become|have|get) /g, (_, w) => (w[0] === 'b' ? ' make ' : ' add ')); hits.forEach((nm) => { const i = names.indexOf(nm); t = t.replaceAll(` ${norm(nm)} `, ` §${i} `); }); t = t.replace(/ both (?=§)/g, ' ').replace(/(§\d+) s /g, '$1 ');
@@ -179,7 +189,7 @@ export function readByRules(text, view, sel = null) {
     if (!mine && !g.sel) { if (about) mine = about; else if (later && !g.it) { if (sel?.kind === 'street' || sel?.kind === 'junction') return fail('Say which street each change is for.'); mine = later.cross ? { cross: later.cross } : { names: later.names }; } } about = mine || about;
     if (!mine && sel?.kind === 'plot') { plot.push(g.r); continue; }
     if (!mine && (sel?.kind === 'building' || sel?.kind === 'place') && /^(remove|delete|demolish|take out|take away)$/.test(g.r)) { push([{ op: sel.kind === 'building' ? 'remove_building' : 'remove_place', id: sel.ids[0] }]); continue; }
-    const ids = mine?.names ? view.source.filter((r) => mine.names.includes(r.name) && !r.ring).map((r) => r.id) : !mine && sel?.kind === 'street' ? sel.ids : null, P = ids?.map((id) => live.get(id)).filter(Boolean), nm = mine?.names ? mine.names.join(' and ') : P?.[0]?.name || 'The street';
+    const pick = mine?.names ? named(view, mine.names, sel) : null; if (pick?.no) return fail(pick.no); const ids = pick ? pick.ids : !mine && sel?.kind === 'street' ? sel.ids : null, P = ids?.map((id) => live.get(id)).filter(Boolean), nm = mine?.names ? mine.names.join(' and ') : P?.[0]?.name || 'The street';
     const st = STREET.map(([re, f]) => [g.r.match(re), f]).find(([m]) => m), jn = JUNCTION.map(([re, f]) => [g.r.match(re), f]).find(([m]) => m);
     if (P?.length) {
       const a = (st && !(jn && !mine && sel?.kind === 'junction') ? st[1](st[0], P, nm) : null) || speedTo(g.r, P, nm); if (!a) return jn ? fail('Tap the junction you mean, or name the two streets that meet there.') : wrong(g.r, true); if (a.no) return fail(a.no); if (a.had) had.push(a.had); else { push(a.ops); if (a.say) says.push(a.say); } continue;
@@ -233,7 +243,7 @@ CANNOT: Plan has no ground heights, rain, drains, groundwater, pipes, bus lanes,
 /** What the model is told about the plan: enough to act on, not the whole map. */
 export function planState(project, view, net, sel, results) {
   const len = (r) => { let L = 0; for (let i = 1; i < r.pts.length; i++) L += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]); return Math.round(L); };
-  const by = new Map(); for (const r of view.source) { const k = r.name || (sel?.ids?.includes(r.id) ? r.id : null); if (!k) continue; const e = by.get(k) || { name: r.name, ids: [], cls: r.cls, m: 0, lanes: [r.f, r.b], speed: r.speed, closed: r.closed || undefined, from: r.pts[0].map(Math.round), to: null }; e.ids.push(r.id); e.m += len(r); e.to = r.pts[r.pts.length - 1].map(Math.round); by.set(k, e); }
+  const by = new Map(), keys = streetKeys(view.source); for (const r of view.source) { const k = (r.name && (keys.get(r.id) || r.name)) || (sel?.ids?.includes(r.id) ? r.id : null); if (!k) continue; const e = by.get(k) || { name: r.name, ids: [], cls: r.cls, m: 0, lanes: [r.f, r.b], speed: r.speed, closed: r.closed || undefined, from: r.pts[0].map(Math.round), to: null }; e.ids.push(r.id); e.m += len(r); e.to = r.pts[r.pts.length - 1].map(Math.round); by.set(k, e); }
   for (const e of by.values()) if (e.ids.length > 1) { const s = inLine(e.ids.map((id) => view.source.find((r) => r.id === id))), l = e.ids.filter((id) => s.get(id) < 0); if (l.length) e.against = l; } // drawn the other way round than the first piece
   const streets = [...by.values()].sort((a, b) => CLASSES[b.cls].rank - CLASSES[a.cls].rank || b.m - a.m).slice(0, 90);
   const junctions = net.junctions.filter((j) => j.control === 'signal' || (sel?.at && j.nodes.includes(sel.at))).slice(0, 60).map((j) => ({ at: j.key, control: j.control, x: Math.round(j.x), y: Math.round(j.y), streets: [...new Set(j.ins.concat(j.outs).map((l) => l.name).filter(Boolean))].slice(0, 4), cycle: j.plan?.cycle, ...(j.signs?.length ? { turn_signs: j.signs.map((q) => `${TURNS[q.kind]}${q.from ? ` from ${q.from}` : ''}${q.to ? ` into ${q.to}` : ''}`) } : {}) }));

@@ -12,8 +12,8 @@
 | Queue leaving a green light, one lane, 50 km/h | 1714 ± 36 | cars/h | 1,500 to 2,000 seen in the field, 1,900 ideal (FHWA Traffic Signal Timing Manual, 3.3) | 1500 to 2000 | in |
 | The same, two lanes | 1665 ± 64 | cars/h a lane | as above (as above) | 1500 to 2000 | in |
 | Time lost starting up | 0.8 ± 0.7 | s | about 2 (as above) | 0.5 to 3.0 | in |
-| Mixed traffic leaving a green light, 7 m wide | 693 ± 81 | PCU/h a metre | 720 (Indo-HCM 2017, base saturation flow) | 540 to 972 | in |
-| Mixed traffic leaving a green light, 10.5 m wide | 672 ± 102 | PCU/h a metre | 510 (Indo-HCM 2017, base saturation flow) | 383 to 689 | in |
+| Mixed traffic leaving a green light, 7 m wide | 692 ± 83 | PCU/h a metre | 720 (Indo-HCM 2017, base saturation flow) | 540 to 972 | in |
+| Mixed traffic leaving a green light, 10.5 m wide | 686 ± 76 | PCU/h a metre | 510 (Indo-HCM 2017, base saturation flow) | 383 to 689 | in |
 | Delay at a signal, 200 cars/h | 19 ± 3 | s each | 15 (HCM 2000 control delay formula) | 11 to 23 | in |
 | Delay at a signal, 400 cars/h | 22 ± 1 | s each | 19 (HCM 2000 control delay formula) | 13 to 28 | in |
 | Delay at a signal, 600 cars/h | 27 ± 5 | s each | 26 (HCM 2000 control delay formula) | 18 to 40 | in |
@@ -46,13 +46,14 @@ What to read from it:
 - **Plan draws one lane round**, whatever the arms, so wide arms gain nothing. A mapped ring under about 70 m across is also driven as one wide lane, since it is too short to change lanes on. A real roundabout with two lanes round carries more.
 - A vehicle that stands still for four minutes with nothing but traffic in its way is taken off the road. The app counts them, says how many in the comparison, and calls an option where they pass 1 % of the trips locked up.
 - Simulated drivers **start off a little too briskly** at a green light: under a second is lost, where about two is usual.
-- **Wide roads with mixed traffic are too generous**: 10.5 m carries about 30 % more than Indo-HCM gives.
+- **Wide roads with mixed traffic are too generous**: 10.5 m carries about a third more than Indo-HCM gives, just under the top of its band (689). Over twelve seeds it is 683 ± 20.
+- **Two-wheelers stop at the line.** Until 25 Dec 2026 a two-wheeler could roll through a red light or a give-way line, because it stopped with its front wheel over it. Setting that right changed only the two mixed traffic rows, by less than they vary from run to run (673 ± 19 before, 683 ± 20 after, 10.5 m, twelve seeds).
 
 ## 2. Against SUMO
 
 `validation/sumo/export.mjs` writes Plan's network, trips, routes and signal times out for [SUMO](https://eclipse.dev/sumo/) 1.29, and `compare.py` runs it and compares. Both sides get the same trips on the same routes, so this tests how the drivers move, not how many there are or where they go. SUMO's own default drivers are used. GEH is the usual measure of how far two flows differ. Traffic models are commonly accepted when it is under 5 on 85 % of links.
 
-Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the changes of 25 Dec 2026 to roundabouts and to how trips are balanced, and not made again since.
+Central Helsinki, about 300 links that carry traffic, OpenStreetMap streets, lane-keeping traffic. Three seeds unless noted, each measured over 15 to 30 minutes after a warm-up. Plan first, SUMO second. Made before the changes of 25 Dec 2026 to roundabouts, to how trips are balanced and to which junction a signal on the map belongs to, and not made again since.
 
 | Traffic | Trips finished an hour | Seconds a trip | Average km/h | Links with GEH under 5 |
 | --- | --- | --- | --- | --- |
@@ -86,15 +87,15 @@ Plan can be tuned to a count made at one junction. `node validation/recover.mjs`
 
 | Junction | Turns that fit before | after | Pace found (true: 0.85) | Queues, m: true / tuned |
 | --- | --- | --- | --- | --- |
-| Sample: Old Mill Road / Station Road | 83 % | 100 % | 0.91 | 25 / 26, 34 / 53, 28 / 29, 39 / 42 |
-| Sample: Stadium Road / Temple Street | 92 % | 100 % | 1.01 | 19 / 17, 20 / 20, 26 / 38, 18 / 31 |
-| Sample: Stadium Road / Station Road | 67 % | 92 % | 1.01 | 18 / 25, 35 / 40, 15 / 20, 37 / 45 |
+| Sample: Old Mill Road / Station Road | 75 % | 100 % | 0.89 | 30 / 25, 46 / 32, 29 / 22, 38 / 39 |
+| Sample: Stadium Road / Temple Street | 92 % | 100 % | 0.93 | 19 / 19, 19 / 23, 31 / 26, 21 / 29 |
+| Sample: Stadium Road / Station Road | 83 % | 92 % | 0.87 | 22 / 29, 34 / 35, 12 / 21, 35 / 36 |
 | Helsinki: Bulevardi / Annankatu | 100 % | 100 % | 0.93 | 2 / 1, 5 / 6, 13 / 13, 1 / 3 |
 | Helsinki: Uudenmaankatu / Yrjönkatu | 89 % | 100 % | 0.89 | 0 / 1, 0 / 0, 5 / 3, 0 / 0 |
 | Helsinki: Fabianinkatu / Eteläesplanadi | 100 % | 100 % | 0.89 | 1 / 2, 3 / 1, 4 / 4 |
 | Helsinki: Unioninkatu / Eteläinen Makasiinikatu | 100 % | 100 % | 0.91 | 0 / 1, 7 / 7, 1 / 2 |
 
-A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 25 Dec 2026, with trips from the buildings and with trips balanced to what goes out as well as to what comes in: its streets are about three times as busy, and there tuning does less well: most queues come out within 9 m, but three are 12 to 19 m too long, and how closely drivers follow is found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
+A turn fits when GEH is under 5. Turns are fitted, so a high share there is expected. The Helsinki rows were made on 23 Dec 2026, when traffic came only from the edges. The sample rows were made again on 25 Dec 2026, with trips from the buildings and with trips balanced to what goes out as well as to what comes in: its streets are about three times as busy. They were made once more the same day, after two-wheelers were made to stop at the line: eleven of twelve queues come out within 9 m and one is 14 m too short. Before that three were 12 to 19 m too long, and how closely drivers follow was found less well. With street lengths only 0.6 % different, one of these junctions fitted 83 % of its turns, so one good fit on a busy street is not proof. **The truth here came from the same drivers, so this shows that the method works, not that the drivers are like real ones.** On quiet junctions the turns fit before any tuning, so choose a busy one. Following distance is found less well than the rest. A count that does not fit within the streets as mapped shows up as turns that miss, in the app too.
 
 ## 4. Not checked
 

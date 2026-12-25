@@ -65,8 +65,8 @@ export function parseOsmText(text) {
 
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
 function speedOf(v) { if (!v) return null; const n = num(v); if (n == null) return /walk/.test(v) ? 7 : null; return /mph/.test(v) ? Math.round(n * 1.609) : n; }
-/** What cars may do: the tag closest to them decides, so motor_vehicle goes before vehicle, and vehicle before access. */
-const carTag = (t) => t.motor_vehicle ?? t.vehicle ?? t.access;
+/** What cars may do: the tag closest to them decides, so motorcar goes before motor_vehicle, that before vehicle, and vehicle before access. */
+const carTag = (t) => t.motorcar ?? t.motor_vehicle ?? t.vehicle ?? t.access;
 /** Green or water, from the tags of an area. */
 const landKind = (t) => (/park|garden|playground|pitch/.test(t.leisure || '') || /grass|forest|cemetery|recreation_ground/.test(t.landuse || '') || t.natural === 'wood' ? 'green' : t.natural === 'water' || /^(reservoir|basin)$/.test(t.landuse || '') || /^(riverbank|dock)$/.test(t.waterway || '') ? 'water' : null), isPark = (t) => (/park|garden|playground/.test(t.leisure || '') ? { park: true } : {});
 const NO = new Set(['no', 'private', 'delivery', 'customers', 'agricultural', 'forestry', 'emergency', 'military', 'permit', 'destination_no']);
@@ -139,8 +139,8 @@ export function readOsm(json, { box = null, name = 'Untitled area', sample = fal
       if (h && CLASSES[h] && !NO.has(carTag(t)) && !(h === 'service' && /parking_aisle|driveway|emergency_access/.test(t.service || ''))) {
         const C = CLASSES[h], round = t.junction === 'roundabout' || t.junction === 'circular';
         const one = t.oneway === 'yes' || t.oneway === '1' || t.oneway === 'true' || round || (h === 'motorway' && t.oneway !== 'no'), back = t.oneway === '-1';
-        const L = num(t.lanes); let f, b, shared = false;
-        if (one || back) { f = L || (isLink ? 1 : C.lanes); b = 0; } else if (L === 1 && !t['lanes:forward'] && !t['lanes:backward']) { f = b = 1; shared = true; } else if (L) { f = num(t['lanes:forward']) ?? Math.max(1, Math.ceil(L / 2)); b = num(t['lanes:backward']) ?? Math.max(1, Math.floor(L / 2)); } else { f = b = C.lanes; }
+        const whole = (v) => { const n = num(v); return n == null || n <= 0 ? null : Math.max(1, Math.round(n)); }, L1 = whole(t.lanes), F = whole(t['lanes:forward']), K = whole(t['lanes:backward']), L = L1 ?? (F && K ? F + K : null); let f, b, shared = false; // one side given: the other is what is left
+        if (one || back) { f = L || F || K || (isLink ? 1 : C.lanes); b = 0; } else if (L === 1 && !F && !K) { f = b = 1; shared = true; } else if (L) { f = F ?? Math.max(1, K ? L - K : Math.ceil(L / 2)); b = K ?? Math.max(1, F ? L - F : Math.floor(L / 2)); } else { f = b = C.lanes; }
         const sp = speedOf(t.maxspeed); let ids = back ? [...w.nodes].reverse() : w.nodes;
         for (const r of runs(ids)) {
           const pts = r.map((q) => q[1]); let len = 0; for (let i = 1; i < pts.length; i++) len += hyp(pts[i - 1], pts[i]);

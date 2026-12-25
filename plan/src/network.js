@@ -50,14 +50,19 @@ function clusters(segs, signals = []) {
   const par = new Map(); for (const n of pos.keys()) par.set(n, n);
   const find = (n) => { while (par.get(n) !== n) { par.set(n, par.get(par.get(n))); n = par.get(n); } return n; };
   const degree = new Map(); for (const s of segs) { degree.set(s.a, (degree.get(s.a) || 0) + 1); degree.set(s.b, (degree.get(s.b) || 0) + 1); }
-  const sigSet = new Set(signals), nearSig = new Set();
-  for (const s of segs) { const c = cumLength(s.pts); s.ids.forEach((n, i) => { if (!sigSet.has(n)) return; if (c[i] <= 40) nearSig.add(s.a); if (s.len - c[i] <= 40) nearSig.add(s.b); }); }
+  const sigSet = new Set(signals), nearSig = new Set(), reach = new Set(), ends = new Map(), oneWay = new Set(); for (const s of segs) { for (const n of [s.a, s.b]) { const l = ends.get(n); if (l) l.push(s); else ends.set(n, [s]); if (!f(s) || !b(s)) oneWay.add(n); } }
+  for (const s of segs) { const c = cumLength(s.pts); s.ids.forEach((n, i) => { if (!sigSet.has(n)) return; if (c[i] <= 40) reach.add(s.a); if (s.len - c[i] <= 40) reach.add(s.b); for (const at of owner(s, i, c)) nearSig.add(at); }); }
+  /** The junction a signal on the map belongs to: the one it stands on, else the first one along the street within 40 m, ahead of it where traffic goes one way. A side street a little further on is not part of it. */
+  function owner(s, i, c) {
+    if ((i === 0 || i === s.ids.length - 1) && degree.get(s.ids[i]) >= 3) return [s.ids[i]]; const q = [], seen = new Map(), go = (t, n, d) => { if (d <= 40 && !(seen.get(n) <= d)) { seen.set(n, d); q.push([d, n, t]); } }; if (b(s) || !f(s)) go(s, s.a, c[i]); if (f(s) || !b(s)) go(s, s.b, s.len - c[i]);
+    while (q.length) { q.sort((x, y) => x[0] - y[0]); const [d, n, from] = q.shift(); if (degree.get(n) >= 3) return [n]; for (const t of ends.get(n)) if (t !== from) { if (t.a === n && f(t)) go(t, t.b, d + t.len); if (t.b === n && b(t)) go(t, t.a, d + t.len); } } return [];
+  }
   const box = new Map(); for (const [n, p] of pos) box.set(n, [p[0], p[1], p[0], p[1]]);
   for (const s of [...segs].sort((x, y) => x.len - y.len)) {
     if (s.road.round || s.a === s.b || s.len > 30) continue;
     if (degree.get(s.a) < 3 && degree.get(s.b) < 3) continue;
     if (degree.get(s.a) < 2 || degree.get(s.b) < 2) continue;
-    if (s.len > 13 && !(nearSig.has(s.a) && nearSig.has(s.b) && s.len < 30)) continue;
+    if (s.len > 13 && !(s.len < 30 && reach.has(s.a) && reach.has(s.b) && ((nearSig.has(s.a) && nearSig.has(s.b)) || (oneWay.has(s.a) && oneWay.has(s.b))))) continue; // the corners of a divided road with signals
     const a = find(s.a), q = find(s.b); if (a === q) continue;
     const A = box.get(a), Q = box.get(q), U = [Math.min(A[0], Q[0]), Math.min(A[1], Q[1]), Math.max(A[2], Q[2]), Math.max(A[3], Q[3])];
     if (Math.hypot(U[2] - U[0], U[3] - U[1]) > 48) continue;

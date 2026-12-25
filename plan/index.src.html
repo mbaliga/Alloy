@@ -94,7 +94,10 @@ dialog.wide{width:min(620px,calc(100vw - 20px))}a.big{color:inherit;text-decorat
 }
 @media(max-width:560px){#row{flex-direction:column-reverse}#row #tools{align-self:stretch;justify-content:space-between}#side{bottom:calc(var(--edge) + var(--sab) + 3*var(--barh) + 3*var(--gap));max-height:42dvh}body.sheeton #row #ask{display:none}body.sheeton #side{bottom:calc(var(--edge) + var(--sab) + 2*var(--barh) + 2*var(--gap))}#pn b{max-width:120px}}
 /* a phone on its side */
-@media(max-height:520px) and (max-width:1000px){#side{left:auto;right:calc(var(--edge) + var(--sar) + var(--ctl) + 20px);width:320px;top:calc(var(--edge) + var(--sat));bottom:auto;max-height:calc(100dvh - 2*var(--edge) - var(--barh) - var(--gap))}#row{display:none}}
+@media(max-height:520px) and (max-width:1000px){#hl{max-width:calc(100vw - 2*var(--edge) - var(--sal) - var(--sar) - 316px)}#hr{flex-direction:row;height:var(--barh);top:calc(var(--edge) + var(--sat))}
+#bot{display:grid;grid-template-columns:auto minmax(0,1fr)}#row{display:contents}#note,#drawbar,#ask{grid-column:1/-1}#note,#drawbar{justify-self:center}#tools{grid-column:1}#bar{grid-column:2}body.sheeton #ask{display:none}#live .opt,#bar .tab span{display:none}
+#side{left:auto;right:calc(var(--edge) + var(--sar));width:320px;top:calc(var(--edge) + var(--sat) + var(--barh) + var(--gap));bottom:auto;max-height:calc(100dvh - 2*var(--edge) - var(--sat) - var(--sab) - 2*var(--barh) - 2*var(--gap))}}
+@media(max-height:520px) and (max-width:760px){#lv>span:nth-child(n+3){display:none}#bar .tab{padding:0 10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 body.ah-on #side{display:none!important}
 </style>

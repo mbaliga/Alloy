@@ -32,8 +32,11 @@ Three promises, in order:
 - Any place from OpenStreetMap by link or coordinates, or a map file. An invented sample district opens first
 - Streets: lanes, widths, footpaths, cycle tracks, parking, speed, one-way, closed. The street is drawn in section, to scale, against the real gap between its buildings
 - New streets that join what they touch, bridges, and four kinds of junction: signals with green times, give way, all give way, roundabout
-- Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make
-- Options side by side over an untouched map, with undo and locks
+- Plots: use, floor space ratio, coverage, setback, height limit. Plan works out floors, homes, jobs, people, parking and the trips they make. For a school these are the staff only: the children brought to it are not simulated, and the card and the comparison say so
+- Options side by side, with undo and locks. The map as it was opened is never overwritten
+- Corrections of the map: where OpenStreetMap is wrong or out of date, a street or a junction is put right on its card under Today. That holds in Today and in every option, is kept in the file and the history, and can be taken out again. A model cannot do it
+- One street is the pieces of one name that hang together. Two streets apart from each other that share a name stay two, on the map, in the list, in a request and in a comparison
+- A signal on the map belongs to the junction it stands at or before, so a side street close by gets none of its own
 - Drivers: each follows, changes lane, takes gaps, obeys signals and may re-route. Cars, two-wheelers, auto-rickshaws, buses and trucks, calm to pushy. A lane-free setting for Indian streets, where two-wheelers filter
 - People, jobs and trips in the buildings that already stand, guessed from their size, floors and use and marked as a guess
 - Comparison with the same drivers in each option, 95 % ranges and a plain verdict. The headline names the street that takes on the most traffic, and the map shows which streets gain and lose
@@ -51,11 +54,11 @@ Details and numbers: [`plan/validation/RESULTS.md`](../plan/validation/RESULTS.m
 
 | Checked | Result |
 | --- | --- |
-| Published engineering figures, 15 small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
+| Published engineering figures, 19 rows from small test roads | All inside their bands. A lane leaves a green light at 1,714 cars an hour (1,500 to 2,000 seen in the field) |
 | SUMO, same trips on central Helsinki's streets | Close up to busy traffic: 93 to 100 % of links agree. **They part once streets are full** (62 to 81 %) |
 | Busy give-way crossings | A little hopeful: trips take 4 to 22 % less time than in SUMO |
-| Tuning to a count | Finds a made-up truth again at seven junctions. On busy streets a long queue can be far off, 46 m in one case |
-| Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about 30 % too generous |
+| Tuning to a count | Finds a made-up truth again at seven junctions. On busy streets a queue can still be off, 14 m in the worst of twelve |
+| Indian mixed traffic | Two figures from Indo-HCM only. Wide roads come out about a third too generous |
 | **A real street with real counts** | **Not done** |
 
 So today Plan can say which option is likely better. It cannot say how long a queue on a given road will be.

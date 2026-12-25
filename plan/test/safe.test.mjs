@@ -39,7 +39,7 @@ for (const seed of [1, 2, 3, 4]) test(`whatever is asked of a plan, by a person 
 
 // ── undo
 test('the same slider moved in two options is two steps, and moved again and again in one is one', () => { const H = { undo: [], redo: [1], merge: null }, a = { active: 'o1' }, b = { active: 'o2' }; remember(H, a, 'far'); remember(H, a, 'far'); assert.equal(H.undo.length, 1); assert.deepEqual(H.redo, []); remember(H, b, 'far'); assert.equal(H.undo.length, 2); pause(H); remember(H, b, 'far'); assert.equal(H.undo.length, 3, 'looking at another option in between ends it'); remember(H, b); remember(H, b); assert.equal(H.undo.length, 5); for (let i = 0; i < 200; i++) remember(H, a); assert.equal(H.undo.length, 120); });
-test('one way, the other way and back gives the lanes there were', () => { const r = base.roads.find((q) => q.f === 2 && q.b === 2), at = (p) => resolve(p).roads.find((q) => q.id === r.id); let p = ok(fresh(), oneWay([at(fresh())])); assert.deepEqual([at(p).f, at(p).b], [2, 0]); p = ok(p, oneWay([at(p)], false)); assert.deepEqual([at(p).f, at(p).b], [0, 2]); p = ok(p, twoWay([at(p)])); assert.deepEqual([at(p).f, at(p).b], [2, 2]); });
+test('one way, the other way and back gives the lanes there were', () => { const r = base.roads.find((q) => q.f === 2 && q.b === 2), at = (p) => resolve(p).roads.find((q) => q.id === r.id); let p = ok(fresh(), oneWay([at(fresh())])); assert.deepEqual([at(p).f, at(p).b], [4, 0], 'on all its lanes'); p = ok(p, oneWay([at(p)], false)); assert.deepEqual([at(p).f, at(p).b], [0, 4]); p = ok(p, twoWay([at(p)])); assert.deepEqual([at(p).f, at(p).b], [2, 2]); });
 
 // ── what Plan starts with
 test('the drivers an area opens with fit the place, or Plan says that none do', () => {

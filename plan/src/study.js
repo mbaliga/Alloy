@@ -3,16 +3,17 @@
 import { buildNetwork } from './network.js';
 import { buildDemand } from './demand.js';
 import { Sim } from './sim.js';
-import { resolve } from './doc.js';
+import { resolve, optionOf } from './doc.js';
 import { plotFacts } from './zoning.js';
 import { blocks, livingIn, driveOf } from './people.js';
 import { countOnce } from './land.js';
 import { lineLength, cumLength, along, nearest } from './geo.js';
+import { streetKeys } from './street.js';
 
 const TODAY = new WeakMap(); // today's network, kept while the same map is open: every option gets today's traffic
 export function setUp(project, id = project.active, view = resolve(project, id)) {
   const make = (v) => buildNetwork(v.roads, { left: v.left, signals: v.signals, control: v.control, phasing: v.phasing, turns: v.turns, box: v.box }), net = make(view);
-  let today = null; if (id !== 'today') { const k = JSON.stringify([view.left, view.phasing, project.counts]), was = TODAY.get(project.base); today = was?.k === k ? was.net : make(resolve(project, 'today')); TODAY.set(project.base, { k, net: today }); }
+  let today = null; if (id !== 'today') { const k = JSON.stringify([view.left, view.phasing, project.counts, optionOf(project, 'today').ops]), was = TODAY.get(project.base); today = was?.k === k ? was.net : make(resolve(project, 'today')); TODAY.set(project.base, { k, net: today }); }
   const peak = project.traffic.peak, drive = driveOf(project), facts = countOnce(view.plots.map((p) => [p, plotFacts(p, peak, drive)])), homes = (which, list) => (project.blocks?.[which] || blocks(project.base, list, peak)).map((b) => ({ ...b, out: b.out * drive, in: b.in * drive })), here = homes(id, view.buildings);
   const demand = buildDemand(net, project.traffic, [...facts.map(([p, f]) => ({ key: 'plot:' + p.id, x: f.x, y: f.y, ring: p.ring, out: f.out, in: f.in, name: p.name })), ...here], today && { net: today, gen: homes('today', project.base.buildings) }), living = livingIn(view.buildings); for (const [, f] of facts) for (const k in living) living[k] += f[k];
   return { view, net, facts, demand, living };
@@ -75,13 +76,13 @@ export function compare(runs, ref = 'today') {
   return out;
 }
 /**
- * Which streets an option brings traffic to and takes it from. Pieces with one name are one street. roads: the streets of today and of the
+ * Which streets an option brings traffic to and takes it from. Pieces with one name that hang together are one street. roads: the streets of today and of the
  * option (view.source). As in compare(), the difference is taken run by run and has to stand clear of the noise.
  * Returns [{ key, name, cls, ids, was, now, diff, ci, verdict: 'more' | 'less' | '' }], the largest change first.
  */
 export function streetShift(runs, id, roads, ref = 'today') {
-  const R = runs[ref] || [], A = runs[id] || [], n = Math.min(R.length, A.length), G = new Map(), seen = new Set(); if (!n) return [];
-  for (const r of roads) { if (seen.has(r.id) || r.ring) continue; seen.add(r.id); const key = r.name || r.id; let g = G.get(key); if (!g) G.set(key, g = { key, name: r.name || '', cls: r.cls, ids: [], pieces: [], fresh: true }); g.ids.push(r.id); g.pieces.push(r); if (!r.added) g.fresh = false; }
+  const R = runs[ref] || [], A = runs[id] || [], n = Math.min(R.length, A.length), G = new Map(); if (!n) return []; const all = [...new Map([...roads].reverse().map((r) => [r.id, r])).values()].reverse(), keys = streetKeys(all);
+  for (const r of all) { if (r.ring) continue; const key = keys.get(r.id); let g = G.get(key); if (!g) G.set(key, g = { key, name: r.name || '', cls: r.cls, ids: [], pieces: [], fresh: true }); g.ids.push(r.id); g.pieces.push(r); if (!r.added) g.fresh = false; }
   return [...G.values()].map(({ pieces, ...g }) => { const span = carries(pieces), mean = (run) => streetMean(pieces, (id) => run.streets?.[id] || 0, span), a = R.slice(0, n).map(mean), b = A.slice(0, n).map(mean), d = stats(b.map((v, i) => v - a[i])), was = stats(a).mean, now = stats(b).mean; return { ...g, was, now, diff: d.mean, ci: d.ci, verdict: n < 3 || Math.abs(d.mean) <= d.ci || Math.abs(d.mean) < Math.max(10, 0.05 * was) ? '' : d.mean > 0 ? 'more' : 'less' }; }).sort((p, q) => Math.abs(q.diff) - Math.abs(p.diff));
 }
 /** Green times shared out by the traffic each approach had (Webster 1958): cycle = (1.5 L + 5) / (1 − Y). */
@@ -91,7 +92,7 @@ export function webster(j, flows, { sat = 1730 } = {}) {
 }
 
 /** What the runs depend on besides the steps of an option. A comparison made under another key is about another plan. */
-export const planKey = (p, minutes) => JSON.stringify([p.name, p.base.origin, p.base.box, p.base.roads.length, p.base.buildings.length, p.traffic, p.drivers, p.settings, p.counts || {}, minutes]);
+export const planKey = (p, minutes) => JSON.stringify([p.name, p.base.origin, p.base.box, p.base.roads.length, p.base.buildings.length, p.traffic, p.drivers, p.settings, p.counts || {}, optionOf(p, 'today').ops, minutes]);
 /** The runs that still belong to the plan as it is, by option. results: { optionId: { key, runs } }, made under `madeKey`. */
 export const liveRuns = (p, results, madeKey, key) => (madeKey === key ? Object.fromEntries(p.options.filter((o) => results[o.id]?.runs.length && results[o.id].key === JSON.stringify(o.ops)).map((o) => [o.id, results[o.id].runs])) : {});
 /**
