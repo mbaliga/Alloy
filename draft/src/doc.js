@@ -3,8 +3,10 @@
 //
 // v1 of the format holds the unit, the grid and pages with their guides and layers: frames, groups and shapes (rectangles, ellipses,
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
-import { defineOps, applyOps, tryOps, newId, stringify, readFile } from '../../packages/doc/src/index.js';
-import { isUnit, formatLength, UNIT_NAMES } from './units.js';
+import { defineOps, applyOps, newId, stringify, readFile, OpError } from '../../packages/doc/src/index.js';
+import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
+import { TYPES as CON_TYPES, DIM_TYPES, pageGeometry, refsProblem, measure, signOf, solvePage, constraintWords, nodeOfRef } from './constraints.js';
+import { isUnit, formatLength, UNIT_NAMES, UNITS, parseLength } from './units.js';
 import { find, walk, isLocked, isHidden, boxOf, isEmpty } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
@@ -68,7 +70,105 @@ const isShape = (n) => KINDS.includes(n.type);
 const shiftNode = (n, dx, dy) => { if (n.type !== 'group') translate(n, dx, dy); };
 const guideWords = (doc, g) => `The ${g.axis === 'x' ? 'vertical' : 'horizontal'} guide at ${where(doc, g)}`;
 
+const RESERVED = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'min', 'max', 'round', 'floor', 'ceil', 'pow', 'hypot', 'pi', 'tau', ...Object.keys(UNITS)]);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const TYPE_CAP = { coincident: 'Joined', parallel: 'Parallel', perpendicular: 'Square', equal: 'Equal', horizontal: 'Level', vertical: 'Upright', tangent: 'Touching', fixed: 'Fixed' };
+const fmtOf = (doc) => (v) => formatLength(v, doc.units, { withUnit: true });
+const exprWords = (e) => String(e && e.message ? e.message : e).replace(/^unknown parameter "(.+)"$/, 'there is no parameter called $1').replace(/^parameter cycle at "(.+)"$/, '$1 depends on itself');
+/** A dimension's number, checked: a length above 0, or an angle; angles keep the side they were drawn on. */
+function dimValue(type, v, now) {
+  const n = finite(v, type === 'angle' ? 'An angle' : 'A length');
+  if (type === 'angle') { if (!(Math.abs(n) > 0 && Math.abs(n) < 360)) throw new Error('An angle goes from just above 0° to just under 360°.'); return Math.sign(now || 1) * Math.abs(n); }
+  if (!(n > 0)) throw new Error(type === 'radius' ? 'A radius has to be above zero.' : 'A distance has to be above zero. To make two points meet, join them instead.');
+  return n;
+}
+/**
+ * A typed value or expression for a dimension: a length with or without a unit ("40", "1.5in", "10 + 2mm"), or an expression with
+ * parameters ("width / 2"), whose number is in the drawing's unit for a length and in degrees for an angle. Returns { value, expr? }.
+ */
+function valueOf(doc, type, text, now) {
+  if (type !== 'angle') { const r = parseLength(text, doc.units); if (!r.error) return { value: dimValue(type, r.mm, now), expr: null }; }
+  else { const n = Number(text.replace(/°\s*$/, '')); if (text.trim() !== '' && Number.isFinite(n)) return { value: dimValue(type, n, now), expr: null }; }
+  let v; try { v = makeScope(doc.params || []).ev(text); } catch (e) { throw new Error(`"${text}": ${exprWords(e)}.`); }
+  return { value: dimValue(type, type === 'angle' ? v : v * UNITS[doc.units], now), expr: text.trim() };
+}
+export { valueOf as dimensionValue };
+
 export const OPS = defineOps({
+  set_param: {
+    clean(op, doc) {
+      const name = String(op.name ?? '').trim(), expr = String(op.expr ?? '').trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) throw new Error('A parameter name starts with a letter and has only letters, digits and _ (such as width or hole_d).');
+      if (RESERVED.has(name.toLowerCase())) throw new Error(`"${name}" is a word the expressions use already. Pick another name.`);
+      if (!expr) throw new Error(`Give ${name} a value, such as 40 or width / 2.`);
+      try { checkSyntax(expr); const params = [...(doc.params || []).filter((q) => q.name !== name), { name, expr }]; makeScope(params).get(name); } catch (e) { throw new Error(`${name}: ${exprWords(e)}`); }
+      return { op: 'set_param', name, expr };
+    },
+    apply(doc, op) { const ps = (doc.params = doc.params || []), q = ps.find((x) => x.name === op.name); if (q) q.expr = op.expr; else ps.push({ name: op.name, expr: op.expr }); },
+    say: (op, doc) => `${op.name} ${(doc.params || []).some((q) => q.name === op.name) ? 'set to' : 'added as'} ${op.expr}`,
+  },
+  remove_param: {
+    clean(op, doc) {
+      const name = String(op.name ?? ''); if (!(doc.params || []).some((q) => q.name === name)) throw new Error(`There is no parameter called ${name}.`);
+      const uses = new RegExp(`(^|[^A-Za-z0-9_])${name}([^A-Za-z0-9_]|$)`);
+      const p = (doc.params || []).find((q) => q.name !== name && uses.test(q.expr)); if (p) throw new Error(`${p.name} uses ${name}. Change ${p.name} first.`);
+      for (const pg of doc.pages) { const c = (pg.constraints || []).find((k) => k.expr && uses.test(k.expr)); if (c) throw new Error(`${cap(constraintWords(pg, c, fmtOf(doc)))} uses ${name}. Change it first.`); }
+      return { op: 'remove_param', name };
+    },
+    apply(doc, op) { doc.params = doc.params.filter((q) => q.name !== op.name); },
+    say: (op) => `${op.name} removed`,
+  },
+  add_constraint: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), type = op.type; if (!CON_TYPES.includes(type)) throw new Error(`"${type}" is not a constraint Draft knows.`);
+      const refs = Array.isArray(op.refs) ? op.refs.map(String) : []; const geo = pageGeometry(p), why = refsProblem(type, refs, geo); if (why) throw new Error(why);
+      if (new Set(refs).size !== refs.length) throw new Error('A constraint needs two different things.');
+      const c = { op: 'add_constraint', page: op.page, id: ctx.newId('k'), type, refs };
+      if (op.axis !== undefined) { if (type !== 'distance' || !['x', 'y'].includes(op.axis) || refs.some((r) => !(r in geo.points))) throw new Error('Only a distance between two points can be taken across (x) or down (y).'); c.axis = op.axis; }
+      if (op.diameter !== undefined) { if (type !== 'radius') throw new Error('Only a circle has a diameter.'); c.diameter = !!op.diameter; }
+      if (DIM_TYPES.includes(type)) {
+        const now = measure(geo, c); c.value = now;
+        if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(c, valueOf(doc, type, String(op.expr), now));
+        else if (op.value !== undefined) c.value = dimValue(type, op.value, now);
+        if (op.dim !== undefined) c.dim = { off: finite(op.dim && op.dim.off !== undefined ? op.dim.off : 0, 'A dimension offset') };
+        if (op.driving === false) c.driving = false;
+      }
+      return c;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), { op: _, page, ...c } = op; const sign = signOf(p, c); if (sign !== undefined) c.sign = sign;
+      (p.constraints = p.constraints || []).push(c);
+    },
+    say: (op, doc) => `${cap(constraintWords(pageOf(doc, op.page), op, fmtOf(doc)))} added`,
+    targets: (op, doc) => [...new Set(op.refs.map(nodeOfRef))].filter((id) => find(pageOf(doc, op.page), id)),
+  },
+  set_constraint: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), c = (p.constraints || []).find((k) => k.id === op.id); if (!c) throw new Error('That constraint is no longer on this page.');
+      const o = { op: 'set_constraint', page: op.page, id: op.id };
+      if (op.expr !== undefined || op.value !== undefined) {
+        if (!DIM_TYPES.includes(c.type)) throw new Error(`${TYPE_CAP[c.type]} has no value to change.`);
+        const now = c.value; if (op.expr !== undefined && op.expr !== null && String(op.expr).trim() !== '') Object.assign(o, valueOf(doc, c.type, String(op.expr), now)); else { o.value = dimValue(c.type, op.value, now); o.expr = null; }
+      }
+      if (op.off !== undefined) o.off = finite(op.off, 'A dimension offset');
+      if (op.driving !== undefined) { if (!DIM_TYPES.includes(c.type)) throw new Error('Only a dimension can be made reference only.'); o.driving = !!op.driving; }
+      if (Object.keys(o).length === 3) throw new Error('Nothing to change.');
+      return o;
+    },
+    apply(doc, op) {
+      const c = pageOf(doc, op.page).constraints.find((k) => k.id === op.id);
+      if (op.value !== undefined) c.value = op.value; if (op.expr === null) delete c.expr; else if (op.expr !== undefined) c.expr = op.expr;
+      if (op.off !== undefined) c.dim = { ...(c.dim || {}), off: op.off };
+      if (op.driving === false) c.driving = false; else if (op.driving === true) delete c.driving;
+    },
+    say: (op, doc) => { const p = pageOf(doc, op.page), c = p.constraints.find((k) => k.id === op.id); return op.value !== undefined ? `${cap(constraintWords(p, c, fmtOf(doc)))} set to ${c.type === 'angle' ? Math.round(Math.abs(op.value) * 100) / 100 + '°' : formatLength(op.value, doc.units, { withUnit: true })}${op.expr ? ` (${op.expr})` : ''}` : op.driving !== undefined ? `${cap(constraintWords(p, c, fmtOf(doc)))} made ${op.driving ? 'driving' : 'reference only'}` : `${cap(constraintWords(p, c, fmtOf(doc)))} moved`; },
+    targets: (op, doc) => { const p = pageOf(doc, op.page), c = p.constraints.find((k) => k.id === op.id); return op.off !== undefined && op.value === undefined && op.driving === undefined ? [] : [...new Set(c.refs.map(nodeOfRef))].filter((id) => find(p, id)); },
+  },
+  remove_constraints: {
+    clean(op, doc) { const p = pageOf(doc, op.page), ids = Array.isArray(op.ids) ? op.ids : []; if (!ids.length || !ids.every((id) => (p.constraints || []).some((k) => k.id === id))) throw new Error('Those constraints are no longer on this page.'); return { op: 'remove_constraints', page: op.page, ids: [...new Set(ids)] }; },
+    apply(doc, op) { const p = pageOf(doc, op.page); p.constraints = p.constraints.filter((k) => !op.ids.includes(k.id)); },
+    say: (op, doc) => { const p = pageOf(doc, op.page); return op.ids.length === 1 ? `${cap(constraintWords(p, p.constraints.find((k) => k.id === op.ids[0]), fmtOf(doc)))} removed` : `${op.ids.length} constraints removed`; },
+  },
   rename_drawing: {
     clean(op) { const name = String(op.name ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80); if (!name) throw new Error('A drawing needs a name.'); return { op: 'rename_drawing', name }; },
     apply(doc, op) { doc.name = op.name; },
@@ -449,8 +549,33 @@ export const OPS = defineOps({
 });
 
 /** Apply ops as `actor` ('person' from the UI). Returns { doc, steps, log } or throws an OpError with a plain message; `doc` is untouched. */
-export const act = (doc, ops, actor = 'person') => applyOps(OPS, doc, ops, { actor });
-export const tryAct = (doc, ops, actor = 'person') => tryOps(OPS, doc, ops, { actor });
+// Ops that move layers hold them where the step put them while the rest of the drawing settles round them.
+const HOLDS = { move_nodes: (op) => op.ids, set_box: (op) => [op.id], set_path: (op) => [op.id], set_text: (op) => [op.id], fillet: (op) => [op.id] };
+/**
+ * After the steps: every page with constraints is solved again. Expressions are read with the current parameters, what the steps moved
+ * holds still, and a page that cannot be solved refuses the whole change in words. Constraints on points that are gone are dropped.
+ */
+function settle(r) {
+  const doc = r.doc, holds = new Map(), touched = new Set();
+  for (const st of r.steps) { const p = st.op.page; if (p) touched.add(p); if (st.op.op === 'set_param' || st.op.op === 'remove_param') for (const pg of doc.pages) touched.add(pg.id); const h = HOLDS[st.op.op]; if (h && p) { const set = holds.get(p) || new Set(); const pg = doc.pages.find((q) => q.id === p); for (const id of h(st.op)) for (const d of deep(pg, [id])) set.add(d); holds.set(p, set); } }
+  let dropped = 0;
+  for (const pg of doc.pages) {
+    if (!touched.has(pg.id) || !(pg.constraints || []).length) continue;
+    const values = {};
+    for (const c of pg.constraints) if (c.expr) { try { values[c.id] = valueOf(doc, c.type, c.expr, c.value).value; c.value = values[c.id]; } catch (e) { throw new OpError(`${cap(constraintWords(pg, c, fmtOf(doc)))}: ${e.message}`, { index: r.steps.length - 1 }); } }
+    const s = solvePage(pg, { hold: holds.get(pg.id) || new Set(), values, fmt: fmtOf(doc) });
+    dropped += s.stale.length;
+    if (!s.ok) throw new OpError(`${s.words}${holds.get(pg.id) ? ' Change or delete the constraint first.' : ''}`, { index: r.steps.length - 1 });
+    if (!pg.constraints.length) delete pg.constraints;
+  }
+  if (dropped) r.log.push(`${dropped} ${dropped === 1 ? 'constraint' : 'constraints'} on points that are gone ${dropped === 1 ? 'was' : 'were'} taken off`);
+  return r;
+}
+export const act = (doc, ops, actor = 'person') => settle(applyOps(OPS, doc, ops, { actor }));
+export function tryAct(doc, ops, actor = 'person') {
+  try { return { ok: true, ...act(doc, ops, actor) }; }
+  catch (e) { if (!(e instanceof OpError)) throw e; return { ok: false, doc, error: e.message, index: e.index, op: e.op }; }
+}
 
 /** The drawing as a file: stable key order, one guide per line. */
 export const toFile = (doc) => stringify(doc, { lines: ['guides', 'nodes'] }) + '\n';
@@ -476,5 +601,7 @@ export function fromFile(text) {
     for (const g of p.guides) if (typeof g.id !== 'string' || (g.axis !== 'x' && g.axis !== 'y') || !Number.isFinite(g.pos)) throw new Error(`This drawing is damaged: guide ${g.id ?? '?'} is not a guide.`);
   }
   d.grid = { ...GRID_DEFAULT, ...(d.grid || {}) };
+  if (d.params !== undefined) { if (!Array.isArray(d.params) || !d.params.every((q) => q && typeof q.name === 'string' && typeof q.expr === 'string')) throw new Error('This drawing is damaged: its parameters are not a list of names and values.'); }
+  for (const p of d.pages) if (p.constraints !== undefined) { if (!Array.isArray(p.constraints) || !p.constraints.every((c) => c && typeof c.id === 'string' && CON_TYPES.includes(c.type) && Array.isArray(c.refs) && c.refs.every((r) => typeof r === 'string'))) throw new Error(`This drawing is damaged: the constraints on ${p.name} cannot be read.`); }
   return d;
 }
