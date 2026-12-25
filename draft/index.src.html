@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
+<title>Alloy Draft</title>
+<!--@head-->
+<!--@alloy-theme-meta-->
+<meta name="format-detection" content="telephone=no">
+<style>
+/*@alloy-tokens*/
+:root{--mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
+--edge:16px;--gap:8px;--ctl:40px;--pad:4px;--barh:calc(var(--ctl) + 2*var(--pad));--rul:22px}
+@media(pointer:coarse){:root{--ctl:44px}}
+@media(max-width:899px){:root{--edge:10px;--gap:6px}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ground);color:var(--ink);font:13.5px/1.45 var(--sans);overscroll-behavior:none}
+button,select,input{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer;padding:0}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}[hidden]{display:none!important}
+.glass{background:var(--glass);backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2);border-radius:20px}
+.mono{font-family:var(--mono);text-transform:uppercase;letter-spacing:.1em;font-size:10.5px}
+.ic{display:block;flex:none}
+#cv{position:fixed;left:calc(var(--sal) + var(--rul));top:calc(var(--sat) + var(--rul));right:0;bottom:0;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+.rul{position:fixed;display:block;touch-action:none;z-index:5;background:var(--ground)}
+#rx{left:calc(var(--sal) + var(--rul));right:0;top:var(--sat);height:var(--rul);cursor:row-resize}
+#ry{left:var(--sal);top:calc(var(--sat) + var(--rul));bottom:0;width:var(--rul);cursor:col-resize}
+#corner{position:fixed;left:var(--sal);top:var(--sat);width:var(--rul);height:var(--rul);z-index:6;background:var(--ground);display:grid;place-items:center;color:var(--faint)}
+#vig{position:fixed;inset:0;pointer-events:none;z-index:1;background:linear-gradient(to bottom,rgba(var(--vignette-rgb),.45),transparent 110px,transparent calc(100% - 140px),rgba(var(--vignette-rgb),.5))}
+.top{position:fixed;z-index:12;top:calc(var(--sat) + var(--rul) + var(--edge));display:flex;align-items:center;gap:var(--gap);height:var(--barh);padding:var(--pad)}
+#hl{left:calc(var(--sal) + var(--rul) + var(--edge));padding-right:16px}#hr{right:calc(var(--edge) + var(--sar))}
+#logo{width:70px;height:40px;object-fit:cover;margin:0 -4px 0 -2px}
+#pn{display:flex;flex-direction:column;line-height:1.2;min-width:0}#pn span{color:var(--acc);font-weight:600}#pn b{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px}
+.ib{width:var(--ctl);height:var(--ctl);display:grid;place-items:center;border-radius:14px;color:var(--ink)}.ib:hover:not(:disabled){background:rgba(var(--ink-rgb),.08)}.ib.on{color:var(--acc)}
+#bot{position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(var(--edge) + var(--sab));display:flex;align-items:center;gap:var(--gap);padding:var(--pad);max-width:calc(100vw - 2*var(--edge) - var(--rul))}
+.chip{height:var(--ctl);padding:0 12px;border-radius:14px;display:flex;align-items:center;gap:6px;white-space:nowrap}.chip:hover{background:rgba(var(--ink-rgb),.08)}.chip.on{color:var(--acc)}
+select.chip{appearance:none;-webkit-appearance:none;background:none;border:0;padding:0 12px}
+.fld{display:flex;align-items:center;gap:6px;height:var(--ctl);padding:0 4px 0 10px}
+.fld input{width:76px;height:32px;border-radius:10px;border:0;background:rgba(var(--ink-rgb),.08);padding:0 8px;text-align:right}
+.fld input.bad{box-shadow:inset 0 0 0 1.5px var(--bad)}
+.sep{width:1px;height:20px;background:rgba(var(--ink-rgb),.14)}
+#zoomv{min-width:64px;justify-content:center}
+.menu{position:fixed;z-index:30;padding:6px;display:flex;flex-direction:column;min-width:190px}
+.menu button{display:flex;justify-content:space-between;gap:24px;height:var(--ctl);padding:0 12px;border-radius:12px;align-items:center}.menu button:hover{background:rgba(var(--ink-rgb),.08)}
+.menu kbd{font:10.5px var(--mono);color:var(--dim)}
+#gpop{position:fixed;z-index:30;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:236px}
+#gpop .row{display:flex;gap:6px;align-items:center}#gpop input{flex:1;min-width:0;height:var(--ctl);border-radius:12px;border:0;background:rgba(var(--ink-rgb),.08);padding:0 10px}
+#gpop input.bad{box-shadow:inset 0 0 0 1.5px var(--bad)}#gpop .err{color:var(--bad);font-size:12.5px}
+#note{position:fixed;z-index:20;left:50%;transform:translateX(-50%);bottom:calc(var(--edge) + var(--sab) + var(--barh) + var(--gap));padding:8px 14px;max-width:min(560px,calc(100vw - 40px));font-size:13px;display:flex;gap:12px;align-items:center}
+#note a{color:var(--acc);cursor:pointer;white-space:nowrap}
+.tip{width:22px;height:22px;border-radius:50%;font:600 11px var(--mono);color:var(--dim);display:inline-grid;place-items:center}
+.tipbox{font-size:12.5px;color:var(--dim);max-width:280px}
+#sheet{position:fixed;z-index:25;padding:14px;display:flex;flex-direction:column;gap:10px;right:calc(var(--edge) + var(--sar));top:calc(var(--sat) + var(--rul) + var(--edge) + var(--barh) + var(--gap));width:300px}
+#sheet h3{margin:0}#sheet .line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:var(--ctl)}
+@media(max-width:899px){#bot .wide{display:none}#sheet{left:calc(var(--edge) + var(--sal));right:calc(var(--edge) + var(--sar));top:auto;bottom:calc(var(--edge) + var(--sab) + var(--barh) + var(--gap));width:auto;border-radius:20px}#pn b{max-width:120px}}
+@media(pointer:coarse){.fld input,#gpop input,select.chip{font-size:16px}.fld input{height:40px}}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Drawing canvas"></canvas>
+<canvas id="rx" class="rul" aria-label="Top ruler: drag down for a horizontal guide"></canvas>
+<canvas id="ry" class="rul" aria-label="Left ruler: drag right for a vertical guide"></canvas>
+<div id="corner" class="mono" title="Units"></div>
+<div id="vig"></div>
+<div id="hl" class="top glass"><!--@logo--><div id="pn"><span class="mono">Draft</span><b id="dname">Untitled</b></div></div>
+<div id="hr" class="top glass">
+  <button class="ib" id="undo" data-act="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+  <button class="ib" id="redo" data-act="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+  <button class="ib" id="theme" data-act="theme" aria-label="Light or dark" title="Light or dark"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg></button>
+  <button class="ib" id="set" data-act="settings" aria-label="Settings" title="Settings"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+</div>
+<div id="bot" class="glass">
+  <select id="page" class="chip mono" aria-label="Page" title="Page"></select>
+  <button class="ib" data-act="addpage" aria-label="Add a page" title="Add a page"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  <span class="sep wide"></span>
+  <button class="chip mono" id="gridb" data-act="grid" aria-pressed="true" title="Show the grid">Grid</button>
+  <button class="chip mono wide" id="snapb" data-act="snap" aria-pressed="true" title="Snap guides to the grid">Snap</button>
+  <label class="fld wide mono" title="Grid size: any unit, such as 5mm or 0.25in">Size <input id="gsize" inputmode="decimal" aria-label="Grid size" autocomplete="off"></label>
+  <select id="units" class="chip mono wide" aria-label="Units" title="Units"></select>
+  <span class="sep"></span>
+  <button class="chip mono" id="zoomv" data-act="zoommenu" aria-haspopup="menu" title="Zoom">100%</button>
+</div>
+<div id="note" class="glass" role="status" hidden></div>
+<div id="gpop" class="glass" role="dialog" aria-label="Guide" hidden>
+  <div class="mono" id="gp-t">Guide</div>
+  <div class="row"><input id="gp-pos" inputmode="decimal" aria-label="Guide position" autocomplete="off"><button class="chip mono on" data-act="gp-set">Set</button></div>
+  <div class="err" id="gp-err" hidden></div>
+  <div class="row"><button class="chip mono" data-act="gp-lock" id="gp-lock">Lock</button><button class="chip mono" data-act="gp-del" id="gp-del">Delete</button><button class="chip mono" data-act="gp-close" style="margin-left:auto">Close</button></div>
+</div>
+<div id="sheet" class="glass" role="dialog" aria-label="Settings" hidden>
+  <div class="line"><h3 class="mono">Settings</h3><button class="ib" data-act="settings" aria-label="Close settings"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="line"><span>Units</span><select id="units2" class="chip mono" aria-label="Units"></select></div>
+  <label class="line"><span>Grid size</span><span class="fld mono" style="padding:0"><input id="gsize2" inputmode="decimal" aria-label="Grid size" autocomplete="off"></span></label>
+  <label class="line"><span>Major line every</span><span class="fld mono" style="padding:0"><input id="gevery" inputmode="numeric" aria-label="Cells between major lines" autocomplete="off"></span></label>
+  <div class="line"><span>Snap guides to the grid</span><button class="chip mono" id="snapb2" data-act="snap" aria-pressed="true">On</button></div>
+  <div class="line"><span>Guides on this page <button class="tip" data-act="tip" aria-label="About guides" aria-expanded="false">i</button></span><button class="chip mono" data-act="clearguides">Clear</button></div>
+  <div class="tipbox" id="tip-guides" hidden>Drag from a ruler to add a guide. Drag it back onto the ruler to remove it. Double-click or double-tap a guide to type its position, lock it or delete it.</div>
+  <div class="line"><span>Sounds</span><button class="chip mono" id="soundb" data-act="sound" aria-pressed="true">On</button></div>
+</div>
+<!--@app-->
+</body>
+</html>

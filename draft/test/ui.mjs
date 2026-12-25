@@ -1,0 +1,71 @@
+// The built app in a real browser engine, on a desktop and a phone: a guide is pulled out of a ruler, typed, locked and undone;
+// units, the grid and the zoom change; the theme switches; the drawing survives a reload; nothing leaves the browser.
+//   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
+const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
+if (shots) fs.mkdirSync(shots, { recursive: true });
+let chromium; try { ({ chromium } = await import(process.env.PLAYWRIGHT || 'playwright')); } catch { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
+const srv = http.createServer((q, r) => { if (q.url !== '/') { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': 'text/html' }); r.end(fs.readFileSync(page)); });
+await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${srv.address().port}/`;
+const b = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--no-sandbox'] });
+
+async function open(o = {}, c0 = null) {
+  const c = c0 || await b.newContext({ viewport: { width: 1360, height: 820 }, ...o }), p = await c.newPage(), bad = [], out = [];
+  p.on('pageerror', (e) => bad.push(e.stack)); p.on('console', (m) => { if (m.type() === 'error') bad.push(m.text()); }); p.on('request', (r) => { if (!/^(blob|data):/.test(r.url()) && !r.url().startsWith(url)) out.push(r.url()); });
+  await p.goto(url); await p.waitForFunction(() => window.__draft?.ready);
+  return { c, p, bad, out, shot: async (n) => { if (shots) { await p.waitForTimeout(150); await p.screenshot({ path: path.join(shots, n + '.png') }); } } };
+}
+const ok = async ({ bad, out }) => { assert.deepEqual(bad, []); assert.deepEqual(out, [], 'nothing leaves the browser'); };
+const st = (p, f) => p.evaluate(f);
+const guides = (p) => st(p, () => window.__draft.S.doc.pages.find((q) => q.id === window.__draft.S.page).guides);
+async function screenOf(p, axis, pos) { return st(p, ([a, v]) => { const { S } = window.__draft, r = document.querySelector('#cv').getBoundingClientRect(); return a === 'x' ? r.left + (v - S.cam.x) * S.cam.z : r.top + (v - S.cam.y) * S.cam.z; }, [axis, pos]); }
+
+const TESTS = {
+  async 'desktop: a guide is pulled from the ruler, snapped, typed in another unit, locked, removed and undone'() {
+    const t = await open(), { p, shot } = t;
+    await st(p, () => { const d = window.__draft; d.S.cam = { x: -10, y: -10, z: 4 }; });
+    const rx = await p.locator('#rx').boundingBox(), cvb = await p.locator('#cv').boundingBox();
+    await p.mouse.move(rx.x + 300, rx.y + 10); await p.mouse.down(); await p.mouse.move(rx.x + 300, cvb.y + 163, { steps: 6 }); await p.mouse.up();
+    let g = await guides(p); assert.equal(g.length, 1); assert.equal(g[0].axis, 'y'); assert.equal(g[0].pos % 10, 0, 'snapped to the 10 mm grid'); await shot('guide');
+    const y = await screenOf(p, 'y', g[0].pos); await p.mouse.dblclick(cvb.x + 500, y); await p.waitForSelector('#gpop:not([hidden])');
+    await p.fill('#gp-pos', '1in'); await p.press('#gp-pos', 'Enter'); g = await guides(p); assert.ok(Math.abs(g[0].pos - 25.4) < 1e-9, 'a length in inches in a millimetre drawing');
+    await p.click('#gp-lock'); assert.equal((await guides(p))[0].locked, true); assert.equal(await p.isDisabled('#gp-del'), true); await shot('locked');
+    const y2 = await screenOf(p, 'y', 25.4); await p.click('[data-act=gp-close]'); await p.mouse.move(cvb.x + 500, y2); await p.mouse.down(); await p.mouse.move(cvb.x + 500, y2 + 80, { steps: 5 }); await p.mouse.up();
+    assert.equal((await guides(p))[0].pos, 25.4, 'a locked guide does not move');
+    await p.keyboard.press('Control+z'); assert.equal((await guides(p))[0].locked, undefined, 'undo takes the lock back');
+    await p.mouse.move(cvb.x + 500, y2); await p.mouse.down(); await p.mouse.move(rx.x + 500, rx.y + 8, { steps: 8 }); await p.mouse.up();
+    assert.equal((await guides(p)).length, 0, 'dragged back onto its ruler, the guide goes'); await p.click('#note a'); assert.equal((await guides(p)).length, 1, 'and Undo in the note brings it back');
+    await ok(t); await t.c.close();
+  },
+  async 'desktop: units, grid size, zoom and theme; the rulers follow; the drawing survives a reload'() {
+    const t = await open(), { p, shot, c } = t;
+    await p.selectOption('#units', 'in'); assert.equal(await p.textContent('#corner'), 'in'); assert.equal(await p.inputValue('#gsize'), '0.3937');
+    await p.fill('#gsize', '5mm'); await p.press('#gsize', 'Enter'); assert.equal(await st(p, () => window.__draft.S.doc.grid.size), 5);
+    await p.fill('#gsize', 'abc'); await p.press('#gsize', 'Enter'); assert.equal(await p.getAttribute('#gsize', 'class'), 'bad'); assert.equal(await st(p, () => window.__draft.S.doc.grid.size), 5);
+    await p.click('#gridb'); assert.equal(await st(p, () => window.__draft.S.doc.grid.show), false); await p.click('#gridb');
+    await p.click('#zoomv'); await p.click('[data-zoom="Zoom to 100%"]'); await p.waitForFunction(() => document.querySelector('#zoomv').textContent === '100%');
+    const cvb = await p.locator('#cv').boundingBox(); await p.mouse.move(cvb.x + 400, cvb.y + 300); const z0 = await st(p, () => window.__draft.S.cam.z); await p.keyboard.down('Control'); await p.mouse.wheel(0, -300); await p.keyboard.up('Control');
+    assert.ok(await st(p, () => window.__draft.S.cam.z) > z0, 'Ctrl+wheel zooms in'); await p.keyboard.press('Shift+Digit1'); await shot('inches');
+    const dark = await st(p, () => getComputedStyle(document.body).backgroundColor); await p.click('#theme'); assert.equal(await st(p, () => document.body.classList.contains('light')), true); assert.notEqual(await st(p, () => getComputedStyle(document.body).backgroundColor), dark); await shot('light');
+    await st(p, () => { const d = window.__draft; d.change([{ op: 'add_guide', page: d.S.page, axis: 'x', pos: 42 }]); });
+    await p.waitForTimeout(700); const t2 = await open({}, c); const back = await st(t2.p, () => window.__draft.S.doc);
+    assert.equal(back.units, 'in'); assert.equal(back.grid.size, 5); assert.equal(back.pages[0].guides.at(-1).pos, 42); assert.equal(await st(t2.p, () => document.body.classList.contains('light')), true);
+    await ok(t); await ok(t2); await c.close();
+  },
+  async 'phone: nothing spills off the screen, every control is a 44 px target, one finger pans and pages can be added'() {
+    const t = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), { p, shot } = t;
+    assert.equal(await st(p, () => document.documentElement.scrollWidth - innerWidth), 0);
+    const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
+    assert.deepEqual(small, []); const bot = await p.locator('#bot').boundingBox(); assert.ok(bot.x >= 0 && bot.x + bot.width <= 390, 'the bottom bar fits');
+    const x0 = await st(p, () => window.__draft.S.cam.x), cvb = await p.locator('#cv').boundingBox();
+    const cdp = await t.c.newCDPSession(p); const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await tp('touchStart', cvb.x + 200, cvb.y + 300); for (let i = 1; i <= 6; i++) await tp('touchMove', cvb.x + 200 - i * 15, cvb.y + 300); await tp('touchEnd');
+    assert.ok(await st(p, () => window.__draft.S.cam.x) > x0, 'a one-finger drag pans');
+    await p.tap('[data-act=addpage]'); assert.equal(await st(p, () => window.__draft.S.doc.pages.length), 2); await p.tap('#set'); await p.waitForSelector('#sheet:not([hidden])'); await shot('phone-settings');
+    const sh = await p.locator('#sheet').boundingBox(); assert.ok(sh.x >= 0 && sh.x + sh.width <= 390); await ok(t); await t.c.close();
+  },
+};
+
+let failed = 0;
+for (const [name, fn] of Object.entries(TESTS)) { try { await fn(); console.log('ok -', name); } catch (e) { failed++; console.log('not ok -', name, '\n', e.stack); } }
+await b.close(); srv.close(); process.exit(failed ? 1 : 0);
