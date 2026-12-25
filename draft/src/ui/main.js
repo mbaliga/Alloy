@@ -844,7 +844,16 @@ $('#fname').addEventListener('change', () => { const v = $('#fname').value.trim(
 $('#fname').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#fname').blur(); if (e.key === 'Escape') { $('#fname').value = S.doc.name; $('#fname').blur(); } e.stopPropagation(); });
 /** The share sheet on an iPhone app opens only from a tap: when the tap is too long ago, a Save button stands in for it. */
 const askTap = (name, go) => new Promise((resolve) => { $('#files').hidden = false; $('#fsave-t').textContent = `${name} is ready.`; $('#fsave').hidden = false; tapWaiting = async () => resolve(await go()); });
+// Inside a Claude page preview, files go out through the preview's own save prompt, which takes SVG, PDF, PNG and JSON only.
+const previewSaver = window.claude && typeof window.claude.use === 'function' ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
+async function saveInPreview(host, blob, name) {
+  const as = /\.(svg|pdf|png|json)$/i.test(name) ? name : /\.alloy-draft$/i.test(name) ? name + '.json' : null;
+  if (!as) { note(`${name.split('.').pop().toUpperCase()} files cannot be saved from this preview. Open Draft on its own to save them.`); return false; }
+  try { await host.save({ filename: as, data: blob }); note(`Saved ${as}.`); blip(880); return true; }
+  catch (e) { if (e && e.code === 'declined') return false; note(`${as} could not be saved here. ${(e && e.message) || ''}`); blip(200, 0.08); return false; }
+}
 async function save(blob, name, notes = []) {
+  const host = await Promise.race([previewSaver, new Promise((r) => setTimeout(() => r(null), 30))]); if (host) return saveInPreview(host, blob, name);
   try {
     const r = await saveFile(blob, name, { askTap }); if (r === 'cancelled') return false;
     note(`${r === 'shared' ? 'Shared' : 'Saved'} ${name}.${notes.length ? ' ' + notes.join('. ') + '.' : ''}${r === 'saved' && inFrame ? ' If nothing downloads, this page sits inside another that blocks downloads: use Copy SVG, or open Draft on its own.' : ''}`); blip(880); return true;
