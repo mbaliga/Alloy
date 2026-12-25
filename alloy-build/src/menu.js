@@ -1,0 +1,15 @@
+// A small menu under a button: opened by a press, worked by pointer or keyboard, closed by Escape, by Tab or by a press beside it. The focus goes back to
+// where it came from, so nobody is left at the top of the page.
+/** ui: { h, page: the element menus go in, size(): [width, height] of the window }. Returns { open(at, items, from), close(back), shown }. items: [[text, small text, run]]; from: the control it belongs to, or a function that finds it again. */
+export function createMenu({ h, page, size }) {
+  let box = null, from = null; const back = () => { const e = typeof from === 'function' ? from() : from; e?.focus?.(); };
+  function close(home = true) { if (!box) return false; const b = box; box = null; b.remove(); if (home) back(); return true; }
+  function open(at, items, owner = at) {
+    close(false); from = owner; const all = items.map(([text, small, run]) => h('button', { type: 'button', role: 'menuitem', on: { click: () => { close(); run(); } } }, text, h('span', { text: small || '' })));
+    box = h('div', { className: 'glass menu', role: 'menu', on: { keydown: (e) => {
+      const i = all.indexOf(e.target), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key]; if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); } else if (to != null) { e.preventDefault(); all.at(to % all.length).focus(); } else if (e.key !== 'Enter' && e.key !== ' ') return; e.stopPropagation();
+    } } }, ...all); page.append(box);
+    const r = at.getBoundingClientRect(), [W, H] = size(); box.style.left = Math.max(8, Math.min(r.left, W - box.offsetWidth - 8)) + 'px'; box.style.top = Math.max(8, Math.min(r.bottom + 6, H - box.offsetHeight - 8)) + 'px'; all[0]?.focus();
+  }
+  return { open, close, get shown() { return !!box; }, outside: (t) => { if (box && !box.contains(t)) close(false); } };
+}

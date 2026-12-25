@@ -1,5 +1,6 @@
 // Snapping and typed sizes. Pure: tested without a page.
 import { cross, sub, add, dot, unit, left, along, dist, mid, onSegment, meet, len } from './geom.js';
+import { plain } from './typed.js';
 
 /**
  * Snap a plan point. ctx: { walls, points (extra corners), from (the last point, for angles), tol (mm, 10 px or so), grid (mm) }.
@@ -36,17 +37,20 @@ export function snap(q, { walls = [], points = [], ghosts = [], from = null, tol
 }
 
 export const UNIT = { mm: 1, cm: 10, m: 1000, ft: 304.8, "'": 304.8, in: 25.4, '"': 25.4 };
-/** Typed size to mm. "3.2" is in the document's unit; 3200mm, 3.2m, 12'6", 5ft 3in, 10+2.5 all work. NaN when it is not a size. */
+/** Typed size to mm. "3.2" is in the document's unit; 3200mm, 3.2m, 12'6", 12'-6 1/2", 5ft 3in, 10+2.5 all work. NaN when it is not a size. */
 export function parseLen(s, units = 'm') {
-  s = String(s).trim().toLowerCase().replace(/,/g, '.').replace(/[’′]/g, "'").replace(/[”″]/g, '"'); if (!s) return NaN;
+  s = plain(s, units).s.toLowerCase(); if (!s || /,/.test(s)) return NaN;
   if (/^[-+\d.\s*/()]+$/.test(s)) { try { const v = calc(s); return v * (units === 'm' ? 1000 : units === 'ft' ? 304.8 : 1); } catch (_) { return NaN; } }
-  const neg = s[0] === '-'; let t = 0, r = neg ? s.slice(1) : s, last = null; while (r) { const m = /^\s*(\d*\.?\d+)\s*(mm|cm|m|ft|in|'|")?/.exec(r); if (!m) return NaN; const u = m[2] || (last && UNIT[last] === 304.8 ? 'in' : null); if (!u) return NaN; t += Number(m[1]) * UNIT[u]; last = u; r = r.slice(m[0].length).trim(); } return neg ? -t : t;
+  const neg = s[0] === '-'; let t = 0, r = neg ? s.slice(1) : s; while (r) { const m = /^\s*(\d*\.?\d+)\s*(mm|cm|m|ft|in|'|")(?![a-z_])/.exec(r); if (!m) return NaN; t += Number(m[1]) * UNIT[m[2]]; r = r.slice(m[0].length).trim(); } return neg ? -t : t;
 }
 function calc(s) { let i = 0; const ws = () => { while (s[i] === ' ') i++; }, atom = () => { ws(); if (s[i] === '-') { i++; return -atom(); } if (s[i] === '+') { i++; return atom(); } if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') throw 0; return v; } const m = /^\d*\.?\d+/.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return Number(m[0]); }, prod = () => { let v = atom(); for (ws(); s[i] === '*' || s[i] === '/'; ws()) v = s[i++] === '*' ? v * atom() : v / atom(); return v; }, sum = () => { let v = prod(); for (ws(); s[i] === '+' || s[i] === '-'; ws()) v = s[i++] === '+' ? v + prod() : v - prod(); return v; }; const v = sum(); ws(); if (i < s.length) throw 0; return v; }
-/** The two halves of "4 x 3", "4; 3", "4 3" or "bay x 3". An x inside a name is not a break. */
-export const splitPair = (s) => { s = String(s).trim(); const a = /^[\s\d.,;x×*+/()'"-]*(?:(?:mm|cm|m|ft|in)\b[\s\d.,;x×*+/()'"-]*)*$/i.test(s) ? s.split(/\s*[x×;]\s*|\s+(?=\d)/i) : s.split(/\s*[×;]\s*|\s+x\s+|(?<=\d)x(?=[\d(])/i); return a; };
+/** The two halves of "4 x 3", "4; 3", "4 3", 12'6" x 10' or "bay x 3", from plain text. An x inside a name is not a break, and "6 1/2" is not two sizes. */
+export function splitPair(s) {
+  s = String(s).trim(); const a = s.split(/\s*[×;]\s*|(?<=(?<![A-Za-z_]\w*)\d|[)'"]|\d\s?(?:mm|cm|m|ft|in))\s*x\s*|\s+x(?=[\s\d.(])\s*|(?<=\d)x(?=[\d(])/i); if (a.length > 1) return a;
+  return /^[\s\d.,+*/()'"-]*(?:(?:mm|cm|m|ft|in)\b[\s\d.,+*/()'"-]*)*$/i.test(s) && !/\d\s+\d+\/\d/.test(s) ? s.split(/,?\s+(?=\d)/) : a;
+}
 /** Two sizes, for a rectangle. */
-export function parsePair(s, units) { const p = splitPair(s).map((v) => parseLen(v, units)); return p.length === 2 && p.every((v) => v > 0) ? p : null; }
+export function parsePair(s, units) { const p = splitPair(plain(s, units).s).map((v) => parseLen(v, units)); return p.length === 2 && p.every((v) => v > 0) ? p : null; }
 
 /** Which semantic face of an element a surface normal is. Used by push and pull. */
 export function faceOf(o, normal, point) {

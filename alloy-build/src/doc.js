@@ -1,8 +1,9 @@
 // The building document: typed, versioned JSON in millimetres. Nothing edits geometry directly. The tools, the panels and the model all
 // send the ops in applyOps below, which validate, respect locks and return a new document (so every step can be undone).
 import { makeScope, checkSyntax, ExprError } from '../../packages/core/src/expr.js';
-import { ccw, tidy, area, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
+import { ccw, tidy, area, crossesItself, dist, len, sub, add, unit, left, along, dot, cross, meet, onSegment, mul, rot } from './geom.js';
 import { pathOf } from './path.js';
+import { zoneAt } from './sun.js';
 import { pinNames, wallMarks, followNames, carryNames, wallsRound } from './names.js';
 
 export const APP = 'alloy-build', VERSION = 3;
@@ -84,6 +85,8 @@ export const TYPES = {
     n2: N(1, 'Rows, for a grid', { unit: '×' }), dx2: N(0, 'Row step to the right', { any: true }), dy2: N(0, 'Row step up the plan', { any: true }), turn: N(0, 'Each copy turned by this many degrees more', { any: true, unit: '°' }), about: { kind: 'ptopt', tip: 'The point it turns about' } } },
 };
 
+/** Said when a new longitude brings its own clock along. */
+export const zoneWords = (site) => `Hours from UTC are now ${site.tz}, by the longitude and without summer time. Change them if the clocks there differ`;
 /** A building's own id. It never changes, so what is exported keeps its ids whatever the building is called. */
 const newUid = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 export function emptyDoc(name = 'Untitled') {
@@ -94,8 +97,19 @@ export function emptyDoc(name = 'Untitled') {
     elements: [], rooms: [], builds: [], underlays: [], targets: { habitable: 9.5, kitchen: 5, glazing: 0.1 },
   };
 }
+/** What a file must hold for anything to be drawn from it. Refused here, before it takes the place of another building. */
+function sound(d) {
+  const num = (v) => typeof v === 'number' && Number.isFinite(v), at = (v) => Array.isArray(v) && v.length === 2 && v.every(num), known = new Set(), obj = (x) => x && typeof x === 'object';
+  for (const l of d.levels) { if (!obj(l) || !l.id || !num(l.elev)) fail(`Level "${l?.name || l?.id || '?'}" has no height above the ground in the file`); known.add(l.id); l.name = String(l.name || l.id); if (!(num(l.height) && l.height > 0)) l.height = 3000; }
+  for (const r of d.rooms) { const n = r?.name || r?.id || '?'; if (!obj(r) || !at(r.at)) fail(`The room "${n}" has no position in the file`); if (r.walls && !Array.isArray(r.walls)) delete r.walls; r.name = String(r.name ?? ''); if (!USES.includes(r.use)) r.use = 'other'; }
+  for (const p of d.params) if (!obj(p) || !/^[A-Za-z_]\w*$/.test(p.name || '') || p.expr == null) fail(`The parameter "${p?.name || '?'}" in the file has no name or no size`); else p.expr = String(p.expr);
+  for (const b of d.builds) { if (!obj(b) || !b.id || !Array.isArray(b.layers) || !b.layers.length || !b.layers.every((l) => MATERIALS[l?.mat] && num(l.t) && l.t > 0)) fail(`The wall type "${b?.name || b?.id || '?'}" in the file has no sound layers`); b.name = String(b.name || b.id); }
+  for (const u of d.underlays) { if (!obj(u) || !u.id) fail('A drawing in the file has no id'); if (!known.has(u.level)) u.level = d.levels[0].id; if (!at(u.at)) u.at = [0, 0]; if (!(num(u.scale) && u.scale > 0)) u.scale = 1; if (!num(u.turn)) u.turn = 0; if (!num(u.fade)) u.fade = 0.5; if (!Array.isArray(u.off)) u.off = []; }
+  const fix = (o, was) => { for (const k of Object.keys(was)) if (typeof was[k] === 'number' && !num(o[k])) o[k] = was[k]; }, e = emptyDoc(); fix(d.site, e.site); fix(d.targets, e.targets); if (!['m', 'mm', 'ft'].includes(d.units)) d.units = 'm'; for (const x of d.elements) if (!obj(x) || x.id == null) fail('A part in the file has no id');
+}
 /** Any saved file brought up to this version, or a plain error. Never changes its input. */
-export function migrate(d) {
+export function migrate(d) { try { return upToDate(d); } catch (e) { if (e instanceof ExprError) fail(`${plainExpr(e)}, and the file uses it`); throw e; } }
+function upToDate(d) {
   if (!d || typeof d !== 'object' || d.app !== APP) fail('This is not an Alloy Build file');
   if (!(d.v <= VERSION)) fail('This file was made by a newer Alloy Build');
   const e = emptyDoc(), out = { ...e, ...clone(d) };
@@ -103,6 +117,7 @@ export function migrate(d) {
   out.site = { ...e.site, ...(d.site || {}) }; out.targets = { ...e.targets, ...(d.targets || {}) };
   if (!Array.isArray(out.levels) || !out.levels.length) out.levels = e.levels;
   for (const k of ['elements', 'rooms', 'params', 'builds', 'underlays']) if (!Array.isArray(out[k])) out[k] = [];
+  sound(out);
   const known = new Set(out.levels.map((l) => l.id)), walls = new Set();
   out.elements = out.elements.map((x) => { if (!TYPES[x?.type]) fail(`Unknown element type "${x?.type}" in the file`); return { ...normal(out, x, true), id: String(x.id), ...(x.locked ? { locked: true } : {}), ...(x.name ? { name: String(x.name) } : {}), ...(x.group ? { group: String(x.group) } : {}), ...(x.mark ? { mark: String(x.mark) } : {}) }; });
   for (const x of out.elements) { if (x.type === 'wall') walls.add(x.id); if (x.level != null && !known.has(x.level)) fail(`Element ${x.id} is on a level that is not in the file`); }
@@ -120,6 +135,8 @@ export const nextLevel = (d, id) => { const s = sortedLevels(d), i = s.findIndex
 export const storeyOf = (d, l) => { const up = nextLevel(d, l.id); return up ? Math.round((up.elev - l.elev) * 1e4) / 1e4 : l.height; };
 /** The height a level carries is always the one that is there: only the top level has one of its own. */
 const trueHeights = (d) => { for (const l of d.levels) l.height = storeyOf(d, l); };
+/** What removing a level does to the others: { by: its height, below, tall: the height the level below then has, above: [levels] }. */
+export function levelGone(d, id) { const l = levelOf(d, id), s = sortedLevels(d), i = s.indexOf(l), above = s.slice(i + 1), below = s[i - 1] || null; return { by: storeyOf(d, l), below, above, tall: below && above.length ? above[0].elev - below.elev : below?.height }; }
 export const scopeOf = (d) => makeScope(d.params);
 /** Numeric value of a field (a formula is evaluated); undefined for a blank optional one. */
 export function val(d, e, k, sc = scopeOf(d)) {
@@ -138,11 +155,7 @@ const P = (v, k) => { if (!Array.isArray(v) || v.length !== 2 || !v.every((x) =>
 function outline(v, k) {
   if (!Array.isArray(v) || v.length < 3 || v.length > 400) fail(`${k} needs 3 or more [x, y] points`);
   const p = tidy(ccw(v.map((q) => P(q, k)))); if (p.length < 3 || area(p) < 100) fail(`${k} encloses no area`);
-  for (let i = 0; i < p.length; i++) for (let j = i + 2; j < p.length; j++) { // refuse an outline that crosses itself
-    if (!i && j === p.length - 1) continue;
-    const a = p[i], b = p[i + 1], c = p[j], e = p[(j + 1) % p.length], s = (u, w, x) => Math.sign(cross(sub(w, u), sub(x, u)));
-    if (s(a, b, c) * s(a, b, e) < 0 && s(c, e, a) * s(c, e, b) < 0) fail(`${k} crosses itself`);
-  }
+  if (crossesItself(p)) fail(`${k} crosses itself`);
   return p;
 }
 /** An id that is leaving, or was given by hand: its number counts as used. */
@@ -165,6 +178,7 @@ function remark(d, was = null) {
     for (const [k, l] of groups) for (const e of l) if (e.mark !== got.get(k)) e.mark = got.get(k);
   }
 }
+const tooBowed = (L) => `This wall can bow out by ${Math.floor(L / 2)} mm at most, a half circle`;
 /** Checked and completed fields of an element. With `lenient`, unknown keys are dropped instead of refused. */
 function normal(d, e, lenient = false) {
   const T = TYPES[e.type] || fail(`Unknown element type "${e.type}". Use one of ${Object.keys(TYPES).join(', ')}`), out = { type: e.type }, sc = scopeOf(d);
@@ -194,7 +208,7 @@ function normal(d, e, lenient = false) {
     else if (f.kind === 'ids') { const l = [...new Set([].concat(v ?? []).map(String))]; if (!l.length) fail(`${T.label} needs ids`); out[k] = l; }
     else if (f.kind === 'build') { v = v || ''; if (v && !d.builds.some((b) => b.id === v)) { if (lenient) v = ''; else fail(`There is no wall type "${v}". There are ${[...d.builds.map((b) => b.id), ...Object.keys(BUILDS)].join(', ')}`); } out[k] = v; }
   }
-  if (e.type === 'wall') { const L = dist(out.a, out.b), bow = out.bow ? sc.ev(out.bow) : 0; if (Math.abs(bow) > L / 2 + 0.5) fail(`This wall can bow out by ${Math.floor(L / 2)} mm at most, a half circle`); if (Math.abs(bow) >= 1 && (out.lean || out.h2 !== '')) { if (lenient) { out.lean = 0; out.h2 = ''; } else fail('A curved wall cannot lean or have a sloping top yet'); } }
+  if (e.type === 'wall') { const L = dist(out.a, out.b), bow = out.bow ? sc.ev(out.bow) : 0; if (Math.abs(bow) > L / 2 + 0.5) { if (lenient) out.bow = Math.sign(bow) * Math.floor(L / 2); else fail(tooBowed(L)); } if (Math.abs(bow) >= 1 && (out.lean || out.h2 !== '')) { if (lenient) { out.lean = 0; out.h2 = ''; } else fail('A curved wall cannot lean or have a sloping top yet'); } }
   if (e.type === 'railing' && !out.pts && !out.around) fail('A railing needs pts, or around with the id of a stair');
   if (e.type === 'repeat') { const v = (k) => sc.ev(out[k]); if (v('n') * v('n2') > 400) fail('A repeat makes 400 copies at most'); if (v('n') > 1 && !v('dx') && !v('dy') && !v('turn')) fail('A repeat needs a step: dx, dy or turn'); if (v('n2') > 1 && !v('dx2') && !v('dy2')) fail('Rows need a step: dx2 or dy2'); }
   if (e.type === 'wall' && dist(out.a, out.b) < 10) fail('A wall needs two different points');
@@ -341,17 +355,19 @@ function keepLocked(was, d) {
 const WALLS = new Set(['add', 'add_walls', 'set', 'remove', 'move', 'move_corner', 'push', 'copy', 'explode', 'set_param', 'copy_level']), MOVES = new Set(['set', 'move', 'move_corner', 'push', 'set_param']);
 
 /**
- * Apply ops to a copy. Returns { doc, log, ids } (ids = elements added). Throws OpError with a plain message; then nothing has changed.
+ * Apply ops to a copy. Returns { doc, log, ids, changed } (ids = elements added; changed is false when a model's ops leave everything as it was). Throws OpError with a plain message; then nothing has changed.
  * actor 'user' may lock and unlock; anyone else ('ai') may not.
  */
 export function applyOps(doc, ops, more) { try { return runOps(doc, ops, more); } catch (e) { if (e instanceof ExprError) fail(plainExpr(e)); throw e; } }
+/** A building as text, without what is only kept to help: the count of ids given out, and the walls a name knows. */
+const asKept = ({ last, ...d }) => JSON.stringify({ ...d, rooms: d.rooms.map(({ walls, ...r }) => r).sort((a, b) => (a.id < b.id ? -1 : 1)) });
 function runOps(doc, ops, { actor = 'ai' } = {}) {
   const d = clone(doc), log = [], ids = [];
   if (!Array.isArray(ops)) fail('ops must be a list');
   const touch = (e) => { if (e.locked) fail(`${e.name || e.id} is locked. Unlock it first`); };
   const need = (id) => byId(d, id) || d.elements.find((e) => e.name && e.name === id) || fail(`There is no element "${id}"`);
   /** Elements an op names, by id, by name, or by the name of a group (all its members). */
-  const pick = (o) => [...new Set([].concat(o.ids ?? o.id ?? []).flatMap((id) => { const g = d.elements.filter((e) => e.group === id); return g.length && !byId(d, id) ? g : [need(id)]; }))];
+  const pick = (o) => { const l = [...new Set([].concat(o.ids ?? o.id ?? []).flatMap((id) => { const g = d.elements.filter((e) => e.group === id); return g.length && !byId(d, id) ? g : [need(id)]; }))]; if (!l.length) fail(`${o.op} needs the ids of the parts it is for`); return l; };
   const wantBuild = (v) => { if (v && !d.builds.some((b) => b.id === v)) { const n = d.builds.find((b) => b.name === v), k = Object.keys(BUILDS).find((x) => x === v || BUILDS[x].name === v); if (n) return n.id; if (k) { d.builds.push({ id: k, name: BUILDS[k].name, layers: BUILDS[k].layers.map(([mat, t]) => ({ mat, t })) }); return k; } } return v; };
   const say = (s) => log.push(s);
   const put = (spec) => {
@@ -372,6 +388,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
   const inRoom = (lv, at) => { const w = wallsRound(d, lv, at)?.join(), all = w ? d.rooms.filter((r) => r.level === lv && wallsRound(d, lv, r.at)?.join() === w) : []; return all.find((r) => r.walls?.join() === w) || all[0]; };
   const level = (ref) => d.levels.find((l) => l.id === ref || l.name === ref) || fail(`There is no level "${ref}"`);
   const mm = (v, k) => { const x = typeof v === 'string' ? scopeOf(d).ev(v) : v; if (!Number.isFinite(x)) fail(`${k} must be a number`); return x; };
+  const plain = () => (actor === 'user' ? '' : asKept(d)), start = plain(); let is = start; // what a model did is compared, so that a step without effect is not told as a change
   for (const op of ops) {
     if (!op || typeof op !== 'object') fail('An op must be an object'); if (WALLS.has(op.op)) pinNames(d); const was = d.rooms.length && MOVES.has(op.op) ? wallMarks(d) : null;
     switch (op.op) {
@@ -427,7 +444,7 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'set_build': { // a wall type: layers from the outside in
         const L = (Array.isArray(op.layers) ? op.layers : fail('A wall type needs layers')).map((l) => { const [mat, t] = Array.isArray(l) ? l : [l.mat, l.t], x = mm(t, 'A layer thickness'); if (!MATERIALS[mat]) fail(`A layer is made of one of ${Object.keys(MATERIALS).join(', ')}`); if (!(x > 0)) fail('A layer needs a thickness'); return { mat, t: x }; }); if (!L.length || L.length > 12) fail('A wall type has 1 to 12 layers'); if (L.every((l) => l.mat === 'air')) fail('A wall cannot be only air');
         const name = String(op.name || 'Wall type').slice(0, 60), old = d.builds.find((b) => b.id === op.id); if (old) { for (const e of d.elements) if (e.build === old.id) touch(e); Object.assign(old, { name: op.name ? name : old.name, layers: L }); } else { let id = op.id || 'b1', n = 1; if (!/^[\w-]{1,40}$/.test(id)) fail('An id is letters, digits, - and _'); while (!op.id && d.builds.some((b) => b.id === id)) id = 'b' + (++n); d.builds.push({ id, name, layers: L }); } say(`${old ? 'Changed' : 'Added'} wall type ${op.name || old?.name || name}`); break; }
-      case 'remove_build': { if (d.elements.some((e) => e.build === op.id)) fail('That wall type is still used'); d.builds = d.builds.filter((b) => b.id !== op.id); say('Removed a wall type'); break; }
+      case 'remove_build': { if (!d.builds.some((b) => b.id === op.id)) fail(`There is no wall type "${op.id}"`); if (d.elements.some((e) => e.build === op.id)) fail('That wall type is still used'); d.builds = d.builds.filter((b) => b.id !== op.id); say('Removed a wall type'); break; }
       case 'add_underlay': { const l = level(op.level ?? sortedLevels(d)[0].id), k = op.kind === 'dxf' ? 'dxf' : 'image', scale = op.scale == null ? 1 : mm(op.scale, 'scale'); if (!(scale > 0)) fail('scale must be more than 0'); if (!/^[\w-]{1,80}$/.test(op.asset || '')) fail('An underlay needs its file'); let n = 1; while (d.underlays.some((u) => u.id === 'u' + n)) n++; d.underlays.push({ id: 'u' + n, kind: k, asset: op.asset, name: String(op.name || 'Plan').slice(0, 80), level: l.id, at: op.at ? P(op.at, 'at') : [0, 0], scale, turn: 0, fade: k === 'dxf' ? 0.85 : 0.5, off: [], hidden: false }); say('Placed a drawing to trace'); break; }
       case 'set_underlay': { const u = d.underlays.find((x) => x.id === op.id) || fail('There is no such drawing'); if (op.level != null) u.level = level(op.level).id; if (op.at) u.at = P(op.at, 'at'); if (op.scale != null) { const x = mm(op.scale, 'scale'); if (!(x > 0)) fail('scale must be more than 0'); u.scale = x; } if (op.turn != null) u.turn = mm(op.turn, 'turn'); if (op.fade != null) u.fade = Math.max(0.05, Math.min(1, mm(op.fade, 'fade'))); if (op.hidden != null) u.hidden = !!op.hidden; if (op.off) u.off = [].concat(op.off).map(String); if (op.name) u.name = String(op.name).slice(0, 80); say(`Changed ${u.name}`); break; }
       case 'remove_underlay': { if (!d.underlays.some((x) => x.id === op.id)) fail('There is no such drawing'); d.underlays = d.underlays.filter((x) => x.id !== op.id); say('Removed the drawing'); break; }
@@ -443,7 +460,8 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
         if (op.height != null) { const h = mm(op.height, 'height'); if (!(h > 0)) fail('A level needs a height'); const by = h - storeyOf(d, l); for (const x of d.levels) if (x.elev > l.elev) x.elev += by; l.height = h; }
         say(`Changed level ${l.name}`); break;
       }
-      case 'remove_level': { const l = level(op.id); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); say(`Removed level ${l.name}`); break; }
+      case 'remove_level': { // the levels above stay where they are, or with `lower` come down by its height
+        const l = level(op.id), gone = levelGone(d, l.id); if (d.levels.length === 1) fail('A building needs one level'); for (const e of d.elements.filter((x) => x.level === l.id)) if (d.elements.includes(e)) drop(e); retire(d, l.id); d.levels = d.levels.filter((x) => x !== l); d.rooms = d.rooms.filter((r) => r.level !== l.id); if (op.lower) for (const x of d.levels) if (x.elev > l.elev) x.elev -= gone.by; const up = !op.lower && gone.above.length; say(`Removed level ${l.name}${op.lower && gone.above.length ? '. The levels above came down' : up && gone.below ? `. ${gone.below.name} is now ${Math.round(gone.tall)} mm tall` : ''}`); break; }
       case 'copy_level': { // the walls, openings, floor, columns, stairs and repeats of one level onto another (a new one above when `to` is blank)
         const f = level(op.from); let to;
         if (op.to == null) { const up = nextLevel(d, f.id); if (up) to = up; else { const r = applyOps(d, [{ op: 'add_level', name: op.name }], { actor }); d.levels = r.doc.levels; to = d.levels.at(-1); retire(d, to.id); } } else to = level(op.to);
@@ -460,23 +478,26 @@ function runOps(doc, ops, { actor = 'ai' } = {}) {
       case 'name_room': {
         const l = level(op.level ?? sortedLevels(d)[0].id), at = P(op.at, 'at'), name = String(op.name || '').trim().slice(0, 60); if (!name) fail('A room needs a name');
         const use = op.use ?? guessUse(name); if (!USES.includes(use)) fail(`A room's use is one of ${USES.join(', ')}`);
+        if (!(op.sure && actor === 'user') && !wallsRound(d, l.id, at)) fail(`There is no room at ${at.map(Math.round).join(', ')} on ${l.name}. A room is a space with walls all round it`); // sure: the point comes from a room that was found
         const old = op.instead ? d.rooms.find((r) => r.level === l.id && dist(r.at, op.instead) < 1) : inRoom(l.id, at); if (old) d.rooms = d.rooms.filter((r) => r !== old); // the same room under another name
         d.rooms.push({ id: old?.id || nextRoom(d), level: l.id, at, name, use }); say(`Named a room ${name}`); break;
       }
       case 'set_param': { if (!/^[A-Za-z_]\w*$/.test(op.name || '')) fail('A parameter name is letters, digits and _'); const expr = String(op.expr); checkSyntax(expr); const p = d.params.find((x) => x.name === op.name); if (p) p.expr = expr; else d.params.push({ name: op.name, expr }); makeScope(d.params).get(op.name); for (const e of d.elements) normal(d, e, true); say(`${op.name} = ${expr}`); break; }
-      case 'remove_param': { d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); const s = makeScope(d.params); for (const p of d.params) s.get(p.name); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
-      case 'set_site': { const s = d.site; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); say('Changed the site'); break; }
+      case 'remove_param': { if (!d.params.some((p) => p.name === op.name)) fail(`There is no parameter called "${op.name}"`); d.params = d.params.filter((p) => p.name !== op.name); try { for (const e of d.elements) normal(d, e, true); const s = makeScope(d.params); for (const p of d.params) s.get(p.name); } catch (x) { fail(`${op.name} is still used`); } say(`Removed ${op.name}`); break; }
+      case 'set_site': { const s = d.site, lon0 = s.lon; for (const [k, lo, hi] of [['lat', -90, 90], ['lon', -180, 180], ['tz', -12, 14], ['north', -360, 360], ['ground', -1e6, 1e6]]) if (op[k] != null) { const x = mm(op[k], k); if (x < lo || x > hi) fail(`${k} must be ${lo} to ${hi}`); s[k] = x; } if (op.place != null) s.place = String(op.place).slice(0, 80); const far = op.tz == null && Math.abs(s.lon - lon0) > 2 && Math.abs(s.tz - s.lon / 15) > 0.75; if (far) s.tz = zoneAt(s.lon); say(`Changed the site${far ? `. ${zoneWords(s)}` : ''}`); break; }
       case 'set_targets': { for (const k of ['habitable', 'kitchen', 'glazing']) if (op[k] != null) { const x = mm(op[k], k); if (x < 0) fail(`${k} must be 0 or more`); d.targets[k] = x; } say('Changed the room targets'); break; }
       case 'set_project': { if (op.name != null) d.name = String(op.name).slice(0, 80) || 'Untitled'; if (op.units != null) { if (!['m', 'mm', 'ft'].includes(op.units)) fail('units is m, mm or ft'); d.units = op.units; } say('Changed the project'); break; }
       default: fail(`Unknown op "${op.op}"`);
     }
     if (was) followNames(d, was);
+    if (actor !== 'user') { const now = plain(); if (now === is) log[log.length - 1] = `${op.op}${op.id || op.name ? ` ${op.id || op.name}` : ''}: it was so already, nothing changed`; is = now; }
   }
   trueHeights(d); keepLocked(doc, d);
   const sc = scopeOf(d); for (const e of d.elements) if (TYPES[e.type].host) checkHosted(d, e, sc);
   if (d.elements.some((e) => e.type === 'dormer' && !d.elements.some((x) => x.id === e.roof))) fail('A dormer lost its roof');
+  for (const e of d.elements) if (e.type === 'wall' && e.bow) { const L = dist(e.a, e.b); if (Math.abs(val(d, e, 'bow', sc)) > L / 2 + 0.5) fail(`${e.name || e.id} would be too short for its curve. ${tooBowed(L)}`); } // its ends came closer, or a parameter changed
   remark(d, doc);
-  return { doc: d, log, ids };
+  return { doc: d, log, ids, changed: actor === 'user' || asKept(d) !== start };
 }
 
 // ── copies: one way to clone parts, used by copy, by repeats and when a repeat is turned into parts

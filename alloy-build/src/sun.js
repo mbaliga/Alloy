@@ -1,4 +1,5 @@
 // Where the sun is (NOAA's equations: about 0.01° for the years 1950 to 2050, before refraction) and what it reaches.
+import { along } from './geom.js';
 const R = Math.PI / 180;
 /** date: { y, m, d }, hour: local clock time in hours, site: { lat, lon, tz }. Returns altitude and azimuth in degrees (azimuth clockwise from north). */
 export function sunAt({ y, m, d }, hour, { lat, lon, tz }) {
@@ -15,12 +16,23 @@ export function sunAt({ y, m, d }, hour, { lat, lon, tz }) {
 }
 /** Direction to the sun in the building's axes (x, y on plan, z up). north = degrees the north arrow is turned clockwise from +Y. */
 export function sunVector(s, north = 0) { const a = (s.azimuth + north) * R, h = s.altitude * R; return [Math.sin(a) * Math.cos(h), Math.cos(a) * Math.cos(h), Math.sin(h)]; }
-/** Sunrise and sunset in clock hours, or null when the sun stays up or down all day. */
+/**
+ * Sunrise and sunset round the noon of a day, in clock hours counted from its midnight: a set of 24.1 is six minutes into the next day, and with a clock
+ * far from the sun's own a rise can be under 0. `all` when the sun stays up right through; null when it stays down.
+ */
 export function daylight(date, site) {
-  const up = (h) => sunAt(date, h, site).altitude + 0.833; let rise = null, set = null; // 0.833: refraction and the sun's radius
-  for (let h = 0; h < 24; h += 0.25) { const a = up(h), b = up(h + 0.25); if (a < 0 === b < 0) continue; let lo = h, hi = h + 0.25; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (up(m) < 0 === a < 0) lo = m; else hi = m; } if (a < 0) rise = lo; else set = lo; }
-  return rise == null || set == null ? null : { rise, set };
+  const up = (h) => sunAt(date, h, site).altitude + 0.833; let noon = 12 + site.tz - site.lon / 15; noon -= 24 * Math.round((noon - 12) / 24); for (let k = 1, x = noon; k > 0.005; k /= 2) { noon = [x - k, x, x + k].sort((a, b) => up(b) - up(a))[0]; x = noon; } // 0.833: refraction and the sun's radius
+  if (up(noon) < 0) return null; const edge = (dir) => { let a = noon; for (let h = 0.25; h <= 12; h += 0.25) { const b = noon + dir * h; if (up(b) < 0) { let lo = a, hi = b; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (up(m) < 0) hi = m; else lo = m; } return lo; } a = b; } return null; }, rise = edge(-1), set = edge(1);
+  return { rise: rise ?? noon - 12, set: set ?? noon + 12, noon, ...(rise == null && set == null ? { all: true } : {}) };
 }
+/** A clock hour as 09:05, also one of the day before or after. */
+export const clock = (x) => { const m = ((Math.round(x * 60) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+/** What a day is like, in words. day: from daylight. */
+export function dayWords(day) { if (!day) return 'The sun does not come up on this day'; if (day.all) return 'The sun does not go down on this day'; const at = (x) => { const m = Math.round(x * 60); return clock(x) + (m < 0 ? ' the day before' : m >= 1440 ? ' the next day' : ''); }; return `Rises ${at(day.rise)}, sets ${at(day.set)}`; }
+/** The time zone a longitude is in, in whole hours. Clocks follow borders and summers too, so this is only a start. */
+export const zoneAt = (lon) => Math.max(-12, Math.min(14, Math.round(lon / 15) + 0));
+/** True when the clock of a site cannot be its own: no place keeps a time this far from the sun. */
+export const zoneOff = ({ lon, tz }) => Math.abs(tz - lon / 15) > 3.5 && Math.abs(tz - lon / 15) < 20.5;
 /** A ray test against the building: hit(origin, direction, skip ids) -> true when something is in the way. */
 export function shadower(bodies) {
   const B = bodies.filter((b) => b.role !== 'glass').map((b) => ({ id: b.id, min: b.bbox.min, max: b.bbox.max, p: b.mesh.pos, t: b.mesh.idx }));
@@ -40,11 +52,11 @@ export function shadower(bodies) {
     return false;
   };
 }
-/** Hours of direct sun on each outside window over one day: nine points on the glass, every `step` minutes. The building shades itself; neighbours are not in the model. */
+/** Hours of direct sun on each outside window over one day, 0 when the sun stays down; [] means there are no windows to the outside: nine points on the glass, every `step` minutes. The building shades itself; neighbours are not in the model. */
 export function sunHours(model, bodies, date, step = 10) {
-  const day = daylight(date, model.doc.site), hit = shadower(bodies), out = []; if (!day) return out;
+  const day = daylight(date, model.doc.site) || { rise: 0, set: 0 }, hit = shadower(bodies), out = [];
   const glass = model.items.flatMap((o) => { // windows, sliding doors, and each room's stretch of a glass wall
-    if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return [{ ...o, room: (o.rooms.find(Boolean) || {}).name }];
+    if ((o.type === 'window' || o.type === 'door' && o.kind === 'sliding') && o.out) return o.lit.map((k) => { const q = along(o.c, o.u, (k.s0 + k.s1) / 2); return { id: o.id, lv: o.lv, c: q, u: o.u, n: o.n, out: k.out, w: k.s1 - k.s0, h: o.h, z0: o.z0, room: k.room.name }; }); // each room's stretch of the glass
     if (o.type === 'wall' && o.kind === 'curtain') return [...o.rooms].map(([r, k]) => { const a = o.path.at(o.len * k.s0).p, b = o.path.at(o.len * k.s1).p, q = o.path.at(o.len * (k.s0 + k.s1) / 2), w = Math.hypot(b[0] - a[0], b[1] - a[1]); return { id: o.id, lv: o.lv, c: q.p, u: q.u, n: q.n, out: k.out, w: o.path.arc ? w * 0.5 : w, h: o.h, z0: o.z0, room: r.name }; }); return []; });
   for (const o of glass) {
     const n = [o.n[0] * o.out, o.n[1] * o.out], u = o.u, skip = new Set([o.id]); let hours = 0;

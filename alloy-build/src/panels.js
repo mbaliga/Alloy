@@ -2,7 +2,7 @@
 import { TYPES, MATERIALS, BUILDS, clone } from './doc.js';
 import { icon } from './icons.js';
 
-/** ui: { h, ib, field, opts, sizeInput, cap, len, dialog, confirmBox, commit, doc(), say, blip } */
+/** ui: { h, ib, field, opts, sizeInput, cap, len, dialog, confirmBox, commit, doc(), say, blip, inMm(text): a size whose bare number is in mm } */
 export function createPanels(ui) {
   const { h, ib, field, opts, sizeInput, cap, len, dialog, commit, doc } = ui, mats = Object.keys(MATERIALS), mat = (k) => MATERIALS[k].label;
   const thick = (L) => L.reduce((s, l) => s + l.t, 0);
@@ -14,7 +14,7 @@ export function createPanels(ui) {
   /** The build-up of one wall type. `then` runs when it changed. */
   function wallType(id) {
     const b = doc().builds.find((x) => x.id === id); if (!b) return; const L = clone(b.layers), keep = (more = {}) => { if (commit([{ op: 'set_build', id, layers: L, ...more }])) wallType(id); }, used = doc().elements.filter((e) => e.build === id).length;
-    dialog(b.name, (d) => [skin(L), h('p', { className: 'dim', style: 'margin:0 0 8px', text: `${len(thick(L))} thick, from the outside in${used ? `  /  ${used} ${used > 1 ? 'walls change' : 'wall changes'} with it` : ''}` }), ...L.map((l, i) => h('div', { className: 'lay' }, opts(mats, l.mat, (v) => { l.mat = v; keep(); }, mat), h('input', { value: l.t, inputMode: 'decimal', 'aria-label': 'Thickness in mm', on: { change: (e) => { const v = Number(e.target.value); if (!(v > 0)) { e.target.classList.add('err'); return; } l.t = v; keep(); } } }), L.length > 1 ? ib('close', 'Remove this layer', () => { L.splice(i, 1); keep(); }) : h('span'))),
+    dialog(b.name, (d) => [skin(L), h('p', { className: 'dim', style: 'margin:0 0 8px', text: `${len(thick(L))} thick, from the outside in${used ? `  /  ${used} ${used > 1 ? 'walls change' : 'wall changes'} with it` : ''}` }), ...L.map((l, i) => h('div', { className: 'lay' }, opts(mats, l.mat, (v) => { l.mat = v; keep(); }, mat), h('input', { value: l.t, inputMode: 'text', enterKeyHint: 'done', autocomplete: 'off', 'aria-label': 'Thickness in mm', on: { keydown: (e) => { if (e.key === 'Enter') e.target.blur(); }, change: (e) => { const v = ui.inMm(e.target.value); if (!(v > 0)) { e.target.classList.add('err'); return; } l.t = v; keep(); } } }), L.length > 1 ? ib('close', 'Remove this layer', () => { L.splice(i, 1); keep(); }) : h('span'))),
       h('div', { className: 'row', style: 'margin:10px 0 14px' }, h('button', { className: 'btn', html: icon('plus') + 'Inside layer', on: { click: () => { L.push({ mat: 'board', t: 13 }); keep(); } } }), h('button', { className: 'btn', html: icon('plus') + 'Outside layer', on: { click: () => { L.unshift({ mat: 'insulation', t: 50 }); keep(); } } })), field('Name', h('input', { value: b.name, on: { change: (e) => keep({ name: e.target.value.trim() || b.name }) } })),
       h('div', { className: 'row' }, h('button', { className: 'btn', text: 'Make a copy of this type', on: { click: () => { const n = commit([{ op: 'set_build', name: `${b.name} 2`, layers: L }]); if (n) wallType(doc().builds.at(-1).id); } } }), !used && h('button', { className: 'btn danger', text: 'Remove', on: { click: () => { if (commit([{ op: 'remove_build', id }])) d.close(); } } }))]);
   }

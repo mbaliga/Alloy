@@ -20,7 +20,7 @@ export const TOOLS = [
 /** Whether a key press belongs to a control on the page rather than to the tool in hand. */
 export const onControl = (t) => !!t?.closest?.('button, a, summary, select, input, textarea, [role=button], [role=option], [role=tab], [role=menuitem]');
 export function createTools(app) {
-  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', room: 'left', stair: 'straight', hand: 'left', t: 0, rail: 'bars', dormer: 'gable', n: 3, door: 'swing', size: { door: {}, window: {} }, multi: false }; // choices that stay with a tool
+  const V = app.view; let tool = 'select', st = {}, hover = null, down = null, lastPush = null, typed = '', refused = '', penAt = -1e9; const fingers = new Set(), M = { shape: 'straight', build: '', face: 'centre', room: 'left', stair: 'straight', hand: 'left', t: 0, rail: 'bars', dormer: 'gable', n: 3, door: 'swing', size: { door: {}, window: {} }, multi: false }; // choices that stay with a tool
   const z = () => app.level().elev, L = (mm) => fmtLen(mm, app.units()), at3 = (p, h = z()) => [p[0], p[1], h + 5];
   const G = () => (app.units() === 'ft' ? 25.4 : 50); // sizes step by 50 mm, or by an inch
   const kept = () => app.kept().level(app.level().id) || app.level(), begun = () => [st.first, ...(st.pts || []).slice(0, -1)].filter(Boolean); // snapping looks at the building as it is kept, not at the preview under the pointer
@@ -128,7 +128,7 @@ export function createTools(app) {
   function step(p) { // the second point of a copy, a repeat or a moved drawing
     const d = sub(p, st.a); if (Math.hypot(...d) < 20) return; const t = tool, ids = app.commit([stepOp(d)]); if (!ids) return; if (t === 'copy') { app.select(ids); const on = ids.filter((i) => !app.model().byId.get(i)?.host); reset({ on: on.length ? on : ids }); return; } set('select'); if (t === 'repeat') app.select(ids);
   }
-  function rescale(mm) { const u = app.underlay(st.on), a = st.a, b = st.end || st.s.p, k = mm / dist(a, b); if (!(k > 1e-4 && k < 1e4)) return app.say('That size does not fit the drawing', true); const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, near = Math.round(ang / 90) * 90 - ang, turn = Math.abs(near) > 0.02 && Math.abs(near) < 3 ? near : 0, v = mul(sub(u.at, a), k), r = turn * Math.PI / 180, at = add(a, [v[0] * Math.cos(r) - v[1] * Math.sin(r), v[0] * Math.sin(r) + v[1] * Math.cos(r)]); app.commit([{ op: 'set_underlay', id: u.id, scale: u.scale * k, turn: (u.turn || 0) + turn, at }]); set('select'); app.say(turn ? 'Scaled and straightened' : 'Scaled'); V.frame(); }
+  function rescale(mm) { const u = app.underlay(st.on), a = st.a, b = st.end || st.s.p, k = mm / dist(a, b); if (!(k > 1e-4 && k < 1e4)) { app.say('That size does not fit the drawing', true); return false; } const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, near = Math.round(ang / 90) * 90 - ang, turn = Math.abs(near) > 0.02 && Math.abs(near) < 3 ? near : 0, v = mul(sub(u.at, a), k), r = turn * Math.PI / 180, at = add(a, [v[0] * Math.cos(r) - v[1] * Math.sin(r), v[0] * Math.sin(r) + v[1] * Math.cos(r)]); app.commit([{ op: 'set_underlay', id: u.id, scale: u.scale * k, turn: (u.turn || 0) + turn, at }]); set('select'); app.say(turn ? 'Scaled and straightened' : 'Scaled'); V.frame(); }
   const roomCtx = () => ({ by: M.room, t: thick(), walls: kept().walls, below: belowWalls() });
   const volumeOp = () => { const h = st.h, base = (st.z ?? z()) - z(), cut = h < 0; return { op: 'add', type: 'volume', level: app.level().id, pts: rect(st.a, st.b), z: Math.round(base + Math.min(0, h)), h: Math.abs(h) + (cut ? 2 : 0), ...(cut ? { mode: 'cut' } : {}) }; };
 
@@ -136,6 +136,7 @@ export function createTools(app) {
     if (e.pointerType === 'pen') { penAt = e.timeStamp; V.nav(tool !== 'select', true); } // with a pen in hand, fingers move the view
     if (e.pointerType === 'touch') { fingers.add(e.pointerId); if (fingers.size > 1) { abandon(); return; } if (tool !== 'select' && e.timeStamp - penAt < 60000) return; V.nav(tool !== 'select', false); }
     if (e.button) return; hover = e; const touch = e.pointerType !== 'mouse';
+    if (typed && typed === refused) typed = ''; if (typed && tool !== 'select') { move(e); down = { x: e.clientX, y: e.clientY, touch, sized: true }; if (tool === 'room' && !st.a && st.s) { st.a = st.s.p; down.began = true; } return; } // a size waits in the box: this press gives its direction, or the place of a door or window that wide
     if (tool === 'select') { const h = V.pick(e.clientX, e.clientY, (b) => !V.plan || b.role !== 'slab'), o = h && app.model().byId.get(h.id); down = { x: e.clientX, y: e.clientY, h, o: o && app.selection().includes(o.id) && !o.locked ? o : null }; if (down.o) V.controls.enabled = false; return; }
     down = { x: e.clientX, y: e.clientY, touch };
     if (tool === 'push') { move(e); const t = st.t; if (t?.face) { if (t.o.locked) return app.say(`${t.o.id} is locked`, true); V.controls.enabled = false; st = { t, pushing: true, by: 0 }; typed = ''; lastPush = null; showPush(); try { V.el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic */ } } }
@@ -145,7 +146,7 @@ export function createTools(app) {
   function abandon() { if (st.pushing || st.drag) { app.preview(null); st = {}; app.hud(null); V.showFace(null); } else if (down?.began) { const { from, a, first, pts, ...rest } = st; st = rest; V.overlay([]); app.preview(null); } down = null; V.controls.enabled = true; }
   function release(e) {
     fingers.delete(e.pointerId);
-    const d = down; down = null; if (!d) return; const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > (d.touch ? 9 : 5);
+    const d = down; down = null; if (!d) return; if (d.sized) { move(e); const ok = !typed || (typed !== refused && take()); if (ok && ['door', 'window'].includes(tool)) tap(e); return; } const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > (d.touch ? 9 : 5);
     if (st.drag) return dragEnd(); if (st.pushing) { if (!moved && !st.by) { st.sticky = true; if (st.armed) return pushEnd(); st.armed = true; return; } return pushEnd(); } // a tap arms it: move, then tap again
     V.controls.enabled = true; if (tool === 'select') { if (!moved) { const r = !d.h && app.roomAt(e); app.tapped(d.h ? d.h.id : null, e.shiftKey || M.multi, r || null); if (d.h) app.blip(660); } return; }
     if (tool !== 'push' && !(d.began && !moved)) { tap(e); if (d.touch && !st.from && !st.a && !st.pts) app.hud(null); } // a tap starts, a drag draws in one go
@@ -160,7 +161,7 @@ export function createTools(app) {
       case 'railing': if (st.stair) { const m = app.model(), t = m.byId.get(st.stair), have = m.items.some((o) => o.type === 'railing' && o.around === t.id); if (app.commit([{ op: 'set', id: t.id, set: { rail: 'both' } }, ...((t.to || t.toRoof) && !have ? [{ op: 'add', type: 'railing', around: t.id, kind: M.rail }] : [])])) { set('select'); app.select([t.id]); } break; } if (!st.s || !st.pts) break; if (dist(st.pts.at(-1), st.s.p) < 60) { if (st.pts.length > 1) finish(); break; } st.pts = [...st.pts, st.s.p]; app.blip(700); typed = ''; app.opts(); break;
       case 'dormer': if (st.op && st.fits) { const ids = app.commit([st.op]); if (ids) { set('select'); app.select(ids); } } else if (st.op) app.say('Move it down the slope, or away from the edge', true); break;
       case 'copy': case 'repeat': case 'shift': if (st.s && st.a) step(st.s.p); break;
-      case 'scale': if (st.s && st.a && dist(st.a, st.s.p) > 20) { st.end = st.s.p; hud('It is really', 'Type its length'); app.focusSize(); } break;
+      case 'scale': if (st.end) app.focusSize(); else if (st.s && st.a && dist(st.a, st.s.p) > 20) { st.end = st.s.p; hud('It is really', 'Type its length'); app.focusSize(); } break;
       case 'mirror': if (st.op) { const ids = app.commit([st.op]); if (ids) { set('select'); app.select(ids); } } break;
       case 'stair': if (st.op) { const ids = app.commit([st.op]); if (ids) { set('select'); app.select(ids); } } break;
       case 'tape': if (st.s && st.a) { const a = st.a, p = st.s.p; st = {}; app.say(`${L(dist(a, p))}  /  ${L(Math.abs(p[0] - a[0]))} × ${L(Math.abs(p[1] - a[1]))}`); app.hud(null); } break;
@@ -171,10 +172,11 @@ export function createTools(app) {
     if (!st.from) { st = { ...st, from: p, first: p }; app.blip(700); app.opts(); return; } if (dist(st.from, p) < 50) return;
     if (M.shape === 'curved') { st = { ...st, to: p, bow: 0 }; typed = ''; app.preview(null); app.blip(700); hud('Bows out', 'Tap where its middle goes'); return app.opts(); }
     const ops = wallOps(p), ids = app.commit(ops); if (!ids) return; typed = ''; const seg = st.next;
-    if (dist(p, st.first) < 2) reset({ t: undefined }); else st = { ...st, t: st.t ?? app.model().byId.get(ids[0])?.t, from: p, last: seg, firstC: st.firstC || seg }; app.opts(); if (hover && st.from) move(hover);
+    if (dist(p, st.first) < 2) reset({ t: undefined }); else st = { ...st, t: st.t ?? app.model().byId.get(ids[0])?.t, from: p, last: seg, firstC: st.firstC || seg }; app.opts(); if (!st.from) return;
+    if (hover && hover.pointerType !== 'mouse') { hover = null; st.s = { p: along(p, unit(sub(seg[1], seg[0])), 1000), guides: [] }; app.preview(null); V.overlay([]); hud('Length', 'Tap or type'); } else if (hover) move(hover); // a finger is no longer where it was: what is typed next goes straight on
   }
   /** End what is being drawn, keeping it. */
-  function finish() { if (tool === 'railing' && st.pts?.length > 1) { const ids = app.commit([railOp(st.pts)]); reset(); if (ids) { set('select'); app.select(ids); } return; } reset(); }
+  function finish() { if (typed && take() === false) return; if (tool === 'railing' && st.pts?.length > 1) { const ids = app.commit([railOp(st.pts)]); reset(); if (ids) { set('select'); app.select(ids); } return; } reset(); }
   function corner(p, unseen) { // unseen: nobody pointed at where it goes
     if (Math.abs(p[0] - st.a[0]) < 100 || Math.abs(p[1] - st.a[1]) < 100) return;
     if (tool === 'room') { const more = app.level().walls.length, ids = app.commit([{ op: 'add_walls', closed: true, level: app.level().id, pts: roomPts(st.a, p, roomCtx()), ...wallLook() }]); reset(); if (ids && !ids.length) app.say('There are walls there already, so nothing was added', true); else if (ids && unseen) { V.frame(); app.say(more ? 'The room is beside the others' : 'The room is in'); } return; } st.b = p; st.high = true; st.h = 0; typed = ''; V.overlay([]); app.blip(700);
@@ -201,34 +203,37 @@ export function createTools(app) {
     if (st.pushing || lately()) { showTyped(); return; } if (hover) move(hover); showTyped();
   }
   const showTyped = () => app.hud({ label: st.end ? 'It is really' : st.to ? 'Bows out' : st.high ? 'Height' : st.pushing || lately() ? 'Size' : tool === 'room' || (tool === 'volume' && st.a) ? 'Size' : tool === 'door' || tool === 'window' ? 'Width' : 'Length', text: '', typed, kind: '' });
+  /** Takes what was typed, once. False when it was refused and can be put right: then it stays. What can be read in two ways says how it was read. */
+  function take() {
+    const had = typed, was = app.doc(); typed = ''; if (!had.trim()) return true; const ok = size(had); if (ok === false) { typed = refused = had; return false; } refused = '';
+    if (ok !== null && (app.doc() !== was || ['door', 'window', 'railing', 'volume'].includes(tool))) { const how = app.readAs?.(had); if (how) app.say(how); } return true;
+  }
   /** Takes what was typed, or ends what is being drawn. False when there was nothing to do. */
   function enter() {
-    const had = typed; typed = '';
-    if (!had) { if ((tool === 'wall' && st.from) || (tool === 'railing' && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return false; return true; }
-    size(had); return true;
+    if (!typed.trim()) { typed = ''; if ((tool === 'wall' && st.from) || (tool === 'railing' && st.pts)) finish(); else if (st.high) finishVolume(); else if (st.pushing) pushEnd(); else return false; return true; }
+    take(); typed = ''; return true;
   }
   function size(had) {
     let v = NaN, why = ''; const pair = app.pair(had); if (!pair) try { v = app.size(had); } catch (e) { why = e.message; }
-    const bad = () => { app.say(why || `"${had}" is not a size here`, true); };
-    const signed = /^\s*[+-]/.test(had);
+    const bad = () => { app.say(why || `"${had}" is not a size here`, true); return false; }, signed = /^\s*[+−–-]/.test(had);
     const last = st.pushing ? null : lately();
     if (st.pushing || last) { if (!Number.isFinite(v)) return bad(); const t = st.pushing ? st.t : last.t, { o, face } = t, m = measureOf(t, 0), k = factor(t), dir = Math.sign((st.pushing ? st.by : last.op.by) || 1), by = m != null && !signed ? (v - m) / k : signed ? v : v * dir, op = { op: 'push', id: o.id, face, by, stack: app.stack() }; app.preview(null); const back = last && !last.none; if (back) app.undo(); st = {}; V.controls.enabled = true; // the size replaces the push; one that is refused leaves it as it was
-      if (by === 0) lastPush = { op, t, none: true, doc: app.doc() }; else if (app.commit([op])) lastPush = { op, t, doc: app.doc() }; else if (back) { app.redo(); lastPush = { ...last, doc: app.doc() }; } V.showFace(null); app.hud(null); return; }
+      let ok = true; if (by === 0) lastPush = { op, t, none: true, doc: app.doc() }; else if (app.commit([op])) lastPush = { op, t, doc: app.doc() }; else { ok = back ? false : null; if (back) { app.redo(); lastPush = { ...last, doc: app.doc() }; } } V.showFace(null); if (ok !== false) app.hud(null); return ok; }
     if (tool === 'scale' && st.a) { if (!(v > 0)) return bad(); return rescale(v); }
     if (tool === 'wall' && st.to) { if (!Number.isFinite(v)) return bad(); st.bow = signed ? v : v * (Math.sign(st.bow) || 1); wallTo(); return; }
     if (['copy', 'repeat', 'shift'].includes(tool) && st.a && st.s) { if (!(v > 0)) return bad(); const d = sub(st.s.p, st.a); step(along(st.a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (tool === 'railing' && st.pts && st.s) { if (!(v > 0)) return bad(); const a = st.pts.at(-1), d = sub(st.s.p, a); st.pts = [...st.pts, along(a, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)]; if (hover) move(hover); return; }
     if (tool === 'wall' && st.from) { if (!(v > 0) || !st.s) return bad(); const d = sub(st.s.p, st.from); wallTo(along(st.from, unit(Math.hypot(...d) > 1 ? d : [1, 0]), v)); return; }
     if (st.high) { if (!Number.isFinite(v) || !v) return bad(); st.h = v * (signed ? 1 : Math.sign(st.h) || 1); finishVolume(); return; }
-    if ((tool === 'room' || tool === 'volume') && pair) { if (Math.min(...pair) < 100) { app.say(`That is too small. The least is ${L(100)} each way`, true); return; } const unseen = !st.a, a = st.a || freeCorner(kept().walls, belowWalls()), s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner(tool === 'room' ? roomTo(a, s, pair, roomCtx()) : [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]], unseen); return; }
+    if ((tool === 'room' || tool === 'volume') && pair) { if (Math.min(...pair) < 100) { app.say(`That is too small. The least is ${L(100)} each way`, true); return false; } const unseen = !st.a, a = st.a || freeCorner(kept().walls, belowWalls()), s = st.a && st.s ? [Math.sign(st.s.p[0] - a[0]) || 1, Math.sign(st.s.p[1] - a[1]) || 1] : [1, 1]; st.a = a; corner(tool === 'room' ? roomTo(a, s, pair, roomCtx()) : [a[0] + s[0] * pair[0], a[1] + s[1] * pair[1]], unseen); return; }
     if ((tool === 'door' || tool === 'window') && v > 0) { M.size[tool].w = v; st.k = null; app.opts(); if (hover) move(hover); return; }
-    bad();
+    return bad();
   }
   function key(e) {
     if (e.key === 'Escape') { if (st.from || st.a || st.pts || st.pushing || st.high || st.drag) { V.controls.enabled = true; reset(st.on ? { on: st.on } : undefined); } else if (tool !== 'select') set('select'); else app.select([]); typed = ''; lastPush = null; app.hud(null); return true; }
     if ((e.key === 'Enter' || e.key === ' ') && !typed && onControl(e.target)) return false; if (e.key === 'Enter') return enter(); if (e.key === ' ' && tool === 'stair') { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); return true; }
     if (e.key === 'Backspace' && typed) { type(typed.slice(0, -1)); return true; }
-    const busy = st.from || st.a || st.pts || st.pushing || st.high || lately() || ['room', 'volume', 'door', 'window'].includes(tool); if (busy && (/^[\d.,'"+*/()-]$/.test(e.key) || (typed && /^[a-z_ ×]$/i.test(e.key)))) { type(typed + e.key); return true; }
+    const busy = st.from || st.a || st.pts || st.pushing || st.high || lately() || ['room', 'volume', 'door', 'window'].includes(tool); if (busy && (/^[\d.,'"’′”″½¼¾+*/()−-]$/.test(e.key) || (typed && /^[a-z_ ×]$/i.test(e.key)))) { type(typed + e.key); return true; }
     return false;
   }
   const el = V.el; el.addEventListener('pointerdown', press); el.addEventListener('pointermove', (e) => { if (fingers.size > 1 || (e.pointerType === 'touch' && !down)) return; move(e); }); el.addEventListener('contextmenu', (e) => e.preventDefault()); el.addEventListener('pointerup', release); el.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); down = null; V.controls.enabled = true; reset(); }); el.addEventListener('pointerleave', () => { if (!down && !st.from && !st.a && !st.pts && !st.pushing) { V.showFace(null); app.preview(null); } });
@@ -236,5 +241,5 @@ export function createTools(app) {
   const again = () => { if (st.last && M.shape === 'curved') { delete st.last; delete st.firstC; } st.k = null; if (hover && tool !== 'select') move(hover); };
   /** The building changed: a push from before can no longer be corrected. */
   const changed = () => { if (lastPush && !lately()) { typed = ''; app.hud(null); } };
-  return { changed, set, begin, finish, again, thick, key, type, enter, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
+  return { changed, set, begin, finish, again, thick, key, type, enter, take, mode: M, turn: () => { st.dir = ((st.dir || 0) + 90) % 360; if (hover) move(hover); }, get tool() { return tool; }, get typing() { return typed; }, busy: () => !!(st.from || st.a || st.pts || st.pushing || st.high || st.drag), drawing: () => !!((tool === 'wall' && st.from && !st.to) || (tool === 'railing' && st.pts?.length > 1)), cancel: () => { V.controls.enabled = true; reset(); lastPush = null; } };
 }

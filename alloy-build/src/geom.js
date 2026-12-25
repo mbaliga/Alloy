@@ -19,6 +19,11 @@ export function meet(p, u, q, v) {
   return along(p, u, cross(sub(q, p), v) / d);
 }
 export const area = (p) => { let a = 0; for (let i = 0; i < p.length; i++) a += cross(p[i], p[(i + 1) % p.length]); return a / 2; };
+/** True when two sides of an outline cross each other. */
+export function crossesItself(p) {
+  const s = (u, w, x) => Math.sign(cross(sub(w, u), sub(x, u))), n = p.length;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (!i && j === n - 1) continue; const a = p[i], b = p[i + 1], c = p[j], e = p[(j + 1) % n]; if (s(a, b, c) * s(a, b, e) < 0 && s(c, e, a) * s(c, e, b) < 0) return true; } return false;
+}
 export const ccw = (p) => (area(p) < 0 ? [...p].reverse() : p);
 export const perimeter = (p) => p.reduce((s, q, i) => s + dist(q, p[(i + 1) % p.length]), 0);
 export function inside(pt, poly) {

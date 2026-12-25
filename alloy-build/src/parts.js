@@ -2,6 +2,7 @@
 // later with the exact B-rep kernel. A part is { key, id, el, mat, role, features }: one body, rebuilt only when its features change.
 import { meet, bounds, area, ccw, offset, isConvex, maxRects, rot, sub, unit, left, mid, dist, along, mul, add, dot, cross, inside } from './geom.js';
 import { ringOf } from './resolve.js';
+import { across } from './path.js';
 import { bytesToB64 } from '../../packages/core/src/b64.js';
 
 const S = (v) => String(Math.round(v * 1000) / 1000), V = (a) => a.map(S);
@@ -85,6 +86,8 @@ function clipEars(p) { // triangles of a small counter-clockwise outline
   while (ix.length > 3 && guard++ < 500) { let done = false; for (let i = 0; i < ix.length; i++) { const a = ix[(i + ix.length - 1) % ix.length], b = ix[i], c = ix[(i + 1) % ix.length], k = cross(sub(p[b], p[a]), sub(p[c], p[b])); if (k <= 1e-6) continue; if (ix.some((q) => q !== a && q !== b && q !== c && inTri(p[q], p[a], p[b], p[c]))) continue; out.push([a, b, c]); ix.splice(i, 1); done = true; break; } if (!done) { out.push([ix[0], ix[1], ix[2]]); ix.splice(1, 1); } }
   out.push([...ix]); return out;
 }
+/** Whether an outline that turns into another on its way up stays an outline: no side of it runs the other way at the top. */
+const upright = (P, Q) => area(P) > 100 && area(Q) > 100 && P.every((p, i) => { const j = (i + 1) % P.length, a = sub(P[j], p), b = sub(Q[j], Q[i]); return Math.hypot(...a) < 1 || Math.hypot(...b) < 1 || dot(a, b) > 0; });
 const inTri = (q, a, b, c) => cross(sub(b, a), sub(q, a)) > 1e-6 && cross(sub(c, b), sub(q, b)) > 1e-6 && cross(sub(a, c), sub(q, c)) > 1e-6;
 
 /** A box on a wall: size along the wall, through it and up; its middle x along, y across, and its foot at height z. Leans with the wall. */
@@ -139,6 +142,16 @@ const box3 = (pts, z0, z1) => { const b = bounds(pts); return { min: [...b.min, 
 
 /** The solids of an element. The outside walls of a raised lowest floor, and columns out in the open, also stand on the ground (`down`). */
 export function partsOf(model, o) {
+  const list = wholeParts(model, o), bb = model.items.some((v) => v.type === 'volume' && v.mode === 'cut') && reachOf(o); if (!bb) return list;
+  return list.map((p) => (p.error ? p : { ...p, features: [...p.features, ...carve(model, p.features.find((f) => f.body !== 'Sketches').body, bb, o.id)] })); // a cut-out goes through these too; walls, floors, roofs and volumes are carved where they are made
+}
+/** The space a part takes, roomily, for the kinds that are carved once they are whole. */
+function reachOf(o) {
+  const wide = (P, m, z0, z1) => { const b = box3(P, z0, z1); for (const k of [0, 1]) { b.min[k] -= m; b.max[k] += m; } return b; };
+  switch (o.type) { case 'column': return wide([o.at], Math.hypot(o.w, o.d), o.z0 - (o.down || 0), o.z1); case 'stair': return o.foot && wide(o.foot, 300, o.z0 - 300, o.z1 + 1200); case 'railing': return o.lines?.length ? wide(o.lines.flat(), 200, o.z0 - 100, o.z0 + o.h + 100) : null;
+    case 'window': case 'door': return wide([o.c], o.w + o.host.t + o.h, o.z0 - 10, o.z1 + 10); case 'dormer': return wide([o.at], 2e4, -1e6, 1e6); } return null;
+}
+function wholeParts(model, o) {
   const list = shapesOf(model, o); if (!o.down) return list; const z = o.z0 - o.down;
   if (o.type === 'column') return shapesOf(model, { ...o, z0: z, h: o.h + o.down }).map((p) => ({ ...p, el: o }));
   return [...list, { key: o.id + '/plinth', id: o.id, el: o, mat: o.kind === 'curtain' ? 'concrete' : o.mat, role: 'plinth', features: [...prism('K', o.poly, z, o.z0), ...carve(model, 'K', box3(o.poly, z, o.z0), o.id)] }];
@@ -152,19 +165,22 @@ function shapesOf(model, o) {
       const r = o.lv.roof && pieceOf(o.lv.roof, o.mid), pitched = r && !r.empty && r.kind !== 'flat' && !o.src.h && o.h2 == null && o.h >= 1800 && inside(o.mid, offset(r.pts, Math.max(r.overhang, o.t))), h = o.t / 2, assets = {}, top = pitched ? Math.max(o.z1, r.z0) + roofRise(falls(r)) : o.z1; let under = null;
       if (pitched) try { under = () => underRoof(falls(r), 'U', 0, o.z0 - 1, 20, 'U'); under(); } catch (_) { under = null; /* the roof says so itself */ }
       const z1 = under ? top : o.z1, bb = box3(o.poly, o.z0, z1 + 1e4), tl = o.lean ? tan(Math.abs(o.lean)) * (z1 - o.z0) : 0; if (tl) for (const k of [0, 1]) { bb.min[k] -= tl; bb.max[k] += tl; }
+      const deep = (W) => Math.max(o.t * 3 + 200, 2 * across(o.path, o.t, W) + 20); // right through, on a tight curve too
       const solid = (b, d0, d1) => { // between two offsets across the wall, joined, cut to its roof or sloping top, with its openings
         const f = [], low = ringOf(o, d0, d1), up = o.endsUp && !o.path.arc ? ringOf(o, d0, d1, o.endsUp) : null;
-        if (up && up.length === low.length && up.some((p, i) => dist(p, low[i]) > 0.5)) { const L = lofted(b, low, low.map((p, i) => along(p, sub(up[i], p), (z1 - o.z0) / 1000)), o.z0, z1); f.push(...L.f); Object.assign(assets, L.assets); } else f.push(...prism(b, d0 === -h && d1 === h ? o.poly : ccw(low), o.z0, z1));
+        if (up && up.length === low.length && up.some((p, i) => dist(p, low[i]) > 0.5)) {
+          const up1 = (P, Q) => P.map((p, i) => along(p, sub(Q[i], p), (z1 - o.z0) / 1000)), sw = tan(o.lean || 0) * (z1 - o.z0), end = (s0, d) => along(along(o.a, o.u, s0), o.n, d), sq = [end(0, d0), end(o.len, d0), end(o.len, d1), end(0, d1)]; let P = low, Q = up1(low, up); if (!upright(P, Q)) { P = o.lean ? sq : low; Q = P.map((p) => along(p, o.n, sw)); } // a joint that would turn the wall inside out on its way up is left out: its end is cut square
+          const L = lofted(b, P, Q, o.z0, z1); f.push(...L.f); Object.assign(assets, L.assets); } else f.push(...prism(b, d0 === -h && d1 === h ? o.poly : ccw(low), o.z0, z1));
         if (under) f.push(...under(), join(b, 'U', 'intersect'));
         if (o.h2 != null && Math.abs(o.h2 - o.h) > 1) { const g = Math.atan2(o.h2 - o.h, o.len) * 180 / Math.PI; f.push(g > 0 ? above(b, o.a, o.z0 + o.h, angle(o.u) - 90, g) : above(b, o.b, o.z0 + o.h2, angle(o.u) + 90, -g)); }
-        for (const w of o.openings) f.push(onWall(b, o, w, [w.w, o.t * 3 + 200, w.h + (w.sill ? 0 : 1)], 0, 0, w.z0 - (w.sill ? 0 : 1), 'cut'));
+        for (const w of o.openings) f.push(onWall(b, o, w, [w.w, deep(w.w), w.h + (w.sill ? 0 : 1)], 0, 0, w.z0 - (w.sill ? 0 : 1), 'cut'));
         f.push(...carve(model, b, bb, o.id)); return f;
       }, PA = (...a) => ({ ...P(...a), assets });
       if (o.kind === 'curtain') {
         const F = 50, n = Math.max(1, Math.round(o.len / o.bay)), nr = o.row ? Math.max(1, Math.round(o.h / o.row)) : 1, rh = o.h / nr, frame = solid('W', -h, h), glass = solid('Y', -6, 6), cells = [];
         for (let i = 0; i < n; i++) { const p = o.path.at(o.len * i / n).p, q = o.path.at(o.len * (i + 1) / n).p, u = unit(sub(q, p)), c = { c: mid(p, q), u, n: left(u) }, w = dist(p, q) - F; for (let k = 0; k < nr; k++) { const last = k === nr - 1, z = o.z0 + k * rh + (k ? F / 2 : F), tall = last && under ? z1 - z : rh - (k ? F / 2 : F) - (last ? F : F / 2); if (w > 30 && tall > 30) cells.push([c, w, tall, z]); } }
-        for (const [c, w, tall, z] of cells) frame.push(onWall('W', o, c, [w, o.t * 3, tall], 0, 0, z, 'cut'));
-        const wide = o.t * 3 + 400, panes = cells.map(([c, w, tall, z]) => onWall('Z', o, c, [w, o.path.arc ? 12 : wide, tall], 0, 0, z)); if (o.path.arc) { glass.length = 0; glass.push(...panes.map((x) => ({ ...x, body: 'Y' }))); for (const w of o.openings) glass.push(onWall('Y', o, w, [w.w, wide, w.h + 1], 0, 0, w.z0 - 1, 'cut')); if (under) glass.push(...under(), join('Y', 'U', 'intersect')); } else if (panes.length) glass.push(...panes, join('Y', 'Z', 'intersect'));
+        for (const [c, w, tall, z] of cells) frame.push(onWall('W', o, c, [w, Math.max(o.t * 3, deep(w)), tall], 0, 0, z, 'cut'));
+        const wide = o.t * 3 + 400, panes = cells.map(([c, w, tall, z]) => onWall('Z', o, c, [w, o.path.arc ? 12 : wide, tall], 0, 0, z)); if (o.path.arc) { glass.length = 0; glass.push(...panes.map((x) => ({ ...x, body: 'Y' }))); for (const w of o.openings) glass.push(onWall('Y', o, w, [w.w, Math.max(wide, deep(w.w)), w.h + 1], 0, 0, w.z0 - 1, 'cut')); glass.push(...carve(model, 'Y', bb, o.id)); if (under) glass.push(...under(), join('Y', 'U', 'intersect')); } else if (panes.length) glass.push(...panes, join('Y', 'Z', 'intersect'));
         return [PA('wall', frame), ...(cells.length ? [PA('glass', glass, 'glass', o.id + '/glass')] : [])];
       }
       if (o.layers) { // one body for each layer, the first one outside

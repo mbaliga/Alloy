@@ -2,6 +2,7 @@
 import { fmtLen, pickScale, drawingList, draw } from './drawings.js';
 import { MATERIALS } from './doc.js';
 import { missing } from './resolve.js';
+import { sharedNote } from './volumes.js';
 
 const INK = '#1b2328', esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), F = (v) => String(Math.round(v * 1000) / 1000);
 const tint = (m) => { const h = (MATERIALS[m] || MATERIALS.plaster).color, k = 0.45, c = [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * k + 255 * (1 - k))); return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join(''); };
@@ -29,7 +30,7 @@ export const pageSvg = (pg) => svgDoc(...pg.size, svgMarks(pg.items, pg.size[1])
 export const sheets = (...a) => [...eachSheet(...a)].filter(Boolean);
 /** The same, a step at a time, so a page can stay alive while a large set is drawn: null after each drawing, then the finished sheet. */
 export function* eachSheet(model, bodies, wasm, { size = 'A2', rows = null, date = '' } = {}) {
-  const [W, H] = SIZES[size], m = 12, N = wrap(missing(model), W - 2 * m, 2.2), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
+  const [W, H] = SIZES[size], m = 12, N = [missing(model), sharedNote(bodies)].flatMap((t) => wrap(t, W - 2 * m, 2.2)), foot = 16 + N.length * 3.4, list = drawingList(model), set = [['Plans', list.filter((x) => x.id.startsWith('plan'))], ['Elevations', list.filter((x) => x.id.startsWith('elev'))], ['Sections', list.filter((x) => x.id.startsWith('sect'))]].filter(([, l]) => l.length); let count = 0, more = [];
   const block = (title) => [{ k: 'line', pts: [[m, m + foot - 4], [W - m, m + foot - 4]], w: 0.25 }, ...N.map((s, i) => ({ k: 'text', at: [m, m + foot - 7.2 - 3.4 * i], s, size: 2.2 })), { k: 'text', at: [m, m + 3], s: model.doc.name, size: 5, bold: true }, { k: 'text', at: [W / 2, m + 3], s: title, size: 3.4, align: 'middle' }, { k: 'text', at: [W - m, m + 3], s: [`Sheet ${++count}`, size, date].filter(Boolean).join('  /  '), size: 2.8, align: 'end' }];
   const table = (list, x, y, title) => [{ k: 'text', at: [x, y], s: title, size: 3.4, bold: true }, ...list.flatMap((r, j) => r.map((c, i) => ({ k: 'text', at: [x + [0, 48, 78][i], y - 7 - 4.6 * j], s: c, size: 2.4 })))];
   for (const [title, all] of set) for (let at = 0; at < all.length; at += 4) {

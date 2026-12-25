@@ -3,6 +3,8 @@
 // ids come from the building's own id and the part's, never from a name.
 import { MATERIALS } from './doc.js';
 import { missing } from './resolve.js';
+import { volumeOf } from './volumes.js';
+import { across } from './path.js';
 import { area, along, dot, left, mid, mul, sub } from './geom.js';
 
 const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
@@ -36,7 +38,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
     const m = new Map(), pts = [], id = new Array(b.mesh.pos.length / 3); for (let i = 0; i < id.length; i++) { const p = own([0, 1, 2].map((k) => b.mesh.pos[i * 3 + k])).map(num).join(','); if (!m.has(p)) { m.set(p, pts.length + 1); pts.push(`(${p})`); } id[i] = m.get(p); } const f = []; for (let i = 0; i < b.mesh.idx.length; i += 3) { const t = [0, 1, 2].map((k) => id[b.mesh.idx[i + k]]); if (new Set(t).size === 3) f.push(`(${t.join(',')})`); } return put(`IFCTRIANGULATEDFACESET(${put(`IFCCARTESIANPOINTLIST3D((${pts.join(',')}))`)},$,.T.,(${f.join(',')}),$)`); };
   const qty = (id, what, list) => { const q = list.map(([k, n, v]) => put(`IFCQUANTITY${k}(${str(n)},$,$,${num(v)},$)`)); const e = put(`IFCELEMENTQUANTITY(${G('q' + id)},${H},${str(what)},$,$,(${q.join(',')}))`); return e; }, rel = (id, el, def) => put(`IFCRELDEFINESBYPROPERTIES(${G('rq' + id)},${H},$,$,(${el}),${def})`);
   const pset = (id, name, list) => put(`IFCPROPERTYSET(${G('p' + id)},${H},${str(name)},$,(${list.map(([k, t, v]) => put(`IFCPROPERTYSINGLEVALUE(${str(k)},$,${t}(${v}),$)`)).join(',')}))`);
-  const of = (id) => bodies.filter((b) => b.id === id), vol = (id) => of(id).reduce((s, b) => s + b.volume, 0) / 1e9, mat = (m, el) => { if (!mats.has(m)) mats.set(m, []); mats.get(m).push(el); }, name = (o, t) => str(o.name || `${t} ${o.id}`);
+  const of = (id) => bodies.filter((b) => b.id === id), vol = (id) => volumeOf(bodies, id), mat = (m, el) => { if (!mats.has(m)) mats.set(m, []); mats.get(m).push(el); }, name = (o, t) => str(o.name || `${t} ${o.id}`);
   const meshes = (o, z, F) => { const bs = of(o.id), items = bs.map((b) => { const it = mesh(b, z, F); paint(it, b.mat); return it; }); return items.length ? shape([rep(items, 'Tessellation')]) : '$'; };
   for (const o of model.items) {
     if (o.empty || o.host || o.type === 'repeat') continue; const s = S.get(o.level), z = s.l.elev; let e, q;
@@ -48,7 +50,7 @@ export function ifc(model, bodies, { stamp = '2026-01-01T00:00:00', key = model.
       q = glassy ? qty(o.id, 'Qto_CurtainWallQuantities', [['LENGTH', 'Length', o.len], ['LENGTH', 'Width', o.t], ['LENGTH', 'Height', o.h]]) : qty(o.id, 'Qto_WallBaseQuantities', [['LENGTH', 'Length', o.len], ['LENGTH', 'Width', o.t], ['LENGTH', 'Height', o.h], ['AREA', 'GrossFootprintArea', area(o.poly) / 1e6], ['VOLUME', 'NetVolume', vol(o.id)]]);
       rel('p' + o.id, e, pset(o.id, glassy ? 'Pset_CurtainWallCommon' : 'Pset_WallCommon', [['IsExternal', 'IFCBOOLEAN', o.outer.length ? '.T.' : '.F.']]));
       for (const w of o.openings) {
-        const u = w.u, n = w.n, c = w.c, hw = w.w / 2, ht = o.t / 2 + 10, box = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([x, y]) => [c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y]);
+        const u = w.u, n = w.n, c = w.c, hw = w.w / 2, ht = across(o.path, o.t, w.w) + 10, box = [[-hw, -ht], [hw, -ht], [hw, ht], [-hw, ht]].map(([x, y]) => [c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y]);
         const op = place(pl), host = put(`IFCOPENINGELEMENT(${G('o' + w.id)},${H},${str('Opening ' + w.id)},$,$,${op},${shape([rep([prism(box, w.z0 - z, w.h)], 'SweptSolid', !plain)])},$,.OPENING.)`); put(`IFCRELVOIDSELEMENT(${G('v' + w.id)},${H},$,$,${e},${host})`); // where the wall's shape is cut already, the opening is only its reference shape
         if (w.kind === 'opening') continue; const T = w.type === 'door', open = T && w.side !== 'left' ? -1 : 1, x = mul(u, open), F = { x, p: [...along(c, x, -hw), w.z0] }, sh = meshes(w, z, F); // y points the way the door opens, as IFC reads left and right
         const f = put(`${T ? 'IFCDOOR' : 'IFCWINDOW'}(${G(w.id)},${H},${name(w, T ? 'Door' : 'Window')},$,$,${spot(op, [F.p[0], F.p[1], w.z0 - z], x)},${sh},${str(w.id)},${num(w.h)},${num(w.w)},.${T ? 'DOOR' : 'WINDOW'}.,.${T ? { swing: (w.hinge === 'start') === (open > 0) ? 'SINGLE_SWING_LEFT' : 'SINGLE_SWING_RIGHT', double: 'DOUBLE_DOOR_SINGLE_SWING', sliding: 'DOUBLE_DOOR_SLIDING' }[w.kind] : 'NOTDEFINED'}.,$)`);

@@ -2,11 +2,12 @@
 import { MATERIALS } from './doc.js';
 import { compass, missing } from './resolve.js';
 import { mul } from './geom.js';
+import { isBulk, volumes, sharedNote } from './volumes.js';
 
 export function rooms(model) {
   const T = model.doc.targets, out = [];
   for (const l of model.levels) for (const r of l.rooms) {
-    const glass = r.openings.filter((o) => o.out && (o.type === 'window' || o.kind === 'sliding')).reduce((s, o) => s + o.w * o.h / 1e6, r.glass), min = r.use === 'habitable' ? T.habitable : r.use === 'kitchen' ? T.kitchen : 0, lit = r.use === 'habitable' || r.use === 'kitchen';
+    const glass = r.openings.filter((o) => o.type === 'window' || o.kind === 'sliding').reduce((s, o) => s + o.lit.reduce((t, k) => t + (k.room === r ? k.s1 - k.s0 : 0), 0) * o.h / 1e6, r.glass), min = r.use === 'habitable' ? T.habitable : r.use === 'kitchen' ? T.kitchen : 0, lit = r.use === 'habitable' || r.use === 'kitchen';
     const flags = []; if (min && r.area < min - 0.005) flags.push(`Under the ${model.doc.units === 'ft' ? `${Math.round(min * 10.7639)} sq ft` : `${min} m²`} target`); if (lit && glass / r.area < T.glazing - 0.0005) flags.push(glass ? `Windows are ${Math.floor(1000 * glass / r.area) / 10}% of the floor. Target ${Math.round(T.glazing * 100)}%` : 'No window to the outside'); if (!r.openings.some((o) => o.type === 'door')) flags.push('No door');
     out.push({ id: r.id, level: l.id, levelName: l.name, name: r.name, use: r.use, area: r.area, perimeter: r.perimeter, glazing: glass / r.area, glass, flags, room: r });
   }
@@ -15,11 +16,12 @@ export function rooms(model) {
 /** Doors or windows by mark. The marks live in the document, so a list printed last month still holds. */
 export function openings(model, type) {
   const g = new Map();
-  for (const o of model.items) if (o.type === type) { const k = o.src.mark; if (!g.has(k)) g.set(k, { mark: k, w: o.w, h: o.h, sill: o.sill, kind: o.kind, ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); if (o.out) e.faces.add(compass(mul(o.n, o.out), model.doc.site.north)); }
+  for (const o of model.items) if (o.type === type) { const k = o.src.mark; if (!g.has(k)) g.set(k, { mark: k, w: o.w, h: o.h, sill: o.sill, kind: o.kind, ids: [], faces: new Set() }); const e = g.get(k); e.ids.push(o.id); for (const k of new Set(o.lit.map((x) => x.out))) e.faces.add(compass(mul(o.n, k), model.doc.site.north)); }
   return [...g.values()].sort((a, b) => a.mark.slice(1) - b.mark.slice(1)).map((e) => ({ count: e.ids.length, ...e, faces: [...e.faces] }));
 }
+/** Volumes by part and material. They add up to what is there: what two parts share is counted once (volumes.js). */
 export function materials(bodies) {
-  const g = new Map(); for (const b of bodies) if (['wall', 'plinth', 'slab', 'roof', 'parapet', 'stair', 'column', 'volume', 'dormer', 'dormer-roof'].includes(b.role)) { const k = b.role + '|' + b.mat; g.set(k, (g.get(k) || 0) + b.volume / 1e9); }
+  const g = new Map(), V = volumes(bodies); for (const b of bodies) if (isBulk(b)) { const k = b.role + '|' + b.mat; g.set(k, (g.get(k) || 0) + V.of(b) / 1e9); }
   return [...g].map(([k, v]) => { const [role, m] = k.split('|'); return { role, mat: m, label: MATERIALS[m]?.label || m, volume: v }; }).sort((a, b) => b.volume - a.volume);
 }
 export function totals(model) {
@@ -32,6 +34,6 @@ export function csv(model, bodies) {
     ['Doors'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Kind', 'Ids'], ...openings(model, 'door').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), d.kind, d.ids.join(' ')]), [],
     ['Windows'], ['Mark', 'Count', 'Width mm', 'Height mm', 'Sill mm', 'Faces', 'Ids'], ...openings(model, 'window').map((d) => [d.mark, d.count, Math.round(d.w), Math.round(d.h), Math.round(d.sill), d.faces.join(' '), d.ids.join(' ')]), [],
     ['Materials'], ['Element', 'Material', 'Volume m3'], ...materials(bodies).map((m) => [m.role, m.label, m.volume.toFixed(3)]),
-    ...(missing(model) ? [[], [missing(model)]] : [])];
+    ...[sharedNote(bodies), missing(model)].filter(Boolean).flatMap((n) => [[], [n]])];
   return L.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
