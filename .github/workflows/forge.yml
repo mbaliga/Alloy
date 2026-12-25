@@ -10,6 +10,7 @@ on:
       - 'packages/tokens/**'
       - 'packages/core/**'
       - 'packages/kernel/**'
+      - 'packages/doc/**'
       - 'packages/pwa/**'
       - '.github/workflows/forge.yml'
       - '.github/workflows/forge-browser-smoke*.mjs'

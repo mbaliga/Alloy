@@ -1,20 +1,12 @@
-// BYOK AI editing. The key stays in the browser and goes only to the provider endpoint the user chose.
+// BYOK AI editing for Forge: its prompts and the assist loop. The key stays in the browser and goes only to the provider endpoint the user chose.
+// The model connection itself (providers, keys, the call) is models.js, shared by every Alloy app; its names are re-exported here unchanged.
 import { TYPES, fieldsFor, projectForAI } from './model.js';
-import { deviceModel } from './device-model.js';
-import { acceptsImages, toProvider } from './model-images.js';
+import { callModel as callProvider, extractJSON } from './models.js';
 import { organicPrompt } from './organic-ai.js'; // ORGANIC
 import { meaningPrompt } from './meaning-types.js'; // E7
 import { templatesPrompt } from './ext/templates.js'; // E8: empty unless a template or style pack is installed
 
-export const PROVIDERS = {
-  claude: { label: 'Claude (built in)', base: '', model: '' },
-  anthropic: { label: 'Anthropic', base: 'https://api.anthropic.com', model: 'claude-sonnet-5-5' },
-  alloy: { label: 'Alloy credits (access code)', base: '/api/claude', model: 'claude-sonnet-5-5' },
-  openai: { label: 'OpenAI-compatible', base: 'https://api.openai.com/v1', model: 'gpt-4.1' },
-  local: { label: 'Local server (Ollama, LM Studio, llama.cpp)', base: 'http://localhost:11434/v1', model: '' },
-  device: { label: 'This device (built into iOS or Android)', base: '', model: '' },
-  rules: { label: 'No model (words read by rules)', base: '', model: '' },
-};
+export { PROVIDERS, extractJSON, needsKey, noModel, hostedSample, testModel, explainModelError } from './models.js';
 
 export function systemPrompt() {
   const types = Object.entries(TYPES).map(([t, T]) => {
@@ -85,78 +77,11 @@ function userContext(project, summary, selection) {
   return 'CURRENT STATE (JSON):\n' + JSON.stringify(ctx);
 }
 
-export function extractJSON(text) {
-  const t = text.trim();
-  try { return JSON.parse(t); } catch (_) {}
-  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fence) { try { return JSON.parse(fence[1]); } catch (_) {} }
-  const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (_) {} }
-  throw new Error('The model did not return valid JSON.');
-}
-
-/** True when the provider is one that wants an API key or access code (not the hosted one, a local server, the device model or no model). */
-export const needsKey = (cfg) => !['claude', 'local', 'device', 'rules'].includes(cfg.provider);
-/** No usable model right now: the "no model" provider, or a keyed provider without its key. The prompt then falls back to rules (src/local-prompt.js). */
-export const noModel = (cfg) => cfg.provider === 'rules' || (needsKey(cfg) && !cfg.key);
-export async function hostedSample() { try { return window.claude ? await window.claude.use('sample') : null; } catch (_) { return null; } }
-
-/** `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it (used by the design loop for budgets); `meta.maxTokens` bounds the answer (default 4096). */
-export async function callModel(cfg, messages, signal, system = systemPrompt(), meta = null) {
-  const maxTokens = meta && Number.isFinite(meta.maxTokens) && meta.maxTokens > 0 ? Math.round(meta.maxTokens) : 4096;
-  const okImg = acceptsImages(cfg); // message parts with images (src/model-images.js) reach only providers that take them; the rest get the text
-  const textMsgs = toProvider(messages, 'text');
-  if (!okImg) messages = textMsgs;
-  if (cfg.provider === 'claude') {
-    const sample = await hostedSample();
-    if (!sample) throw new Error('Built-in Claude is only available on the hosted page. Pick a provider and add a key in Settings.');
-    const turns = messages.map((m, i) => (i === 0 ? { role: 'user', content: system + '\n\n---\n\n' + m.content } : m));
-    try { return (await sample(turns, { cache: false, signal })).text; }
-    catch (e) { throw new Error(e && e.code === 'not_granted' ? 'Claude access was declined for this page.' : (e && e.message) || 'Claude request failed'); }
-  }
-  if (cfg.provider === 'rules') throw new Error('No model is selected: the prompt is read by rules. Pick a provider in Settings for free-form requests.');
-  if (cfg.provider === 'device') {
-    const dev = deviceModel();
-    if (!dev) throw new Error('This device has no built-in model. Pick a local server or a provider in Settings.');
-    return dev.generate({ system, messages, signal, model: cfg.model || '' });
-  }
-  if (needsKey(cfg) && !cfg.key) throw new Error(cfg.provider === 'alloy' ? 'Add your Alloy access code in Settings first.' : 'Add your API key in Settings first.');
-  if (cfg.provider === 'alloy') {
-    // Invite-only credits: the key stays on the server; this browser sends only the access code.
-    const r = await fetch(cfg.base || PROVIDERS.alloy.base, {
-      method: 'POST', signal,
-      headers: { 'content-type': 'application/json', 'x-alloy-access': cfg.key },
-      body: JSON.stringify({ model: cfg.model || PROVIDERS.alloy.model, max_tokens: maxTokens, system, messages: toProvider(messages, 'anthropic') }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Alloy credits error ${r.status}`);
-    if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
-    return (j.content || []).map((c) => c.text || '').join('');
-  }
-  if (cfg.provider === 'anthropic') {
-    const r = await fetch((cfg.base || PROVIDERS.anthropic.base).replace(/\/$/, '') + '/v1/messages', {
-      method: 'POST', signal,
-      headers: {
-        'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({ model: cfg.model, max_tokens: maxTokens, system, messages: toProvider(messages, 'anthropic') }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Anthropic API error ${r.status}`);
-    if (meta && j.usage) meta.usage = { inputTokens: j.usage.input_tokens ?? 0, outputTokens: j.usage.output_tokens ?? 0 };
-    return (j.content || []).map((c) => c.text || '').join('');
-  }
-  const r = await fetch((cfg.base || PROVIDERS.openai.base).replace(/\/$/, '') + '/chat/completions', {
-    method: 'POST', signal,
-    headers: { 'content-type': 'application/json', ...(cfg.key ? { authorization: 'Bearer ' + cfg.key } : {}) },
-    body: JSON.stringify({ model: cfg.model, ...(meta && meta.maxTokens ? { max_tokens: maxTokens } : {}), messages: [{ role: 'system', content: system }, ...toProvider(messages, 'openai')] }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j?.error?.message || `API error ${r.status}`);
-  if (meta && j.usage) meta.usage = { inputTokens: j.usage.prompt_tokens ?? 0, outputTokens: j.usage.completion_tokens ?? 0 };
-  return j.choices?.[0]?.message?.content || '';
-}
+/**
+ * One request to the user's model (models.js), with Forge's design-copilot prompt when no other instructions are given.
+ * `meta` (optional) receives `usage: { inputTokens, outputTokens }` when the provider reports it (used by the design loop for budgets); `meta.maxTokens` bounds the answer (default 4096).
+ */
+export async function callModel(cfg, messages, signal, system = systemPrompt(), meta = null) { return callProvider(cfg, messages, signal, system, meta); }
 
 /**
  * One assist turn with automatic repair: proposes ops, the caller's `tryApply` validates + builds them;
@@ -209,24 +134,4 @@ export async function resolveField(cfg, { field, kind, text, feature, params, va
   if (kind !== 'vec3' && typeof out.expr !== 'string' && typeof out.expr !== 'number') throw new Error('model did not return an expression');
   out.new_params = Array.isArray(out.new_params) ? out.new_params : [];
   return out;
-}
-
-/**
- * "Test key": ONE minimal request to the endpoint the person configured, made only when they press the button. Resolves when the endpoint
- * accepts the key; throws the provider's own error otherwise. Nothing is sent anywhere else.
- */
-export async function testModel(cfg, signal) {
-  if (cfg.provider === 'rules' || cfg.provider === 'device') throw new Error('This choice needs no key.');
-  const c = { ...cfg, model: cfg.model || (PROVIDERS[cfg.provider] || {}).model || '' };
-  await callModel(c, [{ role: 'user', content: 'Reply with the single word: ok' }], signal, 'Reply with the single word: ok');
-  return true;
-}
-/** Plain words for a failed call: the key was refused, the endpoint cannot be reached, or the provider's own message. */
-export function explainModelError(cfg, e, timedOut = false) {
-  const m = String((e && e.message) || e || '');
-  const who = ({ anthropic: 'Anthropic', alloy: 'Alloy credits', openai: 'the service', local: 'the local server', claude: 'Claude' })[cfg.provider] || 'the provider';
-  if (timedOut || (e && e.name === 'AbortError')) return `No answer from ${who} in 20 seconds. Check the address and your connection.`;
-  if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m)) return `Could not reach ${who}. Check your connection${cfg.base ? ' and the Base URL' : ''}.`;
-  if (/invalid x-api-key|authentication|unauthor|incorrect api key|invalid api key|invalid.*key|access code|\b401\b|\b403\b/i.test(m)) return `${who} refused the ${cfg.provider === 'alloy' ? 'access code' : 'key'}: check it and try again. (${m})`;
-  return `${who} said: ${m || 'an error'}`;
 }
