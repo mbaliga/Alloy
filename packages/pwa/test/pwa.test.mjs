@@ -11,6 +11,7 @@ import { detectPlatform, openFilePickers } from '../src/platform.js';
 import { createInstall, installSteps } from '../src/install.js';
 import { saveFile, needsShareSheet } from '../src/save-file.js';
 import { createKeep, createStartGuard } from '../src/keep.js';
+import { createTabs } from '../src/tabs.js';
 import { createBack } from '../src/back.js';
 import { createOffline } from '../src/offline.js';
 import { describeWork, describeOffline, describePersist } from '../src/offline-words.js';
@@ -181,4 +182,15 @@ test('build check: a complete app passes; each missing piece is named', () => {
   assert.deepEqual(checkApp(make(), { app: 'alloy-draft' }), []);
   assert.match(checkApp(make({ manifest: { id: 'x' } }))[0], /must never change/); assert.match(checkApp(make({ maskAlpha: true }))[0], /opaque/); assert.match(checkApp(make(), { app: 'alloy-plan' })[0], /belongs to alloy-draft/);
   assert.ok(checkApp(make({ html: '<p>' })).length >= 4); const d = make(); put(d, 'late.js', 'x'); fs.rmSync(path.join(d, 'i192.png')); assert.ok(checkApp(d).some((x) => /i192/.test(x))); assert.deepEqual(checkApp(tmp()), ['index.html is missing', 'manifest.webmanifest is missing', 'sw.js is missing']);
+});
+
+test('two tabs: the older one is told before it saves over the newer one, and may take over', () => {
+  const disk = new Map(), store = { get: (k) => disk.get(k) ?? null, set: (k, v) => { disk.set(k, v); return true; } };
+  const a = createTabs(store), b = createTabs(store); a.start(); b.start();
+  assert.ok(a.clear() && b.clear());
+  a.wrote(); assert.ok(a.clear(), 'its own save is no surprise'); assert.equal(b.clear(), false);
+  const on = {}, win = { addEventListener: (e, f) => { on[e] = f; }, removeEventListener: (e) => { delete on[e]; } }; let asked = 0;
+  const off = b.watch(win, () => { asked++; }); on.storage(); assert.equal(asked, 1);
+  b.start(); b.wrote(); on.focus(); assert.equal(asked, 1, 'settled'); assert.equal(a.clear(), false, 'now the other one is behind'); off(); assert.deepEqual(on, {});
+  const blocked = createTabs({ get() { throw new Error('no'); }, set() { throw new Error('no'); } }); blocked.start(); blocked.wrote(); assert.equal(blocked.clear(), true);
 });
