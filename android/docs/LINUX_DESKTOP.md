@@ -36,7 +36,9 @@ python3 tools/alloy_linux.py inspect --json ./my-model.3mf
 The OBJ reader preserves object/group names, supports ordinary texture/normal
 slash-qualified face references and negative vertex indices, and triangulates
 polygons. The 3MF reader follows the package root relationship, applies build/component
-transforms, honors the declared unit, and reports each build item as a part.
+transforms, honors the declared unit of each file, and reports each build item as a
+part. Models kept in files of their own inside the package, as Bambu Studio and
+OrcaSlicer do, are read too, and items marked not to print are left out.
 This keeps box assemblies and imported multi-part designs inspectable before a
 slicer is started.
 
@@ -46,11 +48,13 @@ Inspect a portable phone project without unpacking it into the working tree:
 python3 tools/alloy_linux.py inspect-project ./Box\ project.alloy.zip
 ```
 
-The project command validates the bounded ZIP, manifest version, plate/index
-references, model byte counts and SHA-256 records, then inspects each referenced
+The project command validates the bounded ZIP, manifest version (1 to 3), plate/index
+references, undo steps, model byte counts and SHA-256 records, then inspects each referenced
 STL/OBJ/3MF source and reports its dimensions, parts and mesh-health counters.
 It rejects unexpected entries, traversal names, unreferenced v2 model files,
-oversized compressed/decompressed data, and invalid thumbnails.
+oversized compressed/decompressed data, and invalid thumbnails. A plate may hold up
+to 64 models of up to 100 MB each, as on the phone. A STEP source is checked against
+its record but not measured, because this tool has no STEP reader.
 
 ## Slice through an installed Linux engine
 
@@ -83,10 +87,17 @@ Validate an artifact independently before any transport step:
 python3 tools/alloy_linux.py validate ./out/my-model.gcode.3mf
 ```
 
-The package gate checks required model, metadata, relationship, G-code and
-typed recipe fields, including `G90`, an extrusion mode (`M82`/`M83`) and a
-temperature stop (`M104 S0`). It does not grant physical-print approval: the
-artifact still needs desktop parity, printer acceptance, and hardware testing.
+It reads sliced files of Alloy, OrcaSlicer and Bambu Studio, with one plate or
+several. The result names the plates, who made the file (`made_by`) and whether the
+mesh is inside (`mesh`), which the desktop slicers usually leave out. A file that
+Alloy named "NOT FOR PRINTING" is checked like any other; the check does not lift
+that warning.
+
+The package gate checks required model, metadata, relationship and G-code
+fields, including `G90`, an extrusion mode (`M82`/`M83`) and a temperature stop
+(`M104 S0`), and in files made by Alloy the typed recipe fields too. It does not
+grant physical-print approval: the artifact still needs desktop parity, printer
+acceptance, and hardware testing.
 
 Validate the multi-plate archive exported from the Android app:
 

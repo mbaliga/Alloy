@@ -11,6 +11,7 @@ final class PlateChange {
     private boolean underWay;
     private PlateStore.Plate before;
     private int historyStep;
+    private float packingWidth;
 
     PlateChange(PlateStore plates, ProjectStore project, ModelHistoryStore history) {
         this.plates = plates;
@@ -31,9 +32,13 @@ final class PlateChange {
         underWay = true;
         before = onScreen;
         historyStep = step;
+        packingWidth = target.packingWidth;
         plates.setActiveIndex(target.index);
         checkpoint(target);
     }
+
+    /** The width the files of the plate on its way were laid out in, or this one where it does not say. */
+    float packingWidth(float otherwise) { return underWay && packingWidth > 0f ? packingWidth : otherwise; }
 
     void arrived() {
         underWay = false;

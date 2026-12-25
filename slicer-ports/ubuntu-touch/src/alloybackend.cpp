@@ -155,14 +155,13 @@ void AlloyBackend::inspectGcode(const QVariant& url) {
 void AlloyBackend::onGcodeDone() {
     GcodeOutcome o = watcher_.result();
     busy_ = false;
-    if (!o.readError.isEmpty()) {
-        gcodeChecked_ = false;
-        setImportError(o.readError);
-    } else {
-        gcodeChecked_ = true;
-        gcodeName_ = o.name;
-        gcodeValid_ = o.report.isValid();
-        gcodeErrors_.clear();
+    // Whatever the last file came to is not about this one.
+    gcodeReadError_ = o.readError;
+    gcodeChecked_ = o.readError.isEmpty();
+    gcodeName_ = o.name;
+    gcodeValid_ = gcodeChecked_ && o.report.isValid();
+    gcodeErrors_.clear();
+    if (gcodeChecked_) {
         for (const auto& e : o.report.errors) gcodeErrors_ << QString::fromStdString(e);
     }
     emit busyChanged();

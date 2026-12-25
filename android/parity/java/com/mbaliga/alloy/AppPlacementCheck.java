@@ -166,4 +166,79 @@ public final class AppPlacementCheck {
         onBed(place(combs, new float[]{0.7f, 30f, 0f, 0f}, Arrays.asList(move(1f, 0f, 0.1f, 0f), move(1f, 0f, 0.1f, 0f))), 0, 1);
         require(System.nanoTime() - from < 5_000_000_000L, "took " + (System.nanoTime() - from) / 1_000_000 + " ms");
     }
+
+    // A plate stays laid out as it was when another printer is chosen
+
+    private static Slicer.Config printer(float bed) { Slicer.Config config = new Slicer.Config(); config.bedX = config.bedY = config.bedZ = bed; return config; }
+
+    /** Three files of 80 x 60 mm, laid out for a bed of 180 mm and then moved into one row on a bed of 256 mm. */
+    private static PlateStore.Plate inARow(float width) throws Exception {
+        ArrayList<android.net.Uri> uris = new ArrayList<>(); ArrayList<String> names = new ArrayList<>();
+        for (int index = 0; index < 3; index++) {
+            File file = new File(AppFilesCheck.folder, "row" + index + ".stl");
+            java.nio.file.Files.write(file.toPath(), ModelWorkbench.toBinaryStl(ModelWorkbench.create(ModelWorkbench.Primitive.BOX, "box", 80f, 60f, 10f)));
+            uris.add(android.net.Uri.fromFile(file)); names.add(file.getName());
+        }
+        return new PlateStore.Plate(0, "Row", uris, names, 1f, 0f, 0f, 0f, -1, new ArrayList<>(Arrays.asList(move(1f, 0f, 0f, 0f), move(1f, 0f, 0f, 0f),
+                move(1f, 0f, 164f + 6f, -65f))), false, width);
+    }
+
+    private static void row(PlateStore.Plate plate, float bed, String where) throws Exception {
+        MeshModel model = BatchSliceJobController.loadPlate(new android.content.ContentResolver(), AppFilesCheck.folder, plate, printer(bed));
+        AppFilesCheck.near(250f, model.maxX - model.minX, 0.01f, where + ", width");
+        AppFilesCheck.near(60f, model.maxY - model.minY, 0.01f, where + ", depth");
+    }
+
+    static void anotherPrinterLeavesTheLayoutAsItIs() throws Exception {
+        PlateStore.Plate plate = inARow(180f);
+        for (float bed : new float[]{180f, 256f, 350f}) {
+            row(plate, bed, "on a bed of " + bed);
+            MemoryPreferences phone = new MemoryPreferences();
+            new PlateStore(phone).save(plate);
+            row(new PlateStore(phone).plateAt(0), bed, "opened again");
+            String job = BatchSliceRequestStore.newJobId();
+            ArrayList<PlateStore.Plate> plates = new ArrayList<>(Arrays.asList(plate));
+            BatchSliceRequestStore.write(AppFilesCheck.folder, new android.content.ContentResolver(), job, plates, printer(bed), "plates");
+            row(BatchSliceRequestStore.read(AppFilesCheck.folder, job).plates.get(0), bed, "in a batch");
+            ModelHistoryStore history = new ModelHistoryStore(new MemoryPreferences());
+            history.resetDocument(0, plate, "Opened");
+            history.append(0, new PlateStore.Plate(0, "Row", plate.uris, plate.names, 2f, 0f, -1, new ArrayList<>()), "Scaled");
+            row(history.undo(0), bed, "after Undo");
+            java.io.ByteArrayOutputStream file = new java.io.ByteArrayOutputStream();
+            history.redo(0);
+            ProjectArchive.write(file, 0, plates, printer(bed), AppFilesCheck.files(), null, null, history.exportTimelines());
+            ProjectArchive.ImportedProject opened = ProjectArchive.read(new ByteArrayInputStream(file.toByteArray()), new File(AppFilesCheck.folder, "opened" + bed));
+            row(opened.plates.get(0), 256f, "from a project file");
+            row(opened.history.get(0).entries.get(0).plate, 256f, "from a project file's history");
+            PlateChange change = new PlateChange(new PlateStore(new MemoryPreferences()), new ProjectStore(new MemoryPreferences()), history);
+            change.begin(plate);
+            require(change.packingWidth(bed) == 180f, "the screen loads it at " + change.packingWidth(bed));
+            change.arrived();
+            require(change.packingWidth(bed) == bed, "a new file is laid out for the printer");
+        }
+    }
+
+    static void anEarlierVersionsPlateOpensWhereItWasSeen() throws Exception {
+        PlateStore.Plate old = inARow(0f);
+        MemoryPreferences phone = new MemoryPreferences(), steps = new MemoryPreferences();
+        PlateStore plates = new PlateStore(phone);
+        ModelHistoryStore history = new ModelHistoryStore(steps);
+        plates.save(old); plates.save(PlateStore.Plate.empty(1));
+        history.resetDocument(0, old, "Opened"); history.append(0, new PlateStore.Plate(0, "Row", old.uris, old.names, 2f, 0f, -1, new ArrayList<>()), "Scaled");
+        // The app starts with the printer it had, and only then another one is chosen.
+        plates.fillPackingWidth(PlateStore.packingWidth(printer(180f))); history.fillPackingWidth(PlateStore.packingWidth(printer(180f)));
+        plates.fillPackingWidth(256f); history.fillPackingWidth(256f);
+        row(new PlateStore(phone).plateAt(0), 256f, "an old plate");
+        ModelHistoryStore again = new ModelHistoryStore(steps);
+        row(again.undo(0), 256f, "an old step");
+        require(!again.ensureCurrent(0, new PlateStore(phone).plateAt(0), "same"), "the plate and its history no longer agree");
+        // An old project file and a kept project say which printer they were for.
+        Slicer.Config recipe = printer(180f);
+        row(new ProjectArchive.ImportedProject(new ArrayList<>(Arrays.asList(old)), 0, recipe, null, null, null, null).plates.get(0), 256f, "an old project");
+        PreviousProject previous = new PreviousProject(new MemoryPreferences());
+        PlateStore current = new PlateStore(new MemoryPreferences());
+        current.save(old);
+        previous.keep("Old", current, new ModelHistoryStore(new MemoryPreferences()), recipe, null, null);
+        row(previous.load().plates.get(0), 256f, "the previous project");
+    }
 }

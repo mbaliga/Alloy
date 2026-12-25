@@ -155,12 +155,23 @@ private slots:
         snapshot("6-gcode-fail");
     }
 
-    void missingFileIsAReportedErrorNotACrash() {
+    void missingFileIsReportedOnTheTabItWasPickedOn() {
+        find("tabs")->setProperty("currentIndex", 2);
         QSignalSpy done(&backend_, &AlloyBackend::gcodeFinished);
         backend_.inspectGcode("/nonexistent/none.gcode");
         QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);  // signal may fire inside the click itself
         done.clear();
-        QVERIFY(backend_.importError().contains("not found"));
+        QVERIFY(backend_.gcodeReadError().contains("not found"));
+        QVERIFY(find("gcodeReadError")->isVisible());
+        // It is no trouble with a model, and the verdict of the file before it is gone.
+        QVERIFY(backend_.importError().isEmpty());
+        QVERIFY(!backend_.gcodeChecked() && backend_.gcodeErrors().isEmpty());
+        QVERIFY(!find("gcodeVerdict")->isVisible());
+
+        backend_.inspectGcode(write("good.gcode", "G28\nG90\nM83\nG92 E0\nG1 X10 Y10 E0.4\nM104 S0\nM140 S0\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(done.count() >= 1, 5000);
+        QVERIFY(backend_.gcodeChecked() && backend_.gcodeReadError().isEmpty());
+        QVERIFY(!find("gcodeReadError")->isVisible());
     }
 
     void aboutStatesNoNetworkAndNotAPort() {

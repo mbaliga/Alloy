@@ -246,7 +246,8 @@ class AlloyLinuxApp:
                 result = alloy_linux.slice_model(args)
                 self.root.after(0, lambda: self.status.set(f"Validated artifact · {result['bytes']:,} bytes"))
             except Exception as error:
-                self.root.after(0, lambda: messagebox.showerror("Slice failed", str(error), parent=self.root))
+                # `error` is gone by the time the window gets to it.
+                self.root.after(0, lambda reason=str(error): messagebox.showerror("Slice failed", reason, parent=self.root))
                 self.root.after(0, lambda: self.status.set("Slice failed · no artifact published"))
         threading.Thread(target=worker, name="alloy-linux-slice", daemon=True).start()
 

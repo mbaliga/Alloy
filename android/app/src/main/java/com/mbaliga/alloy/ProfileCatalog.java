@@ -39,6 +39,8 @@ public final class ProfileCatalog {
             INITIAL_ASSETS[2], "profiles/p1s-0.4-petg-hf.json", "profiles/p1s-0.4-tpu-95a-hf.json"
     };
     private static final int MAX_PROFILE_BYTES = 256 * 1024;
+    /** The longest name a recipe may hold; SliceRequestStore and BatchSliceRequestStore refuse a longer one. */
+    private static final int MAX_NAME = 150;
 
     private ProfileCatalog() { }
 
@@ -221,6 +223,8 @@ public final class ProfileCatalog {
         machine.putAll(resolvedMachine);
         process.putAll(resolvedProcess);
         filament.putAll(resolvedFilament);
+        // Only a machine preset or a project says which printer this is.
+        for (String key : PRINTER_KEYS) { process.remove(key); filament.remove(key); }
         all.putAll(machine);
         all.putAll(process);
         all.putAll(filament);
@@ -236,21 +240,24 @@ public final class ProfileCatalog {
             }
         }
 
-        String printerName = projectSettings == null
-                ? boundedText(text(machine, all, "name"), baseline.name)
-                : boundedText(text(machine, all, "printer_model"), baseline.name);
-        String printerModel = boundedText(text(machine, all, "printer_model"), printerName);
+        String ownModel = GcodeSafetyValidator.printer(baseline.nativeSettings, baseline.name);
+        String namedModel = boundedText(text(machine, all, "printer_model"), "");
+        if (namedModel.length() == 0) namedModel = inheritedPrinter(scalar(machine.get("name")), presets);
+        // A filament or a process on its own is for the printer that is already chosen.
+        boolean ownPrinter = machine.isEmpty() && (projectSettings == null || namedModel.length() == 0);
+        String printerName = ownPrinter ? GcodeSafetyValidator.printerPart(baseline.name)
+                : boundedText(projectSettings == null ? scalar(machine.get("name")) : namedModel, GcodeSafetyValidator.printerPart(baseline.name));
+        String printerModel = ownPrinter ? ownModel : boundedText(namedModel, printerName);
         String filamentName = projectSettings == null
-                ? boundedText(text(filament, all, "name"), baseline.filamentName)
+                ? boundedText(scalar(filament.get("name")), baseline.filamentName)
                 : boundedText(chosenPreset(filament, all, "filament_settings_id", "filament_name", "default_filament_profile"), baseline.filamentName);
         String material = boundedText(text(filament, all, "filament_type", "material"), baseline.material);
         String revision = hex(digest.digest());
-        String profileName = printerName;
         String processName = projectSettings == null
-                ? boundedText(text(process, all, "name"), "")
+                ? boundedText(scalar(process.get("name")), "")
                 : boundedText(chosenPreset(process, all, "print_settings_id", "process_name", "default_print_profile"), "");
-        if (processName.length() > 0 && !processName.equals(printerName)) profileName += " · " + processName;
-        if (filamentName.length() > 0 && !filamentName.equals(printerName)) profileName += " · " + filamentName;
+        String profileName = joinedName(printerName, processName.equals(printerName) ? "" : processName,
+                filamentName.equals(printerName) ? "" : filamentName);
 
         double[] bed = printableArea(machine, all, baseline.bedX, baseline.bedY);
         double nozzle = number(machine, all, baseline.nozzle, "nozzle_diameter", "nozzle_diameter_mm");
@@ -282,12 +289,10 @@ public final class ProfileCatalog {
         double fanMax = number(filament, all, baseline.fanMaxPercent, "fan_max_speed", "fan_max_percent");
 
         LinkedHashMap<String, String> nativeSettings = new LinkedHashMap<>();
-        String printerLower = printerModel.toLowerCase(Locale.US);
-        // The packaged A1 values are useful when a user imports a process or
-        // filament overlay for the A1 Mini, but must not silently become the
+        // The chosen printer's values are the ones a process, a filament or another
+        // preset of that printer builds on, but must not silently become the
         // machine limits of a different printer.
-        if (printerLower.contains("a1 mini") || printerName.toLowerCase(Locale.US).contains("a1 mini"))
-            nativeSettings.putAll(baseline.nativeSettings);
+        if (ownPrinter || modelKey(printerModel).equals(modelKey(ownModel))) nativeSettings.putAll(baseline.nativeSettings);
         for (Map.Entry<String, Object> entry : all.entrySet()) {
             String nativeKey = importedNativeKey(entry.getKey(), all);
             if (nativeKey == null || !NativeSettings.isApprovedKey(nativeKey)) continue;
@@ -295,13 +300,14 @@ public final class ProfileCatalog {
             if (value.length() <= 4_096 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0)
                 nativeSettings.put(nativeKey, value);
         }
+        nativeSettings.put("printer_model", printerModel);
         // Presets hold a temperature for every plate; the one that counts is that of the plate the recipe is for.
         String plate = nativeSettings.get("curr_bed_type");
         double bedTemp = BuildPlate.temperature(nativeSettings, plate, false, (float) number(filament, all, baseline.bedTemperature,
                 "bed_temperature", "bed_temperature_c", "hot_plate_temp"));
         double firstBedTemp = BuildPlate.temperature(nativeSettings, plate, true, (float) number(filament, all, baseline.firstLayerBedTemperature,
                 "first_layer_bed_temperature", "first_layer_bed_temperature_c", "hot_plate_temp_initial_layer"));
-        String printerId = "bambu.imported." + slug(printerModel);
+        String printerId = ownPrinter ? baseline.printerId : "bambu.imported." + slug(printerModel);
         String filamentId = "bambu.imported." + slug(filamentName);
         return new Profile(
                 "bambu.imported." + revision.substring(0, 12), profileName, false,
@@ -310,6 +316,39 @@ public final class ProfileCatalog {
                 travel, outer, inner, infillSpeed, initialSpeed, filamentId, filamentName, material,
                 diameter, nozzleTemp, firstNozzleTemp, bedTemp, firstBedTemp, flow, maxVolumetric,
                 fanMin, fanMax, nativeSettings);
+    }
+
+    private static final String[] PRINTER_KEYS = {"printer_model", "printer_variant", "printer_settings_id", "printable_area", "printable_height",
+            "nozzle_diameter"};
+
+    /** A preset made from another names the printer only through that one: "Bambu Lab P1S 0.4 nozzle". */
+    private static String inheritedPrinter(String name, Map<String, JSONObject> presets) {
+        for (int depth = 0; depth <= 32; depth++) {
+            JSONObject preset = presets.get("machine:" + name);
+            String parent = preset == null ? "" : scalar(preset.opt("inherits")).split("[;,]")[0].trim();
+            if (parent.length() == 0) break;
+            name = parent;
+        }
+        if (presets.containsKey("machine:" + name)) return "";
+        return boundedText(name.replaceAll("(?i)\\s*\\d+(?:\\.\\d+)?\\s*(?:mm\\s*)?nozzle\\s*$", ""), "");
+    }
+
+    private static String modelKey(String model) {
+        return model.toLowerCase(Locale.US).replaceFirst("^bambu lab ", "").replaceAll("\\s*\\d+(?:\\.\\d+)?\\s*(?:mm\\s*)?nozzle\\s*$", "").trim();
+    }
+
+    /** All three names, the longest cut first when together they are longer than a recipe may say. */
+    private static String joinedName(String... parts) {
+        while (true) {
+            StringBuilder name = new StringBuilder();
+            int longest = 0;
+            for (int index = 0; index < parts.length; index++) {
+                if (parts[index].length() > parts[longest].length()) longest = index;
+                if (parts[index].length() > 0) name.append(name.length() == 0 ? "" : GcodeSafetyValidator.NAME_SEPARATOR).append(parts[index]);
+            }
+            if (name.length() <= MAX_NAME) return name.toString();
+            parts[longest] = FileNames.shortened(parts[longest], parts[longest].length() - 1).trim();
+        }
     }
 
     private static boolean isProjectSettings(JSONObject root) {
@@ -827,7 +866,7 @@ public final class ProfileCatalog {
     private static String boundedText(String value, String fallback) {
         String result = value == null ? "" : value.replaceAll("[\\r\\n\\t]+", " ").trim();
         if (result.length() == 0) result = fallback == null ? "" : fallback;
-        return result.length() > 160 ? result.substring(0, 160) : result;
+        return FileNames.shortened(result, MAX_NAME);
     }
 
     private static String hex(byte[] bytes) {
@@ -936,7 +975,7 @@ public final class ProfileCatalog {
             if (fanMinPercent > fanMaxPercent)
                 throw new IllegalArgumentException("Profile minimum fan exceeds maximum fan");
             this.id = id;
-            this.name = name;
+            this.name = recipeText(name);
             this.verified = verified;
             this.provenanceSource = provenanceSource;
             this.provenanceRevision = provenanceRevision;
@@ -960,7 +999,7 @@ public final class ProfileCatalog {
             this.initialLayerSpeed = (float) initialLayerSpeed;
             this.filamentId = filamentId;
             this.filamentName = filamentName;
-            this.material = material;
+            this.material = recipeText(material);
             this.filamentDiameter = (float) filamentDiameter;
             this.nozzleTemperature = (float) nozzleTemperature;
             this.firstLayerNozzleTemperature = (float) firstLayerNozzleTemperature;
@@ -1019,6 +1058,12 @@ public final class ProfileCatalog {
         public String shortLabel() {
             return String.format(java.util.Locale.US, "%.1f mm nozzle · %s", nozzle, material);
         }
+    }
+
+    /** Both end up in the recipe, and a recipe with a longer name or a line break in it is refused by everything that keeps one. */
+    private static String recipeText(String value) {
+        String clean = FileNames.shortened(value.replaceAll("[\\x00-\\x1f\\x7f-\\x9f]+", " ").trim(), MAX_NAME).trim();
+        return clean.length() == 0 ? "Unnamed" : clean;
     }
 
     private static void requireText(String label, String value) {

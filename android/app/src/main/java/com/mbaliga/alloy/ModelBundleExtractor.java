@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream;
  * are intentionally ignored. No ZIP entry is ever used as a filesystem path.
  */
 public final class ModelBundleExtractor {
-    public static final int MAX_MODELS = 64;
+    public static final int MAX_MODELS = PlateStore.MAX_MODELS;
     /** Pictures, licences and folders around the models; more than this is no download of someone's design. */
     static final int MAX_ENTRIES = 4_096;
     public static final long MAX_ENTRY_BYTES = ModelStore.MAX_MODEL_BYTES;

@@ -164,7 +164,7 @@ public final class GcodePackageWriter {
     /** Keep project settings at the JSON top level so Bambu can ignore unknown fields safely. */
     private static String projectSettingsConfig(Slicer.Config config) {
         return "{\"type\":\"project\",\"name\":\"Alloy\",\"from\":\"Project\",\"version\":\"1.0.0\","
-                + "\"printer_model\":\"" + json(config.printer) + "\",\"filament_type\":\"" + json(config.filament) + "\","
+                + "\"printer_model\":\"" + json(GcodeSafetyValidator.printer(config.nativeSettings, config.printer)) + "\",\"filament_type\":\"" + json(config.filament) + "\","
                 + "\"layer_height\":" + number(config.layerHeight) + ",\"first_layer_height\":" + number(config.firstLayerHeight)
                 + ",\"fill_density\":\"" + number(config.infill * 100f) + "%\",\"perimeters\":" + config.perimeters
                 + ",\"top_solid_layers\":" + config.topLayers + ",\"bottom_solid_layers\":" + config.bottomLayers
@@ -235,7 +235,7 @@ public final class GcodePackageWriter {
         xmlMetadata(out, "index", "1");
         xmlMetadata(out, "extruder_type", "");
         xmlMetadata(out, "nozzle_volume_type", "");
-        xmlMetadata(out, "printer_model_id", config.printer);
+        xmlMetadata(out, "printer_model_id", GcodeSafetyValidator.printer(config.nativeSettings, config.printer));
         xmlMetadata(out, "nozzle_diameters", number(config.nozzle));
         xmlMetadata(out, "timelapse_type", "0");
         xmlMetadata(out, "prediction", number(result.printTimeSeconds));

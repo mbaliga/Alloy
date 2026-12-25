@@ -5,7 +5,7 @@ import java.util.HashMap;
 /** Which closed shells of a mesh lie inside which, and which of them are hollows: turned the other way round than the solid around them. */
 final class ShellNesting {
     /** Beyond this many shells the file is a texture or a point cloud, not an assembly. */
-    private static final int MAX_SHELLS = 2_000;
+    static final int MAX_SHELLS = 2_000;
     private final float[] vertices;
     private final int[] triangles;
     private final int[][] shells;
@@ -43,6 +43,15 @@ final class ShellNesting {
     /** The smallest shell this one lies in, or -1. */
     int around(int shell) { return around[shell]; }
 
+    /** The smallest other shell whose box holds the whole box of this one, or -1. */
+    int boxAround(int shell) {
+        int found = -1;
+        for (int outer = 0; outer < shells.length; outer++)
+            if (outer != shell && boxInside(boxes[shell], boxes[outer]) && !boxInside(boxes[outer], boxes[shell])
+                    && (found < 0 || boxInside(boxes[outer], boxes[found]))) found = outer;
+        return found;
+    }
+
     boolean isClosed(int shell) {
         if (volumes[shell] == 0) volumes[shell] = volume(shells[shell]);
         return volumes[shell] != 0;
@@ -58,6 +67,25 @@ final class ShellNesting {
             voids[shell] = outer >= 0 && volumes[shell] < 0 != volumes[outer] < 0 && !isVoid(outer) ? 1 : -1;
         }
         return voids[shell] > 0;
+    }
+
+    /**
+     * Cuts into a larger body: turned the other way round than that one and partly within it, like a drill hole that was saved as a body
+     * of its own and sticks out at both ends.
+     */
+    boolean isCut(int shell) {
+        if (around[shell] >= 0 || !isClosed(shell)) return false;
+        for (int outer = 0; outer < shells.length; outer++) {
+            if (outer == shell || !boxesMeet(boxes[shell], boxes[outer]) || !isClosed(outer) || volumes[shell] < 0 == volumes[outer] < 0
+                    || Math.abs(volumes[outer]) <= Math.abs(volumes[shell]) || isVoid(outer)) continue;
+            if (shareInside(shell, outer, 24) >= 0.25) return true;
+        }
+        return false;
+    }
+
+    private static boolean boxesMeet(float[] first, float[] second) {
+        for (int axis = 0; axis < 3; axis++) if (first[axis] >= second[axis + 3] || second[axis] >= first[axis + 3]) return false;
+        return true;
     }
 
     private float[] box(int[] shell) {
@@ -107,16 +135,18 @@ final class ShellNesting {
     }
 
     /** Asks for the middles of a few triangles, so that one unlucky spot does not decide. */
-    private boolean inside(int inner, int outer) {
+    private boolean inside(int inner, int outer) { return shareInside(inner, outer, 5) > 0.5; }
+
+    private double shareInside(int inner, int outer, int most) {
         int[] shell = shells[inner];
-        int samples = Math.min(5, shell.length), in = 0;
+        int samples = Math.min(most, shell.length), in = 0;
         for (int sample = 0; sample < samples; sample++) {
             int triangle = shell[(int) ((long) sample * shell.length / samples)] * 3;
             int a = triangles[triangle] * 3, b = triangles[triangle + 1] * 3, c = triangles[triangle + 2] * 3;
             if (turns(shells[outer], (vertices[a] + (double) vertices[b] + vertices[c]) / 3, (vertices[a + 1] + (double) vertices[b + 1] + vertices[c + 1]) / 3,
                     (vertices[a + 2] + (double) vertices[b + 2] + vertices[c + 2]) / 3) != 0) in++;
         }
-        return in * 2 > samples;
+        return in / (double) samples;
     }
 
     /** How often the shell goes round a spot: the faces right above it, seen from there, each counted by the way it faces. */

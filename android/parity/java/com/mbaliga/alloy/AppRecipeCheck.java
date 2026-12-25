@@ -158,6 +158,88 @@ public final class AppRecipeCheck {
         require(imported.name.contains("0.20mm Standard"), imported.name);
     }
 
+    // One preset at a time
+
+    private static byte[] preset(String type, String name, String... settings) throws Exception {
+        JSONObject json = new JSONObject().put("type", type).put("name", name);
+        for (int index = 0; index < settings.length; index += 2) json.put(settings[index], settings[index + 1]);
+        return json.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static double[] limits(ProfileCatalog.Profile profile) throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        profile.applyTo(config);
+        config.supports = false;
+        config.nozzleTemperature = config.firstLayerNozzleTemperature = 230f;
+        config.bedTemperature = config.firstLayerBedTemperature = 60f;
+        double[] found = {Double.NaN, Double.NaN};
+        for (int heater = 0; heater < 2; heater++) for (int degrees = 60; degrees <= 360 && Double.isNaN(found[heater]); degrees += 10) {
+            Slicer.Config tried = config.copy();
+            if (heater == 0) tried.bedTemperature = tried.firstLayerBedTemperature = degrees;
+            else tried.nozzleTemperature = tried.firstLayerNozzleTemperature = Math.max(200, degrees);
+            ArrayList<String> errors = new ArrayList<>();
+            HeatReview.add(tried, profile, errors, new ArrayList<>());
+            if (!errors.isEmpty()) found[heater] = degrees - 10;
+        }
+        return found;
+    }
+
+    static void aFilamentOrProcessLeavesThePrinterAsItIs() throws Exception {
+        for (String name : new String[]{"a1-mini-0.4-pla-basic.json", "a1-0.4-pla-basic.json", "p1s-0.4-pla-basic.json"}) {
+            ProfileCatalog.Profile printer = bundled(name);
+            double[] own = limits(printer);
+            String[] called = printer.name.split(" · ");
+            byte[][][] choices = {{preset("filament", "My ABS @BBL H2D", "filament_type", "ABS", "hot_plate_temp", "100")},
+                    {preset("process", "Strong 0.2 for X1E", "wall_loops", "4")}, {preset("filament", "PETG @BBL A1M", "printer_model", "Bambu Lab X1E")},
+                    {preset("process", "Mine", "printable_height", "900"), preset("filament", "a1 mini pla")}};
+            for (byte[][] files : choices) {
+                ProfileCatalog.Profile imported = ProfileCatalog.importBambu(printer, files);
+                String where = name + ": " + imported.name;
+                require(imported.name.startsWith(called[0] + " · "), where);
+                require(imported.printerId.equals(printer.printerId) && imported.buildZ == printer.buildZ, where + " is for " + imported.printerId);
+                require(imported.nativeSettings.keySet().containsAll(printer.nativeSettings.keySet()), where + " has " + imported.nativeSettings.size() + " settings");
+                require(imported.nativeSettings.get("printer_model").equals(printer.nativeSettings.get("printer_model")), where);
+                require(Arrays.equals(limits(imported), own), where + " allows " + Arrays.toString(limits(imported)) + ", not " + Arrays.toString(own));
+            }
+            // One after the other, and the way back from the phone's own store.
+            ProfileCatalog.Profile both = ProfileCatalog.importBambu(ProfileCatalog.importBambu(printer, choices[0]), choices[1]);
+            both = ProfileCatalog.load(new ByteArrayInputStream(ProfileCatalog.serialize(both)));
+            require(both.name.equals(called[0] + " · Strong 0.2 for X1E · My ABS @BBL H2D"), both.name);
+            require(both.perimeters == 4 && "ABS".equals(both.material) && Arrays.equals(limits(both), own), both.name);
+        }
+    }
+
+    static void anotherPrinterBringsItsOwnLimits() throws Exception {
+        ProfileCatalog.Profile mini = bundled("a1-mini-0.4-pla-basic.json");
+        ProfileCatalog.Profile garage = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Garage", "inherits", "Bambu Lab P1S 0.4 nozzle")});
+        require(garage.name.startsWith("Garage · ") && limits(garage)[0] == 100d && garage.printerId.endsWith("bambu-lab-p1s"), garage.name + " " + garage.printerId);
+        require(garage.nativeSettings.size() < 5, "the A1 mini's settings went along: " + garage.nativeSettings.size());
+        ProfileCatalog.Profile desk = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Desk", "inherits", "Bambu Lab A1 mini 0.4 nozzle")});
+        require(limits(desk)[0] == 80d && desk.nativeSettings.size() >= mini.nativeSettings.size(), desk.name);
+        // Some files leave the maker out of the model. It is the same printer.
+        ProfileCatalog.Profile plain = ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Shelf", "printer_model", "A1 mini")});
+        require(plain.nativeSettings.size() >= mini.nativeSettings.size(), "an A1 mini by its short name: " + plain.nativeSettings.size());
+        // The other way round: an A1 mini gets nothing of the P1S that was chosen before.
+        ProfileCatalog.Profile back = ProfileCatalog.importBambu(bundled("p1s-0.4-pla-basic.json"), new byte[][]{project("curr_bed_type", "Cool Plate")});
+        require(limits(back)[0] == 80d && back.nativeSettings.size() < 5, back.name + " " + back.nativeSettings.size());
+        require(limits(ProfileCatalog.importBambu(mini, new byte[][]{preset("machine", "Big", "printer_model", "Bambu Lab H2D")}))[1] == 350d, "H2D");
+    }
+
+    static void aLongProfileNameStillFitsTheRecipe() throws Exception {
+        String longest = String.join("", Collections.nCopies(40, "name"));
+        ProfileCatalog.Profile imported = ProfileCatalog.importBambu(bundled("a1-mini-0.4-pla-basic.json"), new byte[][]{
+                preset("machine", "P" + longest, "printer_model", "Bambu Lab A1 mini"), preset("process", "Q" + longest), preset("filament", "F" + longest,
+                "filament_type", "PLA" + longest)});
+        require(imported.name.length() <= 150 && imported.name.matches("P.+ · Q.+ · F.+"), imported.name);
+        JSONObject foreign = ProfileCatalog.encode(bundled("a1-mini-0.4-pla-basic.json")).put("name", "Line\none " + longest);
+        for (ProfileCatalog.Profile profile : new ProfileCatalog.Profile[]{imported, ProfileCatalog.decodeForeign(foreign)}) {
+            Slicer.Config config = new Slicer.Config();
+            profile.applyTo(config);
+            Slicer.Config read = BatchSliceRequestStore.parseConfig(BatchSliceRequestStore.encodeConfig(config));
+            require(SliceRestore.sameConfig(read, config) && read.printer.equals(profile.name), read.printer);
+        }
+    }
+
     // A file's own recipe
 
     static void openingAFileSaysWhatItBrings() throws Exception {

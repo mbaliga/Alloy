@@ -242,6 +242,42 @@ class SourceRulesTest(unittest.TestCase):
         for change in ("writeImportedProfile(", "rememberProfile(", ".applyTo(", "saveRecipe("):
             self.assertNotIn(change, load)
 
+    def test_a_plate_is_laid_out_in_the_width_it_was_made_for(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        load = methods["loadUris"]
+        self.assertEqual(load.count("MeshModel.combine("), 2)
+        self.assertEqual(load.count("null, layoutWidth)"), 2)
+        self.assertRegex(load, r"layoutWidth = restoreTransform \? plateChange\.packingWidth\(")
+        self.assertLess(load.index("packingWidth = layoutWidth;"), load.index("applyLoadedModel(combined"))
+        for name in ("saveCurrentPlate", "currentPlateSnapshot"):
+            self.assertIn("geometryRepairEnabled, packingWidth)", methods[name], name)
+        # Plates of an earlier version are for the printer the app starts with, so that is settled before anything can change it.
+        start = methods["onCreate"]
+        for store in ("plateStore", "modelHistoryStore"):
+            at = start.index(f"{store}.fillPackingWidth(PlateStore.packingWidth(config))")
+            self.assertLess(start.index("profile.applyTo(config)"), at)
+            self.assertLess(at, start.index("restoreSavedPlate()"))
+
+    def test_nothing_on_a_plate_changes_while_all_plates_are_sliced(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        wait = methods["editsWait"]
+        for state in ("printerBusy", "importing", "slicing", "batchSlicing"):
+            self.assertIn(f"!{state}", wait)
+        for name in ("showPartTransform", "applyBundledProfile", "resetImportedProfile"):
+            self.assertIn("editsWait()", methods[name], name)
+        guarded = ("repairGeometry", "restoreOriginalGeometry", "autoArrangeParts", "showPrepare", "switchPlate", "createPlate", "canMutateModel")
+        for name in guarded:
+            self.assertRegex(methods[name], r"\bbatchSlicing\b", name)
+        self.assertIn("profileImporting", methods["beginBatchSliceAfterPermission"])
+
+    def test_an_empty_plate_leaves_the_results_of_the_others(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertIn("showEmptyPlate()", methods["switchPlate"])
+        shown = methods["switchPlate"] + methods["showEmptyPlate"]
+        self.assertIn("hideResult()", shown)
+        for loss in ("discardResults()", "clearLoadedModelForPlate()", "batchSliceJobStore", "batchSliceJobs", "lastBatch"):
+            self.assertNotIn(loss, shown)
+
     def test_the_keystore_makes_its_own_iv(self):
         found = 0
         for path in JAVA.glob("*CredentialStore.java"):

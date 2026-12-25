@@ -44,7 +44,7 @@ public final class MeshModel {
     private static final int MAX_STL_LINE_CHARS = 1 * 1024 * 1024;
     private static final int MAX_OBJ_LINE_CHARS = 1 * 1024 * 1024;
     private static final int MAX_OBJ_FACE_VERTICES = 100_000;
-    private static final int MAX_PROJECT_MODELS = 32;
+    private static final int MAX_PROJECT_MODELS = PlateStore.MAX_MODELS;
     private static final float DEFAULT_REPAIR_EPSILON_MM = 0.0001f;
 
     public final float[] vertices;
@@ -78,6 +78,16 @@ public final class MeshModel {
             z0 = Math.min(z0, vertices[i + 2]); z1 = Math.max(z1, vertices[i + 2]);
         }
         minX = x0; maxX = x1; minY = y0; maxY = y1; minZ = z0; maxZ = z1;
+    }
+
+    /** The same model with some of its triangles, one entry for each, facing the other way. */
+    MeshModel turned(boolean[] which) {
+        int[] faces = triangles.clone();
+        for (int triangle = 0; triangle < which.length; triangle++) if (which[triangle]) {
+            faces[triangle * 3 + 1] = triangles[triangle * 3 + 2];
+            faces[triangle * 3 + 2] = triangles[triangle * 3 + 1];
+        }
+        return new MeshModel(vertices, faces, displayName, parts);
     }
 
     public static MeshModel read(String name, InputStream source) throws IOException {
@@ -159,7 +169,7 @@ public final class MeshModel {
     public static MeshModel combine(String name, ArrayList<MeshModel> sources,
                                     String[] sourceLabels, float packingWidthMm) throws IOException {
         if (sources == null || sources.isEmpty()) throw new IOException("No models were selected");
-        if (sources.size() > MAX_PROJECT_MODELS) throw new IOException("A project may contain at most " + MAX_PROJECT_MODELS + " models");
+        if (sources.size() > MAX_PROJECT_MODELS) throw new IOException("A plate holds up to " + MAX_PROJECT_MODELS + " models, and these are " + sources.size());
         if (sourceLabels != null && sourceLabels.length != sources.size())
             throw new IOException("Combined source labels do not match the model count");
         if (!finite(packingWidthMm) || packingWidthMm < 1f || packingWidthMm > 5_000f)
@@ -488,7 +498,7 @@ public final class MeshModel {
         }
     }
 
-    private static final class VertexKey {
+    static final class VertexKey {
         final long x, y, z;
 
         VertexKey(float x, float y, float z) {

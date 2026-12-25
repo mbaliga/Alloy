@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,6 +21,9 @@ public final class GcodeSafetyValidator {
     private static final double MAX_END_WIPE_MM = 12d;
     /** No plastic for a printer flows below this, so a recipe with a lower temperature is a slip of the finger. */
     static final double COLDEST_PRINT_C = 150d;
+    static final String NAME_SEPARATOR = " · ";
+    private static final Pattern NOZZLE_TO_350 = Pattern.compile("\\bh2[a-z]?\\b");
+    private static final Pattern BED_TO_80 = Pattern.compile("\\ba1(?:[ _-]?mini|m)\\b");
     private static final Pattern BED_TO_100 = Pattern.compile("\\b(?:a1|p1s|p1p)\\b");
     /** Plastic for each millimetre of path, in squares of the nozzle: a normal line is about half of one, a purge line many. */
     private static final double MOST_IN_ALL = 5d;
@@ -49,15 +53,34 @@ public final class GcodeSafetyValidator {
 
     private GcodeSafetyValidator() { }
 
-    /** The hottest a named printer goes, in °C. The bundled printer records say the same, and a test holds the two together. */
+    /**
+     * The printer a recipe is for. Its name on screen also holds the process and the filament, whose names may mention any printer;
+     * a recipe from before the model was kept has only that name, which starts with the printer.
+     */
+    static String printer(Map<String, String> settings, String name) {
+        String model = settings == null ? null : settings.get("printer_model");
+        return model != null && model.trim().length() > 0 ? model.trim() : printerPart(name);
+    }
+
+    /** A profile is called after its printer, its process and its filament, in that order. */
+    static String printerPart(String profileName) {
+        int end = profileName == null ? -1 : profileName.indexOf(NAME_SEPARATOR);
+        return end <= 0 ? profileName == null ? "" : profileName : profileName.substring(0, end);
+    }
+
+    static double nozzleLimit(Slicer.Config config) { return config == null ? nozzleLimit("") : nozzleLimit(printer(config.nativeSettings, config.printer)); }
+
+    static double bedLimit(Slicer.Config config) { return config == null ? bedLimit("") : bedLimit(printer(config.nativeSettings, config.printer)); }
+
+    /** The hottest a printer model goes, in °C. The bundled printer records say the same, and a test holds the two together. */
     static double nozzleLimit(String printer) {
         String name = printer == null ? "" : printer.toLowerCase(Locale.US);
-        return name.contains("h2") ? 350d : name.contains("x1e") ? 320d : 300d;
+        return NOZZLE_TO_350.matcher(name).find() ? 350d : name.contains("x1e") ? 320d : 300d;
     }
 
     static double bedLimit(String printer) {
         String name = printer == null ? "" : printer.toLowerCase(Locale.US);
-        return name.contains("a1 mini") || name.contains("a1m") ? 80d : BED_TO_100.matcher(name).find() ? 100d : 120d;
+        return BED_TO_80.matcher(name).find() ? 80d : BED_TO_100.matcher(name).find() ? 100d : 120d;
     }
 
     /** Inspect an in-memory G-code string without copying it into line arrays. */
@@ -211,8 +234,8 @@ public final class GcodeSafetyValidator {
 
         Scanner(Slicer.Config strictConfig) {
             this.strictConfig = strictConfig;
-            nozzleLimit = nozzleLimit(strictConfig == null ? "" : strictConfig.printer);
-            bedLimit = bedLimit(strictConfig == null ? "" : strictConfig.printer);
+            nozzleLimit = nozzleLimit(strictConfig);
+            bedLimit = bedLimit(strictConfig);
             fullLine = strictConfig == null ? 0d : strictConfig.nozzle * (double) strictConfig.nozzle
                     / (Math.PI / 4d * strictConfig.filamentDiameter * strictConfig.filamentDiameter);
         }

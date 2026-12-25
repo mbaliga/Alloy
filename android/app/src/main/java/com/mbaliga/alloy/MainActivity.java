@@ -114,6 +114,8 @@ public final class MainActivity extends Activity {
     private final ArrayList<String> modelNames = new ArrayList<>();
     private float modelScale = 1f, modelRotationDegrees, modelTiltXDegrees, modelTiltYDegrees;
     private boolean geometryRepairEnabled;
+    /** The width the files on this plate were laid out in; it stays when another printer is chosen, and so do the parts. */
+    private float packingWidth = 180f;
     private boolean repairingGeometry;
     private Slicer.Result slice;
     private boolean slicing;
@@ -315,6 +317,13 @@ public final class MainActivity extends Activity {
             // Keep the conservative in-code defaults if the packaged profile is unavailable.
         }
         projectStore.restoreRecipe(config);
+        try {
+            plateStore.fillPackingWidth(PlateStore.packingWidth(config));
+            modelHistoryStore.fillPackingWidth(PlateStore.packingWidth(config));
+        } catch (RuntimeException full) {
+            // No room for it on the phone: the plates open as they always did, and the next start tries again.
+            android.util.Log.w("Alloy", "The layout of older plates could not be kept", full);
+        }
         SlicerEngine engine = BuildConfig.NATIVE_ENGINE_ENABLED
                 ? new NativeSlicerEngine(getCacheDir(), BuildConfig.NATIVE_ENGINE_VERIFIED)
                 : new LegacyOfflineEngine();
@@ -2352,7 +2361,15 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    /** While all plates are sliced, a change to one of them or to the recipe would leave the finished batch without its project. */
+    private boolean editsWait() {
+        if (!printerBusy && !importing && !slicing && !batchSlicing && !projectTransferring && !batchTransferring) return false;
+        Toast.makeText(this, "Finish the current operation first", Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
     private void showPartTransform(int partIndex) {
+        if (editsWait()) return;
         if (sourceModel == null || model == null || partIndex < 0 || partIndex >= model.parts.length) return;
         if (partIndex >= PlateStore.MAX_PART_TRANSFORMS) {
             Toast.makeText(this, "Only the first " + PlateStore.MAX_PART_TRANSFORMS + " parts of a model can be moved one by one", Toast.LENGTH_LONG).show();
@@ -3485,7 +3502,7 @@ public final class MainActivity extends Activity {
     }
 
     private void applyBundledProfile(ProfileCatalog.Profile selected) {
-        if (selected == null) return;
+        if (selected == null || editsWait()) return;
         try {
             rememberProfile(selected);
         } catch (IOException error) {
@@ -3554,6 +3571,7 @@ public final class MainActivity extends Activity {
     }
 
     private void resetImportedProfile() {
+        if (editsWait()) return;
         if (!importedProfileActive()) {
             Toast.makeText(this, "A bundled planning profile is already active", Toast.LENGTH_SHORT).show();
             return;
@@ -3642,6 +3660,7 @@ public final class MainActivity extends Activity {
         final Slicer.Config importConfig = config.copy();
         final ProfileCatalog.Profile importProfileBaseline = profile;
         final boolean restoreGeometryRepair = restoreTransform && projectStore.savedGeometryRepair();
+        final float layoutWidth = restoreTransform ? plateChange.packingWidth(PlateStore.packingWidth(config)) : PlateStore.packingWidth(config);
         cancelImport();
         sliceJobs.cancel();
         final long importId = importIds.incrementAndGet();
@@ -3731,9 +3750,9 @@ public final class MainActivity extends Activity {
             }
             String projectName = loaded.size() == 1 ? names.get(0) : "Project · " + loaded.size() + " models";
             MeshModel combined = loaded.size() == 1 ? loaded.get(0)
-                    : MeshModel.combine(projectName, loaded, null, activeBedX());
+                    : MeshModel.combine(projectName, loaded, null, layoutWidth);
             MeshModel pristineCombined = pristineLoaded.size() == 1
-                    ? pristineLoaded.get(0) : MeshModel.combine(projectName, pristineLoaded, null, activeBedX());
+                    ? pristineLoaded.get(0) : MeshModel.combine(projectName, pristineLoaded, null, layoutWidth);
             float scale = restoreTransform ? projectStore.savedScale() : 1f;
             float rotation = restoreTransform ? projectStore.savedRotation() : 0f;
             float tiltX = restoreTransform ? projectStore.savedTiltX() : 0f;
@@ -3763,6 +3782,7 @@ public final class MainActivity extends Activity {
                 }
                 try {
                     if (!restoreTransform) incomingModel = null;
+                    packingWidth = layoutWidth;
                     applyLoadedModel(combined, pristineCombined, projectName, importedUris, importedNames,
                             scale, rotation, tiltX, tiltY, restoreTransform, restoreGeometryRepair);
                     trustedPilotFixtureAssetPath = !restoreTransform ? requestedPilotFixture : null;
@@ -6122,8 +6142,8 @@ public final class MainActivity extends Activity {
             if (!infill.getText().toString().trim().equals(FieldValues.text(opened.infill * 100, 3)))
                 next.infill = typedNumber(infill, 0f, 100f) / 100f;
             // What this printer can do; the review before slicing and the check of the finished file use the same numbers.
-            float coldestNozzle = (float) GcodeSafetyValidator.COLDEST_PRINT_C, hottestNozzle = (float) GcodeSafetyValidator.nozzleLimit(opened.printer);
-            float hottestBed = (float) GcodeSafetyValidator.bedLimit(opened.printer);
+            float coldestNozzle = (float) GcodeSafetyValidator.COLDEST_PRINT_C, hottestNozzle = (float) GcodeSafetyValidator.nozzleLimit(opened);
+            float hottestBed = (float) GcodeSafetyValidator.bedLimit(opened);
             next.perimeters = typedWhole(perimeters, 1, 20);
             next.topLayers = typedWhole(topLayers, 0, 100);
             next.bottomLayers = typedWhole(bottomLayers, 0, 100);
@@ -6329,7 +6349,7 @@ public final class MainActivity extends Activity {
     }
 
     private void beginBatchSliceAfterPermission() {
-        if (printerBusy || importing || slicing || batchSlicing || projectTransferring || batchTransferring) {
+        if (printerBusy || importing || profileImporting || slicing || batchSlicing || projectTransferring || batchTransferring) {
             Toast.makeText(this, "Finish the current operation first", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -6570,7 +6590,8 @@ public final class MainActivity extends Activity {
         updatePlateMarker();
         if (target.uris.isEmpty()) {
             plateChange.arrived();
-            clearLoadedModelForPlate();
+            // The other plates and what was sliced of them are as they were.
+            showEmptyPlate();
             if (modelHistoryStore != null) {
                 modelHistoryStore.ensureCurrent(activePlateIndex, currentPlateSnapshot(), "New plate");
                 pruneModelCache();
@@ -6603,7 +6624,7 @@ public final class MainActivity extends Activity {
         plateStore.save(new PlateStore.Plate(activePlateIndex, currentPlateName(),
                 new ArrayList<>(modelUris), names, modelScale, modelRotationDegrees,
                 modelTiltXDegrees, modelTiltYDegrees, selectedPart, new ArrayList<>(partTransforms),
-                geometryRepairEnabled));
+                geometryRepairEnabled, packingWidth));
         plateStore.setActiveIndex(activePlateIndex);
     }
 
@@ -6616,7 +6637,7 @@ public final class MainActivity extends Activity {
         return new PlateStore.Plate(activePlateIndex, currentPlateName(),
                 new ArrayList<>(modelUris), names, modelScale, modelRotationDegrees,
                 modelTiltXDegrees, modelTiltYDegrees, selectedPart,
-                new ArrayList<>(partTransforms), geometryRepairEnabled);
+                new ArrayList<>(partTransforms), geometryRepairEnabled, packingWidth);
     }
 
     private void pruneModelCache() {
@@ -6752,11 +6773,19 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    /** The model of this plate is gone, and with it every result that was made with it. */
     private void clearLoadedModelForPlate() {
+        if (batchSliceJobs != null) batchSliceJobs.cancel();
+        discardResults();
+        if (batchSliceJobStore != null) batchSliceJobStore.clear();
+        activeBatchSliceJobId = null;
+        showEmptyPlate();
+    }
+
+    private void showEmptyPlate() {
         cancelImport();
         cancelGeometryRepair();
         if (sliceJobs != null) sliceJobs.cancel();
-        if (batchSliceJobs != null) batchSliceJobs.cancel();
         batchSlicing = false;
         slicing = false;
         model = null;
@@ -6770,9 +6799,7 @@ public final class MainActivity extends Activity {
         modelRotationDegrees = 0f;
         modelTiltXDegrees = 0f;
         modelTiltYDegrees = 0f;
-        discardResults();
-        if (batchSliceJobStore != null) batchSliceJobStore.clear();
-        activeBatchSliceJobId = null;
+        hideResult();
         plateChange.arrived();
         showingRecoveryModel = false;
         projectStore.clearModel();

@@ -13,7 +13,7 @@ import java.util.ArrayList;
  * history, thumbnails and searchable project metadata.
  */
 public final class ProjectStore {
-    private static final int MAX_SAVED_MODELS = 32;
+    private static final int MAX_SAVED_MODELS = PlateStore.MAX_MODELS;
     private static final int MAX_SAVED_URI_LENGTH = 4096;
     private static final int MAX_SAVED_NAME_LENGTH = 150;
     private static final String MODEL_URI = "model_uri";
@@ -151,7 +151,7 @@ public final class ProjectStore {
 
     public ArrayList<MeshModel.PartTransform> savedPartTransforms(int partCount) {
         ArrayList<MeshModel.PartTransform> result = new ArrayList<>();
-        if (partCount <= 0 || partCount > PlateStore.MAX_PART_TRANSFORMS) return result;
+        if (partCount <= 0) return result;
         String encoded = preferences.getString(PART_TRANSFORMS, null);
         if (encoded == null || encoded.length() > PlateStore.MAX_PART_TRANSFORMS * 256) return result;
         try {
@@ -264,7 +264,7 @@ public final class ProjectStore {
         String encodedUris = preferences.getString(MODEL_URIS, null);
         String encodedNames = preferences.getString(MODEL_NAMES, null);
         if (encodedUris != null && encodedUris.length() <= MAX_SAVED_MODELS * MAX_SAVED_URI_LENGTH
-                && (encodedNames == null || encodedNames.length() <= MAX_SAVED_MODELS * MAX_SAVED_NAME_LENGTH)) {
+                && (encodedNames == null || encodedNames.length() <= MAX_SAVED_MODELS * MAX_SAVED_NAME_LENGTH * 2)) {
             try {
                 JSONArray uriArray = new JSONArray(encodedUris);
                 JSONArray nameArray = encodedNames == null ? new JSONArray() : new JSONArray(encodedNames);

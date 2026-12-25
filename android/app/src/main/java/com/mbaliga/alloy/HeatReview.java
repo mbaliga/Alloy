@@ -15,7 +15,7 @@ final class HeatReview {
 
     static void add(Slicer.Config config, ProfileCatalog.Profile profile, ArrayList<String> errors, ArrayList<String> warnings) {
         float[] nozzle = {config.nozzleTemperature, config.firstLayerNozzleTemperature}, bed = {config.bedTemperature, config.firstLayerBedTemperature};
-        float nozzleLimit = (float) GcodeSafetyValidator.nozzleLimit(config.printer), bedLimit = (float) GcodeSafetyValidator.bedLimit(config.printer);
+        float nozzleLimit = (float) GcodeSafetyValidator.nozzleLimit(config), bedLimit = (float) GcodeSafetyValidator.bedLimit(config);
         float coldest = (float) GcodeSafetyValidator.COLDEST_PRINT_C;
         boolean possible = true;
         for (int layer = 0; layer < 2 && possible; layer++) {

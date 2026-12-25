@@ -243,7 +243,7 @@ public final class AppJobsCheck {
             profile.applyTo(config);
             PrinterCapabilityCatalog.Printer printer = catalog.forProfile(profile);
             float limit = Float.parseFloat(printer.bed.replaceAll("[^0-9.]", ""));
-            require(GcodeSafetyValidator.bedLimit(config.printer) == limit, file.getName() + ": the check allows " + GcodeSafetyValidator.bedLimit(config.printer) + ", the record " + limit);
+            require(GcodeSafetyValidator.bedLimit(config) == limit, file.getName() + ": the check allows " + GcodeSafetyValidator.bedLimit(config) + ", the record " + limit);
             PreparationValidator.Report own = PreparationValidator.validate(AppFilesCheck.box20(), config, profile);
             require(own.errors.isEmpty() && !("" + own.warnings).contains("°C"), file.getName() + ": " + own.errors + own.warnings);
             config.bedTemperature = limit + 10f;

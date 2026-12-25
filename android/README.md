@@ -58,8 +58,8 @@ are rejected before coordinate parsing. 3MF files may keep their models in separ
 package parts and carry other files besides. STEP needs the build with the native
 engine; the default build says so and asks for STL or 3MF. How many triangles open
 depends on the memory of the phone (up to two million), and a larger file is
-refused with that number. Files may be up to 100 MB, and a ZIP may hold up to 64
-models beside any pictures and documents. What opens can be sliced, stored and exported again;
+refused with that number. Files may be up to 100 MB, and a plate or a ZIP may hold up to 64
+models, each with a place of its own, beside any pictures and documents in the ZIP. What opens can be sliced, stored and exported again;
 a slice that needs more memory than the phone has stops with a message that says so.
 
 A model is printed in the middle of the plate, wherever its own file has it, and the
@@ -72,6 +72,8 @@ The working files of older slices are deleted when a new one starts.
 The setup review stops a nozzle below 150 °C, a bed hotter than the printer's record
 allows (80 °C for the A1 mini, 100 °C for the A1 and P1S) and a part so tall that the
 nozzle cannot lift off its top. It warns about temperatures that are unusual for the material.
+The limits follow the printer a profile was made for, whatever the profile is called. A filament
+or process preset on its own changes nothing about the printer.
 
 A 3MF from Bambu Studio or OrcaSlicer opens without what is not printed as a
 solid: negative parts, modifiers, support blockers and enforcers, and items
@@ -79,7 +81,8 @@ marked not to print. The app names what it left out. When the file has a printer
 and recipe of its own, the app asks whether to use them or keep the current ones.
 
 Bodies that overlap in one mesh print as one solid, and closed hollows inside a
-body stay hollow. **Lay flat** rests a model on the widest flat side it can stand on.
+body stay hollow. A body that was saved inside out is turned the right way round for the
+slice. **Lay flat** rests a model on the widest flat side it can stand on.
 
 On a phone held sideways the rows of the main screen move beside the 3D view and scroll.
 

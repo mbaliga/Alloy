@@ -79,11 +79,15 @@ struct GcodeView: View {
         NavigationStack {
             List {
                 Section { HonestyBanner() }
-                if let name = vm.gcodeName, let r = vm.gcodeReport {
-                    Section(name) {
-                        Label(r.isValid ? "Passed safety preflight" : "Failed safety preflight",
-                              systemImage: r.isValid ? "checkmark.circle" : "xmark.octagon").font(.headline)
-                        ForEach(r.errors, id: \.self) { Text($0).font(.caption) }
+                if let check = vm.gcode {
+                    Section(check.name) {
+                        if let r = check.report {
+                            Label(r.isValid ? "Passed safety preflight" : "Failed safety preflight",
+                                  systemImage: r.isValid ? "checkmark.circle" : "xmark.octagon").font(.headline)
+                            ForEach(r.errors, id: \.self) { Text($0).font(.caption) }
+                        }
+                        // The words say it is an error; the colour only repeats it.
+                        if let e = check.error { Text("The file could not be read: \(e)").foregroundColor(.red) }
                     }
                 }
             }

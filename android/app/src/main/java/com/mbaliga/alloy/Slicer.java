@@ -225,7 +225,7 @@ public final class Slicer {
         if (!canPark(layers, config)) return tooTallToPark(mesh, config);
         if (!config.supports) return null;
         try {
-            return (long) collectSupportProjections(mesh, config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
+            return (long) collectSupportProjections(FaceDirections.outwards(mesh), config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
         } catch (IllegalArgumentException error) {
             return error.getMessage();
         }
@@ -236,6 +236,8 @@ public final class Slicer {
         if (mesh.vertices.length == 0 || mesh.triangles.length == 0) throw new IllegalArgumentException("Empty mesh");
         float height = mesh.maxZ - mesh.minZ;
         if (height <= EPS) throw new IllegalArgumentException("Model has no height");
+        // A body that was saved inside out has its undersides facing up, and beside others it can pass for a hollow.
+        mesh = FaceDirections.outwards(mesh);
         int layerCount = layerCount(height, config);
         if (layerCount > MAX_LAYERS) throw new IllegalArgumentException(tooManyLayers(layerCount));
         if (height <= config.bedZ && !canPark(layerCount, config)) throw new IllegalArgumentException(tooTallToPark(mesh, config));

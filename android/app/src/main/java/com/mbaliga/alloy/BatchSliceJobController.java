@@ -210,7 +210,7 @@ public final class BatchSliceJobController {
             }
         }
         String name = plate.name == null ? "Plate " + (plate.index + 1) : plate.name;
-        float packingWidth = config == null ? 180f : config.bedX;
+        float packingWidth = plate.packingWidth > 0f ? plate.packingWidth : PlateStore.packingWidth(config);
         MeshModel source = loaded.size() == 1 ? loaded.get(0)
                 : MeshModel.combine(name, loaded, null, packingWidth);
         return PartPlacement.place(source, name, plate.scale, plate.rotationDegrees, plate.tiltXDegrees, plate.tiltYDegrees, plate.partTransforms);

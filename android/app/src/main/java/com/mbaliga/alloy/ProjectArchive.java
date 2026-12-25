@@ -32,8 +32,8 @@ public final class ProjectArchive {
     private static final String MANIFEST = "alloy/project.json";
     private static final String THUMBNAIL = "alloy/thumbnail.png";
     private static final int VERSION = 3;
-    private static final int MAX_ENTRIES = 640;
-    private static final int MAX_MODEL_FILES = PlateStore.MAX_PLATES * 32 * 2;
+    private static final int MAX_ENTRIES = PlateStore.MAX_PLATES * PlateStore.MAX_MODELS * 2 + 128;
+    private static final int MAX_MODEL_FILES = PlateStore.MAX_PLATES * PlateStore.MAX_MODELS * 2;
     private static final long MAX_ARCHIVE_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_MODEL_BYTES = ModelStore.MAX_MODEL_BYTES;
     private static final long MAX_TOTAL_MODEL_BYTES = 256L * 1024L * 1024L;
@@ -410,6 +410,7 @@ public final class ProjectArchive {
             encoded.put("tilt_y", plate.tiltYDegrees);
             encoded.put("selected_part", plate.selectedPart);
             encoded.put("geometry_repair", plate.geometryRepairEnabled);
+            if (plate.packingWidth > 0f) encoded.put("packing_width", plate.packingWidth);
             JSONArray models = new JSONArray();
             for (int index = 0; index < plate.uris.size(); index++) {
                 ModelFile file = filesByUri.get(plate.uris.get(index).toString());
@@ -572,7 +573,7 @@ public final class ProjectArchive {
         ArrayList<Uri> uris = new ArrayList<>();
         ArrayList<String> names = new ArrayList<>();
         JSONArray models = encoded.optJSONArray("models");
-        if (models == null || models.length() > 32) throw new IOException("Project model list is invalid");
+        if (models == null || models.length() > PlateStore.MAX_MODELS) throw new IOException("Project model list is invalid");
         for (int modelIndex = 0; modelIndex < models.length(); modelIndex++) {
             JSONObject model = models.optJSONObject(modelIndex);
             if (model == null) throw new IOException("Project model record is invalid");
@@ -612,7 +613,7 @@ public final class ProjectArchive {
                 number(encoded, "tilt_x", 0f, -360f, 360f),
                 number(encoded, "tilt_y", 0f, -360f, 360f),
                 boundedInt(encoded, "selected_part", -1, -1, 1_000_000), transforms,
-                booleanField(encoded, "geometry_repair", false));
+                booleanField(encoded, "geometry_repair", false), number(encoded, "packing_width", 0f, 0f, 5_000f));
     }
 
     private static float number(JSONObject object, String key, float fallback, float min, float max) throws IOException {
@@ -825,12 +826,21 @@ public final class ProjectArchive {
         ImportedProject(ArrayList<PlateStore.Plate> plates, int activePlateIndex, Slicer.Config config,
                         JSONArray inventorySnapshot, byte[] thumbnailPng,
                         ArrayList<ModelHistoryStore.Timeline> history, ProfileCatalog.Profile profile) {
-            this.plates = plates;
+            // Earlier versions laid the files out for the printer of the recipe, each time the project was opened.
+            float width = PlateStore.packingWidth(config);
+            this.plates = new ArrayList<>();
+            for (PlateStore.Plate plate : plates) this.plates.add(plate.packedFor(width));
             this.activePlateIndex = activePlateIndex;
             this.config = config;
             this.inventorySnapshot = inventorySnapshot;
             this.thumbnailPng = thumbnailPng;
-            this.history = history == null ? new ArrayList<>() : new ArrayList<>(history);
+            this.history = new ArrayList<>();
+            if (history != null) for (ModelHistoryStore.Timeline timeline : history) {
+                ArrayList<ModelHistoryStore.HistoryEntry> entries = new ArrayList<>();
+                for (ModelHistoryStore.HistoryEntry entry : timeline.entries)
+                    entries.add(new ModelHistoryStore.HistoryEntry(entry.plate.packedFor(width), entry.label, entry.at));
+                this.history.add(new ModelHistoryStore.Timeline(timeline.plateIndex, timeline.cursor, entries));
+            }
             this.profile = profile;
         }
     }

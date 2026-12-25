@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /** The small rules behind the screens, on a desktop Java; test_app_files.py runs these one by one. */
 public final class AppHelpersCheck {
@@ -131,9 +132,79 @@ public final class AppHelpersCheck {
             longest.add(new MeshModel.PartTransform(1.0123457f, -133.12346f, -101.23457f, -102.34568f, -123.456784f, -112.345678f));
         saved.savePartTransforms(longest);
         require(saved.savedPartTransforms(most).size() == most, "a full plate of moved parts comes back");
+        require(saved.savedPartTransforms(most + 40).size() == most, "a model with more parts than can be moved keeps the places it has");
+        require(most == PlateStore.MAX_MODELS, "every model a plate holds has its own place");
         new PlateStore(new MemoryPreferences()).save(AppFilesCheck.plate(0, AppFilesCheck.parts(most, 1f), false, AppFilesCheck.modelFile("box.stl", 20f)));
         try { new ProjectStore(new MemoryPreferences()).savePartTransforms(AppFilesCheck.parts(most + 1, 1f)); }
         catch (RuntimeException expected) { return; }
         throw new AssertionError("one part too many was saved");
+    }
+
+    static void longFileNamesKeepTheirUndoSteps() throws Exception {
+        String name = String.join("", java.util.Collections.nCopies(6, "bracket for the left hinge ")) + ".stl";
+        File file = AppFilesCheck.modelFile("box.stl", 20f);
+        MemoryPreferences plates = new MemoryPreferences(), steps = new MemoryPreferences();
+        java.util.function.Function<Float, PlateStore.Plate> onScreen = scale -> new PlateStore.Plate(0, "Plate 1  ·  " + name, new ArrayList<>(Arrays.asList(android.net.Uri.fromFile(file))),
+                new ArrayList<>(Arrays.asList(name)), scale, 0f, 0f, 0f, -1, new ArrayList<>(), false);
+        new ModelHistoryStore(steps).resetDocument(0, onScreen.apply(1f), "Opened");
+        for (int step = 1; step <= 5; step++) {
+            // Each change first makes sure the history is still about what is on screen.
+            require(!new ModelHistoryStore(steps).ensureCurrent(0, onScreen.apply((float) step), "Current model"), "step " + step + " lost the ones before it");
+            new PlateStore(plates).save(onScreen.apply(step + 1f));
+            new ModelHistoryStore(steps).append(0, onScreen.apply(step + 1f), "Scaled");
+            require(!new ModelHistoryStore(steps).ensureCurrent(0, new PlateStore(plates).plateAt(0), "Recovered plate"), "the saved plate is another one");
+        }
+        for (float scale = 5f; scale >= 1f; scale--) AppFilesCheck.near(scale, new ModelHistoryStore(steps).undo(0).scale, 0f, "undo");
+        require(onScreen.apply(1f).names.get(0).endsWith(".stl"), "the ending says what the file is");
+    }
+
+    static void lookingAroundDuringABatchKeepsItsResult() throws Exception {
+        File file = AppFilesCheck.modelFile("box.stl", 20f);
+        PlateStore.Plate plate = AppFilesCheck.plate(0, AppFilesCheck.parts(2, 5f), false, file);
+        PlateStore.Plate focused = new PlateStore.Plate(0, plate.name, plate.uris, plate.names, 1f, 0f, 0f, 0f, 1, plate.partTransforms, false);
+        PlateStore.Plate moved = new PlateStore.Plate(0, plate.name, plate.uris, plate.names, 1f, 5f, 0f, 0f, -1, plate.partTransforms, false);
+        PlateStore.Plate second = AppFilesCheck.plate(2, new ArrayList<>(), false, file);
+        Slicer.Config recipe = new Slicer.Config();
+        String asked = BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(plate, second)), recipe);
+        require(asked.equals(BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(focused, second)), recipe)), "a tap on a part is taken for an edit");
+        require(asked.equals(BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(plate, PlateStore.Plate.empty(1), second)), recipe)), "a new empty plate is taken for an edit");
+        require(!asked.equals(BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(moved, second)), recipe)), "a turned model goes unnoticed");
+        require(!asked.equals(BatchSliceRequestStore.fingerprint(new ArrayList<>(Arrays.asList(plate)), recipe)), "a missing plate goes unnoticed");
+    }
+
+    static void aFullZipOpensAndStaysOpen() throws Exception {
+        StringBuilder corner = new StringBuilder("solid corner\n");
+        for (String side : new String[]{"0 0 0,0 9 0,9 0 0", "0 0 0,9 0 0,0 0 H", "0 0 0,0 0 H,0 9 0", "9 0 0,0 9 0,0 0 H"})
+            corner.append("facet normal 0 0 0\nouter loop\nvertex ").append(side.replace(",", "\nvertex ")).append("\nendloop\nendfacet\n");
+        for (int count : new int[]{33, 64, 65}) {
+            String[] entries = new String[count * 2];
+            for (int index = 0; index < count; index++) { entries[index * 2] = "part " + index + ".stl"; entries[index * 2 + 1] = corner.toString().replace("H", "" + (index + 1)) + "endsolid corner\n"; }
+            ArrayList<ModelBundleExtractor.Extracted> files;
+            try { files = ModelBundleExtractor.extract(AppFilesCheck.folder, new ByteArrayInputStream(AppFilesCheck.zip(entries))); }
+            catch (IOException refused) {
+                require(count == 65 && refused.getMessage().contains("64"), count + ": " + refused.getMessage());
+                continue;
+            }
+            require(count <= 64, count + " models are taken");
+            ArrayList<MeshModel> models = new ArrayList<>(); ArrayList<android.net.Uri> uris = new ArrayList<>(); ArrayList<String> names = new ArrayList<>();
+            for (ModelBundleExtractor.Extracted file : files) {
+                try (FileInputStream input = new FileInputStream(file.materialized.file)) { models.add(MeshModel.read(file.displayName, input)); }
+                uris.add(file.materialized.uri); names.add(file.displayName);
+            }
+            require(MeshModel.combine("all", models, null, 180f).parts.length == count, "parts");
+            PlateStore.Plate plate = new PlateStore.Plate(0, "All", uris, names, 1f, 0f, 0f, 0f, -1, new ArrayList<>(), false, 180f);
+            PlateStore plates = new PlateStore(new MemoryPreferences());
+            plates.save(plate);
+            require(plates.plateAt(0).uris.size() == count, "the plate");
+            ProjectStore project = new ProjectStore(new MemoryPreferences());
+            ArrayList<String> longNames = new ArrayList<>();
+            for (int index = 0; index < count; index++) longNames.add(String.join("", java.util.Collections.nCopies(150, "" + (char) ('a' + index % 26))));
+            project.saveModels(uris, longNames);
+            require(project.savedProject().uris.size() == count, "the checkpoint");
+            require(AppFilesCheck.archived(plates.plates(), null).plates.get(0).uris.size() == count, "the project file");
+            String job = BatchSliceRequestStore.newJobId();
+            BatchSliceRequestStore.write(AppFilesCheck.folder, new android.content.ContentResolver(), job, plates.plates(), new Slicer.Config(), "plates");
+            require(BatchSliceRequestStore.read(AppFilesCheck.folder, job).plates.get(0).uris.size() == count, "the batch");
+        }
     }
 }

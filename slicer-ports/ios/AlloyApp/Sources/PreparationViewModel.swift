@@ -8,8 +8,7 @@ final class PreparationViewModel: ObservableObject {
     @Published private(set) var session = PreparationSession()
     @Published var review = PlateReview(placements: [], error: "No models imported")
     @Published var importError: String?
-    @Published var gcodeName: String?
-    @Published var gcodeReport: GcodeSafetyReport?
+    @Published var gcode: GcodeCheck?
 
     static let stlType = UTType(filenameExtension: "stl") ?? .data
     static let gcodeTypes: [UTType] = [UTType(filenameExtension: "gcode") ?? .plainText, .plainText]
@@ -41,12 +40,11 @@ final class PreparationViewModel: ObservableObject {
     func remove(_ id: Int) { session.remove(id: id); review = session.review() }
 
     func inspectGcode(_ result: Result<[URL], Error>) {
-        gcodeReport = nil
-        guard case .success(let urls) = result, let url = urls.first else { return }
-        do {
-            let data = try read(url, limit: 128 * 1024 * 1024)
-            gcodeName = url.lastPathComponent
-            gcodeReport = GcodeSafetyValidator.inspect(String(decoding: data, as: UTF8.self), volume: session.volume)
-        } catch { gcodeReport = nil; importError = "\(url.lastPathComponent): \(error)" }
+        switch result {
+        case .failure(let e): gcode = GcodeCheck(failure: e)
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            gcode = GcodeCheck(name: url.lastPathComponent, volume: session.volume) { try read(url, limit: 128 * 1024 * 1024) }
+        }
     }
 }

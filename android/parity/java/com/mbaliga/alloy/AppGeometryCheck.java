@@ -319,4 +319,107 @@ public final class AppGeometryCheck {
             AppFilesCheck.near(turned, store.savedPartTransforms(1).get(0).rotationDegrees, 0.001f, "saved turn");
         }
     }
+
+    // Supports for a file that was saved inside out
+
+    private static final int[][] ROOF = {{0, 2, 1}, {0, 3, 2}, {0, 1, 4}, {2, 3, 5}, {1, 2, 5}, {1, 5, 4}, {3, 0, 4}, {3, 4, 5}};
+
+    /** A post with a roof on it, and beside it a box with a hollow. Bit 0 turns the post inside out, 1 the roof, 2 the box, 3 the hollow, 4 all again. */
+    private static MeshModel birdHouse(int turned, int without) throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>(); ArrayList<Integer> triangles = new ArrayList<>(); ArrayList<MeshModel.Part> parts = new ArrayList<>();
+        for (int body = 0; body < 4; body++) {
+            int start = triangles.size(), first = vertices.size() / 3;
+            if (body == 0) AppFilesCheck.solid(vertices, triangles, -5, 5, -5, 5, 0, 20.5f);
+            if (body == 1) {
+                for (float value : new float[]{-30, -15, 20, 30, -15, 20, 30, 15, 20, -30, 15, 20, 0, -15, 50, 0, 15, 50}) vertices.add(value);
+                for (int[] face : ROOF) for (int corner : face) triangles.add(first + corner);
+            }
+            if (body == 2) AppFilesCheck.solid(vertices, triangles, 40, 80, -20, 20, 0, 30);
+            if (body == 3) AppFilesCheck.solid(vertices, triangles, 45, 75, -15, 15, 5, 25);
+            boolean inwards = (turned >> body & 1) != 0 != (body == 3) != (turned >> 4 != 0);
+            if (inwards) for (int at = start; at < triangles.size(); at += 3) java.util.Collections.swap(triangles, at + 1, at + 2);
+            if (body == 1 && without >= 0) for (int corner = 0; corner < 3; corner++) triangles.remove(start + without * 3);
+            if (body < 3) parts.add(new MeshModel.Part("body " + body, start / 3, (triangles.size() - start) / 3));
+            else parts.set(2, new MeshModel.Part("body 2", parts.get(2).triangleStart, triangles.size() / 3 - parts.get(2).triangleStart));
+        }
+        return MeshModel.generated("bird house", vertices, triangles, parts);
+    }
+
+    private static double support(MeshModel model) {
+        Slicer.Config config = new Slicer.Config();
+        config.supports = true;
+        double length = 0;
+        for (Slicer.Layer layer : new Slicer().slice(model, config, null).layers)
+            for (Slicer.Segment line : layer.supportSegments) length += Math.hypot(line.a.x - line.b.x, line.a.y - line.b.y);
+        return length;
+    }
+
+    static void aModelSavedInsideOutIsHeldUpToo() throws Exception {
+        double right = support(birdHouse(0, -1));
+        require(right > 50_000, "the roof and the hollow need support: " + right);
+        for (int turned : new int[]{1, 2, 3, 4 + 8, 1 + 4 + 8, 15, 16, 16 + 2})
+            require(Math.abs(support(birdHouse(turned, -1)) - right) < right * 0.001, "turned " + turned + ": " + support(birdHouse(turned, -1)) + ", not " + right);
+        // A roof with one triangle missing has no volume to go by, but it still faces one way.
+        double open = support(birdHouse(0, 6));
+        require(open > right / 2 && Math.abs(support(birdHouse(2, 6)) - open) < open * 0.001, "with a triangle missing: " + support(birdHouse(2, 6)) + ", not " + open);
+        require(FaceDirections.turned(birdHouse(0, -1)) == null, "nothing to turn");
+        // Nor does a gap in a hollow fill it.
+        MeshModel box = birdHouse(0, -1);
+        boolean[] all = new boolean[box.triangles.length / 3];
+        java.util.Arrays.fill(all, true);
+        int[] gap = java.util.Arrays.copyOf(box.triangles, box.triangles.length - 3);
+        ArrayList<MeshModel.Part> one = new ArrayList<>(java.util.Arrays.asList(new MeshModel.Part("all", 0, gap.length / 3)));
+        MeshModel leaky = MeshModel.generated("gap", box.vertices, gap, one);
+        require(FaceDirections.turned(leaky) == null, "a hollow with a gap is taken for a solid");
+        boolean[] every = FaceDirections.turned(leaky.turned(java.util.Arrays.copyOf(all, gap.length / 3)));
+        for (boolean triangle : every) require(triangle, "a hollow with a gap stays behind when its solid is turned");
+    }
+
+    static void aHoleThatSticksOutStaysAHole() throws Exception {
+        double[] lengths = new double[2];
+        for (int all = 0; all < 2; all++) {
+            ArrayList<Float> vertices = new ArrayList<>(); ArrayList<Integer> triangles = new ArrayList<>();
+            AppFilesCheck.solid(vertices, triangles, 0, 40, 0, 40, 0, 10);
+            int start = triangles.size();
+            AppFilesCheck.solid(vertices, triangles, 10, 30, 10, 30, -1, 11);
+            for (int at = all == 0 ? start : 0; at < (all == 0 ? triangles.size() : start); at += 3) java.util.Collections.swap(triangles, at + 1, at + 2);
+            MeshModel plate = MeshModel.generated("plate", vertices, triangles, null);
+            Slicer.Layer middle = new Slicer().slice(plate, new Slicer.Config(), null).layers.get(25);
+            for (Slicer.Segment line : middle.perimeterSegments) lengths[all] += Math.hypot(line.a.x - line.b.x, line.a.y - line.b.y);
+            require(lengths[all] > 2 * (4 * 38 + 4 * 19), "the walls of the hole are gone: " + lengths[all]);
+        }
+        AppFilesCheck.near((float) lengths[0], (float) lengths[1], 0.5f, "the same file inside out");
+    }
+
+    static void aSpongeKeepsItsPores() throws Exception {
+        ArrayList<Float> vertices = new ArrayList<>(); ArrayList<Integer> triangles = new ArrayList<>();
+        AppFilesCheck.solid(vertices, triangles, 0, 60, 0, 60, 0, 10);
+        int start = triangles.size();
+        for (int pore = 0; pore < 2500; pore++) {
+            float x = 1f + pore % 50, y = 1f + pore / 50;
+            AppFilesCheck.solid(vertices, triangles, x, x + 0.5f, y, y + 0.5f, 4, 6);
+        }
+        for (int at = start; at < triangles.size(); at += 3) java.util.Collections.swap(triangles, at + 1, at + 2);
+        MeshModel sponge = MeshModel.generated("sponge", vertices, triangles, null);
+        require(FaceDirections.outwards(sponge) == sponge, "the pores are taken for solids");
+        boolean[] all = new boolean[triangles.size() / 3];
+        java.util.Arrays.fill(all, true);
+        require(java.util.Arrays.equals(FaceDirections.outwards(sponge.turned(all)).triangles, sponge.triangles), "a sponge saved inside out");
+    }
+
+    static void aFineModelSavedInsideOutIsNoticedInTime() throws Exception {
+        for (int side : new int[]{140, 150}) {
+            ArrayList<Float> vertices = new ArrayList<>(); ArrayList<Integer> triangles = new ArrayList<>();
+            for (int at = 0; at < side * side; at++) {
+                int column = at % side, row = at / side;
+                AppFilesCheck.solid(vertices, triangles, column, column + 0.5f, row, row + 0.5f, 0f, 1f);
+            }
+            for (int at = 0; at < triangles.size(); at += 3) java.util.Collections.swap(triangles, at + 1, at + 2);
+            MeshModel model = MeshModel.generated("comb", vertices, triangles, null);
+            long from = System.nanoTime();
+            boolean[] turned = FaceDirections.turned(model);
+            require(turned != null && turned[0] && turned[turned.length - 1], side + " wide: unnoticed");
+            require(System.nanoTime() - from < 8_000_000_000L, side + " wide: took " + (System.nanoTime() - from) / 1_000_000 + " ms");
+        }
+    }
 }

@@ -199,6 +199,19 @@ public final class ModelHistoryStore {
         saveDocuments(documents);
     }
 
+    /** As PlateStore.fillPackingWidth, for the steps back and forth. */
+    public synchronized void fillPackingWidth(float width) {
+        ArrayList<Document> documents = readDocuments();
+        boolean filled = false;
+        for (Document document : documents) for (int index = 0; index < document.entries.size(); index++) {
+            Entry entry = document.entries.get(index);
+            if (!entry.plate.lacksPackingWidth()) continue;
+            document.entries.set(index, new Entry(entry.plate.packedFor(width), entry.label, entry.at));
+            filled = true;
+        }
+        if (filled) saveDocuments(documents);
+    }
+
     private static void resetInMemory(ArrayList<Document> documents, int plateIndex,
                                       PlateStore.Plate plate, String label) {
         Document document = documentFor(documents, plateIndex, true);
@@ -324,7 +337,7 @@ public final class ModelHistoryStore {
         return new PlateStore.Plate(plate.index, plate.name, new ArrayList<>(plate.uris),
                 new ArrayList<>(plate.names), plate.scale, plate.rotationDegrees, plate.tiltXDegrees,
                 plate.tiltYDegrees, plate.selectedPart, new ArrayList<>(plate.partTransforms),
-                plate.geometryRepairEnabled);
+                plate.geometryRepairEnabled, plate.packingWidth);
     }
 
     private static boolean same(PlateStore.Plate left, PlateStore.Plate right) {
