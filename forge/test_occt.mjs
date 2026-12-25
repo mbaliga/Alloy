@@ -191,7 +191,7 @@ test('occt kernel builds the classic features too and agrees with Manifold on vo
   const Q = wizardProject(); Q.settings.kernel = 'occt';
   Q.features.push(defaultFeature('transform', { body: 'Base', mode: 'twist', amount: '30' }));
   const r2 = await S.build(Q);
-  assert.match(Object.values(r2.status).find((v) => v.ok === false).error, /Manifold kernel/);
+  assert.match(Object.values(r2.status).find((v) => v.ok === false).error, /does not work with exact curves/);
   S.dispose(r2.id);
 });
 

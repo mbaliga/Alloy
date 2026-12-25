@@ -3,6 +3,8 @@
 // monospace uppercase labels, explanatory copy behind `i` tips, sounds via the host's blip(), phone-first.
 
 import { LOOP_DEFINITION, runDesignLoop, runVariants, takeover, DEFAULT_THRESHOLD } from './design-loop.js';
+import { confirmDialog } from './confirm.js';
+import { undoLink } from './undo-link.js';
 import { advises } from '../../packages/core/src/labels.js';
 import { featureLocked } from '../../packages/core/src/model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
@@ -277,7 +279,7 @@ export function mountLoopPane(host) {
     mine = project;
     host.commit(project); st.applied = true; host.blip(900); if (act && runId) act.patch(runId, { applied: true, status: 'applied', summary: 'Applied ' + what });
     after.hidden = false; after.textContent = '';
-    after.append(h('span', {}, `Applied ${what}. `), h('button', { class: 'lnk', onclick: () => { host.undo(); after.hidden = true; } }, 'Undo'));
+    after.append(h('span', {}, `Applied ${what}. `), undoLink({ h, S: host.steps, undo: () => host.undo(), say: (t) => host.say(t) }, undefined, () => { after.hidden = true; }));
     return true;
   }
 
@@ -324,7 +326,7 @@ export function mountLoopPane(host) {
         h('td', { 'data-l': 'Last' }, last ? h('span', { class: last.ok ? 'good' : 'warn' }, `${last.ok ? '✓' : '✕'} ${when(last.at)}`) : h('span', { class: 'faint' }, '—')),
         h('td', { class: 'acts' }, small('Run', () => choose(def.loopId), { disabled: !fit.runnable, tip: fit.runnable ? 'Use on the Run tab' : `This loop cannot run here: ${fit.findings[0] ? fit.findings[0].requirement + ' — ' + fit.findings[0].remediation : OUTCOME_LABEL[fit.outcome]}` }), small(source === 'built-in' ? 'View' : 'Edit', () => openCanvas(def), { tip: 'Open on the canvas' }), small('Copy', () => { try { const d = lib.duplicate(def.loopId); renderLibrary(); host.say(`Made "${nameOf(d)}".`); } catch (e) { host.say('✕ ' + e.message); } }, { tip: 'Make your own copy' }),
           small('Export', () => host.download(new Blob([exportLoops([def])], { type: 'application/json' }), `${def.loopId}.loop.json`), { tip: 'Download this loop as a file' }),
-          source === 'built-in' ? null : small('Delete', () => { lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
+          source === 'built-in' ? null : small('Delete', async () => { if (!await confirmDialog({ title: 'Delete loop', lose: [`"${nameOf(def)}" from this device`, ...(stats.runs ? ['Its runs stay in the history'] : [])], note: 'There is no undo. Export it first to keep a copy.' })) return; lib.remove(def.loopId); if (selId === def.loopId) choose('forge.enclosure-design', { go: false }); renderLibrary(); }, { tip: 'Delete this loop' })));
     });
     libView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['Loop', 'From', 'Steps', 'Fits', 'Runs', 'Last run', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
   }
@@ -332,7 +334,7 @@ export function mountLoopPane(host) {
     if (!lib) return; histView.textContent = '';
     const hist = lib.history();
     if (!hist.length) { histView.append(h('p', { class: 'faint' }, 'Nothing has run yet. Pick a loop in the Library and run it; every run is listed here, newest first.')); return; }
-    histView.append(h('div', { class: 'lbtns' }, small('Clear history', () => { lib.clearHistory(); renderHistory(); renderLibrary(); })));
+    histView.append(h('div', { class: 'lbtns' }, small('Clear history', async () => { if (!await confirmDialog({ title: 'Clear history', confirmLabel: 'Clear', lose: [`${hist.length} run${hist.length === 1 ? '' : 's'} from this list`], note: 'There is no undo. Your designs and loops stay.' })) return; lib.clearHistory(); renderHistory(); renderLibrary(); })));
     histView.append(h('table', { class: 'ltable' }, h('thead', {}, h('tr', {}, ['When', 'Loop', 'Goal', 'Result', 'Rounds', 'Score', 'Tokens', ''].map((t) => h('th', {}, t)))), h('tbody', {}, hist.map((e) => {
       const def = lib.get(e.loopId);
       return h('tr', {}, h('td', { 'data-l': 'When' }, when(e.at)), h('td', { 'data-l': 'Loop' }, def ? nameOf(def) : e.loopId), h('td', { class: 'ln1', 'data-l': 'Goal' }, h('small', {}, e.goal || '')),
@@ -341,7 +343,10 @@ export function mountLoopPane(host) {
     }))));
   }
   const canvas = lib ? mountLoopCanvas({ h, root: canvasView, library: lib, getProfileOpts: profileOpts, say: host.say, blip: host.blip, onSaved: (d) => { renderLibrary(); if (act && d) act.saved(d); }, onRun: (id) => choose(id) }) : null;
-  function openCanvas(def) { if (!canvas) return; canvas.open(def); show('canvas'); }
+  async function openCanvas(def) {
+    if (!canvas) return; if (canvas.isDirty() && !await confirmDialog({ title: 'Leave this loop', confirmLabel: 'Leave it', lose: ['The changes you did not save in the Editor'], note: 'Cancel, then press Save loop to keep them.' })) return;
+    canvas.open(def); show('canvas');
+  }
   if (lib) choose(selId, { go: false });
   renderLibrary(); renderHistory();
 

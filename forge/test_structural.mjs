@@ -124,11 +124,15 @@ test('WGSL: every kernel exists, binds exactly the buffers the host binds, stays
 test('supports: nothing held, or only sliders, is refused with a message that says what to add; a fixed face and a symmetric half are fine', () => {
   const load = { id: 'f', kind: 'force', body: 'Block', face: '+x', vector_N: [0, 0, -1] };
   assert.throws(() => solve(block({ loads: [load] })), /nothing holds the model: add a fixed mount/);
-  assert.throws(() => solve(block({ loads: [load], mounts: [{ id: 's', kind: 'slider', body: 'Block', face: '-x' }] })), /do not hold every body.*rigid motions free/);
+  assert.throws(() => solve(block({ loads: [load], mounts: [{ id: 's', kind: 'slider', body: 'Block', face: '-x' }] })), /do not hold every body: Block can still slide or turn on its slider mounts\. Add a fixed mount, or a slider on a second plane/);
   const ok = solve(block({ loads: [load], mounts: [fixedW] })); assert.ok(ok.maxU > 0);
   // a second body that touches nothing is not held by the first body's wall
   const P2 = applyOps(block({ loads: [load], mounts: [fixedW] }), [{ op: 'add_feature', feature: { type: 'box', body: 'Island', size: [5, 5, 5], anchor: 'min', pos: [40, 40, 0] } }]).project;
-  assert.throws(() => core.solveSync(inputOf(P2), { h_mm: 2.5 }), /piece 2/);
+  assert.throws(() => core.solveSync(inputOf(P2), { h_mm: 2.5 }), /do not hold every body: Island is loose, nothing holds it\. Join it to a body that is held, or add a fixed mount on it/);
+  // two loose bodies are both named, and a loose chip of a body that is held is told by where it is
+  const box = (body, pos, op = 'add') => ({ op: 'add_feature', feature: { type: 'box', body, op, size: [5, 5, 5], anchor: 'min', pos } });
+  const P3 = applyOps(P2, [box('Second', [60, 40, 0])]).project; assert.throws(() => core.solveSync(inputOf(P3), { h_mm: 2.5 }), /every body: (Island and Second|Second and Island) are loose, nothing holds them\. Join each/);
+  const P4 = applyOps(block({ loads: [load], mounts: [fixedW] }), [box('Block', [40, 40, 0])]).project; assert.throws(() => core.solveSync(inputOf(P4), { h_mm: 2.5 }), (e) => { assert.match(e.message, /a separate piece of Block near 4[23], 4[23], [23] mm is loose/); assert.doesNotMatch(e.message, /nodes|rigid/); return true; });
   // a mount that matches nothing is said, and holds nothing
   const m = core.buildModel(inputOf(block({ loads: [load], mounts: [fixedW, { id: 'ghost', kind: 'fixed', body: 'Block', face: '+z', box: [100, 110, 0, 1, 0, 1] }] })), core.parseSettings({ h_mm: 2.5 }).settings, { backendKind: 'cpu', device: 'laptop' });
   assert.ok(m.warnings.some((w) => /Mount "ghost".*matches no exposed faces/.test(w)));

@@ -1,3 +1,4 @@
+import { undoLink } from './undo-link.js';
 import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { fmtLens, getUnits } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
@@ -57,7 +58,7 @@ export function deletePart(host, id, i) {
   host.blip && host.blip(200, 0.08);
   const warn = r.log.filter((l) => /^!/.test(l)).map((l) => l.slice(2));
   host.say(`Deleted "${nm}" from the assembly.${warn.length ? ' ' + warn.join(' ') : ''}${r.project.pcb && r.project.pcb.stale ? ' The enclosure was designed around it: it is out of date until you press redesign.' : ''}`,
-    host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? host.h('button', { class: 'lnk', onclick: () => { host.undo(); host.say('Undone.'); } }, 'Undo') : null));
+    host.h('div', { class: 'log' }, r.log.map((l) => host.h('code', {}, l)), host.undo ? undoLink(host) : null));
   after(host); return r;
 }
 export function toggleHidden(host, id, i) { const p = host.S.project.assets[id].parts[i]; run(host, [{ op: 'set_part_visible', asset: id, part: i, visible: !!p.hidden }]); host.blip && host.blip(620); }

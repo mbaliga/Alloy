@@ -11,7 +11,7 @@ import { standInSession, standIn } from './tools/standin/kernel.mjs';
 
 const wasm = await Module(); wasm.setup();
 const S = standInSession(), run = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project;
-async function judged(P) { const b = await S.build(P), c = S.check(b.id, {}); S.dispose(b.id); return { ...c, bad: c.checks.filter((x) => !x.pass).map((x) => `${x.label}: ${x.detail}`) }; }
+async function judged(P) { const b = await S.build(P), c = S.check(b.id, {}); S.dispose(b.id); return { ...c, bad: c.checks.filter((x) => !x.pass && x.severity !== 'advisory').map((x) => `${x.label}: ${x.detail}`) }; }
 const move = (body, offset) => ({ op: 'add_feature', feature: { type: 'transform', body, mode: 'move', offset: offset.map(String) } });
 const ROW = /the case stands round the board/;
 

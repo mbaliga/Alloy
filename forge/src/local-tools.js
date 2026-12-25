@@ -2,6 +2,7 @@
 // extrude it 10 mm", "round the top edges 2 mm", "hollow it 2 mm open top", "subtract Hole from Body", "mirror it across x".
 // It returns typed ops (the same ones the copilot writes) or null when the words are not about these tools. It never invents geometry
 // it was not told: a missing size takes the default said in the reply.
+import { toolGap } from '../../packages/core/src/kernel-tools.js';
 import { inMm, SIDE_AXES, frameOfProject, findNamed } from './read-words.js';
 import { bodyCalled, caseBodies, unreadWords } from './direct-words.js';
 import { isBoxLid } from './box-words.js';
@@ -48,6 +49,7 @@ export function planTools(text, project) {
     return { names: [all.slice(-1)[0] || 'Body'] };
   };
   const unknown = (w) => refuse(w ? `There is no body called "${w}": there is ${bodies().join(', ') || 'none yet'}. Nothing was changed.` : 'Which part, the base or the lid? Say it like "round the edges of the lid 1 mm". Nothing was changed.');
+  const noExact = (type) => ((toolGap(P, type) || {}).why ? 'That needs exact curves. A twisted, scaled or flowing step in this design only works without them. Nothing was changed.' : '');
   const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to the B-rep kernel (needed for this)'); } };
 
   // sketch ("sketch a 40 by 20 rectangle", "draw a circle 25 mm", "hexagon 30 mm")
@@ -103,14 +105,14 @@ export function planTools(text, project) {
     const r = n1(t, new RegExp('\\b(?:edges?|corners?)\\b[^,;]*?' + NUM + '\\s*mm')) ?? n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('(?:by|to|radius|of|edges?|corners?)\\s*' + NUM)) ?? 1;
     const w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     if (!bodies().length) return { ops: [], say: 'There is no body to round yet.', understood: false };
-    needBrep();
+    if (noExact('fillet')) return refuse(noExact('fillet')); needBrep();
     for (const body of w.names) { const name = uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'fillet', name, body, edges, ...(upAxis !== 'z' && /^(?:vertical|top|bottom)$/.test(edges) ? { up: upAxis } : {}), radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } }); }
     said.push(`${cha && !fil ? 'chamfered' : 'rounded'} ${edges === 'all' ? 'all' : `the ${edges}`} edges of ${w.names.join(' and ')} by ${r2(r)} mm`);
   }
   if (/\b(hollow|shell out)\b/.test(t)) {
     const wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('\\b(?:to|by|with|walls?|out|it)\\s*' + NUM)) ?? 2, w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     const open = /\bopen (?:the )?(top|bottom)\b|\b(top|bottom) open\b/.exec(t);
-    needBrep();
+    if (noExact('hollow')) return refuse(noExact('hollow')); needBrep();
     for (const body of w.names) { const name = uniq(P, taken, 'Hollow'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'hollow', name, body, wall: String(wall), open: open ? sides[open[1] || open[2]] : /\bclosed\b/.test(t) ? 'none' : sides.top } }); }
     said.push(`hollowed ${w.names.join(' and ')} with ${r2(wall)} mm walls`);
   }

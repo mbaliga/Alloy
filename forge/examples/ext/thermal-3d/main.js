@@ -963,6 +963,22 @@ function bboxOfBodies(bodies) {
 // outside than a case whose air only changes through its vents. A1 models that exchange (stack flow through the vent areas); here the
 // inside air of a box-shaped case (empty voxels deeper than one wall from every face of the model's box) is turned back into enclosed
 // air, and the heat the vents carry out is a sink on it: the same stack-flow formula and the same vent list as A1.
+/** A body beside the case that touches nothing of it, nor a part of the board in it, and has no heat of its own: it stays at the room temperature, so it is left out of the grid (which would only get coarser for it). */
+function standsApart(input, name) {
+  const c = input.setup.case, cond = input.setup.conditions; if (!c || !c.left.includes(name)) return false;
+  const joined = new Set(c.bodies), NEAR = 1, by = new Map(input.bodies.map((b) => [b.name, b.bbox]));
+  for (const x of (input.setup.pcb && input.setup.pcb.components) || []) { const q = x.box; if (q && q.every(Number.isFinite)) by.set(`part ${x.name}`, { min: [0, 1, 2].map((k) => Math.min(q[2 * k], q[2 * k + 1])), max: [0, 1, 2].map((k) => Math.max(q[2 * k], q[2 * k + 1])) }); } // a cooling block on the board is joined to the case by the board
+  for (const h of cond.heat || []) if (h.target && h.target.body) joined.add(h.target.body);
+  for (let grew = true; grew;) { grew = false; for (const [n, x] of by) if (!joined.has(n) && [...joined].some((m) => by.has(m) && [0, 1, 2].every((k) => x.min[k] - by.get(m).max[k] < NEAR && by.get(m).min[k] - x.max[k] < NEAR))) { joined.add(n); grew = true; } }
+  return !joined.has(name);
+}
+/** The voxel the case alone would get, so that a stand or a foot does not make its walls and its air coarser; null (choose from the whole) when the whole then needs too many voxels. */
+function voxelForCase({ meshes, cb, bb, paint, settings, budget }) {
+  try {
+    const h = buildVoxelModel({ meshes, bbox: cb, paint, conservative: settings.voxelizer !== 'centre', budget }).grid.h, cells = [0, 1, 2].reduce((n, k) => n * Math.ceil((bb.hi[k] - bb.lo[k]) / h), 1);
+    return cells <= GRID_HARD_LIMIT.total / 2 && cells <= 40 * budget ? h : null;
+  } catch (_) { return null; }
+}
 const wallThicknessMm = (bodies) => {
   let V = 0, A = 0;
   for (const b of bodies) {
@@ -976,13 +992,31 @@ function ventListOf(input) {
   const d = input && input.project && input.project.ext && input.project.ext['xyz.mdhv.thermal-estimate'];
   return d && Array.isArray(d.vents) ? d.vents.filter((v) => v && v.area_mm2 > 0 && Number.isFinite(v.z_mm)) : [];
 }
-/** Turn the empty voxels deeper than `depth` mm from every face of the box into enclosed air (CAVITY). Returns how many. Mutates mat. */
-function sealInside(grid, mat, box, depth) {
-  const [nx, ny, nz] = grid.dims, h = grid.h; let n = 0;
-  const d = depth + 0.5 * h;
-  for (let k = 0; k < nz; k++) { const z = grid.origin[2] + (k + 0.5) * h; if (z - box.lo[2] < d || box.hi[2] - z < d) continue;
-    for (let j = 0; j < ny; j++) { const y = grid.origin[1] + (j + 0.5) * h; if (y - box.lo[1] < d || box.hi[1] - y < d) continue;
-      for (let i = 0; i < nx; i++) { const x = grid.origin[0] + (i + 0.5) * h; if (x - box.lo[0] < d || box.hi[0] - x < d) continue; const c = i + nx * (j + ny * k); if (mat[c] === 0) { mat[c] = CAVITY; n++; } } } }
+/**
+ * Turn the empty voxels inside the case into enclosed air (CAVITY). Returns how many. Mutates mat. The wall is counted on the grid itself, side by side: `depth` mm (the mean
+ * wall and a voxel to spare) alone left out the row of air next to a wall whenever the voxels fell well on it, and a row of room air there cuts the air off from the wall, so the
+ * parts came out 13 to 20 °C too hot at one voxel size and not at the next. The slots through a wall lie within its own rows and stay open to the room. A voxel beside a tapered
+ * nose is in the box and not in the case: it has the case on one side or on two that meet, where one inside lies between two walls. nBody: ids 1 to nBody are bodies, not parts.
+ */
+function sealInside(grid, mat, box, depth, nBody) {
+  const dims = grid.dims, h = grid.h, step = [1, dims[0], dims[0] * dims[1]], d = depth + 0.5 * h, solid = (c) => mat[c] > 0 && mat[c] <= nBody;
+  const at = (a, i) => grid.origin[a] + (i + 0.5) * h, first = [0, 1, 2].map((a) => Math.max(0, Math.ceil((box.lo[a] - grid.origin[a]) / h - 0.5))), last = [0, 1, 2].map((a) => Math.min(dims[a] - 1, Math.floor((box.hi[a] - grid.origin[a]) / h - 0.5)));
+  const from = first.slice(), to = last.slice(); for (let a = 0; a < 3; a++) { while (from[a] <= to[a] && at(a, from[a]) - box.lo[a] < d) from[a]++; while (to[a] >= from[a] && box.hi[a] - at(a, to[a]) < d) to[a]--; }
+  if ([0, 1, 2].some((a) => from[a] > to[a])) return 0;
+  const seen = new Uint8Array(grid.total), lo = from.slice(), hi = to.slice();
+  for (let a = 0; a < 3; a++) for (const dir of [1, -1]) {
+    const u = (a + 1) % 3, v = (a + 2) % 3, begin = dir > 0 ? first[a] : last[a], end = dir > 0 ? last[a] : first[a], ends = []; let lines = 0;
+    for (let q = first[v]; q <= last[v]; q++) for (let p = first[u]; p <= last[u]; p++) {
+      const base = p * step[u] + q * step[v], mid = p >= from[u] && p <= to[u] && q >= from[v] && q <= to[v]; let wall = false, inner = null;
+      for (let i = begin; dir > 0 ? i <= end : i >= end; i += dir) { const c = base + i * step[a]; if (solid(c)) wall = true; else if (wall) { if (inner === null) inner = i; if (mat[c] === 0) seen[c] |= 1 << (2 * a + (dir > 0 ? 0 : 1)); } }
+      if (mid) { lines++; if (inner !== null) ends.push(inner); }
+    }
+    if (ends.length < 0.3 * lines) continue; // an open side
+    ends.sort((x, y) => x - y); const inner = ends[ends.length >> 1];
+    if (dir > 0) lo[a] = Math.min(lo[a], Math.max(first[a], inner)); else hi[a] = Math.max(hi[a], Math.min(last[a], inner));
+  }
+  let n = 0; const between = (m) => (m & 3) === 3 || (m & 12) === 12 || (m & 48) === 48;
+  for (let k = lo[2]; k <= hi[2]; k++) for (let j = lo[1]; j <= hi[1]; j++) for (let i = lo[0]; i <= hi[0]; i++) { const c = i + step[1] * j + step[2] * k; if (mat[c] === 0 && between(seen[c])) { mat[c] = CAVITY; n++; } }
   return n;
 }
 /** Stack-flow geometry of the vents (as A1): the low and high openings and the height between them, along gravity. */
@@ -1095,7 +1129,7 @@ function faceConductancesExt(struct, k, hM, g, kAxis, ext, tie) {
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
  */
 function buildModel(input, settings, ctx) {
-  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies.filter((b) => !standsApart(input, b.name));
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const owners = [null]; // index = material id; owners[0] unused
   const bodyOwner = new Map();
@@ -1118,17 +1152,18 @@ function buildModel(input, settings, ctx) {
     owners.push(o);
     partOwners.push(owners.length - 1);
   }
-  const bb = bboxOfBodies(bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]);
+  const bb = bboxOfBodies(bodies), cb = S.case ? { lo: S.case.lo, hi: S.case.hi } : bb, size = [0, 1, 2].map((k) => cb.hi[k] - cb.lo[k]); // the grid holds every body; the air inside, the vents and the film lengths are the case's own (setup.case)
   const { budget, cls } = gridBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
   const meshes = bodies.map((b) => ({ positions: b.positions, indices: b.indices, id: bodyOwner.get(b.name) }));
   const painted = {};
   const paint = (grid, mat) => { for (const id of partOwners) { const o = owners[id]; painted[id] = o.cylKind && o.cyl ? paintCylinder(grid, mat, o.cyl, id) : paintBox(grid, mat, o.box, id); } };
-  const vm = buildVoxelModel({ meshes, bbox: bb, paint, conservative: settings.voxelizer !== 'centre', h: settings.h_mm > 0 ? settings.h_mm : null, budget, maxActive: ctx.backendKind === 'gpu' ? GRID_HARD_LIMIT.active : Math.max(GRID_HARD_LIMIT.active, 2500000) });
+  const hFix = settings.h_mm > 0 ? settings.h_mm : S.case ? voxelForCase({ meshes, cb, bb, paint, settings, budget }) : null;
+  const vm = buildVoxelModel({ meshes, bbox: bb, paint, conservative: settings.voxelizer !== 'centre', h: hFix, budget, maxActive: ctx.backendKind === 'gpu' ? GRID_HARD_LIMIT.active : Math.max(GRID_HARD_LIMIT.active, 2500000) });
   // vented case: the air inside is enclosed air with the vents as a heat sink (see ventListOf), not the room
   const ventList = ventListOf(input), gravity0 = (cond.ambient.gravity || '-z');
   let ventModel = null;
   if (ventList.length) {
-    const tw = wallThicknessMm(bodies), sealed = tw > 0 && tw < 0.25 * Math.min(...size) ? sealInside(vm.grid, vm.mat, bb, tw + 0.5 * vm.grid.h) : 0, vg = ventGeometry(ventList, bb, gravity0);
+    const tw = S.case && S.case.wall_mm > 0 ? S.case.wall_mm : wallThicknessMm(bodies), sealed = tw > 0 && tw < 0.25 * Math.min(...size) ? sealInside(vm.grid, vm.mat, cb, tw + 0.5 * vm.grid.h, bodies.length) : 0, vg = ventGeometry(ventList, cb, gravity0);
     if (sealed > 0) { vm.struct = buildStructure(vm.grid, vm.mat); ventModel = { ...vg, count: ventList.length, area_mm2: ventList.reduce((a, v) => a + v.area_mm2, 0), sealed }; }
   }
   const { grid, mat } = vm, struct0 = vm.struct, hM = grid.h * 1e-3;
@@ -1755,6 +1790,7 @@ async function runThermal3D(input, ctx) {
   const fields = [{ name: 'temperature', unit: '°C', kind: 'voxel', data: vox, grid: gridInfo, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) }];
   for (const b of input.bodies) {
     const pos = b.positions, nv = pos.length / 3, d = new Float32Array(nv);
+    if (standsApart(input, b.name)) { fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d.fill(C(model.Tamb)), note: 'Not part of the case and not touching it: at the room temperature.' }); continue; }
     for (let i = 0; i < nv; i++) d[i] = C(sampleCells(model, sim.T, pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], model.Tamb));
     fields.push({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: d, ...(fieldNote ? { note: fieldNote, brief: fieldBrief } : {}) });
   }

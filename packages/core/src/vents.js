@@ -122,12 +122,19 @@ function solidsOf(features, sc) {
   return out;
 }
 const inSolid = (s, p) => s.boxes.some((b) => [0, 1, 2].every((k) => p[k] >= b.lo[k] && p[k] <= b.hi[k]) && (s.round == null || Math.hypot(...[0, 1, 2].filter((k) => k !== s.round).map((k) => (p[k] - (b.lo[k] + b.hi[k]) / 2) / ((b.hi[k] - b.lo[k]) / 2))) <= 1));
-/** Does a ray from p along +-axis a meet a surface of these meshes? tris: the triangles that lie over the opening. */
-const blocked = (tris, a, u, p, from, s) => tris.some((T) => {
-  const x = p[0] - T[0][u[0]], y = p[1] - T[0][u[1]], e1 = u.map((k) => T[1][k] - T[0][k]), e2 = u.map((k) => T[2][k] - T[0][k]), n = e1[0] * e2[1] - e1[1] * e2[0]; if (Math.abs(n) < 1e-9) return false;
-  const b = (x * e2[1] - y * e2[0]) / n, c = (e1[0] * y - e1[1] * x) / n; if (b < 0 || c < 0 || b + c > 1) return false;
-  return (T[0][a] + b * (T[1][a] - T[0][a]) + c * (T[2][a] - T[0][a]) - from) * s > 1e-4;
-});
+/**
+ * Is the way out from p along +-axis a closed? tris: the triangles that lie over the opening; face: where the wall ends; free: how far off the wall something must stand for the air to pass
+ * beside it. Plastic the line starts in, or meets before the wall ends or closer than `free` behind it, closes the opening; a plate further off does not.
+ */
+const blocked = (tris, a, u, p, from, s, face = 0, free = Infinity) => {
+  let first = Infinity, leaves = false;
+  for (const T of tris) {
+    const x = p[0] - T[0][u[0]], y = p[1] - T[0][u[1]], e1 = u.map((k) => T[1][k] - T[0][k]), e2 = u.map((k) => T[2][k] - T[0][k]), n = e1[0] * e2[1] - e1[1] * e2[0]; if (Math.abs(n) < 1e-9) continue;
+    const b = (x * e2[1] - y * e2[0]) / n, c = (e1[0] * y - e1[1] * x) / n; if (b < 0 || c < 0 || b + c > 1) continue;
+    const at = (T[0][a] + b * (T[1][a] - T[0][a]) + c * (T[2][a] - T[0][a]) - from) * s; if (at > 1e-4 && at < first) { first = at; leaves = (a === 1 ? -n : n) * s > 0; }
+  }
+  return first < Infinity && (leaves || first < (face - from) * s + free);
+};
 /** The triangles of the built bodies over a box, seen along axis a. */
 function over(bodies, u, b) {
   const out = [];
@@ -197,7 +204,7 @@ function measure(project, build, final) {
           seen++; const s = side === 'hi' ? 1 : -1, face1 = side === 'hi' ? shell.hi[a] : shell.lo[a]; let share = 1;
           if (built.length || later.length) {
             const pts = spots(b, u, inst.axis != null && f.type !== 'rect_hole'), mid = face1 - s * wall / 2, from = Math.max((side === 'hi' ? b.lo[a] : b.hi[a]) * s, (shell.lo[a] + shell.hi[a]) / 2 * s) * s, tris = built.length ? over(built, u, b) : null, over1 = pts.map((p) => { const q = []; q[a] = mid; q[u[0]] = p[0]; q[u[1]] = p[1]; return q; });
-            const open = pts.filter((p, i) => (tris ? !blocked(tris, a, u, p, from, s) : !later.some((x) => { const hit = inSolid(x, over1[i]) || inSolid(x, over1[i].map((v, k) => (k === a ? face1 + s * 0.05 : v))); if (hit) by.add(x.name); return hit; }))).length;
+            const open = pts.filter((p, i) => (tris ? !blocked(tris, a, u, p, from, s, face1, Math.max(0.5, (inst.width != null ? inst.width : Math.min(...u.map((k) => b.hi[k] - b.lo[k]))) / 2)) : !later.some((x) => { const hit = inSolid(x, over1[i]) || inSolid(x, over1[i].map((v, k) => (k === a ? face1 + s * 0.05 : v))); if (hit) by.add(x.name); return hit; }))).length;
             share = pts.length ? open / pts.length : 1; if (share < 0.98) shut++; if (share < 0.05) continue;
           }
           const ext = u.map((k) => b.hi[k] - b.lo[k]);

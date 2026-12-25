@@ -7,6 +7,7 @@
 import { unitWord, showValue, readValue } from './fields.js';
 import { TABLE_UNITS } from '../../packages/core/src/field-units.js';
 import { RECIPES, RECIPE_IDS } from '../../packages/core/src/organic-ai.js';
+import { toolGap } from '../../packages/core/src/kernel-tools.js';
 import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js';
 
 export const ORGANIC_ADD = [
@@ -28,6 +29,7 @@ export function mountOrganicMenu(sel, h) {
 export function organicAdd(value, ctx) {
   if (!isOrganicEntry(value)) return false;
   const e = ORGANIC_ADD.find((x) => x.id === value); if (!e) return true;
+  const gap = toolGap(ctx.S.project, e.type || 'skin'); if (gap && gap.why) { ctx.say(`${e.label.replace(/^[^\w]+/, '')}: ${gap.why.toLowerCase()}. Nothing was changed.`); ctx.blip(150, 0.1); return true; }
   if (e.chooser) { openRecipes(ctx); return true; }
   try {
     if (e.recipe) {

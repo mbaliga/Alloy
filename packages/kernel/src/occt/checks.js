@@ -11,6 +11,8 @@ import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js
 import { estimateMinWall } from '../../../core/src/checks.js';
 import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
 import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors } from '../../../core/src/device.js';
+import { advises } from '../../../core/src/labels.js';
+import { reachKind } from '../../../core/src/connector-depth.js';
 import { plainMsg } from '../../../core/src/plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
 import { snapChecks } from './snap-checks.js'; // E4
@@ -145,6 +147,7 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   const R = { variant: opts.variant || enc.style, checks: [], metrics: {} };
   Object.defineProperty(R, 'timings', { value: {}, enumerable: false }); // milliseconds per stage: for the person measuring a slow design, not part of the scorecard (which stays deterministic)
   const T0 = Date.now(), lap = (n) => { R.timings[n] = Date.now() - T0; };
+  let advice = null;
   const chk = (name, ok, detail, extra) => R.checks.push({ check: name, pass: !!ok, detail, ...(extra || {}) });
   const yB = enc.yBottom;
   const comps = pcb.components || [];
@@ -215,6 +218,28 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const open = edges.length - shut.length - asked.length - unm.length;
     chk('every part that sticks out has an opening through the wall', shut.length === 0 && unm.length === 0 && !missed.length,
       shut.length || unm.length || missed.length ? [shut.length ? `closed: ${shut.join('; ')}` : '', missed.length ? `no opening: ${missed.map((s) => `${s.name} at the board's edge ${s.side}`).join(', ')}` : '', unm.length ? unm.join('; ') : ''].filter(Boolean).join('; ') : `${open} of ${edges.length} open${asked.length ? `; closed on request: ${asked.join(', ')}` : ''}${edges.length ? ` (${edges.map((e) => `${e.comp.name} ${e.dir}`).join(', ')})` : ''}${chosen.length ? `; no opening, as it was marked Inside: ${chosen.map((s) => s.name).join(', ')}` : ''}`);
+    // nor is it when the connector sits at the end of a tunnel: how far in each one is, against what reaches it (connector-depth.js). Measured on the body.
+    const plugged = opts.reach && far ? edges.filter((e) => e.comp.box && reachKind(e.comp) && !(portOverride(pcb, e.comp.name) || {}).remove) : [];
+    if (plugged.length) {
+      const deep = [], own = [], ok = [], unmD = [], skin = [shell, cap].filter(Boolean);
+      for (const { comp, dir } of plugged) {
+        const a = 'xyz'.indexOf(dir[1]), hi = dir[0] === '+', tip = comp.box[2 * a + (hi ? 1 : 0)], b = comp.box.slice(), m = 4; // the wall round the opening, 4 mm about the part
+        for (const q of [0, 1, 2]) if (q !== a) { b[2 * q] -= m; b[2 * q + 1] += m; } b[2 * a] = hi ? tip : far.min[a]; b[2 * a + 1] = hi ? far.max[a] : tip; if (!(b[2 * a + 1] - b[2 * a] > 0.02)) { ok.push(`${comp.name} 0`); continue; }
+        const depthIn = (q) => { let f = null; for (const body of skin) { const x = body.intersect(k.box(...q)); if (!x.solids.length) continue; const bb = k.bounds(x); f = f == null ? (hi ? bb.max[a] : bb.min[a]) : hi ? Math.max(f, bb.max[a]) : Math.min(f, bb.min[a]); } return f == null ? 0 : Math.max(0, r1(hi ? f - tip : tip - f)); };
+        let d, l;
+        try {
+          d = depthIn(b); l = opts.reach(comp, d);
+          if (l.deep) { // a wall stands on two sides of its opening at least; an ear or a foot on one side of it is not a tunnel
+            const sides = []; for (const q of [0, 1, 2]) if (q !== a) for (const e of [0, 1]) { const s = b.slice(), o = 3 - a - q; s[2 * o] = comp.box[2 * o]; s[2 * o + 1] = comp.box[2 * o + 1]; s[2 * q + 1 - e] = comp.box[2 * q + e]; if (s[2 * q + 1] - s[2 * q] > 0.02) sides.push(depthIn(s)); }
+            sides.sort((x, y) => y - x); if (sides.length > 1 && sides[1] < d) { d = sides[1]; l = opts.reach(comp, d); }
+          }
+        } catch (e) { unmD.push(`${comp.name} (${unmeasured(e)})`); continue; }
+        (l.deep ? (l.own ? own : deep) : ok).push(l.deep ? `${comp.name} is ${d} mm inside the outer face, and ${l.why}` : `${comp.name} ${d}`);
+      }
+      if (deep.length || unmD.length) chk('connectors close enough to the outside to plug in', false, [...deep, ...unmD].join('; ')); // a row of its own only when it fails; the depths stand on the opening's row
+      if (own.length) advice = () => chk('connectors that sit deep in this kind of case', false, `${own.join('; ')}. The board or the shape of the case holds ${own.length > 1 ? 'them' : 'it'} there: check that your plug reaches`, { severity: 'advisory' }); // the last row, so the others keep their numbers
+      if (ok.length) { const row = R.checks.findLast((c) => c.check === 'every part that sticks out has an opening through the wall'); row.detail += `; inside the outer face by, in mm: ${ok.join(', ')}`; }
+    }
     // an opening that exits is not enough: a Sticks-out contact whose tip sits behind the outer surface does not stick out (round 19 Q9: pogo pins 1.6 mm
     // below the surface, behind holes, cannot reach a charger). Measured on the body: the outermost material in a column around the part's
     // cross-section (its opening plus the wall around it) against the tip. More than 0.5 mm below it fails, with the depth and what holds the face out.
@@ -349,13 +374,14 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     } catch (_) { R.metrics.min_wall_sampled_mm = null; }
   }
   lap('metrics');
-  R.pass = R.checks.every((c) => c.pass);
+  if (advice) advice();
+  R.pass = R.checks.every((c) => c.pass || advises(c));
   return R;
 }
 
 /** Adapt a scorecard to the design loop's runChecks() result shape. */
 export function scorecardToChecks(sc, features = {}) {
-  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: 'hard', pass: c.pass, detail: c.detail, ...(c.measured ? { measured: c.measured } : {}) })); // E5: shape, outline or box
-  const failed = checks.filter((c) => !c.pass).map((c) => c.id);
+  const checks = sc.checks.map((c, i) => ({ id: 'brep_' + (i + 1), label: c.check, severity: c.severity || 'hard', pass: c.pass, detail: c.detail, ...(c.measured ? { measured: c.measured } : {}) })); // E5: shape, outline or box
+  const failed = checks.filter((c) => !c.pass && !advises(c)).map((c) => c.id);
   return { passed: failed.length === 0, checks, failed, metrics: { ...sc.metrics, kernel: 'occt' } };
 }

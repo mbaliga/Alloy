@@ -39,7 +39,7 @@ Ops:
  {"op":"retype_feature","id":"<id or name>","type":"hole|rect_hole|slot_hole"}   (turn a hole into a rectangular hole or a slot, keeping place and depth; then update_feature sets its size)
  {"op":"remove_feature","id":"<id or name>"}
  {"op":"move_feature","id":"<id or name>","index":2}
- {"op":"set_setting","key":"detail","value":64}   (detail = circle segments, density = g/cm³; key "kernel" takes "manifold" or "occt")
+ {"op":"set_setting","key":"detail","value":64}   (detail = circle segments, density = g/cm³, connectorDepth = how many mm behind the outside a connector may sit and still take its plug; key "kernel" takes "manifold" or "occt")
  {"op":"set_pcb_component","component":{"name":"battery","kind":"box","box":[x0,x1,y0,y1,z0,z1],"insert":"rear","mass_g":40}}   (adds or replaces a keep-out in the pcb block; numbers only; optional mass_g in grams is a lumped mass the Structural and fatigue analyses apply on the faces the part bears on, optional stiffness "rigid"|"compliant"|"flexible", optional shock_limit_g = the part's rated shock in g from its datasheet: the Shock analysis compares the peak acceleration at the part with it)
  {"op":"set_body_material","body":"Base","material":"pla"}   (material ids: pla petg asa abs pa12 pa-gf pc al6061 fr4 copper air steel-carbon stainless-304 al7075 brass-cuzn, or a project material; null clears)
  {"op":"set_body_color","body":"Shell","color":"#rrggbb"}   (how a body is drawn; "make it red" is this and nothing else)

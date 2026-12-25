@@ -104,3 +104,7 @@ export function retypeHole(P, op, { findFeature, guard, normalizeFeatureFields, 
   if (NAMES[oldType].test(f.name || '')) f.name = f.name.replace(NAMES[oldType], LABEL[op.type]);
   return `~ "${f.name}": ${LABEL[oldType]} → ${LABEL[op.type]}`;
 }
+
+/** A screw head's recess leaves plastic for the head to bear on: at most half the wall for a flat bottom, all but 0.3 mm of it for a cone. `wall` in mm; nothing known: as deep as asked. */
+export const headDepth = (wall, want = 3) => (wall > 0 && Number.isFinite(wall) ? Math.min(want, Math.max(0.3, wall / 2)) : want);
+export const headCone = (wall, d, want) => (wall > 0 && Number.isFinite(wall) ? Math.min(want, d + 2 * Math.max(0.1, wall - 0.3)) : want);

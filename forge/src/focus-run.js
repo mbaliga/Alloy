@@ -1,5 +1,6 @@
 // Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
+import { stepMark, undoLink } from './undo-link.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { advises } from '../../packages/core/src/labels.js';
 import { planFocus, plainLabel } from './local-focus.js';
@@ -71,8 +72,8 @@ export async function runFocusPrompt(env, prompt) {
     let r;
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }
-    commit(r.project); blip(980);
-    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo')));
+    commit(r.project); blip(980); const step = stepMark(S);
+    const note = (extra) => say(used(plan.say) + (plan.warn ? ' ' + plan.warn : '') + (extra ? ' ' + extra : ''), h('div', { class: 'log' }, r.log.map((l) => h('code', {}, l)), undoLink({ h, S, undo, say }, step)));
     note('Checking the fit…');
     const after = await failingRows(env, true);
     if (after == null) note('(The exact fit check runs on the B-rep kernel only.)');

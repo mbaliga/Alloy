@@ -173,7 +173,7 @@ test('E3 done: "two-part case with screws" passes the exact scorecard on every b
     for (const label of CLAMSHELL_CHECKS) assert.ok(row(sc, label), `${b.id}: the "${label}" row ran`);
     assert.equal(sc.checks[sc.checks.length - 1].label, 'solid bodies are valid', 'the validity row is still the last');
     assert.ok(!sc.checks.some((c) => /rear insertion path/.test(c.label)), 'a clamshell has no rear insertion path');
-    const failed = sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+    const failed = sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`);
     if (b.holes) {
       seen.holes++;
       assert.deepEqual(failed, [], `${b.id} (mounting holes) must pass the exact scorecard`);
@@ -241,7 +241,7 @@ test('break: thin boss, too-short screw, zero lip clearance, too-low top, a vent
 test('break: M3 holes 1 mm from the board corners: the groove in the lid stops at the bosses, so every boss keeps its full wall and the case passes', async () => {
   const P = applyOps(projectFromParts(BOARDS['small sensor board (40 x 24, low parts)'], 'corner holes', 'a1', [[-19, -11, 3.2], [19, 11, 3.2]]), [{ op: 'design_enclosure', asset: 'a1', architecture: 'clamshell' }], { actor: 'user' }).project;
   const { sc } = await check(P);
-  assert.equal(sc.passed, true, sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`).join('; '));
+  assert.equal(sc.passed, true, sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`).join('; '));
   assert.match(row(sc, CLAMSHELL_CHECKS[0]).detail, /2 bosses/);
 });
 
@@ -294,7 +294,7 @@ test('CC-4b: a board whose case screws fit keeps its size exactly (S09 on main: 
   assert.deepEqual(plan.bolts.map((b) => b.name), ['front 1', 'front 2', 'rear 1', 'rear 2']);
   assert.doesNotMatch(r.log.join('|'), /mm wider/); assert.doesNotMatch(lp.say, /mm wider/);
   const { sc, warnings } = await check(r.project);
-  assert.deepEqual(sc.checks.filter((c) => !c.pass).map((c) => c.label), []);
+  assert.deepEqual(sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => c.label), []);
   assert.deepEqual(sc.metrics.envelope_mm, [45.4, 11.3, 24.2], 'S09 is the size it was before CC-4b');
   assert.doesNotMatch(warnings.join('|'), /mm wider|lip alone/);
   // a board with a rear opening that leaves room for the screws is not widened either
@@ -321,7 +321,7 @@ test('CC-4b: S09 with its rear opening through the rear face gets rear case scre
   assert.doesNotMatch(lp.say + r.log.join('|'), /lip alone/);
   const { sc, warnings } = await check(P);
   assert.ok(warnings.some((w) => w.includes(line)), warnings.join('|'));
-  assert.deepEqual(sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`), []); assert.equal(sc.passed, true);
+  assert.deepEqual(sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`), []); assert.equal(sc.passed, true);
   for (const label of CLAMSHELL_CHECKS) assert.ok(row(sc, label), label);
   assert.match(row(sc, 'screw engagement').detail, /^4 screws/); assert.match(row(sc, 'screw engagement').detail, /case screw rear 1 .*case screw rear 2/);
   assert.ok(Math.abs(sc.metrics.envelope_mm[2] - 2 * (halfOf(P) - 1.9) - 3.8) < 0.05, 'the built case is 3.8 mm wider than the unwidened section');

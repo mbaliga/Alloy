@@ -7,6 +7,7 @@ import { resolveOrient } from '../print-orient.js';
 import { asUsed, placesAsUsed, shutText } from '../box-lid.js';
 import { withDefaults, assumedOf, ASSUMED_FOR } from './defaults.js';
 import { syncVents } from '../vents.js';
+import { caseBox, caseText, plainCase } from './case-box.js';
 
 /** What each kind of condition is called in a sentence. */
 export const UNUSED_NAME = { heat: 'Heat source', mount: 'Mount', contact: 'Thermal contact', load: 'Load', joint: 'Joint', preload: 'Bolt preload', fixed: 'Fixed temperature', fan: 'Fan' };
@@ -63,6 +64,9 @@ export function resolveSetup(P, build, { analysis = null } = {}) {
 /** The analyses that need to know which way the layers lie. */
 const LAYERS = new Set(['structural', 'fatigue', null]);
 
+/** The analyses that treat the design as one hollow box: they get the case's own box and bodies as setup.case, when something else is in the design or stands out of it. */
+const BOXED = new Set(['thermal-estimate', 'thermal-3d', 'airflow', null]);
+
 /** The meshes of the bodies in a build (reference parts are left out: they are not part of the product). */
 export function meshesOf(build) {
   return ((build && build.bodies) || []).map((b) => {
@@ -79,6 +83,7 @@ export function prepareInput(P0, build, { analysis = null } = {}) {
     const m = bodies.find((x) => x.name === b.name); if (!m || !m.indices.length) continue;
     const o = resolveOrient(P, b, { pos: m.positions, idx: m.indices }); b.print = { up: o.down.map((v) => (v ? -v : 0)), label: o.label, source: o.source };
   }
+  if (BOXED.has(analysis)) { const c = caseBox(P, bodies); if (!plainCase(c)) { setup.case = c; if (analysis === 'thermal-estimate') setup.warnings.push(caseText(c)); } }
   const strip = clone({ ...P, assets: {} });
   try { syncVents(strip, build, { final: true }); } catch (_) { /* the list measured from the features stands */ } // the openings of the finished bodies: what fills a vent, or a skin left over it, counts in every analysis
   return { setup, bodies, project: strip };

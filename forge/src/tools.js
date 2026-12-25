@@ -9,6 +9,8 @@ import { iconSvg } from './icons.js';
 import { closePops, placePop } from './chrome.js';
 import { sideOf, frameOfProject } from '../../packages/core/src/sides.js';
 import { coveredText } from '../../packages/core/src/vents.js';
+import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
+import { toolGap } from '../../packages/core/src/kernel-tools.js';
 import { TYPES, extTypes } from '../../packages/core/src/model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
 import { enabledIn } from '../../packages/core/src/ext/registry.js';
@@ -59,7 +61,15 @@ export function wallUnder(mesh, point, axis) {
   };
   const c = cast(0.013, 0.017); if (!c) return null;
   for (const [x, y] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) { const q = cast(x + 0.013, y + 0.017); if (q && q.wall > c.wall && q.wall < c.wall + Math.min(3, c.gap / 2)) c.wall = q.wall; } // a sloped or stepped inside
+  c.thin = c.wall; for (const [x, y] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) { const q = cast(x + 0.013, y + 0.017); if (q && q.wall < c.thin) c.thin = q.wall; } // the thinnest plastic a screw head's recess would stand in
   return c;
+}
+/** What a head's recess had to give up in a thin wall, or ''. */
+export function headText(f, under) {
+  if (!f || f.type !== 'hole' || !under) return ''; const w = r2(under.thin);
+  if (num(f.cboreD) > num(f.d) && num(f.cboreDepth) < 2.99) return `The head sits ${f.cboreDepth} mm deep. The wall there is ${w} mm.`;
+  if (num(f.cskD) > num(f.d) && num(f.cskD) < 6.49) return `The countersink is ${f.cskD} mm wide. A wider one would go through the ${w} mm wall.`;
+  return '';
 }
 /** How deep a new hole goes: through the wall under it, and never on into the wall on the other side. '0' (through everything) when nothing is behind the wall. */
 const holeDepth = (hit) => (hit.under && Number.isFinite(hit.under.gap) ? S2(hit.under.wall + Math.min(3, hit.under.gap / 2)) : '0');
@@ -74,15 +84,15 @@ export const FEATURE_ITEMS = [
   { id: 'hole', label: 'Hole', icon: 'hole', tip: 'Round hole. Diameter and depth after placing.', make: (h) => ({ type: 'hole', name: 'Hole', ...into(h, { d: '3', depth: holeDepth(h) }) }) },
   { id: 'rect_hole', label: 'Rect hole', icon: 'rect-hole', tip: 'Rectangular hole: width and height, optional corner radius.', make: (h) => ({ type: 'rect_hole', name: 'Rect hole', ...into(h, { w: '6', h: '3', depth: holeDepth(h) }) }) },
   { id: 'slot_hole', label: 'Slot', icon: 'slot-hole', tip: 'Obround cut: length and width, with round ends.', make: (h) => ({ type: 'slot_hole', name: 'Slot', ...into(h, { length: '10', width: '3', depth: holeDepth(h) }) }) },
-  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: holeDepth(h), cboreD: '6.5', cboreDepth: '3' }) }) },
-  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: holeDepth(h), cskD: '6.5' }) }) },
+  { id: 'cbore', label: 'Counterbore', icon: 'cbore-hole', tip: 'Round hole with a flat-bottom recess for a screw head.', make: (h) => ({ type: 'hole', name: 'Counterbore', ...into(h, { d: '3.4', depth: holeDepth(h), cboreD: '6.5', cboreDepth: S2(headDepth(h.under && h.under.thin)) }) }) },
+  { id: 'csk', label: 'Countersink', icon: 'csk-hole', tip: 'Round hole with a 90 degree countersink at the surface.', make: (h) => ({ type: 'hole', name: 'Countersink', ...into(h, { d: '3.4', depth: holeDepth(h), cskD: S2(headCone(h.under && h.under.thin, 3.4, 6.5)) }) }) },
   { id: 'standoff', label: 'Boss', icon: 'cone', tip: 'Cylindrical boss standing on the face, with a pilot hole.', make: (h) => ({ type: 'standoff', name: 'Boss', body: h.body, op: 'add', d: '6', h: '4.4', holeD: '2.5', holeDepth: '4', dir: h.axis, pos: at(h, 0.4, -1).map(S2) }) },
   { id: 'rib', label: 'Rib', icon: 'rib', tip: 'A thin wall standing on the face.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 4.4; sz[li] = 16; sz[ri] = 1.6; return BOXMAKE(h, 'Rib', sz, 1.8, 'add'); } },
   { id: 'vents', label: 'Vent row', icon: 'vents', tip: 'A row of slots cut through the face.', make: (h) => {
     const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), deep = h.under && Number.isFinite(h.under.gap) ? +holeDepth(h) : 3, p = at(h, (deep - 1) / 2, -1); // from 1 mm outside the face to past the wall under it
     return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: S2(deep + 1), anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
   } },
-  { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 1; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, -0.1, 'cut'); } },
+  { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; const deep = Math.min(0.6, h.under ? r2(h.under.wall / 2) : 0.6); sz[tang(h.axis).ai] = deep + 0.4; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, 0.2 - deep / 2, 'cut'); } },
 ];
 const DRAW_BASE = (type, name, icon, tip, fields, half) => ({ id: type + (name === 'Cone' ? ':cone' : ''), label: name, icon, tip, drawType: type,
   make: (h) => { // sits on the face (or the ground): the centre is half the size away along the normal
@@ -122,6 +132,15 @@ export const MODIFY_ITEMS = [
   { id: 'split', label: 'Split', icon: 'slice', tip: 'Cut a body in two along a plane.', need: needBody },
   { id: 'org:warp', label: 'Warp', icon: 'tornado', tip: 'Twist, bend or taper a body.', need: needBody },
 ];
+
+/** The type and mode of the step a menu entry adds, or null when it adds none (Move, Rotate). An organic entry by its own type; a ready-made form is a skin. */
+export function stepOf(it) {
+  if (it.act) return null; const o = ORGANIC_ADD.find((e) => e.id === it.id); if (o) return { type: o.type || 'skin' };
+  if (it.make && !it.drawType) return { type: it.make({ point: [0, 0, 0], axis: '+z', body: 'Body' }).type };
+  return { type: it.type || it.drawType || it.id, mode: (it.over || {}).mode };
+}
+/** Why the design's engine cannot run a menu entry, or ''. */
+export const engineWhy = (P, it) => { const s = stepOf(it), g = s && toolGap(P, s.type, s.mode); return (g && g.why) || ''; };
 
 const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M14 4V24M4 14H24" stroke="${pal('mint-ink')}" stroke-width="6" stroke-linecap="round"/><path d="M14 4V24M4 14H24" stroke="${pal('mint')}" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 export const PLUS_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}") 14 14, crosshair`;
@@ -208,11 +227,11 @@ export function mountTools(env) {
     } else if (kind === 'draw') {
       pop.append(heading('Draw a shape'), ...DRAW_ITEMS.map((it) => row(kind, it)));
       const org = ORGANIC_ADD.filter((e) => e.id !== 'org:warp');
-      pop.append(heading('Organic'), ...org.filter((e) => e.group === 'Organic').map((e) => row(kind, { id: e.id, label: e.label.replace(/^\S+\s/, ''), icon: e.chooser ? 'sparkles' : 'spline', tip: e.chooser ? 'Ready-made organic forms.' : (TYPES[e.type] || {}).desc || e.label, organic: true })));
-      pop.append(heading('Recipes'), ...org.filter((e) => e.group === 'Recipes').map((e) => row(kind, { id: e.id, label: e.label, icon: 'sparkles', tip: `${e.label}: a ready-made organic form.`, organic: true })));
+      pop.append(heading('Organic'), ...org.filter((e) => e.group === 'Organic').map((e) => row(kind, { id: e.id, label: e.label.replace(/^\S+\s/, ''), icon: e.chooser ? 'sparkles' : 'spline', tip: e.chooser ? 'Ready-made organic forms.' : (TYPES[e.type] || {}).desc || e.label, organic: true }, engineWhy(S.project, e))));
+      pop.append(heading('Recipes'), ...org.filter((e) => e.group === 'Recipes').map((e) => row(kind, { id: e.id, label: e.label, icon: 'sparkles', tip: `${e.label}: a ready-made organic form.`, organic: true }, engineWhy(S.project, e))));
     } else {
       const c = ctx();
-      pop.append(heading(c.body ? `Modify ${c.body}` : 'Modify the selection'), ...MODIFY_ITEMS.map((it) => row(kind, it, it.need(c))));
+      pop.append(heading(c.body ? `Modify ${c.body}` : 'Modify the selection'), ...MODIFY_ITEMS.map((it) => row(kind, it, it.need(c) || engineWhy(S.project, it))));
     }
     return pop;
   }
@@ -290,7 +309,7 @@ export function mountTools(env) {
   }
   function setGhostAt(t, e) {
     const hit = armed.kind === 'feature' ? withWall(t.hit, S.result && S.result.bodies) : t.hit, draft = armed.it.make(hit), g = ghostOf(draft);
-    ghost = { draft, g, at: g.at, hit: t.hit };
+    ghost = { draft, g, at: g.at, hit: t.hit, under: hit.under };
     view.setGhost({ ...g, tone: armed.kind === 'feature' && draft.op === 'cut' ? 'cut' : 'add' });
     if (armed.kind === 'feature' && e) { const info = env.infoFor(e); view.setHighlight(info && info.hl && info.hl.tris ? { tris: info.hl.tris, color: hexNum(pal('mint')), opacity: 0.22 } : null); } else view.setHighlight(null);
     const pl = $('#tool-place'); if (pl) pl.disabled = false;
@@ -319,11 +338,11 @@ export function mountTools(env) {
   }
   function placeGhost(keep) {
     if (!armed || !ghost) return;
-    const { draft } = ghost, kind = armed.kind;
+    const { draft, under } = ghost, kind = armed.kind;
     try {
       const r = env.applyOps(S.project, [{ op: 'add_feature', feature: draft }], { actor: 'user' });
       const nf = r.project.features[r.project.features.length - 1];
-      S.sel = nf.id; S.selBody = null; const over = nf.op === 'add' ? coveredText(S.project, r.project) : ''; env.commit(r.project); blip(900); env.showSheet('insp'); if (over) say(over);
+      S.sel = nf.id; S.selBody = null; const over = nf.op === 'add' ? coveredText(S.project, r.project) : headText(nf, under); env.commit(r.project); blip(900); env.showSheet('insp'); if (over) say(over);
     } catch (err) { say(String(err.message || err)); return; }
     view.setGhost(null); view.setHighlight(null); ghost = null;
     if (keep) { paintBar(); return; }

@@ -1,6 +1,7 @@
 // What a person puts on a face of a case (a hole, a boss, a rib, a patch, a row of vents, a label, lettering) belongs to that face. The step keeps the side it is on (`on: { face }`)
 // and its place across the face; when a design or an edit of the section moves the face, or makes the wall thicker, the step goes with it. One that cannot follow is named, never left behind quietly.
 // A project saved before this has no `on`: the side is then read from where the step stands against the case it was made on.
+import { headDepth, headCone } from './hole-types.js';
 import { fieldValue } from './expr.js';
 import { frameOf } from '../templates/pcb-enclosure/generate.js';
 
@@ -66,6 +67,13 @@ export function refreshFaces(P, before) {
   return P;
 }
 
+/** The recess of a hole's screw head cut down to what a wall can carry: { cboreDepth } or { cskD }, or null when it fits. */
+function headsIn(P, f, wall) {
+  const v = (k) => fieldValue(P, f[k] || '0', 0), d = v('d'), out = {};
+  if (v('cboreD') > d && v('cboreDepth') > wall - 0.3) out.cboreDepth = String(r2(headDepth(wall, v('cboreDepth'))));
+  if (v('cskD') > d && (v('cskD') - d) / 2 > wall - 0.3) out.cskD = String(r2(headCone(wall, d, v('cskD'))));
+  return Object.keys(out).length ? out : null;
+}
 /**
  * Move every hand-made step of P with the face it is on, from the case `was` (caseFaces of the design before) to the case P has now. Changes P.
  * locked(f): it may not be touched. Returns { moved: [names], lost: [{ name, why }] }.
@@ -82,12 +90,14 @@ export function followFaces(P, was, locked = () => false) {
     if (!face) { if (changed) lost.push({ name: f.name, why: 'it is on no face of the case, so it stayed where it was' }); continue; }
     const a = AX[face[1]], out = face[0] === '+' ? 1 : -1, d = now.at(face, p) - was.at(face, p), depth = HOLES.has(f.type) ? 'depth' : f.type === 'slot' ? 'h' : null;
     const gap = out * (p[a] - was.at(face, p)), deep = depth ? fieldValue(old, f[depth], 0) : 0, through = depth && (f.type === 'slot' ? deep / 2 - gap >= was.wall - 0.05 && gap < -0.05 : f.op === 'cut' && deep >= was.wall + Math.max(0, gap) - 0.05);
+    const head = f.type === 'hole' && dw < -0.005 && (through || deep <= 0) ? headsIn(old, f, now.wall) : null; // a screw head's recess keeps plastic under it in the thinner wall
     const inWall = f.type === 'slot' && Math.abs(gap + was.wall / 2) < 0.06 ? -out * dw / 2 : 0, body = now.bodyOf(face, p), swap = body !== f.body && was.bodyOf(face, p) === f.body;
-    if (Math.abs(d + inWall) < 0.005 && !(through && Math.abs(dw) > 0.005) && !swap && now.holds(face, p) && !(now.seamOn(face) != null && was.seamOn(face) == null)) { if (!f.on && f.type !== 'text' && !locked(f)) f.on = { face }; continue; }
+    if (Math.abs(d + inWall) < 0.005 && !(through && Math.abs(dw) > 0.005) && !head && !swap && now.holds(face, p) && !(now.seamOn(face) != null && was.seamOn(face) == null)) { if (!f.on && f.type !== 'text' && !locked(f)) f.on = { face }; continue; }
     if (locked(f)) { lost.push({ name: f.name, why: 'it is locked, so it stayed where it was' }); continue; }
     if (!body && swap) { lost.push({ name: f.name, why: 'it was on the lid, which is left out now' }); continue; }
     f[k] = f[k].map((v, i) => (i === a ? shift(v, d + inWall) : String(v)));
     if (through && Math.abs(dw) > 0.005) f[depth] = shift(f[depth], f.type === 'slot' ? 4 * dw : dw);
+    if (head) Object.assign(f, head);
     if (swap) f.body = body; if (f.type !== 'text') f.on = { face };
     const q = p.slice(), line = now.seamOn(face); q[a] = now.at(face, p); if (!now.holds(face, q)) lost.push({ name: f.name, why: 'it is past the edge of that side now' }); else if (line != null && was.seamOn(face) == null && Math.abs(p[1] - line) < tallOf(old, f) - 0.05) lost.push({ name: f.name, why: 'it crosses the line where the two halves meet' }); else moved.push(f.name);
   }

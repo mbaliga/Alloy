@@ -6,6 +6,7 @@
 // The geometry is built on the B-rep kernel (src/occt/meaning-build.js) and checked there; the ops below only write features, so every
 // change is a typed, validated, undoable edit and the locks apply. Where they work: the button and the light pipe go through the case's top
 // wall, so they fit every architecture (sleeve: the shell; clamshell and snap: the lid half; slide: the lid). Labels go on any flat face.
+import { toolGap } from './kernel-tools.js';
 import { fieldValue } from './expr.js';
 import { partTypeOf, setPartType, guessType, libraryEntries, plugDir } from './part-types.js';
 import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
@@ -257,10 +258,11 @@ export function meaningOp(P, op, h) {
     }
     const body = op.body || place.body;
     h.guardBody(P, body, mode === 'engrave' ? 'cut' : 'add');
+    const gap = toolGap(P, 'text'); if (gap && gap.why) throw new Error('letters need exact curves, and a step in this design only works without them'); if (gap) P.settings.kernel = gap.fix;
     const name = nextName(P, `Text ${t}`);
     const feat = h.defaultFeature('text', h.normalizeFeatureFields({ type: 'text', name, text: t, body, mode, face: place.face, at: place.at.map(String), turn: String(op.turn ?? place.turn ?? '0'), size: String(sz), stroke: String(stroke), depth: String(depth) }));
     P.features.push(feat);
-    return [`+ text "${name}": ${mode === 'engrave' ? 'engraved' : 'embossed'} "${t}", ${sz} mm tall, on the ${place.face} face of the ${body}${what}`];
+    return [`+ text "${name}": ${mode === 'engrave' ? 'engraved' : 'embossed'} "${t}", ${sz} mm tall, on the ${place.face} face of the ${body}${what}`, ...(gap ? ['~ changed to exact curves, which letters need'] : [])];
   }
   throw new Error(`unknown op "${op.op}"`);
 }

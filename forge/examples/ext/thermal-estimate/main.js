@@ -355,14 +355,14 @@ function orientOf(face, gravity) {
 // ───────────────────────── the model ─────────────────────────
 // Geometry, wall and mounting of the enclosure, from the bodies and the conditions.
 function enclosure(input, warnings) {
-  const S = input.setup, cond = S.conditions, bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, own = S.case || null, bodies = own ? input.bodies.filter((b) => own.bodies.includes(b.name)) : input.bodies; // the case alone: a foot, a stand or a plate beside it cools nothing here
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const Tamb = cond.ambient.temperature_K, gravity = cond.ambient.gravity || '-z', wind = cond.ambient.airspeed_ms || 0;
-  const bb = bboxOf(bodies), mm = 1e-3;
+  const bb = own ? { lo: own.lo.slice(), hi: own.hi.slice(), size: own.hi.map((v, k) => v - own.lo[k]) } : bboxOf(bodies), mm = 1e-3;
   const gAx = 'xyz'.indexOf(gravity[1]);
   // wall: thickness from mass-conserving estimate t = 2 V / A_mesh (a shell's mesh has an inner and an outer skin)
   const V = bodies.reduce((a, b) => a + b.volume_mm3, 0), Amesh = bodies.reduce((a, b) => a + meshArea(b), 0);
-  let t = (2 * V) / Amesh; // mm
+  let t = own && own.wall_mm > 0 ? own.wall_mm : (2 * V) / Amesh; // mm
   const minDim = Math.min(...bb.size);
   if (t > 0.25 * minDim) { warnings.push(`The body looks solid (average wall ${t.toFixed(1)} mm against a smallest dimension of ${minDim.toFixed(1)} mm); the model assumes a hollow shell, so treat the result as a rough bound.`); t = Math.min(t, 0.25 * minDim); }
   const wallK = vw(bodies, S, (m) => m.props.k), wallEps = vw(bodies, S, (m) => m.props.emissivity);
@@ -381,11 +381,12 @@ function enclosure(input, warnings) {
   for (const m of cond.mounts || []) if (m.kind === 'fixed') warnings.push(`Mount "${m.id}" is a fixed (structural) mount; it has no thermal effect here.`);
   for (const m of mounts) {
     const fc = faces.find((x) => x.face === m.face); if (!fc) continue;
+    if (own && own.left.includes(m.body)) { warnings.push(`Thermal contact "${m.id}" is on "${m.body}", which is not part of the case, so it takes no heat from it here.`); continue; }
     let A = fc.Ao;
     if (m.box) { const o = [0, 1, 2].filter((k) => k !== fc.ax), ext = (k) => Math.max(0, Math.min(Math.max(m.box[2 * k], m.box[2 * k + 1]), bb.hi[k]) - Math.max(Math.min(m.box[2 * k], m.box[2 * k + 1]), bb.lo[k])) * mm; A = Math.min(fc.Ao, ext(o[0]) * ext(o[1])); }
     fc.mount += A; fc.mountG = (fc.mountG || 0) + m.conductance_W_m2K * A;
   }
-  return { S, cond, bodies, Tamb, gravity, wind, bb, mm, gAx, t, wallK, wallEps, Lm, tm, inner, faces };
+  return { S, cond, bodies, share: own ? own.share : 1, Tamb, gravity, wind, bb, mm, gAx, t, wallK, wallEps, Lm, tm, inner, faces };
 }
 
 /**
@@ -394,7 +395,7 @@ function enclosure(input, warnings) {
  */
 function thermalModel(input, opts = {}) {
   const warnings = [];
-  const { S, cond, bodies, Tamb, gravity, wind, bb, mm, gAx, t, wallK, wallEps, Lm, tm, inner, faces } = enclosure(input, warnings);
+  const { S, cond, bodies, share, Tamb, gravity, wind, bb, mm, gAx, t, wallK, wallEps, Lm, tm, inner, faces } = enclosure(input, warnings);
   // heat sources, components and board
   const comps = ((S.pcb && S.pcb.components) || []).filter((c) => (c.role || 'component') === 'component' && (c.box || c.cyl));
   const boardC = ((S.pcb && S.pcb.components) || []).find((c) => c.role === 'board' && c.box);
@@ -531,7 +532,7 @@ function thermalModel(input, opts = {}) {
     heated: cs.filter((c, i) => heated.has(i)).map((c) => c.name), hotIdx: [...heated],
     parts: heated.size ? { T: Math.max(...[...heated].map((i) => T[i])), C: [...heated].reduce((a, i) => a + compCap(cs[i]), 0), q: [...heated].reduce((a, i) => a + cs[i].Q, 0) } : null,
     mid: { T: board ? T[iB] : T[iA], C: (board ? board.A * board.t * 1850 * 1100 : 0) + cs.reduce((a, c, i) => a + (heated.has(i) ? 0 : compCap(c)), 0) + airCap, q: ((board && board.Q) || 0) + Qair },
-    shell: { T: faces.reduce((a, f, i) => a + f.Ao * (T[iW + i] + T[iS + i]) / 2, 0) / faces.reduce((a, f) => a + f.Ao, 0), C: bodies.reduce((a, b) => { const m = S.bodies.find((x) => x.name === b.name).material.props; return a + b.volume_mm3 * 1e-9 * m.rho * m.cp; }, 0), q: 0 },
+    shell: { T: faces.reduce((a, f, i) => a + f.Ao * (T[iW + i] + T[iS + i]) / 2, 0) / faces.reduce((a, f) => a + f.Ao, 0), C: bodies.reduce((a, b) => { const m = S.bodies.find((x) => x.name === b.name).material.props; return a + share * b.volume_mm3 * 1e-9 * m.rho * m.cp; }, 0), q: 0 },
   };
   const C = (x) => x - KEL;
   const res = {
@@ -599,10 +600,12 @@ function ventAreaFor(input, target_C, opts = {}) {
 }
 
 // ───────────────────────── surface field: outer and inner skin temperature ─────────────────────────
-function surfaceField(b, res) {
+function surfaceField(b, res, away = false) {
   const p = b.positions, idx = b.indices, nV = p.length / 3, acc = new Float64Array(nV), cnt = new Float64Array(nV);
   const { lo, hi } = res.bb, tol = Math.max(res.wall.t * 0.75, 0.05);
-  const Tm = (res.Tamb);
+  const Tm = (res.Tamb), out3 = (v) => [0, 1, 2].some((k) => p[3 * v + k] < lo[k] - 0.05 || p[3 * v + k] > hi[k] + 0.05);
+  if (away) return new Float32Array(nV).fill(res.Tamb - KEL); // beside the case: this estimate gives it no heat
+  const skin = (v) => { let best = 0, d = -Infinity; for (let k = 0; k < 3; k++) for (const s of [1, -1]) { const x = s > 0 ? p[3 * v + k] - hi[k] : lo[k] - p[3 * v + k]; if (x > d) { d = x; best = FACES.indexOf((s > 0 ? '+' : '-') + 'xyz'[k]); } } return res.wallOuter[best]; }; // what stands out of a face is drawn at that face's temperature, its hottest possible
   for (let i = 0; i < idx.length; i += 3) {
     const a = idx[i] * 3, bq = idx[i + 1] * 3, c = idx[i + 2] * 3;
     const ux = p[bq] - p[a], uy = p[bq + 1] - p[a + 1], uz = p[bq + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
@@ -617,7 +620,7 @@ function surfaceField(b, res) {
   }
   void Tm;
   const out = new Float32Array(nV);
-  for (let v = 0; v < nV; v++) out[v] = (cnt[v] ? acc[v] / cnt[v] : res.air) - KEL;
+  for (let v = 0; v < nV; v++) out[v] = (out3(v) ? skin(v) : cnt[v] ? acc[v] / cnt[v] : res.air) - KEL;
   return out;
 }
 
@@ -669,20 +672,23 @@ function applyUse(r, rows, cond) {
 
 const safe = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 40);
 const ASSUMPTIONS = [
-  'Steady state; one enclosure treated as a hollow box, wall thickness from its volume and surface.',
+  'Steady state; one enclosure treated as a hollow box, wall thickness from its volume and surface; feet, ears, clips and bodies beside it add no cooling.',
+  'Each outer face is one average temperature; a spot right over a hot part can be several degrees warmer (Heat 3D shows it).',
   'One uniform air temperature; parts and board are single nodes; board conduction spreads at 45°.',
   'Board and parts radiate to the walls as grey bodies (emissivity 0.9 for parts); the air is one node.',
   'Air near 1 atm; isothermal-plate convection on each face; ribs, curvature, standoffs and gaps ignored.',
   'Vents act by stack flow only (discharge coefficient 0.6); wind and fans are not modelled.',
 ];
 
+/** The openings an analysis was given: measured on the finished bodies of this very design (setup.js prepareInput), as Heat 3D and Airflow read them. */
+const ventsOf = (input) => { const p = input && input.project, d = p && p.ext && p.ext['xyz.mdhv.thermal-estimate']; return p && p.features ? (d && Array.isArray(d.vents) ? d.vents : []) : null; };
 async function loadVents() { try { const v = await forge.storage.project.get('vents'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
 
 if (typeof forge !== 'undefined') {
   forge.analysis.register('thermal-estimate', {
     async run(input, ctx) {
       ctx.progress(0.05);
-      const vents = await loadVents(), target = (await (async () => { try { return await forge.storage.project.get('target_C'); } catch (_) { return null; } })());
+      const vents = ventsOf(input) || await loadVents(), target = (await (async () => { try { return await forge.storage.project.get('target_C'); } catch (_) { return null; } })());
       const tC = Number.isFinite(target) ? target : 60;
       const r = thermalModel(input, { vents });
       if (ctx.signal.aborted) throw new Error('cancelled');
@@ -711,7 +717,8 @@ if (typeof forge !== 'undefined') {
         rField = { ...r, air: sc(r.air, kp), wallOuter: r.wallOuter.map((v) => sc(v, ks)), wallInner: r.wallInner.map((v) => sc(v, ks)) };
         fieldNote = `Peak during use (${useRes.info.text}), estimated. Left running it would reach ${(Math.max(...r.wallOuter) - KEL).toFixed(0)} °C outside.`;
       }
-      const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, rField), ...(fieldNote ? { note: fieldNote } : {}) }));
+      const isAway = (b) => !!(input.setup.case && !input.setup.case.bodies.includes(b.name));
+      const fields = input.bodies.map((b) => ({ name: `surface_temperature:${b.name}`, unit: '°C', kind: 'surface', body: b.name, data: surfaceField(b, rField, isAway(b)), ...(isAway(b) ? { note: 'Not part of the case: shown at the room temperature, not worked out here.' } : fieldNote ? { note: fieldNote } : {}) }));
       // no heat at all: every temperature is the ambient, and a green "within the limit" would say nothing. Say so first, mark the result invalid.
       let invalid;
       if (!(r.Qtotal > 0)) { invalid = 'No heat source: the result is meaningless. Set the board power under Conditions.'; warnings.unshift(invalid); }
@@ -724,7 +731,7 @@ if (typeof forge !== 'undefined') {
   // AI tools: ask for the vent area that meets a target, and record vents the user describes
   forge.agent.tool('thermal-estimate', async (args) => {
     const t = Number(args && args.target_C); if (!Number.isFinite(t) || t < -50 || t > 300) throw new Error('target_C must be a temperature in °C between -50 and 300');
-    const input = await forge.analysis.input(), vents = await loadVents();
+    const input = await forge.analysis.input(), vents = ventsOf(input) || await loadVents();
     const now = thermalModel(input, { vents }), need = ventAreaFor(input, t);
     const hot = Math.max(now.air, ...(now.board != null ? [now.board] : []), ...now.comps.map((c) => c.T)) - KEL;
     return { hottest_part_C: +hot.toFixed(1), air_C: +(now.air - KEL).toFixed(1), target_C: t, vent_area_installed_mm2: ventAccount(vents).designed_mm2,

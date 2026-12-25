@@ -4,23 +4,20 @@
 import { frameText } from '../../packages/core/src/export-frame.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { buildReportHtml } from './report-html.js';
+import { sizeFacts, heatFacts } from './report-facts.js';
 import { ORIENTS } from '../../packages/core/src/print-orient.js';
 import { export3MF, ORIENT_LABEL, caseOrient } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
-import { originalCase } from '../../packages/core/src/assembly-design.js';
 import { previewCache } from '../../packages/core/src/assembly.js';
 import { assemblyPartMesh } from './space-report.js';
 import { sampleParts, sampledRows } from './sampled-checks.js';
 import { resolveSetup } from '../../packages/core/src/analysis/setup.js';
-import { asUsed } from '../../packages/core/src/box-lid.js';
 import { frameOfProject } from '../../packages/core/src/sides.js';
 import { verdictFor, powerWhy } from './analysis/verdict.js';
 import { fillNotRun } from './analysis/scorecard.js';
 import { assumedFor, withDefaults, ASSUMED_FOR } from '../../packages/core/src/analysis/defaults.js';
-import { useWords, useOfHeat, normUse } from '../../packages/core/src/analysis/conditions.js';
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
 import { bedSize } from '../../packages/core/src/tokens.js';
-import { densityText, massOf, weightOf } from '../../packages/core/src/weight.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {
@@ -46,16 +43,7 @@ export function renderViews(view, S, { width = 640, height = 480, type = 'image/
   return { images: srcs.map((src, i) => ({ id: specs[i].view + (specs[i].section ? '-section' : ''), label: labels[i], src })), ghost: hasCase };
 }
 
-/** The material and plate facts of a build, against the original case when the board came in one. */
-export function sizeFacts(S, card) {
-  const used = S.result ? asUsed(S.project, S.result) : null, bs = (used ? used.bodies : []).filter((b) => !b.ghost), w = weightOf(S.project, bs); // the outside size is the one it has in use, lid on
-  const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
-  let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
-  if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
-  const plastic = bs.reduce((a, b) => a + (b.volume || 0), 0);
-  return { envelope_mm: env, ...(used && used.shut ? { shut: used.shut } : {}), plastic_mm3: plastic, density: w.density, density_text: w.text, mass_g: w.grams, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
-    bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: massOf(S.project, b.name, b.volume), density_text: densityText(S.project, [b.name]) })) };
-}
+export { sizeFacts };
 
 /** Analyses that have a result for the design as it is now: label, validity, the sentence, the numbers, the assumptions. A result of an earlier version or of another project is left out (analysis/runner.js current). */
 export async function analysisSections(S, runner) {
@@ -101,7 +89,7 @@ export function mountExports(env) {
       const bodies = (S.result.bodies || []).filter((b) => !b.ghost);
       for (const b of bodies) if (b.valid === false) warnings.push(`${b.name} is not a valid solid`);
       const sz = sizeFacts(S, S.card);
-      const heat = ((S.project.analysis && S.project.analysis.conditions && S.project.analysis.conditions.heat) || []).map((x) => ({ target: x.target.pcb != null ? `board part ${x.target.pcb}` : `body ${x.target.body}`, power_W: x.power_W, assumed: !!x.assumed, ...(normUse(useOfHeat(S.project.analysis.conditions, x)) ? { use: useWords(useOfHeat(S.project.analysis.conditions, x)), useAssumed: !!(useOfHeat(S.project.analysis.conditions, x) || {}).assumed } : {}) }));
+      const heat = heatFacts(S.project);
       let analyses = await analysisSections(S, env.runner); if (extra.analyses) analyses = analyses.filter((a) => extra.analyses.includes(a.id));
       return { html: buildReportHtml({ units: S.project.settings && S.project.settings.units, name: S.project.name || 'Untitled', when: Date.now(), kernel: S.result.kernel, images: shots.images, ghost: shots.ghost, card, size: sz, heat, analyses, warnings, space: extra.space, subject: extra.subject, edition: env.edition ? env.edition() : null, frame: frameText(S.project) }), card }; // edition: Student and Personal reports say so (src/licence.js)
   }

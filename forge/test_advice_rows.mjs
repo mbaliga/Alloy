@@ -20,7 +20,7 @@ test('a board that rests on its supports passes the sampled rows too, in every k
   const boards = { starter, ...Object.fromEntries(Object.keys(STEP_BOARDS).slice(0, 3).map((n) => [n, () => stepProject(wasm, n)])) };
   for (const [name, make] of Object.entries(boards)) { const B = make(); for (const architecture of ['sleeve', 'clamshell', 'snap', 'slide']) {
     const c = await card(applyOps(B, [{ op: 'design_enclosure', architecture }], { actor: 'user' }).project), at = `${name}, ${architecture}`; if (!c.exact.passed) continue;
-    assert.equal(c.rows.length, 2, at); assert.deepEqual(c.rows.filter((r) => !r.pass).map((r) => r.detail), [], at); assert.equal(cardVerdict(c.checks), 'all checks pass', at);
+    assert.equal(c.rows.length, 2, at); assert.deepEqual(c.rows.filter((r) => !r.pass).map((r) => r.detail), [], at); assert.equal(cardVerdict(c.checks.filter((r) => r.label !== 'connectors that sit deep in this kind of case')), 'all checks pass', at); // that one is about the board's own connectors: test_connector_depth.mjs
   } }
 });
 const cube = (a, b) => { const [x0, y0, z0] = a, [x1, y1, z1] = b; return { pos: Float64Array.from([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]), idx: Uint32Array.from([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]) }; };

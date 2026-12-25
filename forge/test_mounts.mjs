@@ -50,7 +50,7 @@ async function run(P) {
   } finally { b.dispose(); }
 }
 const rowsOf = (sc, ext) => sc.checks.filter((c) => c.ext === ext);
-const failing = (sc) => sc.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+const failing = (sc) => sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`);
 
 // ─────────────────────────── install and validation
 
@@ -163,7 +163,7 @@ test('wall-mount: keyholes hang on screw heads, the ears dodge the side ports, a
   const t = await run(T), F = enclosureFrame(T);
   assert.ok(F.bottom.y + 5.9 > F.baseTop, 'this ear is taller than the base half');
   assert.equal(t.sc.checks.find((c) => c.label === 'lip clearance between the halves').pass, true, failing(t.sc).join('; '));
-  assert.deepEqual(t.sc.checks.filter((c) => !c.pass).map((c) => c.id), [`${WALL}:wall-fused`]);
+  assert.deepEqual(t.sc.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => c.id), [`${WALL}:wall-fused`]);
   assert.match(rowsOf(t.sc, WALL)[1].detail, /no room for 2 ear\(s\) on the \+z side/);
   assert.ok(t.shell.bbox.min[2] < F.outer.min[2] - 9, 'the -z ears are built');
 });

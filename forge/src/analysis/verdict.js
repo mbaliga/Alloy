@@ -224,6 +224,8 @@ function fatigueVerdict({ result: r }) {
 const worstFlag = (r, ok = () => true) => (r.flags || []).filter((f) => f.mechanism !== 'data_gap' && Number.isFinite(f.margin) && ok(f)).sort((a, b) => a.margin - b.margin)[0] || null, gapOf = (r) => (r.flags || []).find((f) => f.mechanism === 'data_gap' && f.why) || null;
 const sentence = (t) => `${String(t).trim().replace(/\.$/, '')}.`, riskLevel = (f) => (f.severity === 'high' ? 'bad' : f.severity === 'medium' ? 'warn' : null), times = (m) => (m >= 1000 ? 'over 1000' : sig(m, 2));
 
+// A stress made of the shapes that were found holds nothing of the rest: when those move less than 80 % of the case, a large margin says nothing.
+const MOVED = 0.8, movesLittle = (x) => `The shapes found move only ${x < 0.01 ? 'under 1' : Math.round(x * 100)} % of the case, so the real stress is higher than the one shown.`;
 /** Vibration modes: where the case rings, and whether the vibration that was set can build up in it. */
 function modesVerdict({ result: r }) {
   const f0 = rowOf(r, 'lowest_frequency'), g = gapOf(r), w = worstFlag(r), lv = w && riskLevel(w);
@@ -233,7 +235,9 @@ function modesVerdict({ result: r }) {
     const head = w.metric === 'sigma3_stress_margin' ? (w.margin < 1 ? `Vibration could break ${w.body || 'the case'}.` : `Vibration strains ${w.body || 'the case'} close to its limit (margin ${times(w.margin)}).`) : w.metric === 'cradle_frequency_ratio' ? 'A part inside can rattle before the case moves.' : `The vibration it is used in can build up${on} (margin ${times(w.margin)}).`;
     return { level: lv, headline: head, text: `${head} ${ring}` };
   }
-  const set = rowOf(r, 'sigma_vm_3_peak') !== null, head = set ? `It should hold in the vibration that is set, by this estimate. ${ring}` : ring;
+  const set = rowOf(r, 'sigma_vm_3_peak') !== null, moved = Math.max(...['x', 'y', 'z'].map((a) => { const l = (r.summary || []).filter((x) => new RegExp(`^mode_\\d+_eff_mass_${a}$`).test(x.metric)); return l.length ? l.reduce((t, x) => t + x.value, 0) : 1; }));
+  if (set && moved < MOVED) { const h = 'Vibration: cannot say that it holds.'; return { level: 'warn', headline: h, text: `${h} ${movesLittle(moved)} ${ring}` }; }
+  const head = set ? `It should hold in the vibration that is set, by this estimate. ${ring}` : ring;
   return { level: set ? 'ok' : 'info', headline: head, text: head };
 }
 /** Shock: does the case survive the drop and the recoil that were set. */
@@ -245,6 +249,8 @@ function shockVerdict({ result: r }) {
   if (!sf) return say('warn', `Shock: cannot say whether it holds${g ? `. ${sentence(g.why)}` : '.'}`);
   const lv = stress && riskLevel(stress), in_ = `the ${word(sf.id)}`;
   if (sf.v < 1) return say('bad', `It could break in ${in_} (safety factor ${sig(sf.v)}).`);
+  const least = Math.min(...(r.summary || []).filter((x) => /^shock_.+_mass_capture$/.test(x.metric) && Number.isFinite(x.value)).map((x) => x.value));
+  if (least < MOVED) return say('warn', `Shock: cannot say that it holds in ${in_}. ${movesLittle(least)} Run Strength for the drop.`);
   if (lv) return say('warn', `It holds in ${in_} with little to spare (safety factor ${sig(sf.v)}).`);
   return say('ok', `It should survive the ${n === 1 ? word(sf.id) : 'shocks'} that ${n === 1 ? 'is' : 'are'} set (smallest safety factor ${times(sf.v)}), by this estimate.`);
 }

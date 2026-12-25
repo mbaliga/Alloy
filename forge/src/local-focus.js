@@ -12,6 +12,7 @@
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
 import { unreadWords } from './direct-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
+import { depthText } from '../../packages/core/src/connector-depth.js';
 import { coveredText, beforeCuts } from '../../packages/core/src/vents.js';
 import { FACE_AXES, textExtent, cleanText } from '../../packages/core/src/stroke-font.js';
 import { faceWordIn, frameOfProject, sideOf, moveIn } from '../../packages/core/src/sides.js';
@@ -20,6 +21,7 @@ import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { readWall } from './case-words.js';
+import { headDepth, headCone } from '../../packages/core/src/hole-types.js';
 import { topBody } from '../../packages/core/src/meaning-types.js';
 import { openingsOf, nearestOpening, nearestOpenings, sizeNote, boxSize } from './focus-open.js';
 import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, portOverride, portPads, portWide } from '../../packages/core/src/part-overrides.js';
@@ -618,7 +620,7 @@ function planPointOwn(t, f, project, ctx, raw) {
   const vi = !/\b(hole|boss|standoff|post|rib|pad)\b/.test(t.replace(/\bair ?holes?\b/, '')) && ventIntent(t); // "make these vents bigger": the vents that are there, not another set
   if (vi && !(/\bslot\b/.test(t) && near.some((x) => x.type === 'slot_hole'))) return ventChange(vi, t, ventRows(project, body, f.point), project, ctx, label, label);
   const q = readSpot(t), d = q.d;
-  const on = /\b(?:on|in|into|through|at|to)\s+the\s+(top|bottom|underside|front|back|rear|left|right)\b/.exec(t), e = enc(project), cap = e && (e.capBody || 'Cap');
+  const on = /\b(?:on|in|into|through|at|to)\s+the\s+(top|bottom|underside|front|back|rear|left|right)\b/.exec(t) || /\bthe\s+(top|bottom|underside|front|back|rear|left|right)(?:\s+(?:side|face|wall|end))?\s+(?:\w+\s+){0,3}(?:thick\w*|strong\w*|stiff\w*|sturd\w*|smooth\w*|round\w*)\b/.exec(t), e = enc(project), cap = e && (e.capBody || 'Cap');
   if (on && sideOf(on[1], frameOfProject(project)) !== face) return nothing(`you pointed at the ${side} of ${body}, not the ${on[1]}. Tap the ${on[1]} and say it again.`);
   if (e && (/\b(?:lid|cap|cover)\b/.test(t) && body !== cap && face !== '+y' || /\bbase\b/.test(t) && body === cap)) return nothing(`you pointed at ${body}. Tap the ${body === cap ? 'base' : 'lid'} and say it again.`);
   const adds = /\b(?:add|put|cut|drill|place|new|want|need|bore|punch)\b/.test(t), makes = /\b(?:make|turn|change|convert|set|resize|enlarge|widen|increase|decrease|reduce|shrink)\b/.test(t) || GROW.test(t) || SHRINK.test(t);
@@ -651,8 +653,8 @@ function planPointOwn(t, f, project, ctx, raw) {
       const dia = d.dia ?? d.wide ?? d.any ?? (q.screw ? SCREW[q.screw] : 3.4); keys = [d.dia != null ? 'dia' : d.wide != null ? 'wide' : 'any', 'deep'];
       if (dia < 0.8 || dia > 30) return nothing(`a ${S2(dia)} mm hole is outside what I place (0.8 to 30 mm).`);
       spec.d = S2(dia); spec.name = `${NAMES.hole} (${S2(dia)} mm)`; wide = row = dia; what = `${S2(dia)} mm hole`;
-      if (/\bcountersink|\bcountersunk/.test(t)) { spec.cskD = S2(q.screw ? HEAD[q.screw] : dia * 1.8); what = `countersunk ${what} (${spec.cskD} mm at the surface)`; }
-      else if (/\bcounterbore/.test(t)) { spec.cboreD = S2(q.screw ? HEAD[q.screw] + 0.5 : dia * 1.9); spec.cboreDepth = S2(Math.max(0.4, wall / 2)); what = `counterbored ${what} (${spec.cboreD} mm at the surface)`; }
+      if (/\bcountersink|\bcountersunk/.test(t)) { const head = q.screw ? HEAD[q.screw] : dia * 1.8; spec.cskD = S2(headCone(wall, dia, head)); what = `countersunk ${what} (${spec.cskD} mm at the surface${+spec.cskD < head - 0.05 ? `, not the ${S2(head)} mm of the head, which would go right through this wall` : ''})`; }
+      else if (/\bcounterbore/.test(t)) { spec.cboreD = S2(q.screw ? HEAD[q.screw] + 0.5 : dia * 1.9); spec.cboreDepth = S2(headDepth(wall, Math.max(0.4, wall / 2))); what = `counterbored ${what} (${spec.cboreD} mm at the surface)`; }
     } else if (kind === 'rect_hole') {
       const w = d.pair ? d.pair[0] : d.wide ?? d.long ?? d.any ?? 6, h = q.square ? w : d.pair ? d.pair[1] : d.tall ?? (d.wide != null ? d.long : null) ?? 3; keys = d.pair ? ['pair', 'deep'] : ['wide', 'long', 'tall', 'deep', ...(d.wide == null && d.long == null ? ['any'] : [])];
       spec.w = S2(w); spec.h = S2(h); spec.name = 'Rect hole'; wide = w; row = h; what = `${S2(w)} by ${S2(h)} mm rectangular hole`;
@@ -707,6 +709,7 @@ function planBody(t, f, project, ctx) {
   if (OPEN_NOUN.test(t) && !VENTY.test(t) && !/\b(walls?|room|clearance)\b/.test(t)) return viaOpening(t, f, project, ctx); // one opening, never the whole case
   const wall0 = wallOf(project), clr0 = clrOf(project);
   if (/\b(wall|walls|thick\w*|thin\w*|sturdier|stronger)\b/.test(t) && !/\b(room|clearance|space)\b/.test(t)) {
+    const spot = /\b(?:the|this|that|one)\s+(front|back|rear|top|bottom|floor|left|right|(?:left |right |front |back )?sides?|corners?|edges?)\b/.exec(t); if (spot) return plan([], `Pointing at ${label}: nothing changed. Every wall has the same thickness. To thicken the ${spot[1]}, tap it and say "thicker here". For all walls, say "thicker walls".`, { nochange: true, choices: [pickChip] });
     const w = readWall(t, wall0); if (w && w.no) return nothing(w.no[0].toLowerCase() + w.no.slice(1));
     const c = changeIn(t), aim = r2(w ? w.wall : c ? applyChange(c, wall0, 0.4) : wall0 + 0.4), next = Math.min(6, Math.max(1.2, aim)), less = aim < wall0; // "2.5 mm walls" is where it ends, "0.5 mm thicker" is added
     if (next === r2(wall0)) return nothing(less ? `the wall is already ${S2(wall0)} mm, the thinnest that passes the wall check (1.2 mm).` : `the wall is already ${S2(wall0)} mm, the thickest I set (6 mm).`);
@@ -781,10 +784,10 @@ export function planFocus(text, focus, project, ctx = {}) {
   }
   return overVents({ handled: true, ops, say: says.join(' '), ...(run ? { run } : {}), ...(warn ? { warn } : {}), ...(ops.length ? {} : { nochange: true }), ...(choices.length ? { choices } : {}) }, project);
 }
-/** A step added on top of vents is said with what it does to them. */
+/** A step added on top of vents is said with what it does to them, and a new size of the case with what it does to the connectors. */
 function overVents(r, project) {
-  if (!r.handled || !(r.ops || []).some((o) => o.op === 'add_feature' && o.feature && o.feature.op === 'add')) return r;
-  let note = ''; try { note = coveredText(project, applyOps(project, r.ops, { actor: 'user' }).project); } catch (_) { /* the op says why itself */ }
+  const adds = (r.ops || []).some((o) => o.op === 'add_feature' && o.feature && o.feature.op === 'add'); if (!r.handled || !(adds || (r.ops || []).some((o) => /^(?:set_enclosure_stations|design_enclosure|update_feature|set_pcb_component)$/.test(o.op)))) return r;
+  let note = ''; try { const after = applyOps(project, r.ops, { actor: 'user' }).project; note = (adds && coveredText(project, after)) || depthText(project, after); } catch (_) { /* the op says why itself */ }
   return note && !r.say.includes(note) ? { ...r, say: /Not used: /.test(r.say) ? r.say.replace(/(?=Not used: )/, `${note} `) : `${r.say} ${note}` } : r;
 }
 function planOne(text, focus, project, ctx = {}) {

@@ -1,5 +1,5 @@
 // Project model: feature schema registry, defaults, enclosure wizard, op application (used by UI undo and AI edits).
-import { checkSyntax, fieldValue, paramNameTrouble } from './expr.js';
+import { checkSyntax, fieldValue, paramNameTrouble, makeScope } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
@@ -426,6 +426,24 @@ export { drivers };
 /** The locked features whose size a parameter sets. A lock on the shape would mean little if a parameter could still change it. */
 export const lockedUsers = (P, name) => (P.features || []).filter((f) => featureLocked(P, f) && drivers(P, f).has(name));
 const guardParam = (P, name, verb) => { const by = lockedUsers(P, name); if (by.length) throw new Error(`parameter "${name}" sets the size of ${by.slice(0, 3).map((f) => `"${f.name}"`).join(', ')}, locked by the user — cannot ${verb} it. Tell the user it needs unlocking.`); };
+// The fields that hold expressions; the rest of a feature (names, choices, words) is never read as one.
+const inExprs = (P, f, fn, name = '') => {
+  const deep = (v, k = '') => (typeof v === 'string' ? (/^(?:id|name|type|kind|mode|shape|ease|note|plane)$/.test(k) ? v : fn(v)) : Array.isArray(v) ? v.map((x) => deep(x, k)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([q, x]) => [q, deep(x, q)])) : v);
+  for (const fd of fieldsFor(f.type)) if (fd.k in f && (['num', 'vec3', 'pts', 'json'].includes(fd.kind) || fd.kind === 'text' && fd.unit !== undefined && !/^[st]$/.test(name))) f[fd.k] = deep(f[fd.k], fd.k);
+};
+const wordOf = (name) => new RegExp(`(?<![\\w.])${name}(?!\\w)`, 'g');
+/** What is sized by a parameter: [{ kind: 'step' | 'param', name }], the steps in order, then the other parameters. */
+export function paramUses(P, name) {
+  const re = wordOf(name), out = [], has = (t) => { re.lastIndex = 0; return re.test(t); };
+  for (const f of P.features || []) { let hit = false; inExprs(P, clone(f), (t) => { hit = hit || has(t); return t; }, name); if (hit) out.push({ kind: 'step', name: f.name || f.type }); }
+  for (const p of P.params || []) if (p.name !== name && has(String(p.expr))) out.push({ kind: 'param', name: p.name });
+  return out;
+}
+export const usesText = (l) => `${l.slice(0, 3).map((x) => `"${x.name}"`).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
+function inlineParam(P, name, v) {
+  const n = +v.toFixed(6), re = wordOf(name), put = (t) => (t.trim() === name ? String(n) : t.replace(re, n < 0 ? `(${n})` : String(n)));
+  for (const f of P.features) inExprs(P, f, put, name); for (const p of P.params) if (p.name !== name) p.expr = put(String(p.expr));
+}
 function guard(P, f, verb) {
   if (featureLocked(P, f)) throw new Error(`"${f.name}" is locked by the user (${f.locked ? 'feature' : 'body ' + f.body} lock) — cannot ${verb} it. Tell the user it needs unlocking.`);
 }
@@ -467,7 +485,13 @@ export function applyOps(project, ops, opts = {}) {
         if (i < 0) throw new Error(`no parameter "${op.name}"`);
         if (P.params[i].locked) throw new Error(`parameter "${op.name}" is locked by the user`);
         guardParam(P, op.name, 'remove');
-        P.params.splice(i, 1); log.push(`− param ${op.name}`); break;
+        const uses = paramUses(P, op.name); let left = '';
+        if (uses.length) { // what is sized by it keeps the size it has: the name is replaced by its value, never left dangling
+          let v; try { v = makeScope(P.params).ev(op.name); } catch (e) { v = NaN; }
+          if (!Number.isFinite(v)) throw new Error(`"${op.name}" is used by ${usesText(uses)} and has no value of its own to leave there: give it one first`);
+          inlineParam(P, op.name, v); left = `: ${usesText(uses)} ${uses.length > 1 ? 'keep' : 'keeps'} its value, ${+v.toFixed(4)}`;
+        }
+        P.params.splice(P.params.findIndex((p) => p.name === op.name), 1); log.push(`− param ${op.name}${left}`); break;
       }
       case 'add_feature': {
         const spec = op.feature || {};
@@ -525,10 +549,11 @@ export function applyOps(project, ops, opts = {}) {
           if (!KERNELS.includes(op.value)) throw new Error(`kernel must be one of ${KERNELS.join(', ')}`);
           P.settings.kernel = op.value; log.push(`~ kernel = ${op.value}`); break;
         }
-        if (!['detail', 'density'].includes(op.key)) throw new Error(`unknown setting "${op.key}"`);
+        if (!['detail', 'density', 'connectorDepth'].includes(op.key)) throw new Error(`unknown setting "${op.key}"`);
         const v = Number(op.value);
         if (!Number.isFinite(v)) throw new Error('setting value must be a number');
         if (op.key === 'density' && !(v > 0)) throw new Error('density must be more than 0 g/cm³');
+        if (op.key === 'connectorDepth' && !(v >= 1 && v <= 60)) throw new Error('connectorDepth must be 1 to 60 mm');
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
       }

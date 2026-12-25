@@ -21,6 +21,8 @@ import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; 
 import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { bedDetail, bedState } from '../../../core/src/bed.js';
+import { advises } from '../../../core/src/labels.js';
+import { reachLimit, ownDepths, heldBack } from '../../../core/src/connector-depth.js';
 import { closedRow } from '../../../core/src/box-lid.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3, mul3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
@@ -213,7 +215,7 @@ export function createSession(k, { log = () => {} } = {}) {
         return rr(X, Y, Z, r).cut(rr(X - 2 * w, Y - 2 * w, ih, Math.max(r - w, 0)).translate(0, 0, fl));
       }
     }
-    throw new Error(`${f.type} is not available on the OCCT kernel yet (use the Manifold kernel for it)`);
+    throw new Error(`${(TYPES[f.type] || {}).label || f.type} does not work with exact curves, only in a fast design`);
   }
   const rotXYZ = (s, a) => { let q = s; if (a[0]) q = q.rotate(a[0], [0, 0, 0], [1, 0, 0]); if (a[1]) q = q.rotate(a[1], [0, 0, 0], [0, 1, 0]); if (a[2]) q = q.rotate(a[2], [0, 0, 0], [0, 0, 1]); return q; };
   function placed(f, num, vec, pre) {
@@ -406,7 +408,7 @@ export function createSession(k, { log = () => {} } = {}) {
             const c = vec(f.center || ['0', '0', '0']);
             if (f.mode === 'move') { const o = vec(f.offset); bodies.set(nm, s.translate(o[0], o[1], o[2])); }
             else if (f.mode === 'rotate') { const a = vec(f.angles); let q = s.translate(-c[0], -c[1], -c[2]); q = rotXYZ(q, a); bodies.set(nm, q.translate(c[0], c[1], c[2])); }
-            else throw new Error(`transform "${f.mode}" needs the Manifold kernel (OCCT supports move and rotate)`);
+            else throw new Error(`"${f.mode}" does not work with exact curves: only move and rotate do`);
           }
           return;
         }
@@ -489,9 +491,10 @@ export function createSession(k, { log = () => {} } = {}) {
       const others = [...rec.bodies].filter(([n]) => !mine.has(n)).map(([name, shape]) => ({ name, shape }));
       const real = shapesMode(enc.pcb) === 'real' ? realShapes(P, enc.pcb, rec.extra.src || {}) : null; // E5: the parts' own solids for the interference and wall rows
       try {
-        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, grown: enc.grown || [], others, ...(real ? { shapes: real.shapes } : {}) });
+        scorecard = enclosureScorecard(k, gen, enc.pcb, enc.enc, { variant: enc.enc.style, bed: P.settings?.printVolume, minWallSamples: opts.minWallSamples || 0, kept: opts.noKept ? [] : keptSolids(P, rec.extra.src || {}), reach: (c, d) => { const l = reachLimit({ settings: P.settings, pcb: enc.pcb }, c); return d > l.limit + 0.05 ? { ...l, deep: true, own: heldBack(ownDepths(P), c.name, d) } : l; }, keptBudgetMs: opts.keptBudgetMs, keptExact: opts.keptExact, grown: enc.grown || [], others, ...(real ? { shapes: real.shapes } : {}) });
       } finally { if (real) k.dispose(...real.made); }
       if (real) scorecard.metrics.part_shapes = real.summary;
+      const advice = scorecard.checks.filter(advises); scorecard.checks = scorecard.checks.filter((c) => !advises(c)); // back at the end when the other rows are in
       const e7 = meaningRows(k, rec); // E7: what the tagged parts need and what the button caps, light pipes and labels must do; before the last row, so it stays last
       if (e7.length) { scorecard.checks.splice(scorecard.checks.length - 1, 0, ...e7); scorecard.pass = scorecard.checks.every((c) => c.pass); }
       const away = displaced(enc);
@@ -502,7 +505,7 @@ export function createSession(k, { log = () => {} } = {}) {
       if (lost.length) { stray.pass = false; stray.detail = `${lost.map(([n]) => n).join(' and ')}: nothing is left of it after the later features`; }
       const at = scorecard.checks.findIndex((c) => c.check === 'solid bodies are valid');
       scorecard.checks.splice(at < 0 ? scorecard.checks.length : at, 0, stray); scorecard.pass = scorecard.checks.every((c) => c.pass);
-      const t = scorecardToChecks(scorecard);
+      scorecard.checks.push(...advice); const t = scorecardToChecks(scorecard);
       for (const c of t.checks) add(c);
       Object.assign(metrics, t.metrics);
     } else if (!enc) {
@@ -522,7 +525,7 @@ export function createSession(k, { log = () => {} } = {}) {
       metrics.kernel = 'occt';
       meaningRows(k, rec).forEach((c, i) => add({ id: 'meaning_' + (i + 1), label: c.check, pass: c.pass, detail: c.detail })); // E7: labels on a body with no enclosure
     }
-    const failed = checks.filter((c) => !c.pass).map((c) => c.id);
+    const failed = checks.filter((c) => !c.pass && !advises(c)).map((c) => c.id);
     return { passed: failed.length === 0, checks, failed, metrics, scorecard };
   }
 

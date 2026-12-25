@@ -2,6 +2,7 @@
 // (exact checks on the mesh stand-in).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { advises } from '../packages/core/src/labels.js';
 import { applyOps } from '../packages/core/src/model.js';
 import { starterProject } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
@@ -9,7 +10,7 @@ import { generateClamshell } from '../packages/core/templates/pcb-enclosure/clam
 import { standInSession, standIn as k } from './tools/standin/kernel.mjs';
 
 const S = standInSession(), run = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project, B = starterProject(), design = (o) => run(B, { op: 'design_enclosure', ...o });
-async function judged(P) { const b = await S.build(P), c = S.check(b.id, {}); S.dispose(b.id); return { b, checks: c.checks, bad: [...Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), ...c.checks.filter((x) => !x.pass).map((x) => `${x.label}: ${x.detail}`)] }; }
+async function judged(P) { const b = await S.build(P), c = S.check(b.id, {}); S.dispose(b.id); return { b, checks: c.checks, bad: [...Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), ...c.checks.filter((x) => !x.pass && !advises(x)).map((x) => `${x.label}: ${x.detail}`)] }; }
 const spec = (P) => P.features.find((f) => f.type === 'enclosure').spec;
 
 test('a sliding lid holds the board down however much space is asked for round the parts', async () => {

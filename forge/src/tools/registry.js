@@ -15,6 +15,7 @@
 import { applyOps, projectForAI } from '../../../packages/core/src/model.js';
 import { export3MF } from '../export-3mf.js';
 import { buildReportHtml } from '../report-html.js';
+import { sizeFacts, heatFacts } from '../report-facts.js';
 import { toSTL } from '../../../packages/core/src/io.js';
 import { exportFrame, inFrame, frameText } from '../../../packages/core/src/export-frame.js';
 import { renderSvg, svgDataUrl, VIEW_LABELS } from './render-svg.js';
@@ -113,7 +114,7 @@ export function createToolRegistry(env) {
       for (const w of last.build.warnings || []) warnings.push(String(w));
       for (const b of bodies) if (b.valid === false) warnings.push(`${b.name} is not a valid solid`);
       const shots = await impl.render({});
-      const html = buildReportHtml({ units: P.settings && P.settings.units, name: P.name || 'Untitled', when: env.now ? env.now() : 0, kernel: last.build.kernel, images: shots.images, ghost: false, card: last.card, size: {}, heat: [], analyses: [], warnings, frame: frameText(P) });
+      const html = buildReportHtml({ units: P.settings && P.settings.units, name: P.name || 'Untitled', when: (env.now || Date.now)(), kernel: last.build.kernel, images: shots.images, ghost: false, card: last.card, size: sizeFacts({ project: P, result: last.build }, { res: last.card }), heat: heatFacts(P), analyses: [], away: true, warnings, frame: frameText(P) });
       return { name: slug + '_report.html', mime: 'text/html', text: html };
     },
   };

@@ -6,6 +6,7 @@ import { compactState, floorText } from '../../packages/core/src/compact.js';
 import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
 import { planParts, findPartIn, manyParts } from './part-words.js';
+import { depthText } from '../../packages/core/src/connector-depth.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { stationsForAI, cornerEdit } from '../../packages/core/src/enclosure-stations.js';
 import { madeBodies } from '../../packages/core/src/bodies.js';
@@ -27,6 +28,7 @@ import { planTemplates, hasTemplates } from '../../packages/core/src/ext/templat
 import { askedAway } from './negated-words.js'; // "don't use screws": a no to something that is there
 import { readSentence, planDirect, unreadWords, bodyCalled, caseBodies } from './direct-words.js'; // one thing to change or to know: a colour, a size, a weight, the watts, an opening
 import { planFocus } from './local-focus.js';
+import { wishes, joined, doubtOf, askBack, onePlace } from './deciding-words.js'; // a word nobody knows that decides the request: asked about, never passed over
 const has = (t, re) => re.test(t);
 const RULED = ' (Read by rules: no AI model was used.)';
 // the words that ask an enclosure that is there to be designed again; anything else leaves it alone
@@ -41,8 +43,12 @@ const SIZE_WORDS = /\b(?:compact\w*|super|ultra|hyper|extremely|incredibly|insan
 const RUN_WORDS = /\b(?:overheat\w*|run\w*|analy\w+|simulat\w*|check|test|heat\w*|hot\w*|thermal|temperature|warm|cool\w*|airflow|air|flow|fan|convection|cfd|strength|strong|structural|stress|drop\w*|load|stiff\w*|hold|holds|surviv\w*|break|3d|voxel|vents?|ventilation|look|looks|degrees|ambient)\b/;
 const USE_WORDS = /\b(?:on|off|always|every|for|seconds?|minutes?|hours?|min|hrs?|day|a|continuous\w*|burst|while|use|used|runs?|running|heating|\d+(?:\.\d+)?(?=\s*(?:s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|times|percent)\b))\b/;
 
+const MADE = new WeakMap(); // the same design is asked for several times for one reply, and is made once
 /** The design a sentence would make, or null when it cannot be made. */
-function designed(project, ...ops) { try { return applyOps(project, ops, { actor: 'user' }).project; } catch (e) { return null; } }
+function designed(project, ...ops) {
+  if (!MADE.has(project)) MADE.set(project, new Map()); const m = MADE.get(project), k = JSON.stringify(ops);
+  if (!m.has(k)) { if (m.size > 20) m.clear(); let r = null; try { r = applyOps(project, ops, { actor: 'user' }).project; } catch (e) { /* the op says why itself */ } m.set(k, r); } return m.get(k);
+}
 
 /** designEnclosure as a try: the same design is asked about several times for one reply (what it refuses, what it raised, what it keeps), and is worked out once. */
 const TRIED = new WeakMap();
@@ -117,6 +123,13 @@ function clamshellNote(project, asm, o) {
 
 /** localPlan(text, project, { bodies }) -> { ops, run, say, understood }. `bodies`: the built ones, for questions about weight and size. `run` is 'thermal' | 'thermal3d' | 'airflow' | 'structural' | null. */
 export function localPlan(text, project, ctx = {}) {
+  const r = planAll(text, project, ctx); if (ctx.nested || !project || !(r.ops || []).some((o) => RESIZES.has(o.op))) return r;
+  const P = designed(project, ...r.ops), note = P ? depthText(project, P) : '';
+  return note && !r.say.includes(note) ? { ...r, say: r.say.includes(RULED) ? r.say.replace(RULED, ` ${note}${RULED}`) : `${r.say} ${note}` } : r;
+}
+/** The ops that can move a wall away from the connectors behind it. */
+const RESIZES = new Set(['set_enclosure_stations', 'design_enclosure', 'set_param', 'update_feature', 'set_port', 'set_part_clearance', 'set_pcb_component']);
+function planAll(text, project, ctx = {}) {
   if (!hasTemplates()) return basePlan(text, project, ctx); // no template or style pack installed: exactly the rules there were before E8
   const pt = planTemplates(text, project); if (!pt) return basePlan(text, project, ctx);
   // E8: the words of an installed template or style pack. The rest of the request is read as before; generic words ("add it to the case")
@@ -133,7 +146,7 @@ export function localPlan(text, project, ctx = {}) {
   }
   ops.push(...pt.ops);
   const did = pt.ops.every((o) => o.op === 'remove_template' || o.op === 'remove_style') ? `Taken off: ${pt.said.join(', ').replace(/^no /, '').replace(/, no /g, ', ')}.` : `Added ${pt.said.join(', ')}.`;
-  const say = r.understood && r.say ? r.say.replace(RULED, ` ${did}${RULED}`) : `${!enc && ops[0] && ops[0].op === 'design_enclosure' ? 'Designed a fitted enclosure (default settings). ' : ''}${did}${RULED}`;
+  const say = r.asked && !r.ops.length ? `${did} Not done: ${r.asked}${RULED}` : r.understood && r.say ? r.say.replace(RULED, ` ${did}${RULED}`) : `${!enc && ops[0] && ops[0].op === 'design_enclosure' ? 'Designed a fitted enclosure (default settings). ' : ''}${did}${RULED}`;
   return { ops, run: r.understood ? r.run : null, say, understood: true };
 }
 
@@ -182,12 +195,23 @@ function basePlan(text, project, ctx = {}) {
   const tail = (dropped.length ? ` Not used: ${quoted(dropped)}: rules only read what to change.` : '') + hints.map((x) => ` ${x}`).join('');
   const body = sen.dropped.length ? [sen.text, ...asks].filter(Boolean).join(', ') : String(text || ''), list = sen.question || !project ? [] : requests(body.replace(/^\s+|[\s.!]+$/g, ''));
   if (asks.length) sen.text = body;
-  const r = list.length > 1 ? readSeveral(list, body, project, sen, ctx) : readPlan(body, project, sen, ctx);
+  const r = askFirst(list.length > 1 ? readSeveral(list, body, project, sen, ctx) : readPlan(body, project, sen, ctx), body, project, sen, ctx);
   if (tail) r.say = r.say.includes(RULED) ? r.say.replace(RULED, tail + RULED) : r.say + tail;
   return r;
 }
+/** A plan that would act on a wish whose deciding word nobody understood: that wish is asked about, and the others are still done. */
+function askFirst(r, body, project, sen, ctx) {
+  if (sen.question || !project || !(r.run || r.ops.some((o) => o.op === 'design_enclosure'))) return r;
+  const hasCase = !!compactState(project); if (!hasCase && !r.run || r.unread && !r.unread.length && !r.asks && !onePlace(body)) return r; // every word was used
+  const list = wishes(body), doubts = [], keep = [];
+  for (const w of list) { const one = list.length > 1 ? readPlan(w.t, project, { ...sen, text: w.t.toLowerCase() }, ctx) : r, d = doubtOf(w.t, one, hasCase); if (d) doubts.push(askBack(w.t, d, quoted)); else keep.push(w); }
+  if (!doubts.length) return r;
+  const rest = keep.length ? basePlan(joined(keep), project, ctx) : null, asks = doubts.join(' ');
+  if (!rest || !(rest.ops.length || rest.run)) return { ops: [], run: null, say: `Nothing changed. ${asks}${RULED}`, understood: true, asked: asks };
+  return { ...rest, say: rest.say.replace(RULED, ` Not done: ${asks}${RULED}`), asked: asks };
+}
 function readSeveral(list, body, project, sen, ctx) {
-  const try1 = (c, P) => readPlan(c.t, P, { ...sen, text: c.t.toLowerCase() }, ctx), apply = (P, ops) => { try { return applyOps(P, ops, { actor: 'user' }).project; } catch (e) { return null; } };
+  const try1 = (c, P) => readPlan(c.t, P, { ...sen, text: c.t.toLowerCase() }, ctx), apply = (P, ops) => designed(P, ...ops);
   for (const c of list) c.part = c.k === 'own' && (() => { const r = try1(c, project); return r.ops.length > 0 && PART_OP.test(r.ops[0].op); })(); // what is on the board is settled before the case is made round it
   const hasCase = (project.features || []).some((f) => f.type === 'enclosure' && !f.suppressed), order = hasCase ? list : [...list.filter((c) => c.part), ...list.filter((c) => !c.part)];
   let P = project, run = null, any = false; const ops = [], says = [], missed = [], ids = new Set((project.features || []).map((f) => f.id));
@@ -212,7 +236,8 @@ function readPlan(text, project, sen, ctx) {
   const rn = /^\s*rename\s+(?:the\s+)?(?:body\s+)?(.+?)\s+(?:to|as)\s+["']?(.+?)["']?\s*[.!]?\s*$/i.exec(text), rb = rn && project && findPartIn(project, rn[1]).none && bodyCalled(project, rn[1].replace(/^["']|["']$/g, ''));
   if (rb) return { ops: [{ op: 'rename_body', body: rb, to: rn[2] }], run: null, say: `Renamed ${rb} to ${rn[2]}.${RULED}`, understood: true };
   const asm = Object.keys((project && project.assets) || {}).find((k) => project.assets[k] && project.assets[k].kind === 'assembly');
-  const low = inCelsius(inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use')), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
+  const low = inCelsius(inMm(String(text || '').toLowerCase()).replace(/\b(?:please|kindly|thanks|thank you)\b/g, ' ').replace(/^\s*(?:go|switch|swap|change|convert)(?: it)?(?: back)? to\b/, 'use').replace(/\bhot (?=pink|magenta)/, '').replace(/^\s*drop (?=(?:the|that|this|its|all) (?:lid|cap|cover|screws?|vents?|slots?|pattern|honeycomb|texture|logo|label|text|feet|foot|mounts?|ribs?|holes?|bosses|buttons?|colou?r)\b)/, 'remove ')
+    .replace(/\b(?:bigger|larger|big|large|coarser) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:bigger|larger|coarser)\b/, (m, a, b) => `${a || b} coarse`).replace(/\b(?:smaller|finer|denser|small|tighter) (cells|honeycomb|pattern)\b|\b(cells|honeycomb|pattern) (?:smaller|finer|denser|tighter)\b/, (m, a, b) => `${a || b} dense`)), firstWords = sen.question ? low : inMm(readSentence(low).text), focusOf = ctx.nested ? null : (x, f, P) => planFocus(x, f, P, { nested: true });
   const rw = planRoles(text, project); if (rw) return rw; // leave out / sticks out / inside / old case for a family or a part (src/role-words.js)
   const pm = planMeaning(text, project); if (pm) return pm; // E7: "tag J1 as USB-C", "add a button over SW1", "label J1 USB" (src/meaning-words.js)
   const rm = !sen.question && project ? planRemove(firstWords, project, { inCase: caseBodies(project) }) : null; // what is named to be taken away, and nothing near it (src/remove-words.js)
@@ -259,7 +284,7 @@ function readPlan(text, project, sen, ctx) {
   const again = [REDO, STYLE_WORDS, CLAMSHELL_WORDS, SNAP_WORDS, SLIDE_WORDS, SLEEVE_WORDS].some((re) => has(t, re));
   const wantsDesign = !sen.question && (rc.words || (cs ? again : (baseWords && !onto) || !!design0) || lever || hasNeg);
   const negOnly = !design0 && !rc.words && !(cs ? again : baseWords) && !lever;
-  const adding = has(t, /^\s*(?:add|put|attach|install|include)\b/) && !has(t, /\b(?:run|analy[sz]e|simulate|check|test)\b/); // "add a fan" asks for a part, not for an analysis
+  const adding = has(t, /^\s*(?:add|put|attach|install|include|fit|mount|build|i (?:want|need)|give (?:it|me))\b/) && !has(t, /\b(?:run|analy[sz]e|simulate|check|test)\b/); // "add a fan" asks for a part, not for an analysis
   const wantsRun = !adding && has(t, /\b(analy[sz]e|analysis|simulate|run|check|test|how hot|heat|thermal|temperature|hot|airflow|air flow|flow|vents?|fan|strength|structural|stress|drop|overheat\w*)\b/) || sen.question && has(t, /\b(?:strong|survive|break|hold|stiff)\b/);
   let made = null; // the design as this sentence leaves it, for what is set on top of it
   if (asm && wantsDesign && !has(t, /^\s*(run|analy[sz]e|how hot)/)) {
@@ -423,7 +448,7 @@ function readPlan(text, project, sen, ctx) {
     if (notes.length) msg = msg.replace(RULED, ` ${notes.join(' ')}${RULED}`).trim();
   }
   if (!understood) return { ops, run, say: msg, understood, plain: !!cs };
-  return { ops, run, say: msg, understood };
+  return { ops, run, say: msg, understood, unread, asks: notes.find((n) => /^How much \w+\?/.test(n)) || '' };
 }
 
 /** "Ports open" is how Forge designs every enclosure: say which openings it makes (from the part boxes, no build). */

@@ -307,8 +307,7 @@ function buildModel(input, settings, ctx) {
   if (!nHeld && !ctx.freeFree) throw new Error('nothing holds the model: add a fixed mount (Analyze > Conditions > Mounts, kind fixed) on a body face, or a slider mount for a symmetry plane');
   const bad = ctx.freeFree ? [] : unsupportedPieces(st, (q) => held[q] === 1, h);
   if (bad.length) {
-    const names = bad.map((b) => `piece ${b.piece} (${b.nodes.toLocaleString('en')} nodes, ${b.free} of 6 rigid motions free)`);
-    throw new Error(`the supports do not hold every body: ${names.join('; ')}. A fixed mount holds all motion; sliders alone leave sliding or rotation free. Add a fixed mount, or a slider on a second plane.`);
+    throw new Error(looseText(bad, { nameOf: (q) => owners[own[st.nodeElem[8 * q] >> 3]].name, nn, lo }));
   }
   // owner of each node (the body of its first element: bodies that touch share the nodes where they touch) and the nodes on an exposed face
   const nodeOwner = new Uint8Array(nn), onSurface = new Uint8Array(nn);
@@ -318,6 +317,18 @@ function buildModel(input, settings, ctx) {
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
   return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, unused, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+}
+
+/** Which bodies the supports leave loose, by name, and what to do about each kind: one that nothing holds, and one that a slider lets slide or turn. */
+function looseText(bad, { nameOf, nn, lo }) {
+  const loose = new Set(); for (const b of bad) for (const q of b.list) loose.add(q);
+  const kept = new Set(); if (loose.size < nn) for (let q = 0; q < nn; q++) if (!loose.has(q)) kept.add(nameOf(q));
+  const all = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]), uniq = (l) => [...new Set(l)];
+  const called = (b) => { const of = uniq(b.list.map(nameOf)); return of.every((n) => kept.has(n)) ? `a separate piece of ${all(of)} near ${b.center.map((v, k) => Math.round(v + lo[k])).join(', ')} mm` : all(of); };
+  const free = uniq(bad.filter((b) => b.free === 6).map(called)), half = uniq(bad.filter((b) => b.free < 6).map(called)), out = [];
+  if (free.length) out.push(`${all(free)} ${free.length > 1 || / and /.test(free[0]) ? 'are' : 'is'} loose, nothing holds ${free.length > 1 || / and /.test(free[0]) ? 'them' : 'it'}. Join ${free.length > 1 ? 'each' : 'it'} to a body that is held, or add a fixed mount on ${free.length > 1 ? 'each' : 'it'} (Analyze > Conditions > Mounts).`);
+  if (half.length) out.push(`${all(half)} can still slide or turn on ${half.length > 1 ? 'their' : 'its'} slider mounts. Add a fixed mount, or a slider on a second plane.`);
+  return `the supports do not hold every body: ${out.join(' ')}`;
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -763,4 +774,4 @@ if (typeof forge !== 'undefined') {
     return { saved: next, effective: settings };
   });
 }
-if (typeof __core !== 'undefined') Object.assign(__core, { layersOf, acrossLayers, parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });
+if (typeof __core !== 'undefined') Object.assign(__core, { looseText, layersOf, acrossLayers, parseSettings, presetAccel, buildModel, solveSync, recover, reactions, elementStresses, recoverNodal, utilisation, sampleDisp, sampleNodal, sampleElems, settingsOf, probeOf, probeU, probeVm, probeSigma, sectionForce, sectionForceNodal, runStructural, specOf, hexMatrices, makeElasticOp, pcgElastic, runSync, cpuElasticBackend, elasticWgsl, ELASTIC_KERNELS, gridBudget, buildElastic, unsupportedPieces, elasticDiagonal, elementStress, vonMises, GRID_BUDGETS });

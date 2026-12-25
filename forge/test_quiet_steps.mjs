@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { applyOps } from '../packages/core/src/model.js';
 import { autoRows } from '../packages/core/src/vent-rows.js';
-import { fmtWatts } from '../packages/core/src/labels.js';
+import { fmtWatts, advises } from '../packages/core/src/labels.js';
 import { lipSlack, CLAM } from '../packages/core/templates/pcb-enclosure/clamshell.js';
 import { takeStep, MAX_STEPS } from './src/undo-steps.js';
 import { inCelsius } from './src/word-degrees.js';
@@ -36,7 +36,7 @@ test('the lip of a two-part case keeps its gap to the lid square to the wall, on
     const P = design(P0, { architecture, style: 'bullet' }), b = await K.build(P), row = K.check(b.id).checks.find((c) => /lip clearance/.test(c.label)); assert.ok(row && row.pass, `${architecture}, ${P0.name}: ${row && row.detail}`); assert.match(row.detail, /; 0 mm³ shared/); K.dispose(b.id);
   }
   // a connector that hangs over the front goes out through the nose of the longer case too
-  const over = design(boardProject(Object.keys(BOARDS).find((n) => /hanging/.test(n))), { architecture: 'clamshell', style: 'bullet' }), b = await K.build(over); assert.deepEqual(K.check(b.id).checks.filter((c) => !c.pass).map((c) => c.label + c.detail), []); K.dispose(b.id);
+  const over = design(boardProject(Object.keys(BOARDS).find((n) => /hanging/.test(n))), { architecture: 'clamshell', style: 'bullet' }), b = await K.build(over); assert.deepEqual(K.check(b.id).checks.filter((c) => !c.pass && !advises(c)).map((c) => c.label + c.detail), []); K.dispose(b.id);
 });
 
 const rows = (P) => autoRows(P).map(({ f }) => [+f.patN, +f.width, +f.length]);

@@ -34,7 +34,7 @@ before(async () => {
 });
 
 const design = (P, o) => applyOps(P, [{ op: 'design_enclosure', asset: 'a1', ...o }], { actor: 'user' });
-const exact = async (P) => { const b = await client.build(P); const sc = await b.check({}); const bad = (sc.checks || []).filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`); return { passed: sc.passed, bad, env: sc.metrics.envelope_mm, plastic: sc.metrics.plastic_cm3, sc, b }; };
+const exact = async (P) => { const b = await client.build(P); const sc = await b.check({}); const bad = (sc.checks || []).filter((c) => !c.pass && c.severity !== 'advisory').map((c) => `${c.label}: ${c.detail}`); return { passed: sc.passed, bad, env: sc.metrics.envelope_mm, plastic: sc.metrics.plastic_cm3, sc, b }; };
 const cm3 = (e) => e[0] * e[1] * e[2] / 1000;
 const enc = (P) => P.features.find((f) => f.type === 'enclosure');
 

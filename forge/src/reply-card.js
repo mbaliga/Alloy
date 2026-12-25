@@ -9,6 +9,7 @@
 // lands (build-gate.js), instead of opening an analysis on the old board that silently does nothing.
 // The caller (main.js say()) still passes the same (text, extra) pair; the DOM it builds is re-arranged here, so existing hooks keep working
 // (#reply .nextstrip [data-an=thermal], [data-act=refine], .lnk Undo).
+import { isLast, stepMark, undoLink } from './undo-link.js';
 import { createActionQueue } from './build-gate.js';
 import { promptLabel, expandNames } from '../../packages/core/src/labels.js';
 
@@ -92,7 +93,7 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
   if (typeof ResizeObserver === 'function') new ResizeObserver(cutSoon).observe(box);
   box.classList.add('rc');
   const timing = { compactMs: 7000, openMs: 14000 };
-  let timer = 0, tick = 0, rid = 0, undoDepth = -1;
+  let timer = 0, tick = 0, rid = 0, undoMark = null;
   const queue = createActionQueue(gate, { onChange: () => paintChips() });
 
   const chipEls = () => [...box.querySelectorAll('.chip[data-label]')];
@@ -189,10 +190,10 @@ export function mountReplyCard({ S, h, $, gate, send, pickPart, undo, after, mor
     const hasStrip = acts.some((a) => (a.matches && a.matches('.nextstrip')) || (a.querySelector && a.querySelector('.nextstrip')) || (a.matches && a.matches('.chips.starter')));
     const isUndone = /^Undone\.?$/.test(String(text).trim());
     // Every reply that follows a change keeps Undo for it (until something else changes the document), so an analysis reply is not a dead end.
-    if (!hasUndo && !isUndone && undo && undoDepth === S.undo.length && S.undo.length && !/^(Thinking|Reading|Switching)/.test(String(text))) {
-      acts.push(h('button', { class: 'lnk', type: 'button', onclick: () => { undo(); show('Undone.'); } }, 'Undo'));
+    if (!hasUndo && !isUndone && undo && isLast(S, undoMark) && !/^(Thinking|Reading|Switching)/.test(String(text))) {
+      acts.push(undoLink({ h, S, undo, say: show }, undoMark));
     }
-    if (hasUndo) undoDepth = S.undo.length;
+    if (hasUndo) undoMark = (acts.find((a) => a.mark) || {}).mark || stepMark(S);
     // a reply about an edit with no next steps of its own: honest ones (heat again, point at a part, make smaller)
     if (!problem && !hasStrip && !isUndone && after && acts.some((a) => (a.matches && a.matches('.lnk')) || (a.querySelector && a.querySelector('.lnk')))) { const st = after({ text }); if (st) acts.push(st); }
     // a reply that says something failed must not be a dead end: it keeps a next step even though the NEXT row was dropped

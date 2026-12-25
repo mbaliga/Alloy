@@ -138,7 +138,7 @@ export function fitForAI(P) {
   return { level: st.level, name: LEVEL_NAMES[st.level], expected_envelope_mm: m.predicted_mm || undefined, smallest_this_board_allows_mm: m.floor_mm, smallest_cm3: m.floor_cm3, max_level_for_this_board: maxLevel(st), ...(st.limit ? { limit: st.limit } : {}) };
 }
 
-const failWhy = (res) => { const c = (res.checks || []).find((x) => !x.pass); return c ? `${c.label}: ${c.detail}` : 'the exact check failed'; };
+const failWhy = (res) => { const c = (res.checks || []).find((x) => !x.pass && x.severity !== 'advisory'); return c ? `${c.label}: ${c.detail}` : 'the exact check failed'; };
 
 /**
  * The ladder, run after a design. `check()` runs the exact scorecard on what is built now ({ passed, checks, metrics }), `read()` returns the

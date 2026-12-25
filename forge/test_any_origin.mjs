@@ -32,7 +32,7 @@ const design = (parts, at, turn, o) => applyOps(projectFromParts(put(parts, at, 
 async function seen(P) {
   const b = await S.build(P), card = S.check(b.id), lo = [0, 1, 2].map((k) => Math.min(...b.bodies.map((x) => x.bbox.min[k]))), hi = [0, 1, 2].map((k) => Math.max(...b.bodies.map((x) => x.bbox.max[k])));
   const v = ventsFromFeatures(P, b, { final: true }), F = caseFaces(P), fr = enclosureFrame(P), cf = caseFrame(P, P.features.find((f) => f.type === 'enclosure')), less = (x, k) => x - lo[k];
-  const out = { volume: b.bodies.map((x) => x.volume / 100), size: hi.map((q, k) => q - lo[k]), failing: card.checks.filter((c) => !c.pass).map((c) => c.label), broken: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error),
+  const out = { volume: b.bodies.map((x) => x.volume / 100), size: hi.map((q, k) => q - lo[k]), failing: card.checks.filter((c) => !c.pass && c.severity !== 'advisory').map((c) => c.label), broken: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error),
     vents: [v.total_mm2 / 10, v.count, v.skipped.length], ventBox: v.shell && [0, 1, 2].flatMap((k) => [less(v.shell.lo[k], k), less(v.shell.hi[k], k)]), openings: P.pcb.cutouts.filter((c) => c.box).map((c) => [c.name, ...c.box.map((w, i) => (typeof w === 'number' ? less(w, i >> 1) : w))]).sort((p, q) => (p[0] < q[0] ? -1 : 1)),
     mount: [0, 1, 2].flatMap((k) => [less(fr.outer.min[k], k), less(fr.outer.max[k], k)]), labels: [less(cf.x0, 0), less(cf.x1, 0), less(cf.zc, 2)], front: less(F.at('-x', [lo[0], 0, 0]), 0),
     steps: P.features.filter((f) => f.type !== 'enclosure').map((f) => [f.type, f.name, ...(f.pos || f.at || []).map((q, k) => less(+q, k))]), bodies: b.bodies.map((x) => ({ name: x.name, volume: x.volume, bbox: x.bbox })) };

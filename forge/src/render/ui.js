@@ -7,6 +7,7 @@ import { outSize, frameRect, alphaOf, withAlpha, providerMask, flatten, depthMap
 import { modelContext, buildImagePrompt, rewriteMessages, parseRewrite, REWRITE_SYSTEM, FINISHES, MOODS, MODES } from './prompt.js';
 import { createOwnKeys } from '../own-keys.js';
 import { IMAGE_PROVIDERS, currentImageModel, imageSet, providerName, generateImage, explainImageError } from './providers.js';
+import { confirmDialog } from '../confirm.js';
 import { openGallery } from './gallery.js';
 import { VIEWPORT, pal } from '../../../packages/core/src/tokens.js';
 
@@ -290,7 +291,7 @@ export function mountRender(deps) {
   const sbsB = h('button', { type: 'button', class: 'chip', id: 'rv-sbs', 'aria-pressed': 'false', onclick: () => { const on = !viewer.classList.contains('sbs'); viewer.classList.toggle('sbs', on); figP.hidden = !on; sbsB.setAttribute('aria-pressed', String(on)); } }, 'Side by side');
   const dlB = h('button', { type: 'button', class: 'chip', id: 'rv-dl', onclick: () => downloadCur() }, 'Download PNG');
   const regenB = h('button', { type: 'button', class: 'chip', id: 'rv-regen', onclick: () => { const it = cur; closeViewer(); if (it && it.prompt) finalBox.value = it.prompt; generate(); } }, 'Regenerate');
-  const delB = h('button', { type: 'button', class: 'chip', id: 'rv-del', onclick: async () => { if (!cur || !cur.id) return; try { await gallery.remove(cur.id); } catch (_) { /* gone */ } closeViewer(); await drawGallery(); } }, 'Delete');
+  const delB = h('button', { type: 'button', class: 'chip', id: 'rv-del', onclick: async () => { if (!cur || !cur.id || !await confirmDialog({ title: 'Delete picture', lose: ['This picture from the gallery on this device'], note: 'There is no undo. Download it first to keep a copy.' })) return; try { await gallery.remove(cur.id); } catch (_) { /* gone */ } closeViewer(); await drawGallery(); } }, 'Delete');
   const closeB = h('button', { type: 'button', class: 'chip', id: 'rv-close', 'aria-label': 'Close the result', onclick: () => closeViewer() }, '×');
   const viewer = h('section', { id: 'rview', class: 'glass', role: 'dialog', 'aria-label': 'Result', hidden: true }, h('div', { class: 'rv-bar' }, sbsB, regenB, dlB, delB, h('span', { class: 'gap' }), closeB), h('div', { class: 'rv-imgs' }, figP, figA), pText);
   document.body.append(viewer);

@@ -2,6 +2,7 @@
 // reads them, designed in all four kinds of case and judged on the stand-in kernel.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { advises } from '../packages/core/src/labels.js';
 import Module from 'manifold-3d';
 import { applyOps } from '../packages/core/src/model.js';
 import { apply3, orientOf } from '../packages/core/src/assembly.js';
@@ -17,7 +18,7 @@ const KINDS = ['sleeve', 'clamshell', 'snap', 'slide'];
 const design = (P, architecture, more = {}) => applyOps(P, [{ op: 'design_enclosure', architecture, ...more }], { actor: 'user' });
 const dirName = (v) => { const a = v.findIndex((x) => Math.abs(x) > 0.5); return (v[a] > 0 ? '+' : '-') + 'xyz'[a]; };
 const S = standInSession();
-async function judged(P, o = {}) { const b = await S.build(P), c = S.check(b.id, o); S.dispose(b.id); return { c, err: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), bad: c.checks.filter((x) => !x.pass).map((x) => `${x.label}: ${x.detail}`) }; }
+async function judged(P, o = {}) { const b = await S.build(P), c = S.check(b.id, o); S.dispose(b.id); return { c, err: Object.values(b.status).filter((s) => s.ok === false).map((s) => s.error), bad: c.checks.filter((x) => !x.pass && !advises(x)).map((x) => `${x.label}: ${x.detail}`) }; }
 const openRow = (c) => c.checks.find((x) => /has an opening through the wall/.test(x.label));
 
 const cases = [...Object.keys(STEP_BOARDS).map((n) => ({ n, B: STEP_BOARDS[n], make: async () => stepProject(wasm, n), side: (s) => sideVector(n, s) })),

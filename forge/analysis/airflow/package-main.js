@@ -146,6 +146,8 @@ function ventFloorPlan(input, settings, { gpu, device }) {
 }
 
 // ───────────────────────── the model ─────────────────────────
+/** The box the vents and the air inside belong to: the case's own (setup.case) when a foot, a stand or another body is in the design too. The grid holds every body. */
+const caseOf = (input) => { const c = input.setup && input.setup.case; return c ? { lo: c.lo.slice(), hi: c.hi.slice() } : bboxOfBodies(input.bodies); };
 function bboxOfBodies(bodies) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const b of bodies) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.bbox.min[k]); hi[k] = Math.max(hi[k], b.bbox.max[k]); }
@@ -161,7 +163,7 @@ function bboxOfBodies(bodies) {
 function buildDomain(input, settings, ctx) {
   const S = input.setup, bodies = input.bodies, warnings = [];
   if (!bodies.length) throw new Error('there is no built body to analyse');
-  const bb = bboxOfBodies(bodies), size = [0, 1, 2].map((k) => bb.hi[k] - bb.lo[k]), maxDim = Math.max(...size);
+  const all = bboxOfBodies(bodies), bb = caseOf(input), size = [0, 1, 2].map((k) => all.hi[k] - all.lo[k]), maxDim = Math.max(...size);
   const owners = [null], bodyOwner = new Map();
   for (const b of bodies) {
     const sb = S.bodies.find((x) => x.name === b.name), p = sb.material.props;
@@ -179,7 +181,7 @@ function buildDomain(input, settings, ctx) {
   }
   const free = settings.freeSpeed > 0, ax = FACE_LIST.indexOf(settings.flow_dir) >> 1, sgn = settings.flow_dir[0] === '+' ? 1 : -1;
   const m = settings.margin_mm > 0 ? settings.margin_mm : Math.max(10, (free ? 0.35 : 0.2) * maxDim);
-  const lo = bb.lo.map((v) => v - m), hi = bb.hi.map((v) => v + m);
+  const lo = all.lo.map((v) => v - m), hi = all.hi.map((v) => v + m);
   if (free) { if (sgn > 0) hi[ax] += 1.5 * m; else lo[ax] -= 1.5 * m; }
   const box = { lo, hi }, vol = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
   const { budget, cls } = lbmBudget({ quality: settings.quality === 'auto' ? 'normal' : settings.quality, device: ctx.device, backend: ctx.backendKind });
@@ -287,7 +289,7 @@ function probeOpenings({ bb, meshes, hProbe, hGrid }) {
  * null when there is no opening.
  */
 function narrowestOpening(input, hGrid) {
-  const bb = bboxOfBodies(input.bodies), meshes = input.bodies.map((b, i) => ({ positions: b.positions, indices: b.indices, id: i + 1 }));
+  const bb = caseOf(input), meshes = input.bodies.map((b, i) => ({ positions: b.positions, indices: b.indices, id: i + 1 }));
   const list = probeOpenings({ bb, meshes, hProbe: hGrid / 8, hGrid }).openings.sort((x, y) => y.area - x.area), total = list.reduce((t, o) => t + o.area, 0);
   let got = 0, w = Infinity; for (const o of list) { if (got >= 0.9 * total) break; w = Math.min(w, o.width); got += o.area; }
   return Number.isFinite(w) ? w : null;
