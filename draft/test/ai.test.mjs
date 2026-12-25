@@ -51,7 +51,7 @@ test('the tools for agents open, change, save and export a drawing inside their 
     assert.equal((await call('import_file', { path: 'logo.svg', at: [100, 0] })).v.log[0], 'logo.svg brought in: 1 shape');
     assert.equal((await call('read_drawing', {})).v.layers.length, 2);
     assert.equal((await call('save_drawing', { path: 'out/b.alloy-draft' })).v.saved, path.join('out', 'b.alloy-draft'));
-    assert.match((await call('export', { format: 'svg' })).v.text, /<svg[^>]+mm/); assert.ok((await call('export', { format: 'pdf', path: 'out/b.pdf' })).v.bytes > 500); assert.ok(fs.readFileSync(path.join(root, 'out/b.pdf')).subarray(0, 4).toString() === '%PDF');
+    assert.match((await call('export', { format: 'svg' })).v.text, /<svg[^>]+mm/); assert.match((await call('export', { format: 'forge' })).v.text, /"alloy-sketch"/); assert.ok((await call('export', { format: 'pdf', path: 'out/b.pdf' })).v.bytes > 500); assert.ok(fs.readFileSync(path.join(root, 'out/b.pdf')).subarray(0, 4).toString() === '%PDF');
     await call('new_drawing', {}); assert.equal((await call('open_drawing', { path: 'out/b.alloy-draft' })).v.name, 'Bracket'); assert.equal(pg.length > 0, true);
     assert.match((await call('save_drawing', { path: path.join(outside, 'x.alloy-draft') })).v, /outside the root folder/); assert.match((await call('open_drawing', { path: '../x' })).v, /outside the root folder|not found/);
     // and over stdio, as Claude Code runs it

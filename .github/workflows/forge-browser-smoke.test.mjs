@@ -12,6 +12,7 @@ const passingScripts = {
   'test_ui_modelling.mjs': 'console.log("test_ui_modelling: ok");',
   'test_ui_assembly.mjs': 'console.log("ok test_ui_assembly: completed");',
   'test_ui_phone.mjs': 'console.log("ok test_ui_phone: completed");',
+  'test_ui_draft_sketch.mjs': 'console.log("ok test_ui_draft_sketch: completed");',
 };
 
 function runSmoke(t, scripts = {}, githubActions = '') {

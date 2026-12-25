@@ -95,7 +95,7 @@ jobs:
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$chrome" >> "$GITHUB_ENV"
       - name: Build Forge
         run: npm run build
-      - name: Run point-and-improve, modelling, assembly and phone smoke tests
+      - name: Run point-and-improve, modelling, assembly, phone and Draft sketch smoke tests
         env:
           POINT_NO_BUILD: '1'
           LAYERS_NO_BUILD: '1'

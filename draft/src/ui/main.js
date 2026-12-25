@@ -30,6 +30,7 @@ import { pageGeometry, geometryOf, kindOfRef, nodeOfRef, dimLayout, measure as m
 import { makeScope } from '../../../packages/core/src/expr.js';
 import { PROVIDERS, callModel, noModel, explainModelError, testModel } from '../../../packages/core/src/models.js';
 import { askModel, applyPlan } from '../ai.js';
+import { toForgeSketch } from '../forge-sketch.js';
 
 const $ = (q) => document.querySelector(q);
 const cv = $('#cv'), rx = $('#rx'), ry = $('#ry'), cx = cv.getContext('2d'), rxc = rx.getContext('2d'), ryc = ry.getContext('2d');
@@ -1076,7 +1077,7 @@ const askTap = (name, go) => new Promise((resolve) => { $('#files').hidden = fal
 // Inside a Claude page preview, files go out through the preview's own save prompt, which takes SVG, PDF, PNG and JSON only.
 const previewSaver = window.claude && typeof window.claude.use === 'function' ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : Promise.resolve(null);
 async function saveInPreview(host, blob, name) {
-  const as = /\.(svg|pdf|png|json)$/i.test(name) ? name : /\.alloy-draft$/i.test(name) ? name + '.json' : null;
+  const as = /\.(svg|pdf|png|json)$/i.test(name) ? name : /\.(alloy-draft|alloy-sketch)$/i.test(name) ? name + '.json' : null;
   if (!as) { note(`${name.split('.').pop().toUpperCase()} files cannot be saved from this preview. Open Draft on its own to save them.`); return false; }
   try { await host.save({ filename: as, data: blob }); note(`Saved ${as}.`); blip(880); return true; }
   catch (e) { if (e && e.code === 'declined') return false; note(`${as} could not be saved here. ${(e && e.message) || ''}`); blip(200, 0.08); return false; }
@@ -1097,6 +1098,7 @@ async function exportNow(kind) {
   const set = exportPick(); if (!set) return; const name = (ext) => fileName(S.doc.name, set.what, ext);
   try {
     if (kind === 'svg') await save(new Blob([toSVG(set.nodes, { box: set.box, title: S.doc.name })], { type: 'image/svg+xml' }), name('svg'));
+    else if (kind === 'forge') { const out = toForgeSketch(set.nodes, { box: set.box, name: S.doc.name }), notes = out.notes.map((n) => `Left out or changed: ${n}`); delete out.notes; await save(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name('alloy-sketch'), [...notes, 'Open it in Forge to add the sketches to your project']); }
     else if (kind === 'dxf') await save(new Blob([toDXF(set.nodes, { name: S.doc.name })], { type: 'application/dxf' }), name('dxf'));
     else if (kind === 'pdf') { const { bytes, notes } = toPDF(set.nodes, { box: set.box, title: S.doc.name }); await save(new Blob([bytes], { type: 'application/pdf' }), name('pdf'), notes); }
     else if (kind === 'png') { const r = await pngOf(set, Number($('#xdpi').value) || 300); await save(r.blob, name('png'), r.dpi < Number($('#xdpi').value) ? [`It is ${r.dpi} dpi: larger would be more than a browser can draw`] : []); }

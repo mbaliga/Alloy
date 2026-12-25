@@ -20,6 +20,8 @@ Precision 2D drafting in the browser: Figma's ease, AutoCAD's precision. The sco
 claude mcp add alloy-draft -- node /path/to/alloy/draft/bin/draft-mcp.mjs --root .
 ```
 
+**Item 8:** to Forge. In the File sheet, Forge saves the picked layers (or the page) as an `.alloy-sketch` file. Open it in Alloy Forge (Open, or drop it on the window) and each shape becomes a sketch on the XY plane beside your features, ready to extrude, revolve or sweep: rectangles, rounded rectangles, circles and ellipses as Forge's own shapes, paths as point tables where rounded corners and arcs stay true arcs, open paths as open sketches, holes as sketches of their own. Text stays behind, and the note says so. The drawing's lower left corner (or the frame's) is the sketch's origin, the right way up.
+
 ```sh
 npm ci
 npm test          # units, view maths, the document and its ops (Node)
@@ -37,6 +39,7 @@ npm run test:ui   # the built page in Chrome on a desktop and a phone (PLAYWRIGH
 | `src/booleans.js` | Combining shapes on their outlines (polygon-clipping). |
 | `src/edit.js` | Offset, trim and fillet. No DOM. |
 | `src/scene.js` | Finding layers, their boxes, what a tap or a marquee picks. No DOM. |
+| `src/forge-sketch.js` | The picked layers as Alloy Forge sketches (`.alloy-sketch`): quick shapes kept, arcs found in curves. No DOM. |
 | `src/geom.js` | Smart guides, equal gaps, measuring and resizing by a handle. No DOM. |
 | `src/svg.js` | SVG out, and SVG in through a small XML reader (paths, arcs, transforms, units). No DOM. |
 | `src/dxf.js` | DXF R12 out, DXF in (bulges, arcs, text, splines). No DOM. |
