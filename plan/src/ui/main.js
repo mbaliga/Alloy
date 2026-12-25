@@ -19,7 +19,7 @@ import { toGeoJSON, toCsv } from '../output.js';
 import { panel, gateOf } from './panels.js';
 import { planHistory } from '../history.js';
 import { createHistory } from '../../../packages/history/src/panel.js';
-import { callModel, extractJSON, noModel, PROVIDERS, hostedSample } from '../../../packages/core/src/ai.js';
+import { callModel, extractJSON, noModel, PROVIDERS, hostedSample } from '../../../packages/core/src/models.js';
 
 const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const store = { get(k, d = null) { try { return localStorage.getItem('ap.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('ap.' + k, v); } catch { /* private window */ } } };
