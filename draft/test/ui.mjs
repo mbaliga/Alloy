@@ -23,6 +23,8 @@ async function screenOf(p, axis, pos) { return st(p, ([a, v]) => { const { S } =
 const TESTS = {
   async 'desktop: a guide is pulled from the ruler, snapped, typed in another unit, locked, removed and undone'() {
     const t = await open(), { p, shot } = t;
+    const sz = await st(p, () => ['#cv', '#rx', '#ry'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)]; }));
+    assert.deepEqual(sz.map((r) => r[0]), [1360, 1360, sz[2][0]], 'the canvas and the top ruler reach the right edge'); assert.deepEqual([sz[0][1], sz[2][1]], [820, 820], 'the canvas and the left ruler reach the bottom');
     await st(p, () => { const d = window.__draft; d.S.cam = { x: -10, y: -10, z: 4 }; });
     const rx = await p.locator('#rx').boundingBox(), cvb = await p.locator('#cv').boundingBox();
     await p.mouse.move(rx.x + 300, rx.y + 10); await p.mouse.down(); await p.mouse.move(rx.x + 300, cvb.y + 163, { steps: 6 }); await p.mouse.up();
@@ -55,6 +57,7 @@ const TESTS = {
   async 'phone: nothing spills off the screen, every control is a 44 px target, one finger pans and pages can be added'() {
     const t = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), { p, shot } = t;
     assert.equal(await st(p, () => document.documentElement.scrollWidth - innerWidth), 0);
+    assert.deepEqual(await st(p, () => { const r = document.querySelector('#cv').getBoundingClientRect(); return [Math.round(r.right), Math.round(r.bottom)]; }), [390, 844], 'the canvas fills the phone screen');
     const small = await st(p, () => [...document.querySelectorAll('#hr button,#bot button,#bot select')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 39); }).map((e) => e.outerHTML.slice(0, 80)));
     assert.deepEqual(small, []); const bot = await p.locator('#bot').boundingBox(); assert.ok(bot.x >= 0 && bot.x + bot.width <= 390, 'the bottom bar fits');
     const x0 = await st(p, () => window.__draft.S.cam.x), cvb = await p.locator('#cv').boundingBox();
