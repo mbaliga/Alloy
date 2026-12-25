@@ -5,10 +5,12 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, tryOps, newId, stringify, readFile } from '../../packages/doc/src/index.js';
 import { isUnit, formatLength, UNIT_NAMES } from './units.js';
-import { find, walk, isLocked, boxOf, isEmpty } from './scene.js';
+import { find, walk, isLocked, isHidden, boxOf, isEmpty } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
 import { combine, HOW } from './booleans.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt } from './edit.js';
+import { outlinesOf, flatten } from './shapes.js';
 
 export const FORMAT = 'alloy-draft', VERSION = 1;
 const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'drawing' };
@@ -359,6 +361,52 @@ export const OPS = defineOps({
     },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
     targets: (op) => op.ids,
+  },
+  offset: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || !['rect', 'ellipse', 'path'].includes(f.node.type)) throw new Error('Offset works on rectangles, ellipses and paths.');
+      const d = finite(op.by, 'An offset'); if (!d) throw new Error('An offset needs a distance.'); const n = f.node, o = { op: 'offset', page: op.page, id: op.id, by: d, new: ctx.newId('s'), name: freeName(p, 'Offset') };
+      if (n.type === 'rect') { const w = n.w + 2 * d, h = n.h + 2 * d; if (!(w > 0 && h > 0)) throw new Error('That shrinks the rectangle to nothing.'); o.rect = { x: n.x - d, y: n.y - d, w, h, radius: Math.max(0, (n.radius || 0) + d) }; return o; } // exact: a rectangle's offset is a rectangle with its corners rounded by the distance
+      if (n.type === 'path' && !n.closed) { o.anchors = offsetOpen(n.anchors, d); if (o.anchors.length < 2) throw new Error('That path is too short to offset.'); return o; }
+      const rings = offsetClosed(n, d); if (!rings.length) throw new Error('That shrinks the shape to nothing.'); o.anchors = rings[0]; o.rings = rings.slice(1); return o;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, base = { id: op.new, name: op.name, fill: n.fill, stroke: n.stroke };
+      const c = op.rect ? { ...base, type: 'rect', ...op.rect } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
+      f.list.splice(f.index + 1, 0, JSON.parse(JSON.stringify(c)));
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}`,
+  },
+  trim: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Trim works on lines and paths.');
+      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [];
+      for (const { node } of walk(p.nodes)) {
+        if (node.id === op.id || node.hidden || isHidden(p, node.id) || !['rect', 'ellipse', 'path'].includes(node.type)) continue;
+        if (node.type === 'path' && !node.closed) cutters.push(flatten(node.anchors, false)); else for (const r of outlinesOf(node)) cutters.push([...r, r[0]]);
+      }
+      const pieces = trimAt(f.node.anchors, f.node.closed, cutters, at);
+      if (pieces === null) throw new Error('Nothing crosses this path there, so there is nothing to cut it back to.');
+      return { op: 'trim', page: op.page, id: op.id, at, pieces, ids: pieces.slice(1).map(() => ctx.newId('s')) };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node;
+      if (!op.pieces.length) { f.list.splice(f.index, 1); return; }
+      const extra = op.pieces.slice(1).map((pc, i) => ({ ...JSON.parse(JSON.stringify(n)), id: op.ids[i], name: `${n.name} ${i + 2}`, anchors: pc, closed: false }));
+      n.anchors = op.pieces[0]; n.closed = false; delete n.rings; f.list.splice(f.index + 1, 0, ...extra);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} trimmed`,
+    targets: (op) => [op.id],
+  },
+  fillet: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Round a corner of a path. A rectangle takes its corner radius in its card.');
+      const r = finite(op.radius, 'A rounding radius'); if (!Number.isInteger(op.index)) throw new Error('Pick a point of the path first.');
+      return { op: 'fillet', page: op.page, id: op.id, index: op.index, radius: r, anchors: filletAt(f.node.anchors, f.node.closed, op.index, r) };
+    },
+    apply(doc, op) { find(pageOf(doc, op.page), op.id).node.anchors = op.anchors; },
+    say: (op, doc) => `A corner of ${namesOf(pageOf(doc, op.page), [op.id])} rounded, ${formatLength(op.radius, doc.units, { withUnit: true })}`,
+    targets: (op) => [op.id],
   },
   set_layout_grids: {
     clean(op, doc) {

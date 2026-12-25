@@ -2,7 +2,7 @@
 // units, the grid and the zoom change; the theme switches; the drawing survives a reload; frames are drawn, moved with snapping,
 // sized by a handle and by typing, duplicated, grouped, ungrouped from the menu at the cursor and deleted; rectangles, ellipses,
 // lines, pen paths, pencil strokes and text are drawn, styled and edited; shapes are combined, lined up and spaced out, a line snaps
-// to a corner and takes a typed length and angle; nothing leaves the browser.
+// to a corner and takes a typed length and angle; a line is trimmed, a rectangle offset and a corner rounded; nothing leaves the browser.
 //   PLAYWRIGHT=/path/to/playwright/index.mjs CHROME=/path/to/chrome node test/ui.mjs [--shots dir]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
 const page = new URL('../dist/index.html', import.meta.url), shots = process.argv.includes('--shots') ? process.argv.at(-1) : null;
@@ -156,6 +156,24 @@ const TESTS = {
     await p.keyboard.press('l'); await drag([134, 11], [160, 40]); n = await nodes(p); assert.deepEqual([n[3].anchors[0].x, n[3].anchors[0].y], [133, 10], 'the line starts on the corner, not the grid');
     await p.keyboard.press('Enter'); await p.waitForSelector('#bx-line:not([hidden])'); await p.fill('#bx-len', '50'); await p.press('#bx-len', 'Enter'); await p.fill('#bx-ang', '90'); await p.press('#bx-ang', 'Enter');
     n = await nodes(p); const [a, z] = n[3].anchors; assert.ok(Math.abs(z.x - 133) < 1e-9 && Math.abs(z.y + 40) < 1e-9, `a 50 mm line straight up from 133,10 ends at ${z.x},${z.y}`); void a; await shot('line');
+    await ok(t); await t.c.close();
+  },
+  async 'desktop: a line is trimmed back to a rectangle, the rectangle offset, and a pen corner rounded'() {
+    const t = await open(), { p, shot } = t;
+    if (await p.isVisible('#layers')) await p.click('#layers [data-act=layers]');
+    await st(p, () => { window.__draft.S.cam = { x: -150, y: -10, z: 2 }; });
+    const cvb = await p.locator('#cv').boundingBox(), at = (x, y) => [cvb.x + (x + 150) * 2, cvb.y + (y + 10) * 2], esc = () => p.keyboard.press('Escape');
+    const drag = async (a, b) => { await p.mouse.move(...at(...a)); await p.mouse.down(); await p.mouse.move(...at(...b), { steps: 6 }); await p.mouse.up(); };
+    await p.keyboard.press('r'); await drag([0, 0], [40, 20]); await esc(); await p.keyboard.press('l'); await drag([-10, 10], [60, 10]); await esc();
+    await p.keyboard.press('Shift+T'); await p.mouse.click(...at(50, 10)); let n = await nodes(p);
+    assert.deepEqual(n[1].anchors.map((a) => [a.x, a.y]), [[-10, 10], [40, 10]], 'the overhang past the rectangle is cut away'); await esc();
+    assert.equal(await st(p, () => window.__draft.S.tool), 'select');
+    await p.mouse.click(...at(20, 3)); await p.keyboard.press('Control+Alt+KeyO'); await p.waitForSelector('#bx-off:not([hidden])'); await p.fill('#bx-offby', '2'); await p.press('#bx-offby', 'Enter');
+    n = await nodes(p); assert.deepEqual([n[1].type, n[1].x, n[1].w, n[1].radius], ['rect', -2, 44, 2], 'a 2 mm offset copy with rounded corners'); await p.press('#bx-offby', 'Escape'); await esc();
+    await p.keyboard.press('p'); for (const q of [[100, 0], [120, 0], [120, 20]]) await p.mouse.click(...at(...q)); await p.keyboard.press('Enter'); await esc();
+    await p.mouse.dblclick(...at(120, 15)); assert.ok(await st(p, () => !!window.__draft.S.edit), 'editing the pen path');
+    await p.mouse.click(...at(120, 0)); await p.keyboard.press('Control+Alt+KeyF'); await p.waitForSelector('#bx-fil:not([hidden])'); await p.fill('#bx-filr', '5'); await p.press('#bx-filr', 'Enter');
+    n = await nodes(p); const pen = n.at(-1); assert.equal(pen.anchors.length, 4, 'the corner became an arc'); assert.deepEqual([pen.anchors[1].x, pen.anchors[2].y], [115, 5]); await shot('trim-offset-fillet');
     await ok(t); await t.c.close();
   },
 };

@@ -291,6 +291,7 @@ function ctx() {
     zoomSel: () => { const b = selBox(); if (!isEmpty(b)) { S.cam = fit(b, S.view, 80); viewChanged(); } },
     zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
     edit: () => startEdit([...S.sel][0]),
+    anchor: () => (S.edit && S.anchor !== null && S.anchor !== undefined ? S.anchor : null),
     combine: (how) => { const r = change([{ op: 'combine', page: S.page, ids: [...S.sel], how }]); if (r) { S.sel = new Set([r.steps[0].op.id]); paintChrome(); draw(); } },
     inFrame: () => S.sel.size === 1 && !!find(page(), [...S.sel][0])?.parent && find(page(), [...S.sel][0]).parent.type === 'frame',
     align: (how) => { const nodes = selNodes(), boxes = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(find(page(), nodes[0].id).parent); moveEach(nodes, alignMoves(boxes, how, ref)); },
@@ -365,7 +366,7 @@ function setGuideFromField() {
 function openBox(focus = 'w') {
   if (S.sel.size !== 1) return; const card = $('#boxcard'); card.hidden = false; paintBox();
   const b = S.sizeLabel || sbox(selBox()), r = cv.getBoundingClientRect(); card.style.left = Math.max(8, Math.min(r.left + b.x0, innerWidth - card.offsetWidth - 8)) + 'px'; card.style.top = Math.max(8, Math.min(r.top + b.y1 + 8, innerHeight - card.offsetHeight - 8)) + 'px';
-  const f = focus === 'grids' ? $('#bx-gkind') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
+  const f = focus === 'grids' ? $('#bx-gkind') : focus === 'off' ? $('#bx-offby') : focus === 'fil' ? $('#bx-filr') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
 }
 function paintBox() {
   const n = selNodes()[0]; if (!n || S.sel.size !== 1) { $('#boxcard').hidden = true; return; }
@@ -389,6 +390,8 @@ function paintBox() {
   set('#bx-stroke', n.stroke ? n.stroke.color : '#5b6570'); set('#bx-sw', n.stroke ? fmt(n.stroke.width) : '');
   $('#bx-radrow').hidden = n.type !== 'rect'; set('#bx-rad', fmt(n.radius || 0, false)); $('#bx-rad').disabled = locked;
   $('#bx-text').hidden = n.type !== 'text';
+  $('#bx-off').hidden = !['rect', 'ellipse', 'path'].includes(n.type); set('#bx-offby', fmt(S.offsetBy ?? store.get('offset', 5), false)); $('#bx-offby').disabled = locked;
+  const fil = S.edit === n.id && S.anchor !== null && S.anchor !== undefined; $('#bx-fil').hidden = !fil; set('#bx-filr', fmt(store.get('fillet', 5), false));
   const ln = isLine(n); $('#bx-line').hidden = !ln;
   if (ln) { const [a, z] = n.anchors; set('#bx-len', fmt(Math.hypot(z.x - a.x, z.y - a.y), false)); set('#bx-ang', String(Math.round(Math.atan2(-(z.y - a.y), z.x - a.x) * 180 / Math.PI * 100) / 100)); $('#bx-len').disabled = $('#bx-ang').disabled = locked; }
   if (n.type === 'text') { set('#bx-tsize', formatLength(n.size, 'pt', { withUnit: true })); set('#bx-font', n.font); set('#bx-align', n.align); $('#bx-bold').classList.toggle('on', n.weight === 700); $('#bx-bold').setAttribute('aria-pressed', String(n.weight === 700)); }
@@ -402,6 +405,15 @@ function lineField() {
   if (L.error || !(L.mm > 0)) return note(L.error || 'A length has to be above zero.'); if (!Number.isFinite(A)) return note('Type the angle in degrees, such as 30 or -45.');
   const [a] = n.anchors, t = (A * Math.PI) / 180;
   if (change([{ op: 'set_path', page: S.page, id: n.id, anchors: [{ x: a.x, y: a.y }, { x: a.x + L.mm * Math.cos(t), y: a.y - L.mm * Math.sin(t) }], closed: false }], { quiet: true })) blip(880);
+}
+/** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. */
+function runOffset() {
+  const n = selNodes()[0], r = parseLength($('#bx-offby').value, unit()); if (!n) return; if (r.error || !r.mm) return note(r.error || 'Type a distance, out as a positive number, in as a negative one.');
+  store.set('offset', r.mm); S.offsetBy = r.mm; const res = change([{ op: 'offset', page: S.page, id: n.id, by: r.mm }]); if (res) { S.sel = new Set([res.steps[0].op.new]); paintChrome(); draw(); blip(900); }
+}
+function runFillet() {
+  const n = selNodes()[0], r = parseLength($('#bx-filr').value, unit()); if (!n || S.anchor === null) return; if (r.error || !(r.mm > 0)) return note(r.error || 'A rounding radius has to be above zero.');
+  store.set('fillet', r.mm); if (change([{ op: 'fillet', page: S.page, id: n.id, index: S.anchor, radius: r.mm }])) { S.anchor = null; paintChrome(); draw(); blip(900); }
 }
 function restyle(ops) { const n = selNodes()[0]; if (!n) return; if (change(ops.map((o) => ({ page: S.page, id: n.id, ids: [n.id], ...o })), { quiet: true })) { const m = selNodes()[0]; if (m) learnStyle(m); blip(880); } }
 function styleField(which) {
@@ -498,6 +510,7 @@ cv.addEventListener('pointerdown', (e) => {
   if (S.tool === 'line') { S.drag = { kind: 'line', start: snapPt(w, e), end: null, at: p, moved: false }; return; }
   if (S.tool === 'pencil') { S.drag = { kind: 'pencil', pts: [w], last: p, at: p, moved: false }; return; }
   if (S.tool === 'pen') { penDown(e, p, w, tol); return; }
+  if (S.tool === 'trim') { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) }); if (n && n.type === 'path' && !isLocked(page(), n.id)) { if (change([{ op: 'trim', page: S.page, id: n.id, at: w }], { quiet: true })) blip(500); } else note('Tap the part of a line or path to cut away, where something crosses it.'); S.drag = { kind: 'none', at: p, moved: false }; return; }
   if (S.tool === 'text') { S.drag = { kind: 'textplace', at: p, w0: snapPt(w, e), moved: false }; return; }
   // the selection's handles first, then guides, then layers
   const nodes = selNodes();
@@ -589,7 +602,7 @@ function editDown(e, p, w, tol) {
   const f = find(page(), S.edit); if (!f || f.node.type !== 'path' || isLocked(page(), S.edit)) { S.edit = null; return false; }
   const near = (x, y) => { const s = toScreen(S.cam, [x, y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   for (const [i, a] of f.node.anchors.entries()) for (const side of ['i', 'o']) if (a[side + 'x'] !== undefined && near(a[side + 'x'], a[side + 'y'])) { S.drag = { kind: 'handle', i, side, at: p, moved: false }; return true; }
-  for (const [i, a] of f.node.anchors.entries()) if (near(a.x, a.y)) { S.anchor = i; S.drag = { kind: 'anchor', i, w0: w, at: p, moved: false }; draw(); return true; }
+  for (const [i, a] of f.node.anchors.entries()) if (near(a.x, a.y)) { S.anchor = i; S.drag = { kind: 'anchor', i, w0: w, at: p, moved: false }; paintRow(); draw(); return true; }
   if (hitTest(page(), w, { scope: S.scope, tol: tolMm(e) })?.id === S.edit) { S.drag = { kind: 'none', at: p, moved: false }; return true; }
   S.edit = null; S.anchor = null; paintChrome(); return false;
 }
@@ -715,6 +728,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'bx-fill') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', fill: n.fill ? null : (styleFor(n.type === 'frame' ? 'rect' : n.type).fill || DEFAULT_STYLE.rect.fill) }]); }
   else if (a === 'bx-stroke') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', stroke: n.stroke ? null : (styleFor(n.type).stroke || DEFAULT_STYLE.path.stroke) }]); }
   else if (a === 'bx-bold') styleField('bold');
+  else if (a === 'bx-offset') runOffset();
+  else if (a === 'bx-fillet') runFillet();
   else if (a === 'keys-close') $('#keys').hidden = true;
 });
 $('#page').addEventListener('change', (e) => { S.page = e.target.value; S.sel.clear(); S.scope = null; S.solo = null; closeGuide(); viewChanged(); paintChrome(); });
@@ -729,6 +744,7 @@ for (const k of ['x', 'y', 'w', 'h']) { const f = $('#bx-' + k); f.addEventListe
 $('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
 for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) $(id).addEventListener('change', gridFields);
 for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
+for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet]]) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } if (e.key === 'Escape') closeBoxCard(); });
 for (const id of ['#bx-len', '#bx-ang']) { const f = $(id); f.addEventListener('change', lineField); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
 $('#ted').addEventListener('input', sizeText);
 $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
