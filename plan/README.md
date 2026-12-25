@@ -45,7 +45,9 @@ npm run validate     # drivers against published figures, about 20 seconds
 
 ## What leaves the browser
 
-The first page asks [OpenFreeMap](https://openfreemap.org) for the map of the part of the city you look at. Typing in the city search sends nothing. Opening a region, or asking for the wards, sends the region's box to the street server in Settings. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+Nothing, until you ask. Opening a place asks the map server in Settings for its streets. A prompt goes to the model provider you set, with your key. Plans are kept in the browser and saved as files.
+
+The first page is the one exception: it asks [OpenFreeMap](https://openfreemap.org) for the map of the part of the city you look at. Typing in the city search sends nothing. Opening a region, or asking for the wards, sends the region's box to the street server.
 
 The default map server, [overpass.private.coffee](https://overpass.private.coffee), is free and run by volunteers. Its rules allow commercial use, but it promises nothing and can be too busy to answer: Plan then says so, waits and tries again. See "Map data" in the plan for what a sold version needs.
 

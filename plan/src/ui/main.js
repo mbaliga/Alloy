@@ -1,4 +1,5 @@
 // Alloy Plan: the page. Holds the project, the running drivers and what is selected; everything that changes the plan goes through applyOps.
+import { CityStart } from '../city/start.js';
 import { PlanMap } from './map.js';
 import { icon } from './icons.js';
 import { newProject, readProject, applyOps, resolve, optionOf } from '../doc.js';
@@ -18,14 +19,13 @@ import { readByRules, planPrompt, planState, HINTS } from '../ask.js';
 import { toGeoJSON, toCsv } from '../output.js';
 import { panel, gateOf } from './panels.js';
 import { planHistory } from '../history.js';
-import { CityStart } from '../city/start.js';
 import { createHistory } from '../../../packages/history/src/panel.js';
 import { callModel, extractJSON, noModel, PROVIDERS, hostedSample } from '../../../packages/core/src/models.js';
 
 const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const store = { get(k, d = null) { try { return localStorage.getItem('ap.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('ap.' + k, v); } catch { /* private window */ } }, now() { try { sessionStorage.setItem('ap.in', '1'); } catch { /* the start page shows again */ } }, wasIn() { try { return sessionStorage.getItem('ap.in') === '1'; } catch { return false; } } };
 const S = { project: null, undo: [], redo: [], sel: null, page: 'map', tool: 'select', overlay: store.get('overlay', 'speed'), playing: false, rate: 8, tab: 'checks', scope: 'one', walkKind: 'transit', results: {}, resultKey: '', running: null, sun: { day: 355, hour: 15.5 }, minutes: 20, runs: 5, checks: null, base: null, walk: null };
-let map, v3 = null, D = null, sim = null, actx = null, H = null, start1 = null;
+let map, v3 = null, D = null, sim = null, actx = null, H = null;
 
 // ── small things
 function blip(f = 660, d = 0.04) { if (store.get('sound', '1') === '0') return; try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = f; g.gain.value = 0.02; g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + d); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + d); } catch { /* no sound here */ } }
@@ -207,7 +207,7 @@ async function openSample(i) { const s = samples()[i]; if (!s) return; const j =
 // ── dialogs
 function dialog(html) { const d = $('#dlg'); d.classList.remove('wide'); d.innerHTML = `<button class="ib x" data-act="closedlg" aria-label="Close">${icon('x')}</button>${html}`; if (!d.open) d.showModal(); }
 /** The first page: choose a city, draw the region. A plan that is open stays as it is until a new one takes its place, and then it is kept in History. */
-start1 = new CityStart({
+const start1 = new CityStart({
   esc, blip, store, server: () => store.get('server') || SERVER, readPlace, more: async () => { await S.ready; DLG.area(); }, back: async () => { await S.ready; start1.hide(); store.now(); map.size(); map.fit(); draw(); },
   current: () => { const p = S.real || S.project; if (!p || (p.base.sample && p.options.length < 2 && !Object.keys(p.counts || {}).length)) return null; const n = p.options.length - 1, km = p.base.quality?.roadKm; return { name: p.name, note: n ? `${n} option${n > 1 ? 's' : ''}` : km ? `${km.toFixed(0)} km of streets` : '' }; },
   open: async (base, about) => { await S.ready; open(newProject(base), { fresh: true }); setPlay(true); note(`${base.quality.roadKm.toFixed(0)} km of streets and ${base.quality.buildings.toLocaleString('en')} buildings. ${base.quality.lanes > 0.005 ? `Lanes are known for ${Math.round(base.quality.lanes * 100)} %, the rest are` : 'The map does not say how many lanes, so all are'} assumed.${about ? ' ' + about : ''}`, { stay: true }); },

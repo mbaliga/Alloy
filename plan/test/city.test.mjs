@@ -49,6 +49,7 @@ test('the street server is asked for the region only, in the shape of it when th
 });
 test('a busy server is waited for, as long as it asks, and then the person is told', async () => {
   let n = 0; const said = [], nap = async () => {}, busy = (after) => new Response('busy', { status: 429, headers: after ? { 'retry-after': String(after) } : {} }); const j = await ask('https://s', 'q', { nap, tell: (t) => said.push(t.busy), get: async () => (n++ < 2 ? busy(7) : new Response('{"elements":[]}')) }); assert.deepEqual(j, { elements: [] }); assert.equal(said.filter((s) => s === 7).length, 2);
+  let asked = 0; await assert.rejects(ask('https://s', 'q', { nap, get: async () => (asked++, busy(600)) }), /wait of 10 minutes/); assert.equal(asked, 1, 'a long wait is left to the person, not cut short');
   await assert.rejects(ask('https://s', 'q', { nap, get: async () => busy() }), /busy right now/); await assert.rejects(ask('https://s', 'q', { nap, get: async () => new Response('', { status: 400 }) }), /said no \(400\)/); const late = [new Response('{"elements":[],"remark":"runtime error: Query timed out"}'), new Response('{"elements":[1]}')]; assert.deepEqual((await ask('https://s', 'q', { nap, get: async () => late.shift() })).elements, [1], 'an answer cut short is asked again');
   const c = new AbortController(); c.abort(); await assert.rejects(ask('https://s', 'q', { stop: c.signal, get: async (_, o) => { o.signal.throwIfAborted(); } }), { name: 'AbortError' });
 });
