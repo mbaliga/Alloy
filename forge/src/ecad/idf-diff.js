@@ -2,6 +2,7 @@
 import { buildIdfProject } from './idf.js';
 import { clone } from '../../../packages/core/src/model.js';
 import { pcbFromTags } from '../../../packages/core/src/pcb-tags.js';
+import { carryAssembly, renumber } from '../../../packages/core/src/yours.js'; // what a person set on the board and its parts goes over
 
 const encode = JSON.stringify;
 const same = (a, b) => encode(a) === encode(b);
@@ -81,9 +82,8 @@ export async function reimportIdf(previous, assetId, data, wasm) {
   if (!hasIdfChanges(diff)) return { project: previous, diff };
 
   const updated = clone(previous);
-  const asset = next.asset;
-  asset.orient = oldAsset.orient?.slice() || asset.orient;
-  updated.assets[assetId] = asset;
+  const { asset, map } = carryAssembly(oldAsset, next.asset);
+  updated.assets[assetId] = asset; renumber(updated.pcb, assetId, map);
   updated.pcb.board = next.project.pcb.board;
   updated.pcb.name = asset.name;
   const { project } = pcbFromTags(updated, assetId, { addFeature: false });

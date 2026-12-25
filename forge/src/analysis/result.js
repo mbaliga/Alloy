@@ -21,9 +21,9 @@ export const RESULT_FORMAT = 2;
 const canon = (v) => (v instanceof Float32Array || v instanceof Float64Array || v instanceof Uint8Array || v instanceof Uint32Array ? { typed: v.constructor.name, n: v.length } : Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
 const hex = async (u8) => sha256Hex(u8);
 
-/** sha256 over everything that can change an answer: the package version, the analysis, the setup, the package's own stored data (project.ext[id]: its settings, vents, ...) and the geometry it saw. */
-export async function inputsHash({ ext, version, analysis, setup, bodies, extData }) {
-  const parts = [JSON.stringify(canon({ format: RESULT_FORMAT, ext, version, analysis, setup, extData: extData === undefined ? null : extData }))];
+/** sha256 over everything that can change an answer: the package version, the analysis, the setup, the package's own stored data (project.ext[id]: its settings, vents, ...), the measured vents for a package that reads them from Heat, and the geometry it saw. */
+export async function inputsHash({ ext, version, analysis, setup, bodies, extData, vents }) {
+  const parts = [JSON.stringify(canon({ format: RESULT_FORMAT, ext, version, analysis, setup, extData: extData === undefined ? null : extData, ...(vents === undefined ? {} : { vents }) }))];
   for (const b of bodies || []) parts.push(`${b.name}:${await hex(new Uint8Array(b.positions.buffer, b.positions.byteOffset, b.positions.byteLength))}:${await hex(new Uint8Array(b.indices.buffer, b.indices.byteOffset, b.indices.byteLength))}`);
   return 'sha256-' + await sha256Hex(new TextEncoder().encode(parts.join('\n')));
 }

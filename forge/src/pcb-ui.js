@@ -40,7 +40,7 @@ export function renderPcbSection(box, host) {
       box.append(h('div', { class: 'row' + (c.locked ? ' locked' : '') },
         h('span', { class: 'ico' }, c.kind === 'cylinder' ? '◯' : '▭'), h('span', { class: 'nm' }, c.name), h('span', { class: 'tag ref' }, flags),
         h('button', { class: 'g' + (c.locked ? ' on lk' : ''), title: c.locked ? 'Unlock' : 'Lock', onclick: () => { const np = clone(S.project); np.pcb.components[i].locked = !c.locked; commit(np); blip(400); } }, c.locked ? '⊠' : '□'),
-        h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { const np = clone(S.project); np.pcb.components.splice(i, 1); commit(np); blip(200, 0.08); } }, '×')));
+        h('button', { class: 'g', title: 'Remove', disabled: !!c.locked, onclick: () => { try { commit(applyOps(S.project, [{ op: 'remove_pcb_component', name: c.name }], { actor: 'user' }).project); blip(200, 0.08); } catch (e) { say('✕ ' + String(e.message || e)); } } }, '×')));
       if ((c.role || 'component') === 'component' || c.role === 'board') box.append(h('div', { class: 'xrow partmass', 'data-part-mass': c.name, style: 'margin:0 0 4px 26px' },
         h('span', { class: 'tag' }, 'mass'),
         h('input', { type: 'number', step: 'any', min: '0', value: c.mass_g == null ? '' : c.mass_g, placeholder: 'g', 'aria-label': `Mass of ${c.name} in grams`, style: 'width:72px;min-width:72px;flex:0 0 72px;min-height:36px', disabled: !!c.locked,

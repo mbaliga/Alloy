@@ -161,7 +161,7 @@ for (const [name, opts] of [['tight', { fit: 'tight' }], ['organic', { style: 'o
       // the row measures that the channel EXITS: material placed on a pin's axis beyond the old 12 mm probe (a deeper body) fails it honestly
       const pin = sticks.find((x) => /^PIN/.test(x.name)), a = 'xyz'.indexOf(pin.opening[1]), hi = pin.opening[0] === '+', tip = pin.box[2 * a + (hi ? 1 : 0)];
       const lump = pin.box.slice(); lump[2 * a] = hi ? tip + 14 : tip - 18; lump[2 * a + 1] = hi ? tip + 18 : tip - 14;
-      const enc = rec.extra.enclosure; enc.gen = { ...enc.gen, shell: enc.gen.shell.fuse(k.box(...lump)) };
+      rec.bodies.set('Shell', shell.fuse(k.box(...lump))); // the rows read the case as it is finally built
       const c2 = sess.check(b.id, { noKept: true }), shut = rowOf(c2, /has an opening through the wall/);
       assert.equal(shut.pass, false, 'a body in front of the tip, past 12 mm, is caught'); assert.match(shut.detail, new RegExp(`closed: .*${pin.name} \\(${pin.opening.replace('+', '\\+')}, [\\d.]+ mm³ of body between its tip and the outside\\)`));
     } finally { sess.dispose(b.id); }

@@ -1628,6 +1628,25 @@ function boardLoadOf(S) {
 function isLumpedPart(c) { return ((c.role || 'component') === 'component' || c.role === 'board') && c.mass_g > 0 && !!(c.box || c.cyl); }
 
 
+// ───────── shared source: names.js ─────────
+// Shared by the durability packages (bundled in by tools/bundle-ext.mjs): names a part or a body gives to a result, and the thicker wall they all propose.
+/** A piece of a metric name for a part or a body: letters, digits, _ . and - only, at most `max` long, and its own even when two names come to the same letters. `used` is a Set kept by the caller. */
+function ownName(used, name, max = 36) {
+  const base = String(name == null ? '' : name).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max) || 'part';
+  let s = base; for (let i = 2; used.has(s); i++) s = `${base.slice(0, max - 4)}_${i}`; used.add(s); return s;
+}
+/** Two flags never share an id: a second one gets a number. Mutates and returns the list. */
+function ownFlagIds(flags) {
+  const seen = new Set(); for (const f of flags) { const id = f.id; for (let i = 2; seen.has(f.id); i++) f.id = `${id.slice(0, 75)}_${i}`; seen.add(f.id); } return flags;
+}
+/** The ops for a wall 0.8 mm thicker, and its new size in words. A case that was made round a board is fitted again, so its outside, its closings and its vents follow the wall; on any other step the number is changed. */
+function thickerWall(enc) {
+  const made = enc.type === 'enclosure' && enc.spec && enc.spec.compact, w = Number(enc.wall), now = Number.isFinite(w) ? w : made ? Number(enc.spec.compact.wall) : NaN;
+  if (made && now >= 6) return null; // the thickest wall a design takes
+  if (made) { const to = Math.min(6, +(now + 0.8).toFixed(2)); return { to: String(to), ops: [{ op: 'design_enclosure', wall: to }] }; }
+  const to = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; return { to, ops: [{ op: 'update_feature', id: enc.id, set: { wall: to } }] };
+}
+
 // ───────── package: package-main.js ─────────
 // Modes and random vibration (A6c): natural frequencies and mode shapes of the design on the voxel stiffness of Structural (A3), with the masses of the
 // bodies and the lumped masses of the PCB parts (mass_g, A6 shared piece), clamped where the mounts hold it; then the random-vibration response of each
@@ -1925,7 +1944,7 @@ function wallFeatureOf(input, body) { return (input.project.features || []).find
 /** Typed-op proposals that stiffen a body: a thicker wall (the enclosure feature, +0.8 mm) and a rib block at a point `at` (mm). */
 function stiffenProposals(input, body, at, where = 'the point of largest modal stress') {
   const out = [], enc = wallFeatureOf(input, body);
-  if (enc) { const w = Number(enc.wall), nw = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; out.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: nw } }] }); }
+  const tw = enc && thickerWall(enc); if (tw) { out.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${tw.to} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: tw.ops }); }
   out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at ${where} (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
   return out;
 }
@@ -2106,7 +2125,7 @@ async function runModal(input, ctx) {
   warnings.push(...MODAL_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   const cap = (arr, n) => arr.slice(0, n);
   for (const f of flags) f.why = String(f.why).slice(0, 400);
-  return { summary: rows, fields: cap(fields, MAX_MODAL_FIELDS), warnings, flags, modes, blocks: resBlocks, validity: 'estimate', unused: model.unused };
+  return { summary: rows, fields: cap(fields, MAX_MODAL_FIELDS), warnings, flags: ownFlagIds(flags), modes, blocks: resBlocks, validity: 'estimate', unused: model.unused };
 }
 
 async function loadModalSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

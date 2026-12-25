@@ -536,5 +536,18 @@
 ["board","add a tapered hole",[],"",""],
 ["case","make it 5 mm taller",[{"op":"set_enclosure_stations","stations":[{"i":0,"y_top_mm":16.8},{"i":1,"y_top_mm":18},{"i":2,"y_top_mm":18},{"i":3,"y_top_mm":17.2}]}],"",""],
 ["case","make the hdmi opening 2 mm wider and 1 mm taller",[{"op":"set_port","part":"MINI_HDMI","pad_w":1.3,"pad_h":0.8}],"",""],
-["case","set the hdmi opening to 14 x 6",[{"op":"set_port","part":"MINI_HDMI","pad_w":1.4,"pad_h":1.4}],"",""]
+["case","set the hdmi opening to 14 x 6",[{"op":"set_port","part":"MINI_HDMI","pad_w":1.4,"pad_h":1.4}],"",""],
+["board","Make an enclosure out of PETG 2 mm thick",[{"op":"design_enclosure","asset":"asm-starter","wall":2},{"op":"set_body_material","body":"Shell","material":"petg"},{"op":"set_body_material","body":"Cap","material":"petg"}],"",""],
+["case","make it out of aluminium 2 mm thick",[{"op":"design_enclosure","asset":"asm-starter","wall":2},{"op":"set_body_material","body":"Shell","material":"al6061"},{"op":"set_body_material","body":"Cap","material":"al6061"}],"",""],
+["board","A black case with a sliding lid",[{"op":"design_enclosure","asset":"asm-starter","architecture":"slide"},{"op":"set_body_color","body":"Shell","color":"#1d1f21"},{"op":"set_body_color","body":"Cap","color":"#1d1f21"}],"","sliding lid"],
+["board","red case with a black sliding lid",[{"op":"design_enclosure","asset":"asm-starter","architecture":"slide"},{"op":"set_body_color","body":"Shell","color":"#c0392b"},{"op":"set_body_color","body":"Cap","color":"#1d1f21"}],"",""],
+["clamshell","walls 1.2 mm",[{"op":"design_enclosure","asset":"asm-starter","wall":1.2}],"","(wall 1.6 mm). Wall raised to 1.6 mm"],
+["slide","walls 1.2 mm",[{"op":"design_enclosure","asset":"asm-starter","wall":1.2}],"","(wall 2 mm). Wall raised to 2 mm"],
+["clamshell","no screws",[],"","The screws stay"],
+["snap","use M3 screws",[],"","No screws were added"],
+["snap","no screws",[],"","It has no screws"],
+["slide","with screws",[],"","No screws were added"],
+["case","no screws",[{"op":"design_enclosure","asset":"asm-starter","screws":false}],"","without screws"],
+["case","push fit cap, no screws",[{"op":"design_enclosure","asset":"asm-starter","screws":false}],"","without screws"],
+["slide","round the corners 6 mm",[],"","leave the top corners 1 mm at most"]
 ]

@@ -252,7 +252,7 @@ export function createSession(k, { log = () => {} } = {}) {
       yBottom: sp.yBottom ?? 0, xFront: sp.xFront ?? null, xRear: sp.xRear ?? null,
       stations: sp.stations, print: sp.print, bedName: sp.bedName, referencePlasticMm3: sp.referencePlasticMm3,
       bed: project.settings?.printVolume || bedSize(), fastener: f.fastener,
-      cap: { ...(sp.cap || {}), type: f.cap === 'none' ? 'none' : 'plug-screws' },
+      cap: { ...(sp.cap || {}), type: f.cap === 'none' ? 'none' : 'plug-screws', ...(f.cap === 'push-fit' ? { screwPositions: [] } : {}) }, // a push-fit cap is the same plate with no screws through it
       texture: { ...(sp.texture || {}), density: num(f.textureDensity || '1'), depth: num(f.textureDepth || '0.7'), gap: num(f.textureGap || '1.1'), seed: num(f.textureSeed || '11') },
     };
   }

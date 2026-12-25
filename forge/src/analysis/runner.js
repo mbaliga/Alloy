@@ -11,6 +11,7 @@ import { prepareInput } from '../../../packages/core/src/analysis/setup.js';
 import { inputsHash, finalizeResult, validateResult, summaryOf, checkOutcome } from './result.js';
 import { flagRows } from './risk.js';
 import { assumedFor } from '../../../packages/core/src/analysis/defaults.js';
+import { TE_ID } from '../../../packages/core/src/vents.js';
 import { sampleVoxel } from '../../../packages/core/src/ext/overlay.js';
 
 /** Mean of the finite cells within one voxel of a point (a bolt hole is air in the grid, so the cell itself may hold no value). null when there is none. */
@@ -19,6 +20,9 @@ function probeVoxel(field, [x, y, z]) {
   for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) for (const dz of [-1, 0, 1]) { const v = sampleVoxel(field, x + dx * h, y + dy * h, z + dz * h); if (Number.isFinite(v)) { sum += v; n++; } }
   return n ? sum / n : null;
 }
+
+/** The packages that read the list of vents stored with the heat estimate (packages/core/src/vents.js). */
+const READS_VENTS = new Set(['xyz.mdhv.thermal-3d', 'xyz.mdhv.airflow']);
 
 export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs = 10 * 60 * 1000 }) {
   const last = new Map(); // `${ext}/${analysis}` -> most recent result in this session
@@ -56,7 +60,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     const item = (((pkg.manifest.contributes || {}).analyses) || []).find((a) => a.id === analysisId) || {};
     if (!noUpstream && (item.upstream || []).length) input.upstream = await upstreamOf(P, build, item);
     // the duty profile and the joints belong to the durability analyses (item.flags): editing them must not throw away a Strength or Thermal result they build on
-    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, ...(item.flags ? {} : { joints: undefined }), conditions: { ...input.setup.conditions, limits: undefined, ...(item.flags ? {} : { duty: undefined }) }, upstream: input.upstream || null }, bodies: input.bodies, extData: (P && P.ext && P.ext[ext]) || null });
+    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, ...(item.flags ? {} : { joints: undefined }), conditions: { ...input.setup.conditions, limits: undefined, ...(item.flags ? {} : { duty: undefined }) }, upstream: input.upstream || null }, bodies: input.bodies, extData: (P && P.ext && P.ext[ext]) || null, ...(READS_VENTS.has(ext) ? { vents: ((P && P.ext && P.ext[TE_ID]) || {}).vents || null } : {}) }); // the list of vents can change with the shape left as it is (typed in by hand, or a step renamed into a vent)
     return { pkg, input, hash };
   }
 

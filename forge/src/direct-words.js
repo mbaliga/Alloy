@@ -4,7 +4,7 @@
 import { applyOps } from '../../packages/core/src/model.js';
 import { bodyNames, madeBodies } from '../../packages/core/src/bodies.js';
 import { fieldValue, isLinked } from '../../packages/core/src/expr.js';
-import { stationsForAI } from '../../packages/core/src/enclosure-stations.js';
+import { caseSize, lowers, sizeEdit } from '../../packages/core/src/enclosure-stations.js';
 import { boardPart } from '../../packages/core/src/analysis/defaults.js';
 import { autoRows } from '../../packages/core/src/vent-rows.js';
 import { densityText, massOf } from '../../packages/core/src/weight.js';
@@ -43,6 +43,7 @@ export function caseBodies(P) {
   const e = encOf(P); if (!e) return [];
   const made = madeBodies(P); return [e.body || 'Shell', e.capBody || 'Cap'].filter((n, i, a) => made.has(n) && a.indexOf(n) === i);
 }
+const SLIDES = /\bslid(?:e|ing)[- ](?:lid|top|cover)\b|\b(?:lid|top|cover) (?:that|which) slides\b/;
 /** The bodies the words mean: one named in full, the lid, the case, else every body when there is only one. */
 function targets(t, P) {
   const names = [...bodyNames(P)].filter((n) => madeBodies(P).has(n)), named = names.filter((n) => new RegExp(`(^|[^a-z0-9])${n.toLowerCase().replace(/[^a-z0-9]+/g, '[^a-z0-9]+')}([^a-z0-9]|$)`).test(t)), cb = caseBodies(P);
@@ -55,21 +56,7 @@ function targets(t, P) {
 const MATERIALS = [[/\bpetg\b/, 'petg', 'PETG'], [/\bpla\b/, 'pla', 'PLA'], [/\basa\b/, 'asa', 'ASA'], [/\babs\b/, 'abs', 'ABS'], [/\b(?:nylon|pa ?12)\b/, 'pa12', 'PA12'], [/\b(?:polycarbonate|pc)\b/, 'pc', 'PC'], [/\balumini?um\b/, 'al6061', 'aluminium 6061'], [/\bstainless(?: steel)?\b/, 'stainless-304', 'stainless steel 304']];
 
 // ───────── sizes: x = length, z = width, y = height of the enclosure frame
-/** Outer size of the designed case from its own table: { length, width, height, stations }. */
-export function caseSize(P) {
-  const st = stationsForAI(P), e = encOf(P); if (!st || !e) return null;
-  const s = st.stations; // the rear cap sits flush inside the opening, so it adds no length
-  return { length: r2(s[s.length - 1].x_mm - s[0].x_mm), width: r2(2 * Math.max(...s.map((q) => Math.max(q.half_width_bottom_mm, q.half_width_top_mm)))), height: r2(Math.max(...s.map((q) => q.y_top_mm)) - Math.min(...s.map((q) => q.y_bottom_mm))), stations: s };
-}
-function sizeOps(P, axis, by, size) {
-  const e = encOf(P), tab = e.spec.stations[e.style === 'bullet' ? 'bullet' : e.style === 'organic' && e.spec.stations.organic ? 'organic' : 'monolith'] || [];
-  if (axis === 'length') { // the front moves; the rear is where the parts go in and the cap sits
-    const front = Math.min(...((P.pcb || {}).components || []).filter((c) => c.box).map((c) => c.box[0]));
-    return size.stations.filter((q) => typeof tab[q.i]?.[0] === 'number' && q.x_mm <= front + 0.01 || q.i <= 1 && typeof tab[q.i]?.[0] === 'number').map((q) => ({ i: q.i, x_mm: r2(q.x_mm - by) }));
-  }
-  if (axis === 'width') return size.stations.map((q) => ({ i: q.i, half_width_bottom_mm: r2(q.half_width_bottom_mm + by / 2), half_width_top_mm: r2(q.half_width_top_mm + by / 2) }));
-  return size.stations.map((q) => ({ i: q.i, y_top_mm: r2(q.y_top_mm + by) }));
-}
+export { caseSize };
 // "the antenna is 20 mm long", "add a cylinder 20 mm tall": the size of something else is never put on the case
 const WHOLE = new RegExp(`^(?:it|this|that|everything|whole|entire|overall|total|outer|outside|thing|design|size|body|dimensions?|length|width|height|depth|new|make|want|need|be|is|to|at|by|of|about|around|exactly|least|most|sure|certain|more|than|less|no|not|up|max|maximum|min|minimum|under|below|another|extra|bit|little|so|now|and|with|but|also|then|just|set|change|increase|decrease|reduce|raise|lower|extend|shrink|grow|stretch|widen|lengthen|shorten|the|a|an|my|its|keep|get|have|has|give|i|we|us|me|should|must|would|like|enclosure|case|casing|housing|box|shell|pcb|lid|cap|cover|bottom|top|floor|cut|trim|take|add|from|off|on|in|for|which|x|mm|long|wide|high|tall|deep|if|possible|please|again|\\d+(?:\\.\\d+)?|front|back|rear|left|right|side|end)$`);
 function sizedThing(t, q, P) {
@@ -148,7 +135,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     if (paint.length) { // the words for one body win over the words for all of them
       const single = new Set(paint.filter((p) => !p.wide).flatMap((p) => p.to)), done = new Set();
       for (const p of paint) { const tg = p.to.filter((b) => (!p.wide || !single.has(b)) && !done.has(b)); cut(p.c.word); if (!tg.length) continue; for (const b of tg) { done.add(b); ops.push({ op: 'set_body_color', body: b, color: p.c.hex }); } said.push(`${tg.join(' and ')} ${p.c.word}`); }
-      t = t.replace(/\b(?:colou?r(?:ed)?|paint(?:ed)?|dye|matte?|glossy)\b/g, ' ').replace(LID, ' '); if (!P.features.length) t = t.replace(LID, ' ');
+      t = t.replace(/\b(?:colou?r(?:ed)?|paint(?:ed)?|dye|matte?|glossy)\b/g, ' '); if (!SLIDES.test(t)) { t = t.replace(LID, ' '); if (!P.features.length) t = t.replace(LID, ' '); } // "a black case with a sliding lid": how it closes is read after the colour
     }
 
     // material
@@ -221,8 +208,8 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
         if (Math.abs(by) < 0.05) { said.push(q.bound ? `the case is ${S(cur)} mm ${word2}, ${q.bound === 'least' ? 'at least' : 'within'} the ${S(q.mm)} mm asked` : `already ${S(cur)} mm ${word2}`); continue; }
         if (axis === 'length' && by < 0) { no(`The parts set the length, ${S(cur)} mm now. Say "smaller" to fit closer around them.`); continue; }
         const low = end && end[1] !== 'top' && q.how === 'by' ? (/\bhigher\b/.test(q.text) ? -1 : 1) * Math.abs(q.mm) : 0; // "2 mm deeper at the bottom": the floor goes down, the top stays
-        const op = { op: 'set_enclosure_stations', stations: low ? size.stations.map((x) => ({ i: x.i, y_bottom_mm: r2(x.y_bottom_mm - low) })) : sizeOps(P, axis, by, size) };
-        try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)})${low ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
+        const op = { op: 'set_enclosure_stations', stations: sizeEdit(P, low ? 'floor' : axis, low || by, size) };
+        try { applyOps(P, [op], { actor: 'user' }); ops.push(op); said.push(`the case is ${S(low ? cur + low : to)} mm ${word2} (was ${S(cur)})${low || (axis === 'height' && lowers(P, by)) ? ', the floor moved' : ''}`); } catch (x) { no(`The case stays ${S(cur)} mm ${word2}: ${plainErr(x)}.`); }
       }
       if (list.length) t = t.replace(/\b(?:increase|decrease|reduce|extend|raise|lower|widen|lengthen|shorten|shrink|grow|stretch|cut|trim|overall|total|outside)\b/g, 'change');
       const how = /\b(?:longer|wider|narrower|taller|deeper|flatter|shorter)\b|\b(?:increase|raise|reduce|decrease|lower|change|set|extend) (?:the |its )?(?:length|width|height|depth)\b|\bless (?:tall|high|wide|long|deep)\b/.exec(t);

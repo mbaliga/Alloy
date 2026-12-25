@@ -15,6 +15,7 @@ import { autoSpec } from '../templates/pcb-enclosure/index.js';
 import { orientOf, orientBox, turn, IDENTITY, previewCache } from './assembly.js';
 import { shapesMode, outlineOfVerts, partVerts } from './part-shapes.js'; // E5: keep-outs that follow the part's shadow
 import { effAsset, live, offOf } from './part-ops.js';
+import { putSetup, stashSetup, setupOf, forgetShapes } from './yours.js'; // what a person set on a part goes over to the keep-out made in its place
 import { MAX_COMPONENTS, clusterBoxes, kindOfPart, NO_AUTO_OPENING } from './device.js';
 
 export const TAGS = [['', 'Tag…'], ['board', 'board'], ['component', 'component'], ['keepout', 'keep-out'], ['keep', 'keep original'], ['case', 'original case']];
@@ -44,7 +45,7 @@ export function setOrient(project, assetId, axis, dir = 1) {
   const P = clone(project);
   const a = P.assets[assetId];
   if (!a || a.kind !== 'assembly') throw new Error('not an imported assembly');
-  a.orient = axis ? turn(orientOf(a), axis, dir) : [...IDENTITY];
+  a.orient = axis ? turn(orientOf(a), axis, dir) : [...IDENTITY]; forgetShapes(P, assetId);
   return P;
 }
 
@@ -60,8 +61,12 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
   if (!a || a.kind !== 'assembly') throw new Error('not an imported assembly');
   const pcb = Object.assign(emptyPcb(), P.pcb || {});
   const keepOld = (pcb.components || []).filter((c) => c.source !== assetId);
+  // the same solid keeps the name its keep-out had: heat, openings, extra room and types go by it
+  const was = (pcb.components || []).filter((c) => c.source === assetId), wasPart = new Map(was.filter((c) => typeof c.part === 'number').map((c) => [c.part, c])), wasGroup = new Map(was.filter((c) => Array.isArray(c.members)).map((c) => [c.members.join(), c]));
+  const setup = (i) => (wasPart.has(i) ? setupOf(wasPart.get(i)) : a.parts[i].setup || null), mark = new Set();
   const used = new Set(keepOld.map((c) => c.name));
-  const uniq = (n) => { let k = n, i = 2; while (used.has(k)) k = `${n} ${i++}`; used.add(k); return k; };
+  const wraps = (p) => live(p) && ['board', 'component', 'keepout'].includes(p.tag); for (const [i, c] of wasPart) if (a.parts[i] && wraps(a.parts[i])) used.add(c.name);
+  const uniq = (n, old) => { if (old) return old.name; let k = n, i = 2; while (used.has(k)) k = `${n} ${i++}`; used.add(k); return k; };
   const comps = [], keeps = (pcb.keep || []).filter((k) => k.source !== assetId), kept = [];
   const M = orientOf(a);
   const ea = effAsset(a); // deleted solids are left out; moved ones are where they were moved to
@@ -81,30 +86,36 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
     if (!live(p0)) continue;
     const p = { ...p0, bbox: orientBox(ea.parts[idx].bbox, M) }; // the enclosure frame
     if (p.tag === 'board' || p.tag === 'component' || p.tag === 'keepout' || p.tag === 'keep') kept.push({ source: assetId, part: idx });
-    if (p.tag === 'board') comps.push({ _o: idx, name: uniq(safe(p.name, p.i)), kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
+    if (p.tag === 'board') comps.push({ _o: idx, name: uniq(safe(p.name, p.i), wasPart.get(idx)), kind: 'box', role: 'board', box: boxOf(p.bbox), source: assetId, part: idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 } });
     else if (p.tag === 'component') wrapped.push({ idx, p, box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox) });
-    else if (p.tag === 'keepout') comps.push({ _o: idx, name: uniq(safe(p.name, p.i)), kind: 'box', role: 'keepout', box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox), ...(real ? withOutline(idx) : {}), source: assetId, part: idx, clearance: 'normal' });
+    else if (p.tag === 'keepout') comps.push({ _o: idx, name: uniq(safe(p.name, p.i), wasPart.get(idx)), kind: 'box', role: 'keepout', box: real ? realBox(idx, boxOf(p.bbox)) : boxOf(p.bbox), ...(real ? withOutline(idx) : {}), source: assetId, part: idx, clearance: 'normal' });
     else if (p.tag === 'keep') keeps.push({ name: uniq(safe(p.name, p.i)), source: assetId, pi: idx, ...(offOf(p0).some((v) => v) ? { offset: offOf(p0).slice() } : {}), part: { bbox: { min: p0.bbox.min, max: p0.bbox.max } }, boxes: [boxOf(p.bbox)] }); // part.bbox stays in the STEP frame: the kernel finds the solid by it, then turns it
   }
   // which wrapped parts get a keep-out of their own
   const slots = Math.max(1, MAX_COMPONENTS - comps.length);
   let single = wrapped, merge = [];
   if (wrapped.length > slots) {
-    const small = (w) => w.p.role !== 'sticks' && boxVol(w.box) < SMALL_VOL;
-    const big = wrapped.filter((w) => !small(w)).sort((x, y) => boxVol(y.box) - boxVol(x.box)), sm = wrapped.filter(small);
+    const mine = (w) => !!setup(w.idx), small = (w) => w.p.role !== 'sticks' && !mine(w) && boxVol(w.box) < SMALL_VOL; // a part with a mass, a limit or a lock of its own is never merged away
+    const big = wrapped.filter((w) => !small(w)).sort((x, y) => mine(y) - mine(x) || boxVol(y.box) - boxVol(x.box)), sm = wrapped.filter(small);
     const keepSingle = Math.max(1, slots - CLUSTER_SLOTS);
     single = big.slice(0, keepSingle); merge = [...big.slice(keepSingle), ...sm];
     // a small part inside another keep-out (grown by 0.2 mm) needs none of its own
     const cover = [...comps.map((c) => c.box), ...single.map((w) => w.box)];
     merge = merge.filter((w) => !cover.some((b) => inside(w.box, b, 0.2)));
   }
-  for (const w of single) comps.push({ _o: w.idx, name: uniq(safe(w.p.name, w.p.i)), kind: 'box', role: 'component', box: w.box, ...(real ? withOutline(w.idx) : {}), source: assetId, part: w.idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 }, ...flags(w.p) });
+  for (const w of single) comps.push({ _o: w.idx, name: uniq(safe(w.p.name, w.p.i), wasPart.get(w.idx)), kind: 'box', role: 'component', box: w.box, ...(real ? withOutline(w.idx) : {}), source: assetId, part: w.idx, clearance: 'normal', insert: 'rear', cradle: { t: 1.2, rear: true }, wall: { extra: 1.0 }, ...flags(w.p) });
   if (merge.length) {
     const cl = clusterBoxes(merge.map((w) => ({ i: w.idx, box: w.box })), Math.max(1, MAX_COMPONENTS - comps.length));
-    cl.forEach((c, k) => comps.push({ _o: Math.min(...c.members), name: uniq(`Small parts ${k + 1} x${c.members.length}`), kind: 'box', role: 'component', box: c.box, source: assetId, members: c.members, clearance: 'normal', insert: 'rear', wall: { extra: 1.0 } }));
+    for (const c of cl) { const o = wasGroup.get(c.members.join()); if (o) used.add(o.name); }
+    cl.forEach((c, k) => comps.push({ _o: Math.min(...c.members), name: uniq(`Small parts ${k + 1} x${c.members.length}`, wasGroup.get(c.members.join())), kind: 'box', role: 'component', box: c.box, source: assetId, members: c.members, clearance: 'normal', insert: 'rear', wall: { extra: 1.0 } }));
   }
   comps.sort((x, y) => x._o - y._o); for (const c of comps) delete c._o; // the keep-outs follow the order of the solids in the file
   if (comps.length > 12) for (const c of comps) if (c.role !== 'board') delete c.cradle; // with this many keep-outs a sleeve around each would fill the body: only the board keeps its cradle
+  const replaced = [];
+  for (const c of comps) { putSetup(c, c.members ? setupOf(wasGroup.get(c.members.join())) : setup(c.part)); if (typeof c.part === 'number') { mark.add(c.part); delete a.parts[c.part].setup; } }
+  for (const c of was) { // a part that is left out now, or a group with other parts in it: what was set is kept on the part, or said
+    if (typeof c.part === 'number') { if (!mark.has(c.part)) stashSetup(a, c); } else if (Array.isArray(c.members) && !comps.some((x) => x.members && x.members.join() === c.members.join()) && setupOf(c)) replaced.push(`what was set on "${c.name}" went with it: its parts are grouped another way now`);
+  }
   pcb.components = [...keepOld, ...comps];
   pcb.keep = keeps;
   pcb.kept = [...(pcb.kept || []).filter((k) => k.source !== assetId), ...kept];
@@ -116,7 +127,7 @@ export function pcbFromTags(project, assetId, { addFeature = true } = {}) {
     P.features.push(defaultFeature('enclosure', { name: 'PCB enclosure', spec: autoSpec(pcb) }));
     added = true;
   }
-  return { project: P, components: comps.length, keeps: keeps.length, addedFeature: added, wrapped: kept.length, merged: merge.length };
+  return { project: P, components: comps.length, keeps: keeps.length, addedFeature: added, wrapped: kept.length, merged: merge.length, replaced };
 }
 const SMALL_VOL = 20, CLUSTER_SLOTS = 8;
 const boxVol = (b) => Math.max(b[1] - b[0], 0.01) * Math.max(b[3] - b[2], 0.01) * Math.max(b[5] - b[4], 0.01);

@@ -20,6 +20,14 @@ export function uniqueBody(project, result, base) {
   for (let i = 2; ; i++) if (!taken.has(stem + i)) return stem + i;
 }
 
+/** The body an imported file makes: its name in its own letters, up to 60 characters, and never the name of a body that is there already (two bodies of one name are joined into one). */
+export function importedBody(project, result, name) {
+  const taken = new Set([...[...(result?.bodies || []), ...(result?.refs || [])].map((b) => b.name), ...Object.keys(project.bodies || {})]);
+  for (const f of project.features || []) for (const k of ['body', 'capBody', 'other', 'into']) if (f[k]) taken.add(f[k]);
+  const base = [...String(name || '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N}-]+/gu, '_').replace(/^_+|_+$/g, '')].slice(0, 56).join('') || 'Import';
+  let to = base; for (let i = 2; taken.has(to); i++) to = `${base}_${i}`; return to;
+}
+
 /** Why a change may not be made: it would change something the user locked. '' when it may. */
 export function lockRefusal(before, after) { const lost = lockBroken(before, after); return lost ? `${lost[0].toUpperCase() + lost.slice(1)} is locked, and this would change it. Unlock it first.` : ''; }
 /** The body shown alone, or null: a name nothing in the model has any more hides nothing. */

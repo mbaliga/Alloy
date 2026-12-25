@@ -1,6 +1,6 @@
 // The prompt that works without an AI model, as a table: each sentence with the changes it must make, or the words it must give back.
 // The table is test_prompt_corpus.json, one line a sentence: [where it is said, sentence, ops, analysis run, words the reply must hold].
-// Where: "board" (the example board, no case yet), "case" (with its case), "names board" and "names" (the same with parts called J1, J10, J11, U1, SW1, R1, R10),
+// Where: "board" (the example board, no case yet), "case" (with its case), "names board" and "names" (the same with parts called J1, J10, J11, U1, SW1, R1, R10), "clamshell", "snap", "slide" (the board in a case that closes that way),
 // or a tapped thing: "top", "side" (a point on the case), "hdmi", "soc" (a part), "shell" (the case). An empty list of ops means that nothing may change.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { planFocus } from './src/local-focus.js';
 const apply = (P, ops) => applyOps(P, ops, { actor: 'user' }).project, ASM = 'asm-starter';
 const board = starterProject(), named = starterProject(), NAMES = { MINI_HDMI: 'J1', USB_DATA: 'J10', USB_POWER: 'J11', CAMERA_CONNECTOR: 'SW1', RUN_PADS: 'R1', TV_PADS: 'R10' };
 for (const p of named.assets[ASM].parts) p.name = NAMES[p.name] || (/^RP3A0/.test(p.name) ? 'U1' : p.name);
-const PROJECTS = { board, 'names board': named, case: apply(board, [{ op: 'design_enclosure' }]), names: apply(named, [{ op: 'design_enclosure' }]) };
+const PROJECTS = { board, 'names board': named, case: apply(board, [{ op: 'design_enclosure' }]), names: apply(named, [{ op: 'design_enclosure' }]), ...Object.fromEntries(['clamshell', 'snap', 'slide'].map((architecture) => [architecture, apply(board, [{ op: 'design_enclosure', architecture }])])) };
 const part = (re) => { const i = board.assets[ASM].parts.findIndex((p) => re.test(p.name)); return { kind: 'part', asset: ASM, i, name: board.assets[ASM].parts[i].name, tag: 'component' }; };
 const TAPPED = { top: { kind: 'point', body: 'Shell', point: [0, 13, 0], face: '+y', normal: [0, 1, 0] }, side: { kind: 'point', body: 'Shell', point: [0, 5, 18.1], face: '+z', normal: [0, 0, 1] }, hdmi: part(/^MINI_HDMI/), soc: part(/^RP3A0/), shell: { kind: 'body', name: 'Shell' } };
 const bodies = [{ name: 'Shell', volume: 9000, bbox: { min: [-34.4, -3.9, -18.1], max: [33, 13, 18.1] } }, { name: 'Cap', volume: 2000, bbox: { min: [33, -3.9, -18.1], max: [36, 13, 18.1] } }];

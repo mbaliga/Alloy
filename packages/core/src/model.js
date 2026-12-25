@@ -17,7 +17,8 @@ import { caseFaces, followFaces, followLines, rememberFace, rereadFace, facesMov
 import { orientOf, orientBox } from './assembly.js';
 import { originalCase } from './assembly-design.js';
 import { setPort, setPartClearance } from './port-ops.js';
-import { partOp, effAsset } from './part-ops.js';
+import { partOp, effAsset, leaveOut } from './part-ops.js';
+import { overwriteComponent } from './yours.js'; // which fields of a made thing are the person's
 import { wrapInfo } from './device.js';
 import { MODELLING_TYPES, extraBodies } from './modelling-types.js';
 import { ORGANIC_TYPES, validateOrganic } from './organic-types.js'; // ORGANIC
@@ -232,8 +233,11 @@ export function fieldsFor(type) {
   return withPos.concat(COMMON_TAIL);
 }
 
-let uid = 1;
-export function newId() { return 'f' + (uid++).toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+const ID_CHARS = '0123456789abcdefghjkmnpqrstvwxyz'; // no i, l, o or u to misread, as in packages/doc/src/ids.js
+/** The id of a new step: random and long enough (60 bits) that two sessions, or two copies of a project, never make the same one. */
+export function newId() { return 'f' + [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map((b) => ID_CHARS[b & 31]).join(''); }
+/** Steps that share an id (older files could hold some): the first keeps it, because everything that looks a step up by id finds that one, and the others get their own. */
+function ownIds(features) { const seen = new Set(); for (const f of features) { if (typeof f.id !== 'string' || !f.id || seen.has(f.id)) f.id = newId(); seen.add(f.id); } }
 
 export function defaultFeature(type, over = {}) {
   const T = typeDef(type);
@@ -283,6 +287,7 @@ export function migrate(p) {
   if (!KERNELS.includes(out.settings.kernel)) out.settings.kernel = 'manifold';
   out.pcb = Object.assign(emptyPcb(), out.pcb || {});
   for (const k of ['params', 'features']) out[k] = Array.isArray(out[k]) ? out[k].filter((x) => x && typeof x === 'object') : []; // a damaged file must not keep the app from starting
+  ownIds(out.features);
   for (const k of ['bodies', 'assets']) if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) out[k] = {};
   const drawn = new Set(); for (const f of out.features) if (f.type === 'sketch') { if (drawn.has(f.name)) f.name = freshName(out, f.name || 'Sketch'); drawn.add(f.name); } // two sketches with one name: the first is the one in use, so the others get their own
   if (!Array.isArray(out.extensions)) out.extensions = [];
@@ -483,7 +488,7 @@ export function applyOps(project, ops, opts = {}) {
       case 'update_feature': {
         const f = findFeature(P, op.id);
         if (!f) throw new Error(`no feature "${op.id}"`);
-        guard(P, f, 'edit');
+        guard(P, f, 'edit'); const tableWas = JSON.stringify(f.spec && f.spec.stations);
         if (op.set && 'body' in op.set) guardBody(P, String(op.set.body), f.op);
         if (op.set) for (const b of extraBodies({ ...f, ...op.set })) guardBody(P, b, 'add');
         const merged = normalizeFeatureFields({ ...f, ...(op.set || {}), type: f.type });
@@ -493,6 +498,10 @@ export function applyOps(project, ops, opts = {}) {
         for (const k of changed) if (k === 'name') renameStep(P, f, merged.name); else f[k] = merged[k];
         if (f.on && changed.some((k) => /^(?:pos|dir|body)$/.test(k))) rereadFace(P, f, !changed.includes('dir') && !changed.includes('body')); // moved by hand: it may be on another side now
         if ('suppressed' in (op.set || {})) f.suppressed = !!op.set.suppressed;
+        if (f.type === 'enclosure' && changed.includes('cap') && f.spec && f.spec.compact) { // screws or none is more than a word: their holes are in the table of the case
+          const id = Object.keys(P.assets || {}).filter((k) => P.assets[k] && P.assets[k].kind === 'assembly').pop(); if (id && f.cap !== 'none') { const d = designEnclosure(P, id, { cap: f.cap }); P = d.project; log.push(...refitLog(d)); }
+        }
+        if (f.type === 'enclosure' && changed.includes('spec') && f.spec && JSON.stringify(f.spec.stations) !== tableWas) f.spec.stationsEdited = true;
         log.push(`~ "${f.name}": ${[...changed, ...('suppressed' in (op.set || {}) ? ['suppressed'] : [])].join(', ')}`);
         break;
       }
@@ -536,12 +545,12 @@ export function applyOps(project, ops, opts = {}) {
       }
       case 'set_pcb_component': {
         const c = op.component || {};
-        if (!/^[A-Za-z_][\w -]*$/.test(c.name || '')) throw new Error('pcb component needs a name');
         validateComponent(c);
         P.pcb = Object.assign(emptyPcb(), P.pcb || {});
         const i = P.pcb.components.findIndex((x) => x.name === c.name);
+        if (i < 0 && !/^[A-Za-z_][\w -]*$/.test(c.name || '')) throw new Error('pcb component needs a name'); // one made from a part keeps the name the part gave it, also when that starts with a digit
         if (i >= 0 && P.pcb.components[i].locked) throw new Error(`pcb component "${c.name}" is locked by the user`);
-        if (i >= 0) { P.pcb.components[i] = c; log.push(`~ pcb component "${c.name}"`); } else { P.pcb.components.push(c); log.push(`+ pcb component "${c.name}"`); }
+        if (i >= 0) { P.pcb.components[i] = overwriteComponent(P.pcb.components[i], c); log.push(`~ pcb component "${c.name}"`); } else { P.pcb.components.push(c); log.push(`+ pcb component "${c.name}"`); }
         break;
       }
       case 'remove_pcb_component': {
@@ -549,6 +558,7 @@ export function applyOps(project, ops, opts = {}) {
         const i = P.pcb.components.findIndex((x) => x.name === op.name);
         if (i < 0) throw new Error(`no pcb component "${op.name}"`);
         if (P.pcb.components[i].locked) throw new Error(`pcb component "${op.name}" is locked by the user`);
+        const out = leaveOut(P, P.pcb.components[i]); if (out) { log.push(...out); break; } // made from a part of the board: a later design would make it again
         P.pcb.components.splice(i, 1); log.push(`− pcb component "${op.name}"`); break;
       }
       case 'set_port': { log.push(...setPort(P, op)); break; } // one connector opening: size, shift, remove (stored in pcb.portOverrides, kept by design_enclosure)
@@ -566,7 +576,7 @@ export function applyOps(project, ops, opts = {}) {
         const ef = P.features.find((f) => f.type === 'enclosure');
         for (const id of srcs) {
           if (ef && featureLocked(P, ef)) { log.push('! the enclosure is locked, so it was not fitted again'); break; }
-          if (ef) { const d = designEnclosure(P, id, {}); P = d.project; log.push('~ the enclosure was fitted again with the same settings'); }
+          if (ef) { const d = designEnclosure(P, id, {}); P = d.project; log.push('~ the enclosure was fitted again round the parts as they are kept out now', ...refitLog(d)); }
           else P = pcbFromTags(P, id, { addFeature: false }).project;
         }
         break;
@@ -579,7 +589,7 @@ export function applyOps(project, ops, opts = {}) {
         if (cp && (cp.opening || cp.stick) && cp.source && P.assets?.[cp.source]?.kind === 'assembly') {
           const ef = P.features.find((f) => f.type === 'enclosure');
           if (ef && featureLocked(P, ef)) log.push(`! ${cp.name} still has its opening: the enclosure is locked, so it was not fitted again`);
-          else { const d = designEnclosure(P, cp.source, {}); P = d.project; log.push(`~ ${cp.name} now stays inside under the ${op.op === 'add_button' ? 'button cap' : 'light pipe'}: the enclosure was fitted again with the same settings`); }
+          else { const d = designEnclosure(P, cp.source, {}); P = d.project; log.push(`~ ${cp.name} now stays inside under the ${op.op === 'add_button' ? 'button cap' : 'light pipe'}: the enclosure was fitted again round it`, ...refitLog(d)); }
         }
         break;
       }
@@ -717,6 +727,9 @@ export function applyOps(project, ops, opts = {}) {
   }
   return { project: P, log };
 }
+
+/** What a refit nobody asked for by name has to say: what it could not keep, and what is built another way than was set. */
+const refitLog = (d) => [...d.summary.raised, ...d.summary.dropped.map((l) => `replaced: ${l}`)].map((l) => '~ ' + l);
 
 /** An imported assembly as the AI sees it: the 30 biggest solids by name, size and tag (sizes in the enclosure frame), not the bytes. */
 function assemblyForAI(a) {

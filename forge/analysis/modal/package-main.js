@@ -294,7 +294,7 @@ function wallFeatureOf(input, body) { return (input.project.features || []).find
 /** Typed-op proposals that stiffen a body: a thicker wall (the enclosure feature, +0.8 mm) and a rib block at a point `at` (mm). */
 function stiffenProposals(input, body, at, where = 'the point of largest modal stress') {
   const out = [], enc = wallFeatureOf(input, body);
-  if (enc) { const w = Number(enc.wall), nw = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; out.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${nw} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: nw } }] }); }
+  const tw = enc && thickerWall(enc); if (tw) { out.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${tw.to} mm on "${enc.name || enc.type}" (more stiffness, so every mode moves up; the enclosure is regenerated)`, ops: tw.ops }); }
   out.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${body}" at ${where} (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body, name: 'Rib at mode peak', size: [10, 6, 1.6], anchor: 'center', pos: at.map((v) => +v.toFixed(2)) } }] });
   return out;
 }
@@ -475,7 +475,7 @@ async function runModal(input, ctx) {
   warnings.push(...MODAL_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   const cap = (arr, n) => arr.slice(0, n);
   for (const f of flags) f.why = String(f.why).slice(0, 400);
-  return { summary: rows, fields: cap(fields, MAX_MODAL_FIELDS), warnings, flags, modes, blocks: resBlocks, validity: 'estimate', unused: model.unused };
+  return { summary: rows, fields: cap(fields, MAX_MODAL_FIELDS), warnings, flags: ownFlagIds(flags), modes, blocks: resBlocks, validity: 'estimate', unused: model.unused };
 }
 
 async function loadModalSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

@@ -504,6 +504,25 @@ const ASSUMPTIONS = [
 ];
 
 
+// ───────── shared source: names.js ─────────
+// Shared by the durability packages (bundled in by tools/bundle-ext.mjs): names a part or a body gives to a result, and the thicker wall they all propose.
+/** A piece of a metric name for a part or a body: letters, digits, _ . and - only, at most `max` long, and its own even when two names come to the same letters. `used` is a Set kept by the caller. */
+function ownName(used, name, max = 36) {
+  const base = String(name == null ? '' : name).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max) || 'part';
+  let s = base; for (let i = 2; used.has(s); i++) s = `${base.slice(0, max - 4)}_${i}`; used.add(s); return s;
+}
+/** Two flags never share an id: a second one gets a number. Mutates and returns the list. */
+function ownFlagIds(flags) {
+  const seen = new Set(); for (const f of flags) { const id = f.id; for (let i = 2; seen.has(f.id); i++) f.id = `${id.slice(0, 75)}_${i}`; seen.add(f.id); } return flags;
+}
+/** The ops for a wall 0.8 mm thicker, and its new size in words. A case that was made round a board is fitted again, so its outside, its closings and its vents follow the wall; on any other step the number is changed. */
+function thickerWall(enc) {
+  const made = enc.type === 'enclosure' && enc.spec && enc.spec.compact, w = Number(enc.wall), now = Number.isFinite(w) ? w : made ? Number(enc.spec.compact.wall) : NaN;
+  if (made && now >= 6) return null; // the thickest wall a design takes
+  if (made) { const to = Math.min(6, +(now + 0.8).toFixed(2)); return { to: String(to), ops: [{ op: 'design_enclosure', wall: to }] }; }
+  const to = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; return { to, ops: [{ op: 'update_feature', id: enc.id, set: { wall: to } }] };
+}
+
 // ───────── package: package-main.js ─────────
 // Fatigue, thermal cycling and humidity (A6b): a plugin on the results of Structural (A3) and Thermal 3D (A2). Plain arithmetic, validity "estimate"
 // and never more. This file is concatenated after the joint model of the A6a package (examples/ext/joint-creep/main.js, up to its end-of-library marker)
@@ -581,7 +600,7 @@ function fatigueSettings(input) {
 function evaluateFatigue(input) {
   const setup = input.setup, conditions = setup.conditions, duty = conditions.duty || null, up = input.upstream || {}, joints = setup.joints || [];
   const cfg = fatigueSettings(input), validity = 'estimate';
-  const flags = [], rows = [], warnings = [], fields = [];
+  const flags = [], rows = [], warnings = [], fields = [], keys = new Set();
   const bodyMaterial = {}; for (const b of setup.bodies) bodyMaterial[b.name] = { ...b.material, assumed: b.assumed };
   const w0 = joints.length ? joints[0].where : [0, 0, 0];
   const flag = (f, quals) => flags.push({ ...f, confidence: confidenceOf(validity, quals) });
@@ -740,7 +759,7 @@ function evaluateFatigue(input) {
     const why = `${mat.name}: at the worst point the damage over ${years} years is ${Dw >= 100 ? '>100' : Dw.toPrecision(3)} (${dom}), a life of ${capY ? `over ${fmtBig(lifeY)} years (capped)` : `${fmtY(lifeY)} years`} (${Number.isFinite(lifeShots) ? `${capS ? 'over ' : ''}${fmtBig(lifeShots)} shots${capS ? ', capped' : ''}` : 'no shots'}) against the ${target} years targeted; equivalent amplitude ${fmtS(worstSar[iw])} MPa after the ${cfg.mean_stress} correction${humNote}, at ${Tf ? Tf[iw].toFixed(0) + ' °C (' + tempSource + ')' : tempSource}.${edge ? ' The peak is an edge artefact likely: confirm with the Alloy Runner (A4).' : ''}`.slice(0, 400);
     // fixes: typed ops
     const proposalsF = [], enc = (input.project.features || []).find((f) => (f.type === 'enclosure' || f.type === 'shell_box') && (f.type === 'enclosure' ? (f.body || 'Shell') === b.name || (f.capBody || 'Cap') === b.name : f.body === b.name) && f.wall);
-    if (enc) { const w = Number(enc.wall), nw = Number.isFinite(w) ? String(+(w + 0.8).toFixed(2)) : `(${enc.wall}) + 0.8`; proposalsF.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${nw} mm on "${enc.name || enc.type}" (more section, lower stress everywhere; the enclosure is regenerated)`, ops: [{ op: 'update_feature', id: enc.id, set: { wall: nw } }] }); }
+    const tw = enc && thickerWall(enc); if (tw) { proposalsF.push({ id: 'wall', label: `Thicker wall: ${enc.wall} to ${tw.to} mm on "${enc.name || enc.type}" (more section, lower stress everywhere; the enclosure is regenerated)`, ops: tw.ops }); }
     proposalsF.push({ id: 'rib', label: `Add a 10 x 6 x 1.6 mm rib block to "${b.name}" at the worst point (a union; check the fit and place it with Move)`, ops: [{ op: 'add_feature', feature: { type: 'box', body: b.name, name: `Rib at fatigue peak`, size: [10, 6, 1.6], anchor: 'center', pos: wh.map((v) => +v.toFixed(2)) } }] });
     flag({ id: `fatigue:${b.name}`.replace(/[^\w.:-]/g, '_').slice(0, 80), mechanism: 'fatigue', severity: sev, body: b.name, where: wh, metric: 'fatigue_life_years', value: lifeY, limit: target, margin, why,
       fix: { text: `Lower the peak stress where the damage is highest: a larger fillet or radius there (no fillet operation exists yet, model it by hand), a thicker wall, a rib, or a material with a better S-N curve${hum !== 'dry' ? ' and less moisture sensitivity' : ''}. Replace the typical fatigue data with your own S-N test to move the confidence off low.`, proposals: proposalsF } }, quals);
@@ -762,7 +781,7 @@ function evaluateFatigue(input) {
     }
     // rows
     const R = (metric, value, unit, where, capped) => rows.push({ metric, value: +Number(value).toPrecision(6), unit, ...(where ? { where } : {}), ...(capped ? { capped: true } : {}) }); // capped: the true value is above this one (the UI says "over … (capped)")
-    const key = safeName(b.name);
+    const key = ownName(keys, b.name, 24);
     R(`life_years.${key}`, lifeY, 'years', wh, capY); R(`damage.${key}`, Math.min(Dw, D_CAP), '', wh);
     if (Number.isFinite(lifeShots)) R(`life_shots.${key}`, lifeShots, 'shots', wh, capS);
     R(`damage_recoil.${key}`, Drec[iw], ''); R(`damage_thermal.${key}`, Dth[iw], ''); R(`damage_vibration.${key}`, Dvib[iw], '');
@@ -808,7 +827,7 @@ function evaluateFatigue(input) {
   }
   warnings.push(...FATIGUE_ASSUMPTIONS.map((a) => 'Assumption: ' + a));
   if (rows.length > 190) { warnings.push(`Only the first 190 of ${rows.length} summary rows are returned; the flags are complete.`); rows.length = 190; }
-  return { summary: rows, flags, fields, warnings, validity };
+  return { summary: rows, flags: ownFlagIds(flags), fields, warnings, validity };
 }
 /** The summary as a nested object, life_years.Shell -> out.life_years.Shell (for the validation harness, which reads one number per call). */
 function summaryMap(input) {

@@ -3,7 +3,7 @@ import Module from 'manifold-3d';
 import wasmBin from '../node_modules/manifold-3d/manifold.wasm';
 import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { renameStep, putStep } from '../../packages/core/src/recipe.js';
-import { selectionActions, renderSelBar, openCtxMenu, lockRefusal, soloOf, badParamName } from './selbar.js';
+import { selectionActions, renderSelBar, openCtxMenu, lockRefusal, soloOf, badParamName, importedBody } from './selbar.js';
 import { lockedUsers, TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from '../../packages/core/src/model.js';
 import { paramLabel, projectSummaryLine } from '../../packages/core/src/labels.js';
 import { build } from '../../packages/kernel/src/kernel.js';
@@ -15,13 +15,13 @@ import { checkMove } from './layers-tree.js';
 import { describeChange } from './describe.js';
 import { tipText, keymap } from './shortcuts.js';
 import { VIEWS } from './viewnav.js';
-import { frameOfProject } from '../../packages/core/src/sides.js';
+import { frameOfProject, sideWord } from '../../packages/core/src/sides.js';
 import { rememberFace, refreshFaces } from '../../packages/core/src/on-face.js';
 import { confirmDialog } from './confirm.js';
 import { toSTL, toOBJ, toSTEP, importFile, importAssembly, loadOcct, zipOne } from '../../packages/core/src/io.js';
 import { buildIdfProject, mountBoardImport } from './ecad/idf.js';
 import { previewCache, ensurePreview, storable } from '../../packages/core/src/assembly.js';
-import { guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
+import { readAgain, guessOrient, guessTags, applyGuess } from '../../packages/core/src/assembly-design.js';
 import { summaryOf, wrapSentence, recessText, sizeHint } from '../../packages/core/src/device.js';
 import { canFlush, flushPlan, recessedTips } from './flush-tips.js';
 import { keepEditing } from './keep-edit.js';
@@ -44,7 +44,7 @@ import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from '../../packages/core/src/native.js';
 import { runChecks } from '../../packages/core/src/checks.js';
 import { addDefaults, pickList, pointTable } from './modelling-ui.js'; // F8 modelling tools
-import { setCaseField } from './case-fields.js';
+import { setCaseField, refitNotes } from './case-fields.js';
 import { isHoleType, HOLE_FAMILY, HOLE_LABEL } from '../../packages/core/src/hole-types.js'; // HOLES
 import { mountTools } from './tools.js'; // the three creation tools: Feature, Draw, Modify
 import { organicAdd, organicInspector, organicStyle } from './organic-ui.js'; // ORGANIC
@@ -509,7 +509,7 @@ function renderParams() {
     const v = vals[p.name], pw = paramLabel(p.name), un = paramUnit(S.project, p.name), len = un === 'mm', pl = { ...pw, unit: un, text: un ? `${pw.name}, ${unitWord(un)}` : pw.name }, value = showValue(p.expr, un);
     const free = () => { const by = lockedUsers(S.project, p.name); if (by.length) { say(`${pl.name} also sets the size of ${by.slice(0, 3).map((f) => f.name).join(', ')}, which you locked. Unlock it first.`); blip(150, 0.1); } return !by.length; };
     const inp = h('input', { class: 'pe', value, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
-      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, unit: un, prev: value, apply: (expr, np) => { const r = applyOps(np, [{ op: 'set_param', name: p.name, expr: String(expr) }], { actor: 'user' }).project; for (const k of Object.keys(np)) delete np[k]; Object.assign(np, r); } }); } }); // through the op, so a case whose wall is this parameter is fitted again
+      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, unit: un, prev: value, apply: (expr, np) => { const r = applyOps(np, [{ op: 'set_param', name: p.name, expr: String(expr) }], { actor: 'user' }), notes = refitNotes(r.log); for (const k of Object.keys(np)) delete np[k]; Object.assign(np, r.project); if (notes.length) say(notes.join('. ') + '.'); } }); } }); // through the op, so a case whose wall is this parameter is fitted again
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
       h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
       h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + (pl.unit === 'mm' ? fmtLen(v) : +v.toFixed(3)) : '= ?'),
@@ -1084,10 +1084,10 @@ function openWizard() {
   const drawPorts = () => {
     portBox.textContent = '';
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
-      h('input', { value: p.name, class: 'pname', oninput: (e) => { p.name = e.target.value; judge(); } }),
-      h('select', { onchange: (e) => { p.side = e.target.value; judge(); } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, s))),
-      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `${p.name}: ${ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); judge(); } })),
-      h('button', { class: 'x', onclick: () => { w.ports.splice(i, 1); drawPorts(); judge(); } }, '×'))));
+      h('input', { value: p.name, class: 'pname', 'aria-label': `Cutout ${i + 1}: name`, oninput: (e) => { p.name = e.target.value; judge(); } }),
+      h('select', { 'aria-label': `Cutout ${i + 1}: side`, onchange: (e) => { p.side = e.target.value; judge(); } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, sideWord(s)))),
+      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `Cutout ${i + 1}: ${{ w: 'width', h: 'height' }[ph] || ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); judge(); } })),
+      h('button', { class: 'x', 'aria-label': `Remove cutout ${i + 1}`, title: 'Remove', onclick: () => { w.ports.splice(i, 1); drawPorts(); judge(); } }, '×'))));
   };
   drawPorts();
   const [tb, tt] = tipToggle('Openings in the wall. Along is the offset from centre, lift the height above the board, w × h the size.');
@@ -1268,12 +1268,9 @@ async function doImportAssembly(file) {
     const id = re ? Object.keys(S.project.assets).find((k) => S.project.assets[k] === re) : 'asm' + Date.now().toString(36);
     const a = await importAssembly(file, '', id, { onStage: (n) => say(`Sorting ${n} solids…`) }); // the STEP is read in a worker: the page stays responsive
     await tick();
-    let np;
+    let np, reread = '';
     if (re) {
-      // re-import for the preview: the same solids keep their tags and the orientation
-      if (re.parts.length === a.parts.length && re.parts.every((p, i) => p.name === a.parts[i].name)) { a.parts.forEach((p, i) => { p.tag = re.parts[i].tag || ''; if (re.parts[i].role) p.role = re.parts[i].role; if (re.parts[i].roleSet) p.roleSet = true; }); if (re.orient) a.orient = re.orient; if (re.guess) a.guess = re.guess; }
-      else say('The solids differ from the ones tagged before; tags start over.');
-      np = clone(S.project); np.assets[id] = a;
+      const r = readAgain(S.project, id, a); np = r.project; reread = r.said; // everything that was set on the board and its solids stays, only what the file says is taken from the file
     } else {
       // first sight: guess the orientation, the board (or none: a device), every part to wrap and the old case, so the first picture is already readable
       a.orient = guessOrient(a); applyGuess(a, guessTags(a));
@@ -1290,11 +1287,12 @@ async function doImportAssembly(file) {
       if ($('#left').classList.contains('show') && pageOf(S.pane) !== 'design') showSheet('none'); // an Analysis or Reports sheet steps back to the model
       if (S.pane !== 'layers') { S.pane = 'layers'; renderPanes(); }
     };
+    if (re) { say(reread, h('div', { class: 'chips', id: 'import-chips' }, partsChip())); showParts(); return; }
     if (!g) { say(`Read ${a.name}: ${a.parts.length} solids.`, h('div', { class: 'chips', id: 'import-chips' }, partsChip())); showParts(); return; }
     // the invite (a fresh import only: the local prompt rules read it; nothing is invented) and the two body styles
     const mk = ([l, act, tt, fn]) => h('button', { class: 'chip', type: 'button', 'data-act': act, title: tt, onclick: fn }, l);
-    const invite = !re ? ['Design an enclosure', 'design-enclosure', 'Sends "Design an enclosure" to the prompt', () => { $('#ask').value = 'Design an enclosure'; sendPrompt(); }] : null;
-    const chipDefs = [...(invite ? [invite] : []), ...[['Slimmer', 'slimmer body', 'A tighter body: 1.2 mm walls, 0.2 mm around the parts'], ['Organic', 'organic shape', 'A smooth body that follows the parts']].map(([l, t, tt]) => [l, l.toLowerCase(), tt, () => runLocalPlan(localPlan(t, S.project))])];
+    const invite = ['Design an enclosure', 'design-enclosure', 'Sends "Design an enclosure" to the prompt', () => { $('#ask').value = 'Design an enclosure'; sendPrompt(); }];
+    const chipDefs = [invite, ...[['Slimmer', 'slimmer body', 'A tighter body: 1.2 mm walls, 0.2 mm around the parts'], ['Organic', 'organic shape', 'A smooth body that follows the parts']].map(([l, t, tt]) => [l, l.toLowerCase(), tt, () => runLocalPlan(localPlan(t, S.project))])];
     const chips = h('div', { class: 'chips', id: 'import-chips' }, chipDefs.map(mk), partsChip());
     // the headline names the solid count and the board (r18 Q7: it is what a person sees; the families and the next words are under DETAILS)
     const nS = a.parts.filter((p) => !p.deleted).length, pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1302,7 +1300,7 @@ async function doImportAssembly(file) {
     const said = `${head} ${summaryOf(a)}. ${g.cases ? 'Say "slimmer body" or "organic shape", or press redesign.' : 'Ask for an enclosure, say "slimmer body" or "organic shape", or press design.'}`;
     say(said, chips, { head: true });
     showParts();
-    if (reviewUi) reviewUi.start({ kind: 'review', auto: true, importText: said, head: true, lead: () => [...(invite ? [mk(invite)] : []), ...partsChip()] }); // in the background: the model's review (one call) or the rules' card with checked quick-links
+    if (reviewUi) reviewUi.start({ kind: 'review', auto: true, importText: said, head: true, lead: () => [mk(invite), ...partsChip()] }); // in the background: the model's review (one call) or the rules' card with checked quick-links
   } catch (e) { say(String(e.message || e)); }
 }
 async function doImport(file) {
@@ -1318,7 +1316,7 @@ async function doImport(file) {
     const a = await importFile(file, '');
     const id = 'a' + Date.now().toString(36);
     const np = clone(S.project); np.assets[id] = a;
-    const f = defaultFeature('import', { asset: id, name: a.name, body: a.name.replace(/\W+/g, '_').slice(0, 24), op: 'add' });
+    const f = defaultFeature('import', { asset: id, name: a.name, body: importedBody(S.project, S.result, a.name), op: 'add' });
     if (!S.project.features.length && !Object.keys(S.project.assets || {}).length && S.project.name === 'Untitled') np.name = a.name.slice(0, 40) || 'Model'; // an upload that starts the project names it
     np.features.push(f); S.sel = f.id; S.fitted = false; S.solo = null; commit(np);
     const said = `Imported ${a.name}: ${a.tris} triangles${a.solids > 1 ? `, ${a.solids} solids` : ''}.`;

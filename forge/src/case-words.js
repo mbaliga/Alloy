@@ -28,11 +28,13 @@ export function readWall(t, now) {
   } else { // "make it 0.5 mm thicker", "make the case half as thick"
     const m = new RegExp(`\\b(?:(?:make|get)\\s+)?(?:it|this|the ${CASE}|${CASE})\\b[^,;]*?(?:\\d[^,;]*?\\bmm\\s*(?:thicker|thinner|thick)\\b|\\b(?:thicker|thinner|thicken\\w*)\\s+by\\s+[^,;]*?\\bmm\\b|\\b(?:twice|half|two times|three times) as (?:thick|thin)\\b)|^\\s*(?:by\\s+)?[\\d.]+\\s*mm\\s*(?:thicker|thinner|thick)\\s*$`).exec(t); if (!m) return null;
     p = { text: m[0], index: m.index };
+    const a = amountIn(m[0]), noun = new RegExp(`^.*?\\b(?:it|this|the (?:${CASE})|(?:${CASE}))\\b`).exec(m[0]), mid = a && noun ? m[0].slice(noun[0].length, a.index).replace(/\b(?:to be|should be|is|be|a bit|about|around|by|at least|at most|up to|just|only|walls?|with|much|thicker|thinner|thick|thin)\b/g, ' ').trim() : '';
+    if (mid) p.between = mid; // "an enclosure out of petg 2 mm thick": the words between the case and its number are another request
     if (/\b(?:lid|cap|cover|base|board|pcb)\b/.test(m[0])) return null;
   }
   const c = changeIn(p.text.replace(/\bas thin\b/, 'as thick')); if (!c || c.how === 'dir') return null;
   const from = now ?? 1.6; if (now == null && c.how !== 'set') return { no: 'There is no case yet, so no wall to change. Say the thickness, like "2 mm walls".', rest: without(t, p) };
-  return { wall: +applyChange(c, from, 0.4).toFixed(2), text: p.text, rest: without(t, p) };
+  return { wall: +applyChange(c, from, 0.4).toFixed(2), text: p.text, rest: p.between ? `${t.slice(0, p.index)} ${p.between} ${t.slice(p.index + p.text.length)}` : without(t, p) };
 }
 
 const GAP = /\b(?:clearance|gap|space|spacing|room|headroom|breathing room)\b/;

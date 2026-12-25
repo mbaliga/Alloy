@@ -5,6 +5,7 @@
 // the features say, on every commit, unless a person entered that list by hand (vents_source "manual"). Pure functions over the
 // document, no DOM, Node-testable. A cut that is tilted, or does not reach through the wall, is not counted, and the reason is returned.
 import { makeScope } from './expr.js';
+import { caseFaces } from './on-face.js';
 
 export const TE_ID = 'xyz.mdhv.thermal-estimate';
 const DIR_ROT = { '+z': [0, 0, 0], '-z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] };
@@ -122,10 +123,12 @@ export function ventsFromFeatures(project, build) {
   if (!feats.length) return out;
   const sc = makeScope(project.params), enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
   const grav = (((project.analysis || {}).conditions || {}).ambient || {}).gravity || '-z', g = 'xyz'.indexOf(grav[1]);
+  // a two-part case is closed by its lid, so the lid is half of the wall the air goes through; the rear cap of a sleeve is a plug and is not
+  const two = !!enc && !!enc.architecture && enc.architecture !== 'sleeve', shellName = (enc && enc.body) || 'Shell', walls = two ? [shellName, enc.capBody || 'Cap'] : [shellName], faces = two ? caseFaces(project) : null;
   const groups = new Map(); let minW = Infinity, count = 0;
   for (const f of feats) {
     const body = f.body && f.body !== '*' ? f.body : (enc && enc.body) || 'Shell';
-    if (enc && body !== (enc.body || 'Shell')) continue; // with an enclosure feature the shell is its body; cuts in other bodies are not its vents
+    if (enc && !walls.includes(body)) continue; // with an enclosure feature the shell is its body (and its lid); cuts in other bodies are not its vents
     if (f.type === 'box' && !/vent|grille|louver|slot|air/i.test(f.name || '')) { out.skipped.push(`${f.name}: a box cut is read as a window or a port; put "vent" in its name to count it`); continue; }
     const shell = shellBox(project, build, body); if (!shell) { out.skipped.push(`${f.name}: the shell's size is not known yet`); continue; }
     out.shell = out.shell || shell;
@@ -142,6 +145,7 @@ export function ventsFromFeatures(project, build) {
         for (const side of ['hi', 'lo']) {
           const reaches = side === 'hi' ? b.hi[a] >= shell.hi[a] - tol : b.lo[a] <= shell.lo[a] + tol, inside = side === 'hi' ? b.lo[a] <= shell.hi[a] - wall + tol : b.hi[a] >= shell.lo[a] + wall - tol;
           if (!reaches || !inside) continue;
+          if (faces && f.body !== '*' && faces.bodyOf((side === 'hi' ? '+' : '-') + 'xyz'[a], [0, 1, 2].map((k) => (k === a ? (side === 'hi' ? shell.hi[k] : shell.lo[k]) : (b.lo[k] + b.hi[k]) / 2))) !== body) continue; // that part of the wall belongs to the other half
           const ext = u.map((k) => b.hi[k] - b.lo[k]);
           const area = inst.area != null ? inst.area * lat[0] * lat[1] : ext[0] * ext[1] * lat[0] * lat[1];
           const width = inst.width != null ? inst.width : Math.min(ext[0], ext[1]);

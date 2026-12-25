@@ -7,7 +7,7 @@ import { pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { portCutouts, designEnclosure } from '../../packages/core/src/assembly-design.js';
 import { planParts, findPartIn, manyParts } from './part-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
-import { stationsForAI } from '../../packages/core/src/enclosure-stations.js';
+import { stationsForAI, cornerEdit } from '../../packages/core/src/enclosure-stations.js';
 import { partExtra, PART_CLEARANCE_MAX } from '../../packages/core/src/part-overrides.js';
 import { splitRequests, amountIn, applyChange, flat } from './read-words.js';
 import { readWall, readGap } from './case-words.js';
@@ -62,7 +62,7 @@ function readCorner(t, project) {
   const a = amountIn(m[0]), at = m[1] || m[2], keys = /top|upper/.test(at || '') ? ['radius_top_mm'] : /bottom|lower/.test(at || '') ? ['radius_bottom_mm'] : ['radius_bottom_mm', 'radius_top_mm'], now = Math.max(...st.stations.flatMap((q) => keys.map((k) => q[k])));
   const less = /\b(?:sharp(?:er)?|square)\b/.test(m[0]), want = a ? a.mm : less ? Math.max(0.5, now / 2) : /\b(?:rounder|softer|more)\b/.test(m[0]) ? now + 1.5 : Math.max(4, now), round = !less && !/\bradius\b/.test(m[0]), where = keys.length > 1 ? 'corners' : `${/top/.test(keys[0]) ? 'top' : 'bottom'} corners`;
   if (Math.abs(want - now) < 0.05 || round && want < now) return { rest, no: `The ${where} of the case are already rounded, ${+now.toFixed(2)} mm. Say "corner radius ${+want.toFixed(2)} mm" to make them exactly that.` }; // "round the edges 1 mm" never makes them sharper
-  const op = { op: 'set_enclosure_stations', stations: st.stations.map((q) => ({ i: q.i, ...Object.fromEntries(keys.map((k) => [k, +Math.max(0.3, Math.min(want, Math.min(q.half_width_bottom_mm, q.half_width_top_mm, (q.y_top_mm - q.y_bottom_mm) / 2) - 0.2)).toFixed(2)])) })) };
+  const op = { op: 'set_enclosure_stations', stations: cornerEdit(st.stations, keys, want) };
   try { applyOps(project, [op], { actor: 'user' }); } catch (e) { return { rest, no: `The ${where} stay at ${+now.toFixed(2)} mm: ${String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '')}.` }; }
   return { rest, op, say: `${where} rounded to ${+want.toFixed(2)} mm (was ${+now.toFixed(2)})` };
 }
@@ -119,6 +119,10 @@ export function localPlan(text, project, ctx = {}) {
   return { ops, run: r.understood ? r.run : null, say, understood: true };
 }
 
+/** What a design builds another way than it was asked: { wall: the wall it gets, notes: [sentences] }. */
+function builtAs(project, asm, o) {
+  try { const { asset, op, ...opts } = o, s = designEnclosure(project, asm, opts).summary; return { wall: s.wall, notes: s.raised.map((l) => l[0].toUpperCase() + l.slice(1) + '.') }; } catch (e) { return { wall: null, notes: [] }; }
+}
 /** What a design would keep of a person's own settings and what it would replace, as notes for the reply. */
 function keptNote(project, asm, o, typed = { wall: true, clearance: true }) {
   try {
@@ -166,7 +170,7 @@ function readSeveral(list, body, project, sen, ctx) {
     P = Q; ops.push(...r.ops); run = r.run || run; says.push(r.say);
   }
   if (!any) return readPlan(body, project, sen, ctx);
-  const say = [...says.map((x) => x.replace(/ ?\(Read by rules: no AI model was used\.\)/, '').trim()), ...(missed.length ? [`Not used: ${quoted(missed)}.`] : [])].filter(Boolean);
+  const say = [...says.map((x) => x.replace(/ ?\(Read by rules: no AI model was used\.\)/, '').trim()).map((x) => (ops.length ? x.replace(/^Nothing changed\.\s+(?=\S)/, 'Not done: ') : x)), ...(missed.length ? [`Not used: ${quoted(missed)}.`] : [])].filter(Boolean);
   return { ops, run, say: say.join(' ') + RULED, understood: true };
 }
 
@@ -248,17 +252,24 @@ function readPlan(text, project, sen, ctx) {
       }
     }
     const SCREWS = /\b(?:with|and|using|use|add|put in)\s+(?:the |some )?(?:m\d(?:\.\d)?\s+)?screws?\b|\bscrewed\b|\bbolted\b|\bscrew (?:holes|bosses)\b/;
-    if (o.architecture === 'clamshell') { use(SCREWS); if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
+    const arch = o.architecture || (cs && cs.feature.architecture) || 'sleeve', NO_SCREWS = /\b(?:no|without)\s+(?:any\s+|the\s+)?screws?\b|\bpush[- ]?fit\b|\b(?:glued?|glue it)(?: shut| on)?\b(?=[^.]*\bscrew)/;
+    let blocked = ''; // about screws, on a case that closes another way and stays one: nothing is designed for it
+    if (cs && !o.architecture && arch !== 'sleeve') {
+      const none = has(t, NO_SCREWS), some = !none && (has(t, SCREWS) || arch !== 'clamshell' && has(t, /\bm(?:2(?:\.5)?|3) screws?\b/)); use(NO_SCREWS); use(SCREWS); if (arch !== 'clamshell') use(/\bm(?:2(?:\.5)?|3) screws?\b/);
+      if (arch === 'clamshell') blocked = none ? 'The screws stay: they hold the two halves of a clamshell together. A snap-fit, a sliding lid or a one-piece sleeve closes without them.' : some && !has(t, /\bm(?:2(?:\.5)?|3)\b/) ? 'It has its screws already.' : '';
+      else if (none || some) blocked = `${none ? 'It has no screws' : 'No screws were added'}: ${arch === 'snap' ? 'the halves of a snap-fit clip together' : 'a sliding lid is held by its rails'}.${some ? ' A clamshell or a one-piece sleeve closes with screws.' : ''}`;
+    }
+    else if (o.architecture === 'clamshell') { if (use(NO_SCREWS)) o.screws = false; use(SCREWS); if (o.compact >= 1) notes.push('A clamshell is built at the normal size: its lip and screw bosses need 1.6 mm walls.'); }
     else if (o.architecture === 'snap') {
       if (o.compact >= 1) notes.push('A snap-fit is built at the normal size: its lip and snap hooks need 1.6 mm walls.');
-      if (use(SCREWS)) notes.push('I ignored the screws: a snap-fit has none, its halves clip together.');
+      use(NO_SCREWS); if (use(SCREWS)) notes.push('I ignored the screws: a snap-fit has none, its halves clip together.');
     } else if (o.architecture === 'slide') {
       if (o.compact >= 1) notes.push('A sliding lid is built at the normal size: its rails need 2 mm walls.');
-      if (use(SCREWS)) notes.push('I ignored the screws: a sliding lid has none.');
+      use(NO_SCREWS); if (use(SCREWS)) notes.push('I ignored the screws: a sliding lid has none.');
     }
-    else if (use(/\b(?:no|without)\s+screws?\b/)) { o.screws = false; said.push('without screws'); }
+    else if (use(NO_SCREWS)) { o.screws = false; said.push('without screws'); }
     else if (use(SCREWS)) { o.screws = true; said.push('with screws'); }
-    const fz = /\bm(2(?:\.5)?|3)\b/.exec(t); if (fz && o.screws !== false && !/^(?:snap|slide)$/.test(o.architecture || (cs && cs.feature.architecture) || '')) { use(/\bm(2(?:\.5)?|3)(?: screws?)?\b/); o.fastener = `M${fz[1]}`; said.push(`M${fz[1]} screws`); }
+    const fz = /\bm(2(?:\.5)?|3)\b/.exec(t); if (fz && o.screws !== false && !/^(?:snap|slide)$/.test(arch)) { use(/\bm(2(?:\.5)?|3)(?: screws?)?\b/); o.fastener = `M${fz[1]}`; said.push(`M${fz[1]} screws`); }
     if (use(/\b(rugged|thick|tough|sturdy|robust|heavy[- ]duty|protective)\b/)) {
       if (o.compact >= 1 && !rc.step) notes.push(`I ignored "rugged": it conflicts with "compact" (${wall ?? 1.2} mm walls). Say "${wall != null && wall > 1.2 ? wall : 2.5} mm walls" for stronger walls, or drop "compact".`);
       else { wall = wall ?? 3; clr = clr ?? 1; said.push('rugged'); }
@@ -266,7 +277,7 @@ function readPlan(text, project, sen, ctx) {
     if (use(/\b(roomy|spacious|generous|airy|room to breathe)\b/)) { clr = clr ?? 3; said.push('roomy'); }
     if (wall != null) {
       o.wall = Math.min(6, Math.max(1.2, wall)); said.push(`wall ${o.wall} mm`);
-      if (wall < 1.2) notes.push(`Raised the wall from ${wall} mm to 1.2 mm, the thinnest that prints.`);
+      if (wall < 1.2 && arch === 'sleeve') notes.push(`Raised the wall from ${wall} mm to 1.2 mm, the thinnest that prints.`);
       if (wall > 6) notes.push(`I lowered the wall from ${wall} mm to 6 mm, the most Forge makes.`);
     }
     if (clr != null) { o.clearance = Math.min(10, Math.max(0, clr)); said.push(`${o.clearance} mm around the parts${o.clearance !== clr ? ` (${clr} mm is outside the 0 to 10 mm I set)` : ''}`); }
@@ -291,6 +302,8 @@ function readPlan(text, project, sen, ctx) {
     if (o.clearance != null && o.clearance < 0.2) notes.push(`${o.clearance} mm of clearance leaves no room for print tolerance, so the parts may not slide in; the exact check still has to pass, and Undo brings the other back.`);
     if (o.architecture === 'clamshell') notes.push(clamshellNote(project, asm, o));
     else if (o.architecture === 'snap' || o.architecture === 'slide') { const n = archNote(project, asm, o); if (n) notes.push(n); }
+    { const b = builtAs(project, asm, o); if (o.wall != null && b.wall != null && Math.abs(b.wall - o.wall) > 1e-9) { const i = said.indexOf(`wall ${o.wall} mm`); if (i >= 0) said[i] = `wall ${b.wall} mm`; } notes.push(...b.notes.filter((n) => !notes.includes(n) && (o.wall != null || !/^Wall raised/.test(n)))); }
+    if (blocked) { if (!pre.length && Object.keys(o).length === 2 && !rc.words) floorMsg = blocked; else notes.push(blocked); }
     if (cs && !pre.length) { const k = keptNote(project, asm, o, typed); if (k) notes.push(k); }
     if (pre.length) ops.push(...pre);
     if (pre.length || !(floorMsg && Object.keys(o).length === 2) && !(negOnly && Object.keys(o).length === 2)) ops.push(o); // "even smaller" at the floor changes nothing and says why

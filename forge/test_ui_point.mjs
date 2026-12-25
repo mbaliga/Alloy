@@ -113,7 +113,7 @@ const v1 = await vol(); assert.ok(v1 < v0 - 0.5, `the shell lost material at the
 assert.ok(await page.$('#reply button.lnk'), 'an Undo link (folded away while the prompt panel is open, by design)');
 // typed words work the same, with a number
 await page.fill('#ask', 'make the opening 1 mm wider'); await page.evaluate(() => document.querySelector('#ask').dispatchEvent(new Event('input', { bubbles: true }))); await page.click('#send');
-await waitReply(/0\.8 -> 1\.8 mm/); await settled();
+await waitReply(/1 mm wider in total, half on each side[\s\S]*9\.1 x 4\.6 -> 10\.1 x 4\.6 mm/); await settled();
 // undo goes back one step
 await page.evaluate(() => document.querySelector('#reply button.lnk').click()); await page.waitForFunction(() => document.querySelector('#reply').textContent.includes('Undone')); 
 assert.deepEqual((await proj()).pcb.portOverrides, { USB_DATA: { pad: 0.8 } });

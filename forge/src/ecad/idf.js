@@ -205,7 +205,7 @@ function keepout(section, scale) {
     side = keyword(property, scope, heightBased ? sides : layers, 'keep-out side or layer');
     if (heightBased) {
       height = distance(property, value, scale, 'keep-out height');
-      if (height <= 0) fail(property, 'unbounded or negative placement keep-out height cannot define an enclosure volume');
+      if (height < 0) fail(property, 'the placement keep-out height is negative');
     }
   }
   return { kind: section.name, side, height, profile: contours(heightBased || layerBased ? others : section.rows, scale, section) };
@@ -224,7 +224,7 @@ export function readIdf(emn, emp) {
   const [value] = fields(size, 1), thickness = distance(size, value, scale, 'board thickness');
   if (thickness <= 0) fail(size, 'board thickness must be positive');
   const [outline, ...cutouts] = contours(rows, scale, board[0]);
-  const holes = [], regions = [], parts = [], omitted = new Set(), singletons = new Set();
+  const holes = [], regions = [], parts = [], omitted = new Set(), singletons = new Set(); let flat = 0;
   for (const section of list) {
     if (section.name === 'DRILLED_HOLES' || section.name === 'PLACEMENT') {
       if (singletons.has(section.name)) fail(section, `duplicate .${section.name}`);
@@ -234,11 +234,16 @@ export function readIdf(emn, emp) {
       case 'HEADER': case 'BOARD_OUTLINE': break;
       case 'DRILLED_HOLES': holes.push(...drilledHoles(section, scale)); break;
       case 'PLACEMENT': parts.push(...placements(section, scale, definitions)); break;
-      case 'PLACE_KEEPOUT': case 'ROUTE_KEEPOUT': case 'VIA_KEEPOUT': regions.push(keepout(section, scale)); break;
-      case 'NOTES': case 'ROUTE_OUTLINE': case 'PLACE_OUTLINE': case 'PLACE_REGION': omitted.add(section.name); break;
+      case 'PLACE_KEEPOUT': case 'ROUTE_KEEPOUT': case 'VIA_KEEPOUT': {
+        const region = keepout(section, scale);
+        if (region.height === 0) flat++; else regions.push(region); // height 0 means no part at any height: a rule for the board layout, with no volume a case could keep free
+        break;
+      }
+      case 'NOTES': case 'ROUTE_OUTLINE': case 'PLACE_OUTLINE': case 'PLACE_REGION': case 'OTHER_OUTLINE': omitted.add(section.name); break;
       default: fail(section, `unsupported board section .${section.name}`);
     }
   }
+  if (flat) omitted.add(`PLACE_KEEPOUT with no height (${flat}, no volume to keep free)`);
   return { name, thickness, outline, cutouts, holes, keepouts: regions, placements: parts, omitted: [...omitted] };
 }
 
