@@ -15,5 +15,7 @@ export function createGestures(el, on, { now = () => performance.now(), later = 
     if (most > 1) { last = null; if (quick && e.pointerType === 'touch') on.fingers?.(most); return; }
     if (!quick || held || e.button) { last = null; return; } if (last && now() - last.t < TWICE && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SLOP * 2.4) { last = null; on.twice?.(e); } else last = { t: now(), x: e.clientX, y: e.clientY };
   };
+  // the click that ends a touch goes to whatever has come up under the finger by then: a press that began on the canvas presses nothing else
+  let began = null; addEventListener('pointerdown', (e) => { began = e.target; }, true); addEventListener('click', (e) => { if (e.detail && began && el.contains(began) && !el.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); return { held: () => held };
 }
