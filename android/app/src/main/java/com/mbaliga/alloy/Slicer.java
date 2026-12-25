@@ -203,8 +203,8 @@ public final class Slicer {
             out.append("; WARNING: fallback supports are conservative and not production-equivalent\n");
         }
         if (config.perimeters > 1) out.append("; WARNING: offline fallback emits one perimeter; requested perimeters = ").append(config.perimeters).append("\n");
-        out.append(String.format(Locale.US, "M140 S%.0f\nM104 S%.0f\nM109 S%.0f\n", config.firstLayerBedTemperature,
-                config.nozzleTemperature, config.firstLayerNozzleTemperature));
+        out.append(String.format(Locale.US, "M140 S%.0f\nM104 S%.0f\nM190 S%.0f\nM109 S%.0f\n", config.firstLayerBedTemperature,
+                config.firstLayerNozzleTemperature, config.firstLayerBedTemperature, config.firstLayerNozzleTemperature));
         out.append("G28\nG90\nM83\nG92 E0\nM107\n");
         float filament = 0f;
         float totalTravel = 0f;
@@ -239,6 +239,7 @@ public final class Slicer {
                     }
                 }
             }
+            float layerHeight = layerIndex == 0 ? config.firstLayerHeight : config.layerHeight;
             out.append(";LAYER:").append(layerIndex).append("\n");
             out.append(String.format(Locale.US, "G1 Z%.3f F720\n", layer.z));
             if (!layer.supportSegments.isEmpty()) {
@@ -246,8 +247,8 @@ public final class Slicer {
                 for (Segment s : layer.supportSegments) {
                     float len = distance(s.a, s.b);
                     float travel = distance(new Point(currentX, currentY), s.a);
-                    out.append(String.format(Locale.US, "G0 X%.3f Y%.3f F%.0f\n", s.a.x, s.a.y, config.travelSpeed * 60f));
-                    float e = extrusion(len, config) * 0.75f;
+                    travel(out, s.a, travel, filament > 0f, config);
+                    float e = extrusion(len, layerHeight, config) * 0.75f;
                     float supportSpeed = printSpeed(config.infillSpeed, config);
                     out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, supportSpeed * 60f));
                     filament += e; totalTravel += travel;
@@ -259,8 +260,8 @@ public final class Slicer {
             for (Segment s : layer.perimeterSegments) {
                 float len = distance(s.a, s.b);
                 float travel = distance(new Point(currentX, currentY), s.a);
-                out.append(String.format(Locale.US, "G0 X%.3f Y%.3f F%.0f\n", s.a.x, s.a.y, config.travelSpeed * 60f));
-                float e = extrusion(len, config);
+                travel(out, s.a, travel, filament > 0f, config);
+                float e = extrusion(len, layerHeight, config);
                 float wallSpeed = printSpeed(layerIndex == 0 ? config.initialLayerSpeed : config.outerWallSpeed, config);
                 out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", s.b.x, s.b.y, e, wallSpeed * 60f));
                 filament += e; totalTravel += travel;
@@ -290,13 +291,13 @@ public final class Slicer {
                         float xa = xs.get(i), xb = xs.get(i + 1);
                         if (xb - xa < 0.3f) continue;
                         Point a = new Point(xa, y), b = new Point(xb, y);
-                        float len = xb - xa, e = extrusion(len, config);
-                        out.append(String.format(Locale.US, "G0 X%.3f Y%.3f F%.0f\n", a.x, a.y, config.travelSpeed * 60f));
+                        float len = xb - xa, e = extrusion(len, layerHeight, config);
+                        float travel = distance(new Point(currentX, currentY), a);
+                        travel(out, a, travel, filament > 0f, config);
                         float infillSpeed = printSpeed(config.infillSpeed, config);
                         out.append(String.format(Locale.US, "G1 X%.3f Y%.3f E%.5f F%.0f\n", b.x, b.y, e, infillSpeed * 60f));
                         // Keep the preview model honest: infill is part of the inspected toolpath.
                         layer.segments.add(new Segment(a, b));
-                        float travel = distance(new Point(currentX, currentY), a);
                         filament += e; totalTravel += travel;
                         totalPrintSeconds += travel / config.travelSpeed + len / infillSpeed;
                         currentX = b.x; currentY = b.y;
@@ -310,7 +311,9 @@ public final class Slicer {
         out.insert(0, String.format(Locale.US,
                 "; estimated printing time (normal mode) = %dm %02ds\n; filament used [mm] = %.2f\n",
                 (int) (timeSeconds / 60f), (int) timeSeconds % 60, filament));
-        out.append("G1 E-1.0 F1800\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM84\n");
+        // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
+        float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
+        out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
         int warnings = layerCount == 1 || layers.get(0).segments.isEmpty() ? 1 : 0;
         if (config.supports) warnings++;
         return new Result(out.toString(), layers, filament, warnings,
@@ -457,8 +460,17 @@ public final class Slicer {
         float maxY() { return Math.max(ay, Math.max(by, cy)); }
     }
 
-    private static float extrusion(float length, Config c) {
-        float beadArea = c.layerHeight * c.nozzle;
+    private static final float RETRACT_MM = 0.8f;
+    /** A travel move. Beyond a few nozzle widths the filament is pulled back first and pushed on after, so nothing oozes across the gap. */
+    private static void travel(StringBuilder out, Point to, float distance, boolean printing, Config c) {
+        boolean retract = printing && distance > Math.max(1.5f, c.nozzle * 4f);
+        if (retract) out.append(String.format(Locale.US, "G1 E-%.5f F1800\n", RETRACT_MM));
+        out.append(String.format(Locale.US, "G0 X%.3f Y%.3f F%.0f\n", to.x, to.y, c.travelSpeed * 60f));
+        if (retract) out.append(String.format(Locale.US, "G1 E%.5f F1800\n", RETRACT_MM));
+    }
+
+    private static float extrusion(float length, float height, Config c) {
+        float beadArea = height * c.nozzle;
         float filamentArea = (float) (Math.PI * Math.pow(c.filamentDiameter / 2.0, 2));
         return length * beadArea / filamentArea * c.extrusionMultiplier;
     }

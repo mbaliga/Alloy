@@ -628,7 +628,7 @@ public final class MainActivity extends Activity {
             dismissSliceProgressLoader();
             if (restoreForegroundSliceIfMatching()) {
                 status.setText("Inspect  ·  " + slice.layers.size() + " layers");
-                details.setText(String.format(Locale.US, "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
+                details.setText(String.format(Locale.US, resultMark(slice) + "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
                         slice.printTimeSeconds < 0f ? "time pending" : formatDuration(slice.printTimeSeconds), slice.warnings));
             }
         }
@@ -697,7 +697,7 @@ public final class MainActivity extends Activity {
             viewport.setModel(model);
             viewport.setResult(restored);
             modelMeta.setText(viewportDisplayName(model.displayName) + "\n" + profileShortLabel());
-            details.setText(String.format(Locale.US, "%.0f mm filament  ·  %s  ·  %d warning(s)", restored.filamentMm,
+            details.setText(String.format(Locale.US, resultMark(restored) + "%.0f mm filament  ·  %s  ·  %d warning(s)", restored.filamentMm,
                     restored.printTimeSeconds < 0f ? "time pending" : formatDuration(restored.printTimeSeconds), restored.warnings));
             return true;
         } catch (Exception error) {
@@ -965,7 +965,7 @@ public final class MainActivity extends Activity {
                 if (!fromUser || slice == null || slice.layers == null || slice.layers.isEmpty()) return;
                 viewport.setSelectedLayer(progress);
                 Slicer.Layer layer = slice.layers.get(progress);
-                layerInspectorLabel.setText(String.format(Locale.US, "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
+                layerInspectorLabel.setText(String.format(Locale.US, resultMark(slice) + "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
                         progress + 1, slice.layers.size(), layer.z, layer.segments.size()));
                 status.setText(String.format(Locale.US, "Inspect  ·  layer %d / %d  ·  Z %.2f mm  ·  %d segments",
                         progress + 1, slice.layers.size(), layer.z, layer.segments.size()));
@@ -2448,7 +2448,7 @@ public final class MainActivity extends Activity {
             action("Layer +", v -> changeLayer(1));
             if (lastBatch != null && !lastBatch.plates.isEmpty()) {
                 Button batch = action("Export all plates", v -> exportBatchArchive());
-                batch.setTextColor(GOLD);
+                if (batchPrintable()) batch.setTextColor(GOLD);
             }
             if (printActive && activePrinterTarget != null) {
                 PrinterJobStore.Job activeJob = printerJobStore.load();
@@ -2476,7 +2476,9 @@ public final class MainActivity extends Activity {
                     send.setTextColor(GOLD);
                 }
             }
-            Button export = action("Export .3mf", v -> exportPackage()); export.setTextColor(GOLD);
+            boolean printable = canPrint(slice);
+            Button export = action(printable ? "Export .3mf" : "Save to look at", v -> exportPackage());
+            if (printable) export.setTextColor(GOLD);
             action("Share package", v -> sharePackage());
             action("Try Bambu Handy", v -> shareToBambuHandy());
         }
@@ -2594,7 +2596,7 @@ public final class MainActivity extends Activity {
         layerSeek.setMax(max);
         if (layerSeek.getProgress() != selected) layerSeek.setProgress(selected);
         Slicer.Layer layer = slice.layers.get(selected);
-        layerInspectorLabel.setText(String.format(Locale.US, "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
+        layerInspectorLabel.setText(String.format(Locale.US, resultMark(slice) + "LAYER %d / %d  ·  Z %.2f mm  ·  %d segments",
                 selected + 1, slice.layers.size(), layer.z, layer.segments.size()));
     }
 
@@ -5026,7 +5028,7 @@ public final class MainActivity extends Activity {
         modelMeta.setText(viewportDisplayName(name) + "\n" + profileShortLabel());
         status.setText(restoredBatch || restoredForeground ? "Inspect  ·  " + slice.layers.size() + " layers" : "Prepare  ·  " + name);
         details.setText(restoredBatch || restoredForeground
-                ? String.format(Locale.US, "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
+                ? String.format(Locale.US, resultMark(slice) + "%.0f mm filament  ·  %s  ·  %d warning(s)", slice.filamentMm,
                 slice.printTimeSeconds < 0f ? "time pending" : formatDuration(slice.printTimeSeconds), slice.warnings)
                 : modelDetails(model));
         refreshActions();
@@ -5456,8 +5458,38 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Finish or cancel the current model import first", Toast.LENGTH_SHORT).show();
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("application/octet-stream");
-        intent.putExtra(Intent.EXTRA_TITLE, safeName(artifactDisplayName()) + ".gcode.3mf"); startActivityForResult(intent, REQUEST_EXPORT);
+        boolean printable = canPrint(slice);
+        askIfNotPrintable(printable, () -> {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("application/octet-stream");
+            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(safeName(artifactDisplayName()), ".gcode.3mf", printable));
+            startActivityForResult(intent, REQUEST_EXPORT);
+        });
+    }
+
+    /** True only when the engine, its supports and the recipe have all passed their print checks. */
+    private boolean canPrint(Slicer.Result result) {
+        return PrintMark.printable(config, result, profile != null && profile.verified);
+    }
+
+    private String resultMark(Slicer.Result result) {
+        return canPrint(result) ? "" : PrintMark.RESULT + "  ·  ";
+    }
+
+    private boolean batchPrintable() {
+        if (lastBatch == null || lastBatch.plates.isEmpty()) return false;
+        for (BatchSliceJobController.PlateResult plate : lastBatch.plates) if (!canPrint(plate.slice)) return false;
+        return true;
+    }
+
+    /** Goes on at once with a file that may be printed; says what the other kind is before it is saved. */
+    private void askIfNotPrintable(boolean printable, Runnable save) {
+        if (printable) { save.run(); return; }
+        new AlertDialog.Builder(this)
+                .setTitle(PrintMark.TITLE)
+                .setMessage(PrintMark.MESSAGE)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save to look at", (dialog, which) -> save.run())
+                .show();
     }
 
     /** Share only a qualified print package; exporting an unverified file remains a separate path. */
@@ -5489,7 +5521,7 @@ public final class MainActivity extends Activity {
         if (handoffBlock != null) {
             new AlertDialog.Builder(this)
                     .setTitle(preferBambuHandy ? "Not ready for Bambu Handy" : "Package not ready to share")
-                    .setMessage(handoffBlock + "\n\nAlloy will not share an unqualified print job to another app. You can still export it for inspection; exported jobs remain marked unverified and must not be printed.")
+                    .setMessage(handoffBlock + "\n\nAlloy will not share an unqualified print job to another app. You can save it to look at; its name says that it is not for printing.")
                     .setPositiveButton("Understood", null)
                     .show();
             return;
@@ -5531,7 +5563,7 @@ public final class MainActivity extends Activity {
         } catch (IOException notPrinterReady) {
             new AlertDialog.Builder(this)
                     .setTitle("Package failed print-readiness checks")
-                    .setMessage(notPrinterReady.getMessage() + "\n\nThe file was not shared. You can export it for inspection, but do not print an unverified job.")
+                    .setMessage(notPrinterReady.getMessage() + "\n\nThe file was not shared. You can save it to look at, but not to print.")
                     .setPositiveButton("Understood", null)
                     .show();
         } catch (Exception error) {
@@ -5608,7 +5640,7 @@ public final class MainActivity extends Activity {
             }
             if (written != stagedArtifact.sizeBytes) throw new IOException("Export destination received an incomplete artifact");
             out.flush();
-            Toast.makeText(this, "Exported .gcode.3mf", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, canPrint(slice) ? "Exported .gcode.3mf" : PrintMark.SAVED, Toast.LENGTH_LONG).show();
         } catch (Exception e) { Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
     }
 
@@ -6126,7 +6158,7 @@ public final class MainActivity extends Activity {
             message.append("\n");
         }
         new AlertDialog.Builder(this)
-                .setTitle("All plates sliced")
+                .setTitle(batchPrintable() ? "All plates sliced" : "All plates sliced, not for printing")
                 .setMessage(message.toString().trim())
                 .setNegativeButton("Done", null)
                 .setPositiveButton("Export batch", (dialog, which) -> exportBatchArchive())
@@ -6142,11 +6174,14 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Finish the current operation first", Toast.LENGTH_SHORT).show();
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(BatchArtifactArchive.MIME_TYPE);
-        intent.putExtra(Intent.EXTRA_TITLE, safeName(currentPlateLabel()) + "-plates.alloy-batch.zip");
-        startActivityForResult(intent, REQUEST_BATCH_EXPORT);
+        boolean printable = batchPrintable();
+        askIfNotPrintable(printable, () -> {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(BatchArtifactArchive.MIME_TYPE);
+            intent.putExtra(Intent.EXTRA_TITLE, PrintMark.fileName(safeName(currentPlateLabel()) + "-plates", ".alloy-batch.zip", printable));
+            startActivityForResult(intent, REQUEST_BATCH_EXPORT);
+        });
     }
 
     private void writeBatchArchive(Uri destination) {
@@ -6179,7 +6214,7 @@ public final class MainActivity extends Activity {
                     activeBatchTransfer = null;
                     status.setText("Batch  ·  portable archive saved");
                     refreshActions();
-                    Toast.makeText(this, "Exported all plate artifacts", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, batchPrintable() ? "Exported all plates" : PrintMark.SAVED, Toast.LENGTH_LONG).show();
                 });
             } catch (Exception error) {
                 mainHandler.post(() -> {

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'android/parity/**'
+      - 'android/app/src/main/java/com/mbaliga/alloy/**'
       - 'android/ci/compare_hook_neutralized_g3.py'
       - 'android/ci/neutralize_bambu_motion_hooks.py'
       - 'android/ci/validate_release_readiness.py'
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - 'android/parity/**'
+      - 'android/app/src/main/java/com/mbaliga/alloy/**'
       - 'android/ci/compare_hook_neutralized_g3.py'
       - 'android/ci/neutralize_bambu_motion_hooks.py'
       - 'android/ci/validate_release_readiness.py'
@@ -104,6 +106,10 @@ jobs:
           python3 -m unittest -v parity/test_release_readiness.py
           python3 ci/validate_release_wiring.py
           python3 -c 'from pathlib import Path; compile(Path("ci/validate_release_readiness.py").read_text(encoding="utf-8"), "ci/validate_release_readiness.py", "exec")'
+
+      # The app's own Java on the runner's JDK: what its file would do at a printer.
+      - name: Run offline engine file checks
+        run: python3 -m unittest -v parity/test_offline_slice.py
 
       - name: Generate deterministic geometry fixtures
         run: |

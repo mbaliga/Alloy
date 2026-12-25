@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
  */
 public final class GcodeSafetyValidator {
     private static final int MAX_GCODE_CHARS = 128 * 1024 * 1024;
+    /** A wipe at the end of the last line is normal; anything longer at that height is the park move. */
+    private static final double MAX_END_WIPE_MM = 12d;
     private static final int MAX_LINE_CHARS = 1 * 1024 * 1024;
     private static final Pattern COMMAND = Pattern.compile(
             "^\\s*(?:N\\s*\\d+\\s+)?([GMT]\\s*\\d+)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
@@ -153,6 +155,14 @@ public final class GcodeSafetyValidator {
         private boolean hasHoming;
         private boolean hasMotion;
         private boolean hasPrintableMotion;
+        // What a person would see go wrong at the printer: a first layer on a cold bed, a cold nozzle, a finished top scraped by the park move.
+        private boolean bedWanted;
+        private boolean bedReached;
+        private boolean nozzleWanted;
+        private boolean nozzleReached;
+        private boolean printsCold;
+        private double lastPrintZ = Double.NaN;
+        private double dragged;
         private boolean absoluteXYZ = true;
         private boolean absoluteE = true;
         private double x;
@@ -195,6 +205,8 @@ public final class GcodeSafetyValidator {
                 if (strictConfig != null) {
                     if (!hasHoming) errors.add("G-code is missing a G28 homing command");
                     if (!hasStopBed) errors.add("G-code is missing an M140 S0 bed shutdown command");
+                    if (dragged > MAX_END_WIPE_MM)
+                        errors.add("G-code drags the nozzle across the finished print before it lifts");
                 }
             }
             return new Report(new ArrayList<>(errors), hasAbsolutePositioning, hasExtrusionMode,
@@ -221,6 +233,7 @@ public final class GcodeSafetyValidator {
                     try {
                         double value = Double.parseDouble(temperature.group(1));
                         if (Double.isFinite(value) && Math.abs(value) <= 0.0001d) hasStopTemperature = true;
+                        else if (value > 0d) nozzleWanted = true;
                     } catch (NumberFormatException ignored) { }
                 }
             } else if ("M140".equals(code)) {
@@ -229,8 +242,13 @@ public final class GcodeSafetyValidator {
                     try {
                         double value = Double.parseDouble(temperature.group(1));
                         if (Double.isFinite(value) && Math.abs(value) <= 0.0001d) hasStopBed = true;
+                        else if (value > 0d) bedWanted = true;
                     } catch (NumberFormatException ignored) { }
                 }
+            } else if ("M190".equals(code)) {
+                bedReached = true;
+            } else if ("M109".equals(code)) {
+                nozzleReached = true;
             } else if ("G28".equals(code)) {
                 hasHoming = true;
                 if (strictConfig != null) {
@@ -250,13 +268,30 @@ public final class GcodeSafetyValidator {
                 hasMotion = true;
                 Matcher xy = XY_PARAMETER.matcher(commandLine);
                 Matcher extrusion = E_PARAMETER.matcher(commandLine);
+                boolean prints = false;
                 if (xy.find() && extrusion.find()) {
                     try {
-                        if (Double.parseDouble(extrusion.group(1)) > 0d) hasPrintableMotion = true;
+                        double amount = Double.parseDouble(extrusion.group(1));
+                        prints = absoluteE ? amount > e : amount > 0d;
+                        if (amount > 0d) hasPrintableMotion = true;
                     } catch (NumberFormatException ignored) { }
                 }
-                if (strictConfig != null) updatePosition(commandLine, false,
-                        "G2".equals(code) || "G3".equals(code), "G3".equals(code));
+                double fromX = x, fromY = y;
+                if (strictConfig != null) {
+                    updatePosition(commandLine, false,
+                            "G2".equals(code) || "G3".equals(code), "G3".equals(code));
+                    if (prints) {
+                        if (!printsCold && (bedWanted && !bedReached || nozzleWanted && !nozzleReached)) {
+                            printsCold = true;
+                            addError("G-code prints before the " + (bedWanted && !bedReached ? "bed" : "nozzle")
+                                    + " is hot at line " + lineNumber);
+                        }
+                        lastPrintZ = z;
+                        dragged = 0d;
+                    } else if (!Double.isNaN(lastPrintZ) && z <= lastPrintZ + 0.05d) {
+                        dragged += Math.hypot(x - fromX, y - fromY);
+                    }
+                }
             }
         }
 
