@@ -7,7 +7,7 @@ export function createGestures(el, on, { later = setTimeout, never = clearTimeou
   const down = new Map(); let t = 0, held = false, most = 0, since = 0, still = true, last = null;
   el.addEventListener('pointerdown', (e) => {
     if (!down.size) { held = false; most = 0; since = e.timeStamp; still = true; } down.set(e.pointerId, [e.clientX, e.clientY]); most = Math.max(most, down.size); never(t); if (down.size > 1) return;
-    if (e.pointerType !== 'mouse') t = later(() => { if (down.size === 1 && still && on.hold?.(e)) held = true; }, HOLD);
+    if (e.pointerType !== 'mouse') t = later(() => { t = later(() => { if (down.size === 1 && still && on.hold?.(e)) held = true; }, 0); }, HOLD); // one turn more, so a second finger that waited behind a slow drawing is heard first
   }, true);
   el.addEventListener('pointermove', (e) => { const a = down.get(e.pointerId); if (a && Math.hypot(e.clientX - a[0], e.clientY - a[1]) > SLOP) { still = false; never(t); } }, true);
   const up = (e) => {
