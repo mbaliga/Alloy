@@ -34,6 +34,11 @@ final class HeatReview {
         }
         String cold = errors.isEmpty() ? unsuitablePlate(config) : null;
         if (cold != null) warnings.add(cold);
+        else if (errors.isEmpty() && BuildPlate.borrowed(config.nativeSettings)) {
+            String plate = BuildPlate.engineName(BuildPlate.key(config.nativeSettings.get("curr_bed_type"), false));
+            warnings.add(String.format(Locale.US, "The recipe has no bed temperature for the %s, so the bed goes to %.0f °C, which is meant for another plate. "
+                    + "Open Print recipe and enter the one on the filament's label.", plate, bed[0]));
+        }
         Object[] material = material(profile == null ? config.filament : profile.material + " " + config.filament);
         if (material == null || !errors.isEmpty()) return;
         float low = Math.min(nozzle[0], nozzle[1]), high = Math.max(nozzle[0], nozzle[1]);

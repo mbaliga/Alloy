@@ -147,6 +147,36 @@ public final class AppRecipeCheck {
         require("40,40".equals(settings.get("cool_plate_temp")) && "60".equals(settings.get("hot_plate_temp")), "" + settings);
     }
 
+    /** The profiles that come with the app hold one bed temperature, for the hot plate. No other plate may be heated to it without a word. */
+    static void aPlateWithoutATemperatureIsAskedAbout() throws Exception {
+        int asked = 0;
+        for (File file : new File("app/src/main/assets/profiles").listFiles()) {
+            ProfileCatalog.Profile profile = bundled(file.getName());
+            for (String[] plate : PLATES) {
+                Slicer.Config config = new Slicer.Config();
+                profile.applyTo(config);
+                float hot = config.bedTemperature;
+                boolean known = config.nativeSettings.containsKey(plate[1]) || plate[1].startsWith("hot");
+                String shown = BuildPlate.shown(config.nativeSettings, plate[0], false, BuildPlate.DEFAULT, hot);
+                require(shown.isEmpty() != known, file.getName() + " on the " + plate[0] + " shows " + shown);
+                BuildPlate.change(config.nativeSettings, BuildPlate.DEFAULT, hot, config.firstLayerBedTemperature, plate[0]);
+                String warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, profile).warnings;
+                require(warnings.contains("no bed temperature for the " + plate[0]) != known, file.getName() + " on the " + plate[0] + ": " + warnings);
+                if (known) continue;
+                asked++;
+                require(BuildPlate.ask(plate[0]).contains(plate[0]), BuildPlate.ask(plate[0]));
+                config.bedTemperature = 37f; config.firstLayerBedTemperature = 38f;
+                BuildPlate.keep(config.nativeSettings, plate[0], false, 37f);
+                BuildPlate.keep(config.nativeSettings, plate[0], true, 38f);
+                warnings = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, profile).warnings;
+                require(!warnings.contains("no bed temperature"), warnings);
+                require(AppFilesCheck.slice(AppFilesCheck.box20(), config).gcode.contains("M190 S38\n"), "the typed one is used");
+                require(BuildPlate.shown(config.nativeSettings, BuildPlate.DEFAULT, false, plate[0], 37f).equals(FieldValues.text(hot, 3)), "and the hot plate keeps its own");
+            }
+        }
+        require(asked > 40, "plates asked about: " + asked);
+    }
+
     static void theFilamentIsTheOneTheProjectUsed() throws Exception {
         ProfileCatalog.Profile imported = ProfileCatalog.importBambu(bundled("a1-mini-0.4-pla-basic.json"), new byte[][]{project(
                 "filament_settings_id", "Workshop PETG", "default_filament_profile", "Bambu PLA Basic @BBL A1M", "filament_type", "PETG",

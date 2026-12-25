@@ -264,7 +264,9 @@ public final class MeshModel {
             }
             lineStart = index + 1;
         }
-        if (vs.size() < 9 || vs.size() % 9 != 0) throw new IOException("STL contains no complete triangles");
+        if (vs.size() == 0) throw new IOException("There is no model in this file that Alloy can read. It opens " + ModelFormats.list(BuildConfig.NATIVE_ENGINE_ENABLED)
+                + " files. If it is one of these, it is damaged or was not saved completely.");
+        if (vs.size() % 9 != 0) throw new IOException("This STL file breaks off in the middle of a triangle. Save or download it again.");
         return createStl(name, vs.toArray(), countUp(vs.size() / 3));
     }
 
@@ -287,6 +289,18 @@ public final class MeshModel {
                 String value = line.trim();
                 if (value.startsWith("\uFEFF")) value = value.substring(1).trim();
                 if (value.length() == 0 || value.startsWith("#")) continue;
+                if (value.startsWith("v") || value.startsWith("f")) {
+                    // Numbers may go on in the next line after a \, and a comment may follow them. Names keep both.
+                    value = withoutObjComment(value);
+                    while (value.endsWith("\\")) {
+                        String next = reader.readLine();
+                        lineNumber++;
+                        value = value.substring(0, value.length() - 1) + " " + (next == null ? "" : withoutObjComment(next));
+                        if (next == null) break;
+                        if (value.length() > MAX_OBJ_LINE_CHARS) throw new IOException("OBJ line " + lineNumber + " exceeds the 1 MB limit");
+                    }
+                    value = value.trim();
+                }
                 int separator = firstWhitespace(value);
                 String directive = separator < 0 ? value : value.substring(0, separator);
                 String arguments = separator < 0 ? "" : value.substring(separator).trim();
@@ -365,6 +379,11 @@ public final class MeshModel {
         } catch (NumberFormatException error) {
             throw new IOException("OBJ " + label + " is invalid at line " + lineNumber, error);
         }
+    }
+
+    private static String withoutObjComment(String line) {
+        int comment = line.indexOf('#');
+        return (comment < 0 ? line : line.substring(0, comment)).trim();
     }
 
     private static int objVertexIndex(String value, int vertexCount, int lineNumber) throws IOException {
@@ -1345,7 +1364,10 @@ public final class MeshModel {
             transformed[i + 2] = zY;
         }
         dropToBed(transformed);
-        return moved(name, transformed);
+        MeshModel result = moved(name, transformed);
+        // Neither size nor turn changed, so what is known about the surface still holds and is not worked out again.
+        if (scale == 1f && rotationDegrees == 0f && tiltXDegrees == 0f && tiltYDegrees == 0f) result.cachedGeometryReport = cachedGeometryReport;
+        return result;
     }
 
     /** Apply an independent X/Y rotation and scale to one logical part. */

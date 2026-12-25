@@ -306,10 +306,21 @@ def _read_obj(path: Path, data: bytes) -> tuple[list[Triangle], list[PartStats] 
     part_name = path.name
     part_start = 0
     has_named_parts = False
-    for line_number, raw_line in enumerate(text.splitlines(), 1):
+    pending = ""
+    lines = text.splitlines()
+    for line_number, raw_line in enumerate(lines, 1):
         if len(raw_line) > MAX_OBJ_LINE_CHARS:
             raise AlloyError(f"{path}: OBJ line {line_number} exceeds the 1 MB limit")
-        line = raw_line.split("#", 1)[0].strip()
+        line = pending + raw_line.split("#", 1)[0].strip()
+        pending = ""
+        # The numbers of a vertex or a face may go on in the next line after a backslash.
+        if line.startswith(("v", "f")) and line.endswith("\\"):
+            pending = line[:-1] + " "
+            if len(pending) > MAX_OBJ_LINE_CHARS:
+                raise AlloyError(f"{path}: OBJ line {line_number} exceeds the 1 MB limit")
+            if line_number < len(lines):
+                continue
+            line = line[:-1].strip()
         if not line:
             continue
         fields = line.split()

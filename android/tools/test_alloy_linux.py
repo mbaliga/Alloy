@@ -62,6 +62,14 @@ class AlloyLinuxTests(unittest.TestCase):
             self.assertEqual(stats.triangles, 8)
             self.assertEqual([part.name for part in stats.parts], ["Box", "Lid"])
 
+    def test_obj_lines_may_carry_comments_and_go_on_in_the_next_line(self) -> None:
+        obj = "# made in C:\\cad\\\nv 0 0 0 # corner\\\nv 1 0 \\\n0\nv 0 1 0\nv 0 0 1\nf 1 3 2 # bottom\nf 1 \\\n 2 \\\n 4\nf 1 4 3\nf 2 3 4 \\"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "part.obj"
+            path.write_text(obj)
+            stats = inspect_model(path)
+            self.assertEqual(stats.triangles, 4)
+
     def test_inspects_extensionless_obj_by_signature(self) -> None:
         obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
         with tempfile.TemporaryDirectory() as directory:

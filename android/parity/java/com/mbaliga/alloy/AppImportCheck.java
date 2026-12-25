@@ -3,6 +3,7 @@ package com.mbaliga.alloy;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -315,6 +316,31 @@ public final class AppImportCheck {
     }
 
     // ---- a recipe in a file
+
+    static void aFileThatIsNoModelIsCalledThat() throws Exception {
+        for (String name : new String[]{"part.ply", "photo.jpg", "notes.txt", "part.stl", "part"}) {
+            byte[] data = ("ply\nformat ascii 1.0\n" + String.join("", Collections.nCopies(40, "element vertex 8\n"))).getBytes(StandardCharsets.UTF_8);
+            try {
+                MeshModel.read(name, new ByteArrayInputStream(data));
+                throw new AssertionError(name + " opened");
+            } catch (java.io.IOException expected) {
+                require(expected.getMessage().contains("no model in this file") && expected.getMessage().contains("STL, OBJ and 3MF"), name + ": " + expected.getMessage());
+            }
+        }
+        try {
+            MeshModel.read("part.stl", new ByteArrayInputStream("solid a\nvertex 0 0 0\nvertex 1 0 0\n".getBytes(StandardCharsets.UTF_8)));
+            throw new AssertionError("half a triangle opened");
+        } catch (java.io.IOException expected) { require(expected.getMessage().contains("breaks off"), expected.getMessage()); }
+    }
+
+    static void anObjMayCommentAndContinueItsLines() throws Exception {
+        String plain = "o Part #2\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nf 1 4 3 2\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n";
+        String busy = "# made in C:\\cad\\\no Part #2\nv 0 0 0 # corner\\\nv 1 0 0# next\nv 1 1 \\\n0\nv 0 1 0\nv 0 0 1\nf 1 4 3 2 # bottom\nf 1 \\\n  2 \\\n 5\nf 2 3 5#side\nf 3 4 5\nf 4 1 5 \\";
+        MeshModel one = MeshModel.read("a.obj", new ByteArrayInputStream(plain.getBytes(StandardCharsets.UTF_8)));
+        MeshModel two = MeshModel.read("a.obj", new ByteArrayInputStream(busy.getBytes(StandardCharsets.UTF_8)));
+        require(Arrays.equals(one.vertices, two.vertices) && Arrays.equals(one.triangles, two.triangles), "read differently");
+        require(two.parts[0].name.equals("Part #2"), two.parts[0].name);
+    }
 
     static void aRecipeThatCannotBeReadStillLeavesTheModel() throws Exception {
         StringBuilder many = new StringBuilder("{\"printer_model\":\"Bambu Lab A1 mini\",\"printer_settings_id\":\"x\",\"notes\":\"");

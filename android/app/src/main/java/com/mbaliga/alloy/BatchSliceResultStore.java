@@ -154,7 +154,7 @@ public final class BatchSliceResultStore {
         if (artifact.sourceFile == null || PrinterTransport.isSymbolicLink(artifact.sourceFile)
                 || !artifact.sourceFile.isFile() || artifact.sourceFile.length() != artifact.sizeBytes
                 || !ArtifactStore.sha256(artifact.sourceFile).equalsIgnoreCase(artifact.sha256))
-            throw new IOException("Batch artifact identity could not be verified");
+            throw new IOException("A sliced file of this batch is no longer on this phone. Slice all plates again.");
         GcodePackageValidator.validate(artifact.sourceFile);
     }
 

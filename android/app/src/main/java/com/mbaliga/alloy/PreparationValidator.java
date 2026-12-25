@@ -67,7 +67,7 @@ public final class PreparationValidator {
             MeshModel.GeometryReport geometry = mesh.geometryReport();
             if (!geometry.isWatertight()) warnings.add("Mesh health: " + geometry.summary());
             addPartCollisionWarnings(mesh, warnings);
-            if (!config.supports) addFloatingPartWarnings(mesh, warnings);
+            addFloatingPartWarnings(mesh, config.supports, warnings);
         }
         if (profile == null) warnings.add("No packaged profile was loaded; conservative recipe defaults are active");
         else if (!profile.verified) warnings.add("The selected profile is not approved for physical printing");
@@ -113,13 +113,14 @@ public final class PreparationValidator {
         }
     }
 
-    private static void addFloatingPartWarnings(MeshModel mesh, ArrayList<String> warnings) {
+    private static void addFloatingPartWarnings(MeshModel mesh, boolean supports, ArrayList<String> warnings) {
         if (mesh.parts == null || mesh.parts.length < 2) return;
         float[] heights = PartPlacement.heightsInTheAir(mesh);
         int floating = 0;
         for (int part = 0; part < heights.length; part++) {
             if (heights[part] == 0f || ++floating > MAX_COLLISION_WARNINGS) continue;
-            warnings.add(String.format(Locale.US, "%s starts %.1f mm above the bed with nothing under it, so it would be printed in the air. Auto-arrange the parts, or turn supports on.",
+            warnings.add(String.format(Locale.US, supports ? "%s starts %.1f mm above the bed, on support alone. If it should stand on the bed, auto-arrange the parts."
+                            : "%s starts %.1f mm above the bed with nothing under it, so it would be printed in the air. Auto-arrange the parts, or turn supports on.",
                     mesh.parts[part].name, heights[part]));
         }
         if (floating > MAX_COLLISION_WARNINGS) warnings.add((floating - MAX_COLLISION_WARNINGS) + " more parts have nothing under them");

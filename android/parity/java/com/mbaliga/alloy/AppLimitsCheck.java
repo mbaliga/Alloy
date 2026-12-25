@@ -147,6 +147,34 @@ public final class AppLimitsCheck {
         for (PrinterTransport.Artifact plate : plates) require(plate.sourceFile.isFile(), "a plate of the running batch is gone: " + plate.displayName);
     }
 
+    /** Saving the plates one by one makes a second file of each; the first ones still belong to "Export all plates". */
+    static void platesSavedOneByOneCanStillBeSavedTogether() throws Exception {
+        Slicer.Config config = new Slicer.Config();
+        MeshModel box = AppFilesCheck.box20();
+        Slicer.Result result = AppFilesCheck.slice(box, config);
+        Set<String> batch = new HashSet<>();
+        ArrayList<BatchSliceJobController.PlateResult> plates = new ArrayList<>();
+        for (int plate = 0; plate < PlateStore.MAX_PLATES; plate++) {
+            PrinterTransport.Artifact artifact = ArtifactStore.stage(AppFilesCheck.folder, box, result, config, "Plate " + plate, null, batch);
+            require(artifact.sourceFile.setLastModified(1_600_000_000_000L + plate), "file time");
+            batch.add(artifact.displayName);
+            plates.add(new BatchSliceJobController.PlateResult(new PlateStore.Plate(plate, "Plate " + plate, new ArrayList<>(), new ArrayList<>(), 1f, 0f, 0f, 0f, -1, new ArrayList<>(), false), box, result, artifact));
+        }
+        // Under names of their own, and under the very name the batch gave.
+        for (String name : new String[]{"dragon-plate-", "Plate "}) for (int plate = 0; plate < PlateStore.MAX_PLATES; plate++) {
+            PrinterTransport.Artifact saved = PackageFile.ready(AppFilesCheck.folder, box, result, config, name + plate, plates.get(plate).artifact, batch, () -> AppJobsCheck.PNG);
+            require(!batch.contains(saved.displayName) && saved.sourceFile.isFile(), "saved over a plate of the batch: " + saved.displayName);
+            BatchArtifactArchive.write(new java.io.ByteArrayOutputStream(), new BatchSliceJobController.BatchResult(plates));
+        }
+        require(plates.get(3).artifact.sourceFile.delete(), "take one away");
+        try {
+            BatchArtifactArchive.write(new java.io.ByteArrayOutputStream(), new BatchSliceJobController.BatchResult(plates));
+            throw new AssertionError("a batch without one of its files was saved");
+        } catch (IOException expected) {
+            require(expected.getMessage().contains("Plate 3") && expected.getMessage().contains("Slice all plates again"), expected.getMessage());
+        }
+    }
+
     static void tooMuchIsRefusedInWords() throws Exception {
         Slicer.Config thin = new Slicer.Config();
         thin.bedZ = 5_000f;

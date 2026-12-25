@@ -9,6 +9,9 @@ package com.mbaliga.alloy;
 final class SupportEngineStatus {
     static final String BAMBU_TREESUPPORT3D_ENGINE_ID = "bambu-treesupport3d";
 
+    /** What the engine without native parts prints, whatever style a recipe names. */
+    static final String GRID = "Supports are a simple grid of straight lines, whatever style the recipe names. They have not been compared with Bambu Studio's.";
+
     private SupportEngineStatus() { }
 
     static boolean requested(Slicer.Config config) {
@@ -30,6 +33,7 @@ final class SupportEngineStatus {
                     ? "Bambu TreeSupport3D result is verified"
                     : "Bambu TreeSupport3D result is not yet verified for physical printing";
         }
+        if (Slicer.ENGINE_ID.equals(result.engineId)) return GRID;
         String style = config.nativeSettings.get("support_material_style");
         if ("organic".equalsIgnoreCase(style) || "tree".equalsIgnoreCase(style)) {
             return "Current result uses the legacy SliceBeam organic/tree path; Bambu tree(auto) parity is not available";
@@ -39,6 +43,7 @@ final class SupportEngineStatus {
 
     static String preparationWarning(Slicer.Config config) {
         if (!requested(config)) return "";
+        if (!BuildConfig.NATIVE_ENGINE_ENABLED) return GRID;
         String style = config.nativeSettings.get("support_material_style");
         if ("organic".equalsIgnoreCase(style) || "tree".equalsIgnoreCase(style)) {
             return "Tree supports are currently legacy SliceBeam organic output; Bambu tree(auto) parity is not available for production printing";

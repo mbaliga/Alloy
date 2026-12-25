@@ -53,6 +53,28 @@ public final class AppHelpersCheck {
         require(Slicer.unusedSettings(config, other).isEmpty(), "another engine has its own rules");
     }
 
+    /** The engine of the ordinary build prints one kind of support, and every text about it says which. */
+    static void supportIsCalledWhatItIs() throws Exception {
+        for (String style : new String[]{"organic", "tree", "grid", null}) {
+            Slicer.Config config = new Slicer.Config();
+            config.supports = true;
+            if (style != null) config.nativeSettings.put("support_material_style", style);
+            Slicer.Result result = AppFilesCheck.slice(AppFilesCheck.box20(), config);
+            require(result.gcode.contains("; support_mode = conservative_grid"), "what the file says");
+            java.io.ByteArrayOutputStream packed = new java.io.ByteArrayOutputStream();
+            GcodePackageWriter.write(AppFilesCheck.box20(), result, config, packed, null);
+            StringBuilder inside = new StringBuilder();
+            try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(packed.toByteArray()))) {
+                while (zip.getNextEntry() != null) inside.append(new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            String review = "" + PreparationValidator.validate(AppFilesCheck.box20(), config, null).warnings;
+            for (String text : new String[]{review, SupportEngineStatus.detail(config, result), inside.toString()}) {
+                require(!text.contains("SliceBeam") && !text.contains("organic output") && !text.contains("tree path"), style + " is said to come from another engine");
+                require(text.contains("simple grid"), style + " does not name the grid");
+            }
+        }
+    }
+
     static void droppedUndoStepsAreCounted() throws Exception {
         File file = AppFilesCheck.modelFile("box.stl", 20f);
         ArrayList<PlateStore.Plate> plates = new ArrayList<>();

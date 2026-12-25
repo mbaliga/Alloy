@@ -44,7 +44,7 @@ class AppJavaTest(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
 
 
-for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck"):
+for _name in ("AppFilesCheck", "AppHelpersCheck", "AppGeometryCheck", "AppRecipeCheck", "AppLimitsCheck", "AppPlacementCheck", "AppPrintCheck", "AppPrinterCheck", "AppViewCheck", "AppJobsCheck", "AppRouteCheck", "AppImportCheck", "AppSupportCheck"):
     for _check in java_checks(_name):
         _words = re.sub(r"([A-Z0-9]+)", r"_\1", _check).lower()
         setattr(AppJavaTest, f"test_{_words}", lambda self, name=_name, check=_check: self.run_check(name, check))
@@ -219,10 +219,12 @@ class SourceRulesTest(unittest.TestCase):
         methods = java_methods(JAVA / "MainActivity.java")
         changing = {name: body for name, body in methods if "projectStore.saveRecipe(" in body
                     or re.search(r"\bprepareModelMutation\(", body) and name != "prepareModelMutation"}
-        self.assertGreaterEqual(len(changing), 9)
+        # Every new size, turn, place and layout goes through reshape, and every body made here through generateModel and applyLoadedModel.
+        self.assertLessEqual({"reshape", "generateModel", "startNativeBoolean", "repairGeometry"}, set(changing))
+        self.assertGreaterEqual(len(changing), 7)
         for name, body in changing.items():
             with self.subTest(name):
-                self.assertRegex(body, r"discardResults\(\)|applyLoadedModel\(|installGeneratedModel\(")
+                self.assertRegex(body, r"discardResults\(\)|applyLoadedModel\(")
         dropped = "".join(dict(methods)[name] for name in ("discardResults", "hideResult", "takeSliceOffScreen"))
         for what in ("slice = null", "stagedArtifact = null", "lastBatch = null", "setResult(null)", "shownSlice.dropped()", "cancelPackage()"):
             self.assertIn(what, dropped)
@@ -301,6 +303,80 @@ class SourceRulesTest(unittest.TestCase):
         for loss in ("discardResults()", "clearLoadedModelForPlate()", "batchSliceJobStore", "batchSliceJobs", "lastBatch"):
             self.assertNotIn(loss, shown)
 
+    def test_an_answer_that_arrives_before_the_plate_is_back_waits_for_it(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        answers = methods["onActivityResult"]
+        for request in re.findall(r"int (REQUEST_\w+) =", text):
+            if request != "REQUEST_NOTIFICATIONS":
+                self.assertIn(request, answers)
+        # Android may have closed the app while the picker was open. Nothing in the answer may look at the plate before it is there.
+        for call in re.findall(r"\b((?:write|read|import)\w+)\((?:chosen|sources|uris)\b", answers):
+            self.assertRegex(answers, r"(whenRestored|whenSliceIsBack)\(\(\) -> " + call + r"\(", call)
+        for needs_slice in ("writeExport", "writeBatchArchive", "writeViewExport"):
+            self.assertIn(f"whenSliceIsBack(() -> {needs_slice}(chosen))", answers)
+        waits = methods["whenSliceIsBack"]
+        self.assertIn("importing || batchRestoring || shownSlice.isReading()", waits)
+        self.assertIn("afterRestore.add(() -> whenSliceIsBack(action))", waits)
+        # Whether the slice arrives, fails or is no longer wanted, those who wait hear of it.
+        self.assertRegex(methods["openFinishedSlice"], r"sliceRead\([^;]*;\s*runAfterRestore\(\);")
+        self.assertIn("runAfterRestore()", methods["takeSliceOffScreen"])
+
+    def test_save_to_never_leaves_an_empty_file_without_a_word(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        for name in ("writeExport", "writeBatchArchive", "writeProjectArchive", "writeProfileExport", "writeViewExport", "writeVisualizationExport"):
+            body = methods[name]
+            self.assertIn("nothingSaved(", body, name)
+            for back in re.finditer(r"\breturn;", body):
+                before = body[:back.start()].rstrip()
+                self.assertTrue(re.search(r"nothingSaved\([^;]*;$|== null\)$|isFinishing\(\)\)$", before), f"{name} gives up in silence: {before[-120:]}")
+        self.assertIn("nothingSaved(destination)", methods["withPackage"])
+        self.assertIn("nothingSaved(exportingTo)", methods["cancelPackage"])
+        empty = (JAVA / "EmptyDocument.java").read_text(encoding="utf-8")
+        self.assertRegex(empty, r"== 0L\) DocumentsContract\.deleteDocument\(")
+
+    def test_a_saved_project_can_be_opened_from_the_history_later(self):
+        answers = dict(java_methods(JAVA / "MainActivity.java"))["onActivityResult"]
+        for request in ("REQUEST_PROJECT_EXPORT", "REQUEST_PROJECT_OPEN"):
+            block = answers[answers.index(f"request == {request}"):]
+            self.assertIn("rememberUriPermission(chosen, data.getFlags())", block[1:].split("REQUEST_", 2)[1].split("}")[0], request)
+
+    def test_the_open_inventory_follows_every_change(self):
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertIn("fillInventoryRows()", methods["updateInventorySummary"])
+        self.assertIn("removeAllViews()", methods["fillInventoryRows"])
+        for name, body in methods.items():
+            for change in re.finditer(r"inventoryStore\.(addCustom|addOne|addQuantity|useOne|useQuantity|markServiced|setExactQuantity|delete|restoreSnapshot)\(", body):
+                self.assertIn("updateInventorySummary()", body[change.end():], f"{name}: {change[1]}")
+        # A second list over the first is how an old amount came back.
+        opened = [name for name, body in methods.items() if "showInventory()" in body and name != "showInventory"]
+        self.assertTrue(set(opened).isdisjoint({"showAddInventoryItem", "showSetInventoryQuantity", "showInventoryItem"}), opened)
+
+    def test_the_screen_leaves_work_on_models_to_another_thread(self):
+        text = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+        methods = dict(java_methods(JAVA / "MainActivity.java"))
+        self.assertIn("importExecutor.submit(", methods["modelWork"])
+        heavy = (r"\.layFlat\(|\.autoOrient\(|ModelWorkbench\.mirror\(|ModelWorkbench\.createArray\(|MeshModel\.combine\(|MeshModel\.read\(|ModelWorkbench\.toStoredStl\("
+                 r"|ModelWorkbench\.toBinaryStl\(|PartPlacement\.(?:place|carried|arranged)\(|PreparationValidator\.validate\(|\.repair\(")
+        found = 0
+        for name, body in methods.items():
+            for call in re.finditer(heavy, body):
+                found += 1
+                if name in ("rebuildModel", "of", "loadShowcaseModel", "loadShowcaseWithoutReplacingSavedProject"):
+                    continue
+                before = body[:call.start()]
+                # Inside a step that is handed to the other thread, and not in what comes back on the screen.
+                self.assertRegex(before, r"\(\) -> |importExecutor\.submit\(", f"{name}: {call[0]}")
+                self.assertGreaterEqual(max(before.rfind("() -> "), before.rfind("submit(() -> ")), before.rfind("mainHandler.post("), f"{name}: {call[0]}")
+        self.assertGreater(found, 12)
+        self.assertNotIn("Shape.of(", methods["modelWork"])
+        for name in ("transformModel", "autoArrangeParts", "showPartTransform", "restoreOriginalGeometry"):
+            self.assertRegex(methods[name], r"\(\) -> Shape\.of\(", name)
+        # The recipe can be changed while the model is checked, and then that check says nothing about it.
+        self.assertRegex(methods["startSlice"], r"if \(asked == changes\) reviewBeforeSlicing\(report\);\s*else startSlice\(\);")
+        self.assertIn("changes++;", methods["discardResults"])
+        self.assertIn("Cancel", methods["refreshActions"][methods["refreshActions"].index("(modeling)"):][:300])
+
     def test_the_keystore_makes_its_own_iv(self):
         found = 0
         for path in JAVA.glob("*CredentialStore.java"):
@@ -317,7 +393,7 @@ class SourceRulesTest(unittest.TestCase):
 def java_methods(path):
     """Name and text of each method that starts at the first level of a class."""
     text = path.read_text(encoding="utf-8")
-    starts = [(m.start(), m[1]) for m in re.finditer(r"^    (?:@Override )?(?:public |private |protected |static |final |synchronized )*[\w.<>\[\]]+ (\w+)\([^;=]*?\)(?: throws [\w., ]+)? \{", text, re.M)]
+    starts = [(m.start(), m[1]) for m in re.finditer(r"^    (?:@Override )?(?:public |private |protected |static |final |synchronized )*(?:<\w+> )?[\w.<>\[\]]+ (\w+)\([^;=]*?\)(?: throws [\w., ]+)? \{", text, re.M)]
     return [(name, text[at:text.find("\n    }\n", at)]) for at, name in starts]
 
 

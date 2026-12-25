@@ -49,7 +49,7 @@ public final class BatchArtifactArchive {
                 if (source == null || PrinterTransport.isSymbolicLink(source) || !source.isFile()
                         || source.length() != artifact.sizeBytes
                         || !ArtifactStore.sha256(source).equalsIgnoreCase(artifact.sha256))
-                    throw new IOException("Batch artifact identity could not be verified");
+                    throw new IOException("The sliced file of " + result.plate.name + " is no longer on this phone. Slice all plates again, then export.");
                 GcodePackageValidator.validate(source);
                 String path = entryPath(result.plate.index, result.slice != null && result.slice.engineVerified);
                 zip.putNextEntry(new ZipEntry(path));

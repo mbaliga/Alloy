@@ -49,7 +49,7 @@ public final class ArtifactStore {
         if (!report.isValid()) throw new IOException("Artifact preflight failed: " + report.summary());
         if (!storageDir.exists() && !storageDir.mkdirs()) throw new IOException("Could not create artifact storage");
         if (!storageDir.isDirectory()) throw new IOException("Artifact storage is not a directory");
-        String safeName = safeName(displayName) + ARTIFACT_SUFFIX;
+        String safeName = fileName(displayName);
         File temp = new File(storageDir, "." + safeName + "." + UUID.randomUUID() + ".part");
         File target = new File(storageDir, safeName);
         if (PrinterTransport.isSymbolicLink(target))
@@ -166,6 +166,9 @@ public final class ArtifactStore {
             throw new IOException("SHA-256 is unavailable", error);
         }
     }
+
+    /** What the package of a slice with this name is called in the store. */
+    static String fileName(String displayName) { return safeName(displayName) + ARTIFACT_SUFFIX; }
 
     private static String safeName(String name) {
         String value = name == null ? "alloy-job" : name.replaceAll("(?i)(\\.(stl|3mf|gcode))+$", "");

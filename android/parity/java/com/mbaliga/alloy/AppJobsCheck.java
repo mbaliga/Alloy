@@ -16,7 +16,7 @@ import java.util.concurrent.CancellationException;
 /** Finished slices: which one is on screen, what stays on the phone, and what is said before and after one. test_app_files.py runs these one by one. */
 public final class AppJobsCheck {
     private static final String MINI = "Bambu Lab A1 Mini · 0.4 mm · PLA Basic";
-    private static final byte[] PNG = {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4};
+    static final byte[] PNG = {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4};
 
     public static void main(String[] args) throws Exception {
         AppFilesCheck.folder = new File(args[1]);

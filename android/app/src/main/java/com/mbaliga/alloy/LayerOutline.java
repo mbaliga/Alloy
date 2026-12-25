@@ -61,6 +61,14 @@ final class LayerOutline {
 
     private LayerOutline(boolean closed) { this.closed = closed; }
 
+    /** Just these lines, to ask how near something comes to them with {@link #clear}. */
+    static LayerOutline lines(ArrayList<Slicer.Segment> lines) {
+        LayerOutline result = new LayerOutline(false);
+        for (Slicer.Segment line : lines) result.add(line.a.x, line.a.y, line.b.x, line.b.y);
+        result.finish();
+        return result;
+    }
+
     /** Two bodies that touch share a line in opposite directions: it is inside the solid, not an edge of it. */
     private static void meet(LinkedHashMap<Long, int[]> unique, long from, long to, int index) {
         int[] opposite = unique.get(to << 32 | from);

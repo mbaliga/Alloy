@@ -3,8 +3,6 @@ package com.mbaliga.alloy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * Conservative, offline mesh slicer used by Alloy v1. It produces ordinary
@@ -186,11 +184,6 @@ public final class Slicer {
     private static final float EPS = 0.0001f;
     static final String ENGINE_ID = "alloy-legacy-offline";
     private static final String NOTE = "; note = ";
-    /** Room between a support line and the model, so the two do not fuse. */
-    private static final float SUPPORT_GAP_MM = 0.35f;
-    private static final int MAX_SUPPORT_PROJECTIONS = 100_000;
-    private static final int MAX_SUPPORT_SEGMENTS_PER_LAYER = 20_000;
-    private static final long MAX_SUPPORT_WORK = 10_000_000L;
     /** The least lift between the finished top and the move to the corner; the G-code check allows none at the same height. */
     private static final float PARK_ROOM_MM = 0.2f;
     private static final int MAX_LAYERS = 5_000;
@@ -198,7 +191,6 @@ public final class Slicer {
     private static final long MAX_FILE_BYTES = 127L * 1024L * 1024L;
     private static final String FILE_TOO_LONG = "The file for this model would be over 128 MB. Use thicker layers or less infill, or make the model smaller.";
     static final String NOTHING_ON_THE_PLATE = "This model touches the plate only at a point or an edge, so nothing would hold its first layer. Lay it on a flat side, or turn supports on.";
-    private static final String TOO_MUCH_SUPPORT = "This model has more overhangs than supports can be made for in this version. Turn supports off, turn the model over, or use a model with fewer triangles.";
 
     private static int layerCount(float height, Config config) {
         return height <= config.firstLayerHeight ? 1 : 1 + (int) Math.ceil((height - config.firstLayerHeight) / config.layerHeight - 0.001f);
@@ -225,11 +217,7 @@ public final class Slicer {
         if (layers > MAX_LAYERS) return tooManyLayers(layers);
         if (!canPark(layers, config)) return tooTallToPark(mesh, config);
         if (!config.supports) return layers > 0 && !touchesThePlate(FaceDirections.outwards(mesh), config) ? NOTHING_ON_THE_PLATE : null;
-        try {
-            return (long) collectSupportProjections(FaceDirections.outwards(mesh), config).size() * layers > MAX_SUPPORT_WORK ? TOO_MUCH_SUPPORT : null;
-        } catch (IllegalArgumentException error) {
-            return error.getMessage();
-        }
+        return SupportPlan.refusal(FaceDirections.outwards(mesh), config, layers);
     }
 
     private static boolean touchesThePlate(MeshModel mesh, Config config) {
@@ -243,6 +231,33 @@ public final class Slicer {
                 : config.firstLayerHeight + (layer - 0.5f) * config.layerHeight);
     }
 
+    private static float top(int layer, Config config) { return config.firstLayerHeight + layer * config.layerHeight; }
+
+    /** Goes through the layers once before any is written, because support has to start on the plate, far below what it is for. */
+    private static void holdWhatHangs(MeshModel mesh, float[] planes, float shiftX, float shiftY, SupportPlan support, Config config, ProgressListener listener) {
+        // A line that is left out for what is above it may have been what something below stood on, so then look once more.
+        if (hold(mesh, planes, shiftX, shiftY, support, config, listener)) hold(mesh, planes, shiftX, shiftY, support, config, listener);
+    }
+
+    private static boolean hold(MeshModel mesh, float[] planes, float shiftX, float shiftY, SupportPlan support, Config config, ProgressListener listener) {
+        Cuts cuts = new Cuts(mesh, planes);
+        AirStarts air = new AirStarts(config.nozzle, true);
+        boolean changed = false;
+        for (int layer = 0; layer < planes.length; layer++) {
+            LayerOutline outline = cuts.outline(layer, shiftX, shiftY);
+            float z = top(layer, config);
+            ArrayList<Segment> outer = outline.closed ? outline.wall(0.5 * config.nozzle) : outline.segments();
+            // Support ends a layer below what it holds. Under the second layer there is only one, so there it comes right up.
+            float height = layer == 1 ? z : planes[layer] - mesh.minZ;
+            for (ArrayList<Segment> wall : air.next(z, outline, outer, support.segments(z, outline, outer)))
+                support.hold(wall, height);
+            support.holdTails(air.tails, height);
+            changed |= support.settle(z, outline);
+            if (listener != null) listener.onProgress(0, "Finding what needs support \u00b7 layer " + (layer + 1) + " / " + planes.length);
+        }
+        return changed;
+    }
+
     public Result slice(MeshModel mesh, Config config, ProgressListener listener) {
         validate(mesh, config);
         if (mesh.vertices.length == 0 || mesh.triangles.length == 0) throw new IllegalArgumentException("Empty mesh");
@@ -253,10 +268,6 @@ public final class Slicer {
         int layerCount = layerCount(height, config);
         if (layerCount > MAX_LAYERS) throw new IllegalArgumentException(tooManyLayers(layerCount));
         if (height <= config.bedZ && !canPark(layerCount, config)) throw new IllegalArgumentException(tooTallToPark(mesh, config));
-        ArrayList<SupportProjection> supportProjections = config.supports
-                ? collectSupportProjections(mesh, config) : new ArrayList<>();
-        if (config.supports && (long) supportProjections.size() * layerCount > MAX_SUPPORT_WORK)
-            throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
         float width = mesh.maxX - mesh.minX, depth = mesh.maxY - mesh.minY;
         if (width > config.bedX || depth > config.bedY || height > config.bedZ)
             throw new IllegalArgumentException(String.format(Locale.US,
@@ -264,6 +275,11 @@ public final class Slicer {
                     width, depth, height, config.printer, config.bedX, config.bedY, config.bedZ));
         float shiftX = config.bedX / 2f - (mesh.minX + mesh.maxX) / 2f;
         float shiftY = config.bedY / 2f - (mesh.minY + mesh.maxY) / 2f;
+        SupportPlan support = new SupportPlan(mesh, config, shiftX, shiftY, layerCount);
+        float[] planes = new float[layerCount];
+        for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) planes[layerIndex] = plane(mesh, layerIndex, config);
+        if (config.supports) holdWhatHangs(mesh, planes, shiftX, shiftY, support, config, listener);
+        AirStarts air = new AirStarts(config.nozzle, false);
         ArrayList<Layer> layers = new ArrayList<>();
         LongText text = new LongText();
         StringBuilder out = text.now;
@@ -275,7 +291,7 @@ public final class Slicer {
         out.append("; WARNING: validate this artifact before physical printing\n");
         if (config.supports) {
             out.append("; support_mode = conservative_grid\n");
-            out.append("; support_projections = ").append(supportProjections.size()).append("\n");
+            out.append("; support_projections = ").append(support.size()).append("\n");
             out.append("; WARNING: fallback supports are conservative and not production-equivalent\n");
         }
         out.append(String.format(Locale.US, "M140 S%.0f\nM104 S%.0f\nM190 S%.0f\nM109 S%.0f\n", config.firstLayerBedTemperature,
@@ -283,20 +299,15 @@ public final class Slicer {
         out.append("G28\nG90\nM83\nG92 E0\nM107\n");
         Path path = new Path(text, config);
         int thinLayers = 0, openLayers = 0;
-        float[] planes = new float[layerCount];
-        for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) planes[layerIndex] = plane(mesh, layerIndex, config);
         Cuts cuts = new Cuts(mesh, planes);
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++) {
             if (layerIndex == 1) {
                 out.append(String.format(Locale.US, "M104 S%.0f\nM140 S%.0f\nM106 S%.0f\n",
                         config.nozzleTemperature, config.bedTemperature, config.fanMaxPercent * 2.55f));
             }
-            Layer layer = new Layer(layerIndex, layerIndex == 0
-                    ? config.firstLayerHeight
-                    : config.firstLayerHeight + layerIndex * config.layerHeight);
+            Layer layer = new Layer(layerIndex, top(layerIndex, config));
             LayerOutline outline = cuts.outline(layerIndex, shiftX, shiftY);
             float layerHeight = layerIndex == 0 ? config.firstLayerHeight : config.layerHeight;
-            if (config.supports) addSupportSegments(layer, supportProjections, mesh.minZ, shiftX, shiftY, config, outline);
             // Each line is as wide as the nozzle, so the first one runs half a width inside for the part to come out at its own size.
             ArrayList<ArrayList<Segment>> walls = new ArrayList<>();
             if (outline.closed) {
@@ -310,6 +321,9 @@ public final class Slicer {
                 openLayers++;
                 walls.add(outline.segments());
             }
+            if (config.supports) layer.supportSegments.addAll(support.segments(layer.z, outline, walls.isEmpty() ? new ArrayList<>() : walls.get(0)));
+            layer.segments.addAll(layer.supportSegments);
+            air.next(layer.z - layerHeight, outline, walls.isEmpty() ? new ArrayList<>() : walls.get(0), layer.supportSegments);
             if (layerIndex == 0 && walls.isEmpty() && layer.supportSegments.isEmpty()) throw new IllegalArgumentException(NOTHING_ON_THE_PLATE);
             out.append(";LAYER:").append(layerIndex).append("\n");
             out.append(String.format(Locale.US, "G1 Z%.3f F720\n", layer.z));
@@ -361,6 +375,10 @@ public final class Slicer {
                 (int) (timeSeconds / 60f), (int) timeSeconds % 60, path.filament));
         if (thinLayers > 0) head.append(NOTE).append("Some places are thinner than one line and are left out (").append(count(thinLayers)).append(").\n");
         if (openLayers > 0) head.append(NOTE).append("The model has gaps, so walls there are one line wide and slightly too big (").append(count(openLayers)).append(").\n");
+        if (air.count > 0) head.append(NOTE).append(String.format(Locale.US, config.supports
+                ? "%s in the air because no support could reach under it, the lowest at %.1f mm. Turn the model over.\n"
+                : "%s in the air, the lowest at %.1f mm. Turn supports on or turn the model over.\n",
+                air.count == 1 ? "One place starts" : air.count + " places start", air.lowest));
         // Lift before the park move: at the last layer's height it would drag the hot nozzle across the finished top.
         float parkZ = Math.min(config.bedZ, layers.get(layers.size() - 1).z + 10f);
         out.append(String.format(Locale.US, "G1 E-1.0 F1800\nG1 Z%.3f F600\nG0 X0 Y0 F9000\nM104 S0\nM140 S0\nM107\nM84\n", parkZ));
@@ -368,6 +386,7 @@ public final class Slicer {
         if (config.supports) warnings++;
         if (thinLayers > 0) warnings++;
         if (openLayers > 0) warnings++;
+        if (air.count > 0) warnings++;
         return new Result(text.finish(head.toString()), layers, path.filament, warnings,
                 ENGINE_ID, false, timeSeconds,
                 Result.PRINT_TIME_SOURCE_ESTIMATED, path.travel);
@@ -568,129 +587,6 @@ public final class Slicer {
 
     private static boolean finite(float value) {
         return !Float.isNaN(value) && !Float.isInfinite(value);
-    }
-
-    private static ArrayList<SupportProjection> collectSupportProjections(MeshModel mesh, Config config) {
-        ArrayList<SupportProjection> result = new ArrayList<>();
-        for (int t = 0; t < mesh.triangles.length; t += 3) {
-            int ia = mesh.triangles[t] * 3, ib = mesh.triangles[t + 1] * 3, ic = mesh.triangles[t + 2] * 3;
-            float abx = mesh.vertices[ib] - mesh.vertices[ia];
-            float aby = mesh.vertices[ib + 1] - mesh.vertices[ia + 1];
-            float abz = mesh.vertices[ib + 2] - mesh.vertices[ia + 2];
-            float acx = mesh.vertices[ic] - mesh.vertices[ia];
-            float acy = mesh.vertices[ic + 1] - mesh.vertices[ia + 1];
-            float acz = mesh.vertices[ic + 2] - mesh.vertices[ia + 2];
-            float nx = aby * acz - abz * acy;
-            float ny = abz * acx - abx * acz;
-            float nz = abx * acy - aby * acx;
-            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-            if (normalLength <= EPS || nz >= -EPS) continue;
-            float downward = -nz / normalLength;
-            float angle = (float) Math.toDegrees(Math.acos(Math.max(0f, Math.min(1f, downward))));
-            if (angle > config.supportThresholdDegrees) continue;
-            float maxZ = Math.max(mesh.vertices[ia + 2], Math.max(mesh.vertices[ib + 2], mesh.vertices[ic + 2]));
-            if (maxZ <= mesh.minZ + config.firstLayerHeight + EPS) continue;
-            result.add(new SupportProjection(
-                    mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2],
-                    mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2],
-                    mesh.vertices[ic], mesh.vertices[ic + 1], mesh.vertices[ic + 2]));
-            if (result.size() > MAX_SUPPORT_PROJECTIONS)
-                throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
-        }
-        return result;
-    }
-
-    private static void addSupportSegments(Layer layer, ArrayList<SupportProjection> projections,
-                                           float modelMinZ, float shiftX, float shiftY, Config config,
-                                           LayerOutline outline) {
-        if (projections.isEmpty()) return;
-        float spacing = Math.max(2.5f, config.nozzle * 5f);
-        float supportZ = modelMinZ + layer.z;
-        TreeMap<Integer, ArrayList<float[]>> lines = new TreeMap<>();
-        for (SupportProjection projection : projections) {
-            // A sloped overhang is held along its slope: under each spot support goes up to the height of the face there.
-            float lowest = supportZ + config.layerHeight * 0.75f;
-            if (lowest >= projection.maxZ()) continue;
-            float minY = Math.max(0f, projection.minY() + shiftY);
-            float maxY = Math.min(config.bedY, projection.maxY() + shiftY);
-            for (int line = (int) Math.floor(minY / spacing); (line + 0.5f) * spacing <= maxY + EPS; line++) {
-                float[] xs = supportIntersections(projection, (line + 0.5f) * spacing - shiftY, lowest);
-                if (xs == null) continue;
-                float left = Math.max(0f, Math.min(config.bedX, xs[0] + shiftX));
-                float right = Math.max(0f, Math.min(config.bedX, xs[1] + shiftX));
-                if (right > left) lines.computeIfAbsent(line, ignored -> new ArrayList<>()).add(new float[]{left, right});
-            }
-        }
-        float shortest = Math.max(0.3f, config.nozzle * 0.5f);
-        for (Map.Entry<Integer, ArrayList<float[]>> line : lines.entrySet()) {
-            float y = (line.getKey() + 0.5f) * spacing;
-            for (float[] stretch : joined(line.getValue())) {
-                // Support goes round the model, never through it.
-                for (double[] piece : outline.clear(stretch[0], y, stretch[1], y, config.nozzle * 0.5 + SUPPORT_GAP_MM)) {
-                    if (piece[2] - piece[0] < shortest) continue;
-                    if (outline.closed && outline.inside((piece[0] + piece[2]) / 2, y)) continue;
-                    Segment support = new Segment(new Point((float) piece[0], y), new Point((float) piece[2], y));
-                    layer.supportSegments.add(support);
-                    layer.segments.add(support);
-                    if (layer.supportSegments.size() > MAX_SUPPORT_SEGMENTS_PER_LAYER)
-                        throw new IllegalArgumentException(TOO_MUCH_SUPPORT);
-                }
-            }
-        }
-    }
-
-    /** Stretches of one line that touch or overlap, as one. */
-    private static ArrayList<float[]> joined(ArrayList<float[]> stretches) {
-        stretches.sort((first, second) -> Float.compare(first[0], second[0]));
-        ArrayList<float[]> result = new ArrayList<>();
-        for (float[] stretch : stretches) {
-            float[] last = result.isEmpty() ? null : result.get(result.size() - 1);
-            if (last != null && stretch[0] <= last[1] + 0.01f) last[1] = Math.max(last[1], stretch[1]);
-            else result.add(stretch);
-        }
-        return result;
-    }
-
-    /** Where a line along X runs under the part of the triangle that is higher than a height: from and to, or null. */
-    private static float[] supportIntersections(SupportProjection triangle, float y, float above) {
-        float[] crossings = new float[6];
-        int count = 0;
-        count = addSupportEdge(crossings, count, triangle.ax, triangle.ay, triangle.az, triangle.bx, triangle.by, triangle.bz, y);
-        count = addSupportEdge(crossings, count, triangle.bx, triangle.by, triangle.bz, triangle.cx, triangle.cy, triangle.cz, y);
-        count = addSupportEdge(crossings, count, triangle.cx, triangle.cy, triangle.cz, triangle.ax, triangle.ay, triangle.az, y);
-        if (count < 4) return null;
-        boolean ordered = crossings[0] <= crossings[2];
-        float left = crossings[ordered ? 0 : 2], leftZ = crossings[ordered ? 1 : 3];
-        float right = crossings[ordered ? 2 : 0], rightZ = crossings[ordered ? 3 : 1];
-        if (leftZ <= above && rightZ <= above) return null;
-        if (leftZ < above) left += (right - left) * (above - leftZ) / (rightZ - leftZ);
-        else if (rightZ < above) right -= (right - left) * (above - rightZ) / (leftZ - rightZ);
-        return new float[]{left, right};
-    }
-
-    private static int addSupportEdge(float[] crossings, int count, float ax, float ay, float az,
-                                      float bx, float by, float bz, float y) {
-        if ((ay <= y && by > y) || (by <= y && ay > y)) {
-            float share = (y - ay) / (by - ay);
-            crossings[count++] = ax + share * (bx - ax);
-            crossings[count++] = az + share * (bz - az);
-        }
-        return count;
-    }
-
-    private static final class SupportProjection {
-        final float ax, ay, az, bx, by, bz, cx, cy, cz;
-
-        SupportProjection(float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz) {
-            this.ax = ax; this.ay = ay; this.az = az;
-            this.bx = bx; this.by = by; this.bz = bz;
-            this.cx = cx; this.cy = cy; this.cz = cz;
-        }
-
-        float maxZ() { return Math.max(az, Math.max(bz, cz)); }
-
-        float minY() { return Math.min(ay, Math.min(by, cy)); }
-        float maxY() { return Math.max(ay, Math.max(by, cy)); }
     }
 
     private static final float RETRACT_MM = 0.8f;
