@@ -47,9 +47,12 @@ Cand chooseBetter(const Cand& current, const Cand& next) {
     return current;
 }
 
-Cand forShelf(const PlanPart& p, const Shelf& s, int idx, float bw, float bd) {
-    Cand best = makeCandidate(p, s.nextX, s.y, p.width, p.depth, 0, idx, false, s.height, bw, bd);
-    if (std::fabs(p.width - p.depth) > kEps)
+// Only the top shelf can grow deeper: the next one starts right above every other.
+Cand forShelf(const PlanPart& p, const Shelf& s, int idx, bool canGrow, float bw, float bd) {
+    Cand best;
+    if (canGrow || p.depth <= s.height)
+        best = makeCandidate(p, s.nextX, s.y, p.width, p.depth, 0, idx, false, s.height, bw, bd);
+    if ((canGrow || p.width <= s.height) && std::fabs(p.width - p.depth) > kEps)
         best = chooseBetter(best, makeCandidate(p, s.nextX, s.y, p.depth, p.width, 90, idx, false, s.height, bw, bd));
     return best;
 }
@@ -99,7 +102,7 @@ PlanResult planPlate(const std::vector<PlanPart>& input, float bedWidth, float b
     for (const auto& part : sorted) {
         Cand best;
         for (std::size_t i = 0; i < shelves.size(); ++i)
-            best = chooseBetter(best, forShelf(part, shelves[i], static_cast<int>(i), bedWidth, bedDepth));
+            best = chooseBetter(best, forShelf(part, shelves[i], static_cast<int>(i), i + 1 == shelves.size(), bedWidth, bedDepth));
         float newShelfY = packedDepth == 0 ? 0.0f : packedDepth + clearanceMm;
         best = chooseBetter(best, forNewShelf(part, static_cast<int>(shelves.size()), newShelfY, bedWidth, bedDepth));
         if (!best) return fail("The parts do not fit together on the build plate");
