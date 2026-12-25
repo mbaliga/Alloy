@@ -9,7 +9,7 @@ export const CityLayer = L.GridLayer.extend({
   createTile(c, done) {
     const d = Math.min(2, globalThis.devicePixelRatio || 1), el = document.createElement('canvas'), z = c.z - 1, key = `${z}/${c.x}/${c.y}`; el.width = el.height = 512 * d; const n = 2 ** z, x = ((c.x % n) + n) % n; let live = this.seen.get(key);
     if (!live) this.seen.set(key, live = { z, x: c.x, y: c.y, data: null, p: this.source.tile(z, x, c.y).then((b) => (b ? readTile(b, LAYERS) : {})) });
-    live.p.then((T) => { live.data = T; const q = el.getContext('2d'); q.setTransform(d, 0, 0, d, 0, 0); const shown = this._map ? this._map.getZoom() : c.z; drawTile(q, T, 512, Math.max(c.z, Math.min(shown, c.z + (z >= this.source.maxZoom ? 5 : 0.5))), this.colours()); done(null, el); this.fire('drawn'); }, (e) => { this.seen.delete(key); done(e, el); this.fire('missed', { error: e }); });
+    live.p.then((T) => { live.data = T; const q = el.getContext('2d'); q.setTransform(d, 0, 0, d, 0, 0); const shown = this._map ? this._map.getZoom() : c.z; drawTile(q, T, 512, Math.max(c.z, Math.min(shown, c.z + (z >= this.source.maxZoom ? 5 : 0.5))), this.colours()); done(null, el); this.fire('drawn'); }, (e) => { this.seen.delete(key); done(e, el); this.fire('missed', { error: e, key }); });
     if (this.seen.size > 160) { const old = this.seen.keys().next().value; if (old !== key) this.seen.delete(old); } return el;
   },
   /** The names in view, as { text, at: LatLng, ... }, without doubles. */
