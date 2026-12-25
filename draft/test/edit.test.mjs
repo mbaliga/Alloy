@@ -1,0 +1,55 @@
+// Item 4, second part: offset, trim and fillet, as drafting tools do them.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newDoc, act, tryAct, toFile, fromFile } from '../src/doc.js';
+import { boxOf } from '../src/scene.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt } from '../src/edit.js';
+import { pathBox, flatten } from '../src/shapes.js';
+
+const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`);
+const area = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p.x * q.y - q.x * p.y; } return Math.abs(a / 2); };
+const grey = { color: '#888888', opacity: 1 }, ink = { color: '#000000', width: 0.5, opacity: 1 };
+
+test('a closed shape grows with rounded corners, shrinks with sharp ones, and vanishes when shrunk past its middle', () => {
+  const sq = { type: 'path', closed: true, anchors: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
+  near(area(offsetClosed(sq, 2)[0]), 100 + 80 + Math.PI * 4, 0.3); near(area(offsetClosed(sq, -2)[0]), 36); assert.deepEqual(offsetClosed(sq, -6), []);
+  const holed = { ...sq, anchors: sq.anchors.map((a) => ({ x: a.x * 3, y: a.y * 3 })), rings: [[{ x: 10, y: 10 }, { x: 20, y: 10 }, { x: 20, y: 20 }, { x: 10, y: 20 }]] };
+  const g = offsetClosed(holed, 2); assert.equal(g.length, 2, 'the hole stays'); near(area(g[1]), 36, 1e-6); assert.deepEqual(offsetClosed(holed, -6), [], 'grown hole and shrunk outside meet: nothing left');
+  const b = pathBox(offsetClosed({ type: 'ellipse', x: 0, y: 0, w: 30, h: 20 }, 3)[0], true); near(b.x0, -3, 0.05); near(b.y1, 23, 0.05);
+});
+
+test('an open line moves sideways by the distance', () => {
+  assert.deepEqual(offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }], 2), [{ x: 0, y: -2 }, { x: 10, y: -2 }]);
+  const l = offsetOpen([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], -1); assert.deepEqual(l[1], { x: 9, y: 1 }, 'the corner moves in square-on');
+});
+
+test('trim cuts back to the nearest crossings on either side of the tap', () => {
+  const line = [{ x: 0, y: 0 }, { x: 10, y: 0 }], cut = (x) => [[x, -1], [x, 1]];
+  assert.deepEqual(trimAt(line, false, [cut(4), cut(7)], [5, 0]), [[{ x: 0, y: 0 }, { x: 4, y: 0 }], [{ x: 7, y: 0 }, { x: 10, y: 0 }]]);
+  assert.deepEqual(trimAt(line, false, [cut(4)], [8, 0]), [[{ x: 0, y: 0 }, { x: 4, y: 0 }]], 'an overhang goes');
+  assert.equal(trimAt(line, false, [], [5, 0]), null, 'nothing crossing: nothing to cut back to');
+  assert.deepEqual(trimAt([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }], true, [[[5, -1], [5, 11]]], [9, 5]), [[{ x: 5, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }, { x: 5, y: 0 }]], 'a closed path opens where it was cut');
+});
+
+test('a fillet replaces a sharp corner with a true quarter circle', () => {
+  const a = filletAt([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], false, 1, 2); assert.equal(a.length, 4); assert.deepEqual([a[1].x, a[1].y, a[2].x, a[2].y], [8, 0, 10, 2]);
+  for (const p of flatten(a.slice(1, 3), false, 16)) near(Math.hypot(p[0] - 8, p[1] - 2), 2, 0.002); // every point of the arc is 2 mm from its centre
+  assert.throws(() => filletAt([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], false, 0, 2), /not an end/);
+  assert.throws(() => filletAt([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 3 }], false, 1, 5), /too big/);
+  assert.throws(() => filletAt([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 10, y: 0 }], false, 1, 1), /not a corner/);
+});
+
+test('offset, trim and fillet are ops: undoable steps with words, kept in the file', () => {
+  let d = newDoc(); const pg = d.pages[0].id;
+  d = act(d, [{ op: 'add_shape', page: pg, kind: 'rect', x: 0, y: 0, w: 20, h: 10, fill: grey }, { op: 'add_shape', page: pg, kind: 'path', anchors: [{ x: -5, y: 5 }, { x: 30, y: 5 }], stroke: ink }]).doc;
+  const [rect, line] = d.pages[0].nodes;
+  let r = act(d, [{ op: 'offset', page: pg, id: rect.id, by: 2 }]); assert.equal(r.log[0], 'Rectangle 1 offset 2 mm out as Offset 1');
+  const o = r.doc.pages[0].nodes[1]; assert.deepEqual([o.type, o.x, o.w, o.radius], ['rect', -2, 24, 2], 'a rectangle stays a rectangle, rounded by the distance');
+  assert.match(tryAct(d, [{ op: 'offset', page: pg, id: rect.id, by: -6 }]).error, /to nothing/);
+  r = act(d, [{ op: 'trim', page: pg, id: line.id, at: [25, 5] }]); assert.deepEqual(r.doc.pages[0].nodes[1].anchors, [{ x: -5, y: 5 }, { x: 20, y: 5 }], 'the line cut back to the rectangle');
+  r = act(d, [{ op: 'trim', page: pg, id: line.id, at: [10, 5] }]); assert.equal(r.doc.pages[0].nodes.length, 3, 'cutting out the middle leaves two lines'); assert.deepEqual(boxOf(r.doc.pages[0].nodes[2]), { x0: 20, y0: 5, x1: 30, y1: 5 });
+  assert.match(tryAct(d, [{ op: 'trim', page: pg, id: rect.id, at: [1, 1] }]).error, /lines and paths/);
+  d = act(d, [{ op: 'add_shape', page: pg, kind: 'path', anchors: [{ x: 0, y: 20 }, { x: 10, y: 20 }, { x: 10, y: 30 }], stroke: ink }]).doc; const el = d.pages[0].nodes[2].id;
+  r = act(d, [{ op: 'fillet', page: pg, id: el, index: 1, radius: 3 }]); assert.equal(r.log[0], 'A corner of Path 1 rounded, 3 mm'); assert.equal(r.doc.pages[0].nodes[2].anchors.length, 4);
+  assert.deepEqual(fromFile(toFile(r.doc)), r.doc);
+});

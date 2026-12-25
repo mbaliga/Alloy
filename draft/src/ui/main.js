@@ -10,9 +10,9 @@ import { newDoc, act, tryAct, fromFile, toFile, LIMIT, TAGS } from '../doc.js';
 import { UNITS, UNIT_NAMES, parseLength, formatLength } from '../units.js';
 import { toScreen, toWorld, pan, zoomAt, zoomTo, fit, rulerTicks, gridLines, showPixelGrid, snapTo, guideAt, zoomPercent, Z_100 } from '../view.js';
 import { find, walk, boxOf, boxesOf, isEmpty, isLocked, isHidden, hitTest, marquee, scopeList, frameAt, ancestors } from '../scene.js';
-import { smartSnap, measure, resize, HANDLES, handlePoint, shift } from '../geom.js';
+import { smartSnap, measure, resize, HANDLES, handlePoint, shift, alignMoves, distributeMoves } from '../geom.js';
 import { PRESETS, PRESET } from '../presets.js';
-import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS } from '../shapes.js';
+import { DEFAULT_STYLE, PT, LINE_HEIGHT, cssFont, segments, smoothStroke, textBox, KINDS, snapPointsOf, nearestPoint } from '../shapes.js';
 import { makeActions, keyOf } from './actions.js';
 import { renderLayers } from './layers.js';
 import { createHistory } from '../../../packages/doc/src/index.js';
@@ -122,6 +122,7 @@ function drawNow() {
   for (const gd of page().guides) if (!gd.frame) drawGuide(gd, null);
   if (S.drag && S.drag.kind === 'guide' && S.drag.pos != null) { cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; line(S.drag.axis, S.drag.axis === 'x' ? (S.drag.pos - c.x) * c.z : (S.drag.pos - c.y) * c.z); }
   drawToolPreview();
+  if (S.snapMark && (S.drag || S.pen)) { const [mx, my] = toScreen(c, S.snapMark); cx.strokeStyle = colours.acc; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(mx, my, 5, 0, Math.PI * 2); cx.moveTo(mx - 8, my); cx.lineTo(mx + 8, my); cx.moveTo(mx, my - 8); cx.lineTo(mx, my + 8); cx.stroke(); }
   // hover and selection
   if (S.hoverNode && !S.sel.has(S.hoverNode) && find(page(), S.hoverNode)) outline(find(page(), S.hoverNode).node);
   if (S.scope && find(page(), S.scope)) { const b = sbox(boxOf(find(page(), S.scope).node)); cx.setLineDash([2, 3]); cx.strokeStyle = `rgba(${colours.accRgb},0.6)`; cx.strokeRect(crisp(b.x0) - 3, crisp(b.y0) - 3, Math.round(b.x1 - b.x0) + 6, Math.round(b.y1 - b.y0) + 6); cx.setLineDash([]); }
@@ -151,7 +152,7 @@ function pathOf(n) {
   const p = new Path2D();
   if (n.type === 'rect') { const r = Math.min(n.radius || 0, n.w / 2, n.h / 2); if (r > 0 && p.roundRect) p.roundRect(n.x, n.y, n.w, n.h, r); else p.rect(n.x, n.y, n.w, n.h); }
   else if (n.type === 'ellipse') p.ellipse(n.x + n.w / 2, n.y + n.h / 2, n.w / 2, n.h / 2, 0, 0, Math.PI * 2);
-  else if (n.type === 'path') { const a = n.anchors; if (a.length) { p.moveTo(a[0].x, a[0].y); for (const [, c1, c2, q] of segments(a, n.closed)) p.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], q[0], q[1]); if (n.closed) p.closePath(); } }
+  else if (n.type === 'path') for (const [a, shut] of [[n.anchors, n.closed], ...(n.rings || []).map((r) => [r, true])]) { if (a.length) { p.moveTo(a[0].x, a[0].y); for (const [, c1, c2, q] of segments(a, shut)) p.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], q[0], q[1]); if (shut) p.closePath(); } }
   else if (n.type === 'text') p.rect(n.x, n.y, n.w, n.h);
   return p;
 }
@@ -160,7 +161,7 @@ const screenOn = () => cx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
 function drawShape(n) {
   if (n.type === 'text') { drawText(n); return; }
   const p = pathOf(n); cx.save(); worldOn();
-  if (n.fill && n.type !== 'path' || (n.fill && n.closed)) { cx.fillStyle = rgba(n.fill.color, n.fill.opacity); cx.fill(p); }
+  if (n.fill && n.type !== 'path' || (n.fill && n.closed)) { cx.fillStyle = rgba(n.fill.color, n.fill.opacity); cx.fill(p, 'evenodd'); }
   if (n.stroke) { const st = n.stroke; cx.strokeStyle = rgba(st.color, st.opacity); cx.lineWidth = Math.max(st.width, 0.8 / S.cam.z); cx.lineCap = st.cap; cx.lineJoin = st.join; cx.setLineDash(st.dash || []); cx.stroke(p); }
   cx.restore();
 }
@@ -290,9 +291,19 @@ function ctx() {
     zoomSel: () => { const b = selBox(); if (!isEmpty(b)) { S.cam = fit(b, S.view, 80); viewChanged(); } },
     zoomFit, zoom100: () => { S.cam = zoomTo(S.cam, S.view); viewChanged(); },
     edit: () => startEdit([...S.sel][0]),
+    anchor: () => (S.edit && S.anchor !== null && S.anchor !== undefined ? S.anchor : null),
+    combine: (how) => { const r = change([{ op: 'combine', page: S.page, ids: [...S.sel], how }]); if (r) { S.sel = new Set([r.steps[0].op.id]); paintChrome(); draw(); } },
+    inFrame: () => S.sel.size === 1 && !!find(page(), [...S.sel][0])?.parent && find(page(), [...S.sel][0]).parent.type === 'frame',
+    align: (how) => { const nodes = selNodes(), boxes = nodes.map(boxOf), ref = nodes.length > 1 ? selBox() : boxOf(find(page(), nodes[0].id).parent); moveEach(nodes, alignMoves(boxes, how, ref)); },
+    distribute: (axis) => { const nodes = selNodes(); moveEach(nodes, distributeMoves(nodes.map(boxOf), axis)); },
     toggleLayers: () => { S.layers = !S.layers; store.set('layers', S.layers); paintChrome(); },
     showKeys,
   };
+}
+/** Move each layer by its own amount, as one change (one undo). */
+function moveEach(nodes, moves) {
+  const ops = nodes.map((n, i) => ({ op: 'move_nodes', page: S.page, ids: [n.id], dx: moves[i].dx, dy: moves[i].dy })).filter((o) => Math.abs(o.dx) > 1e-12 || Math.abs(o.dy) > 1e-12);
+  if (!ops.length) { note('Already lined up.'); return; } change(ops, { quiet: true });
 }
 function runAction(id) { const a = ACTIONS.find((x) => x.id === id), c = ctx(); if (a && a.when(c)) { a.run(c); blip(760); return true; } return false; }
 function paintRow() {
@@ -311,7 +322,7 @@ function placeRow() {
 }
 function cursorMenu(at) {
   closeMenus(); const c = ctx(), m = document.createElement('div'); m.className = 'menu glass'; m.id = 'cmenu'; m.setAttribute('role', 'menu');
-  const groups = S.sel.size ? ['Edit', 'Arrange', 'Layer', 'Select', 'View'] : ['Tools', 'Select', 'View'];
+  const groups = S.sel.size ? ['Edit', 'Combine', 'Align', 'Arrange', 'Layer', 'Select', 'View'] : ['Tools', 'Select', 'View'];
   for (const gname of groups) { const acts = ACTIONS.filter((a) => a.group === gname && a.when(c) && a.id !== 'keys'); if (!acts.length) continue; if (m.childElementCount) { const hr = document.createElement('div'); hr.className = 'msep'; m.append(hr); } for (const a of acts) { const b = document.createElement('button'); b.setAttribute('role', 'menuitem'); b.dataset.action = a.id; b.innerHTML = `<span></span><kbd></kbd>`; b.firstChild.textContent = a.label; b.lastChild.textContent = a.key; if (a.danger) b.classList.add('danger'); m.append(b); } }
   if (S.sel.size) { const sub = document.createElement('div'); sub.className = 'mtags'; sub.setAttribute('aria-label', 'Colour tag'); for (const t of [null, ...TAGS]) { const b = document.createElement('button'); b.dataset.tag = t || ''; b.title = t ? `Tag ${t}` : 'No tag'; b.setAttribute('aria-label', b.title); b.style.background = t ? `rgb(${TAG_RGB[t]})` : 'transparent'; sub.append(b); } m.append(sub); }
   document.body.append(m); const r = m.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(at[0], innerWidth - r.width - 8)) + 'px'; m.style.top = Math.max(8, Math.min(at[1], innerHeight - r.height - 8)) + 'px'; m.querySelector('button')?.focus(); S.menuAt = performance.now(); blip(740);
@@ -355,7 +366,7 @@ function setGuideFromField() {
 function openBox(focus = 'w') {
   if (S.sel.size !== 1) return; const card = $('#boxcard'); card.hidden = false; paintBox();
   const b = S.sizeLabel || sbox(selBox()), r = cv.getBoundingClientRect(); card.style.left = Math.max(8, Math.min(r.left + b.x0, innerWidth - card.offsetWidth - 8)) + 'px'; card.style.top = Math.max(8, Math.min(r.top + b.y1 + 8, innerHeight - card.offsetHeight - 8)) + 'px';
-  const f = focus === 'grids' ? $('#bx-gkind') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
+  const f = focus === 'grids' ? $('#bx-gkind') : focus === 'off' ? $('#bx-offby') : focus === 'fil' ? $('#bx-filr') : $('#bx-' + focus); if (f) { f.focus(); if (f.select) f.select(); }
 }
 function paintBox() {
   const n = selNodes()[0]; if (!n || S.sel.size !== 1) { $('#boxcard').hidden = true; return; }
@@ -379,9 +390,31 @@ function paintBox() {
   set('#bx-stroke', n.stroke ? n.stroke.color : '#5b6570'); set('#bx-sw', n.stroke ? fmt(n.stroke.width) : '');
   $('#bx-radrow').hidden = n.type !== 'rect'; set('#bx-rad', fmt(n.radius || 0, false)); $('#bx-rad').disabled = locked;
   $('#bx-text').hidden = n.type !== 'text';
+  $('#bx-off').hidden = !['rect', 'ellipse', 'path'].includes(n.type); set('#bx-offby', fmt(S.offsetBy ?? store.get('offset', 5), false)); $('#bx-offby').disabled = locked;
+  const fil = S.edit === n.id && S.anchor !== null && S.anchor !== undefined; $('#bx-fil').hidden = !fil; set('#bx-filr', fmt(store.get('fillet', 5), false));
+  const ln = isLine(n); $('#bx-line').hidden = !ln;
+  if (ln) { const [a, z] = n.anchors; set('#bx-len', fmt(Math.hypot(z.x - a.x, z.y - a.y), false)); set('#bx-ang', String(Math.round(Math.atan2(-(z.y - a.y), z.x - a.x) * 180 / Math.PI * 100) / 100)); $('#bx-len').disabled = $('#bx-ang').disabled = locked; }
   if (n.type === 'text') { set('#bx-tsize', formatLength(n.size, 'pt', { withUnit: true })); set('#bx-font', n.font); set('#bx-align', n.align); $('#bx-bold').classList.toggle('on', n.weight === 700); $('#bx-bold').setAttribute('aria-pressed', String(n.weight === 700)); }
 }
 /** Change the picked layer's style, and remember it as how this person likes that kind of shape. */
+/** A straight line of two points: the card offers its length and angle. */
+const isLine = (n) => n.type === 'path' && n.anchors.length === 2 && !n.rings && !n.closed && !n.anchors.some((a) => a.ox !== undefined || a.ix !== undefined);
+/** Set a line's length and angle (degrees, counterclockwise from the right, as on a drawing), keeping its start. */
+function lineField() {
+  const n = selNodes()[0]; if (!n || !isLine(n)) return; const L = parseLength($('#bx-len').value, unit()), A = Number(String($('#bx-ang').value).replace(/[°\s]|deg/g, ''));
+  if (L.error || !(L.mm > 0)) return note(L.error || 'A length has to be above zero.'); if (!Number.isFinite(A)) return note('Type the angle in degrees, such as 30 or -45.');
+  const [a] = n.anchors, t = (A * Math.PI) / 180;
+  if (change([{ op: 'set_path', page: S.page, id: n.id, anchors: [{ x: a.x, y: a.y }, { x: a.x + L.mm * Math.cos(t), y: a.y - L.mm * Math.sin(t) }], closed: false }], { quiet: true })) blip(880);
+}
+/** Make an offset copy at the distance typed (out if positive, in if negative); the distance is remembered for next time. */
+function runOffset() {
+  const n = selNodes()[0], r = parseLength($('#bx-offby').value, unit()); if (!n) return; if (r.error || !r.mm) return note(r.error || 'Type a distance, out as a positive number, in as a negative one.');
+  store.set('offset', r.mm); S.offsetBy = r.mm; const res = change([{ op: 'offset', page: S.page, id: n.id, by: r.mm }]); if (res) { S.sel = new Set([res.steps[0].op.new]); paintChrome(); draw(); blip(900); }
+}
+function runFillet() {
+  const n = selNodes()[0], r = parseLength($('#bx-filr').value, unit()); if (!n || S.anchor === null) return; if (r.error || !(r.mm > 0)) return note(r.error || 'A rounding radius has to be above zero.');
+  store.set('fillet', r.mm); if (change([{ op: 'fillet', page: S.page, id: n.id, index: S.anchor, radius: r.mm }])) { S.anchor = null; paintChrome(); draw(); blip(900); }
+}
 function restyle(ops) { const n = selNodes()[0]; if (!n) return; if (change(ops.map((o) => ({ page: S.page, id: n.id, ids: [n.id], ...o })), { quiet: true })) { const m = selNodes()[0]; if (m) learnStyle(m); blip(880); } }
 function styleField(which) {
   const n = selNodes()[0]; if (!n) return;
@@ -435,6 +468,14 @@ const canvasPt = (e) => local(cv, e);
 const snapPos = (v, e) => (S.doc.grid.snap && !(e && e.altKey) ? snapTo(v, S.doc.grid.size) : v);
 const inRuler = (axis, e) => { const r = (axis === 'x' ? rx : ry).getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
 const tolMm = (e) => touchTol(e) / S.cam.z;
+// Point snapping while drawing: corners, middles and centres of boxes and the points of paths come first, then the grid. Alt is free.
+let snapCache = null;
+function snapPt(w, e, skip = null) {
+  S.snapMark = null; if (e && e.altKey) return [w[0], w[1]];
+  if (!snapCache) { snapCache = []; for (const { node } of walk(page().nodes)) if (node.type !== 'group' && node.id !== skip && visibleNode(node)) snapCache.push(...snapPointsOf(node, boxOf(node))); }
+  const q = nearestPoint(snapCache, w, 8 / S.cam.z); if (q) { S.snapMark = q; return [q[0], q[1]]; }
+  return [snapPos(w[0], e), snapPos(w[1], e)];
+}
 
 for (const [el, axis] of [[rx, 'y'], [ry, 'x']]) { // the top ruler gives a horizontal guide (y), the left one a vertical guide (x)
   el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); closeGuide(); S.drag = { kind: 'guide', axis, pos: null, from: el, id: null }; });
@@ -464,11 +505,13 @@ cv.addEventListener('pointerdown', (e) => {
   const p = canvasPt(e), w = toWorld(S.cam, p), tol = touchTol(e);
   if (e.pointerType === 'touch' && S.tool === 'select') press = setTimeout(() => { if (S.drag && !S.drag.moved) { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e), labels }); if (n && !S.sel.has(n.id)) S.sel = new Set([n.id]); S.preview = null; S.drag = null; paintChrome(); draw(); cursorMenu([e.clientX, e.clientY]); } }, 550); // press and hold: the menu at the finger
   if (S.edit && editDown(e, p, w, tol)) return;
-  if (['frame', 'rect', 'ellipse'].includes(S.tool)) { const s = [snapPos(w[0], e), snapPos(w[1], e)]; S.drag = { kind: 'draw', shape: S.tool, start: s, box: null, at: p, moved: false }; return; }
-  if (S.tool === 'line') { S.drag = { kind: 'line', start: [snapPos(w[0], e), snapPos(w[1], e)], end: null, at: p, moved: false }; return; }
+  snapCache = null;
+  if (['frame', 'rect', 'ellipse'].includes(S.tool)) { const s = snapPt(w, e); S.drag = { kind: 'draw', shape: S.tool, start: s, box: null, at: p, moved: false }; return; }
+  if (S.tool === 'line') { S.drag = { kind: 'line', start: snapPt(w, e), end: null, at: p, moved: false }; return; }
   if (S.tool === 'pencil') { S.drag = { kind: 'pencil', pts: [w], last: p, at: p, moved: false }; return; }
   if (S.tool === 'pen') { penDown(e, p, w, tol); return; }
-  if (S.tool === 'text') { S.drag = { kind: 'textplace', at: p, w0: [snapPos(w[0], e), snapPos(w[1], e)], moved: false }; return; }
+  if (S.tool === 'trim') { const n = hitTest(page(), w, { scope: S.scope, tol: tolMm(e) }); if (n && n.type === 'path' && !isLocked(page(), n.id)) { if (change([{ op: 'trim', page: S.page, id: n.id, at: w }], { quiet: true })) blip(500); } else note('Tap the part of a line or path to cut away, where something crosses it.'); S.drag = { kind: 'none', at: p, moved: false }; return; }
+  if (S.tool === 'text') { S.drag = { kind: 'textplace', at: p, w0: snapPt(w, e), moved: false }; return; }
   // the selection's handles first, then guides, then layers
   const nodes = selNodes();
   if (nodes.length && !nodes.some((n) => isLocked(page(), n.id))) {
@@ -516,9 +559,9 @@ cv.addEventListener('pointermove', (e) => {
     d.box = { x0: Math.min(d.w0[0], w[0]), y0: Math.min(d.w0[1], w[1]), x1: Math.max(d.w0[0], w[0]), y1: Math.max(d.w0[1], w[1]) };
     S.sel = new Set([...d.add, ...marquee(page(), d.box, S.scope).map((n) => n.id)]); paintRow(); draw();
   } else if (d.kind === 'draw') {
-    let a = d.start, b = [snapPos(w[0], e), snapPos(w[1], e)]; if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s]; }
+    let a = d.start, b = snapPt(w, e); if (e.shiftKey) { const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); b = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s]; }
     d.box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) }; draw();
-  } else if (d.kind === 'line') { d.end = e.shiftKey ? angleSnap(d.start, w) : [snapPos(w[0], e), snapPos(w[1], e)]; draw(); }
+  } else if (d.kind === 'line') { d.end = e.shiftKey ? angleSnap(d.start, w) : snapPt(w, e); draw(); }
   else if (d.kind === 'pencil') { if (Math.hypot(p[0] - d.last[0], p[1] - d.last[1]) >= 1.5) { d.pts.push(w); d.last = p; draw(); } }
   else if (d.kind === 'pen') { const a = S.pen.anchors.at(-1); a.ox = w[0]; a.oy = w[1]; a.ix = 2 * a.x - w[0]; a.iy = 2 * a.y - w[1]; draw(); }
   else if (d.kind === 'anchor' || d.kind === 'handle') { preview([{ op: 'set_path', page: S.page, id: S.edit, anchors: editAnchors(d, w, e), closed: find(S.doc.pages.find((q) => q.id === S.page), S.edit).node.closed }]); draw(); }
@@ -547,7 +590,7 @@ function penDown(e, p, w, tol) {
   if (!S.pen) S.pen = { anchors: [] }; const a = S.pen.anchors, near = (q) => { const s = toScreen(S.cam, [q.x, q.y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   if (a.length > 2 && near(a[0])) { finishPen(true); return; }
   if (a.length >= 2 && near(a.at(-1))) { finishPen(false); return; }
-  let q = [snapPos(w[0], e), snapPos(w[1], e)]; if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
+  let q = snapPt(w, e); if (e.shiftKey && a.length) q = angleSnap([a.at(-1).x, a.at(-1).y], w);
   a.push({ x: q[0], y: q[1] }); S.drag = { kind: 'pen', at: p, moved: false }; draw();
 }
 function finishPen(closed) {
@@ -559,14 +602,14 @@ function editDown(e, p, w, tol) {
   const f = find(page(), S.edit); if (!f || f.node.type !== 'path' || isLocked(page(), S.edit)) { S.edit = null; return false; }
   const near = (x, y) => { const s = toScreen(S.cam, [x, y]); return Math.hypot(s[0] - p[0], s[1] - p[1]) <= tol; };
   for (const [i, a] of f.node.anchors.entries()) for (const side of ['i', 'o']) if (a[side + 'x'] !== undefined && near(a[side + 'x'], a[side + 'y'])) { S.drag = { kind: 'handle', i, side, at: p, moved: false }; return true; }
-  for (const [i, a] of f.node.anchors.entries()) if (near(a.x, a.y)) { S.anchor = i; S.drag = { kind: 'anchor', i, w0: w, at: p, moved: false }; draw(); return true; }
+  for (const [i, a] of f.node.anchors.entries()) if (near(a.x, a.y)) { S.anchor = i; S.drag = { kind: 'anchor', i, w0: w, at: p, moved: false }; paintRow(); draw(); return true; }
   if (hitTest(page(), w, { scope: S.scope, tol: tolMm(e) })?.id === S.edit) { S.drag = { kind: 'none', at: p, moved: false }; return true; }
   S.edit = null; S.anchor = null; paintChrome(); return false;
 }
 /** The edited path's points with the dragged point (its handles go with it) or handle (the other handle mirrors it, unless Alt) moved to `w`. */
 function editAnchors(d, w, e) {
   const n = find(S.doc.pages.find((q) => q.id === S.page), S.edit).node, list = n.anchors.map((a) => ({ ...a })), a = list[d.i];
-  if (d.kind === 'anchor') { const x = snapPos(w[0], e), y = snapPos(w[1], e), dx = x - a.x, dy = y - a.y; a.x = x; a.y = y; if (a.ix !== undefined) { a.ix += dx; a.iy += dy; } if (a.ox !== undefined) { a.ox += dx; a.oy += dy; } }
+  if (d.kind === 'anchor') { const [x, y] = snapPt(w, e, S.edit), dx = x - a.x, dy = y - a.y; a.x = x; a.y = y; if (a.ix !== undefined) { a.ix += dx; a.iy += dy; } if (a.ox !== undefined) { a.ox += dx; a.oy += dy; } }
   else { const o = d.side === 'i' ? 'o' : 'i'; a[d.side + 'x'] = w[0]; a[d.side + 'y'] = w[1]; if (!e.altKey && a[o + 'x'] !== undefined) { const len = Math.hypot(a[o + 'x'] - a.x, a[o + 'y'] - a.y), dl = Math.hypot(w[0] - a.x, w[1] - a.y) || 1; a[o + 'x'] = a.x - ((w[0] - a.x) / dl) * len; a[o + 'y'] = a.y - ((w[1] - a.y) / dl) * len; } }
   return list;
 }
@@ -605,7 +648,7 @@ let lastTap = { t: 0, id: null };
 function endPointer(e) {
   const rec = pts.get(e.pointerId); pts.delete(e.pointerId); clearTimeout(press);
   if (pinch) { if (!pts.size) { if (!pinch.moved && performance.now() - pinch.t < 350) { if (pinch.fingers === 2) undo(); else if (pinch.fingers >= 3) redo(); } pinch = null; } return; }
-  const d = S.drag; S.drag = null; S.snapLines = []; S.gaps = []; if (!d) return;
+  const d = S.drag; S.drag = null; S.snapLines = []; S.gaps = []; S.snapMark = null; snapCache = null; if (!d) return;
   cv.style.cursor = S.tool === 'hand' ? 'grab' : S.tool === 'text' ? 'text' : S.tool === 'select' ? '' : 'crosshair';
   const p = canvasPt(e), w = toWorld(S.cam, p);
   if (d.kind === 'gmove') {
@@ -685,6 +728,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'bx-fill') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', fill: n.fill ? null : (styleFor(n.type === 'frame' ? 'rect' : n.type).fill || DEFAULT_STYLE.rect.fill) }]); }
   else if (a === 'bx-stroke') { const n = selNodes()[0]; if (n) restyle([{ op: 'set_style', stroke: n.stroke ? null : (styleFor(n.type).stroke || DEFAULT_STYLE.path.stroke) }]); }
   else if (a === 'bx-bold') styleField('bold');
+  else if (a === 'bx-offset') runOffset();
+  else if (a === 'bx-fillet') runFillet();
   else if (a === 'keys-close') $('#keys').hidden = true;
 });
 $('#page').addEventListener('change', (e) => { S.page = e.target.value; S.sel.clear(); S.scope = null; S.solo = null; closeGuide(); viewChanged(); paintChrome(); });
@@ -699,6 +744,8 @@ for (const k of ['x', 'y', 'w', 'h']) { const f = $('#bx-' + k); f.addEventListe
 $('#bx-preset').addEventListener('change', (e) => { const n = selNodes()[0], p = PRESET[e.target.value]; if (!n || !p) return; if (change([{ op: 'set_box', page: S.page, id: n.id, x: n.x, y: n.y, w: p.w, h: p.h }], { quiet: true })) remember(p.id); });
 for (const id of ['#bx-gkind', '#bx-gcount', '#bx-ggutter', '#bx-gmargin', '#bx-gsize']) $(id).addEventListener('change', gridFields);
 for (const [id, w] of [['#bx-fill', 'fill'], ['#bx-fillop', 'fill'], ['#bx-stroke', 'stroke'], ['#bx-sw', 'stroke'], ['#bx-rad', 'radius'], ['#bx-tsize', 'text'], ['#bx-font', 'text'], ['#bx-align', 'text']]) { const f = $(id); f.addEventListener('change', () => styleField(w)); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
+for (const [id, fn] of [['#bx-offby', runOffset], ['#bx-filr', runFillet]]) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } if (e.key === 'Escape') closeBoxCard(); });
+for (const id of ['#bx-len', '#bx-ang']) { const f = $(id); f.addEventListener('change', lineField); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') f.blur(); if (e.key === 'Escape') closeBoxCard(); }); }
 $('#ted').addEventListener('input', sizeText);
 $('#ted').addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#ted').blur(); } e.stopPropagation(); });
 $('#ted').addEventListener('blur', closeText);

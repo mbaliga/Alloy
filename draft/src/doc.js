@@ -5,9 +5,12 @@
 // paths and text, with a fill and a stroke). Later Draft items add to it; the file stays one JSON file with one guide per line, so a change to a guide is one line in git.
 import { defineOps, applyOps, tryOps, newId, stringify, readFile } from '../../packages/doc/src/index.js';
 import { isUnit, formatLength, UNIT_NAMES } from './units.js';
-import { find, walk, isLocked, boxOf, isEmpty } from './scene.js';
+import { find, walk, isLocked, isHidden, boxOf, isEmpty } from './scene.js';
 import { PRESET } from './presets.js';
 import { KINDS, FONTS, isColour, translate, scaleShape } from './shapes.js';
+import { combine, HOW } from './booleans.js';
+import { offsetClosed, offsetOpen, trimAt, filletAt } from './edit.js';
+import { outlinesOf, flatten } from './shapes.js';
 
 export const FORMAT = 'alloy-draft', VERSION = 1;
 const FILE = { format: FORMAT, version: VERSION, name: 'Alloy Draft', thing: 'drawing' };
@@ -319,7 +322,7 @@ export const OPS = defineOps({
     targets: (op) => op.ids,
   },
   set_path: {
-    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; },
+    clean(op, doc) { const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Only a path has points to change.'); return { op: 'set_path', page: op.page, id: op.id, anchors: anchorsOk(op.anchors), closed: !!op.closed }; }, // rings stay as they are
     apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; n.anchors = op.anchors; n.closed = op.closed; },
     say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])}: points changed`,
     targets: (op) => [op.id],
@@ -336,6 +339,73 @@ export const OPS = defineOps({
     },
     apply(doc, op) { const n = find(pageOf(doc, op.page), op.id).node; for (const k of ['text', 'size', 'font', 'weight', 'align', 'w', 'h']) if (op[k] !== undefined) n[k] = op[k]; },
     say: (op, doc) => (op.text !== undefined ? `Text changed to "${op.text.split('\n')[0].slice(0, 40)}"` : `${namesOf(pageOf(doc, op.page), [op.id])}: text style changed`),
+    targets: (op) => [op.id],
+  },
+  combine: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page); if (!HOW.includes(op.how)) throw new Error('Shapes combine by union, subtract, intersect or exclude.');
+      const ids = topOnly(p, idsOk(p, op.ids)); if (ids.length < 2) throw new Error('Pick two or more shapes to combine.');
+      const found = ids.map((id) => find(p, id)); if (found.some((f) => !['rect', 'ellipse', 'path'].includes(f.node.type))) throw new Error('Only rectangles, ellipses and paths can be combined.');
+      if (new Set(found.map((f) => (f.parent || { id: null }).id)).size !== 1) throw new Error('Only shapes side by side in one list can be combined.');
+      const list = found[0].list, order = found.sort((a, b) => a.index - b.index), rings = combine(order.map((f) => f.node), op.how);
+      if (!rings.length) throw new Error(op.how === 'intersect' ? 'These shapes do not overlap, so nothing is left.' : 'Nothing is left of these shapes.');
+      const bottom = order[0].node, words = { union: 'Union', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+      void list;
+      return { op: 'combine', page: op.page, ids: order.map((f) => f.node.id), how: op.how, id: ctx.newId('s'), name: freeName(p, words[op.how]), anchors: rings[0], rings: rings.slice(1), fill: bottom.fill || null, stroke: bottom.stroke || null };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), list = find(p, op.ids[0]).list, at = Math.max(...op.ids.map((id) => list.findIndex((x) => x.id === id)));
+      const n = { id: op.id, type: 'path', name: op.name, anchors: op.anchors, closed: true, fill: op.fill, stroke: op.stroke }; if (op.rings.length) n.rings = op.rings;
+      if (!n.fill && !n.stroke) n.fill = { color: '#c9ced4', opacity: 1 };
+      list.splice(at + 1, 0, n); for (let i = list.length - 1; i >= 0; i--) if (op.ids.includes(list[i].id)) list.splice(i, 1);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), op.ids)} combined (${op.how}) into ${op.name}`,
+    targets: (op) => op.ids,
+  },
+  offset: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || !['rect', 'ellipse', 'path'].includes(f.node.type)) throw new Error('Offset works on rectangles, ellipses and paths.');
+      const d = finite(op.by, 'An offset'); if (!d) throw new Error('An offset needs a distance.'); const n = f.node, o = { op: 'offset', page: op.page, id: op.id, by: d, new: ctx.newId('s'), name: freeName(p, 'Offset') };
+      if (n.type === 'rect') { const w = n.w + 2 * d, h = n.h + 2 * d; if (!(w > 0 && h > 0)) throw new Error('That shrinks the rectangle to nothing.'); o.rect = { x: n.x - d, y: n.y - d, w, h, radius: Math.max(0, (n.radius || 0) + d) }; return o; } // exact: a rectangle's offset is a rectangle with its corners rounded by the distance
+      if (n.type === 'path' && !n.closed) { o.anchors = offsetOpen(n.anchors, d); if (o.anchors.length < 2) throw new Error('That path is too short to offset.'); return o; }
+      const rings = offsetClosed(n, d); if (!rings.length) throw new Error('That shrinks the shape to nothing.'); o.anchors = rings[0]; o.rings = rings.slice(1); return o;
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node, base = { id: op.new, name: op.name, fill: n.fill, stroke: n.stroke };
+      const c = op.rect ? { ...base, type: 'rect', ...op.rect } : { ...base, type: 'path', anchors: op.anchors, closed: n.closed || !!op.rings }; if (op.rect && !c.radius) delete c.radius; if (op.rings && op.rings.length) c.rings = op.rings;
+      f.list.splice(f.index + 1, 0, JSON.parse(JSON.stringify(c)));
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} offset ${formatLength(Math.abs(op.by), doc.units, { withUnit: true })} ${op.by > 0 ? 'out' : 'in'} as ${op.name}`,
+  },
+  trim: {
+    clean(op, doc, ctx) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Trim works on lines and paths.');
+      const at = [finite(op.at?.[0], 'A point'), finite(op.at?.[1], 'A point')], cutters = [];
+      for (const { node } of walk(p.nodes)) {
+        if (node.id === op.id || node.hidden || isHidden(p, node.id) || !['rect', 'ellipse', 'path'].includes(node.type)) continue;
+        if (node.type === 'path' && !node.closed) cutters.push(flatten(node.anchors, false)); else for (const r of outlinesOf(node)) cutters.push([...r, r[0]]);
+      }
+      const pieces = trimAt(f.node.anchors, f.node.closed, cutters, at);
+      if (pieces === null) throw new Error('Nothing crosses this path there, so there is nothing to cut it back to.');
+      return { op: 'trim', page: op.page, id: op.id, at, pieces, ids: pieces.slice(1).map(() => ctx.newId('s')) };
+    },
+    apply(doc, op) {
+      const p = pageOf(doc, op.page), f = find(p, op.id), n = f.node;
+      if (!op.pieces.length) { f.list.splice(f.index, 1); return; }
+      const extra = op.pieces.slice(1).map((pc, i) => ({ ...JSON.parse(JSON.stringify(n)), id: op.ids[i], name: `${n.name} ${i + 2}`, anchors: pc, closed: false }));
+      n.anchors = op.pieces[0]; n.closed = false; delete n.rings; f.list.splice(f.index + 1, 0, ...extra);
+    },
+    say: (op, doc) => `${namesOf(pageOf(doc, op.page), [op.id])} trimmed`,
+    targets: (op) => [op.id],
+  },
+  fillet: {
+    clean(op, doc) {
+      const p = pageOf(doc, op.page), f = find(p, op.id); if (!f || f.node.type !== 'path') throw new Error('Round a corner of a path. A rectangle takes its corner radius in its card.');
+      const r = finite(op.radius, 'A rounding radius'); if (!Number.isInteger(op.index)) throw new Error('Pick a point of the path first.');
+      return { op: 'fillet', page: op.page, id: op.id, index: op.index, radius: r, anchors: filletAt(f.node.anchors, f.node.closed, op.index, r) };
+    },
+    apply(doc, op) { find(pageOf(doc, op.page), op.id).node.anchors = op.anchors; },
+    say: (op, doc) => `A corner of ${namesOf(pageOf(doc, op.page), [op.id])} rounded, ${formatLength(op.radius, doc.units, { withUnit: true })}`,
     targets: (op) => [op.id],
   },
   set_layout_grids: {
@@ -381,7 +451,7 @@ export function fromFile(text) {
       if (node.type === 'frame' || node.type === 'group') node.children = Array.isArray(node.children) ? node.children : [];
       else if (node.children !== undefined) bad(`shape ${node.name || node.id} has layers inside it`);
       if (['frame', 'rect', 'ellipse', 'text'].includes(node.type) && ![node.x, node.y, node.w, node.h].every(Number.isFinite)) bad(`${node.type === 'frame' ? 'frame' : 'shape'} ${node.name || node.id} has no size`);
-      if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); } catch (_) { bad(`path ${node.name || node.id} has no points`); } node.closed = !!node.closed; }
+      if (node.type === 'path') { try { node.anchors = anchorsOk(node.anchors); if (node.rings !== undefined) { if (!Array.isArray(node.rings)) throw new Error(); node.rings = node.rings.map(anchorsOk); if (!node.rings.length) delete node.rings; } } catch (_) { bad(`path ${node.name || node.id} has no points`); } node.closed = !!node.closed; }
       if (node.type === 'text') { if (typeof node.text !== 'string' || !Number.isFinite(node.size)) bad(`text ${node.name || node.id} has no words or size`); node.font = node.font in FONTS ? node.font : 'sans'; }
       if (KINDS.includes(node.type)) { try { node.fill = node.fill == null ? null : fillOk(node.fill); node.stroke = node.stroke == null ? null : strokeOk(node.stroke); } catch (e) { bad(`${node.name || node.id}: ${e.message}`); } }
     }
