@@ -1,10 +1,12 @@
-/* Alloy Forge service worker (Alloy Paid Commercial Licence). Source of dist/sw.js: build.mjs fills in the manifest constant below with every
-   file of the build and a version hash (tools/offline-manifest.mjs). It keeps the whole app on the device so Forge opens and works with
-   no connection: the 3D kernel, the STEP reader, every analysis package. Same-origin only: a request to any other origin is never
+/* The service worker of every Alloy web app (Alloy Paid Commercial Licence). Source of dist/sw.js: the app's build fills in the manifest
+   constant below with the app's id, every file of the build with its hash, and a version hash (packages/pwa/tools/service-worker.mjs). It
+   keeps the whole app on the device so it opens and works with no connection. Same-origin only: a request to any other origin is never
    touched or stored. Cache first for the saved files. A new version installs in the background and waits; the page offers
-   "Update ready, reload" and only then does it take over (nothing reloads under the person). */
+   "Update ready, reload" and only then does it take over (nothing reloads under the person).
+   Two rules keep an update safe and small: a file is saved only if its bytes are the ones the build listed (a sign-in page of a public
+   Wi-Fi, or a deploy caught halfway, is refused), and a file that did not change is copied from the version already on the device. */
 const MANIFEST = __MANIFEST__;
-const PREFIX = 'alloy-forge-';
+const PREFIX = MANIFEST.app + '-';
 const CACHE = PREFIX + MANIFEST.version;
 const SHELL = 'index.html';
 const FILES = MANIFEST.files;
@@ -16,14 +18,25 @@ const known = new Set(FILES.map((f) => f[0]));
 async function tell(msg) {
   try { for (const c of await self.clients.matchAll({ includeUncontrolled: true, type: 'window' })) c.postMessage({ alloyOffline: true, version: MANIFEST.version, total: FILES.length, ...msg }); } catch (_) { /* no page is listening */ }
 }
-// a response that came through a redirect (a host that serves / for /index.html) cannot answer a navigation: copy it plain
-async function plain(r) { return r.redirected ? new Response(await r.blob(), { status: r.status, statusText: r.statusText, headers: r.headers }) : r; }
-async function grab(p) {
+const HASH = 'x-alloy-hash'; // on every saved response: the hash of its bytes, so the next version can tell what it may reuse
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+class Mismatch extends Error {}
+async function grab([p, , want]) {
   const get = (u) => fetch(u, { cache: 'no-cache', credentials: 'same-origin' }); // revalidate: a stale HTTP-cache copy never gets saved
   let r = await get(urlOf(p === SHELL ? './' : p));
   if (!r.ok && p === SHELL) r = await get(urlOf(p));
   if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + p);
-  return plain(r);
+  const body = await r.arrayBuffer(), got = hex(await crypto.subtle.digest('SHA-256', body));
+  // a host may add to a page on its way out (a preview toolbar), so pages are not held to their hash; everything they load is
+  if (got !== want && !p.endsWith('.html')) throw new Mismatch('not the file of this version: ' + p);
+  const headers = new Headers(r.headers); headers.set(HASH, got);
+  for (const h of ['content-encoding', 'content-length']) headers.delete(h); // the body is already decoded
+  return new Response(body, { status: 200, headers }); // a plain copy also drops a redirect, which could not answer a navigation
+}
+/** The same bytes in a version saved earlier on this device, or null. */
+async function reuse([p, , want], older) {
+  for (const c of older) { const hit = await c.match(urlOf(p), MO); if (hit && hit.headers.get(HASH) === want) return hit; }
+  return null;
 }
 const isQuota = (e) => !!e && (e.name === 'QuotaExceededError' || /quota/i.test(String(e.message)));
 
@@ -33,11 +46,12 @@ async function fill(cache) {
   for (const f of FILES) if (!(await cache.match(urlOf(f[0]), MO))) missing.push(f);
   let done = FILES.length - missing.length;
   await tell({ type: 'progress', done });
+  const older = missing.length ? await Promise.all((await caches.keys()).filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.open(k))) : [];
   let i = 0, failed = null;
   const lane = async () => {
     while (!failed && i < missing.length) {
       const f = missing[i++];
-      try { await cache.put(urlOf(f[0]), await grab(f[0])); done++; await tell({ type: 'progress', done }); } catch (e) { failed = failed || e; }
+      try { await cache.put(urlOf(f[0]), (await reuse(f, older)) || await grab(f)); done++; await tell({ type: 'progress', done }); } catch (e) { failed = failed || e; }
     }
   };
   await Promise.all([lane(), lane(), lane(), lane()]);
@@ -45,7 +59,7 @@ async function fill(cache) {
 }
 async function fillReporting(cache) {
   try { await fill(cache); await tell({ type: 'complete' }); }
-  catch (e) { await tell({ type: 'error', code: isQuota(e) ? 'quota' : 'network', message: String((e && e.message) || e) }); throw e; }
+  catch (e) { await tell({ type: 'error', code: isQuota(e) ? 'quota' : e instanceof Mismatch ? 'mismatch' : 'network', message: String((e && e.message) || e) }); throw e; }
 }
 async function status() {
   const cache = await caches.open(CACHE); let cached = 0, cachedBytes = 0;

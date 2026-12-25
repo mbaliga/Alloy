@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createTaps } from './taps.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -410,7 +411,7 @@ export function createView(el, cb) {
 
   // ── picking (ignored while the gizmo is being used)
   const ray = new THREE.Raycaster();
-  let down = null;
+  const taps = createTaps(); // a tap, a drag or a pinch: mouse, finger and pen (src/taps.js)
   let press = 0, hoverXY = null, hoverRaf = 0;
   const OPEN_TOL = 0.75; // mm of slack around an opening box when a click is tested against it
   function openingAt(r, hitDist) {
@@ -440,29 +441,28 @@ export function createView(el, cb) {
     return a && (!body || a.distance < dist) ? { point: a.point, normal: null, body: null, asm: a.asm, part: a.part, shift: !!shift } : body;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
-    down = gizmo.axis ? null : [e.clientX, e.clientY, performance.now()];
+    const ok = taps.down(e, !!gizmo.axis); if (ok === null) return;
     clearTimeout(press);
     // long-press (touch / pen) opens the same context menu as a right-click
-    if (down && e.pointerType !== 'mouse') press = setTimeout(() => { if (down && cb.onContext) { const d = down; down = null; cb.onContext(hitAt(d[0], d[1], false, true), d[0], d[1]); } }, 520);
+    if (ok && e.pointerType !== 'mouse') press = setTimeout(() => { const d = taps.start; if (d && cb.onContext) { taps.drop(); cb.onContext(hitAt(d.x, d.y, false, true), d.x, d.y); } }, 520);
   });
   renderer.domElement.addEventListener('pointermove', (e) => {
-    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) clearTimeout(press);
-    // hover (a mouse only: a finger has no hover, it taps): one pick per animation frame, never while a button is held or the gizmo is used
-    if (cb.onHover && e.pointerType === 'mouse' && !e.buttons && !gizmo.dragging) {
+    if (taps.move(e)) clearTimeout(press);
+    // hover (a mouse, or a pen held above the screen; a finger has no hover, it taps): one pick per animation frame, never while a button is held or the gizmo is used
+    if (cb.onHover && e.pointerType !== 'touch' && !e.buttons && !gizmo.dragging) {
       hoverXY = [e.clientX, e.clientY, e.shiftKey];
       if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const h = hoverXY; if (h) cb.onHover(hitAt(h[0], h[1], false, true), h[0], h[1], overlayGroup.children.length ? probe(h[0], h[1]) : null); });
     }
   });
-  renderer.domElement.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
+  renderer.domElement.addEventListener('pointerleave', (e) => { if (e.pointerType === 'touch') return; hoverXY = null; if (cb.onHover) cb.onHover(null, 0, 0, null); });
   renderer.domElement.addEventListener('contextmenu', (e) => {
-    e.preventDefault(); clearTimeout(press); down = null;
+    e.preventDefault(); clearTimeout(press); taps.drop();
     if (cb.onContext && !gizmo.dragging) cb.onContext(hitAt(e.clientX, e.clientY, false, true), e.clientX, e.clientY);
   });
+  renderer.domElement.addEventListener('pointercancel', (e) => { taps.drop(e); if (!taps.start) clearTimeout(press); }); // the system took the gesture (a swipe home, a call)
   renderer.domElement.addEventListener('pointerup', (e) => {
-    clearTimeout(press);
-    if (e.button === 2) { down = null; return; }
-    if (!down || gizmo.dragging || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || performance.now() - down[2] > 450) { down = null; return; }
-    down = null;
+    const tap = taps.up(e, gizmo.dragging); if (!taps.start) clearTimeout(press);
+    if (!tap || e.button === 2) return;
     // a tap on an overlay point reads its value (probe) instead of selecting what is behind it
     if (overlayGroup.children.length && cb.onProbe && !(cb.isPicking && cb.isPicking()) && !(cb.tapMeasures && cb.tapMeasures())) { const pr = probe(e.clientX, e.clientY); if (pr) { cb.onProbe(pr); return; } }
     if (cb.onPick) cb.onPick(hitAt(e.clientX, e.clientY, e.shiftKey, true), { probe: overlayGroup.children.length ? probe(e.clientX, e.clientY) : null, x: e.clientX, y: e.clientY, shift: e.shiftKey });
