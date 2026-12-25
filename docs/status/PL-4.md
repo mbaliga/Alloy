@@ -14,7 +14,7 @@ Branch `claude/plan-city-start-1iyl3z`. Asked for by Madhav on 25 Dec 2026: "pla
 | Wards as regions, where the map has them | MET | `fetchWards` in `plan/src/city/source.js` |
 | The plan is cut to the shape, and the edge does not distort the traffic | MET on four parts of Hyderabad | Table below |
 | Link, file and sample still there, second to the city | MET, under "Other ways to start" | |
-| Works by touch | MET in simulated phone, iPad and desktop browsers. **Not tried on a real phone or iPad** | `start-ui.mjs` |
+| Works by touch | MET at phone, iPad and desktop sizes in Chrome and in WebKit, Safari's engine. **Not tried on a real phone or iPad** | `start-ui.mjs` |
 | Live servers | **Not seen working end to end.** Tests use stand-ins. The real street server was too busy on both tries on 25 Dec 2026 | |
 
 ## Traffic at the edge
