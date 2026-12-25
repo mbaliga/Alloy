@@ -1,0 +1,7 @@
+// Shortcuts as text ("mod+shift+g", "s", "?"), read from key events and written for people. mod is Cmd on Apple devices, also an iPad with a keyboard.
+export const apple = (nav = globalThis.navigator) => /Mac|iPhone|iPad/.test(nav?.platform || nav?.userAgent || '');
+const NAME = { ' ': 'space', Escape: 'esc', Enter: 'enter', Delete: 'del', Backspace: 'del', PageUp: 'pgup', PageDown: 'pgdn', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Tab: 'tab' };
+/** The shortcut an event stands for. Shift is named only where it does not already change the sign (so "?" is "?"). */
+export function keyOf(e) { const c = e.ctrlKey || e.metaKey, base = /^Digit\d$/.test(e.code || '') && e.shiftKey ? e.code.slice(5) : NAME[e.key] || (e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase()), sign = base.length === 1 && !/[a-z0-9]/.test(base); return [c && 'mod', e.altKey && 'alt', e.shiftKey && !sign && 'shift', base].filter(Boolean).join('+'); }
+const MAC = { mod: '⌘', shift: '⇧', alt: '⌥', enter: '↵', del: '⌫', esc: 'esc' }, PC = { mod: 'Ctrl', shift: 'Shift', alt: 'Alt', enter: 'Enter', del: 'Del', esc: 'Esc' }, BOTH = { space: 'Space', up: '↑', down: '↓', left: '←', right: '→', pgup: 'PgUp', pgdn: 'PgDn', tab: 'Tab' };
+export function showKey(k, mac = apple()) { if (!k) return ''; const t = k.split('+').map((p) => (mac ? MAC : PC)[p] || BOTH[p] || (p.length === 1 || /^f\d+$/.test(p) ? p.toUpperCase() : p)); return t.join(mac ? '' : '+'); }

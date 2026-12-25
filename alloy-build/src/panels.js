@@ -25,10 +25,10 @@ export function createPanels(ui) {
   // ── the choices of the tool in hand
   const seg = (list, v, set) => list.map(([k, l]) => h('button', { type: 'button', className: k === v ? 'on' : '', 'aria-pressed': k === v, text: l, on: { click: () => { set(k); ui.blip(620); } } })), gap = () => h('span', { className: 'gap' }), lab = (t) => h('span', { className: 'mono', text: t });
   function toolBar(bar, T) {
-    const M = T.mode, put = (k) => (v) => { M[k] = v; toolBar(bar, T); T.again(); }, end = (t, f) => h('button', { type: 'button', className: 'go', html: icon('check') + t, on: { click: f } });
+    const M = T.mode, put = (k) => (v) => { M[k] = v; M.byHand[k] = true; toolBar(bar, T); T.again(); }, end = (t, f) => h('button', { type: 'button', className: 'go', html: icon('check') + t, on: { click: f } });
     const type = () => { const s = opts(['', ...types().map((t) => t[0]), 'curtain'], M.build, put('build'), (v) => (v === 'curtain' ? 'Glass wall' : v ? nameOf(v) : 'One material')); s.setAttribute('aria-label', 'Wall type'); return s; };
-    const thickBox = () => { const i = sizeInput(M.t || T.thick(), (v) => { if (v !== '' && !(v > 0)) return false; M.t = v || 0; T.again(); return true; }); i.setAttribute('aria-label', 'Wall thickness'); return i; };
-    const sizes = (t, list) => list.flatMap(([k, l]) => { const Z = M.size[t], i = sizeInput(Z[k] ?? TYPES[t].fields[k].def, (v) => { if (v !== '' && !(v > 0 || (k === 'sill' && v === 0))) return false; if (v === '') delete Z[k]; else Z[k] = v; T.again(); return true; }); i.setAttribute('aria-label', l); return [lab(l), i]; });
+    const thickBox = () => { const i = sizeInput(M.t || T.thick(), (v) => { if (v !== '' && !(v > 0)) return false; M.t = v || 0; M.byHand.t = !!v; T.again(); return true; }); i.setAttribute('aria-label', 'Wall thickness'); return i; };
+    const sizes = (t, list) => list.flatMap(([k, l]) => { const Z = M.size[t], i = sizeInput(Z[k] ?? TYPES[t].fields[k].def, (v) => { if (v !== '' && !(v > 0 || (k === 'sill' && v === 0))) return false; if (v === '') delete Z[k]; else Z[k] = v; M.byHand[t + k] = v !== ''; T.again(); return true; }); i.setAttribute('aria-label', l); return [lab(l), i]; });
     const step = (d) => ib(d < 0 ? 'minus' : 'plus', d < 0 ? 'One fewer' : 'One more', () => { M.n = Math.max(2, Math.min(200, M.n + d)); toolBar(bar, T); T.again(); }), cancel = () => h('button', { type: 'button', text: 'Cancel', on: { click: () => T.set('select') } });
     const kids = { wall: () => [...seg([['straight', 'Straight'], ['curved', 'Curved']], M.shape, put('shape')), gap(), type(), !M.build && thickBox(), gap(), lab('Draw its'), ...seg([['left', 'left'], ['centre', 'centre'], ['right', 'right']], M.face, put('face')), T.drawing() && gap(), T.drawing() && end('Finish', T.finish)], room: () => [type(), !M.build && thickBox(), gap(), lab('Size is'), ...seg([['left', 'inside'], ['centre', 'centre lines'], ['right', 'outside']], M.room, put('room'))],
       door: () => [...seg([['swing', 'Swing'], ['double', 'Double'], ['sliding', 'Sliding'], ['opening', 'No leaf']], M.door, put('door')), ...sizes('door', [['w', 'width'], ['h', 'height']])], window: () => sizes('window', [['w', 'width'], ['h', 'height'], ['sill', 'sill']]),
@@ -57,13 +57,6 @@ export function createPanels(ui) {
     if (r.dig) out.push(r.dig.why ? ['Digging and filling', '', '', r.dig.why] : ['Dug out', `${r.dig.cut.toFixed(1)} m³`, '', r.dig.short ? 'The survey does not cover the whole building' : ''], ...(r.dig.why ? [] : [['Filled', `${r.dig.fill.toFixed(1)} m³`, '', 'To the underside of the lowest floor, inside its walls']])); return { area: r.area, rows: out };
   }
 
-  /** What can be done with the selected parts. */
-  function actions(list, T) {
-    const ids = list.map((o) => o.id), g = list[0].src.group, all = g && list.every((o) => o.src.group === g), whole = list.filter((o) => !o.around && !o.auto && o.type !== 'repeat'), A = (ic, l, f, c) => h('button', { type: 'button', className: c || '', html: icon(ic) + `<span>${l}</span>`, on: { click: f } }), locked = list.some((o) => o.locked);
-    const can = whole.length === list.length; return h('div', { className: 'acts' }, can && A('copy', 'Copy', () => T.begin('copy', ids)), can && A('repeat', 'Repeat', () => T.begin('repeat', ids)), can && !list.every((o) => TYPES[o.type].host) && A('mirror', 'Mirror', () => T.begin('mirror', ids)), can && list.every((o) => o.type === 'volume' && o.mode !== 'cut') && !locked && A('dormer', 'Neighbour', () => { if (commit([...list.map((o) => ({ op: 'add_neighbour', pts: o.pts, h: o.h, base: o.z0, name: o.name })), { op: 'remove', ids }])) ui.say('It is a neighbour now. It shades, and is never counted'); }), !T.mode.multi && A('more', 'Add more', () => { T.mode.multi = true; ui.refresh(); ui.say('Tap parts to add them or take them out'); }), !locked && list.length > 1 && !all && A('group', 'Group', () => commit([{ op: 'group', ids }])), !locked && all && A('ungroup', 'Ungroup', () => commit([{ op: 'ungroup', ids }])),
-      A(list[0].locked ? 'unlock' : 'lock', list[0].locked ? 'Unlock' : 'Lock', () => commit(ids.map((id) => ({ op: 'lock', id, locked: !list[0].locked })))), !locked && A('trash', 'Remove', ui.remove, 'danger'));
-  }
-
   /** The panel of a drawing under the model. */
   function under(p, u, a, T, close) {
     const set = (o, quiet) => commit([{ op: 'set_underlay', id: u.id, ...o }], { quiet }), size = a && `${len(a.w * u.scale)} × ${len(a.h * u.scale)}`; let t;
@@ -71,5 +64,5 @@ export function createPanels(ui) {
       field('Shown', opts(['yes', 'no'], u.hidden ? 'no' : 'yes', (v) => set({ hidden: v === 'no' }), cap)), field('Strength', h('input', { type: 'range', min: 0.1, max: 1, step: 0.05, value: u.fade, on: { input: (e) => { clearTimeout(t); const v = +e.target.value; t = setTimeout(() => set({ fade: v }, true), 120); } } })), field('Level', opts(doc().levels.map((l) => l.id), u.level, (v) => set({ level: v }), (v) => doc().levels.find((l) => l.id === v).name)), field('Turned by', sizeInput(u.turn || 0, (v) => set({ turn: v || 0 }), { unit: '°' })),
       a?.kind === 'dxf' && h('details', { open: a.layers.length < 9 }, h('summary', { className: 'dim', style: 'padding:10px 0;cursor:pointer', text: `Layers, ${a.layers.length - u.off.length} of ${a.layers.length} shown` }), ...a.layers.map((l) => h('div', { className: 'f' }, h('span', { style: 'overflow:hidden;text-overflow:ellipsis', text: l.name }), opts(['on', 'off'], u.off.includes(l.name) ? 'off' : 'on', (v) => set({ off: v === 'off' ? [...u.off, l.name] : u.off.filter((x) => x !== l.name) }), cap)))));
   }
-  return { site, plotTable, wallType, buildField, toolBar, actions, under, skin, nameOf };
+  return { site, plotTable, wallType, buildField, toolBar, under, skin, nameOf };
 }

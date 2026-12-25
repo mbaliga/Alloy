@@ -2,7 +2,7 @@
 // never changes anything by itself. Each is { id, text, at (mm, on plan), level, choices: [{ id, label, ops }] }; `ops` run on the
 // building as it is once the step is done, and an empty list leaves it so.
 import { sub, dot, along, bounds, meet, onSegment, area } from './geom.js';
-import { centreLoop, overlapOf } from './rooms.js';
+import { centreLoop, overlapOf, sidesOf } from './rooms.js';
 
 const AREA = 5e4; // rooms that share less than 0.05 m² only touch
 
@@ -16,9 +16,12 @@ export function roomsOverlap({ before, doc, model, level, pts, ids, redo }) {
   const one = old.length === 1, out = [{ id: 'join', label: one ? 'Join into one' : 'Join them all', ops: [cutOld, ...cutNew, heal] }, { id: 'new', label: one ? 'Cut the old one' : 'Cut the old ones', ops: [cutOld, heal] }, { id: 'old', label: 'Cut the new one', ops: [...cutNew, heal] }];
   if (one) { // beside: the new room keeps its size and moves the shortest way out, on to the old one's wall
     const a = bounds(old[0].loop), b = bounds(pts), ways = [[a.max[0] - b.min[0], 0], [a.min[0] - b.max[0], 0], [0, a.max[1] - b.min[1]], [0, a.min[1] - b.max[1]]].sort((p, q) => Math.hypot(...p) - Math.hypot(...q)), free = ways.find((d) => { const p = pts.map((q) => [q[0] + d[0], q[1] + d[1]]); return !was.rooms.some((r) => overlapOf(centreLoop(r, was.walls), p) > AREA); });
-    if (free && square(old[0].loop)) out.push({ id: 'beside', label: 'Side by side', ops: [{ op: 'remove', ids }, { op: 'add_walls', closed: true, level, pts: pts.map((q) => [q[0] + free[0], q[1] + free[1]]), ...redo }] });
+    if (free && square(old[0].loop)) { // the side that is shared keeps to the old wall's middle; the far ones go on by the difference in thickness, so the clear size stays
+      const k = free[0] ? 0 : 1, up = free[k] > 0, edge = up ? a.max[k] : a.min[k], W = sidesOf(old[0].room, was.walls).map((x) => x.wall).find((w) => w && Math.abs(w.a[k] - edge) < 2 && Math.abs(w.b[k] - edge) < 2), t = ids.map((i) => model.byId.get(i)).find((w) => w)?.t, more = W && t ? (W.t - t) / 2 * (up ? 1 : -1) : 0, near = up ? b.min[k] : b.max[k], put = (q) => { const p = [q[0] + free[0], q[1] + free[1]]; if (Math.abs(q[k] - near) > 1) p[k] += more; return p; };
+      out.push({ id: 'beside', label: 'Side by side', ops: [{ op: 'remove', ids }, { op: 'add_walls', closed: true, level, pts: pts.map(put), ...redo }] });
+    }
   }
-  if (old[0].a / Math.min(own, Math.abs(area(old[0].loop))) < 0.2 && out.length > 3) out.unshift(out.pop()); out.push({ id: 'leave', label: 'Leave both', ops: [] }); const c = bounds(old.flatMap((o) => clip(o.loop, pts)));
+  out.push({ id: 'leave', label: 'Leave both', ops: [] }); const c = bounds(old.flatMap((o) => clip(o.loop, pts)));
   return { id: 'overlap', text: one ? 'These rooms overlap' : `This room overlaps ${old.length} others`, at: [(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2], level, box: bounds([...pts, ...old.flatMap((o) => o.loop)]), choices: out };
 }
 const square = (p) => p.length === 4 && p.every((a, i) => { const b = p[(i + 1) % 4]; return Math.abs(a[0] - b[0]) < 1 || Math.abs(a[1] - b[1]) < 1; });
