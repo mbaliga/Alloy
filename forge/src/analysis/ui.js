@@ -58,6 +58,7 @@ export function mountAnalyze(env) {
 
   const list = () => runner.declared(S.project);
   const current = () => { const l = list(); return l.find((d) => `${d.ext}/${d.item.id}` === st.sel) || l[0] || null; };
+  const running = () => (st.running && st.runSel ? list().find((d) => `${d.ext}/${d.item.id}` === st.runSel) || null : null); // the analysis a run is going for, which may not be the one picked
   const ops = (arr) => { const ok = env.commitOps(arr); if (ok) { render(); } return ok; };
   const nextId = (prefix, items) => { let n = 1; while (items.some((x) => x.id === `${prefix}${n}`)) n++; return `${prefix}${n}`; };
   const conds = () => S.project.analysis.conditions;
@@ -96,8 +97,8 @@ export function mountAnalyze(env) {
     if (st.up && v < 0.9) return `Strength first (${Math.round(v / 0.9 * 100)} %) · `;
     return `${v < 0.1 ? a : v < 0.9 ? `${b} (${Math.round(v * 100)} %)` : c} · `;
   }
-  function verdictData(r) {
-    const d = current(); if (!d) return null;
+  function verdictData(r, d = current()) { // d: the analysis that produced r (a run that finished after another was picked passes its own)
+    if (!d) return null;
     const P = S.project, setup = st.setup || resolveSetup(P, S.result), key = `${d.ext}:${d.item.id}:`;
     const limits = Object.fromEntries((d.item.checks || []).map((c) => [c.id, conds().limits[key + c.id] ?? c.limit]));
     const sib = d.item.id === 'thermal-estimate' ? 'thermal-3d' : d.item.id === 'thermal-3d' ? 'thermal-estimate' : null, rec = sib && st.recent[sib];
@@ -145,25 +146,28 @@ export function mountAnalyze(env) {
   }
   async function run() {
     if (env.needEnclosure && env.needEnclosure()) return;
-    const d = current(); if (!d || st.running) return;
+    const d = current(); if (!d) return;
+    if (st.running) { const rd = running(); if (rd && `${rd.ext}/${rd.item.id}` !== `${d.ext}/${d.item.id}`) say(`${rd.item.label} is still running. Run ${d.item.label} when it finishes, or cancel it.`); return; } // one run at a time: say so rather than do nothing
     const seeded = materialize(); // what nothing was set for becomes visible, editable and marked ASSUMED before the run
-    st.sel = `${d.ext}/${d.item.id}`; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
+    const mine = `${d.ext}/${d.item.id}`, here = () => st.sel === mine; // the person may pick another analysis while this one runs: its result then lands under its own name only (in the reply and the recent list), never in the other one's result box
+    st.sel = mine; st.runSel = mine; st.running = true; st.userRun = true; st.progress = 0; st.t0 = Date.now(); st.error = ''; st.up = false; st.ac = new AbortController(); render(); blip(660);
     if (needsRemote(d)) setTimeout(refreshJobs, 700); // the job list follows the run (list and progress only; no geometry)
     const h0 = docHash(S.project);
     try {
       const chain = (d.item.upstream || []).includes(STR_UP) ? [STR_UP] : null; // Fatigue builds on Strength: use its stored result or run it first, with the same setup and defaults
       if (chain && env.ensureBuiltin) await env.ensureBuiltin('structural');
       const r = await runner.run(S.project, S.result, d.ext, d.item.id, { signal: st.ac.signal, withUpstream: chain, onStage: () => { st.up = true; }, onProgress: (v) => { st.progress = v; if (bar) bar.style.width = `${Math.round(v * 100)}%`; if (remEl) remEl.textContent = stageText(d, v) + remainingText({ progress: v, elapsed: (Date.now() - st.t0) / 1000, guess: etaOf(d).seconds }); } });
-      st.result = r; st.key = inputKey(); st.setup = resolveSetup(S.project, S.result); st.recent[d.item.id] = { key: st.key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds); st.rows = await runner.rows(S.project, S.result, { run: false });
-      st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
-      refreshOverlays(); dur.setResult(r); recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
+      const key = inputKey(); st.recent[d.item.id] = { key, result: r }; if (!r.cached && !r.invalid) remember(etaOf(d).key, r.seconds);
+      if (here()) { st.result = r; st.key = key; st.setup = resolveSetup(S.project, S.result); st.rows = await runner.rows(S.project, S.result, { run: false }); }
+      if (here()) { st.shown = new Set((r.fields.filter((f) => f.kind !== 'vector')[0] ? [r.fields.filter((f) => f.kind !== 'vector')[0]] : r.fields.slice(0, 1)).map((f) => f.name)); if (r.modes && r.modes[0] && r.modes[0].field) st.shown = new Set(r.fields.filter((f) => f.name.startsWith(r.modes[0].field + ':')).map((f) => f.name)); // modes: the first mode shape is drawn
+      refreshOverlays(); dur.setResult(r); } recordRun(d, r, h0); st.regTick = (st.regTick || 0) + 1;
       const top = (r.summary || []).filter((m) => typeof m.value === 'number' && Number.isFinite(m.value)).slice(0, 5).map((m) => `${metricLabel(m.metric)} ${fmtRow(m)}`).join(' · ');
-      const vd0 = r.invalid ? null : verdictData(r), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
+      const vd0 = r.invalid ? null : verdictData(r, d), vv = vd0 && vd0.v, named = vv && (vv.kind === 'heat' || vv.kind === 'heat3d') ? `${vv.label}: ` : '';
       const vtext = vv ? named + vv.text + (vv.also ? ` ${vv.also.label}: ${vv.also.text}` : '') : '';
       const asm = assumedFor(d.item.id, assumedOf(S.project)).map((a) => SHORT[a.kind]).filter(Boolean);
       if (r.invalid) say(`${d.item.label}: not a valid result. ${r.invalid}`); else say((vtext ? vtext + ' ' : '') + `${d.item.label}: done${r.cached ? ' (cached)' : ` in ${r.seconds.toFixed(1)} s`}. ${r.validity === 'estimate' ? 'An estimate, not a validated result.' : `Validity: ${r.validity}.`}${top ? ' ' + top : ''}${asm.length ? ` Assumed: ${asm.join(', ')} (change under Analyze).` : ''}${/thermal/.test(d.ext) && !(S.project.analysis.conditions.heat || []).length ? ' No heat source is set, so everything stays at the ambient temperature: add the board power under Conditions (Heat sources).' : ''}`, improveStrip(r, d)); blip(980);
-    } catch (e) { st.errKey = inputKey(); st.error = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); blip(200, 0.08); }
-    st.running = false; st.userRun = false; st.ac = null; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
+    } catch (e) { const msg = e.code === 'E_CONSENT' ? 'Nothing was sent: you did not confirm sending the design to the runner.' : e.code === 'E_CANCELLED' || /cancel/i.test(e.message) ? 'Cancelled.' : String(e.message || e); if (here()) { st.errKey = inputKey(); st.error = msg; } else say(`${d.item.label}: ${msg}`); blip(200, 0.08); }
+    st.running = false; st.userRun = false; st.ac = null; st.runSel = ''; render(); refreshRegister(true); if (needsRemote(d)) refreshJobs();
     return st.result;
   }
   const cancel = () => { if (st.ac) st.ac.abort(); const dlg = env.$('#remotedlg'); if (dlg && dlg.open) dlg.close('no'); };
@@ -324,7 +328,7 @@ export function mountAnalyze(env) {
       const pf = airflowPreflight({ bodies: S.result ? S.result.bodies : [], project: S.project, settings: (((S.project.ext || {})[d.ext] || {}).settings) || {}, gpu: hasGpu() });
       if (pf) sec.append(h('div', { class: 'errbox warn', id: 'an-preflight' }, pf.text, pf.capNeed ? h('div', { class: 'chips' }, h('button', { class: 'chip on', id: 'an-preflight-fix', onclick: () => applyFix(d, { label: 'Allow more time and run', settings: { max_seconds: pf.capNeed } }) }, `Allow ${pf.capNeed >= 90 ? Math.round(pf.capNeed / 60) + ' min' : pf.capNeed + ' s'} and run`)) : null));
     }
-    if (st.running) { bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': 'Analysis progress' }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, stageText(d, st.progress) + remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: d ? etaOf(d).seconds : null })); sec.append(remEl); }
+    if (st.running) { const rd = running() || d, other = rd && d && rd !== d; if (other) sec.append(h('div', { class: 'hint', id: 'an-other-running' }, `${rd.item.label} is running. Its result is reported when it finishes; run ${d.item.label} after it.`)); bar = h('div', { class: 'pbar-fill', style: `width:${Math.round(st.progress * 100)}%` }); sec.append(h('div', { class: 'pbar', role: 'progressbar', 'aria-label': `${rd ? rd.item.label : 'Analysis'} progress` }, bar)); remEl = h('div', { class: 'eta', id: 'an-remaining', 'aria-live': 'off' }, stageText(rd, st.progress) + remainingText({ progress: st.progress, elapsed: (Date.now() - (st.t0 || Date.now())) / 1000, guess: rd ? etaOf(rd).seconds : null })); sec.append(remEl); }
     if (st.error) sec.append(h('div', { class: st.error === 'Cancelled.' ? 'hint' : 'errbox', id: 'an-error' }, st.error));
     if (st.result && !(st.running && st.result.invalid)) sec.append(resultBlock()); // a refusal is not left on screen (with its fix button) while a new run is going: it answered the old inputs
     if (d && needsRemote(d)) sec.append(remoteBlock(d));
