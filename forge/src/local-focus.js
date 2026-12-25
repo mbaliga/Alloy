@@ -12,6 +12,7 @@
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
 import { unreadWords } from './direct-words.js';
 import { applyOps } from '../../packages/core/src/model.js';
+import { coveredText, beforeCuts } from '../../packages/core/src/vents.js';
 import { FACE_AXES, textExtent, cleanText } from '../../packages/core/src/stroke-font.js';
 import { faceWordIn, frameOfProject, sideOf, moveIn } from '../../packages/core/src/sides.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
@@ -311,11 +312,11 @@ function topicReply(t, f, project) {
 }
 
 /** Replace the earlier feature of this planner at the same spot (same kind), instead of stacking a copy; nothing when it already is that. */
-function onceHere(project, f, feat, say) {
+function onceHere(project, f, feat, say, index = null) {
   const old = removable(project, f).filter((x) => x.type === feat.type && NAME_RE.test(x.name || '') && String(x.name).split(' (')[0] === feat.name.split(' (')[0]);
   const same = (x) => Object.entries(feat).every(([k, v]) => (Array.isArray(v) ? v.map(String).join() === (x[k] || []).map(String).join() : String(v) === String(x[k])));
   if (old.some(same)) return nothing(`${feat.name.split(' (')[0].toLowerCase()} is already there, exactly like that. Ask for a different size (for example "by 3 mm").`);
-  const ops = [...old.map((x) => ({ op: 'remove_feature', id: x.id })), { op: 'add_feature', feature: feat }];
+  const ops = [...old.map((x) => ({ op: 'remove_feature', id: x.id })), { op: 'add_feature', feature: feat, ...(index != null ? { index: index - old.filter((x) => project.features.indexOf(x) < index).length } : {}) }];
   return plan(ops, old.length ? `${say} (It replaces the earlier "${old[0].name}" at this spot, so nothing is stacked.)` : say);
 }
 
@@ -335,7 +336,7 @@ function fitOnFace(bb, pt, face, long, row, { margin = 4, slide = 4, minLong = 6
   return { c, L, W, moved, li, ri };
 }
 const tooClose = (what, label) => nothing(`there is no room for ${what} there. ${label} is too close to the edge; pick a spot further in.`);
-const dedupe = (project, f, r) => (r.ops && r.ops.length === 1 && r.ops[0].op === 'add_feature' ? { ...onceHere(project, f, r.ops[0].feature, r.say), ...(r.warn ? { warn: r.warn } : {}) } : r);
+const dedupe = (project, f, r) => (r.ops && r.ops.length === 1 && r.ops[0].op === 'add_feature' ? { ...onceHere(project, f, r.ops[0].feature, r.say, r.ops[0].index), ...(r.warn ? { warn: r.warn } : {}) } : r);
 const nearWhere = (moved) => (moved > 0.05 ? 'near' : 'on');
 
 /** Vents centred on a point of a face. `pt` = [x,y,z], `face` = '+y' etc. `slide` = how far (mm) the row may be nudged inward to keep clear of an edge. */
@@ -684,7 +685,8 @@ function planPointOwn(t, f, project, ctx, raw) {
     const size = [0, 0, 0]; size[ai] = t0 + 0.4; size[fit.li] = fit.L; size[fit.ri] = fit.W;
     const c = [...fit.c]; c[ai] = f.point[ai] + s * (t0 / 2 - 0.2);
     const under = face === '-y' ? ' On the underside it lifts the case.' : '', where = `where you pointed${fit.moved > 0.05 ? ` (nudged ${S2(fit.moved)} mm inward)` : ''}`;
-    return withSpare(plan([{ op: 'add_feature', feature: { type: 'box', name: pad ? NAMES.pad : NAMES.rib, body, op: 'add', size: size.map(S2), anchor: 'center', pos: c.map(S2) } }],
+    const feature = { type: 'box', name: pad ? NAMES.pad : NAMES.rib, body, op: 'add', size: size.map(S2), anchor: 'center', pos: c.map(S2) }, first = pad ? beforeCuts(project, feature) : null; // under the openings it lies over, so they go through it too
+    return withSpare(plan([{ op: 'add_feature', feature, ...(first != null ? { index: first } : {}) }],
       pad ? `Thickened the ${side} of ${body} by ${S2(t0)} mm${c0 && c0.how === 'set' ? `, to ${S2(wall + t0)} mm there` : ''}. Patch ${S2(fit.L)} x ${S2(fit.W)} mm ${where}, on the outside.${under}`
         : `Added a rib on the ${side} of ${body}. ${S2(fit.W)} mm wide, ${S2(t0)} mm tall, ${S2(fit.L)} mm long ${where}, on the outside.${under}`),
     spare(q.left, [...(c0 && c0.mm != null ? [Math.abs(c0.mm)] : []), ...usedOf(d, pad ? ['pair'] : ['tall', d.tall == null ? 'any' : '', 'long', 'wide', 'thick'])]));
@@ -768,7 +770,7 @@ function coolPlan(f, project, ctx, label) {
  */
 export function planFocus(text, focus, project, ctx = {}) {
   const parts = focus ? splitRequests(String(text || '').replace(/(\b(?:add|put|cut|place)\b[^,;]*?)(?:\s+and|,)\s+(?=(?:an?|some|\d+|two|three|four|five|six)\s+(?:[\w.-]+\s+){0,3}?(?:holes?|vents?|boss(?:es)?|standoffs?|ribs?|windows?|slots?|label|recess)\b)/gi, '$1 and add ')) : [];
-  if (parts.length < 2) return planOne(text, focus, project, ctx);
+  if (parts.length < 2) return overVents(planOne(text, focus, project, ctx), project);
   const rs = parts.map((p) => planOne(p, focus, project, ctx)); if (rs.every((x) => !x.handled)) return { handled: false };
   if (rs.some((x) => x.undo) || !asksAt(parts[0])) return planOne(text, focus, project, ctx); // "these are too small, make them larger": the first words only say why
   let P = project; const ops = [], says = [], choices = []; let run, warn;
@@ -777,7 +779,13 @@ export function planFocus(text, focus, project, ctx = {}) {
     if (one.ops && one.ops.length) { try { P = applyOps(P, one.ops, { actor: 'user' }).project; ops.push(...one.ops); } catch (e) { says.push(`"${p}" was not done: ${e.message}.`); continue; } }
     says.push((one.ops || []).length || one.run ? one.say : `Not done: "${p}". ${String(one.say).replace(/\bNothing changed[:.]\s*/i, '')}`); if (one.run) run = one.run; if (one.warn) warn = one.warn; if (one.choices && !(one.ops || []).length) choices.push(...one.choices);
   }
-  return { handled: true, ops, say: says.join(' '), ...(run ? { run } : {}), ...(warn ? { warn } : {}), ...(ops.length ? {} : { nochange: true }), ...(choices.length ? { choices } : {}) };
+  return overVents({ handled: true, ops, say: says.join(' '), ...(run ? { run } : {}), ...(warn ? { warn } : {}), ...(ops.length ? {} : { nochange: true }), ...(choices.length ? { choices } : {}) }, project);
+}
+/** A step added on top of vents is said with what it does to them. */
+function overVents(r, project) {
+  if (!r.handled || !(r.ops || []).some((o) => o.op === 'add_feature' && o.feature && o.feature.op === 'add')) return r;
+  let note = ''; try { note = coveredText(project, applyOps(project, r.ops, { actor: 'user' }).project); } catch (_) { /* the op says why itself */ }
+  return note && !r.say.includes(note) ? { ...r, say: /Not used: /.test(r.say) ? r.say.replace(/(?=Not used: )/, `${note} `) : `${r.say} ${note}` } : r;
 }
 function planOne(text, focus, project, ctx = {}) {
   const t = inMm(String(text || '').toLowerCase()).replace(/[’']/g, '').replace(/\s+/g, ' ').trim();

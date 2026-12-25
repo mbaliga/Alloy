@@ -2,6 +2,7 @@
 // the model sits in a window (the MODEL tab popped out, src/popout.js: the one WebGL viewport is re-seated into it and put back on pop-in), and the loops have
 // a Canvas | List switch. The same surface is the LOOPS tab when it is popped out over the Model page (class in-win: it fills the window body). The List is the chronological loop activity (src/loop-activity.js). Bloom is a body class (af.bloom, default on).
 // Pure helpers are exported for headless tests; everything that needs the DOM is inside mountLoopsPage().
+import { advises } from '../../packages/core/src/labels.js';
 import { buildRows, sortRows, whenLabel, whenExact, costLabel, resultLine, bloomOn } from './loop-activity.js';
 import { loopGraph } from './loop-pane.js';
 import { nameOf } from './loop-library.js';
@@ -256,7 +257,7 @@ export function mountLoopsPage({ S, $, h, store, pane, act, preview, hist, say, 
       if (preview) preview.restore();
       if (key === 'current') sum = preview && preview.summarize(S.project);
       else { // a round: the loop keeps its checks and score, not a model
-        const ck = o.checks || []; wSum.append(fact('Round', o.label.replace('Round ', '')), fact('Checks', ck.length ? `${ck.filter((c) => c.pass).length}/${ck.length} pass` : 'n/a'), fact('Score', o.score != null ? String(o.score) : 'n/a'));
+        const ck = (o.checks || []).filter((c) => !advises(c)); wSum.append(fact('Round', o.label.replace('Round ', '')), fact('Checks', ck.length ? `${ck.filter((c) => c.pass).length}/${ck.length} pass` : 'n/a'), fact('Score', o.score != null ? String(o.score) : 'n/a'));
         wSum.append(h('span', {}, 'No model is kept for a round, so the window shows the current model.')); return;
       }
     } else {

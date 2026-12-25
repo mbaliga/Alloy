@@ -1,6 +1,7 @@
 // Runs a request about the focus (src/local-focus.js) end to end: plan, apply the typed ops (validated, lock-checked, undoable), rebuild,
 // then run the exact scorecard and say plainly if the edit broke a row. Never a false success: an edit that changes nothing says so.
 import { applyOps } from '../../packages/core/src/model.js';
+import { advises } from '../../packages/core/src/labels.js';
 import { planFocus, plainLabel } from './local-focus.js';
 
 /** The failing rows of the exact scorecard, or null when it cannot run (mesh kernel, or the check threw). */
@@ -9,8 +10,16 @@ export async function failingRows(env, rebuild) {
     if (rebuild) await env.rebuildDone(); const R = env.S.result; // before the edit the build in hand is the current one: no rebuild for it
     if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return null;
     const res = await R.check({});
-    return res.checks.filter((c) => !c.pass).map((c) => ({ key: c.label, text: plainRow(c) }));
+    return res.checks.filter((c) => !c.pass && !advises(c)).map((c) => ({ key: c.label, text: plainRow(c) }));
   } catch (_) { return null; }
+}
+/**
+ * The change to commit after a wait. `made` = applyOps(base, ops) from before it; when the project was edited meanwhile, the same ops go onto the project as it is now, so
+ * the edit stays. Throws in plain words when they no longer apply.
+ */
+export function landed(now, base, made, ops, actor = 'user') {
+  if (now === base) return made;
+  try { return applyOps(now, ops, { actor }); } catch (e) { throw new Error(`The design was changed while this was being checked, and it no longer fits: ${String(e.message || e)}`); }
 }
 /** The rows an edit broke, in one sentence, or '' when it broke none (rows that failed before it are not its doing). */
 export function brokenBy(before, after) {
@@ -36,7 +45,8 @@ export function plainRow(c) {
  */
 export async function runFocusPrompt(env, prompt) {
   const { S, commit, say, undo, blip, h } = env;
-  const plan = planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  const read = () => planFocus(prompt, S.focus, S.project, { bodies: ((S.result && S.result.bodies) || []).map((b) => ({ name: b.name, bbox: b.bbox })) });
+  let plan = read();
   if (!plan.handled) return false;
   const who = plainLabel(S.project, S.focus), used = (txt) => (txt && who && !txt.includes(who) ? `${txt} (About: ${who}.)` : txt); // the reply always says which thing it used
   if (plan.undo) { // "undo that": the same undo as the button
@@ -56,7 +66,8 @@ export async function runFocusPrompt(env, prompt) {
   }
   S.busy = true;
   try {
-    const before = await failingRows(env);
+    const seen = S.project, before = await failingRows(env);
+    if (S.project !== seen) { const again = read(); if (!again.handled || !again.ops.length) { say(used(again.say || 'The design was changed while this was being checked. Point at it and ask again.')); blip(200, 0.08); return 'said'; } plan = again; } // edited during the wait: read against the design as it is now
     let r;
     try { r = applyOps(S.project, plan.ops, { actor: 'user' }); } catch (e) { say('✕ ' + String(e.message || e)); blip(150, 0.15); return 'said'; }
     if (!r.log.length) { say('Nothing changed: ' + 'what you asked for is already how it is.'); return 'said'; }

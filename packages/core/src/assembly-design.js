@@ -310,7 +310,7 @@ export function designEnclosure(project, assetId, opts = {}, was = null) {
     return String(v);
   };
   const style = opts.style || (f0 && f0.style) || 'monolith';
-  if (arch !== 'sleeve' && style === 'organic') throw new Error(`${arch}: an organic body is one shell with a push-fit cap; use style monolith, bullet or cell for a two-part case`);
+  if (arch !== 'sleeve' && style === 'organic') throw new Error(`${arch}: an organic body is one shell with a push-fit cap. Use a plain body, a tapered body or a cell pattern for a two-part case`);
   const fastener = opts.fastener || (f0 && (f0.fastener || (f0.spec && f0.spec.fastener))) || 'M2';
   // screws in the cap: what is asked now, else what was chosen before (spec.screws, or a push-fit cap set in the Inspector); with no choice at all a normal case has them and a compact one
   // has none. A two-part case closes its own way, so there the choice waits until the case is a sleeve again.

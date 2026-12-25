@@ -47,22 +47,31 @@ export function orientMesh(mesh, down, spin = false) {
   return { pos: out, idx, size: [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]], min: mn };
 }
 
+const EPS = 1e-6;
+/** Shelves of footprints [w, d] on a plate [W, D], widest first. */
+function shelves(order, turned, plate, gap, margin) {
+  const at = {}, over = [], W = plate[0] - 2 * margin, D = plate[1] - 2 * margin; let x = 0, y = 0, rowH = 0;
+  for (const it of order) {
+    const [w, d] = turned.has(it.name) ? [it.size[1], it.size[0]] : it.size;
+    if (x > 0 && x + w > W + EPS) { x = 0; y += rowH + gap; rowH = 0; }
+    if (w > W + EPS || y + d > D + EPS || it.size[2] > (plate[2] || Infinity) + EPS) over.push(it.name);
+    at[it.name] = [margin + x, margin + y]; x += w + gap; rowH = Math.max(rowH, d);
+  }
+  return { at, over, turned: [...turned] };
+}
 /**
- * Shelf packing of footprints on a plate [W, D] with a gap. items: [{ name, size:[x,y,z] }]. Returns { at: {name:[x,y]}, over: [names that do not fit] }.
- * Footprints are the bounding boxes, so two placed objects can never overlap.
+ * Footprints on a plate [W, D] with a gap. items: [{ name, size:[x,y,z] }]. Returns { at: {name:[x,y]}, over: [names that do not fit], turned: [names given a quarter turn],
+ * alone: [names of `over` that fit the plate by themselves] }. As drawn with a 3 mm rim first; when that is too tight, with quarter turns, then with a narrower rim, down to none: what
+ * the plate can hold is placed. Footprints are the bounding boxes, so two placed objects can never overlap.
  */
 export function layoutPlate(items, plate = plateSize(), { gap = 4, margin = 3 } = {}) {
-  const order = [...items].sort((a, b) => Math.max(b.size[0], b.size[1]) - Math.max(a.size[0], a.size[1]));
-  const at = {}, over = [], W = plate[0] - 2 * margin, D = plate[1] - 2 * margin;
-  let x = 0, y = 0, rowH = 0;
-  for (const it of order) {
-    const [w, d] = it.size;
-    if (w > W + 1e-6 || d > D + 1e-6 || it.size[2] > (plate[2] || Infinity)) over.push(it.name);
-    if (x > 0 && x + w > W + 1e-6) { x = 0; y += rowH + gap; rowH = 0; }
-    at[it.name] = [margin + x, margin + y]; x += w + gap; rowH = Math.max(rowH, d);
-    if (y + d > D + 1e-6 && !over.includes(it.name)) over.push(it.name);
-  }
-  return { at, over };
+  const order = [...items].sort((a, b) => Math.max(b.size[0], b.size[1]) - Math.max(a.size[0], a.size[1])), names = order.map((x) => x.name), n = names.length;
+  const sets = [new Set()], wide = new Set(order.filter((x) => x.size[1] > x.size[0]).map((x) => x.name)), deep = new Set(order.filter((x) => x.size[0] > x.size[1]).map((x) => x.name));
+  if (n <= 8) for (let m = 1; m < 2 ** n; m++) sets.push(new Set(names.filter((_, i) => m & (1 << i)))); else sets.push(wide, deep);
+  sets.sort((a, b) => a.size - b.size); // as few turns as it takes
+  let best = null; for (const rim of [margin, 2, 1, 0]) { if (rim > margin) continue; for (const t of sets) { const l = shelves(order, t, plate, gap, rim); if (!best || l.over.length < best.over.length) best = l; if (!l.over.length) break; } if (!best.over.length) break; }
+  const fits = (x) => x.size[2] <= (plate[2] || Infinity) + EPS && ((x.size[0] <= plate[0] + EPS && x.size[1] <= plate[1] + EPS) || (x.size[1] <= plate[0] + EPS && x.size[0] <= plate[1] + EPS));
+  return { ...best, alone: order.filter((x) => best.over.includes(x.name) && fits(x)).map((x) => x.name) };
 }
 
 const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -79,15 +88,14 @@ export function planPlate(bodies, project, { plate = bedSize() } = {}) {
     const o = resolveOrient(project, b, b.mesh);
     list.push({ b, o, m: orientMesh(b.mesh, o.down) });
   }
-  // a body whose footprint is wider than deep packs tighter turned a quarter: only when that makes it fit the plate
-  for (const it of list) if ((it.m.size[0] > plate[0] - 6 || it.m.size[1] > plate[1] - 6) && it.m.size[1] <= plate[0] - 6 && it.m.size[0] <= plate[1] - 6) it.m = orientMesh(it.b.mesh, it.o.down, true);
   const lay = layoutPlate(list.map((it) => ({ name: it.b.name, size: it.m.size })), plate);
+  for (const it of list) if (lay.turned.includes(it.b.name)) it.m = orientMesh(it.b.mesh, it.o.down, true); // a quarter turn, when only that makes room
   const objects = list.map((it) => {
     const at = lay.at[it.b.name], m = it.m, pos = new Float64Array(m.pos.length);
     for (let i = 0; i < pos.length; i += 3) { pos[i] = m.pos[i] - m.min[0] + at[0]; pos[i + 1] = m.pos[i + 1] - m.min[1] + at[1]; pos[i + 2] = m.pos[i + 2] - m.min[2]; }
     return { name: it.b.name, pos, idx: m.idx, size: m.size, at, volume: signedVolume(pos, m.idx), orient: it.o.orient, label: it.o.label, source: it.o.source, fits: !lay.over.includes(it.b.name) };
   });
-  for (const o of objects) if (!o.fits) warnings.push(`${o.name} (${o.size.map((v) => v.toFixed(1)).join(' × ')} mm) does not fit the ${plate[0]} × ${plate[1]} mm plate in this orientation`);
+  for (const o of objects) if (!o.fits) warnings.push(`${o.name} (${o.size.map((v) => v.toFixed(1)).join(' × ')} mm) ${lay.alone.includes(o.name) ? `has no room beside the others on the ${plate[0]} × ${plate[1]} mm plate. Print it on its own` : `does not fit the ${plate[0]} × ${plate[1]} mm plate in this orientation`}`);
   return { objects, plate, warnings };
 }
 

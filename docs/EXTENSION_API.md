@@ -247,14 +247,14 @@ The same `input` an analysis receives in `run` (bodies as meshes in mm, `setup` 
 ### `forge.checks.register`
 
 ```ts
-forge.checks.register(id: string, fn: (input: { project, bodies }, ctx) => CheckRow | Promise<CheckRow>) → void
+forge.checks.register(id: string, fn: (input: { project, bodies, frame, values }, ctx) => CheckRow | Promise<CheckRow>) → void
 ```
 
 - Permission: `checks`
 - Must be declared in `contributes.checks`
 - Registration: the function stays in your Worker; the host calls it when needed
 
-Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) and the enclosure frame (see Templates; null without an enclosure). It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
+Add a check. `id` must be declared in `contributes.checks`. `fn(input, ctx)` receives `input = { project, bodies, frame, values }`: the design being checked (in the design loop that is the candidate, which may differ from the open document, so use `input.project` rather than `forge.doc.get()`), a summary of its build (`name, ref, bbox, volume_mm3, tris`, and `solids` where the kernel counts them) the enclosure frame (see Templates; null without an enclosure) and `values`: by feature id, the evaluated fields of every package feature, the same numbers `expand` received (null when a field cannot be worked out). A field in `input.project` is the text that was typed (`gap*2`), so judge `input.values[feature.id]` instead. It returns `{ pass, detail, items?, validity? }`. A row with `validity: "experimental"` is shown but never gates a pass/fail verdict.
 
 ### `forge.analysis.register`
 

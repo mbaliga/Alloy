@@ -60,7 +60,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     const item = (((pkg.manifest.contributes || {}).analyses) || []).find((a) => a.id === analysisId) || {};
     if (!noUpstream && (item.upstream || []).length) input.upstream = await upstreamOf(P, build, item);
     // the duty profile and the joints belong to the durability analyses (item.flags): editing them must not throw away a Strength or Thermal result they build on
-    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, ...(item.flags ? {} : { joints: undefined }), conditions: { ...input.setup.conditions, limits: undefined, ...(item.flags ? {} : { duty: undefined }) }, upstream: input.upstream || null }, bodies: input.bodies, extData: (P && P.ext && P.ext[ext]) || null, ...(READS_VENTS.has(ext) ? { vents: ((P && P.ext && P.ext[TE_ID]) || {}).vents || null } : {}) }); // the list of vents can change with the shape left as it is (typed in by hand, or a step renamed into a vent)
+    const hash = await inputsHash({ ext, version: pkg.manifest.version, analysis: analysisId, setup: { ...input.setup, warnings: undefined, ...(item.flags ? {} : { joints: undefined }), conditions: { ...input.setup.conditions, limits: undefined, ...(item.flags ? {} : { duty: undefined }) }, upstream: input.upstream || null }, bodies: input.bodies, extData: (input.project.ext || {})[ext] || null, ...(READS_VENTS.has(ext) ? { vents: ((input.project.ext || {})[TE_ID] || {}).vents || null } : {}) }); // the list of vents can change with the shape left as it is (typed in by hand, or a step renamed into a vent)
     return { pkg, input, hash };
   }
 

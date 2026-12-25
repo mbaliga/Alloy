@@ -86,7 +86,7 @@ export function createToolRegistry(env) {
       if (!last) await impl.build();
       last.card = await last.build.check({});
       const c = last.card;
-      return { passed: !!c.passed, failed: c.failed || [], checks: c.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail })), metrics: c.metrics || {} };
+      return { passed: !!c.passed, failed: c.failed || [], checks: c.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail, ...(x.severity === 'advisory' ? { severity: x.severity } : {}) })), metrics: c.metrics || {} };
     },
 
     async render({ views = ['iso', 'top', 'front', 'right'] } = {}) {
@@ -107,7 +107,7 @@ export function createToolRegistry(env) {
       if (format === '3mf') { const { plan, bytes } = export3MF(bodies, P); return { name: slug + '.3mf', mime: 'model/3mf', bytes, notes: [...(plan.warnings || []), ...left] }; }
       if (format === 'stl') return { name: slug + '.stl', mime: 'model/stl', bytes: new Uint8Array(await toSTL(inFrame(bodies, frame)).arrayBuffer()), notes: left };
       if (!last.card) await impl.check();
-      if (format === 'scorecard') return { name: slug + '_scorecard.json', mime: 'application/json', text: JSON.stringify({ project: P.name || 'Untitled', passed: !!last.card.passed, failed: last.card.failed || [], checks: last.card.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail })), metrics: last.card.metrics || {} }, null, 2) };
+      if (format === 'scorecard') return { name: slug + '_scorecard.json', mime: 'application/json', text: JSON.stringify({ project: P.name || 'Untitled', passed: !!last.card.passed, failed: last.card.failed || [], checks: last.card.checks.map((x) => ({ id: x.id, label: x.label, pass: !!x.pass, detail: x.detail, ...(x.severity === 'advisory' ? { severity: x.severity } : {}) })), metrics: last.card.metrics || {} }, null, 2) };
       const warnings = [];
       for (const [k, v] of Object.entries(last.build.status || {})) if (v && v.ok === false) warnings.push(`${(P.features.find((f) => f.id === k) || {}).name || k}: ${v.error}`);
       for (const w of last.build.warnings || []) warnings.push(String(w));

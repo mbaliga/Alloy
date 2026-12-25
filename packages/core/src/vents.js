@@ -4,6 +4,8 @@
 // thermal estimate needs. syncVents() keeps the list the estimate reads (project.ext["xyz.mdhv.thermal-estimate"].vents) equal to what
 // the features say, on every commit, unless a person entered that list by hand (vents_source "manual"). Pure functions over the
 // document, no DOM, Node-testable. A cut that is tilted, or does not reach through the wall, is not counted, and the reason is returned.
+// What is added after a cut fills it: a patch or a boss over a slot is taken off its area. With the build of this very document at hand ({ final: true }, how every analysis
+// asks) the area is measured on the finished bodies instead, so whatever filled an opening, or left a skin over it, counts.
 import { makeScope } from './expr.js';
 import { caseFaces } from './on-face.js';
 
@@ -101,6 +103,44 @@ function instances(f, sc) {
   return { boxes, axis: a, width, area };
 }
 
+/** Points spread over an opening, seen along the axis it goes through: [[u, v]] inside a round, obround or rectangular outline. */
+function spots(b, u, round) {
+  const L = u.map((k) => b.hi[k] - b.lo[k]), c = u.map((k) => (b.lo[k] + b.hi[k]) / 2), n = L.map((l) => Math.max(3, Math.min(9, Math.round(l / 1.2)))), r = Math.min(...L) / 2, out = [];
+  for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) {
+    const x = ((i + 0.5) / n[0] - 0.5) * L[0], y = ((j + 0.5) / n[1] - 0.5) * L[1];
+    if (round && Math.hypot(Math.max(0, Math.abs(x) - (L[0] / 2 - r)), Math.max(0, Math.abs(y) - (L[1] / 2 - r))) > r * 0.98) continue;
+    out.push([c[0] + x + 1.3e-4, c[1] + y + 1.7e-4]); // off the edges of the mesh
+  }
+  return out;
+}
+/** What later steps add, as boxes and round columns: [{ at: the place in the list, body, boxes, round: the axis of a cylinder or a boss }]. Other shapes are only seen in the finished body. */
+function solidsOf(features, sc) {
+  const out = [];
+  features.forEach((f, at) => {
+    if (f.suppressed || f.op !== 'add' || !['box', 'cylinder', 'slot', 'standoff'].includes(f.type)) return;
+    let r; try { r = instances(f.type === 'standoff' ? { ...f, type: 'hole', depth: f.h } : f, sc); } catch (_) { return; }
+    if (r.boxes) out.push({ at, body: f.body || 'Body', name: f.name || f.type, boxes: r.boxes, round: f.type === 'cylinder' || f.type === 'standoff' ? r.axis : null });
+  });
+  return out;
+}
+const inSolid = (s, p) => s.boxes.some((b) => [0, 1, 2].every((k) => p[k] >= b.lo[k] && p[k] <= b.hi[k]) && (s.round == null || Math.hypot(...[0, 1, 2].filter((k) => k !== s.round).map((k) => (p[k] - (b.lo[k] + b.hi[k]) / 2) / ((b.hi[k] - b.lo[k]) / 2))) <= 1));
+/** Does a ray from p along +-axis a meet a surface of these meshes? tris: the triangles that lie over the opening. */
+const blocked = (tris, a, u, p, from, s) => tris.some((T) => {
+  const x = p[0] - T[0][u[0]], y = p[1] - T[0][u[1]], e1 = u.map((k) => T[1][k] - T[0][k]), e2 = u.map((k) => T[2][k] - T[0][k]), n = e1[0] * e2[1] - e1[1] * e2[0]; if (Math.abs(n) < 1e-9) return false;
+  const b = (x * e2[1] - y * e2[0]) / n, c = (e1[0] * y - e1[1] * x) / n; if (b < 0 || c < 0 || b + c > 1) return false;
+  return (T[0][a] + b * (T[1][a] - T[0][a]) + c * (T[2][a] - T[0][a]) - from) * s > 1e-4;
+});
+/** The triangles of the built bodies over a box, seen along axis a. */
+function over(bodies, u, b) {
+  const out = [];
+  for (const { mesh: m } of bodies) if (m && m.idx) for (let t = 0; t < m.idx.length; t += 3) {
+    const q = [0, 1, 2].map((k) => m.idx[t + k] * 3);
+    if (u.some((k) => Math.max(...q.map((i) => m.pos[i + k])) < b.lo[k] || Math.min(...q.map((i) => m.pos[i + k])) > b.hi[k])) continue;
+    out.push(q.map((i) => [m.pos[i], m.pos[i + 1], m.pos[i + 2]]));
+  }
+  return out;
+}
+
 /** E8: the world boxes of every built-in cut feature (slot, holes, cylinder, box) that is not suppressed: [{ name, body, boxes: [{ lo, hi }] }]. A mount keeps clear of them. A tilted cut is left out (its box is not computed). */
 export function cutBoxes(project) {
   const sc = makeScope(project.params || []), out = [];
@@ -114,17 +154,19 @@ export function cutBoxes(project) {
 
 /**
  * The openings of the shell, measured from the cut features that go through its wall.
- * project: the document; build: optional result of a build (the shell's real box; without it the enclosure feature's spec is used).
- * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string] }.
+ * project: the document; build: optional result of a build (the shell's real box; without it the enclosure feature's spec is used). final: the build is of this very
+ * document, so each opening is measured on its bodies.
+ * Returns { vents: [{ area_mm2, z_mm, width_mm, n, face, feature, note }], total_mm2, count, min_width_mm, shell, skipped: [string], filled: [{ feature, of, shut, by }] }.
  */
-export function ventsFromFeatures(project, build) {
-  const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [] };
+export function ventsFromFeatures(project, build, { final = false } = {}) {
+  const out = { vents: [], total_mm2: 0, count: 0, min_width_mm: null, shell: null, skipped: [], filled: [] };
   const feats = (project.features || []).filter(cuts);
   if (!feats.length) return out;
   const sc = makeScope(project.params), enc = (project.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
   const grav = (((project.analysis || {}).conditions || {}).ambient || {}).gravity || '-z', g = 'xyz'.indexOf(grav[1]);
   // a two-part case is closed by its lid, so the lid is half of the wall the air goes through; the rear cap of a sleeve is a plug and is not
   const two = !!enc && !!enc.architecture && enc.architecture !== 'sleeve', shellName = (enc && enc.body) || 'Shell', walls = two ? [shellName, enc.capBody || 'Cap'] : [shellName], faces = two ? caseFaces(project) : null;
+  const all = project.features || [], solids = solidsOf(all, sc), built = final && build ? (build.bodies || []).filter((b) => b.mesh && !b.ghost) : [];
   const groups = new Map(); let minW = Infinity, count = 0;
   for (const f of feats) {
     const body = f.body && f.body !== '*' ? f.body : (enc && enc.body) || 'Shell';
@@ -135,7 +177,7 @@ export function ventsFromFeatures(project, build) {
     const wall = enc ? safe(() => sc.ev(enc.wall), 1.6) : 1.2;
     let inst; try { inst = instances(f, sc); } catch (e) { out.skipped.push(`${f.name}: ${String(e.message || e).slice(0, 80)}`); continue; }
     if (inst.skip) { out.skipped.push(`${f.name}: ${inst.skip}`); continue; }
-    const tol = 0.3, n0 = count;
+    const tol = 0.3, SKIN = 0.05, n0 = count, later = solids.filter((s) => s.at > all.indexOf(f) && (f.body === '*' || s.body === body)); let seen = 0, shut = 0; const by = new Set();
     for (const b of inst.boxes) {
       for (const a of inst.axis != null ? [inst.axis] : [0, 1, 2]) {
         const u = [0, 1, 2].filter((k) => k !== a);
@@ -143,11 +185,17 @@ export function ventsFromFeatures(project, build) {
         const lat = u.map((k) => Math.max(0, Math.min(b.hi[k], shell.hi[k]) - Math.max(b.lo[k], shell.lo[k])) / Math.max(b.hi[k] - b.lo[k], 1e-9));
         if (lat[0] < 0.5 || lat[1] < 0.5) continue;
         for (const side of ['hi', 'lo']) {
-          const reaches = side === 'hi' ? b.hi[a] >= shell.hi[a] - tol : b.lo[a] <= shell.lo[a] + tol, inside = side === 'hi' ? b.lo[a] <= shell.hi[a] - wall + tol : b.hi[a] >= shell.lo[a] + wall - tol;
+          const reaches = side === 'hi' ? b.hi[a] >= shell.hi[a] - tol : b.lo[a] <= shell.lo[a] + tol, inside = side === 'hi' ? b.lo[a] <= shell.hi[a] - wall + SKIN : b.hi[a] >= shell.lo[a] + wall - SKIN; // a skin left over the inside is no opening
           if (!reaches || !inside) continue;
           if (faces && f.body !== '*' && faces.bodyOf((side === 'hi' ? '+' : '-') + 'xyz'[a], [0, 1, 2].map((k) => (k === a ? (side === 'hi' ? shell.hi[k] : shell.lo[k]) : (b.lo[k] + b.hi[k]) / 2))) !== body) continue; // that part of the wall belongs to the other half
+          seen++; const s = side === 'hi' ? 1 : -1, face1 = side === 'hi' ? shell.hi[a] : shell.lo[a]; let share = 1;
+          if (built.length || later.length) {
+            const pts = spots(b, u, inst.axis != null && f.type !== 'rect_hole'), mid = face1 - s * wall / 2, from = Math.max((side === 'hi' ? b.lo[a] : b.hi[a]) * s, (shell.lo[a] + shell.hi[a]) / 2 * s) * s, tris = built.length ? over(built, u, b) : null, over1 = pts.map((p) => { const q = []; q[a] = mid; q[u[0]] = p[0]; q[u[1]] = p[1]; return q; });
+            const open = pts.filter((p, i) => (tris ? !blocked(tris, a, u, p, from, s) : !later.some((x) => { const hit = inSolid(x, over1[i]) || inSolid(x, over1[i].map((v, k) => (k === a ? face1 + s * 0.05 : v))); if (hit) by.add(x.name); return hit; }))).length;
+            share = pts.length ? open / pts.length : 1; if (share < 0.98) shut++; if (share < 0.05) continue;
+          }
           const ext = u.map((k) => b.hi[k] - b.lo[k]);
-          const area = inst.area != null ? inst.area * lat[0] * lat[1] : ext[0] * ext[1] * lat[0] * lat[1];
+          const area = (inst.area != null ? inst.area * lat[0] * lat[1] : ext[0] * ext[1] * lat[0] * lat[1]) * share;
           const width = inst.width != null ? inst.width : Math.min(ext[0], ext[1]);
           let z;
           if (a === g) z = side === 'hi' ? shell.hi[g] - wall / 2 : shell.lo[g] + wall / 2;
@@ -158,7 +206,8 @@ export function ventsFromFeatures(project, build) {
         }
       }
     }
-    if (count === n0) out.skipped.push(`${f.name}: does not go through an outer wall`);
+    if (shut) { out.filled.push({ feature: f.name || f.type, of: seen, shut, by: [...by] }); out.skipped.push(`${f.name}: ${shut} of ${seen} ${seen === 1 ? 'opening is' : 'openings are'} filled or covered${by.size ? ` by ${[...by].join(', ')}` : ''}`); }
+    else if (count === n0) out.skipped.push(`${f.name}: does not go through an outer wall`);
   }
   for (const e of groups.values()) out.vents.push({ area_mm2: r1(e.area_mm2), z_mm: r2(e.z_mm), width_mm: r2(e.width_mm), n: e.n, face: e.face, feature: e.feature, note: `${e.feature}: ${e.n} opening${e.n === 1 ? '' : 's'} on ${e.face}` });
   out.vents.sort((p, q) => p.z_mm - q.z_mm);
@@ -176,18 +225,32 @@ export function ventsAreManual(data) {
 
 /**
  * Bring project.ext[TE].vents in line with the features (mutates `project`, which the caller owns: a fresh clone in a commit).
- * A list entered by hand is left alone. Returns { changed, mode: 'auto' | 'manual' | 'none', total_mm2, count }.
+ * A list entered by hand is left alone. final: `build` is the build of this very document, so the openings are measured on it. Returns { changed, mode: 'auto' | 'manual' | 'none', total_mm2, count }.
  */
-export function syncVents(project, build) {
+export function syncVents(project, build, { final = false } = {}) {
   const ext = project.ext || (project.ext = {}), data = ext[TE_ID];
   if (ventsAreManual(data)) return { changed: false, mode: 'manual', total_mm2: data.vents.reduce((t, v) => t + (v.area_mm2 || 0), 0), count: data.vents.length };
   const hasEnc = (project.features || []).some((f) => f.type === 'enclosure' && f.spec);
   const on = (project.extensions || []).some((e) => e.id === TE_ID && e.enabled !== false);
   if (!hasEnc && !data && !on) return { changed: false, mode: 'none', total_mm2: 0, count: 0 }; // nothing here is about heat: leave the document alone
-  const m = ventsFromFeatures(project, build), before = JSON.stringify(data ? [data.vents || null, data.vents_source || null, data.vents_skipped || null] : null);
+  const m = ventsFromFeatures(project, build, { final }), before = JSON.stringify(data ? [data.vents || null, data.vents_source || null, data.vents_skipped || null] : null);
   const skip = m.skipped.slice(0, 12);
   if (m.vents.length || (skip.length && (hasEnc || on))) { const { vents, vents_skipped, vents_source, ...rest } = data || {}; ext[TE_ID] = { ...rest, ...(m.vents.length ? { vents: m.vents, vents_source: 'auto' } : {}), ...(skip.length ? { vents_skipped: skip } : {}) }; } // what was not counted travels along: the heat result names it
   else if (data && (data.vents || data.vents_source || data.vents_skipped)) { const { vents, vents_source, vents_skipped, ...rest } = data; ext[TE_ID] = rest; if (!Object.keys(rest).length) delete ext[TE_ID]; }
   const now = JSON.stringify(ext[TE_ID] ? [ext[TE_ID].vents || null, ext[TE_ID].vents_source || null, ext[TE_ID].vents_skipped || null] : null);
   return { changed: before !== now && !(before === 'null' && now === 'null'), mode: m.vents.length ? 'auto' : 'none', total_mm2: m.total_mm2, count: m.count };
+}
+
+/** What a change does to vents that were open: one sentence, or ''. "It covers 2 of the 6 openings of "Vents (top)", so less air goes through." */
+export function coveredText(before, after) {
+  try {
+    const was = new Map(ventsFromFeatures(before, null).filled.map((x) => [x.feature, x.shut])), now = ventsFromFeatures(after, null).filled.filter((x) => x.shut > (was.get(x.feature) || 0));
+    return now.length ? `It covers ${now.map((x) => `${x.shut === x.of ? (x.of === 1 ? 'the opening' : `all ${x.of} openings`) : `${x.shut} of the ${x.of} openings`} of "${x.feature}"`).join(' and ')}, so less air goes through.` : '';
+  } catch (_) { return ''; }
+}
+/** Where in the list a patch over a face goes: before the first later cut of its body that it lies over, so the openings go through it too. null when it lies over none. */
+export function beforeCuts(project, patch) {
+  const all = project.features || [], sc = makeScope(project.params || []); let p; try { p = instances(patch, sc).boxes[0]; } catch (_) { return null; }
+  const i = all.findIndex((f) => cuts(f) && READ.has(f.type) && (f.body || 'Body') === patch.body && (() => { try { return (instances(f, sc).boxes || []).some((b) => [0, 1, 2].every((k) => b.lo[k] < p.hi[k] && b.hi[k] > p.lo[k])); } catch (_) { return false; } })());
+  return i < 0 ? null : i;
 }

@@ -50,7 +50,7 @@ const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 export const takeover = ({ base, now, result, mine = null }) => (!lockedIntact(now, result) || !lockedIntact(base, result) ? 'locked' : same(now, base) || (mine && same(now, mine)) ? 'ok' : 'changed');
 
 function summariseChecks(res) {
-  return res.checks.map((c) => ({ id: c.id, label: c.label, pass: c.pass, detail: c.detail }));
+  return res.checks.map((c) => ({ id: c.id, label: c.label, pass: c.pass, detail: c.detail, ...(c.severity === 'advisory' ? { severity: c.severity } : {}) }));
 }
 
 /**
@@ -103,7 +103,7 @@ export function runDesignLoop(o) {
       const findings = [];
       const b = input.outputs.build, c = input.outputs.check, k = input.outputs.critic;
       if (b && b.error) findings.push(`Your last ops were rejected: ${b.error}`);
-      if (c && !c.passed) for (const x of c.checks.filter((x) => !x.pass)) findings.push(`FAILED CHECK ${x.id} — ${x.label}: ${x.detail}`);
+      if (c && !c.passed) for (const x of c.checks.filter((x) => !x.pass)) findings.push(`${x.severity === 'advisory' ? 'ADVICE' : 'FAILED CHECK'} ${x.id} — ${x.label}: ${x.detail}`);
       if (k && !k.skipped && k.score < k.threshold) findings.push(`Critic scored ${k.score}/10 (need ${k.threshold}): ${(k.notes || []).join('; ')}`);
       const rk = (c && c.risk) || S.risk; if (rk) findings.push(...riskFindingLines(rk)); // A6e: the designer is told the mechanism, the why and the suggested fix of the durability flags; a fix still goes through applyOps, validation, locks and undo
       for (const rn of S.reviewNotes) findings.push(rn); S.reviewNotes = []; S.reviewBlocked = false;

@@ -9,11 +9,13 @@
 
 import { fromModel, sideWord } from '../../../packages/core/src/sides.js';
 import { unusedText } from './result.js';
+import { rowLabel } from '../../../packages/core/src/labels.js';
 
-const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue' };
+const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue', modal: 'modes', shock: 'shock', 'joint-creep': 'joints' };
 export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); const k = s.split('/').pop().split('.').pop(); return BY_ID[s] || BY_ID[k] || BY_ID[s.split('/').pop()] || null; };
 
 const rowOf = (r, m) => { const x = ((r && r.summary) || []).find((s) => s.metric === m); return x && Number.isFinite(x.value) ? x.value : null; };
+const midText = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s); // a label inside a sentence
 const deg = (v) => `${Math.round(v)} °C`;
 const durText = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${+(s / 60).toFixed(s < 600 ? 1 : 0)} min` : s < 2 * 86400 ? `${+(s / 3600).toFixed(1)} h` : `${+(s / 86400).toFixed(1)} days`);
 const sig = (v, n = 2) => (Math.abs(v) >= 100 ? String(Math.round(v)) : String(+v.toPrecision(n)));
@@ -219,6 +221,44 @@ function fatigueVerdict({ result: r }) {
   return { level, label: 'Fatigue', headline: head, text: `${head}${conf}${tail ? ' ' + tail + '.' : ''}`, notes, assumed: null };
 }
 
+const worstFlag = (r, ok = () => true) => (r.flags || []).filter((f) => f.mechanism !== 'data_gap' && Number.isFinite(f.margin) && ok(f)).sort((a, b) => a.margin - b.margin)[0] || null, gapOf = (r) => (r.flags || []).find((f) => f.mechanism === 'data_gap' && f.why) || null;
+const sentence = (t) => `${String(t).trim().replace(/\.$/, '')}.`, riskLevel = (f) => (f.severity === 'high' ? 'bad' : f.severity === 'medium' ? 'warn' : null), times = (m) => (m >= 1000 ? 'over 1000' : sig(m, 2));
+
+/** Vibration modes: where the case rings, and whether the vibration that was set can build up in it. */
+function modesVerdict({ result: r }) {
+  const f0 = rowOf(r, 'lowest_frequency'), g = gapOf(r), w = worstFlag(r), lv = w && riskLevel(w);
+  if (f0 === null) return { level: 'warn', headline: 'Vibration: no result.', text: sentence(`Vibration: no result. ${g ? g.why : 'The case has nothing that can ring'}`) };
+  const ring = `The case shakes most easily at ${sig(f0, 3)} Hz.`, on = w && w.body ? ` in ${w.body}` : '';
+  if (lv) {
+    const head = w.metric === 'sigma3_stress_margin' ? (w.margin < 1 ? `Vibration could break ${w.body || 'the case'}.` : `Vibration strains ${w.body || 'the case'} close to its limit (margin ${times(w.margin)}).`) : w.metric === 'cradle_frequency_ratio' ? 'A part inside can rattle before the case moves.' : `The vibration it is used in can build up${on} (margin ${times(w.margin)}).`;
+    return { level: lv, headline: head, text: `${head} ${ring}` };
+  }
+  const set = rowOf(r, 'sigma_vm_3_peak') !== null, head = set ? `It should hold in the vibration that is set, by this estimate. ${ring}` : ring;
+  return { level: set ? 'ok' : 'info', headline: head, text: head };
+}
+/** Shock: does the case survive the drop and the recoil that were set. */
+function shockVerdict({ result: r }) {
+  const n = rowOf(r, 'pulses_evaluated'), g = gapOf(r), sf = (r.summary || []).map((x) => ({ id: (/^shock_(.+)_safety_factor$/.exec(x.metric) || [])[1], v: x.value })).filter((x) => x.id && Number.isFinite(x.v)).sort((a, b) => a.v - b.v)[0] || null;
+  if (n === 0) return { level: 'info', headline: 'No shock is set, so there is nothing to check yet.', text: 'No shock is set, so there is nothing to check yet. Set a drop or a recoil under Analyze > Duty profile.' };
+  const word = (id) => (id === 'drop' || id === 'recoil' ? id : 'shock'), stress = worstFlag(r, (f) => f.metric === 'shock_stress_margin'), part = worstFlag(r, (f) => f.metric === 'part_acceleration_margin'), amp = worstFlag(r, (f) => f.metric === 'dynamic_amplification'), also = part && riskLevel(part) ? ` A part on the board feels ${part.margin < 1 ? 'more than' : 'close to'} its rated shock (${sig(part.value)} of ${sig(part.limit)} g).` : '';
+  const say = (level, head) => ({ level: also && part.margin < 1 ? 'bad' : also && level === 'ok' ? 'warn' : level, headline: head, text: `${head}${also}${amp && riskLevel(amp) ? ' The case makes the shock stronger as it passes through.' : ''}` });
+  if (!sf) return say('warn', `Shock: cannot say whether it holds${g ? `. ${sentence(g.why)}` : '.'}`);
+  const lv = stress && riskLevel(stress), in_ = `the ${word(sf.id)}`;
+  if (sf.v < 1) return say('bad', `It could break in ${in_} (safety factor ${sig(sf.v)}).`);
+  if (lv) return say('warn', `It holds in ${in_} with little to spare (safety factor ${sig(sf.v)}).`);
+  return say('ok', `It should survive the ${n === 1 ? word(sf.id) : 'shocks'} that ${n === 1 ? 'is' : 'are'} set (smallest safety factor ${times(sf.v)}), by this estimate.`);
+}
+/** Joint creep: does every screwed joint keep its grip. */
+function jointsVerdict({ result: r, setup }) {
+  const flags = r.flags || [], none = flags.some((f) => f.id === 'joints:none'), w = worstFlag(r), g = gapOf(r), nameOf = (f) => { const id = (/^joint:([^:]+):/.exec(f.id || '') || [])[1], j = ((setup && setup.joints) || []).find((x) => x.id === id); return j && j.name ? `"${j.name}"` : id || 'A joint'; };
+  if (none) return { level: 'info', headline: 'There are no joints to check yet.', text: 'There are no joints to check yet. Add one under Analyze > Joints.' };
+  if (!w) return { level: 'warn', headline: 'Joints: cannot say whether they hold.', text: `Joints: cannot say whether they hold. ${g ? sentence(g.why) : ''}`.trim() };
+  const does = { preload_loss: 'loses the grip it needs', self_loosening: 'can work loose', creep: 'loses its grip as the plastic gives way over time', thermal_cycling: 'strains its screw when hot' }[w.mechanism] || 'is at risk', lv = riskLevel(w);
+  const head = lv === 'bad' ? `${nameOf(w)} ${does} (margin ${times(w.margin)}, below 1 is a failure).` : lv === 'warn' ? `${nameOf(w)} holds with little to spare (margin ${times(w.margin)}).` : flags.some((f) => f.id === 'duty:missing') ? 'Every joint grips when it is new. How it ages is not known: set a duty profile.' : `Every joint keeps its grip for the life that is set (smallest margin ${times(w.margin)}), by this estimate.`;
+  const low = flags.filter((f) => f.mechanism !== 'data_gap').every((f) => f.confidence === 'low');
+  return { level: lv || (/not known/.test(head) ? 'info' : 'ok'), headline: head, text: `${head}${low ? ' Low confidence: typical or assumed data.' : ''}` };
+}
+
 /** The one sentence for a result. `id` is the analysis id ('thermal-estimate', 'thermal-3d', 'airflow', 'structural') or the package id. */
 export function verdictFor(o) {
   const kind = analysisKind(o.id || o.ext);
@@ -228,8 +268,9 @@ export function verdictFor(o) {
   else if (kind === 'airflow') v = leftOut('airflow', airflowVerdict(o), o.result);
   else if (kind === 'strength') v = leftOut('strength', strengthVerdict(o), o.result);
   else if (kind === 'fatigue') v = leftOut('fatigue', fatigueVerdict(o), o.result);
+  else if (kind === 'modes' || kind === 'shock' || kind === 'joints') v = leftOut('other', { notes: [], assumed: null, ...(kind === 'modes' ? modesVerdict : kind === 'shock' ? shockVerdict : jointsVerdict)(o) }, o.result);
   else {
-    const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${s.metric.replace(/_/g, ' ')} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');
+    const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${midText(rowLabel(o.id, s.metric, !!o.result.use))} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');
     v = { level: 'info', headline: m ? `Result: ${m}.` : 'Result ready.', text: m ? `Result: ${m}.` : 'Result ready.', notes: [], assumed: null };
     v = leftOut('other', v, o.result);
   }

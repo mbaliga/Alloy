@@ -225,3 +225,17 @@ export function projectSummaryLine(P, nBodies = 0) {
   if (nf) parts.push(pl(nf, 'step', 'steps')); if (nBodies) parts.push(pl(nBodies, 'body', 'bodies')); if (np) parts.push(pl(np, 'parameter', 'parameters'));
   return `Project "${(P && P.name) || 'Untitled'}": ${parts.length ? parts.join(', ') : 'nothing modelled yet'}`;
 }
+
+/** A row that only advises (a sample, an estimate of a package): it is shown, and never counted as a failing check. The exact rows decide. */
+export const advises = (c) => !!c && c.severity === 'advisory';
+const WAITS = /not run yet/i;
+/** The rows of a scorecard by what they say: { fails, notRun, look }. look: advice worth a look. One reading for the Check pane, the report and the loops. */
+export function cardRows(checks) {
+  const not = (checks || []).filter((c) => !c.pass), notRun = not.filter((c) => WAITS.test(c.detail || '')), rest = not.filter((c) => !notRun.includes(c));
+  return { fails: rest.filter((c) => !advises(c)), notRun, look: rest.filter(advises) };
+}
+/** One line for a scorecard: "all checks pass", "2 failing, 1 not run yet", "all checks pass, 1 to look at". */
+export function cardVerdict(checks) {
+  const { fails, notRun, look } = cardRows(checks), nr = notRun.length;
+  return `${fails.length ? `${fails.length} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'}${look.length ? `, ${look.length} to look at` : ''}`;
+}

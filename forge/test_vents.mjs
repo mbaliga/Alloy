@@ -102,7 +102,8 @@ test('every way a cut can open the wall is measured or listed: slot and rect hol
   let r = one('rect_hole', { w: '6', h: '3', depth: '5', dir: '-y' }); near(r.area, 18); assert.equal(r.w, 3); assert.equal(r.skip.length, 0);
   near(one('rect_hole', { w: '6', h: '3', rr: '1', depth: '5', dir: '-y' }).area, 18 - (4 - Math.PI)); near(one('rect_hole', { w: '6', h: '3', depth: '5', dir: '-y', spin: '30' }).area, 18);
   near(one('slot_hole', { length: '10', width: '3', depth: '5', dir: '-y' }).area, 21 + Math.PI * 2.25); near(one('slot_hole', { length: '10', width: '3', depth: '5', dir: '-y', spin: '90' }).area, 21 + Math.PI * 2.25);
-  near(one('cylinder', { d: '4', h: '6', anchor: 'center', rot: ['90', '0', '0'] }).area, Math.PI * 4);
+  near(one('cylinder', { d: '4', h: '7', anchor: 'center', rot: ['90', '0', '0'] }).area, Math.PI * 4);
+  r = one('cylinder', { d: '4', h: '6', anchor: 'center', rot: ['90', '0', '0'] }); assert.equal(r.area, 0, 'a cut that leaves a skin of 0.2 mm is no opening'); assert.match(r.skip[0], /does not go through/);
   const g = { pat: 'grid', patN: '4', patD: ['3', '0', '0'], patN2: '3', patD2: ['0', '0', '3'], pos: [String(cx - 4.5), wall, '-3'] };
   r = one('hole', { d: '2', depth: '5', dir: '-y', ...g }); assert.equal(r.n, 12); near(r.area, 12 * Math.PI); near(one('slot', { length: '2.5', width: '2', h: '8', rot: ['90', '0', '0'], ...g }).area, 12 * (1 + Math.PI));
   for (const [t, o, re] of [['sphere', { d: '8' }, /a sphere, its opening is not measured/], ['cylinder', { d: '4', d2: '2', h: '6', rot: ['90', '0', '0'] }, /a cone/], ['box', { size: ['4', '9', '4'] }, /window or a port/], ['hole', { d: '2', depth: '1', dir: '+y' }, /does not go through an outer wall/], ['extrude', { profile: 'S' }, /extruded sketch/]]) { r = one(t, o); assert.equal(r.skip.length, 1, t); assert.match(r.skip[0], re); }

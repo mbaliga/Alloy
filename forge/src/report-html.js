@@ -6,7 +6,7 @@
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { SIDE_AXES } from '../../packages/core/src/sides.js';
 import { fmtLen, LEN } from './units.js';
-import { checkLabel, detailLabel } from '../../packages/core/src/labels.js';
+import { checkLabel, detailLabel, cardRows } from '../../packages/core/src/labels.js';
 let UNIT = { len: 'mm', dec: 1 }; // set per report from the project's units; geometry is always mm
 const nl = (v) => (Number.isFinite(+v) ? fmtLen(+v, { unit: UNIT.len, dec: UNIT.dec, bare: true }) : '–');
 const n1 = (v) => (Number.isFinite(+v) ? (Math.round(+v * 10) / 10).toFixed(1) : '–');
@@ -122,9 +122,9 @@ export function spaceAssumptions(sp) {
 export function buildReportHtml(d) {
   UNIT = { len: d.units && LEN[d.units.len] ? d.units.len : 'mm', dec: d.units && d.units.dec != null ? Math.max(0, Math.min(4, d.units.dec)) : 1 };
   const out = [], name = d.name || 'Untitled', when = d.when ? new Date(d.when).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
-  const card = d.card, notRun = card ? card.checks.filter((c) => !c.pass && NOT_RUN.test(c.detail || '')) : [], fails = card ? card.checks.filter((c) => !c.pass && !NOT_RUN.test(c.detail || '')) : [];
+  const card = d.card, { notRun, fails, look } = cardRows(card ? card.checks : []);
   const sizeNow = d.size || {};
-  const verdictPill = !card ? '<span class="pill warn">checks not run</span>' : fails.length ? `<span class="pill bad">${fails.length} check${fails.length === 1 ? '' : 's'} failing</span>${notRun.length ? ` <span class="pill warn">${notRun.length} not run yet</span>` : ''}` : notRun.length ? `<span class="pill warn">incomplete: ${notRun.length} not run yet</span>` : '<span class="pill ok">all checks pass</span>';
+  const verdictPill = !card ? '<span class="pill warn">checks not run</span>' : fails.length ? `<span class="pill bad">${fails.length} check${fails.length === 1 ? '' : 's'} failing</span>${notRun.length ? ` <span class="pill warn">${notRun.length} not run yet</span>` : ''}` : notRun.length ? `<span class="pill warn">incomplete: ${notRun.length} not run yet</span>` : `<span class="pill ok">all checks pass</span>${look.length ? ` <span class="pill warn">${look.length} to look at</span>` : ''}`;
   out.push(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name)} (Alloy Forge report)</title><style>${CSS}</style></head><body><main>`);
   // d.edition: the licence edition written into every export of a marked edition (Student, Personal; src/licence.js editionMark)
   out.push(`<header><div class="mono dim sub">ALLOY FORGE · REPORT${d.edition ? ` · <span id="r-edition">${esc(String(d.edition).replace(/^Alloy Forge\s+/i, '').toUpperCase())}</span>` : ''}</div><h1 id="r-name">${esc(name)}</h1><div class="dim sub">${esc(when)} ${verdictPill}</div></header>`);
@@ -141,7 +141,7 @@ export function buildReportHtml(d) {
   // 2 scorecard
   out.push(`<section id="r-score"><h2>Scorecard</h2><p class="dim sub">${esc(d.kernel === 'occt' ? 'Exact B-rep checks.' : 'Mesh checks: estimates, not exact.')}</p>`);
   const labels = card && card.checks.length ? scoreLabels(card.checks) : [];
-  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : 'fail'); })));
+  if (card && card.checks.length) out.push(table(['', 'Check', 'Detail'], card.checks.map((c, i) => { const nr = !c.pass && NOT_RUN.test(c.detail || ''); const look1 = look.includes(c); return tr([td(nr ? '<span class="mark n">NOT RUN</span>' : look1 ? '<span class="mark n">LOOK</span>' : `<span class="mark ${c.pass ? 'p' : 'f'}">${c.pass ? 'PASS' : 'FAIL'}</span>`), td(esc(labels[i]) + (c.severity === 'advisory' ? ' <span class="tag">advisory</span>' : '') + (c.validity && c.validity !== 'validated' ? ` <span class="tag">${esc(c.validity)}</span>` : '')), td(nr ? 'Not run yet. One tap to run it: Analyze, then Run, then export again.' : esc(detailLabel(c.detail || '')))], c.pass ? '' : nr ? 'notrun' : look1 ? 'look' : 'fail'); })));
   else out.push('<p class="dim">The checks have not been run for this design. Open the Check pane and press run checks, then export again.</p>');
   out.push('</section>');
 
@@ -188,6 +188,7 @@ export function buildReportHtml(d) {
   const warns = [...(d.warnings || [])];
   for (const c of notRun) warns.push(`Not run yet: ${c.label}. Run it under Analyze, then export again.`);
   for (const c of fails) warns.push(`Check failing: ${checkLabel(c.label, c.pass)}${c.detail ? ' (' + detailLabel(c.detail) + ')' : ''}`);
+  for (const c of look) warns.push(`Worth a look: ${checkLabel(c.label, c.pass)}${c.detail ? ' (' + detailLabel(c.detail) + ')' : ''}`);
   out.push('<section id="r-warnings"><h2>Warnings</h2>');
   out.push(warns.length ? `<ul>${warns.map((w) => `<li>${esc(plainText(w))}</li>`).join('')}</ul>` : '<p class="dim">None.</p>');
   out.push('</section>');

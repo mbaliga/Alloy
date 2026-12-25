@@ -1,0 +1,45 @@
+// The plain box and lid of the wizard in words: both bodies take a colour and a material, a size, a wall and a corner radius go to the parameters so the lid still closes, a refusal is said once, and
+// neither half is changed alone unless it is named. Then the names of openings and ports beside other words.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyOps, emptyProject, wizardProject } from '../packages/core/src/model.js';
+import { makeScope } from '../packages/core/src/expr.js';
+import { starterProject } from './src/starter.js';
+import { localPlan } from './src/local-prompt.js';
+import { standInSession } from './tools/standin/kernel.mjs';
+
+const run = (P, ops) => applyOps(P, ops, { actor: 'user' }).project, box = () => wizardProject({ name: 'Box' }), ask = (q, P) => { const r = localPlan(q, P, { bodies: [] }); return { r, Q: r.ops.length ? run(P, r.ops) : P }; }, val = (P, n) => makeScope(P.params).ev(n);
+
+test('a material and a colour go on both, or on the one that is named', () => {
+  const a = ask('use PETG', box()).Q; assert.deepEqual([a.bodies.Base.material, a.bodies.Lid.material], ['petg', 'petg']);
+  const b = ask('make it black with a white lid', box()).Q; assert.deepEqual([b.bodies.Base.color, b.bodies.Lid.color], ['#1d1f21', '#f2f2f0']);
+  const two = run(emptyProject(), ['One', 'Two'].map((body) => ({ op: 'add_feature', feature: { type: 'box', body, size: ['9', '9', '9'] } }))), c = ask('use PETG', two).r; assert.match(c.say, /Which body should be PETG\? Name one of One, Two\./);
+});
+test('a size is the outside of the closed box, and a size that cannot close is refused once, with the reason', async () => {
+  const { r, Q } = ask('make a 100 by 60 by 30 box', box()); assert.match(r.say, /100 × 60 × 30 mm outside with its lid on/); const S = standInSession(), b = await S.build(Q), base = b.bodies.find((x) => x.name === 'Base').bbox, lid = b.bodies.find((x) => x.name === 'Lid').bbox; S.dispose(b.id);
+  assert.deepEqual([0, 1].map((k) => +(base.max[k] - base.min[k]).toFixed(2)), [100, 60]); assert.deepEqual([0, 1].map((k) => +(lid.max[k] - lid.min[k]).toFixed(2)), [100, 60]); assert.equal(+(base.max[2] - base.min[2] + val(Q, 'lidT')).toFixed(2), 30);
+  const no = ask('make a 40 by 20 by 10 box', box()).r; assert.equal(no.ops.length, 0); assert.match(no.say, /lid cannot close/); for (const s of no.say.split('. ')) assert.equal(no.say.split(s).length, 2, `said twice: ${s}`);
+  assert.equal(val(ask('5 mm wider', box()).Q, 'outW'), val(box(), 'outW') + 5); assert.equal(val(ask('3 mm walls', box()).Q, 'wall'), 3);
+  const linked = box(); linked.params.find((p) => p.name === 'wall').expr = 'lidT'; assert.match(ask('3 mm walls', linked).r.say, /follows "lidT"/);
+});
+test('corners are one radius for the box and its lid; one that would hit the board is refused; edges ask which part', () => {
+  for (const q of ['round corners 4 mm', 'round the vertical edges 4 mm', 'corner radius 4 mm', 'rounded corners 4 mm', 'round the corners of the lid 4 mm']) { const { r, Q } = ask(q, box()); assert.deepEqual(r.ops, [{ op: 'set_param', name: 'cornerR', expr: '4' }], `${q}: ${r.say}`); assert.equal(Q.settings.kernel, box().settings.kernel); assert.doesNotMatch(r.say, /Not used/); }
+  const no = ask('round corners 5 mm', box()).r; assert.equal(no.ops.length, 0); assert.match(no.say, /corners would hit the rounded corners\. Use a corner radius of 4 mm or less/);
+  assert.match(ask('chamfer the edges 1 mm', box()).r.say, /Which part, the base or the lid\?/); assert.deepEqual(ask('round the edges of the lid 0.5 mm', box()).r.ops.filter((o) => o.feature).map((o) => o.feature.body), ['Lid']); assert.deepEqual(ask('chamfer the bottom edges 1 mm', box()).r.ops.filter((o) => o.feature).map((o) => o.feature.body), ['Base']);
+  assert.deepEqual(ask('mirror it across x', box()).r.ops.map((o) => o.feature.body), ['Base', 'Lid']);
+});
+test('an opening is found among the other words, and a port by its name before its label', () => {
+  const P = run(starterProject(), [{ op: 'design_enclosure' }]), pads = (Q) => Object.keys((Q.pcb.portOverrides) || {});
+  const a = ask('sliding lid and make the HDMI opening bigger', P); assert.equal(a.Q.features.find((f) => f.type === 'enclosure').architecture, 'slide'); assert.deepEqual(pads(a.Q), ['MINI_HDMI']);
+  const b = ask('make the usb and hdmi openings bigger, 2 mm walls', P); assert.deepEqual(pads(b.Q).sort(), ['MINI_HDMI', 'USB_DATA', 'USB_POWER']); assert.doesNotMatch(b.r.say, /Not used/); assert.equal(+b.Q.features.find((f) => f.type === 'enclosure').wall, 2);
+  const c = ask('label the usb port POWER', P).r; assert.equal(c.ops.length, 0); assert.match(c.say, /"usb" fits USB_DATA, USB_POWER\. Say "label USB_DATA POWER"/); assert.deepEqual(ask('label the hdmi port VIDEO', P).r.ops, [{ op: 'add_text', text: 'VIDEO', port: 'MINI_HDMI' }]);
+});
+test('a colour said of the vents is refused; beside them it goes on the case; room for one part keeps the words next to it', () => {
+  const P = run(starterProject(), [{ op: 'design_enclosure' }]), a = ask('make the vents black', P).r; assert.deepEqual([a.ops, a.run], [[], null]); assert.match(a.say, /nothing was made black for "vents"/);
+  const b = ask('more room around the SoC and make it blue', P); assert.equal(b.Q.bodies.Shell.color, '#2f6fd0'); assert.ok(b.r.ops.some((o) => o.op === 'set_part_clearance' && /SoC/.test(o.part)));
+  const c = ask('without vents in red', starterProject()); assert.equal(c.Q.bodies.Shell.color, '#c0392b'); assert.ok(!c.Q.features.some((f) => f.type === 'slot')); assert.doesNotMatch(c.r.say, /ignored/);
+});
+test('what a tapered case cannot be is said with the names on the screen, and the rest is done', () => {
+  const P = run(starterProject(), [{ op: 'design_enclosure', style: 'bullet' }]), a = ask('sliding lid', P).r; assert.equal(a.ops.length, 0); assert.match(a.say, /tapered .* cannot take a lid that slides\. Use a plain body or a cell pattern/); assert.doesNotMatch(a.say, /monolith|style /);
+  const b = ask('sliding lid and 2 mm walls', P); assert.equal(+b.Q.features.find((f) => f.type === 'enclosure').wall, 2); assert.match(b.r.say, /got no sliding lid/);
+});

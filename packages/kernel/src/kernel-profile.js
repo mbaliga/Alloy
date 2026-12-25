@@ -3,7 +3,7 @@
 import { ShapeUtils, Vector2 } from 'three';
 import { PROFILE_SOLIDS, BODY_OPS } from '../../core/src/modelling-types.js';
 import { runBodyOp } from './body-ops.js';
-import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, checkProfile, resampleRing, alignRing, cross3, dot3, unit3 } from './profile.js';
+import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, checkProfile, loftRings, cross3, dot3, unit3 } from './profile.js';
 
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -112,9 +112,7 @@ export function profileSolid(f, c) {
     const names = String(f.profiles || '').split('|').map((s) => s.trim()).filter(Boolean);
     if (names.length < 2) throw new Error('a loft needs two or more sketches (names separated by |)');
     const polys = names.map((n) => { const s = sk(n, 'closed'); return ccw(samplePoly(s.segs, true, seg)).map((p) => toWorld(s.plane, p)); });
-    const N = Math.max(24, Math.min(160, seg));
-    let rings = polys.map((p) => resampleRing(p, N));
-    for (let i = 1; i < rings.length; i++) rings[i] = alignRing(rings[i - 1], rings[i]);
+    let rings = loftRings(polys);
     if (f.style === 'smooth' && rings.length >= 3) {
       const sub = 8, out = [], K = rings.length, g = (i) => rings[Math.max(0, Math.min(K - 1, i))];
       for (let i = 0; i < K - 1; i++) for (let k = 0; k < sub; k++) {

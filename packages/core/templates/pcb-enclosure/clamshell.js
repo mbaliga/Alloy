@@ -323,10 +323,6 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
   const slab = (y0, y1) => k.box(X0, X1, y0, y1, Z0, Z1);
   let lipRing = stage('lip', () => closed(w / 2 + lip.g / 2).cut(voidS).intersect(slab(yp, yp + lip.h)).cut(cavity));
   if (lidKeep.length) lipRing = stage('lip clear of the lid supports', () => lipRing.cut(k.fuseAll(lidKeep)));
-  let groove = stage('groove', () => closed(w / 2 - lip.g / 2).intersect(slab(yp - 0.001, yp + lip.h + lip.g))); // the void is not taken out of it first: the lid has none of it left, and two cuts along one slanted face can leave a film between them
-  // a boss or clamp pad that reaches into the wall keeps its full section: the groove stops at it (the lip stops g short of it)
-  if (lidSup.length) groove = stage('groove clear of the lid supports', () => groove.cut(k.fuseAll(lidSup)));
-  lid = stage('cut groove', () => lid.cut(groove));
   base = stage('join lip', () => base.fuse(lipRing));
   // screw holes: a counterbore from below and a clearance hole in the base, a pilot in the lid
   const baseTools = [], lidTools = [];
@@ -336,7 +332,18 @@ export function generateClamshell(k, pcb, enc, ctx = {}) {
     lidTools.push(k.cyl('y', b.pilotR, b.ySplitTop - 0.01, b.pilotTop, b.x, b.z));
   }
   if (baseTools.length) base = stage('screw holes', () => k.cutMany(base, baseTools));
-  if (lidTools.length) lid = stage('screw pilots', () => k.cutMany(lid, lidTools));
-  base = offcutsGone(k, base); lid = offcutsGone(k, lid);
+  // The groove keeps the void in it at first: the lid has none of it left, and two cuts along one slanted face can leave a film between them. Where that
+  // does not give one sound lid (a boss close to the corner meets the void's own faces), the void is taken out of the groove before it is cut.
+  // A boss or clamp pad that reaches into the wall keeps its full section either way: the groove stops at it (the lip stops g short of it).
+  const half = lid, sound = (s) => s.solids?.length === 1 && k.isValid(s) !== false;
+  const grooved = (ring) => {
+    const groove = lidSup.length ? stage('groove clear of the lid supports', () => ring.cut(k.fuseAll(lidSup))) : ring, cut = stage('cut groove', () => half.cut(groove));
+    return offcutsGone(k, lidTools.length ? stage('screw pilots', () => k.cutMany(cut, lidTools)) : cut);
+  };
+  const ring = stage('groove', () => closed(w / 2 - lip.g / 2).intersect(slab(yp - 0.001, yp + lip.h + lip.g)));
+  let made = null; try { made = grooved(ring); } catch (_) { /* the second way decides */ }
+  if (!made || !sound(made)) { const again = grooved(ring.cut(voidS)); if (!made || sound(again)) made = again; }
+  lid = made;
+  base = offcutsGone(k, base);
   return { shell: base, cap: lid, outer, keepouts: keepoutShapes(k, pcb), xFront: ref.xFront, xRear: ref.xRear, stations: st, warnings, timings, plan, architecture: 'clamshell', cavity }; // cavity: for the snap-fit (E4), which builds on these halves
 }

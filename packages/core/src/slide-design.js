@@ -10,7 +10,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 /** Size the case for the sliding lid. Mutates `spec`. Returns { plan, log }. Throws for a tapered body. */
 export function sizeSlide(project, spec, pcb, { wall, clearance, style = 'monolith' }) {
   const log = [];
-  if (style === 'bullet') throw new Error('slide lid: a tapered (bullet) body cannot take a lid that slides; use style monolith or cell');
+  if (style === 'bullet') throw new Error('slide lid: a tapered (bullet) body cannot take a lid that slides. Use a plain body or a cell pattern');
   spec.slide = { ...(spec.slide || {}) };
   spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // the base upright, the lid on its flat underside
   // the outer top corners: rounded at most maxTopFillet, so the rail over each groove keeps its full section

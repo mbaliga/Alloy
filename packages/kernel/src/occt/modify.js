@@ -4,7 +4,7 @@
 // ctx = { project, num, vec, bodies: Map(name -> shape), refs: [], warnings: [], bounds(name) }
 import { PROFILE_SOLIDS, BODY_OPS } from '../../../core/src/modelling-types.js';
 import { runBodyOp } from '../body-ops.js';
-import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, scaleSegs, checkProfile, resampleRing, alignRing, segsBBox } from '../profile.js';
+import { sketchPlane, sketchSegs, samplePoly, ccw, toWorld, taperScale, scaleSegs, checkProfile, loftRings, segsBBox } from '../profile.js';
 
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 const AXI = { x: 0, y: 1, z: 2 };
@@ -68,9 +68,7 @@ export function makeModify(k) {
       try { return R.loft(sks.map((s) => wireOf(s.plane, s.segs)), { ruled }); } catch (e1) {
         // profiles with different edge structure: loft through resampled polygons instead (faceted, said so)
         c.warnings.push(`${f.name}: the profiles have different edge structures, so the loft runs through resampled polygons`);
-        let rings = sks.map((s) => resampleRing(ccw(samplePoly(s.segs, true, 48)).map((p) => toWorld(s.plane, p)), 48));
-        for (let i = 1; i < rings.length; i++) rings[i] = alignRing(rings[i - 1], rings[i]);
-        return R.loft(rings.map(polyWire), { ruled });
+        return R.loft(loftRings(sks.map((s) => ccw(samplePoly(s.segs, true, 48)).map((p) => toWorld(s.plane, p)))).map(polyWire), { ruled });
       }
     }
     throw new Error('cannot build ' + f.type);

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOps } from '../packages/core/src/model.js';
 import { pcbEnclosureProject } from '../packages/core/templates/pcb-enclosure/index.js';
+import { generateClamshell } from '../packages/core/templates/pcb-enclosure/clamshell.js';
 import { cradleRibs } from '../packages/core/templates/pcb-enclosure/generate.js';
 import { starterProject } from './src/starter.js';
 import { localPlan } from './src/local-prompt.js';
@@ -79,9 +80,18 @@ test('the design guard keeps the size that was asked for on a fresh board', asyn
   assert.ok(out.passed, JSON.stringify(out.res.failed)); assert.deepEqual(out.steps, []); assert.deepEqual(out.res.metrics.envelope_mm, [80, 20, 50]);
 });
 
-test('a size that breaks the fit is said, after a sentence and after a tap; one that does not is not', async () => {
+test('a size that breaks the fit is said; one that does not is not', async () => {
   const slide = made({ architecture: 'slide' }), plan = localPlan('make it 5 mm taller', slide, { bodies: [] }); assert.ok(reshapes(slide, plan.ops)); assert.ok(!reshapes(slide, [{ op: 'design_enclosure' }, ...plan.ops]), 'a design has its own guard'); assert.ok(!reshapes(starterProject(), plan.ops)); assert.ok(!reshapes(slide, [{ op: 'set_body_color', body: 'Shell', color: '#ffffff' }]));
   const env = (P) => { const S2 = { project: P }; const build = async () => { const b = await S.build(S2.project); S2.result = { kernel: 'occt', check: async () => S.check(b.id) }; }; return { S: S2, rebuildDone: build, ready: build }; };
-  const e = env(slide); await e.ready(); const was = await failingRows(e); assert.deepEqual(was, []); e.S.project = apply(slide, ...plan.ops); assert.match(brokenBy(was, await failingRows(e, true)), /^Fit check: .*the board can lift 6\.\d+ mm before a part meets the lid.*Undo, or ask for less\.$/);
+  const e = env(slide); await e.ready(); const was = await failingRows(e); assert.deepEqual(was, []); e.S.project = apply(slide, ...plan.ops); assert.equal(brokenBy(was, await failingRows(e, true)), '', 'the room goes under the board');
+  const top = slide.features.find((f) => f.type === 'enclosure').spec.stations, rows = Object.values(top)[0], up = { op: 'set_enclosure_stations', stations: rows.map((r, i) => ({ i, y_top_mm: r[4] + 5 })) }; assert.ok(reshapes(slide, [up])); e.S.project = apply(slide, up); // the top raised by hand
+  assert.match(brokenBy(was, await failingRows(e, true)), /^Fit check: .*the board can lift 6\.\d+ mm before a part meets the lid.*Undo, or ask for less\.$/);
   const s = env(made()); await s.ready(); const w0 = await failingRows(s); s.S.project = say(made(), 'make it 5 mm taller'); assert.equal(brokenBy(w0, await failingRows(s, true)), ''); assert.equal(typeof runFocusPrompt, 'function');
+});
+
+test('a lid that comes out unsound from its groove is cut the second way, and one that is sound is cut once', async () => {
+  const f = made({ architecture: 'clamshell' }), e = f.features.find((x) => x.type === 'enclosure'), run = (bad) => {
+    let cuts = 0; const k = { ...standIn, isValid: () => cuts++ >= bad }, r = generateClamshell(k, f.pcb, { ...e, ...e.spec, wall: +e.wall, clearance: +e.clearance }); return { r, cuts, v: standIn.volume(r.cap), n: r.cap.solids.length };
+  };
+  const once = run(0), twice = run(1); assert.equal(twice.cuts, once.cuts + 1); assert.equal(twice.n, 1); assert.ok(Math.abs(once.v - twice.v) < 0.02 * once.v, `${once.v} against ${twice.v}`);
 });

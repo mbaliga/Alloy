@@ -1,7 +1,7 @@
 // "Keep a region of the original case": the section of the Objects pane that adds, shows and edits keep_from features (src/keep-region.js).
 // Mounted by one line in pcb-ui.js (renderKeepRegions). Select a solid of the old case in the assembly list, press "Keep a region...", set
 // the box (numbers, or drag it with the move gizmo), see it in the viewport, press "Keep it". Everything goes through applyOps, so it is undoable.
-import { unitWord, showMm, readMm } from './fields.js';
+import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { fieldValue } from '../../packages/core/src/expr.js';
 import { applyOps, clone } from '../../packages/core/src/model.js';
 import { orientOf, orientBox, apply3, previewCache } from '../../packages/core/src/assembly.js';
@@ -159,7 +159,7 @@ export function renderKeepRegions(box, host) {
   let tipRow = false; const withTip = (row) => { if (ib && !tipRow) { row.append(ib); tipRow = true; } return row; };
 
   const boxFields = (b, onChange, disabled) => h('div', { class: 'chips keepbox' }, AXES.map((nm, k) => h('label', { class: 'tag', style: 'display:inline-flex;gap:3px;align-items:center' }, nm,
-    h('input', { type: 'number', step: 'any', value: String(showMm(r1(b[k]))), disabled: !!disabled, 'aria-label': `Keep box ${nm} (${unitWord('mm')})`, 'data-keep': nm, style: 'width:62px', onchange: (e) => { const v = readMm(e.target.value); if (Number.isFinite(v)) { b[k] = r3(v); onChange(b); } } }))));
+    h('input', { ...lengthBox(), value: String(showMm(r1(b[k]))), disabled: !!disabled, 'aria-label': `Keep box ${nm} (${unitWord('mm')})`, 'data-keep': nm, style: 'width:62px', onchange: (e) => { const v = readMm(e.target.value); if (Number.isFinite(v)) { b[k] = r3(v); onChange(b); } } }))));
 
   for (const f of keeps) {
     const b = boxOfFeature(f); if (!b) continue;
@@ -210,7 +210,7 @@ export function renderKeepRegions(box, host) {
   const sliders = h('div', { class: 'keepsliders' }, AXES.map((nm, k) => {
     const ax = k >> 1, lo = Math.floor(pbx[2 * ax] - 10), hi = Math.ceil(pbx[2 * ax + 1] + 10);
     const clampSide = (v) => { const other = draft.box[k ^ 1]; return k % 2 === 0 ? Math.min(v, other) : Math.max(v, other); };
-    const num = h('input', { type: 'number', step: 'any', inputmode: 'decimal', value: String(showMm(r1(draft.box[k]))), 'aria-label': `Keep box ${nm} (${unitWord('mm')})`, 'data-keep': nm,
+    const num = h('input', { ...lengthBox(), value: String(showMm(r1(draft.box[k]))), 'aria-label': `Keep box ${nm} (${unitWord('mm')})`, 'data-keep': nm,
       onchange: (e) => { const v = r3(readMm(e.target.value)); if (!Number.isFinite(v)) { e.target.value = String(showMm(r1(draft.box[k]))); return; } draft.box[k] = v; e.target.value = String(showMm(v)); inp.value = String(r1(v)); show(); } });
     const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: '0.1', value: String(r1(draft.box[k])), 'data-keep-slider': nm, 'aria-label': `Move ${SIDE[k]} side (${nm})`,
       oninput: (e) => { const v = clampSide(Number(e.target.value)); draft.box[k] = v; num.value = String(showMm(r1(v))); show(); } });

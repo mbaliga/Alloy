@@ -6,6 +6,7 @@ import { jointBodies } from './durability.js';
 import { resolveOrient } from '../print-orient.js';
 import { asUsed, placesAsUsed, shutText } from '../box-lid.js';
 import { withDefaults, assumedOf, ASSUMED_FOR } from './defaults.js';
+import { syncVents } from '../vents.js';
 
 /** What each kind of condition is called in a sentence. */
 export const UNUSED_NAME = { heat: 'Heat source', mount: 'Mount', contact: 'Thermal contact', load: 'Load', joint: 'Joint', preload: 'Bolt preload', fixed: 'Fixed temperature', fan: 'Fan' };
@@ -79,5 +80,6 @@ export function prepareInput(P0, build, { analysis = null } = {}) {
     const o = resolveOrient(P, b, { pos: m.positions, idx: m.indices }); b.print = { up: o.down.map((v) => (v ? -v : 0)), label: o.label, source: o.source };
   }
   const strip = clone({ ...P, assets: {} });
+  try { syncVents(strip, build, { final: true }); } catch (_) { /* the list measured from the features stands */ } // the openings of the finished bodies: what fills a vent, or a skin left over it, counts in every analysis
   return { setup, bodies, project: strip };
 }

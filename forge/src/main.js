@@ -5,7 +5,7 @@ import { makeScope, checkSyntax } from '../../packages/core/src/expr.js';
 import { renameStep, putStep } from '../../packages/core/src/recipe.js';
 import { selectionActions, renderSelBar, openCtxMenu, lockRefusal, soloOf, badParamName, importedBody } from './selbar.js';
 import { lockedUsers, TYPES, fieldsFor, defaultFeature, emptyProject, wizardProject, WIZARD_DEFAULTS, applyOps, clone, featureLocked, bodyLocked, migrate, usesOcct, typeDef, extTypes } from '../../packages/core/src/model.js';
-import { paramLabel, projectSummaryLine } from '../../packages/core/src/labels.js';
+import { advises, paramLabel, projectSummaryLine } from '../../packages/core/src/labels.js';
 import { build } from '../../packages/kernel/src/kernel.js';
 import { createView } from './view.js';
 import { icon } from './icons.js';
@@ -32,11 +32,11 @@ import { bedState, bedLabel, bedTitle, dropToBedOps } from '../../packages/core/
 import { containCheck, realRefs } from './device-refs.js';
 import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionKey } from './ask-focus.js';
 import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
-import { runFocusPrompt, failingRows, brokenBy, reshapes } from './focus-run.js';
+import { landed, runFocusPrompt, failingRows, brokenBy, reshapes } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
-import { isPlain, unitWord, showValue, readValue, showResult, paramUnit, showMm, readMm } from './fields.js';
+import { isPlain, unitWord, showValue, readValue, showResult, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
 import { wizardProblems } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
 import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
@@ -91,7 +91,7 @@ import { mountExtensions } from './ext/ui.js';
 import { createAnalysisRunner } from './analysis/runner.js';
 import { createRunnerClient } from './analysis/runner-client.js';
 import { mountAnalyze } from './analysis/ui.js';
-import { syncVents } from '../../packages/core/src/vents.js';
+import { syncVents, coveredText } from '../../packages/core/src/vents.js';
 import { createBuildGate } from './build-gate.js';
 import { mountReplyCard } from './reply-card.js';
 import { mountUx } from './ux.js';
@@ -522,14 +522,16 @@ function renderParams() {
   });
   const nn = h('input', { class: 'pn-in', placeholder: 'name', spellcheck: 'false' });
   const ne = h('input', { class: 'pe', placeholder: 'value, expression or words', spellcheck: 'false' });
+  const conv = getUnits().len !== 'mm'; let picked = null; // with another unit picked, a new parameter says what its number is
+  const nu = conv ? h('select', { class: 'pu', 'aria-label': 'What the number is', title: 'What the number is', onchange: (e) => { picked = e.target.value; } }, [['mm', getUnits().len], ['deg', 'deg'], ['', 'number']].map(([v, t]) => h('option', { value: v }, t))) : null, unitNow = () => (conv ? picked ?? newParamUnit(nn.value) : undefined);
+  if (nu) nn.addEventListener('input', () => { nu.value = unitNow(); });
   const add = () => {
     const no = badParamName(S.project, nn.value); if (no || !ne.value.trim()) { if (no) say(no); blip(150, 0.1); return; }
-    const name = nn.value;
-    if (isExpr(ne.value)) { const np = clone(S.project); np.params.push({ name, expr: ne.value.trim() }); commit(np); blip(880); return; }
-    fieldInput(ne, { kind: 'param', name, isNew: true, apply: (expr, np) => { np.params.push({ name, expr: String(expr) }); } });
+    const name = nn.value, unit = unitNow();
+    fieldInput(ne, { kind: 'param', name, unit, isNew: true, apply: (expr, np) => { np.params.push({ name, expr: String(expr).trim(), ...(unit ? { unit } : {}) }); blip(880); } });
   };
   ne.addEventListener('keydown', (e) => e.key === 'Enter' && add());
-  box.append(h('div', { class: 'prow add' }, nn, ne, ibtn('ra g', 'plus', 'Add parameter', null, add)));
+  box.append(h('div', { class: 'prow add' }, nn, ne, nu, ibtn('ra g', 'plus', 'Add parameter', null, add)));
 }
 
 // Every numeric input accepts a number, an expression — or plain words, which the model turns into an expression.
@@ -540,7 +542,7 @@ async function fieldInput(input, o) {
     const np = clone(S.project);
     try { o.apply(vec ? null : text, np, text); } catch (e) { say(String(e.message || e)); input.value = o.prev ?? ''; blip(150, 0.1); return; }
     if (snaps.pack(np) === snapshot()) return; // the same value again (a field that loses focus after Enter): not another undo step
-    commitHeld(np); return;
+    if (commitHeld(np)) { const hint = mmHint(text, o.unit); if (hint) say(hint); } return;
   }
   if (noModel(S.cfg)) { say('That isn’t a number or expression. Add an AI key in Settings to type values in words.'); input.value = o.prev ?? ''; return; }
   input.classList.add('nl'); input.disabled = true;
@@ -953,7 +955,7 @@ function addAtPick(type) {
   const np = clone(S.project);
   const n = axisOf(p.normal);
   const f = defaultFeature(type, { pos: p.point.map(r2), body: p.body, dir: type === 'hole' ? flip(n) : n });
-  np.features.push(f); rememberFace(np, f); S.sel = f.id; commit(np); blip(900); showSheet('insp');
+  np.features.push(f); rememberFace(np, f); const over = f.op === 'add' ? coveredText(S.project, np) : ''; S.sel = f.id; commit(np); blip(900); showSheet('insp'); if (over) say(over);
 }
 
 function onPick(e, extra) {
@@ -1101,7 +1103,7 @@ function openWizard() {
   const labels = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', clr: 'Clearance', wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', innerH: 'Height above floor', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
   const shown = (mm) => showMm(mm), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
   const grid = h('div', { class: 'wgrid' });
-  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { type: 'number', step: 'any', value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); judge(); } })));
+  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { ...lengthBox(), value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); judge(); } })));
   const portBox = h('div', { class: 'ports' }), why = h('div', { id: 'wwhy', role: 'status' });
   // sizes that cannot make a box that closes are refused here, with the reason and the size that would do (packages/core/src/box-lid.js)
   const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length; return !l.length; };
@@ -1110,7 +1112,7 @@ function openWizard() {
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
       h('input', { value: p.name, class: 'pname', 'aria-label': `Cutout ${i + 1}: name`, oninput: (e) => { p.name = e.target.value; judge(); } }),
       h('select', { 'aria-label': `Cutout ${i + 1}: side`, onchange: (e) => { p.side = e.target.value; judge(); } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, sideWord(s)))),
-      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `Cutout ${i + 1}: ${{ w: 'width', h: 'height' }[ph] || ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); judge(); } })),
+      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { ...lengthBox(), placeholder: ph, title: ph, 'aria-label': `Cutout ${i + 1}: ${{ w: 'width', h: 'height' }[ph] || ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); judge(); } })),
       h('button', { class: 'x', 'aria-label': `Remove cutout ${i + 1}`, title: 'Remove', onclick: () => { w.ports.splice(i, 1); drawPorts(); judge(); } }, '×'))));
   };
   drawPorts();
@@ -1409,14 +1411,15 @@ async function designGuard({ before, lead = '' } = {}) {
     if (replyCard && Object.values(S.project.assets || {}).some((a) => a && a.kind === 'assembly' && a.parts.filter((p) => !p.deleted).length > 40)) replyCard.headline('Building the body, then checking that every part is inside…', rid);
     await rebuildDone(); let R = S.result; if (!R || R.kernel !== 'occt' || typeof R.check !== 'function') return true;
     const asm = Object.keys(S.project.assets || {}).find((k) => S.project.assets[k] && S.project.assets[k].kind === 'assembly');
-    const bad = (x) => x.checks.filter((c) => !c.pass).map((c) => `${c.label}: ${c.detail}`);
+    const bad = (x) => x.checks.filter((c) => !c.pass && !advises(c)).map((c) => `${c.label}: ${c.detail}`);
     // a Sticks-out tip below the surface is said on the card and fixed by its own chip (Make them flush): a looser level or a straight body would not
     // bring it out, so that row does not send the design down the ladder (it stays failing on the scorecard)
-    const FLUSH_ROW = /^Sticks-out tips flush or proud$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || FLUSH_ROW.test(c.label || c.check || '')) });
-    const check = async () => { await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
+    const FLUSH_ROW = /^Sticks-out tips flush or proud$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || advises(c) || FLUSH_ROW.test(c.label || c.check || '')) });
+    const caseNow = () => JSON.stringify(S.project.features.find((f) => f.type === 'enclosure') || null); let mine = caseNow(), left = false; // an undo or another case made while this one was being checked: nothing is stepped down on top of it
+    const check = async () => { if (left) return { passed: true, checks: [] }; await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
     const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
-    const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
-    const out = await settle({ check, read, redesign });
+    const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (caseNow() !== mine) { left = true; return; } if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; mine = caseNow(); scheduleRebuild(); renderTop(); };
+    const out = await settle({ check, read, redesign }); if (left) return true;
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
     if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.')); return false; }
     const st = compactState(S.project), env = out.res.metrics && out.res.metrics.envelope_mm;
@@ -1519,11 +1522,13 @@ async function sendPrompt() {
     param_values: S.result?.params,
   };
   try {
+    let base = S.project;
     const out = await assist({
       cfg: S.cfg, history: S.chat, prompt, project: S.project, summary,
       selection: { focus: focusForAI(S.focus, S.project), selected_feature: f ? f.id : null, selected_body: S.selBody, picked: S.pick ? { point: S.pick.point.map(r2), normal_axis: axisOf(S.pick.normal), body: S.pick.body } : null },
       tools: agentTools(),
       afterApply: (r) => {
+        base = S.project; // what these ops were applied to
         if (usesOcct(r.project)) return r; // the B-rep build is async in a worker; the result is checked after it is applied
         const res = build(r.project, wasm);
         const newBad = Object.entries(res.status).filter(([k, v]) => v.ok === false && !pre.includes(k));
@@ -1536,7 +1541,7 @@ async function sendPrompt() {
     S.chat.push({ role: 'user', content: 'REQUEST: ' + prompt }, { role: 'assistant', content: out.assistantText });
     S.chat = S.chat.slice(-8);
     const env = { S, rebuildDone }, check = out.res.log.length > 0 && reshapes(S.project, out.plan.ops), was = check ? await failingRows(env) : null;
-    if (out.res.log.length) { commit(out.res.project); blip(980); }
+    if (out.res.log.length) { out.res = landed(S.project, base, out.res, out.plan.ops, 'ai'); commit(out.res.project); blip(980); }
     const undoBtn = out.res.log.length ? h('button', { class: 'lnk', onclick: () => { undo(); say('Undone.'); } }, 'Undo') : null;
     const want = ['thermal', 'airflow', 'structural'].includes(out.plan.run) ? out.plan.run : null;
     const bad = out.res.log.length ? await containmentVerdict() : null; // bodies made around the device must contain it: say so instead of "Designed…"
@@ -1749,8 +1754,8 @@ async function boot() {
       const own = !r; if (own) r = runBuild(p);
       try {
         const c = runChecks(p, r), bs = c.metrics.bodies || [], d = [0, 1, 2].map((i) => Math.max(...r.bodies.map((b) => b.bbox.max[i])) - Math.min(...r.bodies.map((b) => b.bbox.min[i])));
-        const w = weightOf(p, bs.map((b) => ({ name: b.name, volume: b.volume_mm3 }))), ok = c.checks.filter((x) => x.pass).length;
-        return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: `~${Math.round(w.grams * 10) / 10} g (${w.text})`, checks: `${ok}/${c.checks.length} pass` };
+        const w = weightOf(p, bs.map((b) => ({ name: b.name, volume: b.volume_mm3 }))), hard = c.checks.filter((x) => !advises(x)), ok = hard.filter((x) => x.pass).length;
+        return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: `~${Math.round(w.grams * 10) / 10} g (${w.text})`, checks: `${ok}/${hard.length} pass` };
       } catch (e) { return { size: 'n/a', mass: 'n/a', checks: 'n/a' }; } finally { if (own && r.dispose) r.dispose(); }
     };
     return {

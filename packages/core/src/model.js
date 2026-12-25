@@ -653,7 +653,7 @@ export function applyOps(project, ops, opts = {}) {
           if (!['heat', 'mounts', 'loads'].includes(op.list)) throw new Error('list must be heat, mounts or loads');
           c[op.list] = c[op.list] || [];
           if (op.op === 'remove_condition') { const i = c[op.list].findIndex((x) => x.id === op.id); if (i < 0) throw new Error(`no ${op.list} entry "${op.id}"`); c[op.list].splice(i, 1); log.push(`− ${op.list} ${op.id}`); }
-          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); }
+          else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); if (op.list === 'heat' && !item.assumed) for (const g of c.heat.filter((x) => x.assumed)) { c.heat.splice(c.heat.indexOf(g), 1); log.push(`− heat ${g.id} (an assumed ${g.power_W} W: it stood in while nothing was set)`); } }
         }
         validateConditions(c, P, { only: op.op === 'set_condition' ? `${op.list}:${(op.item || {}).id}` : '' }); break; // an entry whose body or part has gone must not block the others
       }

@@ -1,6 +1,6 @@
 // DOM for the OCCT kernel and the PCB workflow: kernel indicator text, the "PCB parts" and "Assembly" sections of the
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
-import { unitWord, showMm, readMm } from './fields.js';
+import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { formNow, formOp } from './enclosure-form.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
@@ -10,7 +10,7 @@ import { clone, applyOps, COMPONENT_STIFFNESS } from '../../packages/core/src/mo
 import { renderKeepRegions } from './keep-region-ui.js';
 import { hasLibrary, libraryEntries, partTypeOf, requirementText } from '../../packages/core/src/part-types.js'; // E7
 import { shapesMode, realOffer } from '../../packages/core/src/part-shapes.js'; // E5
-import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
+import { pcbPartsTitle, flagLabel, insertLabel, tagLabel, detailLabel, checkLabel, advises, cardVerdict, ASM_WORDS, roleLabel } from '../../packages/core/src/labels.js';
 
 export const KSTATE = {
   idle: 'ready on demand', loading: 'loading B-rep kernel (first use, ~22 MB)…', building: 'building…', ready: 'ready', error: 'kernel error',
@@ -149,7 +149,7 @@ function designPanel(host, id, a) {
   const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
   const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { typed.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
   const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { typed[key] = e.target.value; } }), un = unitWord('mm'), inUnit = (w) => w.replace('mm', un);
-  const mmBox = (key, idn, lb, min) => h('input', { id: idn, type: 'number', step: 'any', min: showMm(min), value: d[key] === '' ? '' : showMm(d[key]), 'aria-label': `${lb}, ${un}`, oninput: (e) => { const v = readMm(e.target.value); typed[key] = Number.isFinite(v) ? String(v) : ''; } }); // kept in mm, shown and typed in the picked unit
+  const mmBox = (key, idn, lb, min) => h('input', { id: idn, ...lengthBox(), min: showMm(min), value: d[key] === '' ? '' : showMm(d[key]), 'aria-label': `${lb}, ${un}`, oninput: (e) => { const v = readMm(e.target.value); typed[key] = Number.isFinite(v) ? String(v) : ''; } }); // kept in mm, shown and typed in the picked unit
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
   const oc = originalCase(a), ef = (S.project.features || []).find((f) => f.type === 'enclosure') || {}, shell = S.result && S.result.bodies.find((b) => b.name === (ef.body || 'Shell'));
   let cmp = null;
@@ -170,7 +170,6 @@ function designPanel(host, id, a) {
 }
 
 const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');
-const verdictText = (res) => { const bad = res.checks.filter((k) => !k.pass && !isNotRun(k)).length, nr = res.checks.filter(isNotRun).length; return bad ? `${bad} failing${nr ? `, ${nr} not run yet` : ''}` : nr ? `incomplete: ${nr} not run yet` : 'all checks pass'; };
 
 export function renderCheckPane(box, host) {
   const { h, S } = host;
@@ -182,11 +181,11 @@ export function renderCheckPane(box, host) {
   if (!c || (!c.res && !c.error)) { box.append(h('div', { class: 'empty' }, c && c.busy ? 'Checking…' : 'No results yet')); return; }
   if (c.error) { box.append(h('div', { class: 'errbox' }, c.error)); return; }
   const res = c.res;
-  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, verdictText(res)))));
+  box.append(h('div', { class: 'facts', id: 'card-verdict' }, h('div', {}, h('span', {}, 'verdict'), h('b', { class: res.passed && !res.checks.some(isNotRun) ? 'okv' : 'warn' }, cardVerdict(res.checks)))));
   for (const k of res.checks) {
-    const nr = isNotRun(k);
-    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : 'fail'), title: k.detail },
-      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : '✕'),
+    const nr = isNotRun(k), look = !k.pass && !nr && advises(k);
+    box.append(h('div', { class: 'row crow ' + (k.pass ? 'pass' : nr ? 'notrun' : look ? 'look' : 'fail'), title: k.detail },
+      h('span', { class: 'ico', style: `color:${k.pass ? 'var(--pal-mint)' : nr || look ? 'var(--faint)' : 'var(--bad, var(--pal-salmon))'}` }, k.pass ? '✓' : nr ? '○' : look ? 'i' : '✕'),
       h('span', { class: 'nm' }, checkLabel(k.label || k.check, k.pass)), h('span', { class: 'tag' }, nr ? 'Not run yet. One tap to run it.' : detailLabel(k.detail)),
       nr ? h('button', { class: 'chip on run-it', type: 'button', onclick: () => host.runCheck(true) }, 'run it') : null));
   }

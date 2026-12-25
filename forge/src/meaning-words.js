@@ -127,6 +127,13 @@ export function planMeaning(text, project, { part = null } = {}) {
     if (!c && m[3]) return { ops: [], run: null, say: `Nothing changed: no part is called "${m[3]}".${RULES}`, understood: true };
     if (!c) {
       const ext = edgeConnectors(project.pcb || {}).map((x) => x.comp);
+      // "label the usb port POWER": the port is named first, then the words that go on the case
+      const ws = m[4].split(/\s+/), kind = ws.findIndex((w) => /^(?:port|connector|socket|jack|opening|plug)$/i.test(w));
+      for (let k = kind > 0 ? kind : ws.length - 1; k > 0 && !m[2]; k--) {
+        const said = ws.slice(0, k).join(' '), f = findNamed(ext, said), text = labelText(ws.slice(k + (k === kind ? 1 : 0)).join(' ').replace(/^(?:as|with)\s+/i, ''), /^\s*$/); if (!text || k !== kind && f.how !== 'exact') continue;
+        if (f.one) return planMeaning(`label ${JSON.stringify(text)}`, project, { part: f.one.name });
+        return { ops: [], run: null, say: `Nothing changed: ${f.many ? `"${said}" fits ${f.many.map((x) => x.name).join(', ')}. Say "label ${f.many[0].name} ${text}"` : `no port is called "${said}": there is ${ext.map((x) => x.name).join(', ') || 'none'}`}, or point at it.${RULES}`, understood: true };
+      }
       const typed = ext.filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'connector');
       const named = ext.filter((x) => norm(x.name).includes(norm(words).slice(0, 3)));
       c = ext.length === 1 ? ext[0] : typed.length === 1 ? typed[0] : named.length === 1 ? named[0] : null;

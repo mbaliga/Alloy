@@ -64,6 +64,19 @@ export function readGap(t, now, project) {
   return { part: f, change: c, text: p.text, rest };
 }
 
+// ───────── corners
+const CORNERS = /\b(?:(?:with|and|make|give it|set|have|want)\s+)*(?:the |its |a |an )?(?:(?:corner|edge) radius(?:es)?(?: (?:of|to|=|:|is))?(?: \d+(?:\.\d+)?(?: ?mm)?)?|(?:more |much )?(?:round(?:ed|er)?|fillet(?:ed)?|soft(?:er|ened)?|sharp(?:er)?|square)(?: off)?\s+(?:the |its |all |all the )*(?:(top|bottom|upper|lower|outer|outside)\s+)?(?:corners?|edges?)|(?:the |its )?(?:(top|bottom) )?(?:corners?|edges?)\s+(?:more |to be |are |a (?:bit|little) )*(?:round(?:ed|er)?|soft(?:er)?|sharp(?:er)?|square))(?:\s+(?:of|on) (?:the (?:enclosure|case|housing|box|shell)|it))?(?:\s*(?:by|to|of|with|at|a radius of|,)*\s*\d+(?:\.\d+)?(?: ?mm)?(?: radius)?)?/;
+/** The words about the corners or edges of a case, with their number: { text, rest, at: 'top' | 'bottom' .., less: sharper, round: no exact radius asked } | null. A chamfer and a body's own edges stay with the edge tools. */
+export function cornerWords(t) {
+  const m = CORNERS.exec(t); if (!m || /\bchamfer|\bbevel/.test(t)) return null;
+  const less = /\b(?:sharp(?:er)?|square)\b/.test(m[0]); return { text: m[0], index: m.index, rest: `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\b(?:and|with)\s*(?=$|,)/g, ' '), at: m[1] || m[2], less, round: !less && !/\bradius\b/.test(m[0]) };
+}
+
+// ───────── words for how a case round a board is made: they name no body and no part, so a colour or a material beside them is said of the case
+const TALK = /\b(?:clam\s*shell|(?:two|2|one|single)[- ](?:part|piece)|snap[- ]?fit(?:ted|s)?|snap[- ]on|clip[- ](?:on|together)|tool[- ]?(?:free|less)|push[- ]?fit|slid(?:e|ing)[- ](?:lid|top|cover)|pencil[- ]box|sleeve|(?:honeycomb|hex(?:agonal)?|cell|voronoi|lattice|mesh)(?: pattern| texture)?|pattern(?:ed)?|textur(?:e|ed)|(?:organic|flowing|blobby|curvy|sculpted|streamlin\w*|aerodynamic|bullet|tapered|boxy|monolith)(?:[- ](?:body|nose|shape|form|look|style))?|snout|vents?|vent slots?|ventilation|air holes?|(?:super |ultra )?compact|slim|tiny|rugged|sturdy|robust|tough|heavy[- ]duty|roomy|spacious|airy|(?:m\d(?:\.\d)? )?screws|screwed|bolted)\b/g;
+/** { list: those words as they were said, rest: the text without them }. */
+export function caseTalk(t) { const list = [...new Set((String(t).match(TALK) || []).map((x) => x.trim()))]; return { list, rest: list.length ? t.replace(TALK, ' ') : t }; }
+
 // ───────── colours: each one goes to the noun it is said of
 const COLOURS = { red: 'c0392b', orange: 'e67e22', yellow: 'f1c40f', green: '2e9e5b', blue: '2f6fd0', navy: '1f3a68', teal: '1a8f8a', cyan: '25b5c8', turquoise: '2ec4b6', purple: '7d4bc4', violet: '8e5bd6', pink: 'e77fa6', magenta: 'c2388b', brown: '7a5236', beige: 'd8c8a4', cream: 'ece2c6', white: 'f2f2f0', black: '1d1f21', gray: '8a8f94', grey: '8a8f94', silver: 'b9bec4', gold: 'c9a227', olive: '7d7a2e', lime: '9bd32f', maroon: '7b2230' };
 const COLOUR = `(?:(light|pale|dark|deep)\\s+)?\\b(${Object.keys(COLOURS).join('|')})\\b|#([0-9a-f]{6})\\b`;
@@ -84,6 +97,7 @@ export function saidOf(t, bodyRe, word, link = LINK) {
     else if ((q = new RegExp(`^\\s+(?:for|on)\\s+(?:the |my |its |a )?(${bodyRe})(?![\\w-])`).exec(after))) noun = q[1]; // "petg for the case"
     else if ((q = /(?:^\s*|[,;]\s*|\b(?:and|but|then|keep|make|paint|colou?r|print|turn|dye|have|want|leave)\s+)(?:the |my |its |a |an )?((?:(?!(?:and|with|but|make|paint|colou?r|print|turn|dye|have|want|keep|leave|it|this|that|everything|all|both|the)\b)[\w-]+\s+){1,3})$/.exec(before.replace(new RegExp(`\\s(?:${link}\\s+)+$`), ' ')))) noun = q[1].trim(); // "paint the usb port red": not a body, and named so
     else if ((q = /^\s+(?!(?:and|with|but|for|on|in|to|please|now|again|colou?r|plastic|filament|too|or|then|run|power)\b)([\w-]+)/.exec(after)) && !new RegExp(`\\b(?:${LINK})\\s*$`).test(before)) noun = q[1];
+    if (q && noun && !new RegExp(`^(?:${bodyRe})$`).test(noun) && !/^(?:screws?|bolts?|nuts?)$/.test(noun) && !(/\bvents?$/.test(noun) && !/\bin\s+$/.test(before))) noun = caseTalk(noun).rest.replace(/\b(?:style|look|design|finish|body|walls?|mm|no|without|any|\d[\d.]*)\b/g, ' ').replace(/\s+/g, ' ').trim(); // "snap fit in black": a way to close, not a thing to paint
     out.push({ m, noun: noun || '', index: m.index, end });
   }
   return out;

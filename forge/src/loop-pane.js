@@ -3,6 +3,7 @@
 // monospace uppercase labels, explanatory copy behind `i` tips, sounds via the host's blip(), phone-first.
 
 import { LOOP_DEFINITION, runDesignLoop, runVariants, takeover, DEFAULT_THRESHOLD } from './design-loop.js';
+import { advises } from '../../packages/core/src/labels.js';
 import { featureLocked } from '../../packages/core/src/model.js';
 import { mountLoopCanvas } from './loop-canvas.js';
 import { nameOf, defaultsOf, openDraft, exportLoops, FORGE_KINDS, fitsForge, OUTCOME_LABEL, withoutUnavailable } from './loop-library.js';
@@ -153,7 +154,7 @@ export function mountLoopPane(host) {
       if (r.error) box.append(h('div', { class: 'warn' }, r.error));
       if (r.log && r.log.length) box.append(h('pre', { class: 'ops' }, r.log.join('\n')));
       else if (r.ops && !r.log) box.append(h('div', { class: 'faint' }, `${r.ops.length} op${r.ops.length === 1 ? '' : 's'} proposed…`));
-      for (const c of r.checks || []) box.append(h('div', { class: 'ck ' + (c.pass ? 'good' : 'bad') }, h('span', {}, c.pass ? '✓' : '✕'), h('span', {}, `${c.label}: ${c.detail}`)));
+      for (const c of r.checks || []) box.append(h('div', { class: 'ck ' + (c.pass ? 'good' : advises(c) ? '' : 'bad') }, h('span', {}, c.pass ? '✓' : advises(c) ? 'i' : '✕'), h('span', {}, `${c.label}: ${c.detail}`)));
       if (r.notes && r.notes.length) box.append(h('div', { class: 'faint' }, r.notes.join(' · ')));
       if (r.decision) box.append(h('div', { class: r.decision === 'approved' ? 'good' : 'warn' }, `You ${r.decision}${r.feedback ? ': ' + r.feedback : ''}`));
       into.append(box);
@@ -262,7 +263,7 @@ export function mountLoopPane(host) {
         v.score != null ? h('span', {}, `score ${v.score}`) : null, v.usage ? h('span', { class: 'faint' }, `${fmt(v.usage.tokens)} tok`) : null,
         h('button', { class: 'btn', disabled: !v.project, onclick: () => applyResult(v.project, base, `variant #${v.index + 1}`) }, 'Use'));
       row.append(head, h('div', { class: 'faint' }, v.hint || ''));
-      const bad = (v.checks || []).filter((c) => !c.pass);
+      const bad = (v.checks || []).filter((c) => !c.pass && !advises(c));
       if (bad.length) row.append(h('div', { class: 'warn' }, bad.map((c) => c.label).join(' · ')));
       const det = h('details', {}, h('summary', {}, 'Trace')); const tr = h('div', { class: 'trace' }); renderTrace(v.rounds, tr); det.append(tr); row.append(det);
       vbox.append(row);

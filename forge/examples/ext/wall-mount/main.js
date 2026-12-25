@@ -84,9 +84,8 @@ forge.featureType.register('wall-ears', {
 // ─── checks: the ears in the design being checked (input.project), placed with input.frame
 const TYPE = 'xyz.mdhv.wall-mount/wall-ears';
 function earsIn(input) {
-  const doc = input.project, params = Object.fromEntries((doc.params || []).map((p) => [p.name, p.expr]));
-  const n = (e) => { const s = String(e ?? ''); const x = Number(s); if (s !== '' && Number.isFinite(x)) return x; const y = Number(params[s]); return Number.isFinite(y) ? y : undefined; };
-  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ hole: f.hole, screw: f.screw, thickness: n(f.thickness), earLength: n(f.earLength) }, input.frame) }));
+  const doc = input.project, values = input.values || {}; // the numbers the case was built with
+  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: values[f.id] ? plan(values[f.id], input.frame) : { ok: false, reason: 'one of its numbers cannot be worked out, so it is not checked' } }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no wall mount ears in this design', items: [] };
 

@@ -1,4 +1,4 @@
-import { unitWord, showMm, readMm } from './fields.js';
+import { unitWord, showMm, readMm, lengthBox } from './fields.js';
 import { fmtLens, getUnits } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
@@ -253,7 +253,7 @@ function tray(host, id, a, i) {
   if (ui.mode === 'move') {
     const form = h('div', { class: 'pmove', 'data-move': i });
     for (const [k, [ax, word, tipTxt]] of AX.entries()) {
-      const inp = h('input', { type: 'number', step: 'any', inputmode: 'decimal', value: String(showMm(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name}, ${unitWord('mm')}`, title: tipTxt, disabled: lk,
+      const inp = h('input', { ...lengthBox(), value: String(showMm(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name}, ${unitWord('mm')}`, title: tipTxt, disabled: lk,
         onchange: (e) => { const val = readMm(e.target.value); if (!Number.isFinite(val)) { host.say(`✕ type a number (${unitWord('mm')})`); e.target.value = String(showMm(off[k])); return; } movePart(host, id, i, ax, r3(val), false); } });
       inp.addEventListener('keydown', (e) => {
         e.stopPropagation();

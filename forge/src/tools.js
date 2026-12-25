@@ -8,6 +8,7 @@
 import { iconSvg } from './icons.js';
 import { closePops, placePop } from './chrome.js';
 import { sideOf, frameOfProject } from '../../packages/core/src/sides.js';
+import { coveredText } from '../../packages/core/src/vents.js';
 import { TYPES, extTypes } from '../../packages/core/src/model.js';
 import { ORGANIC_ADD } from './organic-ui.js';
 import { enabledIn } from '../../packages/core/src/ext/registry.js';
@@ -78,8 +79,8 @@ export const FEATURE_ITEMS = [
   { id: 'standoff', label: 'Boss', icon: 'cone', tip: 'Cylindrical boss standing on the face, with a pilot hole.', make: (h) => ({ type: 'standoff', name: 'Boss', body: h.body, op: 'add', d: '6', h: '4.4', holeD: '2.5', holeDepth: '4', dir: h.axis, pos: at(h, 0.4, -1).map(S2) }) },
   { id: 'rib', label: 'Rib', icon: 'rib', tip: 'A thin wall standing on the face.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 4.4; sz[li] = 16; sz[ri] = 1.6; return BOXMAKE(h, 'Rib', sz, 1.8, 'add'); } },
   { id: 'vents', label: 'Vent row', icon: 'vents', tip: 'A row of slots cut through the face.', make: (h) => {
-    const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), p = at(h, 1, -1);
-    return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: '4', anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
+    const rot = DIR_ROT[h.axis], step = rotVec([0, 4.4, 0], rot).map((v) => S2(v)), deep = h.under && Number.isFinite(h.under.gap) ? +holeDepth(h) : 3, p = at(h, (deep - 1) / 2, -1); // from 1 mm outside the face to past the wall under it
+    return { type: 'slot', name: 'Vents', body: h.body, op: 'cut', length: '12', width: '2.4', h: S2(deep + 1), anchor: 'center', pos: p.map(S2), rot: rot.map(String), pat: 'linear', patN: '4', patD: step };
   } },
   { id: 'label', label: 'Label recess', icon: 'label', tip: 'A shallow flat pocket for a sticker.', make: (h) => { const { li, ri } = tang(h.axis), sz = [0, 0, 0]; sz[tang(h.axis).ai] = 1; sz[li] = 20; sz[ri] = 8; return BOXMAKE(h, 'Label recess', sz, -0.1, 'cut'); } },
 ];
@@ -322,7 +323,7 @@ export function mountTools(env) {
     try {
       const r = env.applyOps(S.project, [{ op: 'add_feature', feature: draft }], { actor: 'user' });
       const nf = r.project.features[r.project.features.length - 1];
-      S.sel = nf.id; S.selBody = null; env.commit(r.project); blip(900); env.showSheet('insp');
+      S.sel = nf.id; S.selBody = null; const over = nf.op === 'add' ? coveredText(S.project, r.project) : ''; env.commit(r.project); blip(900); env.showSheet('insp'); if (over) say(over);
     } catch (err) { say(String(err.message || err)); return; }
     view.setGhost(null); view.setHighlight(null); ghost = null;
     if (keep) { paintBar(); return; }

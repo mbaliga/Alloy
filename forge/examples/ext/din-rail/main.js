@@ -124,9 +124,8 @@ forge.featureType.register('din-rail-clip', {
 // ─── checks: the clip in the design being checked (input.project), placed with input.frame, judged against the rail's typical sizes
 const TYPE = 'xyz.mdhv.din-rail/din-rail-clip';
 function clipsIn(input) {
-  const doc = input.project, params = Object.fromEntries((doc.params || []).map((p) => [p.name, p.expr]));
-  const n = (e) => { const s = String(e ?? ''); const x = Number(s); if (s !== '' && Number.isFinite(x)) return x; const y = Number(params[s]); return Number.isFinite(y) ? y : undefined; };
-  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: plan({ latch: f.latch, axis: f.axis, clearance: n(f.clearance), lip: n(f.lip), plate: n(f.plate), latchLength: n(f.latchLength) }, input.frame) }));
+  const doc = input.project, values = input.values || {}; // the numbers the case was built with
+  return (doc.features || []).filter((f) => f.type === TYPE && !f.suppressed).map((f) => ({ f, p: values[f.id] ? plan(values[f.id], input.frame) : { ok: false, reason: 'one of its numbers cannot be worked out, so it is not checked' } }));
 }
 const none = { pass: true, validity: 'estimate', detail: 'no DIN rail clip in this design', items: [] };
 // what latch auto chose and why, said in the latch row on every build (never silently)

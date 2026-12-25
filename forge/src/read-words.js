@@ -10,6 +10,14 @@ import { N, LEN, TO_MM, inMm } from './word-lengths.js';
 export { N, LEN, TO_MM, inMm };
 
 export const CASE = '(?:enclosure|case|casing|housing|box|shell)';
+/** Where the piece of a sentence that holds [from, to) starts and ends: up to a comma, "and", "with", "but". `more(piece)`: a neighbour that still belongs to it ("the usb" of "the usb and hdmi ports"). */
+export function clauseAt(t, from, to = from, more = null) {
+  const cuts = [...t.matchAll(/\s*[,;]\s*|\s+(?:and|but|then|plus)(?=\s)|\s+(?=with\s)/g)].map((m) => [m.index, m.index + m[0].length]), ends = [[0, 0], ...cuts, [t.length, t.length]], parts = []; for (let i = 1; i < ends.length; i++) if (ends[i][0] >= ends[i - 1][1]) parts.push([ends[i - 1][1], ends[i][0]]);
+  let a = parts.findIndex((p) => p[1] > from), b = parts.findIndex((p) => p[1] >= to); if (a < 0) a = 0; if (b < a) b = a;
+  if (more) { while (a > 0 && more(t.slice(...parts[a - 1]))) a--; while (b < parts.length - 1 && more(t.slice(...parts[b + 1]))) b++; }
+  return [parts[a][0], parts[b][1]];
+}
+
 /** A request to take something away, at the start of what is asked. */
 export const REMOVE = /^(?:delete|remove|get rid of|scrap|discard|throw away|strip(?: off)?|erase|lose|take (?:away|out|off)|turn off|switch off|disable|no more|do away with)\b\s*/;
 

@@ -4,6 +4,7 @@
 // it was not told: a missing size takes the default said in the reply.
 import { inMm, SIDE_AXES, frameOfProject, findNamed } from './read-words.js';
 import { bodyCalled, caseBodies, unreadWords } from './direct-words.js';
+import { isBoxLid } from './box-words.js';
 
 const NUM = '(\\d+(?:\\.\\d+)?)';
 const r2 = (v) => +(+v).toFixed(3);
@@ -40,9 +41,13 @@ export function planTools(text, project) {
     const all = bodies(), got = all.filter((n) => word(n).test(t)); if (got.length) return { names: got };
     const lid = /\b(lid|cap|cover)\b/.exec(t), cap = lid && bodyCalled(P, lid[1]); if (cap) return { names: [cap] };
     for (const re of [/\b(?:of|on|from) (?:the |my |this )?([a-z][\w-]*)/g, /\b(?:hollow|shell|mirror|pattern|array|repeat|fillet|chamfer|bevel|round)(?: out)? (?:the |my |this )?(?:(?:top|bottom|vertical|outer|sharp) )?([a-z][\w-]*)/g]) for (const m of t.matchAll(re)) if (!ANY.test(m[1])) return { missing: m[1] };
+    if (isBoxLid(P) && !ops.length) { // a box and its lid are one thing in two bodies: neither is changed alone unless it is named
+      if (/\b(?:mirror|array|pattern|repeat)\b/.test(t)) return { names: ['Base', 'Lid'] };
+      const one = /\b(?:fillet|round|rounded|chamfer|bevel)\b/.test(t) && /\b(top|bottom)\b/.exec(t); return one ? { names: [one[1] === 'top' ? 'Lid' : 'Base'] } : { ask: true };
+    }
     return { names: [all.slice(-1)[0] || 'Body'] };
   };
-  const unknown = (w) => refuse(`There is no body called "${w}": there is ${bodies().join(', ') || 'none yet'}. Nothing was changed.`);
+  const unknown = (w) => refuse(w ? `There is no body called "${w}": there is ${bodies().join(', ') || 'none yet'}. Nothing was changed.` : 'Which part, the base or the lid? Say it like "round the edges of the lid 1 mm". Nothing was changed.');
   const needBrep = () => { if (P.settings?.kernel !== 'occt' && !ops.some((o) => o.op === 'set_setting')) { ops.unshift({ op: 'set_setting', key: 'kernel', value: 'occt' }); said.push('switched to the B-rep kernel (needed for this)'); } };
 
   // sketch ("sketch a 40 by 20 rectangle", "draw a circle 25 mm", "hexagon 30 mm")
@@ -67,7 +72,7 @@ export function planTools(text, project) {
     const sk = lastClosed();
     if (!sk) return { ops: [], say: 'Extrude needs a sketch. Say "sketch a 40 by 20 rectangle and extrude it 10 mm", or add a sketch first (Add, Sketch).', understood: false };
     const dist = n1(t, new RegExp('\\bextrude\\b(?:(?!\\b(?:taper|draft)).)*?' + NUM + '(?!\\s*(?:°|deg)|\\d|\\.\\d)')) ?? 10, taper = n1(t, new RegExp('(?:taper|draft)(?:ed)?(?:\\s*(?:of|by|at))?\\s*' + NUM)) ?? n1(t, new RegExp(NUM + '\\s*(?:°|deg\\w*)?\\s*(?:of\\s*)?(?:taper|draft)\\b')) ?? 0;
-    const cut = /\b(cut|through|subtract|remove|pocket)\b/.test(t), w = cut ? spoken() : null; if (w && w.missing) return unknown(w.missing); if (w && w.names.length > 1) return refuse(`Which body should it cut: ${w.names.join(' or ')}? Nothing was changed.`);
+    const cut = /\b(cut|through|subtract|remove|pocket)\b/.test(t), w = cut ? spoken() : null; if (w && (w.missing || w.ask)) return unknown(w.missing); if (w && w.names.length > 1) return refuse(`Which body should it cut: ${w.names.join(' or ')}? Nothing was changed.`);
     const f = { type: 'extrude', name: uniq(P, taken, 'Extrude'), profile: sk.name, dist: String(dist), mode: /\b(symmetric|both ways|both sides|mid[- ]?plane)\b/.test(t) ? 'symmetric' : /\bthrough\b/.test(t) ? 'through' : 'blind', taper: String(taper), body: cut ? w.names[0] : 'Body', op: cut ? 'cut' : 'add' };
     taken.push(f.name); ops.push({ op: 'add_feature', feature: f });
     said.push(`extruded "${sk.name}" ${f.mode === 'through' ? 'through' : r2(dist) + ' mm'}${f.mode === 'symmetric' ? ' both ways' : ''}${taper ? `, ${taper} degree draft` : ''}${cut ? ' as a cut' : ''}`);
@@ -96,14 +101,14 @@ export function planTools(text, project) {
   if (fil || cha) {
     const edges = /\bvertical\b/.test(t) ? 'vertical' : /\btop\b/.test(t) ? 'top' : /\bbottom\b/.test(t) ? 'bottom' : 'all';
     const r = n1(t, new RegExp('\\b(?:edges?|corners?)\\b[^,;]*?' + NUM + '\\s*mm')) ?? n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('(?:by|to|radius|of|edges?|corners?)\\s*' + NUM)) ?? 1;
-    const w = spoken(); if (w.missing) return unknown(w.missing);
+    const w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     if (!bodies().length) return { ops: [], say: 'There is no body to round yet.', understood: false };
     needBrep();
     for (const body of w.names) { const name = uniq(P, taken, cha && !fil ? 'Chamfer' : 'Fillet'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'fillet', name, body, edges, ...(upAxis !== 'z' && /^(?:vertical|top|bottom)$/.test(edges) ? { up: upAxis } : {}), radius: String(r), mode: cha && !fil ? 'chamfer' : 'fillet' } }); }
     said.push(`${cha && !fil ? 'chamfered' : 'rounded'} ${edges === 'all' ? 'all' : `the ${edges}`} edges of ${w.names.join(' and ')} by ${r2(r)} mm`);
   }
   if (/\b(hollow|shell out)\b/.test(t)) {
-    const wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('\\b(?:to|by|with|walls?|out|it)\\s*' + NUM)) ?? 2, w = spoken(); if (w.missing) return unknown(w.missing);
+    const wall = n1(t, new RegExp(NUM + '\\s*mm')) ?? n1(t, new RegExp('\\b(?:to|by|with|walls?|out|it)\\s*' + NUM)) ?? 2, w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     const open = /\bopen (?:the )?(top|bottom)\b|\b(top|bottom) open\b/.exec(t);
     needBrep();
     for (const body of w.names) { const name = uniq(P, taken, 'Hollow'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'hollow', name, body, wall: String(wall), open: open ? sides[open[1] || open[2]] : /\bclosed\b/.test(t) ? 'none' : sides.top } }); }
@@ -124,11 +129,11 @@ export function planTools(text, project) {
   }
   // mirror, pattern, align
   if ((m = t.match(/\bmirror\b[^.]*?\b(?:across|about|over|in|on)\s+(?:the\s+)?([xyz])\b/)) || (/\bmirror\b/.test(t) && (m = [null, 'x']))) {
-    const off = n1(t, new RegExp('(?:at|offset|=)\\s*(?:by\\s*|[xyz]\\s*=?\\s*)?' + NUM)) ?? 0, w = spoken(); if (w.missing) return unknown(w.missing);
+    const off = n1(t, new RegExp('(?:at|offset|=)\\s*(?:by\\s*|[xyz]\\s*=?\\s*)?' + NUM)) ?? 0, w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     for (const body of w.names) { const name = uniq(P, taken, 'Mirror'); taken.push(name); ops.push({ op: 'add_feature', feature: { type: 'mirror_body', name, body, plane: m[1], offset: String(off) } }); } said.push(`mirrored ${w.names.join(' and ')} across ${m[1]}${off ? ' at ' + off : ''}`);
   }
   if ((m = see(new RegExp('\\b(?:array|pattern|repeat)\\b[^.]*?' + NUM + '(?!\\s*mm|\\d|\\.\\d)\\s*(?:copies|times|instances|x)?')))) {
-    const n = Math.round(parseFloat(m[1])), w = spoken(); if (w.missing) return unknown(w.missing);
+    const n = Math.round(parseFloat(m[1])), w = spoken(); if (w.missing || w.ask) return unknown(w.missing);
     const step = n1(t, new RegExp(NUM + '\\s*mm\\s*(?:apart|spacing|between|pitch)?')) ?? 15;
     const polar = /\b(around|circular|polar|radial)\b/.test(t), ax = /\bin y\b|\balong y\b/.test(t) ? [0, 1, 0] : /\bin z\b|\balong z\b/.test(t) ? [0, 0, 1] : [1, 0, 0];
     if (n >= 2 && n <= 200) {

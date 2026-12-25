@@ -195,18 +195,32 @@ export function taperScale(segs, height, deg) {
   return { sx, sy, c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] };
 }
 
-/** Resample a closed polygon to n points by arc length (loft rings). */
-export function resampleRing(poly, n) {
-  const L = [0]; for (let i = 0; i < poly.length; i++) L.push(L[i] + Math.hypot(...[0, 1, 2].map((c) => poly[(i + 1) % poly.length][c] - poly[i][c])));
-  const tot = L[L.length - 1], out = [];
-  let j = 0;
-  for (let i = 0; i < n; i++) {
-    const s = (tot * i) / n;
-    while (j < poly.length - 1 && L[j + 1] < s) j++;
-    const t = (s - L[j]) / Math.max(1e-12, L[j + 1] - L[j]), a = poly[j], b = poly[(j + 1) % poly.length];
-    out.push(a.map((v, c) => v + (b[c] - v) * t));
+/** Where each corner of a closed polygon lies along it (0..1), and the points at given places along it. */
+const along = (poly) => { const L = [0]; for (let i = 0; i < poly.length; i++) L.push(L[i] + Math.hypot(...[0, 1, 2].map((c) => poly[(i + 1) % poly.length][c] - poly[i][c]))); const tot = L[poly.length] || 1; return L.map((v) => v / tot); };
+function pointsAt(poly, L, at) {
+  let j = 0; return at.map((s) => { while (j < poly.length - 1 && L[j + 1] < s) j++; const t = Math.min(1, (s - L[j]) / Math.max(1e-12, L[j + 1] - L[j])), a = poly[j], b = poly[(j + 1) % poly.length]; return a.map((v, c) => v + (b[c] - v) * t); });
+}
+/** Resample a closed polygon to n points by arc length. */
+export const resampleRing = (poly, n) => pointsAt(poly, along(poly), [...Array(n)].map((_, i) => i / n));
+/**
+ * The rings of a loft through closed polygons: as many points on each, in step with one another, and every corner of every profile kept where it is. Profiles with as many corners
+ * as each other are joined corner to corner; others by how far along the outline a point lies.
+ */
+export function loftRings(polys, least = 24) {
+  const m = polys[0].length;
+  if (polys.every((p) => p.length === m)) { // corner to corner, each side split evenly so that a turned side stays smooth
+    const out = [polys[0]]; for (let i = 1; i < polys.length; i++) out.push(alignRing(out[i - 1], polys[i]));
+    const k = Math.max(1, Math.ceil(least / m)); return out.map((r) => r.flatMap((p, i) => { const q = r[(i + 1) % m]; return [...Array(k)].map((_, j) => p.map((v, c) => v + (q[c] - v) * (j / k))); }));
   }
-  return out;
+  const N = 180, turned = [polys[0]]; let last = resampleRing(polys[0], N);
+  for (let i = 1; i < polys.length; i++) { // the place on the outline that lies nearest the start of the one before becomes its start
+    const start = alignRing(last, resampleRing(polys[i], N)), rev = [...polys[i]].reverse(), same = (p) => { const u = resampleRing(p, N), s = u.findIndex((q) => Math.hypot(...q.map((v, c) => v - start[0][c])) < 1e-7); return s >= 0 && Math.hypot(...u[(s + 1) % N].map((v, c) => v - start[1][c])) < 1e-7 ? s / N : null; };
+    let p = polys[i], s = same(p); if (s == null) { p = rev; s = same(p) ?? 0; }
+    const L = along(p), k = L.slice(0, -1).filter((v) => v < s - 1e-9).length, head = pointsAt(p, L, [s])[0], rest = [...p.slice(k), ...p.slice(0, k)];
+    turned.push(Math.hypot(...head.map((v, c) => v - rest[0][c])) < 1e-9 ? rest : [head, ...rest]); last = start;
+  }
+  const Ls = turned.map(along), own = Ls.flatMap((L) => L.slice(0, -1)), even = [...Array(least)].map((_, i) => i / least).filter((v) => !own.some((o) => Math.abs(o - v) < 0.25 / least)), at = [...own, ...even].sort((a, b) => a - b).filter((v, i, a) => !i || v - a[i - 1] > 1e-7);
+  return turned.map((p, i) => pointsAt(p, Ls[i], at));
 }
 /** Rotate/flip ring `b` so it lines up with ring `a` (minimal total distance), for lofts. */
 export function alignRing(a, b) {
