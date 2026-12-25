@@ -7,12 +7,13 @@
 //
 // The scorecard has the same shape as the reference checker's JSON, so a design loop and a person read the same thing.
 import { cellRow } from '../../../core/templates/pcb-enclosure/cells.js';
-import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism } from '../../../core/templates/pcb-enclosure/generate.js';
+import { componentBox, coord, CLEARANCE_CLASS, insetStations, outlinePrism, outlineOf } from '../../../core/templates/pcb-enclosure/generate.js';
 import { inwardDistance } from '../../../core/templates/pcb-enclosure/compact.js';
 import { estimateMinWall } from '../../../core/src/checks.js';
 import { partExtra, portOverride } from '../../../core/src/part-overrides.js';
 import { edgeConnectors, staysInside } from '../../../core/src/port-edges.js'; import { sealedConnectors } from '../../../core/src/device.js';
 import { advises } from '../../../core/src/labels.js';
+import { hull2 } from '../../../core/src/part-shapes.js';
 import { reachKind } from '../../../core/src/connector-depth.js';
 import { plainMsg } from '../../../core/src/plain.js';
 import { clamshellChecks } from './clamshell-checks.js'; // E3
@@ -282,15 +283,12 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
     const nm = `${c.paddle.label || c.name + ' paddle slot'} free`;
     try { const v = hit(probe); chk(nm, v <= OVERLAP_TOL, `${r2(v)} mm³ blocked`); } catch (e) { chk(nm, false, unmeasured(e)); }
   }
-  const rear = comps.filter((c) => c.insert === 'rear');
-  if (rear.length && !['clamshell', 'snap', 'slide'].includes(enc.architecture)) { // a two-part case is closed at the rear: the board goes in from above, not through the rear
-    let tot = 0, unmR = null;
-    try { for (const c of rear) {
-      const b = boxOf(c); const xe = ref.xRear - 0.05;
-      const sweep = c.kind === 'cylinder' ? k.cyl(c.cyl.axis || 'x', c.cyl.r, b[0], xe, c.cyl.c[0], c.cyl.c[1]) : outlinePrism(k, c, 0, b[0], xe) || k.box(b[0], xe, b[2], b[3], b[4], b[5]); // E5: a part with an outline slides out along its outline
-      tot += overlapVol(k, sweep, shell);
-    } } catch (e) { unmR = unmeasured(e); }
-    chk(`rear insertion path clear (${rear.map((c) => c.name).join(', ')})`, !unmR && tot <= OVERLAP_TOL, unmR || `${r2(tot)} mm³ of material in the way of the sweep out of the rear`);
+  // the board and every part on it go into place along one straight line: out of a sleeve's rear, or up out of the lower half of a two-part case (which the lid
+  // then comes down on). A part that keeps no way in for itself is swept like any other: it is there when the case is put together, whatever the design says of it.
+  const twoPart = ['clamshell', 'snap', 'slide'].includes(enc.architecture), goes = comps.filter((c) => c.role !== 'keepout' && c.insert !== 'bottom');
+  if (goes.length && !twoPart) {
+    const s = sweptThrough(k, goes, [[shell, [1, 0, 0], ref.xRear - 0.05]]);
+    chk(`rear insertion path clear (${goes.map((c) => c.name).join(', ')})`, !s.unm && !s.bad.length, s.unm || (s.bad.length ? `${s.bad.map((b) => `${b.name} meets ${r2(b.v)} mm³ of the case on its way in from the rear`).join('; ')}: the board can't go in. Design the case again, or take a two-part case` : '0 mm³ of material in the way of the sweep out of the rear'));
   }
 
   lap('openings');
@@ -365,6 +363,10 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   R.metrics.shell_valid = k.isValid(shell);
   const archRows = ['clamshell', 'snap', 'slide'].includes(enc.architecture) ? { clamshell: clamshellChecks, snap: snapChecks, slide: slideChecks }[enc.architecture] : null; // E3, E4
   if (archRows) for (const c of archRows(k, gen, pcb, enc)) chk(c.check, c.pass, c.detail); // before the last row, so its id stays last
+  if (twoPart && goes.length) { // the board drops into the base; the lid of a clamshell or a snap-fit comes down over it (a sliding lid has its own row)
+    const s = sweptThrough(k, goes, [[shell, [0, 1, 0], mx[1] + 1], ...(enc.architecture === 'slide' ? [] : [[cap, [0, -1, 0], mn[1] - 1]])]);
+    chk('the board goes in from above', !s.unm && !s.bad.length, s.unm || (s.bad.length ? `${s.bad.map((b) => (b.at ? `the lid meets ${b.name} on its way down (${r2(b.v)} mm³)` : `${b.name} meets ${r2(b.v)} mm³ of the base on its way in`)).join('; ')}: the case can't be put together` : `nothing of the base stands over the board or its ${goes.length > 1 ? 'parts' : 'place'}${enc.architecture === 'slide' ? '' : ', and the lid comes down clear of them'}`));
+  }
   if (enc.style === 'cell') { const c = cellRow(gen.cells, enc.wall); chk(c.check, c.pass, c.detail, c.severity ? { severity: c.severity } : null); }
   const badSolid = [['shell', shell], ['cap', cap]].filter(([, sh]) => sh && k.isValid(sh) === false).map(([n]) => n);
   chk('solid bodies are valid', badSolid.length === 0, badSolid.length ? `invalid solid: ${badSolid.join(', ')} (the kernel's own validity check failed)` : `shell${cap ? ' and cap' : ''} pass the kernel validity check`); // last row, so the other ids keep their numbers
@@ -379,6 +381,41 @@ export function enclosureScorecard(k, gen, pcb, enc, opts = {}) {
   if (advice) advice();
   R.pass = R.checks.every((c) => c.pass || advises(c));
   return R;
+}
+
+/**
+ * What stands in the way of parts that move in a straight line: each part is run out from its place along `dir` to `end` and measured against the body. A part
+ * whose run lies inside one that is already clear needs no boolean of its own. `ways` = [[body, dir, end], ...]; returns { bad: [{ name, v, at }], unm }.
+ */
+function sweptThrough(k, parts, ways) {
+  const bad = [], inside = (b, q) => [0, 1, 2].every((a) => b[2 * a] >= q[2 * a] - 1e-9 && b[2 * a + 1] <= q[2 * a + 1] + 1e-9);
+  try {
+    ways.forEach(([body, dir, end], at) => {
+      if (!body) return;
+      const a = dir.findIndex((v) => v), up = dir[a] > 0, clear = [];
+      const run = parts.map((c) => { const b = boxOf(c).slice(); b[2 * a + (up ? 1 : 0)] = up ? Math.max(b[2 * a + 1], end) : Math.min(b[2 * a], end); return { c, b, v: (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]) }; }).sort((p, q) => q.v - p.v);
+      for (const { c, b } of run) {
+        if (clear.some((q) => inside(b, q))) continue;
+        const v = overlapVol(k, sweepOf(k, c, a, b), body);
+        if (v > OVERLAP_TOL) bad.push({ name: c.name, v, at }); else if (!c.outline && c.kind !== 'cylinder') clear.push(b);
+      }
+    });
+  } catch (e) { return { bad, unm: unmeasured(e) }; }
+  return { bad, unm: null };
+}
+/** A part run out along axis `a` to the box `b`: along its outline (E5) or its round section where it has one, else the box. */
+function sweepOf(k, c, a, b) {
+  if (c.kind === 'cylinder') { // its round front end stays round: from its middle on, the run is as wide as the part
+    const { axis = 'x', r, a0, a1, c: at } = c.cyl, own = 'xyz'.indexOf(axis);
+    if (own === a) return k.cyl(axis, r, b[2 * a], b[2 * a + 1], at[0], at[1]);
+    const p = boxOf(c), m = (p[2 * a] + p[2 * a + 1]) / 2, half = b.slice(); half[2 * a + (b[2 * a + 1] > p[2 * a + 1] ? 0 : 1)] = m;
+    return k.box(...half).fuse(k.cyl(axis, r, a0, a1, at[0], at[1]));
+  }
+  if (a === 0) return outlinePrism(k, c, 0, b[0], b[1]) || k.box(...b);
+  const P = a === 1 ? outlineOf(c) : null; if (!P) return k.box(...b);
+  const zs = P.map((q) => q[1]), end = b[3] > c.box[3] ? b[3] : b[2]; // the outline is convex, and so is its run
+  try { const s = k.prism('x', hull2([...P, [end, Math.min(...zs)], [end, Math.max(...zs)]]), b[0], b[1]); if (s && s.solids && s.solids.length && k.isValid(s) !== false) return s; } catch (_) { /* the box */ }
+  return k.box(...b);
 }
 
 /** Adapt a scorecard to the design loop's runChecks() result shape. */

@@ -4,6 +4,8 @@ import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
 import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
+// How deep a wizard port is cut, centred on the outer face: past the thickest place of the wall, which is where a rounded corner starts.
+const PORT_CUT = 'max(wall*3, 2*cornerR + 2)';
 import { markUnits, unitFromTip } from './field-units.js';
 import { bodyNames, renameBodyIn } from './bodies.js';
 import { drivers, lockedShapes, lockBroken, freshName, renameStep, checkSketchName } from './recipe.js';
@@ -333,8 +335,10 @@ export function wizardProject(o = {}) {
   F.push(defaultFeature('shell_box', {
     name: 'Base shell', body: 'Base', op: 'add', size: ['outL', 'outW', 'baseH'], wall: 'wall', floor: 'floorT', radius: 'cornerR', top: 'open',
   }));
+  // a lip or standoffs of 0 mm: the step is there, switched off, so nothing fails and it can be switched on once the size is set
+  const offAt0 = (v) => (+v === 0 ? { suppressed: true } : {});
   F.push(defaultFeature('standoff', {
-    name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
+    ...offAt0(w.standoffH), name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
     pos: ['pcbL/2 - holeInset', 'pcbW/2 - holeInset', 'floorT'], dir: '+z', mirror: 'xy',
   }));
   // Lid: plate + lip that drops into the cavity. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
@@ -342,7 +346,7 @@ export function wizardProject(o = {}) {
     name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap'],
   }));
   F.push(defaultFeature('box', {
-    name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
+    ...offAt0(w.lipH), name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
     name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
@@ -356,7 +360,7 @@ export function wizardProject(o = {}) {
     const along = String(port.along ?? 0);
     F.push(defaultFeature('box', {
       name: port.name || 'Port', body: '*', op: 'cut',
-      size: horiz ? ['wall*3', String(port.w ?? 9), String(port.h ?? 3)] : [String(port.w ?? 9), 'wall*3', String(port.h ?? 3)],
+      size: horiz ? [PORT_CUT, String(port.w ?? 9), String(port.h ?? 3)] : [String(port.w ?? 9), PORT_CUT, String(port.h ?? 3)],
       anchor: 'center', pos: horiz ? [edge, along, z] : [along, edge, z],
     }));
     if (needsNotch(w, port)) F.push(defaultFeature('box', notchFields(port, z))); // the closed lid's lip would cover the top of it

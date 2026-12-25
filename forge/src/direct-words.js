@@ -1,6 +1,7 @@
 // Requests that name one thing to change or to know, read without a model: a colour, a size, a material, the board's watts, a drop height, one opening, the vents, "delete the
 // case", "what does it weigh". Each becomes the typed op for it, so an enclosure that is there is not designed again for a sentence that asked for something else.
 // Also here: which sentences change nothing (a question, "do not ..."), and which words no rule read. Pure functions; local-prompt.js puts them together.
+import { an } from '../../packages/core/src/article.js';
 import { idFor } from '../../packages/core/src/file-name.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { bodyNames, madeBodies } from '../../packages/core/src/bodies.js';
@@ -17,6 +18,7 @@ import { coloursIn, saidOf } from './case-words.js';
 import { COMPACT_ANY } from './compact-words.js';
 import { ventCount, ventEdit, joinSizes, sizesRound } from './vent-words.js';
 
+const spotOne = (w) => w.replace(/^bosses$/, 'boss').replace(/([^s])s$/, '$1'); // "openings": opening
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, S = (v) => String(r2(v));
 const encOf = (P) => ((P && P.features) || []).find((f) => f.type === 'enclosure' && !f.suppressed);
 const plainErr = (e) => String(e.message || e).replace(/ — .*$/, '').replace(/^set_enclosure_stations /, '');
@@ -266,7 +268,7 @@ export function planDirect(text, P, { bodies = [], focus = null, question = fals
     const spot = /\b(?:add|drill|cut|put|make|need|want)\b[^,;]*?\b(holes?|boss(?:es)?|standoffs?|ribs?|slots?|windows?|cut-?outs?|openings?)\b/.exec(t), hide = /^\s*(hide|show|unhide)\s+(?:the |my )?(lid|cap|cover|case|enclosure|housing|shell|box|inside)\s*$/.exec(t), shift = /^\s*(?:(?:move|shift|nudge|rotate|turn|raise|lower|flip)\s+(?:the |my )?|slide\s+(?:the |my |(?!lid|cover)))(lid|cap|cover|case|enclosure|housing|shell|box)\b/.exec(t);
     const lid = e && /^\s*(?:bring back|put back|put|add|restore)\s+(?:back\s+)?(?:the |a |my )?(?:lid|cap|cover)(?:\s+back)?(?:\s+on)?\s*$/.test(t);
     if (lid) { if (e.cap === 'none') { hit = true; t = ' '; ops.push({ op: 'update_feature', id: e.id, set: { cap: 'plug-screws' } }); said.push('the lid is back'); } else no('The lid is there already.', true); }
-    else if (e && spot && !hit) no(`A ${spot[1].replace(/s$/, '').replace(/^bosse$/, 'boss')} goes where you point: tap the face, then say "add a ${/hole/.test(spot[1]) ? '5 mm hole' : spot[1].replace(/s$/, '')} here".`, !fresh && spot[0]); if (e && spot && fresh) t = t.replace(/(?:\b(?:with|and|add|cut|put)\s+)*(?:an? |some )?(?:[\d.]+ ?mm )?\b(?:holes?|boss(?:es)?|standoffs?|ribs?|slots?|windows?|cut-?outs?|openings?)\b(?:\s+(?:for|on|in|over)\s+(?:the |a )?[\w-]+)?/g, ' ');
+    else if (e && spot && !hit) no(`${an(spotOne(spot[1]), true)} goes where you point: tap the face, then say "add ${an(/hole/.test(spot[1]) ? '5 mm hole' : spotOne(spot[1]))} here".`, !fresh && spot[0]); if (e && spot && fresh) t = t.replace(/(?:\b(?:with|and|add|cut|put)\s+)*(?:an? |some )?(?:[\d.]+ ?mm )?\b(?:holes?|boss(?:es)?|standoffs?|ribs?|slots?|windows?|cut-?outs?|openings?)\b(?:\s+(?:for|on|in|over)\s+(?:the |a )?[\w-]+)?/g, ' ');
     else if (e && hide) no(`${hide[2] === 'inside' ? 'To see inside, use Section' : `The ${hide[2]} is shown and hidden with the eye in its Layers row`}.`, true);
     else if (e && shift) no(`The ${shift[1]} is made round the parts, so it is not moved on its own.`, shift[0]);
     // a factor is no size: the parts inside do not grow with the case

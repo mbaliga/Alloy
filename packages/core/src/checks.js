@@ -21,6 +21,8 @@ import { closedRow } from './box-lid.js';
 
 /** The reference parts something can run into: not a sketch, whose thin plate is only drawn. */
 export const solidRefs = (result) => ((result && result.refs) || []).filter((r) => !r.sketch);
+// The rays meet a mesh: on a rounded corner its flat facets lie a little inside the curve, so a wall of exactly the limit measures a few hundredths thin.
+const WALL_TOL = 0.02;
 export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -156,9 +158,9 @@ export function runChecks(project, result, opts = {}) {
       if (w.min < worst.min) worst = { min: w.min, body: b.name, at: w.at };
     }
     const known = Number.isFinite(worst.min);
-    add({ id: 'min_wall', label: `Minimum wall thickness ≥ ${o.minWall} mm (estimate)`, pass: !known || worst.min >= o.minWall - 1e-6,
+    add({ id: 'min_wall', label: `Minimum wall thickness ≥ ${o.minWall} mm (estimate)`, pass: !known || worst.min >= o.minWall - WALL_TOL,
       detail: known ? `≈${r2(worst.min)} mm in ${worst.body} near (${worst.at.map(r2).join(', ')})` : 'no thin section found',
-      items: known && worst.min < o.minWall - 1e-6 ? [{ body: worst.body, thickness_mm: r2(worst.min), at: worst.at.map(r2) }] : [], estimate: known ? r2(worst.min) : null });
+      items: known && worst.min < o.minWall - WALL_TOL ? [{ body: worst.body, thickness_mm: r2(worst.min), at: worst.at.map(r2) }] : [], estimate: known ? r2(worst.min) : null });
   }
 
   // 5. print volume

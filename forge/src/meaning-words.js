@@ -6,6 +6,7 @@
 //   "engrave ACME on the top", "emboss "V2" on the left side"       -> add_text on a face
 // Each plan is tried on a copy of the design first (applyOps), so the reply says what happened or why nothing did. The same ops are what the
 // model emits from the op lines in ai.js.
+import { an } from '../../packages/core/src/article.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { libraryEntries, partTypeOf, roomBox, requirementText } from '../../packages/core/src/part-types.js';
 import { edgeConnectors } from '../../packages/core/src/port-edges.js';
@@ -91,7 +92,7 @@ export function planMeaning(text, project, { part = null } = {}) {
     const probe = { ...project, pcb: { ...project.pcb, partTypes: { ...(project.pcb.partTypes || {}), [c.name]: { kind: e.kind, req: e.req } } } };
     const room = roomBox(probe, c) && asm && (project.features || []).some((f) => f.type === 'enclosure');
     if (room) ops.push({ op: 'design_enclosure', asset: asm });
-    return tryOps(project, ops, (Q) => { const cc = Q.pcb.components.find((x) => x.name === c.name); return `Tagged ${c.name} as a ${e.label} (${e.quality} values): it needs ${requirementText(cc, partTypeOf(Q.pcb, c.name), Q.pcb)}.${room ? ' Designed the enclosure again to make that room.' : ''} The checks verify it.`; });
+    return tryOps(project, ops, (Q) => { const cc = Q.pcb.components.find((x) => x.name === c.name); return `Tagged ${c.name} as ${an(e.label)} (${e.quality} values): it needs ${requirementText(cc, partTypeOf(Q.pcb, c.name), Q.pcb)}.${room ? ' Designed the enclosure again to make that room.' : ''} The checks verify it.`; });
   }
 
   // a button cap over a switch
@@ -102,7 +103,7 @@ export function planMeaning(text, project, { part = null } = {}) {
     if (!c && mm && !/^(this|it|here|that|the|top|case)$/.test(mm[1])) return { ops: [], run: null, say: `Nothing changed: no part is called "${mm[1]}".${RULES}`, understood: true };
     if (!c) { const sw = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'switch'); if (sw.length === 1) c = sw[0]; }
     if (!c) return { ops: [], run: null, say: `Nothing changed: which switch? Say "add a button over SW1", or point at the switch.${RULES}`, understood: true };
-    return tryOps(project, [{ op: 'add_button', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'button_cap' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a button cap over ${c.name} (${g ? 'guessed a ' : 'a '}${pt.label}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.`; });
+    return tryOps(project, [{ op: 'add_button', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'button_cap' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a button cap over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}): ${f.d} mm across, ${f.proud} mm proud for the switch's ${pt.req.travel} mm of travel, through the ${f.wall}. It prints as its own part ("${f.body}"); it goes in from inside before ${f.wall === 'Shell' ? 'the board slides in' : 'the lid goes on'}.`; });
   }
 
   // a light pipe over an LED
@@ -112,7 +113,7 @@ export function planMeaning(text, project, { part = null } = {}) {
     if (!c) c = pointed;
     if (!c) { const leds = comps(project).filter((x) => (partTypeOf(project.pcb, x.name) || {}).kind === 'led'); if (leds.length === 1) c = leds[0]; }
     if (!c) return { ops: [], run: null, say: `Nothing changed: which LED? Say "light pipe for LED1", or point at it.${RULES}`, understood: true };
-    return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added a ${f.d} mm light pipe over ${c.name} (${g ? 'guessed a ' : 'a '}${pt.label}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
+    return tryOps(project, [{ op: 'add_light_pipe', part: c.name }], (Q, log) => { const f = Q.features.filter((x) => x.type === 'light_pipe' && x.part === c.name).pop(), pt = partTypeOf(Q.pcb, c.name), g = log.some((l) => /guessed/.test(l)); return `Added ${an(f.d)} mm light pipe over ${c.name} (${g ? 'guessed ' : ''}${an(pt.label)}${g ? ' from its name and size' : ''}), from the LED to the outer face of the ${f.wall}. It prints as its own part ("${f.body}"), in clear or white.`; });
   }
 
   // "label the top HELLO"

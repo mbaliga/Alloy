@@ -6,6 +6,7 @@
 // The geometry is built on the B-rep kernel (src/occt/meaning-build.js) and checked there; the ops below only write features, so every
 // change is a typed, validated, undoable edit and the locks apply. Where they work: the button and the light pipe go through the case's top
 // wall, so they fit every architecture (sleeve: the shell; clamshell and snap: the lid half; slide: the lid). Labels go on any flat face.
+import { an } from './article.js';
 import { toolGap } from './kernel-tools.js';
 import { fieldValue } from './expr.js';
 import { partTypeOf, setPartType, guessType, libraryEntries, plugDir } from './part-types.js';
@@ -190,13 +191,13 @@ function ensureKind(P, comp, kind, op, actor) {
     const g = guessType(comp, { kind });
     if (!g) {
       const have = libraryEntries().filter((e) => e.kind === kind).map((e) => e.id);
-      if (!have.length) throw new Error(`no component library with a ${kind} type is installed: add the Component library package (Settings > Extensions)`);
-      throw new Error(`"${comp.name}" is not tagged as a ${kind}: tag it first (set_part_type, types: ${have.join(', ')}) or give the type`);
+      if (!have.length) throw new Error(`no component library with ${an(kind)} type is installed: add the Component library package (Settings > Extensions)`);
+      throw new Error(`"${comp.name}" is not tagged as ${an(kind)}: tag it first (set_part_type, types: ${have.join(', ')}) or give the type`);
     }
-    log.push(...setPartType(P, { part: comp.name, type: g.id }, actor), `~ "${comp.name}": guessed it is a ${g.label} from its name and size`);
+    log.push(...setPartType(P, { part: comp.name, type: g.id }, actor), `~ "${comp.name}": guessed it is ${an(g.label)} from its name and size`);
     pt = partTypeOf(P.pcb, comp.name);
   }
-  if (!pt || pt.kind !== kind) throw new Error(`"${comp.name}" is a ${pt ? pt.label : 'part with no type'}, not a ${kind}`);
+  if (!pt || pt.kind !== kind) throw new Error(`"${comp.name}" is ${an(pt ? pt.label : 'part with no type')}, not ${an(kind)}`);
   return { pt, log };
 }
 const numIn = (v, lo, hi, name, d) => { if (v == null || v === '') return d; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name} must be between ${lo} and ${hi}`); return n; };
@@ -230,7 +231,7 @@ export function meaningOp(P, op, h) {
     }
     const feat = h.defaultFeature(type, h.normalizeFeatureFields({ type, ...fields }));
     P.features.push(feat);
-    log.push(`+ ${type} "${feat.name}": ${btn ? `a ${feat.d} mm cap over ${comp.name}, ${feat.proud} mm proud (the switch travels ${q.travel} mm), through the ${wall}` : `a ${feat.d} mm rod from ${comp.name} to the outer face of the ${wall}`}`);
+    log.push(`+ ${type} "${feat.name}": ${btn ? `${an(feat.d)} mm cap over ${comp.name}, ${feat.proud} mm proud (the switch travels ${q.travel} mm), through the ${wall}` : `${an(feat.d)} mm rod from ${comp.name} to the outer face of the ${wall}`}`);
     return log;
   }
   if (op.op === 'add_text') {

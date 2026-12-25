@@ -9,6 +9,7 @@
 // ctx = { bodies: [{ name, bbox: { min, max } }] } (the built result), so a row of vents can stay inside the face it was put on.
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
+import { an } from '../../packages/core/src/article.js';
 import { sentenceNumbers } from '../../packages/core/src/numbers.js';
 import { splitRequests, asksAt, flat, N, inMm, dimsIn, sizesIn, changeIn, applyChange, amountIn, maskNames } from './read-words.js';
 import { unreadWords } from './direct-words.js';
@@ -82,12 +83,14 @@ function openingNow(project, comp) {
   const i = r.names.indexOf(comp.name);
   return { box: i < 0 ? null : r.cutouts[i].box, removed: r.removed.includes(comp.name) };
 }
+/** "USB" is the USB connector; "Camera connector" is called that already. */
+const asConnector = (n) => (/\bconnectors?\b/i.test(n) ? n : `${n} connector`);
 /** The label of a focus in plain words, for the chip. */
 export function plainLabel(project, f) {
   if (!f) return '';
   if (f.label) return f.label;
   if (f.kind === 'point') return `${f.body}, ${faceWord(f.face, project)} face`;
-  if (f.kind === 'part') { const c = componentFor(project, f), o = c && openingOf(project, c); return plainPartName(f.name) + (o ? ' connector' : ''); }
+  if (f.kind === 'part') { const c = componentFor(project, f), o = c && openingOf(project, c), n = plainPartName(f.name); return o ? asConnector(n) : n; }
   if (f.kind === 'body') return `body ${f.name}`;
   if (f.kind === 'feature') return `step ${f.name}`;
   return '';
@@ -301,7 +304,7 @@ function viaOpening(t, f, project, ctx, near = 8) {
   const comp = compNamed(project, o.name), pf = comp && partFocusOfComp(project, comp);
   if (!pf) return nothing(`I could not find the part behind that opening (${o.name}).`);
   const r = planPart(t, pf, project, ctx), pn = plainPartName(o.name);
-  const lead = f.kind === 'point' ? `Nearest opening to where you pointed: ${pn} connector, ${sz(o)} mm, ${o.dist} mm away${o.dist === 0 ? ' (you pointed right at it)' : ''}. ` : `The only opening in ${label}: ${pn} connector, ${sz(o)} mm. `;
+  const lead = f.kind === 'point' ? `Nearest opening to where you pointed: ${asConnector(pn)}, ${sz(o)} mm, ${o.dist} mm away${o.dist === 0 ? ' (you pointed right at it)' : ''}. ` : `The only opening in ${label}: ${asConnector(pn)}, ${sz(o)} mm. `;
   return { ...r, say: lead + r.say, opening: o.name };
 }
 const sz = (o) => `${o.size[0]} x ${o.size[1]}`;
@@ -652,7 +655,7 @@ function planPointOwn(t, f, project, ctx, raw) {
     const kind = q.kind || 'hole', n = Math.min(12, q.count || 1), spec = { type: kind, name: '', body, op: 'cut' }; let keys, wide, row, what;
     if (kind === 'hole') {
       const dia = d.dia ?? d.wide ?? d.any ?? (q.screw ? SCREW[q.screw] : 3.4); keys = [d.dia != null ? 'dia' : d.wide != null ? 'wide' : 'any', 'deep'];
-      if (dia < 0.8 || dia > 30) return nothing(`a ${S2(dia)} mm hole is outside what I place (0.8 to 30 mm).`);
+      if (dia < 0.8 || dia > 30) return nothing(`${an(S2(dia))} mm hole is outside what I place (0.8 to 30 mm).`);
       spec.d = S2(dia); spec.name = `${NAMES.hole} (${S2(dia)} mm)`; wide = row = dia; what = `${S2(dia)} mm hole`;
       if (/\bcountersink|\bcountersunk/.test(t)) { const head = q.screw ? HEAD[q.screw] : dia * 1.8; spec.cskD = S2(headCone(wall, dia, head)); what = `countersunk ${what} (${spec.cskD} mm at the surface${+spec.cskD < head - 0.05 ? `, not the ${S2(head)} mm of the head, which would go right through this wall` : ''})`; }
       else if (/\bcounterbore/.test(t)) { spec.cboreD = S2(q.screw ? HEAD[q.screw] + 0.5 : dia * 1.9); spec.cboreDepth = S2(headDepth(wall, Math.max(0.4, wall / 2))); what = `counterbored ${what} (${spec.cboreD} mm at the surface)`; }
@@ -670,13 +673,13 @@ function planPointOwn(t, f, project, ctx, raw) {
       if (bb) { const lo = bb.min[along] + half, hi = bb.max[along] - half; if (lo > hi) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); c[along] = Math.min(hi, Math.max(lo, c[along])); if (Math.abs(c[along] - f.point[along]) > 6) return tooClose(`${n} holes ${S2(pitch)} mm apart`, label); }
       c[along] -= span / 2; const pd = [0, 0, 0]; pd[along] = pitch; Object.assign(spec, { pos: at(0.2, c), pat: 'linear', patN: String(n), patD: pd.map(S2) }); many = `${n} of them in a row, ${S2(pitch)} mm apart. `;
     }
-    return withSpare(plan([{ op: 'add_feature', feature: spec }], kind === 'hole' ? `Added a ${what} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side} wall of ${body}. ${many}The wall there is ${S2(wall)} mm.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ''}.${many ? ` ${many.trim()}` : ''}`), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
+    return withSpare(plan([{ op: 'add_feature', feature: spec }], kind === 'hole' ? `Added ${an(what)} ${blind ? `${S2(deep)} mm deep into` : 'through'} the ${side} wall of ${body}. ${many}The wall there is ${S2(wall)} mm.` : `Added ${HKIND[kind]} on the ${side} of ${body}, ${what.replace(/ mm .*$/, '')} mm${blind ? `, ${S2(deep)} mm deep` : ''}.${many ? ` ${many.trim()}` : ''}`), spare(q.left, usedOf(d, keys), q.apart != null ? /^apart$/ : null));
   }
   if (bossy) {
     const dia = d.dia ?? d.wide ?? d.any ?? 6, h = d.tall ?? d.long ?? 4, pilot = q.pilot ?? (/\b(?:no hole|solid|without a hole)\b/.test(t) ? 0 : q.screw ? r2(q.screw * 0.83) : 2.5);
-    if (pilot >= dia) return nothing(`a ${S2(pilot)} mm hole does not fit in a ${S2(dia)} mm boss.`);
+    if (pilot >= dia) return nothing(`${an(S2(pilot))} mm hole does not fit in ${an(S2(dia))} mm boss.`);
     if (q.count > 1) return nothing('I add one boss at a time: tap each spot.');
-    return withSpare(plan([{ op: 'add_feature', feature: { type: 'standoff', name: NAMES.boss, body, op: 'add', d: S2(dia), h: S2(h + 0.4), holeD: S2(pilot), holeDepth: S2(Math.min(d.deep ?? 4, h + 0.4)), dir: face, pos: at(-0.4) } }], `Added a ${S2(dia)} mm boss on the ${side} of ${body}. ${S2(h)} mm tall, ${pilot ? `${S2(pilot)} mm pilot hole` : 'no hole'}, on the outside.`), spare(q.left, usedOf(d, [d.dia != null ? 'dia' : d.wide != null ? 'wide' : 'any', d.tall != null ? 'tall' : 'long', 'deep']), /^(?:solid|without)$/));
+    return withSpare(plan([{ op: 'add_feature', feature: { type: 'standoff', name: NAMES.boss, body, op: 'add', d: S2(dia), h: S2(h + 0.4), holeD: S2(pilot), holeDepth: S2(Math.min(d.deep ?? 4, h + 0.4)), dir: face, pos: at(-0.4) } }], `Added ${an(S2(dia))} mm boss on the ${side} of ${body}. ${S2(h)} mm tall, ${pilot ? `${S2(pilot)} mm pilot hole` : 'no hole'}, on the outside.`), spare(q.left, usedOf(d, [d.dia != null ? 'dia' : d.wide != null ? 'wide' : 'any', d.tall != null ? 'tall' : 'long', 'deep']), /^(?:solid|without)$/));
   }
   const rib = /\brib\b|\bribs\b|\bridge\b/.test(t), pad = /\b(thick\w*|reinforce\w*|stiffer|stronger|sturdier|pad|beef)\b|\bwall\b[^,]*\d/.test(t) && !rib;
   if (rib || pad) {

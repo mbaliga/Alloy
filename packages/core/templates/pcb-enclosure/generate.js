@@ -287,6 +287,14 @@ export function offcutsGone(k, s) {
   return list[vol.indexOf(top)];
 }
 
+/** A piece of a cradle that another part's way in cut off from the wall would rattle inside the case, and holds nothing: it is left out. Any other loose piece stays, and the check names it. */
+function cradleOffcutsGone(k, shell, cradles) {
+  const list = (shell && shell.solids) || []; if (list.length < 2) return shell;
+  const vol = list.map((x) => k.volume(x)), top = vol.indexOf(Math.max(...vol)), e = 1e-3;
+  const loose = (x) => { const b = k.bounds(x); return cradles.some((q) => [0, 1, 2].every((a) => b.min[a] >= q[2 * a] - e && b.max[a] <= q[2 * a + 1] + e)); };
+  const keep = list.filter((x, i) => i === top || !loose(x));
+  return keep.length === list.length ? shell : keep.length === 1 ? keep[0] : k.fuseAll(keep);
+}
 /**
  * @returns {{ shell, cap, outer, keepouts, xFront, xRear, stations, warnings, timings }}
  */
@@ -344,6 +352,7 @@ export function generateEnclosure(k, pcb, enc, ctx = {}) {
     shell = stage('screw pilots', () => k.cutMany(shell, f.positions.map(([y, z]) => k.cyl('x', f.pilotR, ref.xRear - f.pilotLen, ref.xRear, y, z))));
   }
   lap('pilots');
+  if (nCradles) shell = cradleOffcutsGone(k, shell, cb);
   let cap = stage('rear cap', () => buildCap(k, pcb, enc, ref, st, warn, bound));
   if ((enc.cap || {}).type !== 'none' && (!cap || !cap.solids || !cap.solids.length)) throw new Error('rear cap: the kernel returned no solid for it'); // a missing cap is a failure, not an enclosure that happens to have none
   // whatever of the shell still reaches into the cap's space (a cradle block that runs to the rear face) is taken out of the cap: the two never overlap

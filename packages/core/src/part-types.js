@@ -13,6 +13,7 @@
 //   cell       the part holds the cell (its box is at least the cell)
 //   lipo       room above the pouch to swell (a share of its thickness)
 // Pure functions over the document; the registry is module state filled by the extension registry (src/ext/registry.js).
+import { an } from './article.js';
 import { emptyPcb, featureLocked } from './model.js';
 import { edgeDir, boardOf, PORT_SPAN, staysInside } from './port-edges.js';
 import { refreshOpenings } from './port-ops.js';
@@ -229,7 +230,7 @@ export function setPartType(P, op, actor = 'ai') {
   if (JSON.stringify(all[comp.name]) === JSON.stringify(pt)) return [];
   all[comp.name] = pt; P.pcb.partTypes = all;
   refreshOpenings(P); // a connector's opening grows to pass its plug (or goes, for one that stays inside)
-  const out = [`~ "${comp.name}" is a ${e.label} (${e.quality} values): needs ${requirementText(comp, pt, P.pcb)}`];
+  const out = [`~ "${comp.name}" is ${an(e.label)} (${e.quality} values): needs ${requirementText(comp, pt, P.pcb)}`];
   if (staysInside(P.pcb, comp)) out.push(`~ "${comp.name}" stays inside the case: it gets no opening`);
   if (e.kind === 'connector' && e.req.external && !edgeDir(comp.box, (boardOf(P.pcb) || {}).box || comp.box)) out.push(`~ "${comp.name}" does not reach an edge of the board, so it has no opening: its plug cannot reach it from outside`);
   if (roomBox(P.pcb, comp) && f) out.push(`~ the cavity round it makes the room it needs; design the enclosure again (design_enclosure) so the outside grows with it`);
@@ -240,6 +241,6 @@ export function setPartType(P, op, actor = 'ai') {
 export function sizeNote(comp, e) {
   if (!e.size || !comp.box) return '';
   const fp = footprint(comp.box), s = [e.size[0], e.size[1]].sort((x, y) => x - y);
-  return Math.abs(fp[0] - s[0]) > 2.5 || Math.abs(fp[1] - s[1]) > 2.5 ? `${comp.name} is ${r2(fp[0])} x ${r2(fp[1])} mm across, a ${e.label} is about ${s[0]} x ${s[1]}` : '';
+  return Math.abs(fp[0] - s[0]) > 2.5 || Math.abs(fp[1] - s[1]) > 2.5 ? `${comp.name} is ${r2(fp[0])} x ${r2(fp[1])} mm across, ${an(e.label)} is about ${s[0]} x ${s[1]}` : '';
 }
 export { PORT_SPAN };

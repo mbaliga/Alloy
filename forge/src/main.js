@@ -38,7 +38,7 @@ import { openingPickBoxes } from './focus-open.js';
 import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
 import { isPlain, unitWord, showValue, readValue, showResult, numberTrouble, paramUnit, newParamUnit, mmHint, showMm, readMm, lengthBox } from './fields.js';
-import { wizardProblems } from '../../packages/core/src/box-lid.js';
+import { wizardProblems, asUsed } from '../../packages/core/src/box-lid.js';
 import { unitOf } from '../../packages/core/src/field-units.js';
 import { loadUnits, getUnits, keepUnits, openUnits, fmtLen, fmtLens } from './units.js';
 import { mountStatusBar } from './statusbar.js';
@@ -385,6 +385,7 @@ async function prewarmParts() {
   try { if (!registry.get(ext)) { const r = await fetch('ext-samples/component-library.alloyext', { credentials: 'same-origin', referrerPolicy: 'no-referrer' }); if (r.ok) await registry.install(new Uint8Array(await r.arrayBuffer())); } if (registry.get(ext)) partsTries = 9; } catch (_) { /* offline: see above */ }
 }
 // No enclosure yet (the board alone, or an empty project): an analysis has nothing to look at. Say so with a one-tap way forward, never silence.
+const usedBodies = () => (S.result && asUsed(S.project, S.result).bodies) || []; // the sizes and weights a question is answered with: a lid drawn above its box is measured shut
 const noEnclosure = () => !S.project.features.some((f) => f.type === 'enclosure') && (!S.project.features.length || !(S.result && S.result.bodies && S.result.bodies.length));
 function needEnclosure() {
   if (!noEnclosure()) return false;
@@ -1516,7 +1517,7 @@ async function sendPrompt() {
   }
   const convNote = S.convertNote || ''; S.convertNote = '';
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
-    const lp = localPlan(prompt, S.project, { bodies: (S.result && S.result.bodies) || [] });
+    const lp = localPlan(prompt, S.project, { bodies: usedBodies() });
     if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
     if (!lp.understood) {
       if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say('"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return; }

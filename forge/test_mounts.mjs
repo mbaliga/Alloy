@@ -442,7 +442,7 @@ test('loop: the design loop with a scripted model that applies the clip and the 
   for (const x of [plain, mounted]) assert.equal(x.r.rounds[0].hardPassed, true, JSON.stringify(x.r.rounds[0].checks.filter((c) => !c.pass)));
   const labels = (x) => x.r.rounds[0].checks.map((c) => c.label);
   const added = labels(mounted).filter((l) => !labels(plain).includes(l));
-  assert.deepEqual(added, ['Clip fits a 35 mm DIN rail (typical)', 'Latch flexes within the material\'s strain (estimate)', 'Clip is fused to the base and leaves the openings clear']);
+  assert.deepEqual(added, ['the cell pattern is in the walls', /* the pack's own style */ 'Clip fits a 35 mm DIN rail (typical)', 'Latch flexes within the material\'s strain (estimate)', 'Clip is fused to the base and leaves the openings clear']);
   assert.equal(labels(mounted).at(-1), LAST);
   assert.ok(mounted.r.rounds[0].metrics.plastic_cm3 > plain.r.rounds[0].metrics.plastic_cm3 + 1, `plastic ${plain.r.rounds[0].metrics.plastic_cm3} -> ${mounted.r.rounds[0].metrics.plastic_cm3} cm³`);
   const out = mounted.r.project || mounted.r.bestEffort;

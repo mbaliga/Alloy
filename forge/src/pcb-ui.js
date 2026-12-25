@@ -89,8 +89,9 @@ function renderAssembly(box, host, id, a) {
   const [ib, it] = tip ? tip('Orient the assembly first: x = length, y = up, z = width. Then tag each solid; ×N tags all with the same name.') : [null, null];
   const tog = (key, label, title) => h('button', { class: 'chip tg' + (v[key] ? ' on' : ''), type: 'button', 'aria-pressed': String(!!v[key]), title, 'data-act': key,
     onclick: () => { v[key] = !v[key]; syncAssemblies(); host.renderPanes(); blip(620); } }, label);
+  // the view turns with the click; the case follows when its build lands
   const turnB = (axis) => h('button', { class: 'chip turn', type: 'button', 'data-turn': axis, title: `Turn 90° about the ${ASM_WORDS.axes[axis]} (${axis})`, 'aria-label': `Turn 90° about ${axis}`,
-    onclick: () => { commit(setOrient(S.project, id, axis)); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
+    onclick: () => { commit(setOrient(S.project, id, axis)); syncAssemblies(false); blip(760); } }, '↻ ' + ASM_WORDS.axes[axis]);
   const turnTip = tip ? tip(ASM_WORDS.turn[1]) : [null, null];
   const turned = Array.isArray(a.orient) && a.orient.some((x, i) => x !== [1, 0, 0, 0, 1, 0, 0, 0, 1][i]);
   box.append(h('div', { class: 'chips asmctl' },
@@ -100,7 +101,7 @@ function renderAssembly(box, host, id, a) {
     h('button', { class: 'chip', type: 'button', id: 'asm-replace', title: 'Read a newer board file', onclick: () => host.reimport && host.reimport(id) }, 'Replace board file')));
   if (it) box.append(it);
   box.append(h('div', { class: 'chips asmctl' }, h('span', { class: 'tag' }, ASM_WORDS.turn[0]), turnB('x'), turnB('y'), turnB('z'), turnTip[0],
-    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); blip(500); } }, 'reset')));
+    h('button', { class: 'chip turn', type: 'button', 'data-turn': 'reset', disabled: !turned, title: 'Back to the file orientation', onclick: () => { commit(setOrient(S.project, id, null)); syncAssemblies(false); blip(500); } }, 'reset')));
   if (turnTip[1]) box.append(turnTip[1]);
   box.append(...shapesRow(host, id, a)); // E5: keep-outs from boxes or from the parts' real shapes
   const st = S.asmPrev[id];

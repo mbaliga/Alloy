@@ -2,6 +2,8 @@
 // fixtures/e5-box-plans.json was made with this script from origin/main before E5 (`node tools/e5-box-plans.mjs <forge dir of that tree>`);
 // The two boards with a connector at an edge that had no opening then (the HDMI, the ones that hang over) were made again when they got theirs.
 // So were the four compact plans of the starter: its card socket ends exactly at the wall, which counts as in it at every level now, as it did at level 0.
+// And so were the board whose connectors hang over its edges (the case now goes round them, so the board can slide in) and the caps' lists of plugs, which now
+// name every part that keeps a way in from the rear.
 // test_shapes.mjs checks that the plans are still the same, number for number, when no part has an outline.
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';

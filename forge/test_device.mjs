@@ -134,7 +134,7 @@ for (const [name, opts] of [['normal fit, straight body', {}], ['tight fit', { f
       assert.ok(c.passed, c.checks.filter((x) => !x.pass).map((x) => x.label + ': ' + x.detail).join('; '));
       const env = c.metrics.envelope_mm, old = wrapInfo(P.assets.asm1).old_case_mm;
       assert.ok(env[0] * env[1] * env[2] < 0.8 * old[0] * old[1] * old[2], `${env} against the old case ${old}`);
-      const ws = wrapSentence(P, env); assert.match(ws, /^Wrapped \d+ parts, 4 pin tips and the switch stick out; [\d.]+ x [\d.]+ x [\d.]+ mm against the old case/);
+      const ws = wrapSentence(P, env); assert.match(ws, /^Wrapped \d+ parts, 4 pin tips stick out; the switch reachable through an opening, [\d.]+ mm below the surface \(the board slides in behind the wall\); [\d.]+ x [\d.]+ x [\d.]+ mm against the old case/);
       if (opts.style === 'organic') assert.equal(P.features.find((f) => f.type === 'enclosure').spec.stations.organic.length >= 11, true);
     } finally { sess.dispose(b.id); }
   });
@@ -177,7 +177,7 @@ test('Sticks-out parts protrude: a long switch beside the pogo pins does not str
   const vol = (s, bx) => { if (!s) return 0; try { const x = s.intersect(k.box(...bx)); return x.solids.length ? k.volume(x) : 0; } catch (_) { return 0; } };
   const geo = (c) => { const a = 'xyz'.indexOf(c.opening[1]), hi = c.opening[0] === '+'; return { a, hi, tip: c.box[2 * a + (hi ? 1 : 0)] }; };
   for (const opts of [{ fit: 'tight' }, { style: 'organic', fit: 'tight' }]) {
-    const P = applyOps(projectOf(fr()), [{ op: 'design_enclosure', asset: 'asm1', ...opts }]).project, lab = JSON.stringify(opts);
+    const res = applyOps(projectOf(fr()), [{ op: 'design_enclosure', asset: 'asm1', ...opts }]), P = res.project, lab = JSON.stringify(opts);
     const pins = P.pcb.components.filter((c) => /^POGO_PIN/.test(c.name)), sw = P.pcb.components.find((c) => c.name === 'SLIDE_SWITCH');
     assert.equal(pins.length, 4); assert.ok(sw && sw.opening && pins.every((c) => c.opening === sw.opening), `${lab}: the long switch and the pins open on the same side: ${sw && sw.opening}`);
     assert.ok(pins.every((c) => !c.tipRecess), `${lab}: no tip is said to be inside the face`);
@@ -201,17 +201,21 @@ test('Sticks-out parts protrude: a long switch beside the pogo pins does not str
       assert.ok(Math.abs(sTip - ext) > 5, `${lab}: the long switch protrudes (tip ${sTip.toFixed(2)}, face ${ext.toFixed(2)})`);
       // the magnets (Inside, near the pins) stay enclosed: a rod from each one's centre meets body material in all six directions
       const A = P.assets.asm1, mags = A.parts.filter((p) => /MAGNET/.test(p.name)).map((p) => ({ name: p.name, b: orientBox(p.bbox, orientOf(A)) })); assert.equal(mags.length, 4);
+      // the switch reaches past the wall it sits in, so in a one-piece body it slides in along a slot from there to the rear: a magnet over that slot is open on that side alone, and the reply says the wall is
+      const way = P.pcb.components.filter((q) => q.opening === sw.opening), under = (m, d) => d === sw.opening && way.some((q) => q.box[0] < m.b.max[0] && q.box[4] - 0.5 < m.b.max[2] && q.box[5] + 0.5 > m.b.min[2]);
+      assert.ok(res.log.some((l) => /the wall is open from there to the rear for (it|them) to slide in; a two-part case/.test(l)), res.log.join('\n'));
+      const way2 = rowOf(sess.check(b.id, { noKept: true }), /^rear insertion path clear/); assert.ok(way2 && way2.pass && pins.every((q) => way2.label.includes(q.name)), `${lab}: ${way2 && way2.detail}`);
       for (const m of mags) {
         const ce = [0, 1, 2].map((q) => (m.b.min[q] + m.b.max[q]) / 2);
         for (const q of [0, 1, 2]) for (const up of [false, true]) {
           const rod = [0, 1, 2].flatMap((t) => (t === q ? (up ? [ce[t], far.max[t]] : [far.min[t], ce[t]]) : [ce[t] - 0.1, ce[t] + 0.1]));
-          assert.ok(vol(shell, rod) + vol(cap, rod) > 1e-4, `${lab}: ${m.name} is open toward ${up ? '+' : '-'}${'xyz'[q]}`);
+          if (!under(m, `${up ? '+' : '-'}${'xyz'[q]}`)) assert.ok(vol(shell, rod) + vol(cap, rod) > 1e-4, `${lab}: ${m.name} is open toward ${up ? '+' : '-'}${'xyz'[q]}`);
         }
       }
       const c = sess.check(b.id, { keptExact: true });
       for (const re of [/has an opening through the wall/, /^Every kept part is inside/]) { const row = rowOf(c, re); assert.ok(row && row.pass, `${lab}: ${row && row.label}: ${row && row.detail}`); }
       assert.ok(c.passed, `${lab}: ` + c.checks.filter((q) => !q.pass).map((q) => q.label + ': ' + q.detail).join('; '));
-      assert.doesNotMatch(wrapSentence(P, c.metrics.envelope_mm), /Inside the outer face/, lab); assert.equal(recessText(P), '', lab + ': every tip flush, nothing to say under DETAILS');
+      assert.doesNotMatch(wrapSentence(P, c.metrics.envelope_mm), /Inside the outer face/, lab); assert.doesNotMatch(recessText(P), /pogo|slide switch/, lab + ': every tip on that side flush, nothing to say of them under DETAILS');
     } finally { sess.dispose(b.id); }
   }
   // the long switch made Inside: it holds the face out past the pin tips, so the tips sit inside it; the reply says so and the channels still exit
@@ -221,7 +225,7 @@ test('Sticks-out parts protrude: a long switch beside the pogo pins does not str
   assert.ok(r.log.some((l) => /tips sit [\d.]+ mm inside the outer face, because the slide switch \(inside\) reaches that far; the openings stay open/.test(l)), r.log.join('\n'));
   // the recess sentence moved from the card line to DETAILS (round 16 dry run 0: the card is the one sentence the demo script quotes)
   assert.match(wrapSentence(Q, [1, 1, 1]), /say organic or less tight to change$/);
-  assert.match(recessText(Q), /^Inside the outer face: the pogo pin tips [\d.]+ mm in \(the slide switch reaches as far\); the openings stay open\.$/);
+  assert.match(recessText(Q), /^Inside the outer face: the switch [\d.]+ mm in \(the board slides in behind the wall\); the pogo pin tips [\d.]+ mm in \(the slide switch reaches as far\); the openings stay open\.$/);
   const sess = createSession(k), b = await sess.build(Q);
   try {
     const rec = sess.builds.get(b.id), shell = rec.bodies.get('Shell'), cap = rec.bodies.get('Cap'), bs = [shell, cap].filter(Boolean).map((x) => k.bounds(x));
@@ -273,8 +277,8 @@ test('Sticks-out tips held below the surface by Inside parts: said exactly, a fa
     assert.deepEqual(fp.ops.map((o) => o.op), ['set_part_role', 'design_enclosure']);
     assert.equal(fp.ops[0].role, 'sticks'); assert.equal(fp.ops[0].face, pins[0].opening);
     const Q = applyOps(P, fp.ops, { actor: 'user' }).project;
-    assert.ok(Q.pcb.components.filter((x) => x.stick && x.opening).every((x) => !(x.tipRecess > 0.5)), `${lab}: every Sticks-out tip flush in the plan`);
-    assert.doesNotMatch(wrapSentence(Q, [1, 1, 1]), /below the surface/, lab);
+    assert.ok(Q.pcb.components.filter((x) => x.flushTip && x.opening).every((x) => !(x.tipRecess > 0.5)), `${lab}: every contact flush in the plan`);
+    assert.doesNotMatch(wrapSentence(Q, [1, 1, 1]), /pogo pin tips reachable/, lab);
     const s2 = createSession(k), b2 = await s2.build(Q);
     try {
       const rec = s2.builds.get(b2.id), shell = rec.bodies.get('Shell'), far = farOf(rec);

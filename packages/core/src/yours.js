@@ -6,7 +6,7 @@ export const YOURS = {
   // pcb.components[]: the room kept free for a part, made from the tagged parts (pcb-tags.js)
   component: {
     yours: list('mass_g stiffness shock_limit_g locked clearance sensitive emitter edgeSlot', 'exposed paddle set'),
-    made: list('name kind role box cyl outline source part', 'members insert cradle wall opening openDir stick stickAuto', 'what mouth noOpen flushTip tipRecess recessBy recessGap recessN recessParts recessBoard'),
+    made: list('name kind role box cyl outline source part', 'members insert cradle wall opening openDir stick stickAuto', 'what mouth noOpen flushTip tipRecess recessBy recessGap recessN recessParts recessBoard recessPast slot'),
   },
   // assets[].parts[]: a solid of an imported assembly (part-ops.js); made is what the file says
   part: {

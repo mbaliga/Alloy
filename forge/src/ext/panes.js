@@ -26,7 +26,9 @@ export function paneDocument(files, file) {
     .replace(/<script\b([^>]*?)\bsrc=["']([^"':]+)["']([^>]*)>\s*<\/script>/gi, (m, a, src, b) => { const t = get(src); return t == null ? '' : `<script${a}${b}>${t}</script>`; })
     .replace(/<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["']([^"':]+)["'][^>]*>/gi, (m, href) => { const t = get(href); return t == null ? '' : `<style>${t}</style>`; });
   const meta = `<meta http-equiv="Content-Security-Policy" content="${PANE_CSP}">`;
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + meta + BRIDGE) : `<!doctype html><html><head><meta charset="utf-8">${meta}${BRIDGE}</head><body>${html}</body></html>`;
+  // The policy and the bridge come before anything the package wrote, whatever that is: a policy added at the package's own <head> would let a script in front of it run
+  // without one. The package's own doctype, html and head tags after it are read as repeats, so a whole page still works.
+  return `<!doctype html><html><head><meta charset="utf-8">${meta}${BRIDGE}${html}`;
 }
 
 /**

@@ -255,25 +255,25 @@ export function sealedConnectors(pcb) {
 /**
  * Sticks-out parts protrude through their openings: the body is sized from the Inside parts, and a Sticks-out part counts on the side its
  * opening faces only up to `inset[dir]` mm inside the innermost tip on that side (where the outer face is to sit), never with its full length.
- * Its extent across that axis and in the other two axes still counts.
+ * Its extent across that axis and in the other two axes still counts. On a side in `past` (a wall the parts have to pass on their way in) the outermost tip counts.
  * Returns { pcb (a copy with those boxes clipped; the original is not changed), tips: { dir: innermost tip }, parts: { dir: [component] } }.
  */
-export function bodyPcb(pcb, dirs, inset = {}) {
+export function bodyPcb(pcb, dirs, inset = {}, past = new Set()) {
   const tips = {}, parts = {};
   for (const c of pcb.components || []) {
     const d = c.stick && dirs[c.name]; if (!d || !Array.isArray(c.box) || c.kind === 'cylinder') continue;
     const a = AXIS[d[1]], hi = d[0] === '+', t = c.box[2 * a + (hi ? 1 : 0)];
-    tips[d] = tips[d] == null ? t : hi ? Math.min(tips[d], t) : Math.max(tips[d], t); (parts[d] = parts[d] || []).push(c);
+    tips[d] = tips[d] == null ? t : hi !== past.has(d) ? Math.min(tips[d], t) : Math.max(tips[d], t); (parts[d] = parts[d] || []).push(c);
   }
   if (!Object.keys(tips).length) return { pcb, tips, parts };
   const clipped = new Map();
   for (const [d, list] of Object.entries(parts)) {
     const a = AXIS[d[1]], hi = d[0] === '+', v = hi ? tips[d] - (inset[d] || 0) : tips[d] + (inset[d] || 0);
-    for (const c of list) { const b = c.box.slice(); if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
+    for (const c of list) { const b = c.box.slice(); if (past.has(d) && (hi ? b[2 * a + 1] <= v : b[2 * a] >= v)) continue; if (hi) { b[2 * a + 1] = v; b[2 * a] = Math.min(b[2 * a], v); } else { b[2 * a] = v; b[2 * a + 1] = Math.max(b[2 * a + 1], v); } clipped.set(c, b); }
   }
   // `through` (the side its opening faces) and `reach` (where its tip really is) let the planners keep the wall around the opening (CR-1 8a:
   // templates/pcb-enclosure/compact.js, organicStations)
-  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), through: dirs[c.name], reach: c.box[2 * AXIS[dirs[c.name][1]] + (dirs[c.name][0] === '+' ? 1 : 0)] } : c)) }, tips, parts };
+  return { pcb: { ...pcb, components: pcb.components.map((c) => (clipped.has(c) ? { ...c, box: clipped.get(c), ...(past.has(dirs[c.name]) ? {} : { through: dirs[c.name], reach: c.box[2 * AXIS[dirs[c.name][1]] + (dirs[c.name][0] === '+' ? 1 : 0)] }) } : c)) }, tips, parts };
 }
 /**
  * Cut-out boxes for the parts that reach out (see openingDirs): the part's own cross-section plus `pad`, from `deep` mm inside its end to
@@ -295,6 +295,7 @@ export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2
     let box = b.slice();
     for (const k of [0, 1, 2]) if (k !== a) { const pad = k === wide ? pads.w : pads.h; box[2 * k] = near(b[2 * k] - pad); box[2 * k + 1] = near(b[2 * k + 1] + pad); }
     if (hi) { box[2 * a] = near(Math.min(b[2 * a + 1], wallAt[dir] ?? Infinity) - deep); box[2 * a + 1] = near(env[2 * a + 1] + reach + (a === 0 ? 1 : 0)); } else { box[2 * a] = near(env[2 * a] - reach - (a === 0 ? 12 : 0)); box[2 * a + 1] = near(Math.max(b[2 * a], wallAt[dir] ?? -Infinity) + deep); } // the front also clears the tapered snout (up to 12 mm of body in front of the parts)
+    if (c.slot) box[1] = near(Math.max(box[1], env[1] + reach)); // a contact in the wall of a sleeve slides in along it: open from there to past the rear
     if (grow) box = grow(pcb, c, dir, box); // E7: a tagged connector's opening passes its plug
     const moved = sh.some((v) => v) ? box.map((v, i) => near(v + (sh[i >> 1] || 0))) : box;
     cutouts.push({ name: 'port: ' + c.name, shape: 'box', box: moved, ...(dir === '+x' ? { cap: true } : {}) });
@@ -306,7 +307,7 @@ export function openingCutouts(pcb, wall, clearance, { pad: pad0 = 0.4, deep = 2
 // ── organic: a station table that follows the parts
 /**
  * Stations of a smooth outer body around the boxes of the kept parts. At each station along x the envelope of the parts there (their boxes
- * overlapping a window of two station spacings either side, so the ruled loft between stations never cuts a part), plus clearance and wall, with the
+ * from the front up to two station spacings behind it, so the ruled loft between stations never cuts a part or stands in its way), plus clearance and wall, with the
  * corner radius as large as the section allows (capped so the extra room it needs, 0.29 of the inner radius, stays small). The values are
  * smoothed by a three-tap average of values that are already the maximum over a wider window, so smoothing only ever adds room.
  * Returns { rows: [[x, hb, ht, yb, yt, rb, rt, zc]], xFront, xRear, yBottom, envelope_mm: [L, H, W], stations: n }.
@@ -317,8 +318,9 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
   const A = unionBox(boxes), xa = A[0], xb = A[1], c = clearance, w = wall, L = Math.max(xb - xa, 1);
   const n = Math.max(9, Math.min(17, Math.round(L / 3) + 1)), xs = Array.from({ length: n }, (_, j) => xa + (L * j) / (n - 1));
   // the cover of a window: every box that overlaps it
-  const win = (lo, hi) => { const l = boxes.filter((b) => b[1] >= lo - 1e-6 && b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
-  const env = xs.map((_, j) => win(xs[Math.max(0, j - 2)], xs[Math.min(n - 1, j + 2)]));
+  // and every box ahead of it: the parts go in from the rear, so the body is never smaller behind a part than the part needs to pass
+  const win = (hi) => { const l = boxes.filter((b) => b[0] <= hi + 1e-6); return l.length ? unionBox(l) : A; };
+  const env = xs.map((_, j) => win(xs[Math.min(n - 1, j + 2)]));
   const mean3 = (k, j) => (env[Math.max(0, j - 1)][k] + env[j][k] + env[Math.min(n - 1, j + 1)][k]) / 3;
   const rcap = w + eMax / 0.293, kk = Math.min(kappa, 0.95);
   // CR-1 (8a): a part that goes through its opening on a y or z side (bodyPcb's `through`, `reach` = its real tip) is measured up to its aperture,
@@ -358,11 +360,11 @@ export function organicStations(pcb, { wall = 1.6, clearance = 0.3, kappa = 0.8,
     if (!moved) break;
   }
   const rows = base.map((B) => { const S = sec(B); return { x: B.x, H: S.H, yb: S.yb, yt: S.yt, r: S.r, zc: S.zc }; });
-  const xF = xa - c - w, xR = xb + c + w, ri = 0.8, r2 = (v) => Math.round(v * 100) / 100;
-  const row = (x, s, d = 0) => { const q = r2(Math.max(0.4, s.r - (d ? 0.4 : 0))); return [x, r2(s.H - d), r2(s.H - d), r2(s.yb + d), r2(s.yt - d), q, q, r2(s.zc)]; };
-  const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1], ri)];
+  const xF = xa - c - w, xR = xb + c + w, r2 = (v) => Math.round(v * 100) / 100;
+  const row = (x, s) => { const q = r2(Math.max(0.4, s.r)); return [x, r2(s.H), r2(s.H), r2(s.yb), r2(s.yt), q, q, r2(s.zc)]; };
+  const table = [row(r2(xF), rows[0]), ...rows.map((s) => row(r2(s.x), s)), row('rear-1.2', rows[n - 1]), row('rear', rows[n - 1])];
   const yBot = Math.min(...rows.map((s) => s.yb)), yTop = Math.max(...rows.map((s) => s.yt)), Wmax = Math.max(...rows.map((s) => 2 * s.H));
-  return { rows: table, xFront: r2(xF), xRear: r2(xR), yBottom: r2(yBot), envelope_mm: [xR - xF, yTop - yBot, Wmax].map((v) => Math.round(v * 10) / 10), stations: n };
+  return { rows: table, xFront: r2(xF), xRear: Math.ceil(xR * 100 - 1e-6) / 100 /* outwards: the cap stands right behind the board */, yBottom: r2(yBot), envelope_mm: [xR - xF, yTop - yBot, Wmax].map((v) => Math.round(v * 10) / 10), stations: n };
 }
 
 /** A solid's box in the oriented frame, moved by its offset (what the keep-outs use). */
@@ -388,7 +390,7 @@ const pl = (l, n) => (n === 1 ? l : /s$/.test(l) ? l : l + 's');
 export const the = (label) => (/^(part \d|\d)/i.test(String(label)) ? String(label) : 'the ' + label);
 /**
  * One sentence after a design, from the document and the measured envelope: what was wrapped, what sticks out, how big it is against the old case, and what to
- * say next. "Wrapped 191 parts, 4 pin tips and the switch stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
+ * say next. "Wrapped 191 parts, 4 pin tips and part 60 mm stick out; 31.2 x 12.4 x 44.0 mm against the old case 55.7 x 34.7 x 40.0; say organic or less tight to change".
  * `env` is the measured envelope [x, y, z] in mm. Returns null when the document has no assembly.
  */
 export function wrapSentence(P, env) {
@@ -401,7 +403,7 @@ export function wrapSentence(P, env) {
   for (const c of comps) {
     const k = familyKey(a.parts[c.part]);
     if (!c.stick) ports.set(k, (ports.get(k) || 0) + 1);
-    else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
+    else if (c.tipRecess > 0.5) { const g = deep.get(k) || { n: 0, r: 0, by: c.recessBy, gap: c.recessGap, past: c.recessPast, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); deep.set(k, g); } else groups.set(k, (groups.get(k) || 0) + 1);
   }
   const name = (f, n) => (f.kind === 'pin' ? `${n} ${f.label} tip${n === 1 ? '' : 's'}` : n === 1 ? the(f.label) : `${n} ${pl(f.label, n)}`);
   const items = [...groups.entries()].sort((x, y) => y[1] - x[1]).map(([k, n]) => { const f = fams.get(k); return !f ? null : name(f, n); }).filter(Boolean);
@@ -411,7 +413,7 @@ export function wrapSentence(P, env) {
   if (pi.length) clauses.push(`${pi.length > 1 ? pi.slice(0, -1).join(', ') + ' and ' + pi[pi.length - 1] : pi[0]} reachable through ${nPort === 1 ? 'an opening' : 'openings'}`);
   for (const [k, g] of [...deep.entries()].sort((x, y) => y[1].n - x[1].n)) {
     const f = fams.get(k); if (!f) continue;
-    const why = g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
+    const why = g.past ? `the board ${g.past} behind the wall` : g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`;
     clauses.push(`${name(f, g.n)} reachable through ${g.n === 1 ? 'an opening' : 'openings'}, ${(Math.round(g.r * 10) / 10).toFixed(1)} mm below the surface (${why})`);
   }
   const stick = clauses.length ? ', ' + clauses.join('; ') : '';
@@ -430,9 +432,9 @@ export function recessText(P) {
   const id = Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly'); if (!id) return '';
   const a = P.assets[id], fams = new Map(familiesOf(a).map((f) => [f.key, f]));
   const rc = ((P.pcb && P.pcb.components) || []).filter((c) => c.opening && c.source === id && typeof c.part === 'number' && a.parts[c.part] && c.tipRecess > 0.5), groups = new Map();
-  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
+  for (const c of rc) { const k = familyKey(a.parts[c.part]), f = fams.get(k); const g = groups.get(k) || { f, n: 0, r: 0, by: c.recessBy, gap: c.recessGap, past: c.recessPast, many: c.recessN > 1 }; g.n++; g.r = Math.max(g.r, c.tipRecess); groups.set(k, g); }
   if (!groups.size) return '';
-  const why = (g) => (g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`);
+  const why = (g) => (g.past ? `the board ${g.past} behind the wall` : g.gap != null ? `${g.by || 'a part inside'} ${g.many ? 'end' : 'ends'} ${(+g.gap).toFixed(1)} mm short of the face: ${g.many ? 'their' : 'its'} space and the wall` : `${g.by || 'a part inside'} ${g.many ? 'reach' : 'reaches'} as far`);
   const txt = [...groups.values()].map((g) => `${!g.f ? 'a tip' : g.f.kind === 'pin' ? `the ${g.f.label} tip${g.n === 1 ? '' : 's'}` : g.n === 1 ? the(g.f.label) : `the ${pl(g.f.label, g.n)}`} ${(Math.round(g.r * 10) / 10).toFixed(1)} mm in (${why(g)})`);
   return `Inside the outer face: ${txt.join('; ')}; the opening${rc.length === 1 ? ' stays' : 's stay'} open.`;
 }

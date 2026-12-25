@@ -33,11 +33,11 @@ export function reachLimit(P, c, setting = ((P && P.settings) || {}).connectorDe
   if (kind === 'cable' || !kind) return { limit: Infinity, why: '' };
   return { limit: own, why: `the connector depth in Settings is ${own} mm` };
 }
-/** Every open connector of the case with how far it sits in, from the document alone: [{ name, dir, depth, limit, why, deep }]. */
-export function connectorDepths(P) {
+/** Every open connector of the case with how far it sits in, from the document alone: [{ name, dir, depth, limit, why, deep }]. `round`: mm of the wall beside the connector to count too, as the scorecard does (a rounded body slopes there). */
+export function connectorDepths(P, round = 0) {
   const C = caseFaces(P); if (!C) return [];
   return edgeConnectors(P.pcb || {}).filter(({ comp }) => reachKind(comp) && !(portOverride(P.pcb, comp.name) || {}).remove).map(({ comp, dir }) => {
-    const b = comp.box, a = 'xyz'.indexOf(dir[1]), mid = [0, 1, 2].map((k) => (b[2 * k] + b[2 * k + 1]) / 2), at = C.at(dir, mid), depth = r1(dir[0] === '+' ? at - b[2 * a + 1] : b[2 * a] - at), l = reachLimit(P, comp);
+    const b = comp.box, a = 'xyz'.indexOf(dir[1]), mid = [0, 1, 2].map((k) => (b[2 * k] + b[2 * k + 1]) / 2), ends = a && round ? [mid[0], b[0] - round, b[1] + round] : [mid[0]], out = ends.map((x) => C.at(dir, [x, mid[1], mid[2]])).filter(Number.isFinite), depth = r1(dir[0] === '+' ? Math.max(...out) - b[2 * a + 1] : b[2 * a] - Math.min(...out)), l = reachLimit(P, comp);
     return { name: comp.name, dir, depth, ...l, deep: depth > l.limit + 0.05 };
   });
 }
@@ -48,7 +48,7 @@ export function ownDepths(P) {
   const out = new Map(), st = compactState(P || {}), id = Object.keys((P && P.assets) || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
   if (st && id) try {
     const f = st.feature, opts = Object.fromEntries(Object.entries({ architecture: f.architecture, style: f.style, wall: st.wall, clearance: st.clearance, compact: st.level || undefined }).filter(([, v]) => v != null));
-    for (const c of connectorDepths(designEnclosure({ ...P, features: [], params: [] }, id, opts).project)) out.set(c.name, c.depth);
+    for (const c of connectorDepths(designEnclosure({ ...P, features: [], params: [] }, id, opts).project, 4)) out.set(c.name, c.depth);
   } catch (_) { /* no other case to compare with: only the limit counts */ }
   if (made) depthsOf.set(made, out); return out;
 }
