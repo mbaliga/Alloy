@@ -6,6 +6,7 @@
 //   openingPickBoxes(project)           -> [{ name, box }]                                               what a click in the 3D view is tested against
 //   sizeNote(project, ops, name)        -> 'Opening size: 8.4 x 5.2 -> 8.9 x 5.7 mm.' | ''              before and after a set_port op
 //   openingFacts(project, name)         -> numbers for the model
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
 import { PORT_PAD, portOverride } from '../../packages/core/src/part-overrides.js';
 import { applyOps } from '../../packages/core/src/model.js';
@@ -15,8 +16,8 @@ const r2 = (v) => Math.round(v * 100) / 100;
 export const NEAR_OPENING_MM = 8; // a spot on the shell this close to an opening box is "about that opening"
 
 const enc = (P) => (P.features || []).find((f) => f.type === 'enclosure');
-const wallOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.wall) ? +f.wall : 1.6; };
-const clrOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.clearance) ? +f.clearance : 0.3; };
+const wallOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.wall, 1.6) : 1.6; };
+const clrOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.clearance, 0.3) : 0.3; };
 
 /** The two sizes of an opening box across its direction: [w, h] in mm. */
 export function boxSize(box, dir) {

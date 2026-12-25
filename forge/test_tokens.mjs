@@ -81,7 +81,7 @@ test('files that cannot import JSON hold the token values: the manifest, the Cap
   const cap = JSON.parse(fs.readFileSync(path.join(FORGE, 'capacitor.config.json'), 'utf8'));
   const caps = [cap.ios.backgroundColor, cap.android.backgroundColor, cap.plugins.SplashScreen.backgroundColor, cap.plugins.StatusBar.backgroundColor];
   for (const c of caps) assert.equal(c, THEME.ui.dark.ground, 'capacitor.config.json is read by the Capacitor CLI as plain JSON, so it is checked here');
-  const tip = fs.readFileSync(path.join(FORGE, 'index.src.html'), 'utf8').match(/title="Used for all weights\. PLA about ([\d.]+), PETG about ([\d.]+)\."/);
+  const tip = fs.readFileSync(path.join(FORGE, 'index.src.html'), 'utf8').match(/title="Used for bodies with no material set\. PLA about ([\d.]+), PETG about ([\d.]+)\."/);
   assert.ok(tip, 'the density tip is there'); assert.equal(+tip[1], MAT.pla); assert.equal(+tip[2], MAT.petg);
 });
 

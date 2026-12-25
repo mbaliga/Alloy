@@ -931,7 +931,7 @@ const DEFAULT_SETTINGS = {
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
 function parseSettings(raw) {
-  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
   en('quality', ['auto', ...QUALITIES_3D]); en('mode', ['steady', 'transient']); en('backend', ['auto', 'gpu', 'cpu']); en('convection', ['correlation', 'fixed']); en('voxelizer', ['conservative', 'centre']); en('cavity', ['effective', 'conduction']);
@@ -943,11 +943,11 @@ function parseSettings(raw) {
     for (const f of Array.isArray(r.fixed) ? r.fixed : []) {
       const T = f && (typeof f.T_C === 'number' ? f.T_C + KELVIN : typeof f.T_K === 'number' ? f.T_K : NaN);
       if (f && FACE_LIST.includes(f.face) && Number.isFinite(T) && T > 100 && T < 2000 && (f.box == null || (Array.isArray(f.box) && f.box.length === 6 && f.box.every(Number.isFinite)))) out.push({ face: f.face, body: f.body || null, box: f.box || null, T });
-      else warnings.push(`A fixed-temperature entry was ignored (needs face, T_C and optionally body and box): ${JSON.stringify(f).slice(0, 80)}.`);
+      else warnings.push(`A fixed-temperature entry was ignored (needs face, T_C and optionally body and box): ${JSON.stringify(f).slice(0, 80)}.`), unused.push({ kind: 'fixed', id: 'fixed temperature', why: 'its entry is not complete' });
     }
     s.fixed = out;
   }
-  return { settings: s, warnings };
+  return { settings: s, warnings, unused };
 }
 
 // ───────────────────────── the model: owners, grid, boundary faces ─────────────────────────
@@ -1095,7 +1095,7 @@ function faceConductancesExt(struct, k, hM, g, kAxis, ext, tie) {
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
  */
 function buildModel(input, settings, ctx) {
-  const S = input.setup, cond = S.conditions, warnings = [], bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies;
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const owners = [null]; // index = material id; owners[0] unused
   const bodyOwner = new Map();
@@ -1203,7 +1203,7 @@ function buildModel(input, settings, ctx) {
     if (hs.target.pcb != null) ids = partOwners.filter((id) => owners[id].name === hs.target.pcb);
     else if (bodyOwner.has(hs.target.body)) ids = [bodyOwner.get(hs.target.body)];
     const cells = ids.flatMap(cellsOf);
-    if (!cells.length) { warnings.push(`Heat source "${hs.id}" (${hs.power_W} W) has no voxels to go into (${hs.target.pcb != null ? `PCB part "${hs.target.pcb}" is not a component or board in the document, or lies outside the model` : `body "${hs.target.body}" has no voxels at this resolution`}); it is ignored.`); continue; }
+    if (!cells.length) { warnings.push(`Heat source "${hs.id}" (${hs.power_W} W) has no voxels to go into (${hs.target.pcb != null ? `PCB part "${hs.target.pcb}" is not a component or board in the document, or lies outside the model` : `body "${hs.target.body}" has no voxels at this resolution`}); it is ignored.`); unused.push({ kind: 'heat', id: hs.id, why: 'it has no material to go into' }); continue; }
     for (const a of cells) qCell[a] += hs.power_W / cells.length;
     Qin += hs.power_W;
     if (hs.target.pcb != null && owners[ids[0]].cells < 4) warnings.push(`PCB part "${hs.target.pcb}" is only ${owners[ids[0]].cells} voxel(s) at ${grid.h.toFixed(2)} mm; its temperature is a lumped value for that block.`);
@@ -1238,8 +1238,8 @@ function buildModel(input, settings, ctx) {
       exCell.push(a); exFace.push(f); exKind.push(kind); exParam.push(param);
     }
   }
-  for (const q of mounts) if (!mtHit.has(q)) warnings.push(`Mount "${q.id}" (contact, ${q.body} ${q.face}${q.box ? ' inside its box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it carries no heat. ${q.box ? 'Check the box encloses a face of that body with this normal, or use a finer resolution.' : 'Without a box a mount attaches only to the body\'s outermost face in that direction; give it a box to attach it to an inner face.'}`);
-  for (const q of settings.fixed) if (!fxHit.has(q)) warnings.push(`Fixed-temperature face (${q.face}${q.body ? ', ' + q.body : ''}, ${(q.T - KELVIN).toFixed(0)} °C${q.box ? ', box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it holds nothing.`);
+  for (const q of mounts) if (!mtHit.has(q)) unused.push({ kind: 'contact', id: q.id, why: `it touches no outer face of ${q.body}` }), warnings.push(`Mount "${q.id}" (contact, ${q.body} ${q.face}${q.box ? ' inside its box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it carries no heat. ${q.box ? 'Check the box encloses a face of that body with this normal, or use a finer resolution.' : 'Without a box a mount attaches only to the body\'s outermost face in that direction; give it a box to attach it to an inner face.'}`);
+  for (const q of settings.fixed) if (!fxHit.has(q)) unused.push({ kind: 'fixed', id: `fixed temperature on ${q.face}`, why: 'it touches no outer face' }), warnings.push(`Fixed-temperature face (${q.face}${q.body ? ', ' + q.body : ''}, ${(q.T - KELVIN).toFixed(0)} °C${q.box ? ', box' : ''}) matches no exposed face at ${hMm.toFixed(2)} mm; it holds nothing.`);
   const m = exCell.length;
   // area correction: the voxel surface of a curved or tilted body is larger (staircase) than the mesh surface. The film conductance
   // of each body's exposed faces is scaled, per axis, so the voxel faces normal to an axis carry exactly the share of the true mesh
@@ -1285,7 +1285,7 @@ function buildModel(input, settings, ctx) {
     if (ventModel.H > 0) warnings.push(`Vents: ${ventModel.count} opening${ventModel.count === 1 ? '' : 's'} (${ventModel.area_mm2.toFixed(0)} mm2 in all) let the air inside change by stack flow, as in Heat. The air inside the case is modelled as enclosed air (${ventModel.sealed.toLocaleString('en')} voxels) and the vents carry heat out of it; the voxels in the slots themselves stay open to the room.`);
     else warnings.push('Vents: the vents are all at one height, so there is no stack flow; the case is treated as closed air (the same as Heat).');
   }
-  return { owners, bodyOwner, partOwners, grid, mat, struct, n, ext, tie, boardLayers: subd ? subd.nSub : [], hM, vent: ventModel, cavCells, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, stats: vm.stats, bodies };
+  return { owners, bodyOwner, partOwners, grid, mat, struct, n, ext, tie, boardLayers: subd ? subd.nSub : [], hM, vent: ventModel, cavCells, k, kAxis, cap, eps, own, qCell, Qin, Tamb, gravity, wind, exCell: Int32Array.from(exCell), exFace: Uint8Array.from(exFace), exKind: Uint8Array.from(exKind), exParam: Float64Array.from(exParam), exOrient, m, areaF, cF, Lside, Lhoriz, cav, nCav, budget, budgetClass: cls, bb, size, volVox, volMesh, warnings, unused, stats: vm.stats, bodies };
 }
 
 // ───────────────────────── physics assembly ─────────────────────────
@@ -1658,7 +1658,7 @@ function useFromSim(model, sim, srcs) {
 }
 
 async function runThermal3D(input, ctx) {
-  const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input);
+  const t0 = Date.now(), { settings, warnings: sw, unused: su } = settingsOf(input);
   const warnings = [...sw];
   const useRun = settings.mode === 'steady' ? useSolveInput(input) : null; // a transient run is the power while on, started cold: the profile applies to the steady field only
   if (settings.mode !== 'steady' && useSolveInput(input)) warnings.push('A use profile is set; a transient run applies the power while on from the start and ignores it.');
@@ -1779,7 +1779,7 @@ async function runThermal3D(input, ctx) {
   const grade = validityFor(input, settings);
   warnings.push(grade.why);
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: grade.validity, ...(useInfo ? { use: useInfo } : {}) };
+  return { summary: rows, fields, warnings, validity: grade.validity, unused: [...su, ...model.unused], ...(useInfo ? { use: useInfo } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

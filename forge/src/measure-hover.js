@@ -7,16 +7,21 @@
 //   surfaceAt(mesh, point, normal)   the face (flat) or the round feature (cylinder) the point is on, from the triangles
 //   thicknessAt(mesh, point, normal) straight-line material thickness behind the point, or null
 // Every number carries its unit in the text; nothing is invented: wall thickness and round sizes are measured on the mesh, or left out.
+import { getUnits, fmtLen } from './units.js';
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { openingsOf } from './focus-open.js';
 import { plainPartName } from './local-focus.js';
 import { DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
+import { densityOf } from '../../packages/core/src/weight.js';
 
 export const AXES = ['x', 'y', 'z'];
 // The model frame (labels.js ASM_WORDS.axes): x is the length, y the height, z the width. Face words follow the view buttons (viewnav.js).
 export const AXIS_WORD = { x: 'Length', y: 'Height', z: 'Width' };
 const FACE_WORD = { '+z': 'the top side (+Z)', '-z': 'the bottom side (-Z)', '-y': 'the front (-Y)', '+y': 'the back (+Y)', '-x': 'the left (-X)', '+x': 'the right (+X)' };
 const r1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
-const mm = (v) => `${r1(v)} mm`;
+const inMm = () => getUnits().len === 'mm', mm = (v) => (inMm() ? `${r1(v)} mm` : fmtLen(v)); // in the unit picked in the status bar
+/** A point in words: "X 1.0, Y 2.0, Z 3.0 mm". */
+export const xyzText = (p) => (inMm() ? `X ${r1(p[0])}, Y ${r1(p[1])}, Z ${r1(p[2])} mm` : `${p.map((v, i) => `${'XYZ'[i]} ${fmtLen(v, { bare: true })}`).join(', ')} ${getUnits().len}`);
 const sq = (v) => `${v >= 100 ? Math.round(v) : r1(v)} mm²`;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -229,8 +234,8 @@ function featureNear(project, bodyName, point, reach) {
   let best = null;
   for (const f of (project && project.features) || []) {
     if (f.type === 'enclosure' || f.suppressed || !Array.isArray(f.pos) || (f.body && bodyName && f.body !== bodyName)) continue;
-    const p = f.pos.map(Number); if (p.length < 3 || p.some((v) => !Number.isFinite(v))) continue;
-    const n = f.pat === 'linear' ? Math.max(1, Math.min(200, Math.round(+f.patN) || 1)) : 1, step = Array.isArray(f.patD) ? f.patD.map(Number) : [0, 0, 0];
+    const val = (e, d) => fieldValue(project, e, d), p = f.pos.map((e) => val(e)); if (p.length < 3 || p.some((v) => !Number.isFinite(v))) continue;
+    const n = f.pat === 'linear' ? Math.max(1, Math.min(200, Math.round(val(f.patN, 1)) || 1)) : 1, step = Array.isArray(f.patD) ? f.patD.map((e) => val(e, 0)) : [0, 0, 0];
     for (let i = 0; i < n; i++) { const q = [p[0] + step[0] * i, p[1] + step[1] * i, p[2] + step[2] * i], d = len(sub(q, point)); if (d <= reach && (!best || d < best.d)) best = { d, f }; }
   }
   return best && best.f;
@@ -245,7 +250,7 @@ const sizeRow = (box) => [['Size', `${mm(box.max[0] - box.min[0])} long x ${mm(b
 export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, camera = null, asm = null }) {
   if (!hit) return null;
   const rows = [], point = hit.point;
-  const where = () => { if (point) rows.push(['Point', `X ${r1(point[0])}, Y ${r1(point[1])}, Z ${r1(point[2])} mm`]); };
+  const where = () => { if (point) rows.push(['Point', xyzText(point)]); };
   const screen = (box) => {
     if (!camera || !camera.right || !(camera.ortho || camera.section)) return;
     const e = screenExtent(box, camera.right, camera.up, camera.section);
@@ -264,7 +269,7 @@ export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, c
     const o = openingsOf(project).find((x) => x.name === hit.opening);
     if (o) {
       const bb = { min: [o.box[0], o.box[2], o.box[4]], max: [o.box[1], o.box[3], o.box[5]] };
-      rows.push(['Opening', `${o.size[0]} x ${o.size[1]} mm`], ['Opening faces', FACE_WORD[o.dir] || o.dir]);
+      rows.push(['Opening', inMm() ? `${o.size[0]} x ${o.size[1]} mm` : `${mm(o.size[0])} x ${mm(o.size[1])}`], ['Opening faces', FACE_WORD[o.dir] || o.dir]);
       if (point) where();
       return { kind: 'opening', title: `${plainPartName(o.name)} opening`, rows, hl: { box: bb } };
     }
@@ -287,7 +292,7 @@ export function describeHit({ project, result, hit, density = DEFAULT_DENSITY, c
   if (kind !== 'body') rows.push(['Body', body.name]);
   rows.push(...sizeRow(body.bbox)); screen(body.bbox);
   if (point) for (const e of edgeDistances(point, body.bbox)) rows.push([`${e.label} to nearest edge`, `${mm(e.dist)} (${e.side})`]);
-  if (body.volume > 0) { const m = bodyMass(body.volume, density); rows.push(['Volume', `${m.cm3 >= 10 ? r1(m.cm3) : m.cm3.toFixed(2)} cm³`], ['Mass (estimate)', `${m.grams >= 10 ? r1(m.grams) : m.grams.toFixed(2)} g at ${density} g/cm³`]); }
+  if (body.volume > 0) { const own = densityOf(project, body.name), rho = own.assumed ? density : own.density, m = bodyMass(body.volume, rho); rows.push(['Volume', `${m.cm3 >= 10 ? r1(m.cm3) : m.cm3.toFixed(2)} cm³`], ['Mass (estimate)', `${m.grams >= 10 ? r1(m.grams) : m.grams.toFixed(2)} g ${own.assumed ? `at ${rho} g/cm³, assumed` : `(${own.material}, ${rho} g/cm³)`}`]); }
   where();
   const hl = { box: body.bbox };
   if (surf) { const pos = []; for (const t of surf.tris) for (const p of triPts(body.mesh, t)) pos.push(...p); hl.tris = new Float32Array(pos); }

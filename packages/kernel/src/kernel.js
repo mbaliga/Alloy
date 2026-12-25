@@ -101,6 +101,7 @@ export function build(project, wasm) {
       case 'rect_hole': case 'slot_hole': return holeManifold(f, { Manifold, CrossSection, A, seg, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
+        if (hd > 0 && hd >= d - 1e-6) throw new Error(`the pilot hole (${hd} mm) is as wide as the standoff (${d} mm)`);
         let m = A(Manifold.cylinder(h, d / 2, d / 2, seg));
         if (hd > 0) {
           const dep = Math.min(num(f.holeDepth || '0') || h, h);

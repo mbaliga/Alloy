@@ -1,3 +1,4 @@
+import { unitWord, showMm, readMm } from './fields.js';
 import { fmtLens, getUnits } from './units.js';
 // The parts list of an imported assembly (top of the Layers panel): one row per solid with its role swatch, plain name, size, tag, and
 // visible hide/show, delete and "more" buttons; the selected part opens a tray with Move (typed numbers, nudges), Rename, Isolate, Frame,
@@ -151,7 +152,7 @@ export function renderParts(box, host, id, a) {
     box.append(h('div', { class: 'pstale', id: 'parts-stale', role: 'status' }, h('b', {}, 'out of date'),
       h('span', {}, `${stale.parts.slice(0, 3).join(', ')}${stale.parts.length > 3 ? ` and ${stale.parts.length - 3} more` : ''} ${stale.why === 'deleted' ? 'was deleted' : stale.why === 'moved' ? 'was moved' : 'changed'}. ${stale.board ? 'It is the board the enclosure was fitted to. ' : 'The enclosure was designed around it. '}The keep-out follows, the shell does not yet.`),
       h('button', { class: 'chip on', type: 'button', id: 'parts-redesign', title: 'Refit to the parts; openings kept',
-        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep', wall: +enc.wall, clearance: +enc.clearance }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
+        onclick: () => { const r = run(host, [{ op: 'design_enclosure', asset: id, orient: 'keep' }]); if (r) { host.blip && host.blip(980); host.say('Redesigned around the parts as they are now.'); } } }, 'redesign')));
   }
   const lv = a.parts.filter(live);
   if (lv.length === 1) {
@@ -252,8 +253,8 @@ function tray(host, id, a, i) {
   if (ui.mode === 'move') {
     const form = h('div', { class: 'pmove', 'data-move': i });
     for (const [k, [ax, word, tipTxt]] of AX.entries()) {
-      const inp = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', value: String(r3(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name} in millimetres`, title: tipTxt, disabled: lk,
-        onchange: (e) => { const val = e.target.value.trim(); if (val === '' || !Number.isFinite(+val)) { host.say('✕ type a number of millimetres'); e.target.value = String(r3(off[k])); return; } movePart(host, id, i, ax, +val, false); } });
+      const inp = h('input', { type: 'number', step: 'any', inputmode: 'decimal', value: String(showMm(off[k])), 'data-axis': ax, 'aria-label': `${word} offset of ${p.name}, ${unitWord('mm')}`, title: tipTxt, disabled: lk,
+        onchange: (e) => { const val = readMm(e.target.value); if (!Number.isFinite(val)) { host.say(`✕ type a number (${unitWord('mm')})`); e.target.value = String(showMm(off[k])); return; } movePart(host, id, i, ax, r3(val), false); } });
       inp.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const st = (e.shiftKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1); movePart(host, id, i, ax, st, true); }
@@ -263,7 +264,7 @@ function tray(host, id, a, i) {
         [[-1, '−1'], [-0.1, '−0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, t]) => h('button', { class: 'chip nb', type: 'button', 'data-nudge': `${ax}:${d}`, disabled: lk, 'aria-label': `Move ${p.name} ${t} millimetres ${word}`, onclick: () => movePart(host, id, i, ax, d, true) }, t))));
     }
     form.append(h('div', { class: 'pacts' }, h('button', { class: 'chip', type: 'button', id: 'parts-reset-pos', disabled: !moved || lk, title: 'Back to the file position', onclick: () => { run(host, [{ op: 'move_part', asset: id, part: i, reset: true }]); } }, 'reset position'),
-      h('span', { class: 'tag', title: 'Offset in mm along case axes' }, 'mm offset')));
+      h('span', { class: 'tag', title: 'Offset along the case axes' }, unitWord('mm') === 'mm' ? 'mm offset' : `${unitWord('mm')} offset, buttons in mm`)));
     T.append(form);
   } else if (ui.mode === 'rename') {
     const inp = h('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': 'New name', spellcheck: 'false' });

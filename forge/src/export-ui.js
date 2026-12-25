@@ -1,6 +1,7 @@
 // Export menu items that need the live app: Report (.html) and 3MF (print plate), plus the per-body print orientation field.
 // The pure parts are src/report-html.js and src/export-3mf.js; this file gathers what they need from the project, the build, the
 // checks and the analysis results, and draws the off-screen renders through view.capture (same scene as the editor).
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { buildReportHtml } from './report-html.js';
 import { export3MF, ORIENT_LABEL } from './export-3mf.js';
 import { bedState } from '../../packages/core/src/bed.js';
@@ -13,7 +14,8 @@ import { fillNotRun } from './analysis/scorecard.js';
 import { assumedFor } from '../../packages/core/src/analysis/defaults.js';
 import { useWords, useOfHeat, normUse } from '../../packages/core/src/analysis/conditions.js';
 import { metricLabel, rowLabel, fmtValue, fmtRow, canonAnalysis } from '../../packages/core/src/labels.js';
-import { bedSize, DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
+import { bedSize } from '../../packages/core/src/tokens.js';
+import { densityText, massOf, weightOf } from '../../packages/core/src/weight.js';
 
 /** Rows "sampled on the real part meshes" for the scorecard: the board and the parts tagged component, against the enclosure bodies. Advisory; [] when there is nothing to sample. */
 export function sampledForBuild(P, build) {
@@ -30,7 +32,7 @@ export function sampledForBuild(P, build) {
       for (let t = 0; t < idx.length; t++) idx[t] = pv.idx[pp.t0 * 3 + t] - pp.v0;
       parts.push({ name: p.name, pos, idx });
     });
-    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: +enc.clearance }) : [];
+    return parts.length ? sampledRows(sampleParts(shell, parts), { clearance: fieldValue(S.project, enc.clearance, 0.3) }) : [];
   } catch (_) { return []; /* a sample that cannot run says nothing */ }
 }
 
@@ -48,13 +50,13 @@ export function renderViews(view, S, { width = 640, height = 480, type = 'image/
 
 /** The material and plate facts of a build, against the original case when the board came in one. */
 export function sizeFacts(S, card) {
-  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), dens = (S.project.settings && S.project.settings.density) || DEFAULT_DENSITY;
+  const bs = (S.result ? S.result.bodies : []).filter((b) => !b.ghost), w = weightOf(S.project, bs);
   const asm = Object.values(S.project.assets || {}).find((a) => a && a.kind === 'assembly'), oc = asm ? originalCase(asm) : null;
   let env = card && card.res && card.res.metrics && card.res.metrics.envelope_mm;
   if (!env && bs.length) { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (const b of bs) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.bbox.min[k]); mx[k] = Math.max(mx[k], b.bbox.max[k]); } env = mx.map((v, k) => v - mn[k]); }
   const plastic = bs.reduce((a, b) => a + (b.volume || 0), 0);
-  return { envelope_mm: env, plastic_mm3: plastic, density: dens, mass_g: plastic / 1000 * dens, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
-    bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: (b.volume || 0) / 1000 * dens })) };
+  return { envelope_mm: env, plastic_mm3: plastic, density: w.density, density_text: w.text, mass_g: w.grams, original: oc ? { envelope_mm: oc.envelope_mm, plastic_mm3: oc.plastic_mm3 } : null,
+    bodies: bs.map((b) => ({ name: b.name, size_mm: b.bbox.max.map((v, k) => v - b.bbox.min[k]), volume_mm3: b.volume || 0, mass_g: massOf(S.project, b.name, b.volume), density_text: densityText(S.project, [b.name]) })) };
 }
 
 /** Analyses that have a result: label, validity, the sentence, the numbers, the assumptions. Results older than the design are marked. */

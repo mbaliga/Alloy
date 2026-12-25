@@ -191,7 +191,7 @@ export const PARAM_WORDS = {
   floor: ['Floor thickness', 'mm'], floorT: ['Floor thickness', 'mm'], lidT: ['Lid thickness', 'mm'], cornerR: ['Corner radius', 'mm'], innerH: ['Height above floor', 'mm'],
   standoffH: ['Standoff height', 'mm'], standoffD: ['Standoff diameter', 'mm'], screwD: ['Screw pilot diameter', 'mm'], holeInset: ['Mount hole inset', 'mm'],
   lipH: ['Lid lip height', 'mm'], lipTol: ['Lip tolerance', 'mm'],
-  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'],
+  inL: ['Inside length', 'mm'], inW: ['Inside width', 'mm'], outL: ['Outside length', 'mm'], outW: ['Outside width', 'mm'], baseH: ['Base height', 'mm'], lidH: ['Lid height', 'mm'], lidGap: ['Gap the lid is drawn at', 'mm'],
 };
 /** "pcbL" -> { text: 'Board length, mm', name: 'Board length', unit: 'mm', known: true }; "myWidthX" -> 'My width x'. */
 export function paramLabel(name) {

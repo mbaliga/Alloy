@@ -4,6 +4,7 @@
 // document coordinates in millimetres, like the rest of the document.
 
 import { validateDuty } from './durability.js';
+import { bodyNames } from '../bodies.js';
 import { validateUse } from '../../analysis/shared/use-profile.js';
 export { USE_PRESETS, useWords, normUse, useOfHeat, fmtDur, hasUse } from '../../analysis/shared/use-profile.js';
 
@@ -30,8 +31,11 @@ export const defaultConditions = () => ({
 const ID = /^[A-Za-z0-9_.-]{1,40}$/;
 const num = (v, what, lo = -Infinity, hi = Infinity) => { if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`${what} must be a number between ${lo} and ${hi}`); return v; };
 
-/** Validates a full conditions object (as stored). Throws a message that says what is wrong. */
-export function validateConditions(c, project) {
+/**
+ * Validates a full conditions object (as stored). Throws a message that says what is wrong. With `only` ("loads:push", or '' for none) the body and part names
+ * are looked up for that one entry: an older entry whose body has gone since is reported by the analysis (setup.js), and does not stop other edits.
+ */
+export function validateConditions(c, project, { only = null } = {}) {
   if (!c || typeof c !== 'object') throw new Error('conditions must be an object');
   const a = c.ambient || {};
   num(a.temperature_K, 'ambient temperature (K)', 200, 1000);
@@ -39,20 +43,21 @@ export function validateConditions(c, project) {
   if (!DIRS.includes(a.gravity)) throw new Error(`gravity direction must be one of ${DIRS.join(', ')}`);
   const ids = new Set(), seen = (id, kind) => { if (!ID.test(id || '')) throw new Error(`${kind}: id must be 1 to 40 characters of A-Z a-z 0-9 _ . -`); if (ids.has(kind + id)) throw new Error(`${kind}: duplicate id "${id}"`); ids.add(kind + id); };
   const pcb = new Set(((project && project.pcb && project.pcb.components) || []).map((x) => x.name));
-  const bodies = new Set(Object.keys((project && project.bodies) || {}));
+  const bodies = bodyNames(project), look = (list, id) => !!project && (only === null || only === `${list}:${id}`), noBody = (b) => bodies.size > 0 && !bodies.has(b);
   for (const h of c.heat || []) {
     seen(h.id, 'heat');
     num(h.power_W, `heat source ${h.id}: power while on (W)`, 0, 5000);
     validateUse(h.use, `heat source ${h.id}: use`);
     const t = h.target || {};
     if (t.pcb == null === (t.body == null)) throw new Error(`heat source ${h.id}: give exactly one of target.pcb or target.body`);
-    if (t.pcb != null && project && !pcb.has(t.pcb)) throw new Error(`heat source ${h.id}: no PCB component "${t.pcb}"`);
-    if (t.body != null && project && bodies.size && !bodies.has(t.body)) throw new Error(`heat source ${h.id}: no body "${t.body}"`);
+    if (t.pcb != null && look('heat', h.id) && !pcb.has(t.pcb)) throw new Error(`heat source ${h.id}: no PCB component "${t.pcb}"`);
+    if (t.body != null && look('heat', h.id) && noBody(t.body)) throw new Error(`heat source ${h.id}: no body "${t.body}"`);
   }
   for (const m of c.mounts || []) {
     seen(m.id, 'mount');
     if (!['contact', 'fixed', 'slider'].includes(m.kind)) throw new Error(`mount ${m.id}: kind must be contact, fixed or slider`);
     if (typeof m.body !== 'string' || !m.body) throw new Error(`mount ${m.id}: needs a body`);
+    if (look('mounts', m.id) && noBody(m.body)) throw new Error(`mount ${m.id}: no body "${m.body}"`);
     if (!FACES.includes(m.face)) throw new Error(`mount ${m.id}: face must be one of ${FACES.join(', ')}`);
     if (m.box != null && !(Array.isArray(m.box) && m.box.length === 6 && m.box.every(Number.isFinite))) throw new Error(`mount ${m.id}: box must be [x0,x1,y0,y1,z0,z1] in mm`);
     if (m.kind === 'contact') num(m.conductance_W_m2K, `mount ${m.id}: contact conductance (W/m²K)`, 0, 1e6);
@@ -60,6 +65,7 @@ export function validateConditions(c, project) {
   for (const l of c.loads || []) {
     seen(l.id, 'load');
     if (!['force', 'pressure', 'acceleration'].includes(l.kind)) throw new Error(`load ${l.id}: kind must be force, pressure or acceleration`);
+    if (l.kind !== 'acceleration' && l.body && look('loads', l.id) && noBody(l.body)) throw new Error(`load ${l.id}: no body "${l.body}"`);
     if (l.kind === 'force') {
       if (!(Array.isArray(l.vector_N) && l.vector_N.length === 3 && l.vector_N.every(Number.isFinite))) throw new Error(`load ${l.id}: vector_N must be [fx, fy, fz] in newtons`);
       if (Math.hypot(...l.vector_N) > 1e6) throw new Error(`load ${l.id}: force larger than 1 MN`);

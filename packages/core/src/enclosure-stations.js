@@ -6,6 +6,8 @@
 // The op checks, before anything is built, that the wall stays at least `wall` (never under 1.2 mm) and the clearance around every part along
 // the edited segments; the exact check after the build is still the judge (the enclosure's own scorecard).
 import { coord, frameOf, componentBox } from '../templates/pcb-enclosure/generate.js';
+import { fieldValue } from './expr.js';
+import { autoRows } from './vent-rows.js';
 
 export const MIN_WALL = 1.2;
 const COLS = [['x_mm', 0], ['half_width_bottom_mm', 1], ['half_width_top_mm', 2], ['y_bottom_mm', 3], ['y_top_mm', 4], ['radius_bottom_mm', 5], ['radius_top_mm', 6], ['center_z_mm', 7]];
@@ -14,7 +16,7 @@ const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; 
 
 const encOf = (P) => P.features.find((f) => f.type === 'enclosure' && f.spec && f.spec.stations);
 function refOf(P, f) {
-  const sp = f.spec || {}, wall = num(f.wall, 1.6), clearance = num(f.clearance, 0.3);
+  const sp = f.spec || {}, wall = fieldValue(P, f.wall, 1.6), clearance = fieldValue(P, f.clearance, 0.3);
   return { ref: frameOf(P.pcb || {}, { wall, clearance, xRear: sp.xRear ?? null, xFront: sp.xFront ?? null }), wall, clearance };
 }
 const tableKey = (style) => (style === 'bullet' ? 'bullet' : style === 'organic' ? 'organic' : 'monolith');
@@ -26,7 +28,7 @@ export function stationsForAI(P) {
   let ref; try { ref = refOf(P, f).ref; } catch (_) { return undefined; }
   return {
     style, frame: 'x along the length (front at small x), y up, z across. Symmetric about z = center_z_mm; edit with set_enclosure_stations.',
-    wall_mm: num(f.wall, 1.6), clearance_mm: num(f.clearance, 0.3), min_wall_mm: MIN_WALL,
+    wall_mm: fieldValue(P, f.wall, 1.6), clearance_mm: fieldValue(P, f.clearance, 0.3), min_wall_mm: MIN_WALL,
     stations: tab.map((r, i) => { const o = { i }; for (const [name, c] of COLS) o[name] = c === 0 ? r2(coord(r[0], ref)) : r2(num(r[c], 0)); return o; }),
   };
 }
@@ -37,6 +39,18 @@ function profileAt(st, x) {
   let i = 0; while (i < st.length - 2 && x > st[i + 1].x) i++;
   const a = st[i], b = st[i + 1], t = b.x === a.x ? 0 : (x - a.x) / (b.x - a.x), L = (u, v) => u + (v - u) * t;
   return { hb: L(a.hb, b.hb), ht: L(a.ht, b.ht), yb: L(a.yb, b.yb), yt: L(a.yt, b.yt), zc: L(a.zc, b.zc) };
+}
+
+/** The connector openings go through the outer face wherever the section table puts it: each box is stretched to end 2 mm outside (never shortened). */
+export function reachPorts(P, f = encOf(P)) {
+  const tab = f && f.spec && f.spec.stations && (f.spec.stations[tableKey(f.style)] || f.spec.stations.monolith); if (!tab) return;
+  let ref; try { ref = refOf(P, f).ref; } catch (_) { return; }
+  const q = tab.map((r) => ({ x: coord(r[0], ref), h: Math.max(num(r[1], 0), num(r[2], 0)), yb: num(r[3], 0), yt: num(r[4], 0), z: num(r[7], 0) })), M = Math.max, m = Math.min;
+  const face = { '-x': m(...q.map((s) => s.x)), '+y': M(...q.map((s) => s.yt)), '-y': m(...q.map((s) => s.yb)), '+z': M(...q.map((s) => s.z + s.h)), '-z': m(...q.map((s) => s.z - s.h)) };
+  for (const c of (P.pcb && P.pcb.components) || []) {
+    const d = c.opening, cut = d && face[d] !== undefined && (P.pcb.cutouts || []).find((x) => x.name === 'port: ' + c.name && x.box); if (!cut) continue;
+    const i = 2 * 'xyz'.indexOf(d[1]) + (d[0] === '+' ? 1 : 0); cut.box[i] = d[0] === '+' ? M(cut.box[i], r2(face[d] + 2)) : m(cut.box[i], r2(face[d] - 2));
+  }
 }
 
 /** Apply set_enclosure_stations to the project P (already a clone). Returns the log lines. Throws a plain sentence on a bad edit. */
@@ -81,6 +95,10 @@ export function setStations(P, op) {
     }
   }
   f.spec.stations[style] = next;
+  // a face that moved takes its own row of vents along, and the openings still have to reach through it
+  const by = { top: Math.max(...rows.map((s) => s.yt)) - Math.max(...tab.map((r) => num(r[4]))), low: Math.min(...rows.map((s) => s.yb)) - Math.min(...tab.map((r) => num(r[3]))) };
+  for (const { key, f: v } of autoRows(P)) if (Math.abs(by[key] || 0) > 1e-6 && Array.isArray(v.pos) && !v.locked) v.pos = [v.pos[0], Number.isFinite(Number(v.pos[1])) ? String(r2(Number(v.pos[1]) + by[key])) : `(${v.pos[1]}) + ${r2(by[key])}`, v.pos[2]];
+  reachPorts(P, f);
   f.spec.stationsEdited = true; // design_enclosure rebuilds the table from the parts and replaces these edits
   log.push(`~ stations ${[...touched].sort((a, b) => a - b).join(', ')} of the ${style} section`);
   return log;

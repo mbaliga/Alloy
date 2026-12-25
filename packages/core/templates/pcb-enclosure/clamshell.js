@@ -7,7 +7,7 @@
 // Frame as the sleeve (generate.js): x = length, y = up, z = width. The base is returned as `shell` and the lid as `cap`, so the bodies keep
 // their names (Shell, Cap) and everything that reads them keeps working.
 //
-//   clamshellPlan(pcb, enc, st, ref) -> { mode, yp, board, bolts, clamps, lip, need: { dyTop, dyBottom }, margin, blocked, notes }   (pure numbers)
+//   clamshellPlan(pcb, enc, st, ref) -> { mode, yp, board, bolts, clamps, lip, need: { dyTop, dyBottom }, margin, blocked, notes, unused, skipped }   (pure numbers)
 //   generateClamshell(k, pcb, enc, ctx) -> { shell, cap, outer, keepouts, xFront, xRear, stations, warnings, timings, plan, architecture }
 //
 // enc.clamshell (from the enclosure's spec.clamshell, written by design_enclosure): { holes: [{ x, z, d, name }], lipH, lipGap, bossR, screwL }.
@@ -135,19 +135,21 @@ export function clamshellPlan(pcb, enc, st, ref) {
   const bb = board.box, yp = bb[3];
   const lip = { h: Number.isFinite(cs.lipH) ? cs.lipH : CLAM.lipH, g: Number.isFinite(cs.lipGap) ? cs.lipGap : CLAM.lipGap };
   const holes = Array.isArray(cs.holes) ? cs.holes : [];
-  const usable = [];
-  for (const h of holes) {
+  const usable = [], unused = []; // unused: the holes that take no screw, each with its reason
+  for (const [hi, h] of holes.entries()) {
+    const skip = (reason) => unused.push({ name: h.name || `hole ${hi + 1}`, reason });
     const fa = fastenerForHole(+h.d);
-    if (!fa) { notes.push(`mounting hole ${h.name || ''} (${h.d} mm) is too small for an M2 screw: not used`.replace('  ', ' ')); continue; }
-    if (!(h.x > bb[0] && h.x < bb[1] && h.z > bb[4] && h.z < bb[5])) { notes.push(`mounting hole ${h.name || ''} is not on the board: not used`.replace('  ', ' ')); continue; }
+    if (!fa) { skip(`too small for an M2 screw (${h.d} mm, needs 2.2)`); notes.push(`mounting hole ${h.name || ''} (${h.d} mm) is too small for an M2 screw: not used`.replace('  ', ' ')); continue; }
+    if (!(h.x > bb[0] && h.x < bb[1] && h.z > bb[4] && h.z < bb[5])) { skip('not on the board'); notes.push(`mounting hole ${h.name || ''} is not on the board: not used`.replace('  ', ' ')); continue; }
     // a part (with its clearance) over or under the hole leaves no room for the boss or the standoff
     const bR = Number.isFinite(cs.bossR) ? cs.bossR : r2(1.2 * NOMINAL[fa]);
     const inWay = (pcb.components || []).find((c) => c !== board && c.role !== 'board' && (() => { const b = componentBox(c), cc = ccOf(pcb, enc, c); return circleHitsRect(+h.x, +h.z, bR + 0.1, [b[0] - cc, b[1] + cc, b[2], b[3], b[4] - cc, b[5] + cc]); })());
-    if (inWay) { notes.push(`mounting hole ${h.name || ''} is covered by ${inWay.name}: no room for a screw boss there, not used`.replace('  ', ' ')); continue; }
+    if (inWay) { skip(`covered by ${inWay.name}, no room for a screw boss`); notes.push(`mounting hole ${h.name || ''} is covered by ${inWay.name}: no room for a screw boss there, not used`.replace('  ', ' ')); continue; }
     const cand = { kind: 'board', name: h.name || `hole ${usable.length + 1}`, x: +h.x, z: +h.z, fastener: fa, holeD: +h.d };
     // the boss and its wall have to stay inside the case: a hole hard against a rounded corner leaves the boss open to the outside
     const lv = boltLevels(cand, st, cs, yp, bb);
     if (lv.tip != null && !ringInside(st, lv.x, lv.z, lv.pilotR + CLAM.bossWall + 0.1, lv.ySplitTop, lv.tip, lv.tip + CLAM.tipGap + CLAM.topSkin)) {
+      skip('too close to the outer wall for a screw boss');
       notes.push(`mounting hole ${h.name || ''} is too close to the case's outer wall for a screw boss with a ${CLAM.bossWall} mm wall: not used`.replace('  ', ' '));
       continue;
     }
@@ -155,6 +157,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
   }
   const mode = !cs.noScrews && usable.length >= 2 ? 'holes' : 'clamps'; // cs.noScrews (E4 snap-fit): edge clamps and no screws at all
   if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) notes.push('only one usable mounting hole: one screw cannot locate the board, so it is held by edge clamps');
+  if (mode === 'clamps' && usable.length === 1 && !cs.noScrews) unused.push({ name: usable[0].name, reason: 'one screw alone cannot locate the board' });
   let bolts = [], clamps = [], margin = 0; const blocked = []; // blocked: the ends where an opening takes a case screw's place
   const fastener = FASTENERS[enc.fastener] ? enc.fastener : 'M2';
   if (mode === 'holes') bolts = usable;
@@ -204,7 +207,7 @@ export function clamshellPlan(pcb, enc, st, ref) {
   let dyBottom = 0, dyTop = 0;
   for (const b of bolts) dyBottom = Math.max(dyBottom, b.yHS + 1.0 - b.ySplitBase);
   for (const b of bolts) if (b.tip != null) dyTop = Math.max(dyTop, b.tip + CLAM.tipGap + CLAM.topSkin - b.yt);
-  return { mode, yp, board: bb, bolts, clamps, lip, margin, blocked, need: { dyTop: r2(Math.max(dyTop, 0)), dyBottom: r2(Math.max(dyBottom, 0)) }, notes, fastener };
+  return { mode, yp, board: bb, bolts, clamps, lip, margin, blocked, need: { dyTop: r2(Math.max(dyTop, 0)), dyBottom: r2(Math.max(dyBottom, 0)) }, notes, unused, skipped: +cs.skipped || 0, fastener };
 }
 
 /** Section values of one station, shrunk by d (the closed inset, without the sleeve's move of the end stations). */

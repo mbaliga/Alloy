@@ -4,6 +4,8 @@
 //   organicAdd             handles a chosen entry
 //   openRecipes            the recipe chooser (a sheet)
 //   organicInspector       ring table, path table, primitive table and the twist / taper / bulge sliders
+import { unitWord, showValue, readValue } from './fields.js';
+import { TABLE_UNITS } from '../../packages/core/src/field-units.js';
 import { RECIPES, RECIPE_IDS } from '../../packages/core/src/organic-ai.js';
 import { ORGANIC_TYPES } from '../../packages/core/src/organic-types.js';
 
@@ -75,7 +77,7 @@ const SLIDERS = [
 export function organicInspector(box, f, ctx) {
   const { h, locked } = ctx;
   if (!ORGANIC_TYPES[f.type]) return;
-  const cell = (val, onchange, w = 54, key = '') => h('input', { value: String(val), spellcheck: 'false', disabled: locked, class: 'tc', style: `width:${w}px`, 'data-c': key, onchange: (e) => onchange(numOrExpr(e.target.value)) });
+  const len = unitWord('mm'), cell = (val, onchange, w = 54, key = '', unit = '') => h('input', { value: String(showValue(val, unit)), spellcheck: 'false', disabled: locked, class: 'tc', style: `width:${w}px`, 'data-c': key, onchange: (e) => onchange(numOrExpr(readValue(e.target.value, unit))) });
   const table = (title, tip, head, rows, extra) => {
     const [tb, tt] = ctx.tipToggle(tip);
     box.append(h('div', { class: 'sub org-sub' }, title, tb), tt);
@@ -94,19 +96,19 @@ export function organicInspector(box, f, ctx) {
     }
     const rings = f.sections.rings;
     const keys = ['t', 'rx', 'ry', 'exp', 'poly', 'rot', 'scale'];
-    table('Rings', 'One row per ring. t is height (0 to 1), rx and ry are radii (mm).', ['#', ...keys, ''],
+    table('Rings', `t runs 0 to 1; rx and ry are in ${len}, rot in degrees.`, ['#', ...keys, ''],
       rings.map((r, i) => h('div', { class: 'orgrow', 'data-ring': i },
         h('span', { class: 'ix' }, String(i)),
-        ...keys.map((k) => cell(r[k], (v) => ctx.ops([{ op: 'set_section', feature: f.id, index: i, set: { [k]: v } }]), 48, k)),
+        ...keys.map((k) => cell(r[k], (v) => ctx.ops([{ op: 'set_section', feature: f.id, index: i, set: { [k]: v } }]), 48, k, TABLE_UNITS.ring[k])),
         h('span', { class: 'rowacts' },
           h('button', { type: 'button', class: 'mini', title: 'Add a ring after this one', disabled: locked || i >= rings.length - 1, 'data-act': 'ring-add', onclick: () => ctx.ops([{ op: 'set_section', feature: f.id, index: i, action: 'insert' }]) }, '+'),
           h('button', { type: 'button', class: 'mini', title: 'Remove this ring', disabled: locked || i === 0 || i === rings.length - 1, 'data-act': 'ring-del', onclick: () => ctx.ops([{ op: 'set_section', feature: f.id, index: i, action: 'remove' }]) }, '−')))));
   } else if (f.type === 'ribbon') {
     const pts = f.path.pts;
-    table('Path points', 'Spline control points (mm). The ribbon follows them in order.', ['#', 'x', 'y', 'z', ''],
+    table('Path points', `Spline control points (${len}). The ribbon follows them in order.`, ['#', 'x', 'y', 'z', ''],
       pts.map((p, i) => h('div', { class: 'orgrow', 'data-pt': i },
         h('span', { class: 'ix' }, String(i)),
-        ...[0, 1, 2].map((k) => cell(p[k], (v) => { const q = p.slice(); q[k] = v; ctx.ops([{ op: 'set_path_point', feature: f.id, index: i, point: q }]); }, 62, 'xyz'[k])),
+        ...[0, 1, 2].map((k) => cell(p[k], (v) => { const q = p.slice(); q[k] = v; ctx.ops([{ op: 'set_path_point', feature: f.id, index: i, point: q }]); }, 62, 'xyz'[k], TABLE_UNITS.path)),
         h('span', { class: 'rowacts' },
           h('button', { type: 'button', class: 'mini', title: 'Add a point after this one', disabled: locked || i >= pts.length - 1, 'data-act': 'pt-add', onclick: () => ctx.ops([{ op: 'set_path_point', feature: f.id, index: i, action: 'insert' }]) }, '+'),
           h('button', { type: 'button', class: 'mini', title: 'Remove this point', disabled: locked || pts.length <= 2, 'data-act': 'pt-del', onclick: () => ctx.ops([{ op: 'set_path_point', feature: f.id, index: i, action: 'remove' }]) }, '−')))));
@@ -115,13 +117,13 @@ export function organicInspector(box, f, ctx) {
     const desc = (p) => (p.t === 'sphere' ? ['c', 'r'] : p.t === 'capsule' ? ['a', 'b', 'r'] : ['c', 'size', 'r']);
     const addBtn = h('div', { class: 'orgadd' }, ['sphere', 'capsule', 'rbox'].map((t) => h('button', { type: 'button', class: 'mini wide', disabled: locked, 'data-act': 'prim-add-' + t,
       onclick: () => ctx.ops([{ op: 'set_blend_primitive', action: 'insert', feature: f.id, primitive: t === 'sphere' ? { t, c: [0, 0, 20], r: 12 } : t === 'capsule' ? { t, a: [0, 0, 10], b: [30, 0, 10], r: 8 } : { t, c: [0, 0, 10], size: [30, 20, 12], r: 5 } }]) }, '+ ' + t)));
-    table('Primitives', 'Shapes fused by smooth union. add joins, sub carves. Vectors are mm; r is the radius.', ['#', 'kind', 'mode', 'values', ''],
+    table('Primitives', 'Shapes fused by smooth union. add joins, sub carves. r is the radius; all sizes are ' + len + '.', ['#', 'kind', 'mode', 'values', ''],
       list.map((p, i) => h('div', { class: 'orgrow prim', 'data-prim': i },
         h('span', { class: 'ix' }, String(i)), h('span', {}, p.t),
         h('select', { disabled: locked, 'data-c': 'mode', onchange: (e) => ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, primitive: { mode: e.target.value } }]) }, ['add', 'sub'].map((m) => h('option', { value: m, selected: p.mode === m }, m))),
         h('span', { class: 'pv' }, desc(p).map((k) => Array.isArray(p[k])
-          ? h('span', { class: 'v3' }, p[k].map((v, a) => cell(v, (nv) => { const q = p[k].slice(); q[a] = nv; ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, primitive: { [k]: q } }]); }, 44, k + 'xyz'[a])))
-          : cell(p[k], (v) => ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, primitive: { [k]: v } }]), 44, k))),
+          ? h('span', { class: 'v3' }, p[k].map((v, a) => cell(v, (nv) => { const q = p[k].slice(); q[a] = nv; ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, primitive: { [k]: q } }]); }, 44, k + 'xyz'[a], TABLE_UNITS.prim[k])))
+          : cell(p[k], (v) => ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, primitive: { [k]: v } }]), 44, k, TABLE_UNITS.prim[k]))),
         h('span', { class: 'rowacts' }, h('button', { type: 'button', class: 'mini', title: 'Remove this primitive', disabled: locked || list.length <= 1, 'data-act': 'prim-del', onclick: () => ctx.ops([{ op: 'set_blend_primitive', feature: f.id, index: i, action: 'remove' }]) }, '−')))), addBtn);
   }
 }

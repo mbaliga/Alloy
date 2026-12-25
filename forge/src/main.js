@@ -31,9 +31,12 @@ import { mountAskFocus, focusForAI, focusFromHit, focusFromSelection, selectionK
 import { isUndoText, plainLabel as focusPlainLabel, plainPartName } from './local-focus.js';
 import { runFocusPrompt } from './focus-run.js';
 import { openingPickBoxes } from './focus-open.js';
-import { describeHit, distanceRows } from './measure-hover.js';
+import { describeHit, distanceRows, xyzText } from './measure-hover.js';
 import { mountViewport } from './viewport.js';
-import { loadUnits, getUnits, setUnits, fmtLen, fmtLens, parseLen, toUnit, fromUnit } from './units.js';
+import { isPlain, unitWord, showValue, readValue, showResult, paramUnit, showMm, readMm } from './fields.js';
+import { wizardProblems } from '../../packages/core/src/box-lid.js';
+import { unitOf } from '../../packages/core/src/field-units.js';
+import { loadUnits, getUnits, setUnits, fmtLen, fmtLens } from './units.js';
 import { mountStatusBar } from './statusbar.js';
 import { mountViewKit } from './viewkit.js';
 import { nativePlatform, saveNative, statusBarFor, readyNative } from '../../packages/core/src/native.js';
@@ -101,7 +104,8 @@ import { createActivity } from './loop-activity.js';
 import { mountNoKeyLine } from './nokey.js';
 import { mountHintRow } from './hint-row.js';
 import { createResultCache, idbStore as idbResultStore, memoryStore as memResultStore } from './analysis/cache.js';
-import { DEFAULT_DENSITY } from '../../packages/core/src/tokens.js';
+import { readProjectSettings } from './project-settings.js';
+import { assumedText, densityText, massOf, weightOf } from '../../packages/core/src/weight.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -123,11 +127,7 @@ const keep = createKeep({ name: 'alloy-forge' }), tabs = createTabs(store), work
 let statusBar = null, actx = null, soundOn = store.get('sound') !== '0';
 loadUnits();
 const setSound = (on) => { soundOn = !!on; store.set('sound', soundOn ? '1' : '0'); const c = $('#s-sound'); if (c) c.checked = soundOn; };
-// lengths: stored in mm; a field in a non-mm unit shows and takes the unit chosen in the status bar. An explicit suffix ('1.5in') always wins.
-const isLenField = (fd) => /\bmm\b/.test((fd && fd.tip) || '');
-const fieldShow = (fd, v) => (isLenField(fd) && getUnits().len !== 'mm' && isPlain(v) ? String(+toUnit(+v).toFixed(5)) : v ?? '');
-const SUFFIX = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*(?:mm|cm|m|in|ft|"|')\s*$/i;
-function lenText(text, isLen) { if (SUFFIX.test(text)) return String(+parseLen(text).toFixed(6)); if (isLen && getUnits().len !== 'mm' && isPlain(text)) return String(+fromUnit(+text).toFixed(6)); return text; }
+// which fields are lengths, and how they are shown and typed: src/fields.js
 function blip(f = 660, d = 0.04) {
   if (!soundOn) return;
   try {
@@ -321,7 +321,6 @@ function preview(p) {
 
 // ───────────────────────── helpers ─────────────────────────
 const r3 = (v) => +(+v).toFixed(3);
-const isPlain = (e) => /^\s*-?\d+(\.\d+)?\s*$/.test(String(e));
 function isExpr(text) {
   if (String(text).trim() === '') return true;
   try { checkSyntax(text); makeScope(S.project.params).ev(text); return true; } catch (_) { return false; }
@@ -523,10 +522,10 @@ function renderParams() {
   const box = $('#p-params'); box.textContent = '';
   const vals = S.result?.params || {};
   S.project.params.forEach((p, i) => {
-    const v = vals[p.name], pw = paramLabel(p.name), len = pw.unit === 'mm', pl = len ? { ...pw, text: `${pw.name}, ${getUnits().len}` } : pw, value = len ? fieldShow({ tip: 'mm' }, p.expr) : p.expr;
+    const v = vals[p.name], pw = paramLabel(p.name), un = paramUnit(S.project, p.name), len = un === 'mm', pl = { ...pw, unit: un, text: un ? `${pw.name}, ${unitWord(un)}` : pw.name }, value = showValue(p.expr, un);
     const free = () => { const by = lockedUsers(S.project, p.name); if (by.length) { say(`${pl.name} also sets the size of ${by.slice(0, 3).map((f) => f.name).join(', ')}, which you locked. Unlock it first.`); blip(150, 0.1); } return !by.length; };
     const inp = h('input', { class: 'pe', value, 'aria-label': pl.text, title: `${pl.text} (variable ${p.name})`, spellcheck: 'false', disabled: !!p.locked,
-      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, len, prev: value, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }); } });
+      onchange: (e) => { if (!free()) { e.target.value = value; return; } fieldInput(e.target, { kind: 'param', name: p.name, unit: un, prev: value, apply: (expr, np) => { np.params.find((q) => q.name === p.name).expr = String(expr); } }); } });
     box.append(h('div', { class: 'prow' + (p.locked ? ' locked' : '') },
       h('span', { class: 'pn', title: `${pl.text} (variable ${p.name})` }, pl.text), inp,
       h('span', { class: 'pv' }, isPlain(p.expr) ? '' : Number.isFinite(v) ? '= ' + (pl.unit === 'mm' ? fmtLen(v) : +v.toFixed(3)) : '= ?'),
@@ -547,7 +546,7 @@ function renderParams() {
 
 // Every numeric input accepts a number, an expression — or plain words, which the model turns into an expression.
 async function fieldInput(input, o) {
-  const text = lenText(input.value, !!o.len);
+  const text = readValue(input.value, o.unit);
   const vec = o.kind === 'vec3';
   if (isExpr(text)) {
     const np = clone(S.project);
@@ -599,7 +598,7 @@ function renderInspector() {
   const T = typeOf(f);
   const lk = featureLocked(S.project, f);
   const set = (k, v) => { const np = clone(S.project); np.features.find((x) => x.id === f.id)[k] = v; commit(np); };
-  const resolved = (e) => { try { return isPlain(e) || e === '' ? '' : '= ' + +scope.ev(e).toFixed(3); } catch (_) { return '= ?'; } };
+  const resolved = (e, u) => { try { return isPlain(e) || e === '' ? '' : showResult(scope.ev(e), u); } catch (_) { return '= ?'; } };
   const [ib, it] = tipToggle(T.desc);
   box.append(h('div', { class: 'ihead' }, h('b', {}, T.label), ib,
     h('span', { class: 'acts' },
@@ -619,22 +618,23 @@ function renderInspector() {
     if (fd.show && !fd.show(f)) continue;
     if (fd.kind === 'json' && T.organic) continue; // ORGANIC: edited by the tables below
     const [tb, tt] = fd.tip ? tipToggle(fd.tip) : [null, null];
-    const label = h('label', {}, h('span', { class: 'lb' }, fd.k), tb);
+    const un = unitOf(fd, f), uw = unitWord(un);
+    const label = h('label', {}, h('span', { class: 'lb' }, fd.k), uw ? h('span', { class: 'un' }, uw) : null, tb);
     let ctl;
     if (fd.kind === 'enum') ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, fd.opts.map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
     else if (fd.kind === 'vec3') {
-      ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: fieldShow(fd, f[fd.k][i]), spellcheck: 'false', title: resolved(f[fd.k][i]), disabled: lk, 'data-f': fd.k + i,
-        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, len: isLenField(fd), prev: f[fd.k][i],
+      ctl = h('div', { class: 'vec' }, [0, 1, 2].map((i) => h('input', { value: showValue(f[fd.k][i], un), spellcheck: 'false', title: resolved(f[fd.k][i], un), disabled: lk, 'data-f': fd.k + i,
+        onchange: (e) => fieldInput(e.target, { kind: 'vec3', field: fd.k, unit: un, prev: showValue(f[fd.k][i], un),
           apply: (_, np, text) => { np.features.find((x) => x.id === f.id)[fd.k][i] = text; },
           applyVec: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) })));
     } else if (fd.kind === 'num') {
-      ctl = h('input', { value: fieldShow(fd, f[fd.k]), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
-        oninput: (e) => { if (!isPlain(e.target.value) || isLenField(fd) && getUnits().len !== 'mm') return; const np = clone(S.project); np.features.find((x) => x.id === f.id)[fd.k] = e.target.value.trim(); preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
-        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, len: isLenField(fd), prev: f[fd.k], apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
+      ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk, 'data-f': fd.k,
+        oninput: (e) => { if (!isPlain(e.target.value) || un === 'mm' && getUnits().len !== 'mm') return; const np = clone(S.project); np.features.find((x) => x.id === f.id)[fd.k] = e.target.value.trim(); preview(np); }, // typing is live: the part rebuilds as you type, Enter / leaving the field is the one undo step
+        onchange: (e) => fieldInput(e.target, { kind: 'num', field: fd.k, unit: un, prev: showValue(f[fd.k], un), apply: (ex, np) => { np.features.find((x) => x.id === f.id)[fd.k] = ex; } }) });
     } else if (fd.kind === 'pts') ctl = pointTable(h, f, lk, (n) => set(fd.k, n), () => (S.project.features.find((x) => x.id === f.id) || f)[fd.k]);
     else if (pickList(fd, f, S.project, S.result)) ctl = h('select', { disabled: lk, 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) }, pickList(fd, f, S.project, S.result).map((o) => h('option', { value: o, selected: f[fd.k] === o }, o === '' ? '—' : o)));
-    else ctl = h('input', { value: f[fd.k] ?? '', spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, e.target.value) });
-    const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k])) : null;
+    else ctl = h('input', { value: showValue(f[fd.k], un), spellcheck: 'false', disabled: lk && fd.k !== 'name', 'data-f': fd.k, onchange: (e) => set(fd.k, un ? readValue(e.target.value, un) : e.target.value) });
+    const val = fd.kind === 'num' ? h('span', { class: 'rv' }, resolved(f[fd.k], un)) : null;
     box.append(h('div', { class: 'fld' + (fd.kind === 'vec3' ? ' v3' : '') }, label, ctl, val, tt));
   }
   if (T.organic) organicInspector(box, f, { h, tipToggle, locked: lk, set, ops: (ops) => { try { commit(applyOps(S.project, ops, { actor: 'user' }).project); } catch (e) { say(String(e.message || e)); renderInspector(); } } }); // ORGANIC
@@ -654,7 +654,6 @@ function renderBodyInspector(box) {
   const m = (S.project.bodies || {})[name] || {};
   const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
   const ctr = b.bbox.max.map((v, i) => r3((v + b.bbox.min[i]) / 2));
-  const dens = S.project.settings.density;
   const addF = (type, over) => {
     if (m.locked) return say('Body is locked.');
     const np = clone(S.project); const f = defaultFeature(type, { body: name, ...over }); np.features.push(f); S.sel = f.id; commit(np); blip(900);
@@ -670,7 +669,8 @@ function renderBodyInspector(box) {
   box.append(h('div', { class: 'facts' },
     h('div', {}, h('span', {}, 'size'), fmtLens(sz, { dec: Math.max(2, getUnits().dec) })),
     h('div', {}, h('span', {}, 'centre'), fmtLens(ctr, { sep: ', ', dec: Math.max(2, getUnits().dec) })),
-    b.ghost ? null : h('div', {}, h('span', {}, 'volume'), `${(b.volume / 1000).toFixed(2)} cm³ · ${(b.volume / 1000 * dens).toFixed(1)} g`),
+    b.ghost ? null : h('div', {}, h('span', {}, 'volume'), `${(b.volume / 1000).toFixed(2)} cm³`),
+    b.ghost ? null : h('div', {}, h('span', {}, 'weight'), `${massOf(S.project, name, b.volume).toFixed(1)} g (${densityText(S.project, [name])})`),
     h('div', {}, h('span', {}, 'triangles'), String(b.tris))));
   if (!b.ghost) {
     box.append(h('div', { class: 'sub' }, 'Transform'));
@@ -690,11 +690,9 @@ function renderBodyInspector(box) {
 
 function renameBody(from, to) {
   if (!to || to === from || to === '*') return renderInspector();
-  if ((S.result?.bodies || []).some((b) => b.name === to)) { say(`A body called ${to} already exists.`); return renderInspector(); }
-  const np = clone(S.project);
-  np.features.forEach((f) => { if (f.body === from) f.body = to; if (f.type === 'split' && f.other === from) f.other = to; });
-  if (np.bodies?.[from]) { np.bodies[to] = np.bodies[from]; delete np.bodies[from]; }
-  S.selBody = to; commit(np); blip(800);
+  let r; try { r = applyOps(S.project, [{ op: 'rename_body', body: from, to }], { actor: 'user' }); } // the op reaches the loads, mounts, joints and steps that name the body
+  catch (e) { const m = String(e.message || e).split(' — ')[0]; say(m[0].toUpperCase() + m.slice(1) + '.'); blip(200, 0.08); renderInspector(); return renderPanes(); }
+  S.selBody = to; commit(r.project); blip(800);
 }
 
 /** "Drop to bed": one move transform on the body (a typed op, undoable; a locked body refuses it). */
@@ -707,16 +705,17 @@ function dropToBed(name) {
 function renderStats() {
   const R = S.result, box = $('#stats'); if (!R) return;
   box.textContent = '';
-  const pv = S.project.settings.printVolume, dens = S.project.settings.density;
+  const pv = S.project.settings.printVolume;
   for (const b of R.bodies) {
     const sz = b.bbox.max.map((v, i) => v - b.bbox.min[i]);
     const st = b.noPlate ? 'ok' : bedState(b.bbox, pv); // "too big" only when a side is longer than the print volume; under the bed or beside the plate is said as such (src/bed.js)
     const drop = st === 'below' || st === 'off' ? h('button', { class: 'chip', type: 'button', 'data-act': 'drop-to-bed', 'data-body': b.name, title: 'Move it onto the plate', onclick: () => dropToBed(b.name) }, 'Drop to bed') : null;
     box.append(h('div', { class: 'stat' + (S.selBody === b.name ? ' cur' : '') }, h('i', { style: `background:${b.color}` }), h('b', {}, b.name),
       h('span', { title: 'Size: width × depth × height' }, fmtLens(sz)),
-      h('span', {}, `${(b.volume / 1000 * dens).toFixed(1)} g`),
+      h('span', { 'data-weight': b.name }, `${massOf(S.project, b.name, b.volume).toFixed(1)} g`),
       st === 'ok' ? null : h('span', { class: 'warn', 'data-bed': st, title: bedTitle(st, b.bbox, pv) }, bedLabel(st)), drop));
   }
+  const guess = assumedText(S.project, R.bodies.map((b) => b.name)); if (guess) box.append(h('div', { class: 'stat', 'data-assumed': 'density' }, guess));
   if (R.fatal) box.append(h('div', { class: 'warn' }, R.fatal));
   const bad = Object.values(R.status).filter((s) => s.ok === false).length;
   if (bad) box.append(h('div', { class: 'warn' }, `${bad} feature${bad > 1 ? 's' : ''} failing`));
@@ -938,7 +937,7 @@ function renderPick() {
   const box = $('#pickbar'); box.textContent = '';
   if (S.mode === 'measure') {
     box.classList.add('measure');
-    const [a, b] = S.measure, pt = (p) => `X ${r1(p[0])}  Y ${r1(p[1])}  Z ${r1(p[2])} mm`;
+    const [a, b] = S.measure, pt = (p) => xyzText(p);
     box.append(h('div', { class: 'mht' }, 'Measure'));
     if (!a) box.append(h('div', { class: 'dim', id: 'mhint' }, 'Hover anything to see its sizes; tap two points for a distance.'));
     if (a) box.append(h('dl', { class: 'mhrows' }, h('dt', {}, 'Point 1'), h('dd', {}, pt(a)), ...(b ? [h('dt', {}, 'Point 2'), h('dd', {}, pt(b))] : [])));
@@ -951,7 +950,7 @@ function renderPick() {
   box.classList.remove('measure');
   if (S.mode === 'pick' && S.pick) {
     const p = S.pick;
-    box.append(h('span', {}, p.point.map(r2).join('  ')), h('span', { class: 'dim' }, `${p.body} ${axisOf(p.normal)}`),
+    box.append(h('span', {}, xyzText(p.point)), h('span', { class: 'dim' }, `${p.body} ${axisOf(p.normal)}`),
       h('button', { onclick: () => addAtPick('hole') }, '+ hole'), h('button', { onclick: () => addAtPick('standoff') }, '+ boss'));
     box.hidden = false; return;
   }
@@ -1090,22 +1089,26 @@ function openWizard() {
   body.append(h('p', { class: 'wlead' }, `A plain box and lid, sizes in ${getUnits().len}. It is not designed around a board file.`));
   const w = { ...WIZARD_DEFAULTS, ports: WIZARD_DEFAULTS.ports.map((p) => ({ ...p })) };
   const labels = { pcbL: 'PCB length', pcbW: 'PCB width', pcbT: 'PCB thickness', clr: 'Clearance', wall: 'Wall', floor: 'Floor', lidT: 'Lid', cornerR: 'Corner radius', innerH: 'Height above floor', standoffH: 'Standoff height', standoffD: 'Standoff Ø', screwD: 'Screw pilot Ø', holeInset: 'Mount hole inset', lipH: 'Lid lip', lipTol: 'Lip tolerance' };
-  const shown = (mm) => +toUnit(mm).toFixed(4), typed = (t) => fromUnit(parseFloat(t) || 0); // the unit picked in the status bar; the project itself is in mm
+  const shown = (mm) => showMm(mm), typed = (t) => readMm(t); // the unit picked in the status bar; the project itself is in mm
   const grid = h('div', { class: 'wgrid' });
-  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { type: 'number', step: 'any', value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); } })));
-  const portBox = h('div', { class: 'ports' });
+  for (const k of Object.keys(labels)) grid.append(h('label', {}, h('span', {}, labels[k]), h('input', { type: 'number', step: 'any', value: shown(w[k]), oninput: (e) => { w[k] = typed(e.target.value); judge(); } })));
+  const portBox = h('div', { class: 'ports' }), why = h('div', { id: 'wwhy', role: 'status' });
+  // sizes that cannot make a box that closes are refused here, with the reason and the size that would do (packages/core/src/box-lid.js)
+  const judge = () => { const l = wizardProblems(w, (v) => fmtLen(v)); why.textContent = ''; for (const p of l) why.append(h('div', { class: 'errbox', 'data-wizard-problem': p.key }, p.text)); $('#wgo').disabled = !!l.length; return !l.length; };
   const drawPorts = () => {
     portBox.textContent = '';
     w.ports.forEach((p, i) => portBox.append(h('div', { class: 'port' },
-      h('input', { value: p.name, class: 'pname', oninput: (e) => { p.name = e.target.value; } }),
-      h('select', { onchange: (e) => { p.side = e.target.value; } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, s))),
-      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `${p.name}: ${ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); } })),
-      h('button', { class: 'x', onclick: () => { w.ports.splice(i, 1); drawPorts(); } }, '×'))));
+      h('input', { value: p.name, class: 'pname', oninput: (e) => { p.name = e.target.value; judge(); } }),
+      h('select', { onchange: (e) => { p.side = e.target.value; judge(); } }, ['-y', '+y', '-x', '+x'].map((s) => h('option', { value: s, selected: s === p.side }, s))),
+      ...[['along', 'along'], ['z', 'lift'], ['w', 'w'], ['h', 'h']].map(([k, ph]) => h('input', { type: 'number', step: 'any', placeholder: ph, title: ph, 'aria-label': `${p.name}: ${ph}`, value: shown(p[k]), oninput: (e) => { p[k] = typed(e.target.value); judge(); } })),
+      h('button', { class: 'x', onclick: () => { w.ports.splice(i, 1); drawPorts(); judge(); } }, '×'))));
   };
   drawPorts();
   const [tb, tt] = tipToggle('Openings in the wall. Along is the offset from centre, lift the height above the board, w × h the size.');
-  body.append(grid, h('div', { class: 'sub' }, 'Wall cutouts', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); } }, '+ add')), tt, portBox);
+  body.append(grid, h('div', { class: 'sub' }, 'Wall cutouts', tb, h('button', { class: 'lnk', onclick: () => { w.ports.push({ name: 'Port', side: '-y', along: 0, z: 0, w: 8, h: 4 }); drawPorts(); judge(); } }, '+ add')), tt, portBox, why);
+  judge();
   $('#wgo').onclick = async () => {
+    if (!judge()) return;
     if (!isEmptyProject(S.project) && !await confirmReplace('Start a new enclosure')) return;
     const p = wizardProject({ ...w, name: S.project.name }); p.name = S.project.name; S.fitted = false; S.sel = null; S.selBody = null; commit(p); d.close(); blip(980);
   };
@@ -1147,7 +1150,7 @@ function openSettings(focus) {
   fillAi(); if (imgSettings) imgSettings.fill();
   $('#s-remember').checked = keysKept();
   $('#s-sound').checked = soundOn; $('#s-labels').checked = document.body.classList.contains('labels'); $('#s-edge').checked = document.body.classList.contains('vignette'); $('#s-triad').checked = !document.body.classList.contains('notriad'); $('#s-bloom').checked = document.body.classList.contains('bloom'); $('#s-detail').value = S.project.settings.detail; $('#s-density').value = S.project.settings.density;
-  $('#s-pv').value = S.project.settings.printVolume.join(',');
+  $('#s-pv').value = S.project.settings.printVolume.join(' × '); showSettingProblems({});
   $('#s-review').checked = store.get('reviewAI') !== '0';
   noKeyLine && noKeyLine.dismiss();
   $('#settings').showModal();
@@ -1170,7 +1173,17 @@ async function testKeyNow() {
 }
 const ownKeys = createOwnKeys((provider) => needsKey({ provider })); let shownProv = '';
 const keysKept = () => { try { const c = JSON.parse(store.get('cfg') || '{}'); return !!c.key || Object.values(c.own || {}).some((v) => v && v.key); } catch (_) { return false; } };
+const SETTING_FIELD = { detail: '#s-detail', density: '#s-density', printVolume: '#s-pv' };
+/** The reason under each project setting that could not be read, and the first of them in focus. */
+function showSettingProblems(problems) {
+  for (const [k, sel] of Object.entries(SETTING_FIELD)) { const el = $(sel), st = $(sel + '-st'), why = problems[k] || ''; st.textContent = why; st.hidden = !why; if (why) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid'); }
+  const first = Object.keys(SETTING_FIELD).find((k) => problems[k]); if (first) { const el = $(SETTING_FIELD[first]); el.scrollIntoView({ block: 'center' }); el.focus(); blip(200, 0.08); }
+}
+/** Saves the dialog. False when a project setting cannot be read: nothing is saved, and the field says why. */
 function saveSettings() {
+  const num = (sel) => ($(sel).validity.badInput ? '?' : $(sel).value); // a number field reads '' for letters: that is not a blank
+  const typed = readProjectSettings({ detail: num('#s-detail'), density: num('#s-density'), printVolume: $('#s-pv').value });
+  showSettingProblems(typed.problems); if (Object.keys(typed.problems).length) return false;
   const prev = S.cfg.provider, remember = $('#s-remember').checked;
   S.cfg = { provider: $('#s-provider').value, base: $('#s-base').value.trim(), model: $('#s-model').value.trim(), key: $('#s-key').value.trim() };
   if (prev !== S.cfg.provider && !$('#s-model').dataset.touched) S.cfg.model = PROVIDERS[S.cfg.provider].model;
@@ -1181,13 +1194,12 @@ function saveSettings() {
   store.set('reviewAI', $('#s-review').checked ? '1' : '0');
   store.set('labels', $('#s-labels').checked ? '1' : '0'); store.set('edge', $('#s-edge').checked ? 'vignette' : 'boxes'); store.set('triad', $('#s-triad').checked ? '1' : '0'); store.set('bloom', $('#s-bloom').checked ? '1' : '0'); chrome && (chrome.applyLabels(), chrome.applyEdge(), chrome.applyTriad(), chrome.applyBloom());
   const np = clone(S.project);
-  np.settings.detail = Math.max(8, Math.min(160, parseInt($('#s-detail').value) || 48));
-  np.settings.density = parseFloat($('#s-density').value) || DEFAULT_DENSITY;
-  const pv = $('#s-pv').value.split(',').map(parseFloat); if (pv.length === 3 && pv.every(Number.isFinite)) np.settings.printVolume = pv;
+  Object.assign(np.settings, typed.settings);
   if (JSON.stringify(np.settings) !== JSON.stringify(S.project.settings)) commit(np);
   const name = noModel(S.cfg) && S.cfg.provider !== 'rules' ? PROV_NAME.rules : PROV_NAME[S.cfg.provider];
   ux && ux.refresh(); noKeyLine && noKeyLine.refresh();
   ux2 && ux2.toast(S.cfg.key && !$('#s-remember').checked ? `Using ${name}. The key is kept for this visit only.` : `Saved on this device. Using ${name}.`, 3500);
+  return true;
 }
 
 // ───────────────────────── export / import ─────────────────────────
@@ -1394,7 +1406,7 @@ async function designGuard({ before, lead = '' } = {}) {
     const FLUSH_ROW = /^Sticks-out tips flush or proud$/, gate = (x) => ({ ...x, passed: x.checks.every((c) => c.pass || FLUSH_ROW.test(c.label || c.check || '')) });
     const check = async () => { await rebuildDone(); R = S.result; return R && typeof R.check === 'function' ? gate(await R.check({})) : { passed: true, checks: [] }; };
     const read = () => { const st = compactState(S.project); return { level: st ? st.level : 0, style: st ? st.style : '' }; };
-    const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, wall: +enc.wall, clearance: +enc.clearance, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
+    const redesign = async (o) => { const enc = S.project.features.find((f) => f.type === 'enclosure'); if (!enc || !asm) return; const r = applyOps(S.project, [{ op: 'design_enclosure', asset: asm, ...o }], { actor: 'user' }); S.project = r.project; scheduleRebuild(); renderTop(); };
     const out = await settle({ check, read, redesign });
     if (out.steps.length) addNote(out.steps.map(stepText).join(' '), null, rid);
     if (!out.passed) { if (replyCard && replyCard.id() !== rid) return false; /* a newer reply (the person went on to Heat) is not overwritten by a late verdict on the earlier request: the ops stay undoable */ say(L('This design fails the exact check: ' + bad(out.res).join('; ') + '. Undo, or ask for more room around the board.')); return false; }
@@ -1475,7 +1487,7 @@ async function sendPrompt() {
   }
   const convNote = S.convertNote || ''; S.convertNote = '';
   if (noModel(S.cfg)) { // no model: the words are read by rules (src/local-prompt.js) and become the same typed ops
-    const lp = localPlan(prompt, S.project);
+    const lp = localPlan(prompt, S.project, { bodies: (S.result && S.result.bodies) || [] });
     if (convNote) { lp.say = convNote + ' ' + lp.say; lp.lead = convNote; }
     if (!lp.understood) {
       if (!S.focus && /\b(this|these|that|here|it)\b/i.test(prompt)) { say('"' + prompt + '" is about one thing, and nothing is pointed at yet. Tap a part in the view (or a row in Layers) first, then say it again.', h('div', { class: 'chips' }, h('button', { class: 'chip', type: 'button', 'data-act': 'point', onclick: startPick }, 'Point at a part'))); return; }
@@ -1556,7 +1568,7 @@ async function boot() {
   const modelsUi = mountModels({ h, $, S, say, blip, applyCfg: (c) => { S.cfg = { ...S.cfg, ...c }; ownKeys.put(S.cfg.provider, S.cfg); store.set('cfg', JSON.stringify({ ...S.cfg, key: '', own: ownKeys.stored(keysKept()) })); if ($('#settings').open) fillAi(); ux && ux.refresh(); noKeyLine && noKeyLine.refresh(); } });
   $('#s-keys').onclick = () => chromeEnv.openShortcuts();
   $('#s-models').onclick = () => modelsUi.open(); $('#modelsclose').onclick = () => $('#modelsdlg').close();
-  $('#gear').onclick = openSettings; $('#sclose').onclick = () => { saveSettings(); $('#settings').close(); };
+  $('#gear').onclick = openSettings; $('#sclose').onclick = () => { if (saveSettings()) $('#settings').close(); };
   $('#settings').addEventListener('close', () => { offlineUi && offlineUi.dismissFirst && offlineUi.dismissFirst(); }); // Done or Esc: the first-run offline note goes with the no-key line (the demo script, step 0)
   $('#s-provider').addEventListener('change', () => { // every provider has its own key, address and model
     const to = $('#s-provider').value, v = ownKeys.swap(shownProv, { key: $('#s-key').value.trim(), base: $('#s-base').value.trim(), model: $('#s-model').value.trim() }, to, PROVIDERS[to].model); shownProv = to;
@@ -1737,8 +1749,8 @@ async function boot() {
       const own = !r; if (own) r = runBuild(p);
       try {
         const c = runChecks(p, r), bs = c.metrics.bodies || [], d = [0, 1, 2].map((i) => Math.max(...r.bodies.map((b) => b.bbox.max[i])) - Math.min(...r.bodies.map((b) => b.bbox.min[i])));
-        const vol = bs.reduce((a, b) => a + b.volume_mm3, 0), dens = p.settings.density || DEFAULT_DENSITY, ok = c.checks.filter((x) => x.pass).length;
-        return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: '~' + Math.round(vol / 1000 * dens * 10) / 10 + ' g at an assumed ' + dens + ' g/cm³', checks: `${ok}/${c.checks.length} pass` };
+        const w = weightOf(p, bs.map((b) => ({ name: b.name, volume: b.volume_mm3 }))), ok = c.checks.filter((x) => x.pass).length;
+        return { size: r.bodies.length ? d.map((v) => Math.round(v * 10) / 10).join(' × ') + ' mm' : 'empty', mass: `~${Math.round(w.grams * 10) / 10} g (${w.text})`, checks: `${ok}/${c.checks.length} pass` };
       } catch (e) { return { size: 'n/a', mass: 'n/a', checks: 'n/a' }; } finally { if (own && r.dispose) r.dispose(); }
     };
     return {

@@ -139,3 +139,11 @@ export function makeScope(params) {
 
 /** Throws ExprError if the expression cannot be parsed (does not resolve names). */
 export function checkSyntax(e) { if (typeof e !== 'number') parse(String(e)); }
+
+/** The number a feature field stands for in this project: its expression with the project's parameters. `dflt` when it is blank or cannot be read. Never parseFloat a field: "wall" is a wall too. */
+export function fieldValue(project, e, dflt = NaN) {
+  if (e === undefined || e === null || e === '') return dflt;
+  try { const v = makeScope((project && project.params) || []).ev(e); return Number.isFinite(v) ? v : dflt; } catch (_) { return dflt; }
+}
+/** True when a field is an expression (a parameter or a sum), not a plain number: something a person linked, so it is kept as it is unless they ask for a new value. */
+export const isLinked = (e) => typeof e === 'string' && /[A-Za-z_]/.test(e.replace(/\d+(?:\.\d+)?e[+-]?\d+/gi, ''));

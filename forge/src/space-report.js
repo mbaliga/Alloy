@@ -154,7 +154,7 @@ function edt3(f, n) {
 }
 
 /**
- * The report. input: { enclosure: [{ name, pos, idx }], parts: [{ name, tag?, pos, idx }], density (g/cm3), printVolume [x,y,z] mm }.
+ * The report. input: { enclosure: [{ name, pos, idx }], parts: [{ name, tag?, pos, idx }], density (g/cm3), density_text? (what it comes from, in words), printVolume [x,y,z] mm }.
  * opts: { maxCells, pairCap, samplesPerPart, signal, onProgress(frac, text), tick }. Resolves to a plain object (see the bottom).
  */
 export async function spaceReport(input, opts = {}) {
@@ -355,7 +355,7 @@ export async function spaceReport(input, opts = {}) {
   const out = {
     version: 1, grid: { h: r2(h), cells: N },
     enclosure: { names: enc.map((m) => m.name), bbox: { min: eb.min.map(r2), max: eb.max.map(r2) }, size_mm: sz,
-      plastic_mm3: { value: r1(mm.volume), method: 'sampled' }, density: dens, mass_g: { value: r1(mm.volume / 1000 * dens), method: 'estimate' },
+      plastic_mm3: { value: r1(mm.volume), method: 'sampled' }, density: dens, ...(input.density_text ? { density_text: String(input.density_text) } : {}), mass_g: { value: r1(mm.volume / 1000 * dens), method: 'estimate' },
       com: { value: mm.centroid ? mm.centroid.map(r2) : null, method: 'sampled' }, print: { volume: pv, fitsAsIs, fitsTurned, method: 'exact' } },
     cavity: { volume_mm3: { value: r1(cavity_mm3), method: 'sampled' }, bbox: cavBox, note: 'cells that see the enclosure in 5 of 6 directions; openings count' },
     parts: { count: parts.length, volume_mm3: { value: r1(partsVol), method: 'sampled' }, inCavity_mm3: { value: r1(used_mm3), method: 'sampled' }, envelope: envBox },

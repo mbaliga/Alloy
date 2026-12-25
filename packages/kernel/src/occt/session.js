@@ -19,6 +19,7 @@ import { generateSlide } from '../../../core/templates/pcb-enclosure/slide.js'; 
 import { snapStrainOf } from '../../../core/src/analysis/materials.js';
 import { enclosureScorecard, scorecardToChecks } from './checks.js';
 import { bedDetail, bedState } from '../../../core/src/bed.js';
+import { closedRow } from '../../../core/src/box-lid.js';
 import { orientOf, orientBox, isIdentity, axisAngle, eulerZYX, apply3 } from '../../../core/src/assembly.js';
 import { exactSpace } from './space-exact.js';
 import { resolveParts, featureBox, KEEP_DEFAULT_BODY } from '../../../core/src/keep-region.js';
@@ -194,6 +195,7 @@ export function createSession(k, { log = () => {} } = {}) {
       case 'rect_hole': case 'slot_hole': return holeOcct(f, { k, R, EPS, num }); // HOLES
       case 'standoff': {
         const d = num(f.d), h = num(f.h), hd = num(f.holeD || '0');
+        if (hd > 0 && hd >= d - 1e-6) throw new Error(`the pilot hole (${hd} mm) is as wide as the standoff (${d} mm)`);
         let s = R.makeCylinder(d / 2, h, [0, 0, 0], [0, 0, 1]);
         if (hd > 0) { const dep = Math.min(num(f.holeDepth || '0') || h, h); s = s.cut(R.makeCylinder(hd / 2, dep + EPS, [0, 0, h - dep], [0, 0, 1])); }
         return s;
@@ -462,6 +464,9 @@ export function createSession(k, { log = () => {} } = {}) {
         try { const x = bs.intersect(rs); const v = x.solids.length ? k.volume(x) : 0; if (v > (opts.interferenceTol ?? 0.05)) hits.push({ a: bn, b: rn, volume_mm3: r2(v) }); } catch (_) { /* disjoint */ }
       }
       add({ id: 'interference', label: 'No interference with reference parts', pass: hits.length === 0, detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${rec.refs.size} reference parts clear`, items: hits });
+      const vol = (a, mv, b) => { const m = a.clone().translate(mv[0], mv[1], mv[2]), x = m.intersect(b); try { return x.solids.length ? k.volume(x) : 0; } finally { k.dispose(x, m); } }, list = (m) => [...m].map(([name, shape]) => ({ name, shape, bbox: k.bounds(shape) }));
+      const shut = closedRow(P, { bodies: list(rec.bodies), refs: list(rec.refs), overlap: (a, b, mv) => vol(a, mv, b), inBox: (a, q, mv) => { const c = k.box(...q); try { return vol(a, mv, c); } finally { k.dispose(c); } } }, opts.interferenceTol ?? 0.05); // a lid drawn above its box, shut
+      if (shut) add(shut);
       const pv = P.settings?.printVolume || bedSize();
       const off = [];
       for (const [bn, bs] of rec.bodies) { const b = k.bounds(bs); const ok = b.min[0] >= -pv[0] / 2 - 1e-3 && b.max[0] <= pv[0] / 2 + 1e-3 && b.min[1] >= -pv[1] / 2 - 1e-3 && b.max[1] <= pv[1] / 2 + 1e-3 && b.min[2] >= -1e-3 && b.max[2] <= pv[2] + 1e-3; if (!ok) off.push({ body: bn, min: b.min.map(r2), max: b.max.map(r2) }); }

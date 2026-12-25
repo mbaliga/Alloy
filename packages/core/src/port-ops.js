@@ -3,12 +3,14 @@
 // depends on it (the opening boxes, the frame table) and keep it across design_enclosure. Locks are enforced here, like every op.
 import { portCutouts } from './assembly-design.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
+import { reachPorts } from './enclosure-stations.js';
+import { fieldValue } from './expr.js';
 import { emptyPcb, featureLocked } from './model.js';
 import { PORT_PAD_MAX, PORT_SHIFT_MAX, PART_CLEARANCE_MAX, withPartClearance } from './part-overrides.js';
 import { withTypeRoom } from './part-types.js'; // E7: room a tagged part needs (the same object when no part is tagged)
 
 const enclosureOf = (P) => P.features.find((f) => f.type === 'enclosure');
-const wallClr = (f) => ({ wall: Number.isFinite(+f.wall) ? +f.wall : 1.6, clearance: Number.isFinite(+f.clearance) ? +f.clearance : 0.3 });
+const wallClr = (P, f) => ({ wall: fieldValue(P, f.wall, 1.6), clearance: fieldValue(P, f.clearance, 0.3) }); // they may be parameters
 const rnd = (v) => Math.round(v * 100) / 100;
 
 function need(P, op) {
@@ -24,8 +26,9 @@ function need(P, op) {
 /** Regenerate the "port:" openings from the part boxes, the enclosure's wall and clearance, and the stored overrides. */
 export function refreshOpenings(P, f = enclosureOf(P)) {
   if (!f) return null;
-  const { wall, clearance } = wallClr(f), ports = portCutouts(P.pcb, wall, clearance);
+  const { wall, clearance } = wallClr(P, f), ports = portCutouts(P.pcb, wall, clearance);
   P.pcb.cutouts = [...(P.pcb.cutouts || []).filter((x) => !/^port:/.test(x.name || '')), ...ports.cutouts];
+  reachPorts(P, f);
   return ports;
 }
 
@@ -33,7 +36,7 @@ export function refreshOpenings(P, f = enclosureOf(P)) {
 export function setPort(P, op) {
   const { f, comp } = need(P, op);
   if (!f) throw new Error('there is no enclosure yet: design one first');
-  const { wall, clearance } = wallClr(f);
+  const { wall, clearance } = wallClr(P, f);
   const bare = JSON.parse(JSON.stringify(P.pcb)); delete bare.portOverrides;
   if (!portCutouts(bare, wall, clearance).names.includes(comp.name)) throw new Error(`"${comp.name}" has no opening: it does not reach the board edge`);
   const before = JSON.stringify(P.pcb.cutouts || []);
@@ -67,6 +70,6 @@ export function setPartClearance(P, op) {
   const all = { ...(P.pcb.partClearance || {}) };
   if (n > 0) all[comp.name] = rnd(n); else delete all[comp.name];
   if (Object.keys(all).length) P.pcb.partClearance = all; else delete P.pcb.partClearance;
-  if (f) { const { wall, clearance } = wallClr(f); f.spec = { ...(f.spec || {}), ...autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall, clearance }) }; refreshOpenings(P, f); }
+  if (f) { const { wall, clearance } = wallClr(P, f); f.spec = { ...(f.spec || {}), ...autoSpec(withTypeRoom(withPartClearance(P.pcb)), { wall, clearance }) }; refreshOpenings(P, f); }
   return [`~ room around "${comp.name}": +${rnd(n)} mm (was +${rnd(cur)})`];
 }

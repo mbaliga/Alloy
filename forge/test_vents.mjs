@@ -94,3 +94,19 @@ test('the temperature follows the vents: sealed is hotter, wider vents are coole
   assert.ok(s.board > base.board + 2, `removing every vent raises the board clearly: ${base.board.toFixed(1)} -> ${s.board.toFixed(1)} C`);
   assert.ok(wide.board < base.board - 0.3 && wide.vdot > base.vdot, `wider vents cool it: ${base.board.toFixed(1)} -> ${wide.board.toFixed(1)} C`);
 });
+
+test('every way a cut can open the wall is measured or listed: slot and rect holes, a cylinder, a grid; a turned hole keeps its area; nothing is left out in silence', async () => {
+  const P = starterEnclosure(), base = ventsFromFeatures(P), sh = base.shell, wall = String(sh.hi[1] + 2), cx = (sh.lo[0] + sh.hi[0]) / 2;
+  const one = (type, o) => { const Q = clone(P); Q.features.push(defaultFeature(type, { body: 'Shell', op: 'cut', name: 'New', pos: [String(cx), wall, '0'], ...o })); const m = ventsFromFeatures(Q), v = m.vents.filter((x) => x.feature === 'New' && x.face === '+y'); return { m, Q, area: v.reduce((a, x) => a + x.area_mm2, 0), n: v.reduce((a, x) => a + x.n, 0), w: v[0] && v[0].width_mm, skip: m.skipped.filter((s) => /^New:/.test(s)) }; };
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.15, `${a} against ${b}`);
+  let r = one('rect_hole', { w: '6', h: '3', depth: '5', dir: '-y' }); near(r.area, 18); assert.equal(r.w, 3); assert.equal(r.skip.length, 0);
+  near(one('rect_hole', { w: '6', h: '3', rr: '1', depth: '5', dir: '-y' }).area, 18 - (4 - Math.PI)); near(one('rect_hole', { w: '6', h: '3', depth: '5', dir: '-y', spin: '30' }).area, 18);
+  near(one('slot_hole', { length: '10', width: '3', depth: '5', dir: '-y' }).area, 21 + Math.PI * 2.25); near(one('slot_hole', { length: '10', width: '3', depth: '5', dir: '-y', spin: '90' }).area, 21 + Math.PI * 2.25);
+  near(one('cylinder', { d: '4', h: '6', anchor: 'center', rot: ['90', '0', '0'] }).area, Math.PI * 4);
+  const g = { pat: 'grid', patN: '4', patD: ['3', '0', '0'], patN2: '3', patD2: ['0', '0', '3'], pos: [String(cx - 4.5), wall, '-3'] };
+  r = one('hole', { d: '2', depth: '5', dir: '-y', ...g }); assert.equal(r.n, 12); near(r.area, 12 * Math.PI); near(one('slot', { length: '2.5', width: '2', h: '8', rot: ['90', '0', '0'], ...g }).area, 12 * (1 + Math.PI));
+  for (const [t, o, re] of [['sphere', { d: '8' }, /a sphere, its opening is not measured/], ['cylinder', { d: '4', d2: '2', h: '6', rot: ['90', '0', '0'] }, /a cone/], ['box', { size: ['4', '9', '4'] }, /window or a port/], ['hole', { d: '2', depth: '1', dir: '+y' }, /does not go through an outer wall/], ['extrude', { profile: 'S' }, /extruded sketch/]]) { r = one(t, o); assert.equal(r.skip.length, 1, t); assert.match(r.skip[0], re); }
+  // the list travels to the heat result
+  r = one('sphere', { d: '8' }); syncVents(r.Q); assert.deepEqual(r.Q.ext[TE_ID].vents_skipped, r.m.skipped); assert.equal(syncVents(r.Q).changed, false); const src = fs.readFileSync('examples/ext/thermal-estimate/main.js', 'utf8'); assert.match(src, /Not counted as vents:/);
+  r.Q.features.pop(); assert.equal(syncVents(r.Q).changed, true); assert.equal(r.Q.ext[TE_ID].vents_skipped, undefined);
+});

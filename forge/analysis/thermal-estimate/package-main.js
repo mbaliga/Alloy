@@ -463,6 +463,8 @@ if (typeof forge !== 'undefined') {
       }
       const va = ventAccount(vents); // the same function Airflow uses, so both cards state the same vent area
       warnings.push(va.clause);
+      const vx = ((input.project && input.project.ext) || {})['xyz.mdhv.thermal-estimate'] || {}, vskip = vx.vents_source === 'manual' || vents.some((v) => v.by === 'hand') ? [] : vx.vents_skipped || [];
+      if (vskip.length) warnings.push(`Not counted as vents: ${vskip.join('; ')}.`);
       rows.push({ metric: 'vent_area_installed', value: va.designed_mm2, unit: 'mm²' });
       if (r.outside) warnings.push('A correlation ran outside its Rayleigh-number range; its coefficient is extrapolated.');
       warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));

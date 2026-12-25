@@ -922,7 +922,7 @@ const DEFAULT_SETTINGS = {
 
 /** Validate the stored settings. Unknown or invalid entries fall back to defaults and say so. */
 function parseSettings(raw) {
-  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), warnings = [], unused = [], r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const en = (k, opts) => { if (r[k] === undefined) return; if (opts.includes(r[k])) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} is not one of ${opts.join(', ')}; ${s[k]} is used.`); };
   const nu = (k, lo, hi) => { if (r[k] === undefined) return; if (typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= lo && r[k] <= hi) s[k] = r[k]; else warnings.push(`Setting ${k} = ${JSON.stringify(r[k])} must be a number from ${lo} to ${hi}; ${s[k]} is used.`); };
   en('quality', ['auto', ...QUALITIES_3D]); en('backend', ['auto', 'gpu', 'cpu']); en('print_axis', ['x', 'y', 'z']); en('self_weight', ['off', 'on']); en('preset', ['none', 'drop', 'recoil']); en('preset_dir', FACE_LIST);
@@ -932,11 +932,11 @@ function parseSettings(raw) {
     const out = [];
     for (const p of Array.isArray(r.preloads) ? r.preloads : []) {
       if (p && ['x', 'y', 'z'].includes(p.axis) && Array.isArray(p.center) && p.center.length === 3 && p.center.every(Number.isFinite) && Number.isFinite(p.radius_mm) && p.radius_mm > 0 && Number.isFinite(p.force_N) && Math.abs(p.force_N) <= 1e6) out.push({ axis: p.axis, center: p.center.slice(), radius_mm: p.radius_mm, force_N: p.force_N, body: p.body || null });
-      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`);
+      else warnings.push(`A bolt preload was ignored (needs axis, center [x,y,z] mm, radius_mm > 0 and force_N): ${JSON.stringify(p).slice(0, 80)}.`), unused.push({ kind: 'preload', id: 'bolt preload', why: 'its entry is not complete' });
     }
     s.preloads = out;
   }
-  return { settings: s, warnings };
+  return { settings: s, warnings, unused };
 }
 
 /** The equivalent quasi-static acceleration (m/s^2) of the drop or recoil preset, or null. */
@@ -987,7 +987,7 @@ function fitSolidModel({ meshes, bbox, h, budget, conservative, maxActive, planE
  * input: the analysis input; settings: parsed settings; ctx: { backendKind: 'cpu'|'gpu', device: 'laptop'|'phone' }.
  */
 function buildModel(input, settings, ctx) {
-  const S = input.setup, cond = S.conditions, warnings = [], bodies = input.bodies;
+  const S = input.setup, cond = S.conditions, warnings = [], unused = [], bodies = input.bodies;
   if (!bodies.length) throw new Error('there is no built body to analyse');
   const owners = [null], bodyOwner = new Map();
   for (const b of bodies) {
@@ -1061,7 +1061,7 @@ function buildModel(input, settings, ctx) {
   for (const m of ctx.freeFree ? [] : cond.mounts || []) {
     if (m.kind !== 'fixed' && m.kind !== 'slider') continue;
     const es = faceSet(m.body, m.face, m.box || null);
-    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); continue; }
+    if (!es.length) { warnings.push(`Mount "${m.id}" (${m.kind}, ${m.body} ${m.face}${m.box ? ' within the given box' : ''}) matches no exposed faces at this voxel size; it holds nothing.`); unused.push({ kind: 'mount', id: m.id, why: `it touches no outer face of ${m.body}` }); continue; }
     const f = FACE_LIST.indexOf(m.face), ax = f >> 1, nodes = new Set();
     for (const e of es) for (const nd2 of faceNodes(e, f)) nodes.add(nd2);
     for (const nd2 of nodes) { if (m.kind === 'fixed') { for (let c = 0; c < 3; c++) held[3 * nd2 + c] = 1; } else held[3 * nd2 + ax] = 1; }
@@ -1156,17 +1156,17 @@ function buildModel(input, settings, ctx) {
   for (const l of cond.loads || []) {
     if (l.kind === 'force') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face);
-      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (force on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       for (const e of es) addFaceForce(e, f, l.vector_N[0] / es.length, l.vector_N[1] / es.length, l.vector_N[2] / es.length);
       loads.push({ label: l.id, kind: 'force', total_N: l.vector_N.slice(), faces: es.length });
     } else if (l.kind === 'pressure') {
       const es = faceSet(l.body, l.face, l.box || null), f = FACE_LIST.indexOf(l.face), n = FACE_N[f], pMPa = l.pressure_Pa * 1e-6;
-      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); continue; }
+      if (!es.length) { warnings.push(`Load "${l.id}" (pressure on ${l.body} ${l.face}) matches no exposed faces at this voxel size; it is ignored.`); unused.push({ kind: 'load', id: l.id, why: `it touches no outer face of ${l.body}` }); continue; }
       const fa = pMPa * h * h; for (const e of es) addFaceForce(e, f, -fa * n[0], -fa * n[1], -fa * n[2]);
       loads.push({ label: l.id, kind: 'pressure', total_N: [-fa * n[0] * es.length, -fa * n[1] * es.length, -fa * n[2] * es.length], faces: es.length, area_mm2: es.length * h * h });
     } else if (l.kind === 'acceleration') {
       const n = FACE_N[FACE_LIST.indexOf(l.direction)];
-      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); continue; }
+      if (!owners.some((o) => o && o.rho > 0)) { warnings.push('An acceleration load needs a material density; none of the bodies has one.'); unused.push({ kind: 'load', id: l.id, why: 'no material here has a density' }); continue; }
       addBody(n.map((c) => c * l.accel_ms2), `${l.id}: ${+(l.accel_ms2 / G_STD).toFixed(3)} g toward ${l.direction}`);
     }
   }
@@ -1186,7 +1186,7 @@ function buildModel(input, settings, ctx) {
       return cand.filter(([, pos]) => Math.abs(pos - ext) < 0.51 * h).map(([e]) => e);
     };
     const A = pick(plusF), B = pick(minusF);
-    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); continue; }
+    if (!A.length || !B.length) { warnings.push(`Bolt preload at ${p.center.join(', ')} (${p.axis}, radius ${p.radius_mm} mm) found no faces on ${!A.length ? 'the + side' : 'the - side'}; it is ignored.`); unused.push({ kind: 'preload', id: `bolt preload ${p.force_N} N`, why: 'it finds no faces to press on' }); continue; }
     const e3 = [0, 0, 0]; e3[ax] = 1;
     const addPre = (e, f, fx, fy, fz) => { addFaceForce(e, f, fx, fy, fz); for (const nd2 of faceNodes(e, f)) { Fpre[3 * nd2] += fx / 4; Fpre[3 * nd2 + 1] += fy / 4; Fpre[3 * nd2 + 2] += fz / 4; } };
     for (const e of A) addPre(e, plusF, -p.force_N * e3[0] / A.length, -p.force_N * e3[1] / A.length, -p.force_N * e3[2] / A.length);
@@ -1213,7 +1213,7 @@ function buildModel(input, settings, ctx) {
   const diag = elasticDiagonal({ ne, nn, elemNodes: st.elemNodes, scale, mIdx, Ks }), inv = new Float64Array(nd);
   for (let q = 0; q < nd; q++) inv[q] = held[q] ? 0 : 1 / diag[q];
   let volVox = 0; for (let e = 0; e < ne; e++) volVox += h ** 3; const volMesh = bodies.reduce((a, b) => a + b.volume_mm3, 0);
-  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
+  return { owners, bodyOwner, grid, mat, st, ne, nn, nd, h, hM, bearing, faceNodes, massParts, compBox, own, Ks, nuKeys, mIdx, scale, Eel, ei, ej, ek, exposed, nodeOwner, onSurface, held, F, Fpre, lumpedParts, Fall, Ftot, inv, loads, supports, warnings, unused, budget, budgetClass: cls, volVox, volMesh, bodies, bb, dens, solid, preset, boardLoad, boardNote, stats: vm.stats, nFixedNodes, nSliderNodes };
 }
 
 // ───────────────────────── solve and recovery ─────────────────────────
@@ -1538,7 +1538,7 @@ const ASSUMPTIONS = [
 
 /** The analysis run (in the Worker). */
 async function runStructural(input, ctx) {
-  const t0 = Date.now(), { settings, warnings: sw } = settingsOf(input), warnings = [...sw];
+  const t0 = Date.now(), { settings, warnings: sw, unused: su } = settingsOf(input), warnings = [...sw];
   ctx.progress(0.02);
   let backend = cpuElasticBackend, gpuNote = null, gpu = null;
   if (settings.backend !== 'cpu') { gpu = await gpuElasticBackend(); if (!gpu) gpuNote = `WebGPU is not available${gpuElasticBackend.lastError ? ` (${gpuElasticBackend.lastError})` : ''}; the CPU solver is used with a smaller grid.`; }
@@ -1636,7 +1636,7 @@ async function runStructural(input, ctx) {
   if (fm.length) warnings.push(`FDM knock-down: tension along ${settings.print_axis} (the print axis; the document has no print orientation, so this is the setting) is divided by the inter-layer factor (${fm.map((o) => `${o.name} ${o.interlayer}`).join(', ')}) before the safety factor. Stiffness is not reduced.`);
   warnings.push('Validity "estimate": the beam, bar, pressure, symmetry and body-force cases pass (analysis-validation/cases/structural.json) but the bracket against an Elmer reference from the Alloy Runner does not exist yet (skipped, not a pass), so neither displacement nor stress is claimed as validated.');
   warnings.push(...ASSUMPTIONS.map((a) => 'Assumption: ' + a));
-  return { summary: rows, fields, warnings, validity: 'estimate', ...(noStrength.length ? { noStrength } : {}) };
+  return { summary: rows, fields, warnings, validity: 'estimate', unused: [...su, ...model.unused], ...(noStrength.length ? { noStrength } : {}) };
 }
 
 async function loadSettings() { try { const v = await forge.storage.project.get('settings'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }

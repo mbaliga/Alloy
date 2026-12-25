@@ -4,10 +4,11 @@
 // A package returns { summary, fields, warnings, validity }; the runner adds id, version and inputsHash and validates the whole.
 import { sha256Hex } from '../../../packages/core/src/ext/loader.js';
 import { validateFlag } from './risk.js';
+import { UNUSED_NAME } from '../../../packages/core/src/analysis/setup.js';
 
 export const VALIDITY = ['estimate', 'validated', 'experimental'];
 export const FIELD_KINDS = ['surface', 'voxel', 'vector'];
-export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 * 1024 * 1024, flags: 200, series: 16, seriesPoints: 256, modes: 24, blocks: 16, pulses: 8, marks: 24 };
+export const LIMITS = { summary: 200, warnings: 50, fields: 16, fieldBytes: 96 * 1024 * 1024, flags: 200, series: 16, seriesPoints: 256, modes: 24, blocks: 16, pulses: 8, marks: 24, unused: 20 };
 
 export const VALIDITY_TEXT = {
   validated: 'Validated: agrees with reference cases within the stated tolerance (analysis-validation/).',
@@ -15,12 +16,14 @@ export const VALIDITY_TEXT = {
   experimental: 'Experimental: not validated. Shown for exploration; it never decides a pass or fail.',
 };
 
+/** Raised when a result gains something a saved one lacks (2: `unused`), so an older saved result is not read as if it had it. */
+export const RESULT_FORMAT = 2;
 const canon = (v) => (v instanceof Float32Array || v instanceof Float64Array || v instanceof Uint8Array || v instanceof Uint32Array ? { typed: v.constructor.name, n: v.length } : Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
 const hex = async (u8) => sha256Hex(u8);
 
 /** sha256 over everything that can change an answer: the package version, the analysis, the setup, the package's own stored data (project.ext[id]: its settings, vents, ...) and the geometry it saw. */
 export async function inputsHash({ ext, version, analysis, setup, bodies, extData }) {
-  const parts = [JSON.stringify(canon({ ext, version, analysis, setup, extData: extData === undefined ? null : extData }))];
+  const parts = [JSON.stringify(canon({ format: RESULT_FORMAT, ext, version, analysis, setup, extData: extData === undefined ? null : extData }))];
   for (const b of bodies || []) parts.push(`${b.name}:${await hex(new Uint8Array(b.positions.buffer, b.positions.byteOffset, b.positions.byteLength))}:${await hex(new Uint8Array(b.indices.buffer, b.indices.byteOffset, b.indices.byteLength))}`);
   return 'sha256-' + await sha256Hex(new TextEncoder().encode(parts.join('\n')));
 }
@@ -49,6 +52,7 @@ export function validateResult(r, meshes = {}) {
   if (r.invalid !== undefined && typeof r.invalid !== 'string') bad('invalid must be a string');
   if (r.fix !== undefined && !(r.fix && typeof r.fix === 'object' && typeof r.fix.label === 'string' && r.fix.label && r.fix.settings && typeof r.fix.settings === 'object' && !Array.isArray(r.fix.settings))) bad('fix must be { label, settings }: one tap that changes this analysis\'s settings');
   if (r.use !== undefined && !(r.use && typeof r.use === 'object' && !Array.isArray(r.use) && typeof r.use.text === 'string' && r.use.text.length <= 300)) bad('use must be { text, kind, assumed, settled, ... }: the usage profile the numbers are for');
+  if (r.unused !== undefined && !(Array.isArray(r.unused) && r.unused.length <= LIMITS.unused && r.unused.every((u) => u && ['kind', 'id', 'why'].every((k) => typeof u[k] === 'string' && u[k])))) bad(`unused must be at most ${LIMITS.unused} of { kind, id, why }`);
   if (r.na !== undefined && !(Array.isArray(r.na) && r.na.every((x) => typeof x === 'string'))) bad('na must be a list of check ids');
   if (r.flags !== undefined) {
     if (!Array.isArray(r.flags) || r.flags.length > LIMITS.flags) bad(`flags must be an array of at most ${LIMITS.flags} risk flags`);
@@ -120,8 +124,21 @@ export function oneMaterialNote(list) {
   return list.flatMap((w) => { const m = typeof w === 'string' && MATERIAL_NOTE.exec(w); if (!m) return [w]; if (done.has(m[1])) return []; done.add(m[1]); return [best.get(m[1])]; });
 }
 
+/** `unused` as stored: one entry per thing left out (the host and the package may both name it), at most LIMITS.unused; nothing when every condition took part. */
+function unusedField(list) {
+  const seen = new Set(), out = [];
+  for (const u of list) { if (!u || !['kind', 'id', 'why'].every((k) => typeof u[k] === 'string' && u[k])) continue; const k = `${u.kind}:${u.id}`; if (!seen.has(k)) { seen.add(k); out.push({ kind: u.kind, id: u.id.slice(0, 80), why: u.why.slice(0, 160) }); } }
+  return out.length ? { unused: out.slice(0, LIMITS.unused) } : {};
+}
+/** What was left out, in words: 'load "push" (there is no body "Lid" in the design)'. '' when nothing was. */
+export function unusedText(r, max = 3) {
+  const l = (r && r.unused) || []; if (!l.length) return '';
+  const one = (u) => `${(UNUSED_NAME[u.kind] || u.kind).toLowerCase()} "${u.id}" (${u.why})`;
+  return l.slice(0, max).map(one).join(', ') + (l.length > max ? ` and ${l.length - max} more` : '');
+}
+
 /** Fill in what the runner owns. A package that does not state a validity gets 'experimental', the most cautious reading. */
-export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = [] }) {
+export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = [], unused = [] }) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
     id, version, inputsHash: hash,
@@ -133,12 +150,13 @@ export function finalizeResult(raw, { id, version, inputsHash: hash, warnings = 
     ...(r.use && typeof r.use === 'object' && !Array.isArray(r.use) && typeof r.use.text === 'string' ? { use: JSON.parse(JSON.stringify({ ...r.use, text: r.use.text.slice(0, 300) })) } : {}), // the usage profile a heat result is for (peak, average and left-running rows follow it)
     ...(Array.isArray(r.na) ? { na: r.na.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // ids of checks that do not apply to this run (a passive case has no forced-flow criteria)
     ...(Array.isArray(r.noStrength) ? { noStrength: r.noStrength.filter((x) => typeof x === 'string').slice(0, 20) } : {}), // bodies whose material has no strength: nothing can be said to hold
+    ...unusedField([...unused, ...(Array.isArray(r.unused) ? r.unused : [])]), // set loads, mounts, heat sources or joints that did not take part: no verdict or check may say the design holds
     validity: VALIDITY.includes(r.validity) ? r.validity : 'experimental',
   };
 }
 
 /** What the critic and the scorecard get: rows only, no fields (spec 3.4). */
-export const summaryOf = (r) => ({ id: r.id, validity: r.validity, summary: r.summary.map((s) => ({ metric: s.metric, value: s.value, unit: s.unit, ...(s.capped ? { capped: true } : {}) })), warnings: r.warnings.slice(0, 5) });
+export const summaryOf = (r) => ({ id: r.id, validity: r.validity, summary: r.summary.map((s) => ({ metric: s.metric, value: s.value, unit: s.unit, ...(s.capped ? { capped: true } : {}) })), ...(r.unused ? { left_out: r.unused.map((u) => `${u.kind} ${u.id}: ${u.why}`) } : {}), warnings: r.warnings.slice(0, 5) });
 
 /** Does a check threshold hold? */
 /** A check's outcome in words, with the limit named: "max_outer_surface_temp 53.56 °C, limit 48 °C" (never "53.56 °C <= 48 °C" next to a fail). */
@@ -148,4 +166,13 @@ export function limitDetail(metric, value, unit, op, limit, limUnit) {
 }
 export function compare(value, op, limit) {
   switch (op) { case '<=': return value <= limit; case '<': return value < limit; case '>=': return value >= limit; case '>': return value > limit; default: throw new Error(`unknown comparison "${op}"`); }
+}
+/**
+ * One check read on one result: { pass, severity, validity, detail }, for the scorecard. A limit that is met by a run which left out something that was set is
+ * not a pass and not a fail: it says so, and does not decide the verdict. A limit that is missed even so stays a fail.
+ */
+export function checkOutcome(c, m, limit, res) {
+  const met = compare(m.value, c.op, limit), out = met ? unusedText(res) : '', exp = res.validity === 'experimental';
+  return { pass: met && !out, severity: exp || out ? 'advisory' : 'hard', validity: res.validity, ...(out ? { open: true } : {}),
+    detail: `${out ? `cannot judge: left out ${out} · ` : ''}${limitDetail(c.metric, m.value, m.unit, c.op, limit, c.unit)} · ${res.validity}${exp ? ' (does not decide the verdict)' : ''}` };
 }

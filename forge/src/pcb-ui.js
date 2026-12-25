@@ -1,5 +1,6 @@
 // DOM for the OCCT kernel and the PCB workflow: kernel indicator text, the "PCB parts" and "Assembly" sections of the
 // Objects pane (tagging), and the Check pane (scorecard). Same style as the rest of the editor: rows, tags, chips, tips.
+import { unitWord, showMm, readMm } from './fields.js';
 import { TAGS, setTag, setTagMany, setOrient, pcbFromTags } from '../../packages/core/src/pcb-tags.js';
 import { renderParts } from './parts-panel.js';
 import { live } from '../../packages/core/src/part-ops.js';
@@ -144,12 +145,13 @@ function designPanel(host, id, a) {
   const field = (label, el) => h('label', {}, label, el);
   const dtip = host.tip ? host.tip(`${ASM_WORDS.space[0]}: ${ASM_WORDS.space[1]} ${ASM_WORDS.wall[0]}: ${ASM_WORDS.wall[1]} ${ASM_WORDS.heat[0]}: ${ASM_WORDS.heat[1]}`) : null;
   const style = h('select', { id: 'd-style', 'aria-label': 'Style', onchange: (e) => { d.style = e.target.value; } }, [['monolith', 'plain'], ['bullet', 'tapered'], ['cell', 'cell pattern'], ['organic', 'organic']].map(([v, t]) => h('option', { value: v, selected: d.style === v }, t)));
-  const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } });
+  const num = (key, idn, lb, step, min) => h('input', { id: idn, type: 'number', step, min, value: d[key], 'aria-label': lb, oninput: (e) => { d[key] = e.target.value; } }), un = unitWord('mm'), inUnit = (w) => w.replace('mm', un);
+  const mmBox = (key, idn, lb, min) => h('input', { id: idn, type: 'number', step: 'any', min: showMm(min), value: d[key] === '' ? '' : showMm(d[key]), 'aria-label': `${lb}, ${un}`, oninput: (e) => { const v = readMm(e.target.value); d[key] = Number.isFinite(v) ? String(v) : ''; } }); // kept in mm, shown and typed in the picked unit
   const has = (S.project.features || []).some((f) => f.type === 'enclosure');
-  const oc = originalCase(a), shell = S.result && S.result.bodies.find((b) => b.name === 'Shell');
+  const oc = originalCase(a), ef = (S.project.features || []).find((f) => f.type === 'enclosure') || {}, shell = S.result && S.result.bodies.find((b) => b.name === (ef.body || 'Shell'));
   let cmp = null;
   if (oc && shell) {
-    const cap = S.result.bodies.find((b) => b.name === 'Cap'), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
+    const cap = S.result.bodies.find((b) => b.name === (ef.capBody || 'Cap')), env = shell.bbox.max.map((v, i) => v - shell.bbox.min[i]), plastic = shell.volume + (cap ? cap.volume : 0);
     const vo = oc.envelope_mm.reduce((x, y) => x * y, 1), vn = env.reduce((x, y) => x * y, 1), pct = (n, o) => (o ? Math.round((n / o - 1) * 100) : 0);
     const sign = (n) => (n > 0 ? '+' : '') + n + '%';
     cmp = h('div', { class: 'asmcmp', id: 'asm-compare' }, h('div', { class: 'tag' }, 'compared with the original case'),
@@ -157,11 +159,11 @@ function designPanel(host, id, a) {
       oc.plastic_mm3 ? h('div', {}, h('span', {}, 'plastic'), h('b', {}, `${(oc.plastic_mm3 / 1000).toFixed(1)} → ${(plastic / 1000).toFixed(1)} cm³`), h('em', {}, sign(pct(plastic, oc.plastic_mm3)))) : null);
   }
   return h('div', { class: 'asmdesign', id: 'asm-design' }, cmp,
-    h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(ASM_WORDS.space[0], num('clearance', 'd-clr', 'Space around the parts in millimetres', '0.1', '0')),
-      field(ASM_WORDS.wall[0], num('wall', 'd-wall', 'Wall thickness in millimetres', '0.1', '0.8')), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
+    h('div', { class: 'dgrid' }, field(ASM_WORDS.style[0], style), field(inUnit(ASM_WORDS.space[0]), mmBox('clearance', 'd-clr', 'Space around the parts', 0)),
+      field(inUnit(ASM_WORDS.wall[0]), mmBox('wall', 'd-wall', 'Wall thickness', 0.8)), field(ASM_WORDS.heat[0], num('power', 'd-power', 'Board heat in watts', '0.1', '0'))),
     dtip ? dtip[1] : null,
     h('div', { class: 'chips' }, dtip ? dtip[0] : null, h('button', { class: 'chip on', id: 'design-enc', type: 'button', title: 'Orient, tag and fit; undoable',
-      onclick: () => host.design(id, { style: d.style, clearance: +d.clearance, wall: +d.wall, ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
+      onclick: () => host.design(id, { style: d.style, ...(d.clearance !== '' ? { clearance: +d.clearance } : {}), ...(d.wall !== '' ? { wall: +d.wall } : {}), ...(d.power !== '' ? { power_W: +d.power } : {}) }) }, has ? 'redesign enclosure' : 'design enclosure')));
 }
 
 const isNotRun = (k) => !k.pass && /not run yet/i.test(k.detail || '');

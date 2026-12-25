@@ -12,6 +12,7 @@
 //   validateLinks(P, links)     applyOps on a clone of P for each link: { links, dropped }
 //   sortProposals(P)            the rules re-run on a copy: one row per family with the role it has and the role the rules give it
 // Every op goes through applyOps, so locks, validation and undo are the same as for any other edit; nothing here changes P.
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { applyOps } from '../../packages/core/src/model.js';
 import { familiesOf, findFamily, summaryOf, roleOf, kindOfPart, isGeneric, wrapInfo, ROLES, ROLE_LABEL } from '../../packages/core/src/device.js';
 import { effAsset, live } from '../../packages/core/src/part-ops.js';
@@ -57,7 +58,7 @@ export function reviewSummary(P, opts = {}) {
   const id = assemblyId(P);
   const enc = (P.features || []).find((f) => f.type === 'enclosure' && !f.suppressed);
   const out = { kind: id ? 'assembly' : 'model', print_volume_mm: pv.slice(0, 3), units: 'mm, mm3, g' };
-  if (enc) out.enclosure = { style: enc.style || 'monolith', level: (enc.spec && enc.spec.compact && enc.spec.compact.level) || 0, wall_mm: +enc.wall || null, clearance_mm: +enc.clearance || null };
+  if (enc) out.enclosure = { style: enc.style || 'monolith', level: (enc.spec && enc.spec.compact && enc.spec.compact.level) || 0, wall_mm: fieldValue(P, enc.wall) || null, clearance_mm: fieldValue(P, enc.clearance) || null };
   if (Array.isArray(opts.bodies) && opts.bodies.length) out.bodies = opts.bodies.slice(0, 8).map((b) => ({ name: String(b.name).slice(0, 40), size_mm: (b.size_mm || []).map(r1) }));
   if (!id) {
     out.models = modelImports(P).slice(0, 6).map(({ f, a }) => { const s = Number(f.scale) || 1, d = a.bbox ? dims(a.bbox).map((v) => r1(v * s)) : null; return { name: String(a.name || f.name).slice(0, 40), size_mm: d, solids: a.solids || 1, triangles: a.tris || 0, volume_cm3: d ? r1(vol3(d) / 1000) : null }; });
@@ -224,7 +225,7 @@ export function ruleLinks(P) {
   const e = effAsset(a), clampI = e.parts.findIndex((p) => live(p) && p.tag === 'case' && /\b(clamp|rail|mount|bracket|clip|hook)\b/i.test(String(p.name).replace(/[_\-.]+/g, ' ')));
   if (clampI >= 0) {
     let box = null; try { box = presetKeepBox(a, clampI, 'end', null, null); } catch (_) { box = null; }
-    if (box) L.push({ label: 'Keep the clamp', act: 'keep-clamp', tip: 'Keep the old clamp end', ops: [...pre, { op: 'keep_from', part: a.parts[clampI].name, box, body: 'Shell', name: 'Clamp' }] });
+    if (box) L.push({ label: 'Keep the clamp', act: 'keep-clamp', tip: 'Keep the old clamp end', ops: [...pre, { op: 'keep_from', part: a.parts[clampI].name, box, name: 'Clamp' }] });
   }
   const bat = fams.find((f) => f.kind === 'battery' && ['inside', 'sticks'].includes(f.role));
   if (bat) L.push({ label: 'Roomier for battery', act: 'roomy-battery', tip: '1 mm more room around it', ops: [...pre, { op: 'set_part_clearance', part: a.parts[bat.idx[0]].name, mm: 1 }] });
@@ -279,8 +280,8 @@ export function modelToAssembly(P, f, asm, newId) {
   if (!np.features.some((x) => x.asset === f.asset)) delete np.assets[f.asset];
   np.assets[newId] = asm;
   if (np.bodies && g.body && np.bodies[g.body] && !np.features.some((x) => x.body === g.body)) delete np.bodies[g.body];
-  const n = asm.parts.length, s = Number(g.scale);
-  const placed = (Number.isFinite(s) && Math.abs(s - 1) > 1e-9) || (Array.isArray(g.pos) && g.pos.some((v) => Number(v) !== 0)) || (Array.isArray(g.rot) && g.rot.some((v) => Number(v) !== 0));
+  const n = asm.parts.length, s = fieldValue(np, g.scale);
+  const placed = (Number.isFinite(s) && Math.abs(s - 1) > 1e-9) || (Array.isArray(g.pos) && g.pos.some((v) => fieldValue(np, v) !== 0)) || (Array.isArray(g.rot) && g.rot.some((v) => fieldValue(np, v) !== 0));
   const note = `Read ${asm.name} as an assembly of ${n} solid${n === 1 ? '' : 's'} to design around it${placed ? ', at the file’s own size and place' : ''}.`;
   return { project: np, note };
 }

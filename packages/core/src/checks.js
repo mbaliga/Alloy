@@ -7,6 +7,7 @@
 //   features        no feature failed to build
 //   bodies          the build produced at least one solid body
 //   interference    no body overlaps a reference / keep-out part (op "ref", e.g. the PCB) or another body
+//   closed          a lid drawn above its box (the wizard's lidGap) clears the box, the board and every port once it is on
 //   min_wall        estimated minimum wall thickness >= opts.minWall (mm)
 //   print_volume    every body fits inside settings.printVolume (x, y centred on the plate, z from 0)
 //
@@ -16,6 +17,7 @@
 import { bedDetail, bedState } from './bed.js';
 import { organicRows } from './organic-checks.js'; // ORGANIC
 import { bedSize } from './tokens.js';
+import { closedRow } from './box-lid.js';
 
 export const DEFAULTS = { minWall: 1.2, interferenceTol: 0.05, maxWallSamples: 900, maxRayWork: 4e7 };
 
@@ -132,6 +134,17 @@ export function runChecks(project, result, opts = {}) {
   }
   add({ id: 'interference', label: 'No interference with reference parts or between bodies', pass: hits.length === 0,
     detail: hits.length ? hits.map((h) => `${h.a} overlaps ${h.b} by ${h.volume_mm3} mm³`).join('; ') : `${bodies.length} bodies, ${(result.refs || []).length} reference parts clear`, items: hits });
+
+  // 3b. a lid drawn above its box is checked shut (box-lid.js)
+  if (!skip.has('closed') && bodies.length && bodies.every((b) => b.manifold)) {
+    const vol = (a, mv, b) => { const m = a.translate(mv), x = m.intersect(b); try { return x.isEmpty() ? 0 : x.volume(); } finally { x.delete(); m.delete(); } };
+    const inBox = (a, q, mv) => { // six planes: a manifold can trim itself, but cannot make a new cube here
+      let m = a.translate(mv); for (let k = 0; k < 6; k++) { const n = [0, 0, 0], s = k % 2 ? -1 : 1; n[k >> 1] = s; const t = m.trimByPlane(n, s * q[k]); m.delete(); m = t; }
+      try { return m.isEmpty() ? 0 : m.volume(); } finally { m.delete(); }
+    };
+    const shapes = (l) => l.filter((b) => b.manifold).map((b) => ({ name: b.name, shape: b.manifold, bbox: b.bbox })), row = closedRow(project, { bodies: shapes(bodies), refs: shapes(result.refs || []), overlap: (a, b, mv) => vol(a, mv, b), inBox }, o.interferenceTol);
+    if (row) add(row);
+  }
 
   // 4. minimum wall thickness (estimate)
   if (!skip.has('min_wall')) {

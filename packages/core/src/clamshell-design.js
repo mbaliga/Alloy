@@ -37,6 +37,18 @@ export function mountingHoles(project, assetId) {
   return out;
 }
 
+/**
+ * Why the clamshell leaves mounting holes out: { total, used, why }. `why` names each reason with its holes ('H1, H2 (1.5 mm): too small for an
+ * M2 screw'), '' when all are used. `found` comes from mountingHoles, `plan` from clamshellPlan.
+ */
+export function unusedHoles(found, plan) {
+  const total = found.holes.length + found.skipped.length, used = plan.mode === 'holes' ? plan.bolts.filter((b) => b.kind === 'board').length : 0, by = new Map();
+  const add = (name, reason) => by.set(reason, [...(by.get(reason) || []), name]);
+  for (const s of found.skipped) { const i = s.lastIndexOf(': '); add(s.slice(0, i), s.slice(i + 2)); }
+  for (const h of plan.unused || []) add(h.name, h.reason);
+  return { total, used, why: [...by].map(([r, ns]) => `${ns.join(', ')}: ${r}`).join('; ') };
+}
+
 /** Move every numeric x of a station table by dx (the front rows; the rear rows are written from the rear and follow xRear). */
 export const shiftFront = (tab, dx) => tab.map((r) => (typeof r[0] === 'number' ? [r2(r[0] + dx), ...r.slice(1)] : r));
 export const shiftCol = (tab, col, dy) => tab.map((r) => r.map((v, i) => (i === col ? r2(v + dy) : v)));
@@ -64,7 +76,7 @@ export function widenForEndScrews(pcb, enc, style = 'monolith') {
 export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fastener = 'M2', style = 'monolith' }) {
   const log = [];
   const found = mountingHoles(project, assetId);
-  spec.clamshell = { holes: found.holes };
+  spec.clamshell = { holes: found.holes, ...(found.skipped.length ? { skipped: found.skipped.length } : {}) };
   spec.print = { ...(spec.print || {}), up: [0, 1, 0] }; // each half prints on its flat face
   const encOf = () => ({ wall, clearance, fastener, style, stations: spec.stations, xFront: spec.xFront, xRear: spec.xRear ?? null, yBottom: spec.yBottom, clamshell: spec.clamshell });
   const planNow = () => { const e = encOf(), ref = frameOf(pcb, e); return { plan: clamshellPlan(pcb, e, stationsFor(e, ref, style), ref), ref }; };
@@ -98,9 +110,11 @@ export function sizeClamshell(project, assetId, spec, pcb, { wall, clearance, fa
   log.unshift(`clamshell: two halves split at the board's top face, a ${plan.lip.h} mm lip on the base in a groove in the lid (${plan.lip.g} mm gap)`);
   if (plan.mode === 'holes') log.push(`screws: ${sizes(plan.bolts)} up through the base, the board's mounting holes and into bosses in the lid`);
   else {
-    log.push(`edge clamps: the board has no ${found.holes.length ? 'usable ' : ''}mounting holes, so it is held at its corners by clamps in the base and the lid`);
+    const u = unusedHoles(found, plan), held = 'it is held at its corners by clamps in the base and the lid';
+    log.push(!u.total ? `edge clamps: the board has no mounting holes, so ${held}` : `edge clamps: ${u.total === 1 ? "the board's one mounting hole is" : `the board's ${u.total} mounting holes are`} not used (${u.why}), so ${held}`);
     log.push(`screws: ${sizes(plan.bolts)} in the end margins hold the halves together; the case is ${r2(2 * plan.margin)} mm longer for them`);
   }
+  if (plan.mode === 'holes') { const u = unusedHoles(found, plan); if (u.why) log.push(`holes: ${u.used} of the board's ${u.total} mounting holes take a screw (not used: ${u.why})`); }
   for (const s of found.skipped) log.push(`mounting hole ${s}: not used`);
   for (const n of plan.notes) log.push('clamshell: ' + n);
   return { plan, log, holes: found.holes };

@@ -99,7 +99,7 @@ test('part focus: a request that would change nothing says "Nothing changed: ...
 
 test('"make" and "vents" no longer misfire on a focused request: no redesign, no airflow run', () => {
   const P = mk(), f = partFocus(P, 'MINI_HDMI');
-  assert.ok(localPlan('add vents here', P).run === 'airflow', 'and would have started an airflow run');
+  assert.equal(localPlan('add vents here', P).run, null, 'and without a focus it is no airflow run either');
   for (const t of ['make this opening bigger', 'make this smaller', "make this part's wall thicker", 'make it thicker', 'add vents here', 'round this corner', 'give this part more clearance']) {
     const r = planFocus(t, f, P, ctxOf(P)); assert.ok(r.handled, t);
     assert.ok(!r.ops.some((o) => o.op === 'design_enclosure'), t + ': no redesign');

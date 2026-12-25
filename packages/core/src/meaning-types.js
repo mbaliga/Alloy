@@ -6,6 +6,7 @@
 // The geometry is built on the B-rep kernel (src/occt/meaning-build.js) and checked there; the ops below only write features, so every
 // change is a typed, validated, undoable edit and the locks apply. Where they work: the button and the light pipe go through the case's top
 // wall, so they fit every architecture (sleeve: the shell; clamshell and snap: the lid half; slide: the lid). Labels go on any flat face.
+import { fieldValue } from './expr.js';
 import { partTypeOf, setPartType, guessType, libraryEntries, plugDir } from './part-types.js';
 import { cleanText, textExtent, FACE_AXES, textAxes } from './stroke-font.js';
 import { boardOf } from './port-edges.js';
@@ -33,7 +34,7 @@ export function caseFrame(P, f = enclosureOf(P)) {
   const full = rows.filter((r) => Math.abs(+r[1] - hbMax) < 1e-6);
   const pick = (i, fn) => fn(...full.map((r) => +r[i]));
   const zc = full.length && full[0][7] != null ? +full[0][7] : 0;
-  const wall = Number.isFinite(+f.wall) ? +f.wall : 1.6, clearance = Number.isFinite(+f.clearance) ? +f.clearance : 0.3;
+  const wall = fieldValue(P, f.wall, 1.6), clearance = fieldValue(P, f.clearance, 0.3);
   const comps = (P.pcb && P.pcb.components) || [];
   const xRear = Math.max(...comps.filter((c) => c.insert === 'rear' && c.box).map((c) => c.box[1]), 0) + clearance + wall;
   const numX = full.map((r) => r[0]).filter((x) => typeof x === 'number' || /^-?\d/.test(String(x))).map(Number);
@@ -61,20 +62,21 @@ function obstacles(P, face, F) {
     const lo = c.box[2 * ax], hi = c.box[2 * ax + 1];
     if (lo <= outer + 0.5 && hi >= outer - F.wall - 0.5) out.push([[c.box[0], c.box[1]], [c.box[2], c.box[3]], [c.box[4], c.box[5]]]);
   }
+  const val = (e, d = 0) => fieldValue(P, e, d);
   for (const f of P.features || []) {
     if (f.suppressed) continue;
     if (f.type === 'slot' && f.auto && /^Vents/.test(f.name || '') && ax === 1) { // the auto vents: slots across z, in a row along x
       const isTop = f.name === 'Vents'; if ((sgn > 0) !== isTop) continue;
-      const n = Math.max(1, Math.round(+f.patN || 1)), p = +f.patD[0] || 0, len = +f.length, w = +f.width;
-      for (let i = 0; i < n; i++) { const x = +f.pos[0] + p * i; out.push([[x - w / 2, x + w / 2], [-1e9, 1e9], [+f.pos[2] - len / 2, +f.pos[2] + len / 2]]); }
+      const n = Math.max(1, Math.round(val(f.patN, 1))), p = val(f.patD[0]), len = val(f.length), w = val(f.width);
+      for (let i = 0; i < n; i++) { const x = val(f.pos[0]) + p * i; out.push([[x - w / 2, x + w / 2], [-1e9, 1e9], [val(f.pos[2]) - len / 2, val(f.pos[2]) + len / 2]]); }
     }
     if ((f.type === 'button_cap' || f.type === 'light_pipe') && ax === 1 && sgn > 0) {
       const c = ((P.pcb && P.pcb.components) || []).find((x) => x.name === f.part); if (!c || !c.box) continue;
-      const cx = (c.box[0] + c.box[1]) / 2, cz = (c.box[4] + c.box[5]) / 2, r = (+f.d || 3) / 2 + (+f.clearance || +f.fit || 0.3) + (f.type === 'button_cap' ? 0.5 : 0.2);
+      const cx = (c.box[0] + c.box[1]) / 2, cz = (c.box[4] + c.box[5]) / 2, r = (val(f.d) || 3) / 2 + (val(f.clearance) || val(f.fit) || 0.3) + (f.type === 'button_cap' ? 0.5 : 0.2);
       out.push([[cx - r, cx + r], [-1e9, 1e9], [cz - r, cz + r]]);
     }
     if (f.type === 'text' && f.face === face) {
-      const e = textExtent(f.text, +f.size, +f.stroke); out.push(labelRect(f.face, +f.turn, f.at.map(Number), e.w, e.h));
+      const e = textExtent(f.text, val(f.size, 4), val(f.stroke, 0.6)); out.push(labelRect(f.face, +f.turn, f.at.map((x) => val(x)), e.w, e.h));
     }
   }
   return out;

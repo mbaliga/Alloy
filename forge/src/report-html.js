@@ -109,7 +109,7 @@ export function spaceHtml(sp, { subject = '' } = {}) {
 }
 /** The method notes and the assumptions of a space report, as list items (plain text). */
 export function spaceAssumptions(sp) {
-  const a = [`Density ${sp.enclosure.density} g/cm³ (project setting): the mass is an estimate.`,
+  const a = [`Density ${sp.enclosure.density_text || `${sp.enclosure.density} g/cm³ (project setting)`}: the mass is an estimate.`,
     'exact: measured on the B-rep solids.', 'sampled: on meshes and a voxel grid; thinner features can be missed.', 'estimate: from an assumed value.',
     `The void is ${sp.cavity.volume_mm3.how || sp.cavity.note}.`,
     'Clearance: shortest distance from a part to the enclosure, toward its nearest wall.',
@@ -154,7 +154,7 @@ export function buildReportHtml(d) {
     else rows.push(tr([td('Plastic (cm³, estimate)'), td('–', 'num'), td(n1((sizeNow.plastic_mm3 || 0) / 1000), 'num'), td('', 'num')]));
     rows.push(tr([td(`Mass (g, estimate) at ${esc(sizeNow.density)} g/cm³`), td(o && o.plastic_mm3 ? n1(o.plastic_mm3 / 1000 * sizeNow.density) : '–', 'num'), td(n1(sizeNow.mass_g), 'num'), td(o && o.plastic_mm3 ? esc(pct(sizeNow.plastic_mm3, o.plastic_mm3)) : '', 'num')]));
     out.push(table(['', o ? 'Original case' : 'Original', 'This design', 'Change'], rows, ['', 'num', 'num', 'num']));
-    out.push(`<p class="dim sub">Mass is the printed plastic only (volume × the density in the project settings, ${esc(sizeNow.density)} g/cm³: an estimate, it ignores infill and walls the slicer will choose).${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
+    out.push(`<p class="dim sub">Mass is the printed plastic only (volume × density: ${esc(sizeNow.density_text || `${sizeNow.density} g/cm³, the project setting`)}). It is an estimate and ignores infill and walls the slicer will choose.${o ? ' Original-case plastic is measured from the imported case solids.' : ''}</p>`);
   }
   if ((sizeNow.bodies || []).length) out.push(table(['Body', `Size (${UNIT.len})`, 'Volume (cm³)', 'Mass (g)'], sizeNow.bodies.map((b) => tr([td(esc(b.name)), td(esc(b.size_mm.map(nl).join(' × ')), 'num'), td(n1(b.volume_mm3 / 1000), 'num'), td(n1(b.mass_g), 'num')])), ['', 'num', 'num', 'num']));
   out.push('</section>');

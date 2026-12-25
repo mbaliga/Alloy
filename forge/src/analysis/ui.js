@@ -4,7 +4,7 @@
 // tips, phone-first, and state is paired with a word and a shape, never colour alone.
 import { allMaterials, materialOf, PROPS, toUi, fromUi, QUALITIES, SOURCES, DEFAULT_MATERIAL } from '../../../packages/core/src/analysis/materials.js';
 import { units, FACES, ACCEL_ASSUMPTION, G0, USE_PRESETS, useWords, normUse, useOfHeat } from '../../../packages/core/src/analysis/conditions.js';
-import { VALIDITY_TEXT, compare } from './result.js';
+import { VALIDITY_TEXT, compare, unusedText } from './result.js';
 import { resolveSetup } from '../../../packages/core/src/analysis/setup.js';
 import { buildReport } from './report.js';
 import { buildRegister, registerContext, registerToCsv, registerToMarkdown } from './register.js';
@@ -370,6 +370,7 @@ export function mountAnalyze(env) {
       const m = r.summary.find((x) => x.metric === c.metric); if (!m || typeof m.value !== 'number') return null;
       const lim = conds().limits[`${d.ext}:${d.item.id}:${c.id}`] ?? c.limit, ok = compare(m.value, c.op, lim);
       if (/^dead_zone_/.test(c.metric) && (r.summary.find((x) => x.metric === 'converged') || {}).value === 0) return h('div', { class: 'verdict', 'data-verdict': c.id }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'n/a (not settled)'));
+      if (ok && r.unused) return h('div', { class: 'verdict', 'data-verdict': c.id, title: `Left out ${unusedText(r)}` }, h('span', { class: 'ico' }, '–'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, 'cannot judge'));
       return h('div', { class: 'verdict ' + (ok ? 'pass' : 'fail'), 'data-verdict': c.id }, h('span', { class: 'ico' }, ok ? '✓' : '✕'), h('span', { class: 'nm' }, checkLabel(c.label)), h('b', {}, `${fmtRow(m, c.unit || m.unit)} ${ok ? 'within' : 'over'} ${lim}`));
     }).filter(Boolean);
     if (vs.length) wrap.append(h('div', { class: 'verdicts' }, vs));

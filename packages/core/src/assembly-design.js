@@ -2,7 +2,7 @@
 // generate the keep-outs and the enclosure feature. Pure functions over the document (Node-testable). Every guess is a normal
 // edit of the document (orientation on the asset, tags on the parts, a pcb block, an enclosure feature), so it can be undone and
 // corrected by hand; nothing here is hidden state. It is a heuristic and says what it decided.
-import { clone, emptyAnalysis, defaultFeature } from './model.js';
+import { clone, emptyAnalysis, defaultFeature, featureLocked } from './model.js';
 import { orientOf, orientBox, turn, IDENTITY } from './assembly.js';
 import { pcbFromTags } from './pcb-tags.js';
 import { autoSpec } from '../templates/pcb-enclosure/index.js';
@@ -16,6 +16,8 @@ import { kindOfPart, autoRoleOf, looksLikeCase, looksLikeBoard, openingCutouts, 
 import { staysInside } from './port-edges.js';
 import { partTypeOf, growOpening, withTypeRoom } from './part-types.js'; // E7: parts with meaning
 import { syncVents, TE_ID } from './vents.js';
+import { autoRows, recordRows, keepRows } from './vent-rows.js';
+import { fieldValue, isLinked } from './expr.js';
 import { ARCHITECTURES, sizeClamshell, fitClamshellVents, CLAM } from './clamshell-design.js'; // E3: the two-part case
 import { sizeSnap } from './snap-design.js'; // E4: snap-fit halves
 import { sizeSlide } from './slide-design.js'; // E4: sliding lid
@@ -241,7 +243,8 @@ export function designEnclosure(project, assetId, opts = {}) {
   for (const cp of P.pcb.components) if (covered.has(cp.name) && (cp.stick || !cp.noOpen)) { delete cp.stick; delete cp.openDir; delete cp.stickAuto; cp.noOpen = true; }
   // compaction level: asked (compact), stepped (step) from what the enclosure has, or what it has already. A level other than 0 brings its own
   // wall and clearance (1.2 / 0.2 mm) unless they were asked for.
-  const f0 = P.features.find((x) => x.type === 'enclosure');
+  const f0 = P.features.find((x) => x.type === 'enclosure'), has0 = (k) => (f0 ? fieldValue(P, f0[k]) : NaN); // the wall and clearance may be a parameter: its value counts, and the link stays
+  const kept = [], dropped = [];
   const st0 = compactState(P);
   let level = opts.compact != null ? levelOf(opts.compact) : null;
   if (opts.compact != null && level == null) throw new Error('compact must be 0 (normal), 1 (compact) or 2 (tightest)');
@@ -266,10 +269,18 @@ export function designEnclosure(project, assetId, opts = {}) {
   // wall and clearance: what was asked, else the level's (when a level was asked), else what the enclosure already has, else the defaults.
   // The wall floor is 1.2 mm, the thinnest that prints reliably; the exact check itself only needs clearance + 1.0 mm around a part.
   if (wall != null && wall < 1.2) { wall = 1.2; log.push('wall raised to 1.2 mm: the thinnest wall that prints reliably'); }
-  let w = wall ?? (explicitLevel ? D.wall : f0 && Number.isFinite(+f0.wall) ? +f0.wall : D.wall);
+  let w = wall ?? (explicitLevel ? D.wall : Number.isFinite(has0('wall')) ? has0('wall') : D.wall);
   if (arch === 'clamshell' && w < CLAM.minWall) { log.push(`wall raised to ${CLAM.minWall} mm: the clamshell's lip and groove each take half of it`); w = CLAM.minWall; }
   if (e4 && w < e4.minWall) { log.push(`wall raised to ${e4.minWall} mm: ${e4.wallWhy}`); w = e4.minWall; }
-  const c = clearance ?? (explicitLevel ? D.clearance : f0 && Number.isFinite(+f0.clearance) ? +f0.clearance : D.clearance);
+  const c = clearance ?? (explicitLevel ? D.clearance : Number.isFinite(has0('clearance')) ? has0('clearance') : D.clearance);
+  // the value a design leaves alone keeps its link; one it replaces is said when a person had chosen it (a parameter, or not the last level's own)
+  const linked = (k, v) => {
+    if (!f0 || !Number.isFinite(has0(k))) return String(v);
+    if (Math.abs(has0(k) - v) < 1e-9) return String(f0[k]);
+    const asked = (k === 'wall' ? wall : clearance) != null, mine = isLinked(f0[k]) || Math.abs(has0(k) - LEVEL_DEFAULTS[st0 ? st0.level : 0][k]) > 1e-9;
+    if (isLinked(f0[k])) dropped.push(`the ${k} is now ${v} mm and no longer follows "${f0[k]}"`); else if (mine && !asked) dropped.push(`the ${k} goes from your ${has0(k)} mm to ${v} mm`);
+    return String(v);
+  };
   const style = opts.style || (f0 && f0.style) || 'monolith';
   if (arch !== 'sleeve' && style === 'organic') throw new Error(`${arch}: an organic body is one shell with a push-fit cap; use style monolith, bullet or cell for a two-part case`);
   const fastener = opts.fastener || (f0 && f0.fastener) || 'M2', screws = opts.screws != null ? !!opts.screws : !!(f0 && f0.spec && f0.spec.compact && f0.spec.compact.screws);
@@ -372,8 +383,10 @@ export function designEnclosure(project, assetId, opts = {}) {
   if (arch === 'snap') { clam = sizeSnap(P, spec, P.pcb, { wall: w, clearance: c, style, body: (f0 && f0.body) || 'Shell' }); log.push(...clam.log); }
   if (arch === 'slide') { clam = sizeSlide(P, spec, P.pcb, { wall: w, clearance: c, style }); log.push(...clam.log); }
   const oc = originalCase(a); if (oc && oc.plastic_mm3) { spec.referencePlasticMm3 = oc.plastic_mm3; log.push(`original case: ${oc.envelope_mm.join(' × ')} mm, ${(oc.plastic_mm3 / 1000).toFixed(1)} cm³ of plastic, kept as a ghost to compare against`); }
+  if (f0 && f0.spec && f0.spec.stationsEdited) dropped.push('the cross-section you edited is made again from the parts');
+  const ventRec0 = f0 && f0.spec && f0.spec.vents;
   let f = P.features.find((x) => x.type === 'enclosure');
-  const set = { ...(opts.style ? { style: opts.style } : {}), wall: String(w), clearance: String(c),
+  const set = { ...(opts.style ? { style: opts.style } : {}), wall: linked('wall', w), clearance: linked('clearance', c),
     ...(opts.textureDensity != null ? { textureDensity: String(num(opts.textureDensity, 1, 0.3, 3, 'textureDensity')) } : {}), ...(opts.fastener ? { fastener: opts.fastener } : {}), ...(opts.cap ? { cap: opts.cap } : (!f || f.cap !== 'none') ? { cap: (level > 0 || style === 'organic') && !meta.screws ? 'push-fit' : 'plug-screws' } : {}), ...(opts.fit ? { fit: opts.fit } : {}) }; // the feature says what is built: no screw bosses, no screws
   // the cell pattern is a recess in the wall: at the compact levels it is made shallower so 0.6 mm of wall is left under it
   const prevDepth = f && f.spec && f.spec.compact && f.spec.compact.textureDepth;
@@ -403,14 +416,17 @@ export function designEnclosure(project, assetId, opts = {}) {
   const seed = seedOps(P, null); if (seed.ops.some((o) => o.op === 'set_ambient')) log.push('gravity: the board lies flat (down is -y in the enclosure frame)');
   const keep = seed.ops.filter((o) => !(o.op === 'set_condition' && o.list === 'heat')); applySeed(P, keep); for (const n of seed.notes) if (n.kind !== 'heat') log.push(`${n.kind === 'airflow' ? 'airflow' : n.kind === 'duty' ? 'fatigue' : 'strength'}: ${n.text}, ASSUMED`);
   // 6. vents: a row of slots through the top, over the board, sized from the board heat (the heat analysis then has an opening to report)
-  P.features = P.features.filter((x) => !(x.type === 'slot' && /^Vents/.test(x.name || '') && x.auto));
+  const rec0 = ventRec0, old = autoRows(P), keptOff = opts.vents == null && !!(rec0 && rec0.off), fresh = opts.vents != null; // asked for vents, or none: the rows are made as asked
+  P.features = P.features.filter((x) => featureLocked(P, x) || !old.some((o) => o.f === x)); // a locked row is not touched
   const watts = (cond.heat || []).reduce((t, x) => t + (x.power_W || 0), 0);
-  const wantVents = opts.vents === false ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
+  const wantVents = opts.vents === false || keptOff ? 0 : opts.vents === true ? Math.max(5, Math.min(12, Math.round(watts * 4) || 6)) : Number.isFinite(+opts.vents) && +opts.vents > 0 ? Math.min(12, Math.round(+opts.vents)) : (opts.vents == null && watts > 0 ? Math.max(5, Math.min(12, Math.round(watts * 4))) : 0);
+  let made = [], gone = {};
+  const putRows = (rows) => { const k = fresh ? { rows: rows.filter((r) => !old.some((o) => o.key === r.key && featureLocked(P, o.f))).map((r) => ({ ...r, gen: r.f })), said: [] } : keepRows(P, rows, old, rec0, (x) => featureLocked(P, x)); made = k.rows; gone = k.gone; for (const r of made) r.f.row = r.key; P.features.push(...made.map((r) => r.f).filter((x) => !P.features.includes(x))); kept.push(...k.said); };
   if (P.ext && P.ext[TE_ID]) { delete P.ext[TE_ID].vents; delete P.ext[TE_ID].vents_source; } // a new design resets the list; it is then measured from the features (src/vents.js)
   if (wantVents) {
     // the rows sit on the body that wraps the parts (not on the old case that may be in the same file): the envelope of the wrapped parts, or for the organic body the
     // outer surface of its stations where the rows are
-    const eb = envelopeBox(bp.pcb), ob = eb ? { min: [eb[0], eb[2], eb[4]], max: [eb[1], eb[3], eb[5]] } : orientBox(effAsset(a).bbox, orientOf(a)), shellWall = +f.wall || 1.6, clr2 = +f.clearance || 0.3;
+    const eb = envelopeBox(bp.pcb), ob = eb ? { min: [eb[0], eb[2], eb[4]], max: [eb[1], eb[3], eb[5]] } : orientBox(effAsset(a).bbox, orientOf(a)), shellWall = w || 1.6, clr2 = c || 0.3;
     let topY = ob.max[1] + clr2 + shellWall, botY = ob.min[1] - clr2 - shellWall, cz = (ob.min[2] + ob.max[2]) / 2;
     const cx = (ob.min[0] + ob.max[0]) / 2, pitch = 4.6;
     if (org) {
@@ -428,12 +444,12 @@ export function designEnclosure(project, assetId, opts = {}) {
       const fit = fitClamshellVents(v, vl, vp, { capBody: f.capBody || 'Cap', yTop: yT, yBottom: spec.yBottom, wall: shellWall });
       if (fit === null) log.push(arch === 'clamshell' ? 'vents: none, the screws leave no room for a row of slots' : 'vents: none, the clamps and snaps leave no room for a row of slots');
       else {
-        P.features.push(v, vl); if (fit) log.push(fit);
+        putRows([{ key: 'top', f: v }, { key: 'low', f: vl }]); if (fit) log.push(fit);
         const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 / 2);
         log.push(`vents: ${+v.patN} slots through the top and ${+v.patN} through the bottom, ${pitch} mm apart (${rowMm2} mm² each row); the heat analysis uses them`);
       }
     } else {
-      P.features.push(v);
+      const rows = [{ key: 'top', f: v }];
       // the low row never opens under a part that sits on the bottom wall (round 15 Q9: magnets were open from below): the row moves along x by half
       // pitches, or gets fewer slots, until no slot lies under one; with no room at all there is no low row
       const brd = (P.pcb.components || []).find((q) => q.role === 'board' && Array.isArray(q.box)); // a part standing on the board is shielded by it
@@ -442,12 +458,16 @@ export function designEnclosure(project, assetId, opts = {}) {
         && !onFloor.some((q) => q.box[0] < x + 1.7 && q.box[1] > x - 1.7 && q.box[4] < cz + len / 2 + 0.5 && q.box[5] > cz - len / 2 - 0.5));
       let low = null;
       for (let n = wantVents; n >= 3 && !low; n--) for (const off of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3]) if (clearRow(n, off * pitch)) { low = { n, off: off * pitch }; break; }
-      if (low) { const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', patN: String(low.n), pos: [String(+(cx + low.off - pitch * (low.n - 1) / 2).toFixed(2)), String(+(botY + shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; P.features.push(vl); }
+      if (low) { const { id: _id, ...rest } = v; const vl = defaultFeature('slot', { ...rest, name: 'Vents low', patN: String(low.n), pos: [String(+(cx + low.off - pitch * (low.n - 1) / 2).toFixed(2)), String(+(botY + shellWall / 2).toFixed(2)), v.pos[2]] }); vl.auto = true; rows.push({ key: 'low', f: vl }); }
+      putRows(rows);
       const sv = syncVents(P, null), rowMm2 = Math.round(sv.total_mm2 * wantVents / (wantVents + (low ? low.n : 0)));
       log.push(low ? `vents: ${wantVents} slots through the top and ${low.n} through the bottom, ${pitch} mm apart (${rowMm2} mm² ${low.n === wantVents ? 'each' : 'top'} row); the heat analysis uses them` : `vents: ${wantVents} slots through the top, ${pitch} mm apart (${rowMm2} mm²), none through the bottom: parts sit on the bottom wall there; the heat analysis uses them`);
     }
   }
+  f.spec.vents = recordRows(made, !wantVents && (opts.vents === false || keptOff), gone);
+  if (keptOff) kept.push('no vents, as before');
+  for (const l of kept) log.push(`kept: ${l}`); for (const l of dropped) log.push(`replaced: ${l}`);
   syncVents(P, null); // the list the heat analysis reads always equals what the vent features say (also when there are none)
-  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: +f.wall, clearance: +f.clearance, components: r.components, compact: meta, atFloor, device: !(P.pcb.components || []).some((c) => c.role === 'board'), openings: ports.names, closed: ports.removed, envelope_mm: meta.predicted_mm };
+  const summary = { original: oc, asset: id, style: f.style, architecture: arch, wall: w, clearance: c, kept, dropped, components: r.components, compact: meta, atFloor, device: !(P.pcb.components || []).some((c) => c.role === 'board'), openings: ports.names, closed: ports.removed, envelope_mm: meta.predicted_mm };
   return { project: P, log, summary };
 }

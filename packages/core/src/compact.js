@@ -7,6 +7,7 @@
 //   level 2 tightest   the smallest this board allows: walls that hug a part are 1.05 mm (the exact check accepts 1.0), corners and
 //                      chamfers shrink as far as the geometry needs
 import { envelopeOf, limitingParts, LEVEL_NAMES, CHECK_WALL, EPS } from '../templates/pcb-enclosure/compact.js';
+import { fieldValue } from './expr.js';
 
 export { LEVEL_NAMES };
 export const LEVEL_DEFAULTS = [{ wall: 1.6, clearance: 0.3 }, { wall: 1.2, clearance: 0.2 }, { wall: 1.2, clearance: 0.2 }];
@@ -29,7 +30,7 @@ const enclosureOf = (P) => (P && P.features || []).find((f) => f.type === 'enclo
 export function compactState(P) {
   const f = enclosureOf(P); if (!f) return null;
   const c = f.spec && f.spec.compact;
-  return { feature: f, level: c ? c.level : 0, limit: c && c.limit ? c.limit : null, meta: c || null, style: f.style, wall: +f.wall, clearance: +f.clearance };
+  return { feature: f, level: c ? c.level : 0, limit: c && c.limit ? c.limit : null, meta: c || null, style: f.style, wall: fieldValue(P, f.wall, 1.6), clearance: fieldValue(P, f.clearance, 0.3) };
 }
 /** The highest level this board reached on the exact check: 2, or one below the level that failed. */
 export const maxLevel = (st) => (st && st.limit ? Math.max(0, st.limit.level - 1) : 2);

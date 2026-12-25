@@ -334,7 +334,7 @@ async function runShock(input, ctx) {
   for (const f of flags) f.why = String(f.why).slice(0, 400);
   const outFields = fields.slice(0, 16); if (fields.length > 16) warnings.push(`There are more shock stress fields than the limit of 16: ${fields.length - 16} were left out.`);
   ctx.progress(1);
-  return { summary: rows, fields: outFields, warnings, flags, pulses: pulsesOut, series, validity: 'estimate' };
+  return { summary: rows, fields: outFields, warnings, flags, pulses: pulsesOut, series, validity: 'estimate', unused: model.unused };
 }
 /** The node of the largest displacement of a mode vector (the node dofs come first). */
 function peakNodeOf(phi, model) { let best = -1, bq = 0; for (let q = 0; q < model.nn; q++) { const m = Math.hypot(phi[3 * q], phi[3 * q + 1], phi[3 * q + 2]); if (m > best) { best = m; bq = q; } } return bq; }

@@ -1,0 +1,48 @@
+// The box and lid of the wizard, shut (packages/core/src/box-lid.js): sizes that cannot make a box that closes are refused with the reason, the lip is notched where it would
+// cover a port, and the checks look at the closed position too. Mesh kernel; the B-rep session uses the same row.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import Module from 'manifold-3d';
+import { build } from '../packages/kernel/src/kernel.js';
+import { wizardProject, WIZARD_DEFAULTS, applyOps } from '../packages/core/src/model.js';
+import { wizardProblems, closedMoves, needsNotch } from '../packages/core/src/box-lid.js';
+import { runChecks } from '../packages/core/src/checks.js';
+
+const wasm = await Module(); wasm.setup();
+const user = (P, ...ops) => applyOps(P, ops, { actor: 'user' }).project;
+const checks = (P) => { const b = build(P, wasm); try { const c = runChecks(P, b); return { c, row: (id) => c.checks.find((x) => x.id === id), vol: Object.fromEntries(b.bodies.map((x) => [x.name, x.volume])) }; } finally { b.dispose(); } };
+const W = (o = {}) => ({ ...WIZARD_DEFAULTS, ...o }), USB_A = { name: 'USB-A', side: '-y', along: 0, z: 0, w: 14.5, h: 7 };
+
+test('a tall port: the lip is notched on every side, the closed lid leaves it open; without the notch the check says which port it covers', () => {
+  assert.ok(!needsNotch(W(), WIZARD_DEFAULTS.ports[0])); assert.ok(!wizardProject().features.some((f) => /notch/.test(f.name)), 'the default USB-C is below the lip');
+  for (const side of ['-y', '+y', '-x', '+x']) for (const along of [0, 9]) {
+    const P = wizardProject({ ports: [{ ...USB_A, side, along }] }), r = checks(P); assert.ok(r.c.passed, `${side} ${along}: ${r.c.checks.filter((x) => !x.pass).map((x) => x.detail)}`);
+    P.features = P.features.filter((f) => !/notch/.test(f.name)); const bad = checks(P); assert.equal(bad.row('closed').pass, false); assert.match(bad.row('closed').detail, /Lid covers part of USB-A/); assert.ok(bad.row('interference').pass, 'open, as drawn, nothing looks wrong');
+  }
+});
+
+test('a lid that cannot close or a pilot as wide as its post fails the checks when a parameter is changed later', () => {
+  const low = checks(user(wizardProject(), { op: 'set_param', name: 'innerH', expr: '7' })); assert.match(low.row('closed').detail, /Lid runs into PCB \(reference\) by 2640 mm³/); assert.equal(low.c.passed, false);
+  const post = checks(user(wizardProject(), { op: 'set_param', name: 'screwD', expr: '6' })); assert.equal(post.c.passed, false); assert.match(post.row('features').detail, /pilot hole \(6 mm\) is as wide as the standoff/);
+});
+
+test('sizes that cannot work are refused with the reason and the size that would do; that size then works', () => {
+  const says = (o, key, re) => { const l = wizardProblems(W(o)); assert.ok(l.some((p) => p.key === key && re.test(p.text)), `${JSON.stringify(o)}: ${JSON.stringify(l)}`); assert.throws(() => wizardProject(o)); };
+  says({ innerH: 7 }, 'innerH', /lip would press on the board\. Height above floor must be 8\.1 mm or more/); says({ screwD: 6 }, 'screwD', /as wide as the standoff.*7\.2 mm/); says({ screwD: 8 }, 'screwD', /no standoff is left/); says({ screwD: 5.5 }, 'screwD', /too thin round the screw/);
+  says({ ports: [{ ...USB_A, h: 9 }] }, 'port0', /taller than the box.*14\.6 mm/); says({ ports: [{ ...USB_A, h: 8 }] }, 'port0', /only 0\.4 mm of wall above it.*14\.4 mm/); says({ ports: [{ ...USB_A, along: 25 }] }, 'port0', /past the end of the front wall/); says({ ports: [{ ...USB_A, z: -7 }] }, 'port0', /cuts into the floor\. Lift it by 1\.4 mm/); says({ ports: [{ ...USB_A, w: NaN }] }, 'port0', /a width and a height/);
+  says({ wall: 0 }, 'wall', /above 0/); says({ clr: NaN }, 'clr', /needs a number/); says({ cornerR: 30 }, 'cornerR', /more than half/); says({ cornerR: 12 }, 'cornerR', /board's corners would hit.*4 mm or less/); says({ holeInset: 25 }, 'holeInset', /cross the middle/); says({ holeInset: 1 }, 'holeInset', /off the board's edge/);
+  assert.deepEqual(wizardProblems(W()), []); assert.match(wizardProblems(W({ innerH: 7 }), (v) => `${(v / 25.4).toFixed(2)} in`)[0].text, /0\.32 in/);
+  for (const o of [{ innerH: 9.1, ports: [] }, { screwD: 6, standoffD: 7.2 }, { innerH: 14.6, ports: [{ ...USB_A, h: 9 }] }, { cornerR: 4 }, { lipH: 9, innerH: 20 }]) { const r = checks(wizardProject(o)); assert.ok(r.row('closed').pass && r.row('features').pass, `${JSON.stringify(o)}: ${r.row('closed').detail}`); }
+});
+
+test('the closed position follows the parameters, a renamed lid and older projects; a lid someone moved is left alone', () => {
+  let P = wizardProject(); assert.deepEqual([...closedMoves(P)], [['Lid', [0, 0, -8]]]); assert.deepEqual([...closedMoves(user(P, { op: 'set_param', name: 'lidGap', expr: '20' }, { op: 'rename_body', body: 'Lid', to: 'Top' }))], [['Top', [0, 0, -20]]]);
+  assert.equal(closedMoves(user(P, { op: 'set_param', name: 'lidGap', expr: '0' })).size, 0, 'already shut'); assert.equal(checks(user(P, { op: 'set_param', name: 'lidGap', expr: '0' })).row('closed'), undefined);
+  const old = JSON.parse(JSON.stringify(P).replaceAll('lidGap', '8')); old.params = old.params.filter((p) => p.name !== '8'); assert.deepEqual([...closedMoves(old)], [['Lid', [0, 0, -8]]]); assert.ok(checks(old).row('closed').pass);
+  P = user(P, { op: 'add_feature', feature: { type: 'transform', body: 'Lid', mode: 'move', offset: ['80', '0', '0'] } }); assert.equal(closedMoves(P).size, 0);
+});
+
+test('the dialog shows the reasons and holds Create back; the B-rep checks have the same row', () => {
+  const m = fs.readFileSync('src/main.js', 'utf8'); assert.match(m, /wizardProblems\(w, \(v\) => fmtLen\(v\)\)/); assert.match(m, /\$\('#wgo'\)\.disabled = !!l\.length/); assert.match(fs.readFileSync('../packages/kernel/src/occt/session.js', 'utf8'), /closedRow\(P,/);
+});

@@ -134,6 +134,7 @@ select option{color:var(--pal-option-ink)}
 .tipbox{color:var(--dim);margin:0 0 8px;padding:8px 10px;border-radius:12px;background:var(--glass2)}
 .fld{display:grid;grid-template-columns:78px 1fr;align-items:center;gap:4px 8px;padding:3px 0}
 .fld .lb{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.fld .un{font-family:var(--mono);font-size:9.5px;color:var(--faint);margin-left:4px}
 .fld .rv{grid-column:2;font-family:var(--mono);font-size:10px;color:var(--faint);margin-top:-2px}
 .vec{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
 .pttable{display:flex;flex-direction:column;gap:4px;min-width:0}.ptrow{display:grid;grid-template-columns:18px 1fr 1fr 0.7fr 26px;gap:4px;align-items:center}.ptrow .pn{font-family:var(--mono);font-size:10px;color:var(--faint)}.ptrow input{min-width:0}
@@ -879,9 +880,9 @@ header{top:calc(12px + var(--sat));left:calc(16px + var(--sal));right:calc(16px 
     <div class="chk"><span data-disctoggle id="s-edge" data-lbl="Vignette edges" data-tip="Fade edges and bar boxes"></span></div>
     <div class="chk"><span data-disctoggle id="s-bloom" data-lbl="Bloom" data-tip="Soft glow on live Loops parts"></span></div>
     <div class="chk"><span data-disctoggle id="s-triad" data-lbl="Orientation triad" data-tip="Show the axes triad"></span></div>
-    <label class="fld"><span class="l">Curve detail (segments) <button class="i" title="Segments per full circle. More is smoother and slower." type="button">i</button></span><input id="s-detail" type="number" min="8" max="160"></label>
-    <label class="fld"><span class="l">Material density g/cm³ <button class="i" title="Used for all weights. PLA about 1.26, PETG about 1.25." type="button">i</button></span><input id="s-density" type="number" step="0.01"></label>
-    <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="Your printer bed size: three numbers, e.g. 220,220,250." type="button">i</button></span><input id="s-pv"></label>
+    <label class="fld"><span class="l">Curve detail (segments) <button class="i" title="Segments per full circle. More is smoother and slower." type="button">i</button></span><input id="s-detail" type="number" min="8" max="160" aria-describedby="s-detail-st"><small class="bad" id="s-detail-st" role="alert" hidden></small></label>
+    <label class="fld"><span class="l">Material density g/cm³ <button class="i" title="Used for bodies with no material set. PLA about 1.26, PETG about 1.25." type="button">i</button></span><input id="s-density" type="number" step="0.01" aria-describedby="s-density-st"><small class="bad" id="s-density-st" role="alert" hidden></small></label>
+    <label class="fld"><span class="l">Print volume X,Y,Z mm <button class="i" title="Your printer bed size: three numbers, like 220 220 250." type="button">i</button></span><input id="s-pv" aria-describedby="s-pv-st"><small class="bad" id="s-pv-st" role="alert" hidden></small></label>
     <div class="chk"><span data-disctoggle id="s-sound" data-lbl="Menu sounds" data-tip="Menu sounds"></span></div>
     <div class="orow" id="s-work"></div>
     <div class="orow" id="s-app" hidden></div>

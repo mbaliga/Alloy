@@ -9,6 +9,7 @@
 // ctx = { bodies: [{ name, bbox: { min, max } }] } (the built result), so a row of vents can stay inside the face it was put on.
 // It never invents geometry it cannot name: a request it cannot do with rules says what it CAN do for that kind of focus, and a
 // request that would change nothing says "Nothing changed: ...". Pure functions; Node-testable.
+import { fieldValue } from '../../packages/core/src/expr.js';
 import { localPlan } from './local-prompt.js';
 import { planMeaning } from './meaning-words.js'; // E7
 import { portCutouts } from '../../packages/core/src/assembly-design.js';
@@ -20,8 +21,8 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const S2 = (v) => String(r2(v));
 const enc = (P) => (P.features || []).find((f) => f.type === 'enclosure');
 const asmOf = (P) => Object.keys(P.assets || {}).find((k) => P.assets[k] && P.assets[k].kind === 'assembly');
-const wallOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.wall) ? +f.wall : 1.6; };
-const clrOf = (P) => { const f = enc(P); return f && Number.isFinite(+f.clearance) ? +f.clearance : 0.3; };
+const wallOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.wall, 1.6) : 1.6; };
+const clrOf = (P) => { const f = enc(P); return f ? fieldValue(P, f.clearance, 0.3) : 0.3; };
 const mmIn = (t) => { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:mm|millimet\w+)\b/); return m ? parseFloat(m[1]) : null; };
 const faceOf = (n) => { const a = n.map(Math.abs), i = a.indexOf(Math.max(...a)); return (n[i] >= 0 ? '+' : '-') + 'xyz'[i]; };
 const flip = (d) => (d[0] === '+' ? '-' : '+') + d[1];
@@ -633,7 +634,7 @@ export function planFocus(text, focus, project, ctx = {}) {
   if (!focus || !t) return { handled: false };
   if (isUndoText(t)) return { handled: true, ops: [], say: '', undo: true };
   if (!aboutFocus(t, focus)) {
-    if (localPlan(t, project).understood) return { handled: false };
+    if (localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }).understood) return { handled: false };
     return help(project, focus, ctx);
   }
   const label = plainLabel(project, focus);
@@ -646,7 +647,7 @@ export function planFocus(text, focus, project, ctx = {}) {
     else if (focus.kind === 'body') { // the body is the case: what the body words cannot do, a whole-case request (rugged, smaller, a pattern) can, so the global planner gets it, but never just an analysis run
       r = planBody(t, focus, project, ctx);
       if (r.help && noEnclosure(project)) return r; // no case yet: "design an enclosure first", never a silent first design from "make it thicker"
-      if (r.help && localPlan(t, project).ops.length) {
+      if (r.help && localPlan(t, project, ctx.nested ? { nested: true } : { bodies: ctx.bodies }).ops.length) {
         const style0 = /\b(rugged|compact|tight\w*|roomy|slim|tough|sturdy|loose\w*|smallest|minimal)\b/.test(t);
         if (IMPROVE.test(t) && !GLOBAL_SUBJECT.test(t) && !style0) return help(project, focus, ctx, label, { lead: 'What should change? Tap one of the buttons below, or say it in words.' });
         // a request about this (an opening, a spot, "make this bigger") must never become a whole-case redesign; only an explicit whole-case request may

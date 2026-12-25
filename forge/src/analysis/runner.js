@@ -8,7 +8,7 @@
 import { enabledIn } from '../../../packages/core/src/ext/registry.js';
 import { ExtError } from '../../../packages/core/src/ext/host.js';
 import { prepareInput } from '../../../packages/core/src/analysis/setup.js';
-import { inputsHash, finalizeResult, validateResult, summaryOf, compare, limitDetail } from './result.js';
+import { inputsHash, finalizeResult, validateResult, summaryOf, checkOutcome } from './result.js';
 import { flagRows } from './risk.js';
 import { assumedFor } from '../../../packages/core/src/analysis/defaults.js';
 import { sampleVoxel } from '../../../packages/core/src/ext/overlay.js';
@@ -45,7 +45,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
       const fields = item.upstreamFields ? res.fields.filter((f) => f.kind === 'surface').map((f) => ({ name: f.name, unit: f.unit, body: f.body, data: f.data })) : undefined;
       // load blocks (A6c vibration): each names a surface field of the upstream result; the analysis gets { id, label, cycles, amplitude: { [body]: Float32Array } } with the field times the block's scale
       const blocks = item.upstreamFields && (res.blocks || []).length ? res.blocks.map((b) => ({ id: b.id, label: b.label, cycles: b.cycles, amplitude: Object.fromEntries(res.fields.filter((f) => f.kind === 'surface' && f.name === `${b.field}:${f.body}`).map((f) => [f.body, Float32Array.from(f.data, (v) => v * b.scale)])) })) : null;
-      out[id] = { validity: res.validity, hash: res.inputsHash, summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}), ...(blocks ? { blocks } : {}) };
+      out[id] = { validity: res.validity, hash: res.inputsHash, ...(res.unused ? { unused: res.unused } : {}), summary: res.summary.map((r) => ({ metric: r.metric, value: r.value, unit: r.unit })), probes, ...(fields ? { fields } : {}), ...(blocks ? { blocks } : {}) };
     }
     return out;
   }
@@ -83,7 +83,8 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
     if (!force) { const c = await cache.get(hash); if (c) { last.set(key, c); return { ...c, cached: true, seconds: 0 }; } }
     const t0 = Date.now();
     const raw = await host.invoke(pkg, 'analysis', analysisId, input, { signal, onProgress, timeoutMs });
-    const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, warnings: [...assumedFor(analysisId, input.setup.assumed).map((a) => `ASSUMED: ${a.text}`), ...input.setup.warnings] });
+    const res = finalizeResult(raw, { id: key, version: pkg.manifest.version, inputsHash: hash, unused: [...(input.setup.unused || []).filter((u) => analysisId !== 'airflow' || ((raw && raw.summary) || []).some((s) => s.metric === 'max_air_temperature_rise')), // forced air reads no heat
+      ...Object.values(input.upstream || {}).flatMap((u) => u.unused || [])], warnings: [...assumedFor(analysisId, input.setup.assumed).map((a) => `ASSUMED: ${a.text}`), ...input.setup.warnings] });
     validateResult(res, Object.fromEntries(input.bodies.map((b) => [b.name, b.positions.length / 3])));
     await cache.put(hash, res); last.set(key, res);
     return { ...res, cached: false, seconds: (Date.now() - t0) / 1000 };
@@ -124,9 +125,7 @@ export function createAnalysisRunner({ registry, host, cache, defaultTimeoutMs =
         if (res.invalid) { out.push(row(c, { severity: 'advisory', pass: false, detail: `not a valid result: ${res.invalid}`, validity: res.validity })); continue; }
         const m = res.summary.find((s) => s.metric === c.metric);
         if (!m) { out.push(row(c, { severity: 'hard', pass: false, detail: `the result has no metric "${c.metric}"`, validity: res.validity })); continue; }
-        const pass = compare(m.value, c.op, limit);
-        out.push(row(c, { severity: res.validity === 'experimental' ? 'advisory' : 'hard', pass, validity: res.validity,
-          detail: `${limitDetail(c.metric, m.value, m.unit, c.op, limit, c.unit)} · ${res.validity}${res.validity === 'experimental' ? ' (does not decide the verdict)' : ''}` }));
+        out.push(row(c, checkOutcome(c, m, limit, res)));
       }
     }
     return out;

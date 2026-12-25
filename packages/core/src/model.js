@@ -1,8 +1,11 @@
 // Project model: feature schema registry, defaults, enclosure wizard, op application (used by UI undo and AI edits).
-import { checkSyntax } from './expr.js';
+import { checkSyntax, fieldValue } from './expr.js';
 import { allMaterials, validateMaterial, isBuiltin } from './analysis/materials.js';
 import { defaultConditions, validateConditions } from './analysis/conditions.js';
 import { validateDuty, validateJoint, jointBodies } from './analysis/durability.js';
+import { wizardProblems, needsNotch, notchFields } from './box-lid.js';
+import { markUnits, unitFromTip } from './field-units.js';
+import { bodyNames, renameBodyIn } from './bodies.js';
 import { recordRevision, validateRiskLog } from './analysis/risk-history.js';
 import { designEnclosure } from './assembly-design.js';
 import { pcbFromTags } from './pcb-tags.js'; // E5: set_part_shapes makes the keep-outs again
@@ -198,6 +201,8 @@ export const TYPES = {
 Object.assign(TYPES, ORGANIC_TYPES);
 Object.assign(TYPES, MEANING_TYPES); // E7 (src/meaning-types.js)
 // ORGANIC END
+const HEAD_POS = { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' };
+markUnits(TYPES, [...PLACE, ...COMMON_TAIL, HEAD_POS]); // which numbers are lengths and which are angles (src/field-units.js)
 
 // Feature types contributed by extension packages. Key: "<packageId>/<typeId>". They are recipes: the package's `expand`
 // returns built-in feature specs and the kernel builds those (see src/ext/resolve.js); a package never produces geometry.
@@ -205,7 +210,7 @@ const EXT_TYPES = {};
 export const isExtType = (type) => typeof type === 'string' && type.includes('/');
 export function registerExtTypes(extId, defs) {
   unregisterExtTypes(extId);
-  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
+  for (const d of defs || []) EXT_TYPES[`${extId}/${d.id}`] = { label: d.label, icon: d.icon || '◇', desc: d.desc || '', ext: extId, local: d.id, frame: d.frame === 'enclosure' ? 'enclosure' : null, fields: d.fields.map((f) => ({ ...f, unit: unitFromTip(f), def: f.def ?? (f.kind === 'vec3' ? V3(0, 0, 0) : f.kind === 'num' ? '0' : f.kind === 'enum' ? (f.opts || [''])[0] : '') })) };
 }
 export function unregisterExtTypes(extId) { for (const k of Object.keys(EXT_TYPES)) if (EXT_TYPES[k].ext === extId) delete EXT_TYPES[k]; }
 export const extTypes = () => ({ ...EXT_TYPES });
@@ -218,7 +223,7 @@ export function fieldsFor(type) {
   if (!T) return [];
   if (T.noCommon) return T.fields;
   const head = T.dirBased
-    ? [...COMMON_HEAD, { k: 'pos', kind: 'vec3', def: V3(0, 0, 0), tip: 'Start point (mm)' }]
+    ? [...COMMON_HEAD, HEAD_POS]
     : COMMON_HEAD;
   const mid = T.place ? [...T.fields, ...PLACE] : T.fields;
   const withPos = head.concat(mid);
@@ -299,8 +304,10 @@ export const WIZARD_DEFAULTS = {
   ports: [{ name: 'USB-C', side: '-y', along: 0, z: 2, w: 9.5, h: 3.4 }],
 };
 
+/** A plain box and lid. Throws, with the reason, on sizes that cannot make one that closes (box-lid.js wizardProblems says all of them). */
 export function wizardProject(o = {}) {
   const w = { ...WIZARD_DEFAULTS, ...o };
+  const wrong = wizardProblems(w); if (wrong.length) throw new Error(wrong[0].text);
   const P = emptyProject();
   P.name = o.name || 'Enclosure';
   P.params = [
@@ -312,7 +319,7 @@ export function wizardProject(o = {}) {
     { name: 'holeInset', expr: String(w.holeInset) }, { name: 'lipH', expr: String(w.lipH) }, { name: 'lipTol', expr: String(w.lipTol) },
     { name: 'inL', expr: 'pcbL + 2*clr' }, { name: 'inW', expr: 'pcbW + 2*clr' },
     { name: 'outL', expr: 'inL + 2*wall' }, { name: 'outW', expr: 'inW + 2*wall' },
-    { name: 'baseH', expr: 'floorT + innerH' },
+    { name: 'baseH', expr: 'floorT + innerH' }, { name: 'lidGap', expr: String(Math.max(8, w.lipH + 4)) },
   ];
   const F = [];
   F.push(defaultFeature('shell_box', {
@@ -322,12 +329,12 @@ export function wizardProject(o = {}) {
     name: 'PCB standoffs', body: 'Base', op: 'add', d: 'standoffD', h: 'standoffH', holeD: 'screwD', holeDepth: 'standoffH',
     pos: ['pcbL/2 - holeInset', 'pcbW/2 - holeInset', 'floorT'], dir: '+z', mirror: 'xy',
   }));
-  // Lid: plate + lip that drops into the cavity. Positioned above the base (exploded) so both are visible.
+  // Lid: plate + lip that drops into the cavity. Drawn lidGap above the base so both are visible; the checks shut it (box-lid.js).
   F.push(defaultFeature('box', {
-    name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + 8'],
+    name: 'Lid plate', body: 'Lid', op: 'add', size: ['outL', 'outW', 'lidT'], radius: 'cornerR', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap'],
   }));
   F.push(defaultFeature('box', {
-    name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + 8 - lipH'],
+    name: 'Lid lip', body: 'Lid', op: 'add', size: ['inL - 2*lipTol', 'inW - 2*lipTol', 'lipH'], radius: 'max(cornerR - wall, 0.5)', edges: 'vertical', anchor: 'bottom', pos: ['0', '0', 'baseH + lidGap - lipH'],
   }));
   F.push(defaultFeature('box', {
     name: 'PCB (reference)', body: 'PCB', op: 'ref', size: ['pcbL', 'pcbW', 'pcbT'], anchor: 'bottom', pos: ['0', '0', 'floorT + standoffH'],
@@ -344,6 +351,7 @@ export function wizardProject(o = {}) {
       size: horiz ? ['wall*3', String(port.w ?? 9), String(port.h ?? 3)] : [String(port.w ?? 9), 'wall*3', String(port.h ?? 3)],
       anchor: 'center', pos: horiz ? [edge, along, z] : [along, edge, z],
     }));
+    if (needsNotch(w, port)) F.push(defaultFeature('box', notchFields(port, z))); // the closed lid's lip would cover the top of it
   }
   P.features = F;
   return P;
@@ -511,6 +519,7 @@ export function applyOps(project, ops, opts = {}) {
         if (!['detail', 'density'].includes(op.key)) throw new Error(`unknown setting "${op.key}"`);
         const v = Number(op.value);
         if (!Number.isFinite(v)) throw new Error('setting value must be a number');
+        if (op.key === 'density' && !(v > 0)) throw new Error('density must be more than 0 g/cm³');
         P.settings[op.key] = op.key === 'detail' ? Math.max(8, Math.min(160, Math.round(v))) : v;
         log.push(`~ ${op.key} = ${P.settings[op.key]}`); break;
       }
@@ -584,9 +593,21 @@ export function applyOps(project, ops, opts = {}) {
         if (op.value === undefined) delete P.ext[op.id][op.key]; else P.ext[op.id][op.key] = JSON.parse(JSON.stringify(op.value));
         log.push(`~ ${op.id} data "${op.key}"`); break;
       }
+      case 'rename_body': {
+        // every field that names the body follows (src/bodies.js); a feature or joint lock guards its shape and sizes, which do not change here
+        const to = String(op.to ?? op.name ?? '').trim(), from = String(op.body ?? '');
+        guardBody(P, from, 'add'); if (bodyLocked(P, to)) throw new Error(`body "${to}" is locked by the user — cannot reuse its name`);
+        const did = renameBodyIn(P, from, to);
+        log.push(`~ body ${from} → ${to}${did.length ? `: ${did.join(', ')}` : ''}`); break;
+      }
+      case 'set_body_color': { // how a body is drawn; it has no part in the shape or an analysis
+        if (!bodyNames(P).has(op.body)) throw new Error(`no body "${op.body}"`);
+        guardBody(P, op.body, 'add');
+        if (!/^#[0-9a-f]{6}$/i.test(op.color || '')) throw new Error('color must look like #rrggbb');
+        P.bodies = P.bodies || {}; P.bodies[op.body] = { ...(P.bodies[op.body] || {}), color: op.color.toLowerCase() }; log.push(`~ ${op.body}: colour ${op.color.toLowerCase()}`); break;
+      }
       case 'set_body_material': {
-        const names = new Set([...Object.keys(P.bodies || {}), ...P.features.filter((f) => f.body && f.body !== '*' && f.op !== 'ref').map((f) => f.body), ...P.features.filter((f) => f.capBody).map((f) => f.capBody)]); // an enclosure feature also makes its cap body
-        if (!names.has(op.body)) throw new Error(`no body "${op.body}"`);
+        if (!bodyNames(P).has(op.body)) throw new Error(`no body "${op.body}"`);
         guardBody(P, op.body, 'add');
         P.bodies = P.bodies || {}; P.bodies[op.body] = P.bodies[op.body] || {};
         if (op.material === null || op.material === undefined) { delete P.bodies[op.body].material; log.push(`~ ${op.body}: material cleared`); break; }
@@ -621,7 +642,7 @@ export function applyOps(project, ops, opts = {}) {
           if (op.op === 'remove_condition') { const i = c[op.list].findIndex((x) => x.id === op.id); if (i < 0) throw new Error(`no ${op.list} entry "${op.id}"`); c[op.list].splice(i, 1); log.push(`− ${op.list} ${op.id}`); }
           else { const item = op.item || {}; const i = c[op.list].findIndex((x) => x.id === item.id); if (i >= 0) c[op.list][i] = item; else c[op.list].push(item); log.push(`${i >= 0 ? '~' : '+'} ${op.list} ${item.id}`); }
         }
-        validateConditions(c, P); break;
+        validateConditions(c, P, { only: op.op === 'set_condition' ? `${op.list}:${(op.item || {}).id}` : '' }); break; // an entry whose body or part has gone must not block the others
       }
       case 'set_use': {
         // how the device is used over time (analysis/shared/use-profile.js): the global profile (use: null = continuous), or one heat source's own ({ source: id }; use: null = follow the global one)
@@ -632,7 +653,7 @@ export function applyOps(project, ops, opts = {}) {
           if (u === null) delete h.use; else h.use = u;
           log.push(u ? `~ use of heat source ${op.source}` : `− own use of heat source ${op.source}`);
         } else { if (u) c.use = u; else delete c.use; log.push(u ? '~ use (how the device is used)' : '− use (continuous)'); }
-        validateConditions(c, P); break;
+        validateConditions(c, P, { only: '' }); break;
       }
       case 'set_duty': {
         // the duty profile: a whole replacement, or null to clear it (docs/EXTENSIONS_SPEC.md 4A)
@@ -704,8 +725,8 @@ function importsForAI(P) {
   const r1 = (v) => Math.round(v * 10) / 10, out = [];
   for (const f of P.features || []) {
     if (f.type !== 'import') continue; const a = P.assets && P.assets[f.asset]; if (!a || !a.bbox) continue;
-    let s = Number(f.scale); if (!Number.isFinite(s) || s <= 0) s = 1;
-    const at = (Array.isArray(f.pos) ? f.pos : [0, 0, 0]).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+    let s = fieldValue(P, f.scale, 1); if (s <= 0) s = 1;
+    const at = (Array.isArray(f.pos) ? f.pos : [0, 0, 0]).map((v) => fieldValue(P, v, 0));
     const mn = a.bbox.min.map((v, k) => r1(v * s + at[k])), mx = a.bbox.max.map((v, k) => r1(v * s + at[k]));
     out.push({ feature: f.name, asset: f.asset, body: f.body, op: f.op, scale: s, bbox_mm: { min: mn, max: mx }, size_mm: mx.map((v, k) => r1(v - mn[k])), solids: a.solids || 1, ...(a.stepB64 ? { step: true } : {}) });
   }

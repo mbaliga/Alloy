@@ -7,6 +7,8 @@
 // `assumed` is { kind: 'power', watts, heatId } when the board power is a guess (the UI offers "Assuming 1.0 W: change").
 // `other` is the latest result of the sibling heat analysis on the same design, { id, result }, to say when the two disagree.
 
+import { unusedText } from './result.js';
+
 const BY_ID = { 'thermal-estimate': 'heat', 'thermal-3d': 'heat3d', airflow: 'airflow', structural: 'strength', fatigue: 'fatigue' };
 export const analysisKind = (idOrExt) => { const s = String(idOrExt || ''); const k = s.split('/').pop().split('.').pop(); return BY_ID[s] || BY_ID[k] || BY_ID[s.split('/').pop()] || null; };
 
@@ -21,6 +23,16 @@ export const HEAT_UNCERTAINTY_K = 2, HEAT3D_UNCERTAINTY_K = 1.5;
 export const HEAT_SPOT = 2.2;
 const lim = (limits, id, d) => (limits && Number.isFinite(limits[id]) ? limits[id] : d);
 
+// A set load, mount, heat source or joint that took no part in the run (result.unused): the numbers answer another question than the one that was set. Whatever they
+// say, the sentence is then "cannot say", except that a design which already fails without it still fails.
+const CANNOT = { heat: 'Cannot say whether it stays cool enough.', strength: 'Strength: cannot say whether it holds.', fatigue: 'Cannot say how long it lasts.', airflow: 'Cannot judge the air inside.', other: 'Cannot judge this design.' };
+function leftOut(what, v, r) {
+  const out = unusedText(r); if (!out || v.level === 'invalid') return v;
+  const n = r.unused.length, fix = `Set ${n === 1 ? 'it' : 'them'} again under Analyze > Conditions${r.unused.some((u) => u.kind === 'joint') ? ' or Joints' : ''}, then run it again.`;
+  if (v.level === 'bad') return { ...v, text: `${v.text} This run left out ${out}.` };
+  return { ...v, level: 'warn', headline: CANNOT[what], text: `${CANNOT[what]} This run left out ${out}. ${fix}` };
+}
+
 /** The assumed board power, when the heat on the board was a guess (conditions.heat[].assumed). */
 export function assumedPower(setup) {
   const heat = ((setup && setup.conditions && setup.conditions.heat) || []).filter((h) => h.assumed);
@@ -33,7 +45,8 @@ const assumedText = (a) => (a ? ` Assuming ${a.watts.toFixed(1)} W of board heat
 
 const HEAT_LABEL = { heat: 'Heat (estimate)', heat3d: 'Heat 3D' };
 /** One heat analysis read on its own numbers: its own hottest part, its own outside, its own model margin. */
-function heatOwn(kind, { result: r, setup, limits }) {
+function heatOwn(kind, o) { return leftOut('heat', heatRead(kind, o), o.result); }
+function heatRead(kind, { result: r, setup, limits }) {
   const est = kind === 'heat', total = rowOf(r, 'total_heat'), assumed = assumedPower(setup);
   const hotId = est ? 'max-component-temp' : 'max-temp', hotKey = est ? 'max_component_temp' : 'max_temp';
   const hot = rowOf(r, hotKey) ?? rowOf(r, 'max_component_temp'), out = rowOf(r, 'max_outer_surface_temp'), board = est ? rowOf(r, 'board_temp') : null;
@@ -209,12 +222,13 @@ export function verdictFor(o) {
   if (!o.result) return null;
   let v;
   if (kind === 'heat' || kind === 'heat3d') v = heatVerdict(kind, o);
-  else if (kind === 'airflow') v = airflowVerdict(o);
-  else if (kind === 'strength') v = strengthVerdict(o);
-  else if (kind === 'fatigue') v = fatigueVerdict(o);
+  else if (kind === 'airflow') v = leftOut('airflow', airflowVerdict(o), o.result);
+  else if (kind === 'strength') v = leftOut('strength', strengthVerdict(o), o.result);
+  else if (kind === 'fatigue') v = leftOut('fatigue', fatigueVerdict(o), o.result);
   else {
     const m = (o.result.summary || []).filter((s) => Number.isFinite(s.value)).slice(0, 3).map((s) => `${s.metric.replace(/_/g, ' ')} ${sig(s.value, 3)}${s.unit ? ' ' + s.unit : ''}`).join(', ');
     v = { level: 'info', headline: m ? `Result: ${m}.` : 'Result ready.', text: m ? `Result: ${m}.` : 'Result ready.', notes: [], assumed: null };
+    v = leftOut('other', v, o.result);
   }
   if (o.result.invalid && v.level !== 'invalid') v = { ...v, level: 'invalid', text: o.result.invalid, headline: o.result.invalid };
   return { kind, ...v };

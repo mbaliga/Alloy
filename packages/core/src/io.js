@@ -2,6 +2,7 @@
 import { bytesToB64 } from './b64.js';
 import { readAssembly, assemblyFromMeshes, previewCache, STEP_OPTS } from './assembly.js';
 import { NEEDS_FILE, friendly } from './offline-msg.js';
+import { solidsOf } from './shells.js';
 
 export function toSTL(bodies) {
   let n = 0;
@@ -53,7 +54,7 @@ const f = (x) => {
   return s.includes('.') ? s : s + '.';
 };
 
-/** Merge coplanar neighbouring triangles into planar faces with loops. Returns [{n, loops:[[v..]], outer:int[]|null, tris:[]}] */
+/** Merge coplanar neighbouring triangles into planar faces with loops. Returns [{ n, loops: [[v..]], outer: the outer loop's index, tri: one of its triangles }] */
 function planarFaces(pos, idx) {
   const T = idx.length / 3, V = pos.length / 3;
   const nrm = new Float64Array(T * 3), off = new Float64Array(T);
@@ -85,7 +86,7 @@ function planarFaces(pos, idx) {
     groups.push(tris);
   }
   const faces = [];
-  const single = (t) => faces.push({ n: [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], loops: [[idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]]], outer: 0 });
+  const single = (t) => faces.push({ n: [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], loops: [[idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]]], outer: 0, tri: t });
   groups.forEach((tris, g) => {
     if (tris.length === 1) { single(tris[0]); return; }
     const out = new Map();
@@ -118,12 +119,15 @@ function planarFaces(pos, idx) {
       if (ar > 0) { nOuter++; outerIdx = i; }
     });
     if (!ok || nOuter !== 1) { tris.forEach(single); return; }
-    faces.push({ n, loops, outer: outerIdx });
+    faces.push({ n, loops, outer: outerIdx, tri: tris[0] });
   });
   return faces;
 }
 
-/** STEP AP203 B-rep with planar faces (coplanar triangles merged). Curved surfaces stay faceted. Opens in Creo, Fusion, FreeCAD, SolidWorks. */
+/**
+ * STEP AP203 B-rep with planar faces (coplanar triangles merged). Every piece of a body is its own solid; a hollow one is a BREP_WITH_VOIDS whose inner
+ * shells face into the void. Curved surfaces stay faceted. Opens in Creo, Fusion, FreeCAD, SolidWorks.
+ */
 export function toSTEP(bodies, name = 'Alloy Forge') {
   const L = [];
   let id = 0;
@@ -143,8 +147,8 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
   const axis = E(`AXIS2_PLACEMENT_3D('',#${origin},#${dz},#${dx})`);
   const solids = [];
   for (const b of bodies) {
-    const p = b.mesh.pos, V = p.length / 3;
-    const faces = planarFaces(p, b.mesh.idx);
+    const { pos: p, idx: ix, of, solids: pieces, flip } = solidsOf(b.mesh.pos, b.mesh.idx), V = p.length / 3;
+    const faces = planarFaces(p, ix);
     const vtx = new Int32Array(V).fill(0), pts = new Int32Array(V).fill(0);
     const vertex = (v) => {
       if (!vtx[v]) { pts[v] = E(`CARTESIAN_POINT('',(${f(p[v * 3])},${f(p[v * 3 + 1])},${f(p[v * 3 + 2])}))`); vtx[v] = E(`VERTEX_POINT('',#${pts[v]})`); }
@@ -164,8 +168,11 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
       }
       return e;
     };
-    const faceIds = [];
+    const shellFaces = new Map(); // shell -> its face ids
+    const used = new Set(pieces.flatMap((q) => [q.outer, ...q.voids])); // a shell with no volume is left out
     for (const fc of faces) {
+      if (!used.has(of[fc.tri])) continue;
+      if (flip.has(of[fc.tri])) { fc.n = fc.n.map((v) => -v); fc.loops.forEach((lp) => lp.reverse()); }
       const bounds = fc.loops.map((lp, i) => {
         const oes = lp.map((a, k) => { const c = lp[(k + 1) % lp.length]; return '#' + E(`ORIENTED_EDGE('',*,*,#${edge(a, c)},${a < c ? '.T.' : '.F.'})`); });
         const el = E(`EDGE_LOOP('',(${oes.join(',')}))`);
@@ -178,10 +185,14 @@ export function toSTEP(bodies, name = 'Alloy Forge') {
       const rd = E(`DIRECTION('',(${f(rx / rl)},${f(ry / rl)},${f(rz / rl)}))`);
       const ax = E(`AXIS2_PLACEMENT_3D('',#${pt},#${nd},#${rd})`);
       const pl = E(`PLANE('',#${ax})`);
-      faceIds.push(E(`ADVANCED_FACE('',(${bounds.map((x) => '#' + x).join(',')}),#${pl},.T.)`));
+      const s = of[fc.tri]; if (!shellFaces.has(s)) shellFaces.set(s, []);
+      shellFaces.get(s).push(E(`ADVANCED_FACE('',(${bounds.map((x) => '#' + x).join(',')}),#${pl},.T.)`));
     }
-    const sh = E(`CLOSED_SHELL('',(${faceIds.map((x) => '#' + x).join(',')}))`);
-    solids.push(E(`MANIFOLD_SOLID_BREP('${safe(b.name)}',#${sh})`));
+    const shell = (s) => E(`CLOSED_SHELL('',(${shellFaces.get(s).map((x) => '#' + x).join(',')}))`);
+    pieces.forEach((q, i) => {
+      const nm = safe(b.name) + (pieces.length > 1 ? ` ${i + 1}` : ''), out = shell(q.outer), voids = q.voids.map((v) => E(`ORIENTED_CLOSED_SHELL('',*,#${shell(v)},.T.)`));
+      solids.push(E(voids.length ? `BREP_WITH_VOIDS('${nm}',#${out},(${voids.map((x) => '#' + x).join(',')}))` : `MANIFOLD_SOLID_BREP('${nm}',#${out})`));
+    });
   }
   const prod = E(`PRODUCT('${safe(name)}','${safe(name)}','',(#${mech}))`);
   E(`PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#${prod}))`);

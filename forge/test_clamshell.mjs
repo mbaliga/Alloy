@@ -50,6 +50,19 @@ test('rules: the reply says edge clamps exactly for the boards without mounting 
   }
 });
 
+test('rules: a board whose mounting holes cannot be used is not said to have none; the reply says how many and why', () => {
+  const name = 'small sensor board (40 x 24, low parts)', withHoles = (holes) => { const P = boardProject(name); P.assets.a1.holes = holes; return P; };
+  const own = boardProject(name).assets.a1.holes, small = own.concat(own).slice(0, 4).map((h, i) => ({ ...h, name: `H${i + 1}`, diameter: 1.5 }));
+  const say = localPlan(PROMPT, withHoles(small)).say;
+  assert.doesNotMatch(say, /no mounting holes|no usable/);
+  assert.match(say, /This board's 4 mounting holes are not used \(H1, H2, H3, H4: too small for an M2 screw \(1\.5 mm, needs 2\.2\)\), so it gets edge clamps/);
+  const away = localPlan(PROMPT, withHoles([{ ...own[0], name: 'far', center: [500, 500, 0] }])).say;
+  assert.match(away, /one mounting hole is not used \(far: outside the board\)/);
+  assert.match(localPlan(PROMPT, withHoles([own[0]])).say, /one screw alone cannot locate the board/);
+  const some = localPlan(PROMPT, withHoles([...own, { ...own[0], name: 'tiny', diameter: 1 }])).say;
+  assert.doesNotMatch(some, /edge clamps/); assert.match(some, /2 of the board's 3 mounting holes take a screw \(not used: tiny: too small for an M2 screw \(1 mm, needs 2\.2\)\)/);
+});
+
 // ── the field and the design op
 test('architecture: a new field on the enclosure, sleeve by default; design_enclosure writes it only when asked; a bad value is refused', () => {
   assert.equal(defaultFeature('enclosure').architecture, 'sleeve');
