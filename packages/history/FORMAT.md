@@ -8,8 +8,8 @@ A history is an ordinary Git repository. Any program that reads and writes Git c
 
 ```json
 {
-"name": "Alloy Build",
-"app": "alloy-build",
+"name": "Some Editor",
+"app": "some-editor",
 "version": 2
 }
 ```
@@ -17,7 +17,7 @@ A history is an ordinary Git repository. Any program that reads and writes Git c
 | Key | Meaning |
 | --- | --- |
 | `app` | The app's id. Small letters, digits and hyphens. It never changes, even if the app gets another name |
-| `name` | The app's name as people know it. Another app shows it: "This was made with Alloy Build. Open it there." So no app needs a list of the others |
+| `name` | The app's name as people know it. Another app shows it: "This was made with Some Editor. Open it there." So no app needs a list of the others |
 | `version` | The version of that app's own files. A higher one than an app knows is not opened |
 
 Unknown keys are left alone when reading.
@@ -29,12 +29,12 @@ Each app decides its own. Two habits make Git's comparisons readable: one thing 
 ## A version is a commit
 
 ```
-Thicker front
+Warmer sky
 
 For the client
 
-- Wall w1: thickness
-- AI: Wall w2: height
+- Sky: colour
+- AI: Boat 2: size
 
 Version-Kind: version
 ```
@@ -54,7 +54,7 @@ Only the first line is needed. A commit with no trailer, or a word not in this l
 
 ## Branches and names
 
-- A branch is a branch. `Low roof` is `low-roof`: small letters, with a hyphen for anything that is not a letter or a digit.
+- A branch is a branch. `Night version` is `night-version`: small letters, with a hyphen for anything that is not a letter or a digit.
 - A name given to a version later is an annotated tag. The tag's message is the name as typed.
 
 ## What another app has to do

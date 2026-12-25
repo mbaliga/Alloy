@@ -44,7 +44,7 @@ Ordinary Git is the common ground. An app with Git code of its own, as Fonebrew 
 
 The first draft wrote `alloy.json` and `Alloy-Kind`. Only test files were made with it, so reading them is dropped.
 
-**Still open:** where the package should live and under which licence. It is under Alloy's paid licence here. Nothing in it imports or names Alloy, and a test keeps it so, which means it can move without a change to anyone's files.
+**Where it lives.** The source is `web/version-history` in Shared-Libraries-asoc, under Apache 2.0, by the owner's decision of 25 Dec 2026. `packages/history` here is an identical copy under the same licence: change it there first, then copy it here, and `diff -r` shows any difference. The adapters and the rest of Alloy stay under the paid licence. A test here keeps Alloy's name out of the copy.
 
 ## Connecting: what really works from a web page
 

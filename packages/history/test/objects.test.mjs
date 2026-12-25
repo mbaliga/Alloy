@@ -11,7 +11,7 @@ test('sha1 and base64 agree with Node at every length around a block, and on a l
   for (const n of [0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 1000, 3000001]) { const b = new Uint8Array(crypto.randomBytes(n)); assert.equal(hex(sha1(b)), crypto.createHash('sha1').update(b).digest('hex'), String(n)); if (n < 1e5) assert.deepEqual(unbase64(base64(b)), b); }
 });
 test('the second inflate finds where a stream ends: stored, fixed and dynamic blocks', async () => {
-  const zlib = await import('node:zlib'), inputs = [utf8(''), utf8('a'), utf8('hello hello hello hello'), new Uint8Array(crypto.randomBytes(200000)), utf8('{"id":"w1","type":"wall"}\n'.repeat(20000)), utf8(Array.from({ length: 30000 }, (_, i) => (i * 7919) % 1013).join())];
+  const zlib = await import('node:zlib'), inputs = [utf8(''), utf8('a'), utf8('hello hello hello hello'), new Uint8Array(crypto.randomBytes(200000)), utf8('{"id":"n1","type":"note"}\n'.repeat(20000)), utf8(Array.from({ length: 30000 }, (_, i) => (i * 7919) % 1013).join())];
   for (const d of inputs) for (const o of [{ level: 0 }, { level: 1 }, { level: 9 }, { strategy: zlib.constants.Z_FIXED }, { strategy: zlib.constants.Z_HUFFMAN_ONLY }]) { const z = new Uint8Array(zlib.deflateSync(d, o)), r = inflateAt(concat([utf8('xx'), z, utf8('tail')]), 2, d.length); assert.equal(r.end, 2 + z.length); assert.equal(Buffer.compare(r.data, d), 0); }
   const z = await deflate(utf8('abc')); assert.throws(() => inflateAt(z, 0, 2)); assert.throws(() => inflateAt(z.slice(0, 5), 0, 3));
 });

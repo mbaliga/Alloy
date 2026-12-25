@@ -1,10 +1,10 @@
 // The history in both built apps, in real browsers: versions, looking back, branches brought together, clones, a reload, and the three
-// connections. Git hosts are the stand-ins of hosts.mjs, on another port, so the browser's own cross-origin rules apply.
-//   PLAYWRIGHT=/path/to/index.mjs [CHROME=/path] [BROWSERS=chromium,firefox,webkit] node test/ui.mjs [--shots dir]
+// connections. Git hosts are the stand-ins of packages/history/test/hosts.mjs, on another port, so the browser's own cross-origin rules apply.
+//   PLAYWRIGHT=/path/to/index.mjs [CHROME=/path] [BROWSERS=chromium,firefox,webkit] node plan/test/history-ui.mjs [--shots dir]
 // Needs plan/dist and alloy-build/dist (npm run build in each).
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict';
-import { bare, gitServer, hub } from './hosts.mjs'; import { tmp, git, out } from './toy.mjs';
-const top = new URL('../../../', import.meta.url).pathname, shots = process.argv.includes('--shots') ? process.argv.at(-1) : null, TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png' }; if (shots) fs.mkdirSync(shots, { recursive: true });
+import { bare, gitServer, hub } from '../../packages/history/test/hosts.mjs'; import { tmp, git, out } from '../../packages/history/test/toy.mjs';
+const top = new URL('../../', import.meta.url).pathname, shots = process.argv.includes('--shots') ? process.argv.at(-1) : null, TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png' }; if (shots) fs.mkdirSync(shots, { recursive: true });
 let pw; try { pw = await import(process.env.PLAYWRIGHT || 'playwright'); pw = pw.default || pw; } catch { console.error('Playwright is not installed. Set PLAYWRIGHT to its index.mjs'); process.exit(process.env.CI ? 1 : 0); }
 const srv = http.createServer((q, r) => { const [, app, f] = /^\/(plan|build)\/([\w.-]*)$/.exec(q.url.split('?')[0]) || [], p = app && `${top}${app === 'plan' ? 'plan' : 'alloy-build'}/dist/${f || 'index.html'}`; if (!p || !fs.existsSync(p)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': TYPE[path.extname(p)] || 'text/plain' }); r.end(fs.readFileSync(p)); }); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const home = `http://127.0.0.1:${srv.address().port}`;
 let browser, bname;

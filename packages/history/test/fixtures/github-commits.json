@@ -1,59 +1,66 @@
 [
-  {
-    "sha": "fd5b969c43434daf3dccce11cfdf5e28637a8c48",
-    "message": "Merge pull request #94 from mbaliga/claude/alloy-plan-start-2acb6d\n\nAlloy Plan: product plan and first working version (urban planning)",
-    "tree": {
-      "sha": "f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6"
-    },
-    "parents": [
-      {
-        "sha": "ef1c66edbfdbe3d9337812a33b23506533004a6a"
-      },
-      {
-        "sha": "6a1fb1ea63c326a5ff838c3ce4562720b5eb90da"
-      }
-    ],
-    "author": {
-      "name": "Madhav Baliga",
-      "email": "x",
-      "date": "2026-12-24T08:38:12Z"
-    },
-    "committer": {
-      "name": "GitHub",
-      "email": "noreply@github.com",
-      "date": "2026-12-24T08:38:12Z"
-    },
-    "verification": {
-      "verified": true,
-      "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrLNn0CRC1aQ7uu5UhlAAAVwUQAEkZQKXdCnoI3IXOp3j7XaEO\nhATJvqDgkUezwr080Y9MKtzJO4pnhDN/4E6MRTnW2fMlWxtwW3mZ6hh2rISn5bXK\nvgay7JnOGftoyH6MV2m/J4z6dYNanO0PuXnqm+Vw0nSneplybvYm23ScKstjtK/N\nvjK5c8bD2+s/e5SMo7pQQoiqBWcqifYe+3EA1VzIan1szsqVUnavQe/MRoIisRht\n6Pdu6W1xEXfFgdRP41BiOlV8B+wZyyVMnK4MMG2Kc6kketUO1cMca49uqINWLjrw\nB5a6PeP7rMFQg0bOdndcVoJtBBhJmt21VDO440uMb4a1X2cCGdvJ12JJazXY5Qdz\nv61s9EaABmv9PSOyDz+LG8sQ5Vd9ku6rIO4ym9PywuWX7QD4lMZVZRG+6GLEc7eO\nIlivwxWSCjSzd3PYmA4EWjo2V5S4JN0yl4IfRpfA4k9cY3ojg/AThvLXvf9h3y6w\n4lBNGEUmUtFshaCUh0mA57WOOFM+kiogaTm7KpPbqXPa80ry6B+9rHyIib2SrhGG\nHtXgBzAMkcWy+mM4hTnDfpNd8kT/x1Bp0itmkRLgd6p/IBKl+yqTuzsKjCbEQY4m\nmUj82RZLGUY1fCoq/DwDaNBJHRl5zLH0dtvLCEWGV61XGu9cfajJR7qt9x8zJgLF\nVQs7xf6SzcIW//nfRelV\n=qksm\n-----END PGP SIGNATURE-----\n",
-      "payload": "tree f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6\nparent ef1c66edbfdbe3d9337812a33b23506533004a6a\nparent 6a1fb1ea63c326a5ff838c3ce4562720b5eb90da\nauthor Madhav Baliga <42736071+mbaliga@users.noreply.github.com> 1798101492 +0530\ncommitter GitHub <noreply@github.com> 1798101492 +0530\n\nMerge pull request #94 from mbaliga/claude/alloy-plan-start-2acb6d\n\nAlloy Plan: product plan and first working version (urban planning)"
-    }
+ {
+  "sha": "b5888264a83272d6b3af3adcb390545e1826b4ff",
+  "message": "cell-shell: leftParkInteractive keeps an open-parked card live (scroll/tap), return handle on its leading edge\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_0148p4TsrvLPAbBbKWmzqEgy",
+  "tree": {
+   "sha": "b358af39bf7c4e77c4af5dfe09bafd85d4ffdbd0",
+   "url": "https://api.github.com/repos/mbaliga/Shared-Libraries-asoc/git/trees/b358af39bf7c4e77c4af5dfe09bafd85d4ffdbd0"
   },
-  {
-    "sha": "6a1fb1ea63c326a5ff838c3ce4562720b5eb90da",
-    "message": "Alloy Plan: counting sheet, and the record of what was checked in stage P1\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
-    "tree": {
-      "sha": "f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6"
-    },
-    "parents": [
-      {
-        "sha": "6c4efadddc08b778ae97aaf39b43a15b71e8dca4"
-      }
-    ],
-    "author": {
-      "name": "Claude",
-      "email": "x",
-      "date": "2026-12-23T11:20:27Z"
-    },
-    "committer": {
-      "name": "Claude",
-      "email": "noreply@anthropic.com",
-      "date": "2026-12-23T11:20:27Z"
-    },
-    "verification": {
-      "verified": true,
-      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrLzsfFISF4by8Q+FKz27YpkK1USsBB+m\namu1QkJnbDsAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQNlJA6ec\n6+pQl8UfKUtTWal3erNrL7A/BEe8/d5//H9Ko2tDnsa8dxjyzZhRQV6dtLqfArnfoJanJoGVPbMr\nIQ8=\n-----END SSH SIGNATURE-----",
-      "payload": "tree f321bfa8e9dee799a62fe8b16a1a21a3ec16a4a6\nparent 6c4efadddc08b778ae97aaf39b43a15b71e8dca4\nauthor Claude <noreply@anthropic.com> 1798024827 +0000\ncommitter Claude <noreply@anthropic.com> 1798024827 +0000\n\nAlloy Plan: counting sheet, and the record of what was checked in stage P1\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n"
-    }
+  "parents": [
+   {
+    "sha": "6da779650134488c151ed5a94df1429bf5b2ce62",
+    "url": "https://api.github.com/repos/mbaliga/Shared-Libraries-asoc/git/commits/6da779650134488c151ed5a94df1429bf5b2ce62",
+    "html_url": "https://github.com/mbaliga/Shared-Libraries-asoc/commit/6da779650134488c151ed5a94df1429bf5b2ce62"
+   }
+  ],
+  "author": {
+   "name": "claude",
+   "email": "noreply@anthropic.com",
+   "date": "2026-12-18T14:06:05Z"
+  },
+  "committer": {
+   "name": "claude",
+   "email": "noreply@anthropic.com",
+   "date": "2026-12-18T14:06:05Z"
+  },
+  "verification": {
+   "verified": true,
+   "reason": "valid",
+   "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrLzsfFISF4by8Q+FKz27YpkK1USsBB+m\namu1QkJnbDsAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQG0lKIyW\nU6wz+2kVhgczQ9TMo6DYN7Uhq8JejB3ZjYz9j+/UkyvXxUyBEAYlyupBHpYIJFXEBxN6oAEYvEz2\ncgw=\n-----END SSH SIGNATURE-----",
+   "payload": "tree b358af39bf7c4e77c4af5dfe09bafd85d4ffdbd0\nparent 6da779650134488c151ed5a94df1429bf5b2ce62\nauthor claude <noreply@anthropic.com> 1797602765 +0000\ncommitter claude <noreply@anthropic.com> 1797602765 +0000\n\ncell-shell: leftParkInteractive keeps an open-parked card live (scroll/tap), return handle on its leading edge\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_0148p4TsrvLPAbBbKWmzqEgy\n",
+   "verified_at": "2026-12-18T19:38:38Z"
   }
+ },
+ {
+  "sha": "cbad32a7772dd3cacb2a1900606dc3812d84d006",
+  "message": "loop-engine compat: apply the fan-out rule (the previous commit's edit missed its target)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_0148p4Tu3W6NeGCgiPSiWG8k",
+  "tree": {
+   "sha": "5edf6ed1d13d5928833c825ebb56fc811617df07",
+   "url": "https://api.github.com/repos/mbaliga/Shared-Libraries-asoc/git/trees/5edf6ed1d13d5928833c825ebb56fc811617df07"
+  },
+  "parents": [
+   {
+    "sha": "ed09913c3b5649eb8b2f70f6eb873639dd94eae1",
+    "url": "https://api.github.com/repos/mbaliga/Shared-Libraries-asoc/git/commits/ed09913c3b5649eb8b2f70f6eb873639dd94eae1",
+    "html_url": "https://github.com/mbaliga/Shared-Libraries-asoc/commit/ed09913c3b5649eb8b2f70f6eb873639dd94eae1"
+   }
+  ],
+  "author": {
+   "name": "Claude",
+   "email": "noreply@anthropic.com",
+   "date": "2026-12-02T11:56:53Z"
+  },
+  "committer": {
+   "name": "Claude",
+   "email": "noreply@anthropic.com",
+   "date": "2026-12-02T11:56:53Z"
+  },
+  "verification": {
+   "verified": true,
+   "reason": "valid",
+   "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgrLzsfFISF4by8Q+FKz27YpkK1USsBB+m\namu1QkJnbDsAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQByWEUyF\nH8kIEoksHbhynBTf3lzmbx6DbNmWXiyOafppwMXWgAxg9Fq3Y7TfeHB/foeOxCw05e+q498R+6QD\nFAg=\n-----END SSH SIGNATURE-----",
+   "payload": "tree 5edf6ed1d13d5928833c825ebb56fc811617df07\nparent ed09913c3b5649eb8b2f70f6eb873639dd94eae1\nauthor Claude <noreply@anthropic.com> 1796212613 +0000\ncommitter Claude <noreply@anthropic.com> 1796212613 +0000\n\nloop-engine compat: apply the fan-out rule (the previous commit's edit missed its target)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_0148p4Tu3W6NeGCgiPSiWG8k\n",
+   "verified_at": "2026-12-02T11:56:55Z"
+  }
+ }
 ]

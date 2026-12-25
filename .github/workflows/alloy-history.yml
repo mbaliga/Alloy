@@ -4,9 +4,9 @@ name: Alloy history (versions, branches, Git)
 on:
   push:
     branches: [main]
-    paths: ['packages/history/**', 'plan/src/history.js', 'alloy-build/src/history.js', '.github/workflows/alloy-history.yml']
+    paths: ['packages/history/**', 'plan/src/history.js', 'plan/test/history-ui.mjs', 'alloy-build/src/history.js', '.github/workflows/alloy-history.yml']
   pull_request:
-    paths: ['packages/history/**', 'plan/src/**', 'alloy-build/src/**', '.github/workflows/alloy-history.yml']
+    paths: ['packages/history/**', 'plan/src/**', 'plan/test/history-ui.mjs', 'alloy-build/src/**', '.github/workflows/alloy-history.yml']
   workflow_dispatch:
 
 permissions:
@@ -60,7 +60,7 @@ jobs:
           if [ "$BROWSER" != chromium ]; then (cd "$tools_dir" && npx playwright install --with-deps "$BROWSER"); fi
           printf 'PLAYWRIGHT=%s\nCHROME=%s\n' "$tools_dir/node_modules/playwright/index.mjs" "$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: Pages
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' node packages/history/test/ui.mjs --shots "$RUNNER_TEMP/shots"
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node plan/test/history-ui.mjs --shots "$RUNNER_TEMP/shots"
         env:
           BROWSERS: ${{ matrix.browser }}
           SHOTS_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }} # pictures in the log, only when started by hand

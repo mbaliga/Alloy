@@ -1,12 +1,12 @@
 // Designs as data: how one is written as files Git can compare line by line, what differs between two, and how two that grew from one
-// come together. An app describes its design as sets of things with ids; everything here works on that and knows no walls or streets.
+// come together. An app describes its design as sets of things with ids; everything here works on that and knows nothing of what they are.
 //   model: { setName: Map(id, thing) }. A plain group of settings is a set with one thing, ''.
 //   app.sets: { setName: { whole: true } } when a thing is one value and never merged field by field.
 const sorted = (v) => { if (Array.isArray(v)) return v.map(sorted); if (v && typeof v === 'object') { const o = {}, k = Object.keys(v).sort(), first = ['id', 'type', 'op', 'name'].filter((x) => x in v); for (const x of [...first, ...k.filter((y) => !first.includes(y))]) if (v[x] !== undefined) o[x] = sorted(v[x]); return o; } return v; };
 /** The same data always gives the same text: keys in one order, id and type first. */
 export const line = (v) => JSON.stringify(sorted(v)) ?? 'null';
 export const same = (a, b) => a === b || line(a) === line(b);
-/** A list with one thing to a line, so that one changed wall is one changed line. The comma leads, or a thing added at the end would touch the line above it too. */
+/** A list with one thing to a line, so that one changed thing is one changed line. The comma leads, or a thing added at the end would touch the line above it too. */
 export const rows = (list) => (list.length ? '[\n ' + list.map(line).join('\n,') + '\n]\n' : '[]\n');
 /** Settings with one key to a line. */
 export const lines = (o) => { const s = sorted(o), k = Object.keys(s); return k.length ? '{\n' + k.map((x) => `${JSON.stringify(x)}: ${JSON.stringify(s[x])}`).join(',\n') + '\n}\n' : '{}\n'; };
