@@ -6,7 +6,7 @@ function open(doc = sample('house')) { const h = { doc: { ...doc, assets: {} } }
 const M = 'refs/heads/main', B = 'refs/heads/b', texts = (l) => l.map((c) => `${c.group}: ${c.text}`), el = (h, id) => h.doc.elements.find((e) => e.id === id), plain = (d) => JSON.parse(JSON.stringify(d));
 
 test('a building comes back from its files exactly, traced drawings and all', () => {
-  const h = open(); h.do({ op: 'set_param', name: 'sill', expr: '900' }, { op: 'add_underlay', asset: 'a1', name: 'Survey' }); h.doc.assets = { a1: { kind: 'image', w: 10, h: 10, url: 'data:image/png;base64,AAAA' } }; const m = app.toFiles(h.doc); assert.ok([...m.keys()].every(app.owns)); assert.ok(m.has('drawings/a1.json')); assert.deepEqual(plain(app.fromFiles(m)), plain(h.doc));
+  const h = open(); h.do({ op: 'set_param', name: 'sill', expr: '900' }, { op: 'add_underlay', asset: 'a1', name: 'Survey' }); h.doc.assets = { a1: { kind: 'image', w: 10, h: 10, url: 'data:image/png;base64,AAAA' } }; const m = app.toFiles(h.doc); assert.ok([...m.keys()].every(app.owns)); assert.ok(m.has('drawings/a1.json')); assert.deepEqual(plain(app.fromFiles(m, app.version)), plain(h.doc));
   assert.equal(m.get('elements.json').split('\n').length, h.doc.elements.length + 3);
 });
 test('a removed window’s id is never given to another one, so a comparison tells the two apart', async () => {

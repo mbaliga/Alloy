@@ -1,25 +1,26 @@
 // The history of the design that is open. An app hands over its design and hears back when another state of it should be shown; versions,
 // branches, clones, comparing, bringing branches together and the connection to Git are all here, with no page and no app in sight.
-//   app: { id, name, sets, toFiles(design) Map of path to text, fromFiles(Map) design, owns(path), model(design), design(model, like),
+//   app: { id, name, version (of its files), words: { one: 'design', many: 'designs', a: 'a design' }, sets, toFiles(design) Map of path to text, fromFiles(Map, version) design, owns(path), model(design), design(model, like),
 //          rename, titleOf(design), withTitle(design, name), describe(change, a, b) { group, text, ids }, check(design) notes or throws }
 //   host: { get() the design now (also while an earlier one is shown), set(design, why) go on with this one and forget undo, show(design, true) only show
 //          it and show(null, false) come back, changed() the history moved, who() { name, email } }
 import { Graph } from './repo.js';
 import { commitBytes, tagBytes, nameOf } from './objects.js';
 import { utf8 } from './bytes.js';
-import { differ, merge } from './doc.js';
-import { HEAD, TAG, slug, label, free } from './names.js';
+import { differ, merge, lines } from './doc.js';
+import { MARK, KIND, KINDS, HEAD, TAG, slug, label, free } from './names.js';
 import { writeBundle, readBundle, readPack } from './pack.js';
 
-export const MARK = 'alloy.json';
 const now = () => Math.floor(Date.now() / 1000), uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 /** When a version is kept by itself: after this much quiet, this long since the last one, or this many steps. */
 export const AUTO = { quiet: 45, every: 600, steps: 80 };
 
 export class Session {
-  constructor({ app, host, store }) { this.app = app; this.host = host; this.store = store; this.g = new Graph(store); this.rec = null; this.last = 0; this.line = Promise.resolve(); this.looking = null; }
+  constructor({ app, host, store }) { this.app = app; this.host = host; this.store = store; this.g = new Graph(store); this.rec = null; this.last = 0; this.words = { one: 'design', many: 'designs', a: `a ${app.words?.one || 'design'}`, ...app.words }; this.line = Promise.resolve(); this.looking = null; }
   /** One thing at a time: two quick taps never write over each other. */
   turn(f) { const r = this.line.then(f); this.line = r.catch(() => {}); return r; }
+  /** Files the app wrote, the marker with them. All others are someone else's and are left as they are. */
+  owns(p) { return p === MARK || this.app.owns(p); }
   get branch() { return label(this.rec.head); }
   get tip() { return this.rec.refs[this.rec.head] || null; }
   get steps() { return this.rec?.steps || []; }
@@ -50,16 +51,16 @@ export class Session {
   before() { return this.turn(() => this.write({})); }
 
   async write({ design = this.host.get(), subject, note, kind = 'auto', parents, force, files, ref = this.rec.head } = {}) {
-    const rec = this.rec, tip = rec.refs[ref] || null, n = rec.steps.length, steps = parents || kind === 'start' ? [] : rec.steps.slice(0, n), list = files || this.app.toFiles(design);
-    if (tip) { const was = await this.g.listing(tip); for (const [p, e] of was) if (!this.app.owns(p) && !list.has(p)) list.set(p, e); } // files other people put in the repository stay in it
+    const rec = this.rec, tip = rec.refs[ref] || null, n = rec.steps.length, steps = parents || kind === 'start' ? [] : rec.steps.slice(0, n), list = files || this.app.toFiles(design); list.set(MARK, lines({ app: this.app.id, name: this.app.name, version: this.app.version || 1 }));
+    if (tip) { const was = await this.g.listing(tip); for (const [p, e] of was) if (!this.owns(p) && !list.has(p)) list.set(p, e); } // files other people put in the repository stay in it
     const { tree, objects } = await this.g.snapshot(list), old = tip && (await this.g.commit(tip));
     if (old && old.tree === tree && !force && !parents) { if (n) { rec.steps.splice(0, n); this.count = []; } if (kind === 'version') return this.mark(tip, subject); await this.keep(); return null; }
     subject = String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 120) || (steps.length ? steps[0].text + (steps.length > 1 ? `, and ${steps.length - 1} more` : '') : 'Changes');
     const by = this.host.who?.() || {}, me = { name: by.name || this.app.name, email: by.email || '', time: Math.max(now(), old ? old.committer.time : 0) }, body = steps.slice(0, 200).map((s) => `- ${s.by === 'ai' && kind !== 'ai' ? 'AI: ' : ''}${s.text}`);
-    const message = [subject, note && '\n' + String(note).trim(), body.length && '\n' + body.join('\n'), `\nAlloy-Kind: ${kind}`].filter(Boolean).join('\n'), data = commitBytes({ tree, parents: parents || (tip ? [tip] : []), author: me, message }), sha = nameOf('commit', data);
+    const message = [subject, note && '\n' + String(note).trim(), body.length && '\n' + body.join('\n'), `\n${KIND}: ${kind}`].filter(Boolean).join('\n'), data = commitBytes({ tree, parents: parents || (tip ? [tip] : []), author: me, message }), sha = nameOf('commit', data);
     objects.push({ sha, type: 'commit', data }); const title = this.app.titleOf(design), next = { ...rec, title, used: Date.now(), steps: rec.steps.slice(n), refs: { ...rec.refs, [ref]: sha } };
     if (!(await this.store.write({ objects: await this.g.compress(objects), repo: next, expect: tip ? { [ref]: tip } : undefined }))) { // another tab has moved this branch: nothing is written over, this one goes on beside it
-      const now2 = await this.store.repo(rec.id), side = HEAD + free(ref.slice(HEAD.length) + '-other-window', new Set(Object.keys(now2.refs).map((r) => r.slice(HEAD.length)))); Object.assign(next, { refs: { ...now2.refs, [side]: sha }, head: side }); await this.store.write({ objects: await this.g.compress(objects), repo: next }); next.told = `This design is open in another window. What you do here now goes on the branch ${label(side)}.`;
+      const now2 = await this.store.repo(rec.id), side = HEAD + free(ref.slice(HEAD.length) + '-other-window', new Set(Object.keys(now2.refs).map((r) => r.slice(HEAD.length)))); Object.assign(next, { refs: { ...now2.refs, [side]: sha }, head: side }); await this.store.write({ objects: await this.g.compress(objects), repo: next }); next.told = `This ${this.words.one} is open in another window. What you do here now goes on the branch ${label(side)}.`;
     }
     const told = next.told; delete next.told; this.rec = next; this.count = []; this.undone = []; this.last = Date.now(); this.host.changed(); if (told) this.host.say?.(told); return sha;
   }
@@ -73,8 +74,8 @@ export class Session {
     return (await this.g.log([tip], limit)).map((c) => ({ ...read(c), names: names.get(c.sha) || [], branches: at.get(c.sha) || [] }));
   }
   /** The design as it was in a version. */
-  async design(sha) { const m = new Map(); for (const [p, e] of await this.g.listing(sha)) if (this.app.owns(p)) m.set(p, await this.g.textOf(e.sha)); return this.read(m); }
-  read(m) { let a = {}; try { a = JSON.parse(m.get(MARK)); } catch { /* said below */ } if (a.app !== this.app.id) throw new Error(APPS[a.app] ? `This is an ${APPS[a.app]} design. Open it there.` : 'This Git history does not hold an Alloy design.'); try { return this.app.fromFiles(m); } catch (e) { throw e instanceof SyntaxError ? new Error('The files of this version cannot be read. Someone may have changed them by hand.') : e; } }
+  async design(sha) { const m = new Map(); for (const [p, e] of await this.g.listing(sha)) if (this.owns(p)) m.set(p, await this.g.textOf(e.sha)); return this.read(m); }
+  read(m) { let a = {}; try { a = JSON.parse(m.get(MARK)); } catch { /* said below */ } if (a?.app !== this.app.id) { const by = String(a?.name || a?.app || '').replace(/\s+/g, ' ').trim().slice(0, 60); throw new Error(by ? `This was made with ${by}. Open it there.` : `Nothing in this Git history was made with ${this.app.name}.`); } if (a.version > (this.app.version || 1)) throw new Error(`This was made with a newer version of ${this.app.name}.`); m.delete(MARK); try { return this.app.fromFiles(m, a.version); } catch (e) { throw e instanceof SyntaxError ? new Error('The files of this version cannot be read. Someone may have changed them by hand.') : e; } }
   /** Shows an earlier version on the canvas without changing anything; look(null) comes back. */
   look(sha) { return this.turn(async () => { if (!sha) { if (this.looking) { this.looking = null; this.host.show(null, false); this.host.changed(); } return null; } const d = await this.design(sha); this.looking = { sha, design: d }; this.host.show(d, true); this.host.changed(); return d; }); }
   leave() { if (this.looking) { this.looking = null; this.host.show(null, false); } }
@@ -108,20 +109,20 @@ export class Session {
     const [B, O, T] = [await this.design(base), await this.design(mine), await this.design(theirs)], m = merge(this.app.model(B), this.app.model(O), this.app.model(T), this.app, picks), made = this.app.design(m.model, O, T); let notes = [...m.notes, ...(made.notes || [])], design = made.design, wrong = null; try { notes = [...notes, ...(this.app.check?.(design) || [])]; } catch (e) { wrong = e.message; }
     const extra = await this.others(base, mine, theirs, picks); return { ref, name, mine, theirs, design, wrong, notes, picks, extra: extra.files, clashes: [...m.clashes.map((c) => ({ key: c.key, ...this.app.clash(c, O, T) })), ...extra.clashes], changes: wrong ? [] : this.told(O, design) };
   }); }
-  /** Files in the repository that are not Alloy's: the same rule, whole files. */
-  async others(b, o, t, picks) { const [B, O, T] = await Promise.all([b, o, t].map(async (s) => new Map([...(await this.g.listing(s))].filter(([p]) => !this.app.owns(p)).map(([p, e]) => [p, e])))), files = new Map(), clashes = [], eq = (x, y) => x?.sha === y?.sha; for (const p of new Set([...O.keys(), ...T.keys()])) { const x = O.get(p), y = T.get(p), w = B.get(p); let v; if (eq(x, y) || eq(w, y)) v = x; else if (eq(w, x)) v = y; else { const key = 'file/' + p; clashes.push({ key, text: `File ${p}`, ours: x ? 'Yours' : 'Removed', theirs: y ? 'Theirs' : 'Removed' }); v = picks[key] === 'theirs' ? y : x; } if (v) files.set(p, v); } return { files, clashes }; }
+  /** Files in the repository that are not the app's: the same rule, whole files. */
+  async others(b, o, t, picks) { const [B, O, T] = await Promise.all([b, o, t].map(async (s) => new Map([...(await this.g.listing(s))].filter(([p]) => !this.owns(p)).map(([p, e]) => [p, e])))), files = new Map(), clashes = [], eq = (x, y) => x?.sha === y?.sha; for (const p of new Set([...O.keys(), ...T.keys()])) { const x = O.get(p), y = T.get(p), w = B.get(p); let v; if (eq(x, y) || eq(w, y)) v = x; else if (eq(w, x)) v = y; else { const key = 'file/' + p; clashes.push({ key, text: `File ${p}`, ours: x ? 'Yours' : 'Removed', theirs: y ? 'Theirs' : 'Removed' }); v = picks[key] === 'theirs' ? y : x; } if (v) files.set(p, v); } return { files, clashes }; }
   bring(plan) { return this.turn(async () => {
-    if (this.tip !== plan.mine || this.steps.length) throw new Error('The design changed meanwhile. Look at the two again.'); if (plan.wrong) throw new Error(plan.wrong);
+    if (this.tip !== plan.mine || this.steps.length) throw new Error(`The ${this.words.one} changed meanwhile. Look at the two again.`); if (plan.wrong) throw new Error(plan.wrong);
     if (plan.follow) { const d = await this.design(plan.follow); this.rec.refs[this.rec.head] = plan.follow; await this.keep(); this.host.set(d, 'merge'); this.host.changed(); return this.tip; }
     const files = this.app.toFiles(plan.design); for (const [p, e] of plan.extra) files.set(p, e); const n = plan.clashes.length, sha = await this.write({ design: plan.design, files, subject: `${plan.name} brought into ${this.branch}`, note: [...plan.notes, n && `${n} ${n > 1 ? 'things were' : 'thing was'} changed on both; ${plan.clashes.map((c) => `${c.text}: ${plan.picks[c.key] === 'theirs' ? c.theirs : c.ours}`).join('; ')}`].filter(Boolean).join('\n'), kind: 'merge', parents: [plan.mine, plan.theirs], force: true }); this.host.set(plan.design, 'merge'); return sha;
   }); }
 
   // ── designs on this device
   async designs() { return (await this.store.repos()).filter((r) => r.app === this.app.id).sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, used: r.used, branches: Object.keys(r.refs).filter((x) => x.startsWith(HEAD)).length, here: r.id === this.rec?.id, remote: r.remote?.label || null })); }
-  visit(id) { return this.turn(async () => { this.leave(); if (this.rec) await this.write({}); const r = await this.store.repo(id); if (!r) throw new Error('That design is no longer here.'); const old = this.rec; this.rec = r; try { const d = await this.design(this.tip); r.used = Date.now(); await this.keep(); this.count = []; this.host.set(d, 'open'); this.host.changed(); } catch (e) { this.rec = old; throw e; } return id; }); }
+  visit(id) { return this.turn(async () => { this.leave(); if (this.rec) await this.write({}); const r = await this.store.repo(id); if (!r) throw new Error(`That ${this.words.one} is no longer here.`); const old = this.rec; this.rec = r; try { const d = await this.design(this.tip); r.used = Date.now(); await this.keep(); this.count = []; this.host.set(d, 'open'); this.host.changed(); } catch (e) { this.rec = old; throw e; } return id; }); }
   /** A second design with the same history, free to go its own way. It takes no extra room and has no connection to Git. */
   clone(title) { return this.turn(async () => { this.leave(); await this.write({}); const t = Date.now(), r = { ...structuredClone(this.rec), id: uid(), title, made: t, used: t, remote: null, seen: {}, steps: [] }; const d = this.app.withTitle(await this.design(this.tip), title); this.rec = r; await this.keep(); await this.write({ design: d, subject: `Copied from ${this.rec.title}`, kind: 'clone' }); this.host.set(d, 'open'); this.host.changed(); return r.id; }); }
-  discard(id) { return this.turn(async () => { if (id === this.rec?.id) throw new Error('This design is open. Open another one first.'); await this.store.forget(id); await this.tidy(); this.host.changed(); }); }
+  discard(id) { return this.turn(async () => { if (id === this.rec?.id) throw new Error(`This ${this.words.one} is open. Open another one first.`); await this.store.forget(id); await this.tidy(); this.host.changed(); }); }
   async tidy() { const keep = new Set(); for (const r of await this.store.repos()) for (const s of await this.g.reach([...Object.values(r.refs), ...Object.values(r.seen || {})])) keep.add(s); this.g.seen.clear(); return this.store.tidy(keep); }
 
   // ── Git, as a file and as a connection
@@ -143,7 +144,7 @@ export class Session {
   sync(port, tell = () => {}) { return this.turn(async () => {
     this.leave(); await this.write({}); tell('Looking'); const { refs: there } = await port.list(), own = Object.fromEntries(Object.entries(there).filter(([r]) => r.startsWith(HEAD) || r.startsWith(TAG))), rec = this.rec, want = []; for (const s of new Set(Object.values(own))) if (!(await this.store.has([s])).size) want.push(s);
     if (want.length) { tell('Getting versions'); const objs = await port.get(want, await this.recent(), async (s) => (await this.store.has([s])).size > 0, tell, (s) => this.g.read(s)); await this.store.write({ objects: await this.g.compress(objs) }); await this.g.reach(want); }
-    const heads = Object.keys(own).filter((r) => r.startsWith(HEAD)); if (heads.length && !Object.keys(rec.seen).length) { const mine = await this.g.ancestors(this.tip); let any = false; for (const r of heads) for (const s of await this.g.ancestors(own[r])) if (mine.has(s)) any = true; if (!any) throw new Error('That repository holds something else already. Make an empty one for this design, or open what is in it as a design of its own.'); }
+    const heads = Object.keys(own).filter((r) => r.startsWith(HEAD)); if (heads.length && !Object.keys(rec.seen).length) { const mine = await this.g.ancestors(this.tip); let any = false; for (const r of heads) for (const s of await this.g.ancestors(own[r])) if (mine.has(s)) any = true; if (!any) throw new Error(`That repository holds something else already. Make an empty one for this ${this.words.one}, or open what is in it as ${this.words.a} of its own.`); }
     rec.seen = { ...own }; const send = [], out = { got: 0, sent: 0, merge: null, later: [] }; let reload = null;
     for (const [r, s] of Object.entries(rec.refs)) { const t = own[r]; if (t === s) continue; if (!t) { send.push({ ref: r, from: null, to: s }); continue; } if (r.startsWith(TAG)) continue; if (await this.g.isBehind(s, t)) { rec.refs[r] = t; out.got++; if (r === rec.head) reload = t; } else if (await this.g.isBehind(t, s)) send.push({ ref: r, from: t, to: s }); else if (r === rec.head) out.merge = r; else out.later.push(label(r)); }
     for (const [r, s] of Object.entries(own)) if (r.startsWith(TAG) && !rec.refs[r]) { rec.refs[r] = s; }
@@ -155,9 +156,8 @@ export class Session {
   /** The open branch as the connected Git has it: what to weigh() when both sides moved. */
   get there() { return this.rec.seen[this.rec.head]; }
 }
-export const APPS = { 'alloy-build': 'Alloy Build', 'alloy-plan': 'Alloy Plan', 'alloy-forge': 'Alloy Forge', 'alloy-draft': 'Alloy Draft' };
 /** A Git commit as a version to show. One made with any other Git tool reads just as well. */
 export function read(c) {
-  const [subject, ...rest] = c.message.trim().split('\n'), kind = /^Alloy-Kind: (\w+)$/m.exec(c.message)?.[1] || (c.parents.length > 1 ? 'merge' : 'version'), body = rest.filter((l) => !/^Alloy-\w+: /.test(l));
+  const [subject, ...rest] = c.message.trim().split('\n'), told = new RegExp(`^${KIND}: (\\w+)$`, 'm').exec(c.message)?.[1], kind = KINDS.includes(told) ? told : c.parents.length > 1 ? 'merge' : 'version', body = rest.filter((l) => !l.startsWith(KIND + ': '));
   return { sha: c.sha, parents: c.parents, name: subject || 'No name', kind, time: c.author.time, who: c.author.name, steps: body.filter((l) => l.startsWith('- ')).map((l) => (l.startsWith('- AI: ') ? { text: l.slice(6), by: 'ai' } : { text: l.slice(2), by: kind === 'ai' ? 'ai' : 'you' })), note: body.filter((l) => !l.startsWith('- ')).join('\n').trim() };
 }

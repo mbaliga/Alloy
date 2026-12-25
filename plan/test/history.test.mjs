@@ -7,7 +7,7 @@ function open() { const h = { doc: newProject(base) }; h.s = new Session({ app, 
 const street = (p, name) => resolve(p).roads.filter((r) => r.name === name).map((r) => r.id), M = 'refs/heads/main', texts = (l) => l.map((c) => `${c.group}: ${c.text}`);
 
 test('a plan comes back from its files exactly, and which option is on screen is no change', async () => {
-  const h = open(); h.do({ op: 'set_street', ids: street(h.doc, 'Station Road'), set: { closed: true } }, { op: 'add_option' }, { op: 'lock', id: 'x1' }, { op: 'set_traffic', gate: base.gates?.[0]?.id || 'g', in: 100, out: 50 }); const back = app.fromFiles(app.toFiles(h.doc)); assert.deepEqual(JSON.parse(JSON.stringify(back)), JSON.parse(JSON.stringify({ ...h.doc, active: h.doc.options.at(-1).id })));
+  const h = open(); h.do({ op: 'set_street', ids: street(h.doc, 'Station Road'), set: { closed: true } }, { op: 'add_option' }, { op: 'lock', id: 'x1' }, { op: 'set_traffic', gate: base.gates?.[0]?.id || 'g', in: 100, out: 50 }); const back = app.fromFiles(app.toFiles(h.doc), app.version); assert.deepEqual(JSON.parse(JSON.stringify(back)), JSON.parse(JSON.stringify({ ...h.doc, active: h.doc.options.at(-1).id })));
   await h.s.open(); h.do({ op: 'show_option', id: 'today' }); assert.equal(await h.s.save(), null);
 });
 test('a version keeps the map once, and names the streets that changed', async () => {

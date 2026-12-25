@@ -1,3 +1,7 @@
+// The names a history is saved under. They are in every repository people have, so they stay as they are.
+/** What makes a Git repository one of these histories (FORMAT.md): this file says which app's files it holds, and this line in a commit how the version came about. */
+export const MARK = 'made-with.json', KIND = 'Version-Kind', KINDS = ['version', 'auto', 'ai', 'restore', 'merge', 'start', 'clone'];
+
 // Names people type, as names Git allows, and back. "Courtyard, lower roof" is the branch courtyard-lower-roof and reads "Courtyard lower roof".
 export const HEAD = 'refs/heads/', TAG = 'refs/tags/';
 export function slug(s) { const t = String(s).normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, ''); return t || 'untitled'; }

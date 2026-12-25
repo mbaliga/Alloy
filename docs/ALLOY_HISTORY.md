@@ -1,6 +1,6 @@
 # Alloy history: versions, branches, clones and Git
 
-One history for the whole family, in [`packages/history`](../packages/history/README.md). Alloy Plan and Alloy Build use it now. Forge is a proposal at the end.
+One history for the whole family, in [`packages/history`](../packages/history/README.md). Alloy Plan and Alloy Build use it now. Forge is a proposal at the end. The saved format carries no Alloy name, so any other asoc app can use the same history: [FORMAT.md](../packages/history/FORMAT.md).
 
 ## What a person gets
 
@@ -16,7 +16,7 @@ A design is written as a few text files with one wall, street or step to a line.
 
 | Question | Choice | Why |
 | --- | --- | --- |
-| A Git library or our own code | Our own, 47 KB in the built app (18 KB as downloaded), no dependency | The usual library (isomorphic-git) needs a file system and Node's Buffer in the page and cannot reach GitHub from one. Every format is tested against Git itself |
+| A Git library or our own code | Our own, 78 KB in the built app with its panel (30 KB as downloaded), no dependency | The usual library (isomorphic-git) needs a file system and Node's Buffer in the page and cannot reach GitHub from one. Every format is tested against Git itself |
 | Words on screen | Version, branch, clone, bring in, sync | They are the owner's words and people learn them once. No HEAD, detached, rebase or merge conflict |
 | Many automatic versions | Folded into one line in the picture | Thinning them out would rewrite a history others may hold |
 | Large data | Each file is stored once by its content | A new version of a plan does not store its map again. 6,000 building elements take about 40 ms and 23 KB a version |
@@ -28,6 +28,23 @@ A design is written as a few text files with one wall, street or step to a line.
 **Plan's options and branches.** They stay two things. Options sit side by side in one plan, over the same map and the same traffic, so that they can be compared. A branch is a whole plan. If one option was changed in two ways that do not add up, theirs is kept as an option beside yours.
 
 **One small change in Build's document.** An id is never handed out twice (`last` in the file). Before, a new window could take the name of a removed one, and a comparison would have called it "moved".
+
+## Shared with other apps
+
+The names in a repository can't be changed once people have files, so they are neutral from the start.
+
+| What | Name | Why this one |
+| --- | --- | --- |
+| The file that says whose files these are | `made-with.json`, with the app's id, its name and its file version | A person who opens the folder understands it at once. `app.json` and `project.json` are taken by other tools. The house name is not in it either: a brand can change, and a file format should not have to |
+| The line in a commit that says how a version came about | `Version-Kind: auto` | A normal Git trailer, so Git's own commands read it |
+| Which apps there are | No list | The marker carries the name, so an app can say "This was made with Alloy Build" without having heard of it |
+| Words on screen | Handed in by the app | "Design" here, "image" or "project" elsewhere |
+
+Ordinary Git is the common ground. An app with Git code of its own, as Fonebrew has on Android, does not need this package. To make a history that opens here it commits its files and the marker. To read one it needs Git, the marker, and the trailer if it wants the kinds. A test writes a history with nothing but the `git` command, opens it here, goes on, and takes the result back with `git fetch`.
+
+The first draft wrote `alloy.json` and `Alloy-Kind`. Only test files were made with it, so reading them is dropped.
+
+**Still open:** where the package should live and under which licence. It is under Alloy's paid licence here. Nothing in it imports or names Alloy, and a test keeps it so, which means it can move without a change to anyone's files.
 
 ## Connecting: what really works from a web page
 

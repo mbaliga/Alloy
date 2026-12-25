@@ -1,6 +1,6 @@
 // Versions, branches, clones and bringing branches together, on a toy design and a store in memory.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { open, tmp, git, out } from './toy.mjs'; import { memoryStore } from '../src/store.js';
+import { app as toy, open, tmp, git, out } from './toy.mjs'; import { memoryStore } from '../src/store.js'; import { Session } from '../src/session.js';
 const names = async (s, ...a) => (await s.versions(...a)).map((v) => v.name);
 
 test('versions carry the steps made since the last one, undo takes a step out, and an unchanged design makes no version', async () => {
@@ -47,5 +47,23 @@ test('the history is a real Git repository: git clones the file, checks it and s
   // and back: work done with Git comes home, with a file of its own that Alloy keeps
   git(r, ['checkout', '-q', '-b', 'by-hand']); fs.writeFileSync(r + '/brief.md', '# Brief\n'); fs.writeFileSync(r + '/notes.json', fs.readFileSync(r + '/notes.json', 'utf8').replace('"at":2', '"at":20')); git(r, ['add', '.']); git(r, ['commit', '-q', '-m', 'Moved a note by hand']); git(r, ['bundle', 'create', '-q', 'back.bundle', '--branches']);
   await s.takeBundle(new Uint8Array(fs.readFileSync(r + '/back.bundle'))); assert.equal((await s.designs()).length, 2); await s.go('refs/heads/by-hand'); assert.equal(h.doc.notes[1].at, 20); h.put({ id: 'n7', at: 7 }); await s.save('More'); assert.ok((await s.g.listing(s.tip)).has('brief.md')); assert.equal((await s.versions())[1].who, 'T');
-  await assert.rejects(s.takeBundle(new Uint8Array(20)), /not a Git bundle/); const e = tmp(); git(e, ['init', '-q']); fs.writeFileSync(e + '/a', 'a'); git(e, ['add', '.']); git(e, ['commit', '-q', '-m', 'x']); git(e, ['bundle', 'create', '-q', 'b', '--all']); const was = s.rec.id; await assert.rejects(s.takeBundle(new Uint8Array(fs.readFileSync(e + '/b'))), /does not hold an Alloy design/); assert.equal(s.rec.id, was); assert.equal((await s.designs()).length, 2);
+  await assert.rejects(s.takeBundle(new Uint8Array(20)), /not a Git bundle/); const e = tmp(); git(e, ['init', '-q']); fs.writeFileSync(e + '/a', 'a'); git(e, ['add', '.']); git(e, ['commit', '-q', '-m', 'x']); git(e, ['bundle', 'create', '-q', 'b', '--all']); const was = s.rec.id; await assert.rejects(s.takeBundle(new Uint8Array(fs.readFileSync(e + '/b'))), /was made with Toy/); assert.equal(s.rec.id, was); assert.equal((await s.designs()).length, 2);
 });
+
+// ── the saved format (FORMAT.md)
+test('the names in a repository: one marker the package writes, one trailer Git itself can read', async () => {
+  const h = open(), { s } = h; await s.open(); h.put({ id: 'n1', at: 1 }); await s.save('First idea', 'For the client'); h.put({ id: 'n1', at: 2 }, 'ai'); await s.asked('move it'); const d = tmp(); fs.writeFileSync(d + '/x.bundle', await s.bundle()); git(d, ['clone', '-q', 'x.bundle', 'r']); const r = d + '/r';
+  assert.equal(fs.readFileSync(r + '/made-with.json', 'utf8'), '{\n"name": "Toy",\n"app": "toy",\n"version": 1\n}\n'); assert.equal(out(r, 'log', '--format=%s|%(trailers:key=Version-Kind,valueonly,separator=)'), 'move it|ai\nFirst idea|version\nStart|start');
+  assert.equal(out(r, 'log', '-1', '--skip=1', '--format=%B'), 'First idea\n\nFor the client\n\n- Put n1\n\nVersion-Kind: version');
+});
+test('a history another program wrote with nothing but Git opens: a marker, the app’s files, any commit message', async () => {
+  const d = tmp(); git(d, ['init', '-q']); const put = (f, t) => fs.writeFileSync(`${d}/${f}`, t), keep = (m) => { git(d, ['add', '.']); git(d, ['commit', '-q', '-m', m]); }; put('made-with.json', '{"app":"toy","name":"Toy","version":1}'); put('about.json', '{"title":"From a phone","scale":1}'); put('notes.json', '[{"id":"n1","at":1}]'); keep('First'); put('notes.json', '[{"id":"n1","at":4}]'); put('photo.txt', 'x'); keep('Moved it\n\n- Moved n1\n\nVersion-Kind: something-new'); git(d, ['tag', '-a', 'issue-a', '-m', 'Issue A']); git(d, ['bundle', 'create', '-q', 'b', '--all']);
+  const h = open(), { s } = h; await s.open(); await s.takeBundle(new Uint8Array(fs.readFileSync(d + '/b'))); assert.equal(h.doc.title, 'From a phone'); assert.equal(h.doc.notes[0].at, 4); const [v, first] = await s.versions(); assert.deepEqual([v.name, v.kind, v.names, v.steps.map((x) => x.text), first.kind], ['Moved it', 'version', ['Issue A'], ['Moved n1'], 'version']);
+  h.put({ id: 'n2', at: 2 }); await s.save('Here'); fs.writeFileSync(d + '/back', await s.bundle()); git(d, ['fetch', '-q', 'back', `${s.rec.head}:back`]); assert.equal(out(d, 'show', 'back:photo.txt'), 'x'); assert.equal(out(d, 'merge-base', 'back', 'HEAD'), out(d, 'rev-parse', 'HEAD'));
+});
+test('a history of another app, or of a newer one, is turned away by name, with no list of apps here', async () => {
+  const other = async (app) => { const a = new Session({ app: { ...toy, ...app }, store: memoryStore(), host: { get: () => ({ title: 'x', scale: 1, notes: [] }), set() {}, show() {}, changed() {} } }); await a.open(); return a.bundle(); }, { s } = open(); await s.open();
+  await assert.rejects(s.takeBundle(await other({ id: 'some-editor', name: 'Some Editor' })), /^Error: This was made with Some Editor\. Open it there\.$/); await assert.rejects(s.takeBundle(await other({ version: 9 })), /made with a newer version of Toy/); assert.equal((await s.designs()).length, 1);
+});
+test('an app hands in its own words', async () => { const s = new Session({ app: { ...toy, words: { one: 'image', many: 'images', a: 'an image' } }, store: memoryStore(), host: { get: () => ({ title: 'x', scale: 1, notes: [] }), set() {}, show() {}, changed() {} } }); await s.open(); await assert.rejects(s.visit('nothing'), /That image is no longer here/); assert.equal(open().s.words.a, 'a design'); });
+test('the package stands alone: no app is named in it and nothing outside it is imported', () => { const src = new URL('../src/', import.meta.url); for (const f of fs.readdirSync(src)) { const t = fs.readFileSync(new URL(f, src), 'utf8'); assert.ok(!/alloy/i.test(t), f); for (const [, from] of t.matchAll(/from '([^']+)'/g)) assert.match(from, /^\.\/[\w-]+\.js$/, f); } });

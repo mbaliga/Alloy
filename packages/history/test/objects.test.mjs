@@ -4,7 +4,7 @@ import { sha1, hex, utf8, deflate, inflateAt, concat, base64, unbase64 } from '.
 import { nameOf, treeBytes, readTree, commitBytes, readHeaded } from '../src/objects.js';
 import { writePack, readPack, readBundle } from '../src/pack.js';
 
-export const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'alloy-history-'));
+export const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'version-history-'));
 export const git = (cwd, args, input) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'init.defaultBranch=main', ...args], { cwd, input, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }, maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'] });
 
 test('sha1 and base64 agree with Node at every length around a block, and on a large input', () => {

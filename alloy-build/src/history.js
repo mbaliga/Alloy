@@ -5,7 +5,7 @@ import { APP, VERSION, TYPES, migrate, applyOps } from './doc.js';
 import { dist, sub } from './geom.js';
 
 const FILES = { levels: 'levels.json', elements: 'elements.json', rooms: 'rooms.json', params: 'parameters.json', builds: 'wall-types.json', underlays: 'drawings.json' }, made = new WeakMap(), once = (a) => { let t = made.get(a); if (!t) made.set(a, (t = line(a) + '\n')); return t; };
-const OWN = new RegExp(`^(alloy\\.json|building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|drawings/[\\w-]+\\.json)$`);
+const OWN = new RegExp(`^(building\\.json|${Object.values(FILES).join('|').replace(/\./g, '\\.')}|drawings/[\\w-]+\\.json)$`);
 const NAME = { t: 'thickness', h: 'height', h2: 'height at the end', base: 'height above the floor', mat: 'material', w: 'width', d: 'depth', kind: 'kind', build: 'wall type', at: 'place', a: 'start', b: 'end', pts: 'outline', dir: 'direction', side: 'side it opens to', hinge: 'hinge', sill: 'sill', drop: 'drop', pitch: 'pitch', overhang: 'overhang', tread: 'going', riser: 'riser', bow: 'curve', lean: 'lean', n: 'number of copies', row: 'cross bars', bay: 'frame spacing', flip: 'side of its layers', rail: 'railing', win: 'window', level: 'level', name: 'name', locked: 'lock', group: 'group', elev: 'level', height: 'floor to floor', layers: 'layers', use: 'use', expr: 'value', units: 'units', scale: 'scale', turn: 'turn', first: 'risers to the landing', middle: 'risers in the middle', dx: 'step right', dy: 'step up', place: 'place', lat: 'latitude', lon: 'longitude', north: 'north', habitable: 'smallest habitable room', kitchen: 'smallest kitchen', glazing: 'least window area' };
 const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite), num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v), show = (v) => (v === undefined || v === '' || v === null ? 'auto' : v === true ? 'on' : isPt(v) ? `${num(v[0])}, ${num(v[1])}` : typeof v === 'object' ? 'changed' : String(num(v)));
 const nameOf = (e) => (e.name && e.name !== e.id ? `${e.name} (${e.id})` : `${TYPES[e.type].label} ${e.id}`), levelId = (d, e) => e.level || levelOfHost(d, e), levelOfHost = (d, e) => d.elements.find((x) => x.id === (e.wall || e.roof || e.ids?.[0]))?.level, levelName = (d, e) => d.levels.find((l) => l.id === levelId(d, e))?.name || 'Building';
@@ -16,13 +16,15 @@ export function plainStep(text, d) { const m = /^Changed (.+): ([\w, ]+)$/.exec(
 function shift(a, b) { const P = (e) => [...['a', 'b', 'at'].map((k) => e[k]).filter(isPt), ...(e.pts || [])], p = P(a), q = P(b); if (!p.length || p.length !== q.length) return null; const v = sub(q[0], p[0]); return (v[0] || v[1]) && p.every((x, i) => dist(sub(q[i], x), v) < 0.5) ? v : null; }
 
 export const buildHistory = {
-  id: APP, name: 'Alloy Build',
+  id: APP, name: 'Alloy Build', version: VERSION,
+  /** Said before a building goes to a repository anyone can read. */
+  openNote: (d) => (d.underlays?.length ? 'The drawings you traced are in it too.' : ''),
   owns: (p) => OWN.test(p), titleOf: (d) => d.name, withTitle: (d, name) => ({ ...d, name }),
   toFiles({ assets = {}, ...d }) {
-    const { app, v, ...rest } = d, m = new Map([['alloy.json', lines({ app: APP, version: VERSION })]]), one = { ...rest }; for (const k of Object.keys(FILES)) delete one[k]; m.set('building.json', lines(one)); for (const [k, f] of Object.entries(FILES)) m.set(f, rows(d[k] || []));
+    const { app, v, ...rest } = d, m = new Map(), one = { ...rest }; for (const k of Object.keys(FILES)) delete one[k]; m.set('building.json', lines(one)); for (const [k, f] of Object.entries(FILES)) m.set(f, rows(d[k] || []));
     for (const u of d.underlays || []) if (assets[u.asset]) m.set(`drawings/${u.asset}.json`, once(assets[u.asset])); return m;
   },
-  fromFiles(m) { const get = (f, x) => (m.has(f) ? JSON.parse(m.get(f)) : x), d = { ...get('building.json', {}), app: APP, v: get('alloy.json', {}).version }; for (const [k, f] of Object.entries(FILES)) d[k] = get(f, []); const out = migrate(d), assets = {}; for (const u of out.underlays) { const a = get(`drawings/${u.asset}.json`); if (a) assets[u.asset] = a; } return { ...out, assets }; },
+  fromFiles(m, version) { const get = (f, x) => (m.has(f) ? JSON.parse(m.get(f)) : x), d = { ...get('building.json', {}), app: APP, v: version }; for (const [k, f] of Object.entries(FILES)) d[k] = get(f, []); const out = migrate(d), assets = {}; for (const u of out.underlays) { const a = get(`drawings/${u.asset}.json`); if (a) assets[u.asset] = a; } return { ...out, assets }; },
 
   sets: { project: { fields: { last: ({ ours, theirs }) => { const o = { ...theirs }; for (const k in ours) o[k] = Math.max(ours[k], o[k] || 0); return o; } } }, rooms: { fields: { at: ({ ours }) => ours } }, assets: { whole: true } }, // a room's point follows its walls by itself
   model({ assets = {}, ...d }) {

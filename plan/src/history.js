@@ -4,7 +4,7 @@ import { rows, lines, line, same } from '../../packages/history/src/doc.js';
 import { applyOps, readProject, optionOf, FORMAT, VERSION } from './doc.js';
 
 const LISTS = ['roads', 'walks', 'buildings', 'areas', 'places', 'rails'], made = new WeakMap(), once = (list) => { let t = made.get(list); if (!t) made.set(list, (t = rows(list))); return t; };
-const OWN = /^(alloy\.json|plan\.json|counts\.json|options\/[^/]+\.json|map\/(map|roads|walks|buildings|areas|places|rails)\.json|map\/LICENCE\.txt)$/;
+const OWN = /^(plan\.json|counts\.json|options\/[^/]+\.json|map\/(map|roads|walks|buildings|areas|places|rails)\.json|map\/LICENCE\.txt)$/;
 const freeId = (pre, ...maps) => { let i = 1; while (maps.some((m) => m?.has(pre + i))) i++; return pre + i; };
 /** Steps with the ids of the things they add changed, wherever later steps name them. */
 function renamedOps(ops, map) { if (!map.size) return ops; const f = (s) => { if (typeof s !== 'string') return s; if (map.has(s)) return map.get(s); const m = /^(j?)([a-z]+\d+)([:x~].*)$/.exec(s); return m && map.has(m[2]) ? m[1] + map.get(m[2]) + m[3] : s; }; return ops.map((o) => ({ ...o, ...(o.id ? { id: f(o.id) } : {}), ...(o.ids ? { ids: o.ids.map(f) } : {}), ...(o.at ? { at: f(o.at) } : {}) })); }
@@ -12,20 +12,20 @@ const starts = (a, b) => b.length >= a.length && a.every((x, i) => same(x, b[i])
 const PLACE = { settings: 'Settings', drivers: 'Drivers', traffic: 'Traffic', gates: 'Traffic', counts: 'Counts', map: 'Map', buildings: 'Map', project: 'Plan', locks: 'Locks' };
 
 export const planHistory = {
-  id: FORMAT, name: 'Alloy Plan',
+  id: FORMAT, name: 'Alloy Plan', version: VERSION,
   owns: (p) => OWN.test(p), titleOf: (p) => p.name, withTitle: (p, name) => ({ ...p, name }),
   /** Said before a plan goes to a repository anyone can read. */
   openNote: (p) => (p.base.source?.licence ? `The street data in it is ${p.base.source.credit || 'from others'}, ${p.base.source.licence}. Publishing it means passing it on under that licence, with the credit. Both are written into the repository.` : ''),
   /** Which option is on screen is not part of the plan, so looking at another one makes no version. */
   toFiles(p) {
-    const { format, version, base, options, active, counts = {}, ...rest } = p, m = new Map(), { source } = base; m.set('alloy.json', lines({ app: FORMAT, version: VERSION })); m.set('plan.json', lines({ ...rest, order: options.map((o) => o.id) })); m.set('counts.json', lines(counts));
+    const { format, version, base, options, active, counts = {}, ...rest } = p, m = new Map(), { source } = base; m.set('plan.json', lines({ ...rest, order: options.map((o) => o.id) })); m.set('counts.json', lines(counts));
     for (const o of options) m.set(`options/${o.id}.json`, `{"id":${line(o.id)},"name":${line(o.name)},"ops":${rows(o.ops).trim()}}\n`);
     m.set('map/map.json', lines(Object.fromEntries(Object.entries(base).filter(([k]) => !LISTS.includes(k))))); for (const k of LISTS) if (base[k]) m.set(`map/${k}.json`, once(base[k]));
     if (source?.licence) m.set('map/LICENCE.txt', `The street data in this folder: ${source.credit || ''}\nLicence: ${source.licence}. Anyone you give it to may use it under the same licence.\n`); return m;
   },
-  fromFiles(m) {
-    const get = (f, d) => (m.has(f) ? JSON.parse(m.get(f)) : d), { order = [], ...rest } = get('plan.json', {}), head = get('alloy.json', {}), base = get('map/map.json', {}); for (const k of LISTS) { const v = get(`map/${k}.json`); if (v) base[k] = v; }
-    const all = [...m.keys()].filter((f) => f.startsWith('options/')).map((f) => get(f)), options = [...order.map((id) => all.find((o) => o.id === id)).filter(Boolean), ...all.filter((o) => !order.includes(o.id))]; const p = { format: FORMAT, version: head.version, ...rest, counts: get('counts.json', {}), base, options, active: options.at(-1)?.id }; return readProject(JSON.stringify(p));
+  fromFiles(m, version) {
+    const get = (f, d) => (m.has(f) ? JSON.parse(m.get(f)) : d), { order = [], ...rest } = get('plan.json', {}), base = get('map/map.json', {}); for (const k of LISTS) { const v = get(`map/${k}.json`); if (v) base[k] = v; }
+    const all = [...m.keys()].filter((f) => f.startsWith('options/')).map((f) => get(f)), options = [...order.map((id) => all.find((o) => o.id === id)).filter(Boolean), ...all.filter((o) => !order.includes(o.id))]; const p = { format: FORMAT, version, ...rest, counts: get('counts.json', {}), base, options, active: options.at(-1)?.id }; return readProject(JSON.stringify(p));
   },
 
   sets: {

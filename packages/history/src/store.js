@@ -16,7 +16,7 @@ export function memoryStore() {
 
 const ask = (q) => new Promise((ok, no) => { q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
 const done = (t) => new Promise((ok, no) => { t.oncomplete = () => ok(true); t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('stopped')); });
-export async function browserStore(name = 'alloy-history', idb = globalThis.indexedDB) {
+export async function browserStore(name = 'version-history', idb = globalThis.indexedDB) {
   if (!idb) return memoryStore(); let db;
   try { const q = idb.open(name, 1); q.onupgradeneeded = () => { q.result.createObjectStore('objects'); q.result.createObjectStore('repos', { keyPath: 'id' }); }; db = await ask(q); } catch { return memoryStore(); } // a private window may refuse
   db.onversionchange = () => db.close();
@@ -28,7 +28,7 @@ export async function browserStore(name = 'alloy-history', idb = globalThis.inde
       const t = db.transaction(['objects', 'repos'], 'readwrite'), end = done(t); let ok = true;
       const go = () => { const st = t.objectStore('objects'); for (const [s, b] of objects) st.put(b, s); if (repo) t.objectStore('repos').put(repo); };
       if (repo && expect) { const q = t.objectStore('repos').get(repo.id); q.onsuccess = () => { if (moved(q.result, expect)) { ok = false; t.abort(); } else go(); }; } else go();
-      try { await end; } catch (e) { if (!ok) return false; if (e?.name === 'QuotaExceededError') throw new Error('This browser has no room left for more history. Save the history as a file, or remove a design you no longer need.'); throw e; } return true;
+      try { await end; } catch (e) { if (!ok) return false; if (e?.name === 'QuotaExceededError') throw new Error('This browser has no room left for more history. Save the history as a file, or remove something you no longer need.'); throw e; } return true;
     },
     async repos() { return ask(read('repos').getAll()); }, async repo(id) { return (await ask(read('repos').get(id))) || null; }, async forget(id) { const t = db.transaction('repos', 'readwrite'); t.objectStore('repos').delete(id); await done(t); },
     async tidy(keep) { const keys = await ask(read('objects').getAllKeys()), t = db.transaction('objects', 'readwrite'), st = t.objectStore('objects'); let n = 0; for (const k of keys) if (!keep.has(k)) { st.delete(k); n++; } await done(t); return n; },

@@ -36,5 +36,5 @@ function delta(src, d) {
 export async function writeBundle(refs, objects) { return concat([utf8('# v2 git bundle\n' + Object.entries(refs).map(([r, s]) => `${s} ${r}\n`).join('') + '\n'), await writePack(objects)]); }
 export function readBundle(b) {
   let p = 0; const line = () => { const e = b.indexOf(10, p), s = text(b.subarray(p, e)); p = e + 1; return s; }; if (!/^# v[23] git bundle$/.test(line())) throw new Error('This is not a Git bundle.'); const refs = {};
-  for (let s = line(); s; s = line()) { if (s[0] === '-') throw new Error('This bundle holds only part of a history. Make one with the whole history.'); if (s[0] === '@') { if (/object-format=(?!sha1)/.test(s)) throw new Error('This bundle uses a kind of Git history Alloy cannot read (SHA-256).'); continue; } refs[s.slice(41)] = s.slice(0, 40); } return { refs, pack: b.slice(p) };
+  for (let s = line(); s; s = line()) { if (s[0] === '-') throw new Error('This bundle holds only part of a history. Make one with the whole history.'); if (s[0] === '@') { if (/object-format=(?!sha1)/.test(s)) throw new Error('This bundle uses a kind of Git history that cannot be read here (SHA-256).'); continue; } refs[s.slice(41)] = s.slice(0, 40); } return { refs, pack: b.slice(p) };
 }
